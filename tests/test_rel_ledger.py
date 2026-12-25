@@ -475,7 +475,8 @@ def _coordinator_stub(db, alerts):
     """PipelineCoordinator's ledger methods on a stand-in: its db, platforms and _alert (a list's append)."""
     import main
     fake = SimpleNamespace(db=db, _alert=lambda text, **kw: alerts.append((text, kw)),
-                           _ledger_platforms=lambda: ["facebook", "instagram"])
+                           _ledger_platforms=lambda: ["facebook", "instagram"],
+                           _carousel_words=lambda *a, **k: ("Carousel: in its slot", ""))
     for name in ("_ledger_gate", "_ledger_check", "_ledger_error", "_episode_action", "_book_tiktok"):
         setattr(fake, name, getattr(main.PipelineCoordinator, name).__get__(fake))
     return fake
@@ -533,8 +534,8 @@ def test_book_followers_books_the_companions_unchecked_on_an_error(db, tmp_path,
     import main
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     run_dir, _ = _run_with_records(db, tmp_path, "r1", CAPTION_A, 91)
-    (run_dir / "stories").mkdir()
-    _photo(run_dir / "stories" / "story_01_hook.jpg", 92)
+    (run_dir / "carousel").mkdir(exist_ok=True)
+    _photo(run_dir / "carousel" / "carousel_slide_01.jpg", 92)
     db.update_run("r1", "scheduled")
     alerts = []
     fake = _coordinator_stub(db, alerts)
@@ -543,8 +544,8 @@ def test_book_followers_books_the_companions_unchecked_on_an_error(db, tmp_path,
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr(cl, "_live_rows", broken)
     lines = main.PipelineCoordinator._book_followers(fake, "r1", run_dir, NOW)
-    assert any("Story frames" in x for x in lines)
-    assert [p["kind"] for p in db.list_scheduled_posts(("pending", "waiting"), run_id="r1")] == ["story"]
+    assert any("Carousel" in x for x in lines)
+    assert [p["kind"] for p in db.list_scheduled_posts(("pending", "waiting"), run_id="r1")] == ["carousel"]
     assert any(kw.get("key") == "ledger-error:r1" for _, kw in alerts)
 
 

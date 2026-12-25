@@ -591,20 +591,20 @@ def test_f2r_a_finishing_step_on_a_live_reel_never_advises_a_new_version(chat, m
     _advice_names_its_buttons(text, rows)
 
 
-def test_f2r_a_stories_booking_after_the_live_reel_never_advises_a_new_version(chat):
+def test_f2r_a_carousel_booking_after_the_live_reel_never_advises_a_new_version(chat):
     from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
     root = _pre_deploy(chat, **{"reel.caption": "Words the card never derived from this payload"})
     _startup(chat)
     chat.db.update_run("rev_a", "published")
     slot = datetime.now(UTC) - timedelta(minutes=1)
-    frames = sorted(str(p) for p in (root / "stories").glob("story_*.jpg"))
-    chat.db.add_scheduled_post("rev_a", "story", slot.isoformat(), frames)
+    post = chat.db.add_scheduled_post("rev_a", "carousel", slot.isoformat(), [str(root / "thumbnail_cover.jpg")])
     co = _coordinator(chat)
     co.schedule_posts, co.only_promoted, co.alerts = True, False, []
     co.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
     co._alert = lambda text, buttons=None, **kw: co.alerts.append((text, buttons))
-    co.post_due(now=slot + timedelta(minutes=1))
+    booking = next(p for p in chat.db.list_scheduled_posts(("pending",)) if p["id"] == post)
+    co._post_photos(booking, chat.db.get_run("rev_a"), "carousel")
     said = [(t, b) for t, b in co.alerts if "approved before this check existed" in t]
     assert said, co.alerts
     text, buttons = said[-1]

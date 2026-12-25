@@ -25,7 +25,6 @@ from src import still_layout
 from src.multi_format import (
     CAROUSEL_MIN_SLIDES,
     SLIDE_DROP_RULE,
-    STORY_POINTER,
     MultiFormatGenerator,
     deck_photo_guard,
     diagram_comparator,
@@ -242,5 +241,3 @@ def test_a_scale_slide_names_the_landmark_its_drawing_draws_and_adds_no_figure(t
 
 
 # ------------------------------------------------------------------------------------------------ 5. Story pointer
-def test_the_story_pointer_promises_no_link():
-    assert "REEL" not in STORY_POINTER and "LINK" not in STORY_POINTER and "TAP" not in STORY_POINTER

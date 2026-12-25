@@ -16,7 +16,6 @@ from PIL import Image, ImageDraw
 
 from src import font_engine as FE
 from src import typography as T
-from tests.figure_evidence import signed  # lane B c3b: the layout copy's figures are signed
 
 GlyphRefused = getattr(FE, "GlyphRefused", type("GlyphRefusedMissing", (Exception,), {}))   # absent on the base
 
@@ -201,8 +200,8 @@ def test_review_card_names_the_surface_and_what_a_refusal_cost(tmp_path):
         with FE.surface("cover"):
             T.drawable("ΑΓΙΑ ΣΟΦΙΑ", "Anton")
             T.drawable("ΑΓΙΑ ΣΟΦΙΑ", "Anton")            # once per field and surface
-        with FE.surface("Story frame 2"), pytest.raises(GlyphRefused):
-            T.drawable("Photo: 山田太郎 · CC BY-SA 3.0\nThis frame: cropped", "IBM Plex Mono")
+        with FE.surface("design card 2"), pytest.raises(GlyphRefused):
+            T.drawable("Photo: 山田太郎 · CC BY-SA 3.0\nThis card: cropped", "IBM Plex Mono")
         with FE.surface("graphic map"), pytest.raises(GlyphRefused):
             T.drawable("ابن الهيثم", "Montserrat")
         for text in ("A marvel \U0001f30d.", "Wow \u2728", "A marvel \U0001f30d."):
@@ -213,58 +212,11 @@ def test_review_card_names_the_surface_and_what_a_refusal_cost(tmp_path):
     assert notes[0] == ("Cover: “ΑΓΙΑ ΣΟΦΙΑ” set in NotoSans-LGC.ttf (Anton-Regular.ttf has no "
                         "Α Γ Ι Ο Φ, Greek)")
     # review 2, finding 4: "not drawn" once, and the credit's two lines joined with " / "
-    assert notes[1].startswith("Story frame 2: “Photo: 山田太郎 · CC BY-SA 3.0 / This frame: cropped” not drawn, so "
-                               "the frame is left out and the Story posts short: no bundled face draws")
+    assert notes[1].startswith("Design card 2: “Photo: 山田太郎 · CC BY-SA 3.0 / This card: cropped” not drawn, so "
+                               "the card is left out: no bundled face draws")
     assert notes[1].count("not drawn") == 1 and "(CJK)" in notes[1]
     assert notes[2].startswith("Graphic map:") and "the graphic is left out of the video" in notes[2] and "(Arabic)" in notes[2]
     assert notes[3:] == ["Emoji removed from 2 field(s) (no emoji in art)"]     # one count line, not one per field
-
-
-def test_a_story_frame_credited_to_an_author_no_face_draws_needs_review_naming_the_frame(tmp_path):
-    """Review 1, blocking 2: the Story (hook and reveal since QF-80), frame 2's photo credited (CC BY-SA) to a CJK
-    author. The frame is refused (never drawn without the name) and the release asks the operator, naming the frame
-    and the Story's shortfall, instead of passing."""
-    from src import release
-    from src.multi_format import MultiFormatGenerator
-
-    def topic(name, entry):
-        folder = tmp_path / "topic"
-        folder.mkdir(exist_ok=True)
-        rng = np.random.default_rng(7)
-        Image.fromarray((rng.random((2000, 1200, 3)) * 120 + 60).astype("uint8")).save(folder / name)
-        path = folder / "credits.json"
-        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"reviewed": True, "images": []}
-        data["images"].append(dict(entry, file=name))
-        path.write_text(json.dumps(data), encoding="utf-8")
-        return folder / name
-    by_sa = {"title": "File:x.jpg", "license": "CC BY-SA 3.0", "attribution_required": True,
-             "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
-             "source_url": "https://commons.wikimedia.org/wiki/File:x.jpg"}
-    ok = topic("ok.jpg", dict(by_sa, artist="Jane Doe"))
-    cjk = topic("cjk.jpg", dict(by_sa, artist="山田太郎"))
-    gen = MultiFormatGenerator()
-    gen._match_photos = lambda cards, stills: [ok, cjk]
-    slide = {"kicker": "THE HEIST", "line1": "A ROOM", "line2": "OF AMBER", "body": "It was taken in 1941."}
-    payload = {"title": "x", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
-               "story_slides": [slide, dict(slide, kicker="THE FATE")], "poll": {}}
-    payload = signed(payload)
-    run = tmp_path / "run"
-    FE.set_glyph_ledger(tmp_path / FE.LEDGER_NAME)
-    try:
-        frames = gen.generate_story_sequence(ok, payload, run, scene_images=[ok, cjk])
-    finally:
-        FE.set_glyph_ledger(None)
-    assert [f.name for f in frames] == ["story_01_hook.jpg"]
-    problems = release.story_refusals(run)
-    assert len(problems) == 1 and problems[0].startswith("Story frame 2 not drawn: no bundled face draws")
-    assert "(CJK)" in problems[0] and "山田太郎" in problems[0] and "would post 1 of 2 frames" in problems[0]
-    report = release.write_release_report({"script_payload": {}, "master_video_path": str(run / "x_master.mp4")})
-    check = next(c for c in report["checks"] if c["name"] == "story_frames")
-    assert check["status"] == "needs_review" and check["detail"] == problems
-    assert release.release_problems(report) and any(p.startswith("story_frames: Story frame 2") for p in
-                                                     release.release_problems(report))
-    events = [e for e in _events(tmp_path / FE.LEDGER_NAME) if e["kind"] == "refused" and not e.get("part_of")]
-    assert {e["where"] for e in events} == {"Story frame 2"}
 
 
 def test_a_fallback_face_reports_the_size_asked_for():
@@ -474,34 +426,3 @@ def test_run_log_points_the_ledger_at_the_run(tmp_path):
     assert [e["text"] for e in _events(tmp_path / FE.LEDGER_NAME)] == ["Москва ΑΓΙΑ"]
     T.drawable("ΚΑΙ ΑΛΛΟ", "Anton")                 # after the run: logged, not written to its ledger
     assert len(_events(tmp_path / FE.LEDGER_NAME)) == 1
-
-
-@pytest.mark.parametrize("refused,name,kept", [(1, "story_02_reveal.jpg", "story_01_hook.jpg"),
-                                               (0, "story_01_hook.jpg", "story_02_reveal.jpg")])
-def test_a_story_frame_no_face_can_draw_is_refused_and_the_others_drawn(tmp_path, monkeypatch, refused, name, kept):
-    """The Story's frames since QF-80 are hook and reveal: either one refused is not written (an earlier render of it
-    removed), and the other is drawn."""
-    from src.multi_format import MultiFormatGenerator
-    photo = tmp_path / "p.jpg"
-    Image.new("RGB", (1080, 1920), (90, 80, 70)).save(photo)
-    gen = MultiFormatGenerator()
-    real = gen._render_story_frame
-
-    def frame(ph, slide, i, count, poll, tight=False, title_px=None):   # round 7: the Story's one title size
-        if i == refused:
-            raise GlyphRefused("ابن", "IBMPlexMono-Medium.ttf", "ابن")
-        return real(ph, slide, i, count, poll, tight=tight, title_px=title_px)
-    monkeypatch.setattr(gen, "_render_story_frame", frame)
-    slide = {"kicker": "THE HEIST", "line1": "A ROOM", "line2": "OF AMBER", "body": "It was taken in 1941."}
-    stale = tmp_path / "run" / "stories" / name
-    stale.parent.mkdir(parents=True)
-    stale.write_bytes(b"old")
-    payload = {"title": "x", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
-               "story_slides": [slide, slide], "poll": {}}
-    payload = signed(payload)
-    frames = gen.generate_story_sequence(photo, payload, tmp_path / "run", scene_images=[photo])
-    assert [f.name for f in frames] == [kept]
-    assert not stale.exists()
-    layout = json.loads((tmp_path / "run" / "stories" / "layout.json").read_text(encoding="utf-8"))
-    assert [e["frame"] for e in layout] == ["story_01_hook.jpg", "story_02_reveal.jpg"]
-    assert "Arabic" in layout[refused]["refused"] and "refused" not in layout[1 - refused]

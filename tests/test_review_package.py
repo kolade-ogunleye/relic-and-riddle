@@ -30,12 +30,12 @@ def _bot(db, monkeypatch):
     return bot, calls
 
 
-def test_review_shows_cover_strip_video_and_every_story_and_slide(db, monkeypatch, tmp_path):
+def test_review_shows_cover_strip_video_and_every_slide_and_no_story(db, monkeypatch, tmp_path):
     run_dir = tmp_path / "run_x"
     (run_dir / "stories").mkdir(parents=True)
     (run_dir / "carousel").mkdir()
     for i in range(1, 4):
-        Image.new("RGB", (108, 192)).save(run_dir / "stories" / f"story_0{i}.jpg")
+        Image.new("RGB", (108, 192)).save(run_dir / "stories" / f"story_0{i}.jpg")   # an earlier release's
     for i in range(1, 8):
         Image.new("RGB", (108, 135)).save(run_dir / "carousel" / f"carousel_slide_0{i}.jpg")
     cover, video = run_dir / "cover.jpg", run_dir / "review_proxy.mp4"
@@ -55,7 +55,7 @@ def test_review_shows_cover_strip_video_and_every_story_and_slide(db, monkeypatc
     assert len(albums) == 2
     first, second = (json.loads(c[1]["media"]) for c in albums)
     assert [m["type"] for m in first] == ["photo", "photo", "video"]          # cover, scene strip, video
-    assert len(second) == 10 and "3 Story frames" in second[0]["caption"]  # 3 stories + 7 slides
+    assert len(second) == 7 and second[0]["caption"] == "Also posted on approval: the 7-slide carousel"
     assert not any(c[1].get("protect_content") for c in albums)   # saveable and forwardable (operator, 2026-10-29)
     card = [c for c in calls if c[0] == "sendMessage"][-1][1]
     buttons = [b["callback_data"] for row in json.loads(card["reply_markup"])["inline_keyboard"] for b in row]

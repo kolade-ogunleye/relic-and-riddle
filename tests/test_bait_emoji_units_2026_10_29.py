@@ -4,13 +4,11 @@ both units together; figures are drawn in the unit the narration speaks; a numbe
 band's gap (safe_zones.graphics_box)."""
 import re
 
-import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
 from src import graphics, safe_zones
-from src.multi_format import POLL_STICKER_ROOM, MultiFormatGenerator
-from src.script_engine import engagement_bait
+from src.multi_format import MultiFormatGenerator
 from src.typography import drawable, fit_text, get_font, spoken_units
 
 RICHAT = ("Visible from space, concentric rings span the sands. Geological field surveys record the feature at "
@@ -43,32 +41,6 @@ def _spy_text(monkeypatch):
 # ------------------------------------------------------------------ 1. the poll frame
 POLL = {"question": "Planned city or lucky find?", "options": ["By design", "Pure chance"]}
 SLIDE = {"kicker": "YOUR CALL", "line1": "PLANNED", "line2": "OR LUCKY?", "body": "Eighteen levels were cut by hand."}
-
-
-def test_the_poll_frame_asks_the_question_with_no_reply_ask_and_no_option_boxes(gen, tmp_path, monkeypatch):
-    drawn = _spy_text(monkeypatch)
-    im, lay = gen._render_story_frame(_photo(tmp_path), SLIDE, 2, 3, POLL)
-    names = [e["name"] for e in lay.elements]
-    assert not [n for n in names if n.startswith("option_") or n == "weigh_in"], names
-    assert not any("REPLY" in t for t in drawn) and not engagement_bait(" ".join(drawn)), drawn
-    # no options of our own (read from the placed lines: a tracked kicker is drawn a letter at a time, 2026-10-29)
-    lines = [p.text for ps in lay.plates.values() for p in ps]
-    assert not [t for t in lines if t in ("A", "B") or "DESIGN" in t or "CHANCE" in t]
-    assert not any("DESIGN" in t or "CHANCE" in t for t in drawn)
-    # The question, once. Counted from the frame's placed lines: since the overhaul (2026-10-29) each line is drawn
-    # several times while its contrast is measured (glyph masks, halo trials), so raw draw calls repeat it.
-    placed = " ".join(p.text for ps in lay.plates.values() for p in ps)
-    assert placed.count("LUCKY") == 1
-    assert lay.problems() == [] and lay.protected[0]["name"] == "poll_sticker_room"
-
-
-def test_the_poll_sticker_room_is_left_empty(gen, tmp_path):
-    # flat grey photo: nothing bright (text, gold) may land in the sticker's room, and no element is recorded there
-    im, lay = gen._render_story_frame(_photo(tmp_path), SLIDE, 2, 3, POLL)
-    lum = np.asarray(im.convert("L"))
-    y0, y1 = POLL_STICKER_ROOM
-    assert int((lum[y0:y1] > 160).sum()) == 0
-    assert all(e["box"][3] <= y0 or e["box"][1] >= y1 for e in lay.elements), lay.elements
 
 
 # ------------------------------------------------------------------ 3. emoji and missing glyphs

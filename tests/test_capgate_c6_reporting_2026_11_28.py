@@ -1,5 +1,5 @@
 """Freeze c6 capgate (2026-11-28; audit of dev run 1795857682, items 12-14), ruling 4: what the run reports around the
-caption gate. (a) A blocked run's console line counted no Story frames although two were on disk; (b) the log's
+caption gate. (a) A blocked run's console line counted nothing although pictures were on disk; (b) the log's
 "Quality audit 100/100" covered only the timeline audit and was printed before the contrast audit failed; (c) a
 visual-check finding that contradicts itself ("'DEDICATED' appears as 'DEDICATED'") was carried into the block
 reason. Also: the caption gate's fade dips are a note in the release report (ruling 2)."""
@@ -13,18 +13,14 @@ from src.credits import sha256_file
 
 def test_the_outputs_line_reports_what_is_on_disk_for_a_blocked_run(tmp_path):
     import main
-    (tmp_path / "stories").mkdir()
-    for name in ("story_01_hook.jpg", "story_02_reveal.jpg"):
-        (tmp_path / "stories" / name).write_bytes(b"jpg")
     (tmp_path / "carousel_plan.json").write_text("{}", encoding="utf-8")
     res = {"status": "blocked", "error": "Release blocked", "master_video": str(tmp_path / "x_master.mp4")}
     line = main.run_outputs_line(res)
-    assert "Story frames on disk: 2" in line and "carousel not drawn" in line and "posting slot" in line
-    assert "Stories: 0" not in line
+    assert line.startswith("Carousel not drawn") and "posting slot" in line and "Stor" not in line
     (tmp_path / "carousel").mkdir()
     for k in (1, 2, 3):
         (tmp_path / "carousel" / f"carousel_slide_{k}.jpg").write_bytes(b"jpg")
-    assert main.run_outputs_line(res) == "Story frames on disk: 2, carousel slides: 3"
+    assert main.run_outputs_line(res) == "Carousel slides on disk: 3"
 
 
 def test_the_timeline_audit_line_is_named_for_what_it_covers(tmp_path, monkeypatch, caplog):
@@ -84,19 +80,16 @@ def test_the_release_report_drops_the_contradicted_finding_and_notes_the_fade_di
 
 def test_the_test_command_prints_what_a_blocked_run_left_on_disk(tmp_path, monkeypatch, capsys):
     import main
-    (tmp_path / "stories").mkdir()
-    for name in ("story_01_hook.jpg", "story_02_reveal.jpg"):
-        (tmp_path / "stories" / name).write_bytes(b"jpg")
     (tmp_path / "carousel_plan.json").write_text("{}", encoding="utf-8")
 
-    class Blocked:   # run_cycle's result on a gate block: no "stories" or "carousel" keys
+    class Blocked:   # run_cycle's result on a gate block: no "carousel" key
         def run_cycle(self, *a, **k):
             return {"run_id": "r", "topic_id": "t", "decision": None, "status": "blocked", "error": "Release blocked",
                     "master_video": str(tmp_path / "x_master.mp4")}
     monkeypatch.setattr(main, "PipelineCoordinator", Blocked)
     assert main.main(["test"]) == 1
     out = capsys.readouterr().out
-    assert "Story frames on disk: 2" in out and "carousel not drawn" in out and "Stories: 0" not in out
+    assert "Carousel not drawn" in out and "Stor" not in out
 
 
 # ---------------------------------------------------------------- lander ruling 2 (follow-up): fail closed

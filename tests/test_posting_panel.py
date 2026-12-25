@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import main
-from src import control
+from src import control, post_schedule
 from src.control import make_command_handler
 
 
@@ -20,7 +20,7 @@ def _booked(db, tmp_path, run_id="run_k"):
     db.set_setting(main.PROMOTED_PREFIX + run_id, "2026-10-24T21:03:36")
     slot = datetime(2026, 10, 24, 23, 0, tzinfo=timezone.utc)
     reel = db.add_scheduled_post(run_id, "reel", slot.isoformat(), [])
-    db.add_scheduled_post(run_id, "story", (slot + timedelta(minutes=45)).isoformat(), ["s1.jpg"])
+    db.add_scheduled_post(run_id, "tiktok", post_schedule.tiktok_time(slot).isoformat(), [])
     db.add_scheduled_post(run_id, "carousel", None, ["c1.jpg"], status="waiting")
     return run_id, reel, slot
 
@@ -30,6 +30,7 @@ def _coordinator(db):
     c.db, c.schedule_posts, c.only_promoted = db, True, True
     c.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
     c.published = []
+    c._carousel_request = lambda *a, **k: ("caption", "")
     c.publish_run = lambda run_id, dry_run=False, previous_status="queued": c.published.append(run_id) or {"status": "published", "publish_result": {}}
     return c
 
@@ -38,7 +39,7 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     run_id, reel, slot = _booked(db, tmp_path)
     text, buttons = control.posting_panel(db)
     # One line per episode (operator, 2026-10-25), its actions one tap in.
-    assert "Reel 🗓" in text and "Stories 🗓" in text and "Carousel ⏳" in text
+    assert "Reel 🗓" in text and "TikTok 🗓" in text and "Carousel ⏳" in text
     assert [b["callback_data"] for row in buttons for b in row] == [f"cpost:{db.run_key(run_id)}", "cslots:"]
     _, inside = control.posting_episode(db, run_id)
     callbacks = [b["callback_data"] for row in inside for b in row]
@@ -46,10 +47,9 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     # QF-197: Next free slot carries the booking's time as shown, so a replay moves it once
     from src.posting_view import booking_revision
     due = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel)["due_at"]
-    # rc86: its Stories booking has a cancel of its own (this list pinned that a healthy one had none)
-    story = next(p["id"] for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "story")
+    tiktok = next(p["id"] for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "tiktok")
     assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}:{booking_revision(due)}",
-                         f"cancelask:{reel}", f"cancelask:{story}", "cposts:"]
+                         f"cancelask:{reel}", f"cancelask:{tiktok}", "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
     assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting (1)" for row in dash for b in row)
     h = make_command_handler(db, lambda: None, lambda: "")
@@ -73,7 +73,7 @@ def test_move_and_cancel_act_on_the_booking_and_its_followers(db, tmp_path):
     assert "moved to" in c.move_post(reel)
     posts = {p["kind"]: p for p in db.list_scheduled_posts(("pending",), run_id=run_id)}
     moved = datetime.fromisoformat(posts["reel"]["due_at"])
-    assert moved > slot and datetime.fromisoformat(posts["story"]["due_at"]) == moved + timedelta(minutes=45)
+    assert moved > slot and datetime.fromisoformat(posts["tiktok"]["due_at"]) == post_schedule.tiktok_time(moved)
     # QF-195: this fixture run has no master on disk, so Post for real would refuse it: no promise of a candidate
     assert "not offered for posting: This run has no video to post" in c.cancel_post(reel)
     assert db.list_scheduled_posts(("pending", "waiting"), run_id=run_id) == []
@@ -81,7 +81,7 @@ def test_move_and_cancel_act_on_the_booking_and_its_followers(db, tmp_path):
     assert c.cancel_post(reel) == "⏹ That booking is no longer pending."
 
 
-def test_post_now_on_a_booking_posts_the_reel_and_retimes_its_stories(db, tmp_path, monkeypatch):
+def test_post_now_on_a_booking_posts_the_reel_and_retimes_its_tiktok(db, tmp_path, monkeypatch):
     import src.release
     monkeypatch.setattr(src.release, "require_release", lambda run, dry_run=False: None)
     run_id, reel, slot = _booked(db, tmp_path)
@@ -90,9 +90,9 @@ def test_post_now_on_a_booking_posts_the_reel_and_retimes_its_stories(db, tmp_pa
     assert c.published == [run_id] and "is posted" in text
     reel_row = next(p for p in db.list_scheduled_posts(("published",), run_id=run_id))
     assert reel_row["id"] == reel and json.loads(reel_row.get("detail_json") or "{}").get("posted_at") or reel_row.get("detail")
-    story = next(p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "story")
-    minutes = (datetime.fromisoformat(story["due_at"]) - datetime.now(timezone.utc)).total_seconds() / 60
-    assert 44 < minutes <= 45
+    tiktok = next(p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "tiktok")
+    after = post_schedule.tiktok_time(datetime.now(timezone.utc)) - datetime.fromisoformat(tiktok["due_at"])
+    assert timedelta(0) <= after < timedelta(minutes=1)
     # the handler routes the booking actions to the coordinator
     h = make_command_handler(db, lambda: None, lambda: "", run_actions={"cancelpost": c.cancel_post, "movepost": c.move_post})
     text, _ = h("cancelpost", "999999")
@@ -100,35 +100,34 @@ def test_post_now_on_a_booking_posts_the_reel_and_retimes_its_stories(db, tmp_pa
     assert h("movepost", "abc") == "That booking id is not valid."
 
 
-def test_a_partial_story_publish_can_be_retried_on_the_failed_platform_only(db, tmp_path):
-    # The first Stories (2026-10-24): frame 3 reached Facebook, not Instagram; the booking stayed "unknown"
-    # with nothing to do. Retry re-sends that frame to Instagram alone, under a fresh idempotency key. Since QF-80
-    # the poll frame (3) is no longer posted, so the frame that failed here is the reveal (2).
+def test_a_partial_carousel_publish_can_be_retried_on_the_failed_platform_only(db, tmp_path):
+    # The first photo posts (2026-10-24): one reached Facebook, not Instagram; the booking stayed "unknown" with
+    # nothing to do. Retry re-sends it to Instagram alone, under a fresh idempotency key.
     run_id, reel, slot = _booked(db, tmp_path)
     frames = []
     for i in (1, 2, 3):
-        f = tmp_path / run_id / f"story_{i}.jpg"
+        f = tmp_path / run_id / f"carousel_slide_{i}.jpg"
         f.write_bytes(b"x")
         frames.append(str(f))
-    story = db.add_scheduled_post(run_id, "story", (slot + timedelta(minutes=45)).isoformat(), frames)
-    db.update_scheduled_post(story, "unknown", detail={"status": "unknown", "part": 2, "posted_parts": 1,
+    post = db.add_scheduled_post(run_id, "carousel", (slot + timedelta(minutes=45)).isoformat(), frames)
+    db.update_scheduled_post(post, "unknown", detail={"status": "unknown", "posted_parts": 1,
                                                        "error": "Partial publish: ok=['facebook'] failed=['instagram'] (instagram: media error)",
                                                        "failed": {"instagram": "media error"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert any(b["callback_data"] == f"retrypostask:{story}" for row in buttons for b in row)
+    assert any(b["callback_data"] == f"retrypostask:{post}" for row in buttons for b in row)
     c = _coordinator(db)
     sent = []
-    c.publisher = SimpleNamespace(publish_photos=lambda rid, tid, kind, photos, caption="", platforms=None, dry_run=False, retry_tag="":
-                                  sent.append((kind, photos, platforms, retry_tag)) or {"status": "published", "post_urls": {"instagram": "https://instagram.com/stories/x"}})
-    assert c.retry_post(story).endswith("posted.")
-    assert sent == [("story", [frames[1]], ["instagram"], "retry1-instagram")]
-    row = next(p for p in db.list_scheduled_posts(("published",), run_id=run_id) if p["id"] == story)
+    c.publisher = SimpleNamespace(publish_photos=lambda rid, tid, kind, photos, caption="", platforms=None, dry_run=False, retry_tag="", **kw:
+                                  sent.append((kind, photos, platforms, retry_tag)) or {"status": "published", "post_urls": {"instagram": "https://instagram.com/p/x"}})
+    assert c.retry_post(post).endswith("posted.")
+    assert sent == [("carousel", frames, ["instagram"], "retry1-instagram")]
+    row = next(p for p in db.list_scheduled_posts(("published",), run_id=run_id) if p["id"] == post)
     assert row["detail"]["retries"] == 1 and row["detail"]["failed"] == {}
     # an older record names the platform only in its text
-    older = db.add_scheduled_post(run_id, "story", (slot + timedelta(minutes=45)).isoformat(), frames)
+    older = db.add_scheduled_post(run_id, "carousel", (slot + timedelta(minutes=45)).isoformat(), frames)
     db.update_scheduled_post(older, "unknown", detail={"error": "Partial publish: ok=['facebook'] failed=['instagram']", "posted_parts": 1})
     c.retry_post(older)
-    assert sent[-1] == ("story", [frames[1]], ["instagram"], "retry1-instagram")
+    assert sent[-1] == ("carousel", frames, ["instagram"], "retry1-instagram")
     assert c.retry_post(999999) == "🔁 Nothing to retry for that booking."
 
 
@@ -136,17 +135,17 @@ def test_a_retry_is_never_a_blind_repeat(db, tmp_path):
     # Operator, 2026-10-24: "can the retry buttons be tapped more than once?" Not while the last retry's outcome
     # is unknown, and never more than twice.
     run_id, reel, slot = _booked(db, tmp_path)
-    f = tmp_path / run_id / "story_1.jpg"
+    f = tmp_path / run_id / "carousel_slide_1.jpg"
     f.write_bytes(b"x")
-    story = db.add_scheduled_post(run_id, "story", (slot + timedelta(minutes=45)).isoformat(), [str(f)])
+    post = db.add_scheduled_post(run_id, "carousel", (slot + timedelta(minutes=45)).isoformat(), [str(f)])
     c = _coordinator(db)
     c.publisher = SimpleNamespace(publish_photos=lambda *a, **k: {"status": "unknown", "error": "timed out"})
-    db.update_scheduled_post(story, "unknown", detail={"part": 1, "failed": {"instagram": "x"}})
-    assert "ended with status 'unknown'" in c.retry_post(story)
-    assert c.retry_post(story).startswith("🔁 The last retry's outcome is unknown")          # no blind repeat
-    db.update_scheduled_post(story, "unknown", detail={"part": 1, "failed": {"instagram": "x"}, "retries": 2,
+    db.update_scheduled_post(post, "unknown", detail={"failed": {"instagram": "x"}})
+    assert "ended with status 'unknown'" in c.retry_post(post)
+    assert c.retry_post(post).startswith("🔁 The last retry's outcome is unknown")          # no blind repeat
+    db.update_scheduled_post(post, "unknown", detail={"failed": {"instagram": "x"}, "retries": 2,
                                                        "last_retry": {"status": "failed"}})
-    assert c.retry_post(story).startswith("🔁 This booking has been retried twice")
+    assert c.retry_post(post).startswith("🔁 This booking has been retried twice")
 
 
 def test_a_partial_reel_can_be_re_sent_to_the_platform_it_missed(db, tmp_path, monkeypatch):
@@ -241,7 +240,7 @@ def test_a_reel_that_failed_outright_is_re_sent_and_its_followers_booked_again(d
     assert sent == [["facebook", "instagram"]] and "posted" in out          # never YouTube again: it has it
     assert db.get_run(run_id)["status"] == "published"
     assert [p["status"] for p in db.list_scheduled_posts(("published",), run_id=run_id) if p["kind"] == "reel"] == ["published"]
-    assert any(p["kind"] == "story" for p in db.list_scheduled_posts(("pending",), run_id=run_id))   # booked again
+    assert any(p["kind"] == "tiktok" for p in db.list_scheduled_posts(("pending",), run_id=run_id))   # booked again
 
 
 def test_a_failed_story_frame_is_not_taken_for_a_missing_reel_platform(db, tmp_path):
@@ -331,11 +330,11 @@ def test_r6_2_a_short_upload_post_called_failed_is_its_word_on_posting(db, tmp_p
     assert any(b["callback_data"].startswith("shfind:") for row in buttons for b in row)
 
 
-def test_stories_cancelled_with_a_failed_slot_can_be_booked_again(db, tmp_path):
-    # Operator, 2026-10-26: the Reel posted on a retry; its Stories never went to Facebook or Instagram
+def test_a_carousel_cancelled_with_a_failed_slot_can_be_booked_again(db, tmp_path):
+    # Operator, 2026-10-26: the Reel posted on a retry; what follows it never went to Facebook or Instagram
     run_id, reel, slot = _booked(db, tmp_path)
-    (tmp_path / run_id / "stories").mkdir()
-    (tmp_path / run_id / "stories" / "story_1.jpg").write_bytes(b"s")
+    (tmp_path / run_id / "carousel").mkdir()
+    (tmp_path / run_id / "carousel" / "carousel_slide_1.jpg").write_bytes(b"s")
     db.update_run(run_id, "published")
     db.update_scheduled_post(reel, "published", detail={"posted_at": slot.isoformat()})
     for other in db.list_scheduled_posts(("pending", "waiting"), run_id=run_id):   # as a failed slot leaves them
@@ -346,7 +345,7 @@ def test_stories_cancelled_with_a_failed_slot_can_be_booked_again(db, tmp_path):
     assert any(b["callback_data"] == f"rebookask:{db.run_key(run_id)}" for row in buttons for b in row)
     c = _coordinator(db)
     assert "Booked again" in c.rebook_followers(run_id)
-    assert any(p["kind"] == "story" for p in db.list_scheduled_posts(("pending",), run_id=run_id))
+    assert any(p["kind"] == "carousel" for p in db.list_scheduled_posts(("waiting",), run_id=run_id))
     assert "already booked" in c.rebook_followers(run_id)                         # never twice
 
 
@@ -418,8 +417,9 @@ def test_the_reel_with_its_short_is_named_so_and_a_linkless_story_says_why(db, t
     db.update_scheduled_post(reel, "published", detail={"posted_at": slot.isoformat()})
     db.record_publication(topic, run_id, "upload-post", "published", {"post_urls": {"facebook": "https://fb/r", "instagram": "https://ig/r"}})
     db.record_publication(topic, run_id, "youtube-shorts", "published", {"post_urls": {"youtube": "https://yt/s"}})
-    story = [p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "story"][0]
-    db.update_scheduled_post(story["id"], "published", detail={"posted_at": slot.isoformat()})
+    # a Story an earlier release posted keeps its place in the episode's history (Stories are retired, 2026-12-24)
+    story = db.add_scheduled_post(run_id, "story", (slot + timedelta(minutes=45)).isoformat(), ["s1.jpg"])
+    db.update_scheduled_post(story, "published", detail={"posted_at": slot.isoformat()})
     db.record_publication(topic, run_id, "upload-post:story", "published",
                           {"post_urls": {"facebook": None, "instagram": "https://www.instagram.com/stories/relic_and_riddle/"}})
     text, _ = control.posting_episode(db, run_id)

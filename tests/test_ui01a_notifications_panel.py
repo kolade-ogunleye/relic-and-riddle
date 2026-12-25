@@ -825,7 +825,7 @@ def _a_topic(db, status):
 def _a_booking(db, status):
     db.create_run("r1", db.list_all_topics()[0]["id"])
     db.update_run("r1", "failed")   # the failed run its item is about
-    return db.add_scheduled_post("r1", "story", None, [], status=status)
+    return db.add_scheduled_post("r1", "carousel", None, [], status=status)
 
 
 def _outcome(text, done):
@@ -888,7 +888,8 @@ DONE = [
      lambda db: (lambda a, b: "🔄 Topic <b>Petra</b> restored to the queue." if db.requeue_topic(b) else "x"),
      "restored to the queue"),
     ("Retry", "retrypost:{post}", lambda db: {"post": _a_booking(db, "failed")},
-     lambda db: (lambda a, b: (db.update_scheduled_post(int(b), "published") or "🔁 Stories retried for Petra: posted.",
+     lambda db: (lambda a, b: (db.update_scheduled_post(int(b), "published")
+                                or "🔁 Carousel retried for Petra: posted.",
                                HOME_ROW)), "retried for Petra"),
 ]
 

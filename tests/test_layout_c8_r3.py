@@ -45,67 +45,6 @@ def test_no_box_store_producer_or_agreement_path_ships():
 
 
 # ---------------------------------------------------------------- L2: the zoned Story
-def test_an_untrusted_story_frame_keeps_its_photo_full_bleed_under_an_ink_copy_zone(tmp_path):
-    from src import brand, multi_format as mf, safe_zones
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    p = _photo(tmp_path)
-    im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})
-    z = lay.meta["zones"]
-    assert z["mode"] == "zoned" and z["region"]["source"] == "central"
-    # restated 2026-12-01 (lander rulings on round 4, revised F4 and F3 by an enumerated construction set): the
-    # photograph full-bleed at the frame's own window; the copy on an ink zone from the frame's edge (copy_top, the
-    # better score on the central region), its band edge one of two positions; the reply bar faded to ink
-    top = z["construction"] == "copy_top"
-    # restated 2026-12-08 (U-20): the hook's body is drawn, so its copy can take the ruled fallback edge under it
-    fallback = z["fallback"] == "band_below_block"
-    assert z["band_top"] in (mf.STORY_BAND_TOPS if top else mf.STORY_BAND_BOTTOMS) or (
-        top and fallback and z["band_top"] == lay.meta["copy_budget"]["ink_foot"] + mf.STORY_ZONE_GAP)
-    assert z["constructions"] and {c["construction"] for c in z["constructions"]} <= {"copy_top", "copy_bottom"}
-    best = max(c["subject_px"] for c in z["constructions"])                      # the pick is the better score
-    assert next(c for c in z["constructions"] if c["construction"] == z["construction"])["subject_px"] == best
-    texts = [e["box"] for e in lay.elements if e.get("box")]
-    credit = lay.meta["photo_credit"]
-    assert credit["required"]
-    if top:                                                                      # text and credit on the ink
-        assert texts and max(b[3] for b in texts) <= z["band_top"] and credit["box"][3] <= z["band_top"]
-    else:
-        assert texts and min(b[1] for b in texts) >= z["band_top"] and credit["box"][1] >= z["band_top"]
-    sx0, sy0, sx1, sy1 = safe_zones.safe_box("story")
-    assert all(b[1] >= sy0 - 1 and b[3] <= sy1 + 1 and b[0] >= sx0 - 1 and b[2] <= sx1 + 1 for b in texts)
-    arr = np.asarray(im.convert("RGB")).astype(int)
-    ink_row, bar_row = (20, 1900) if top else (1900, 20)
-    assert np.abs(arr[ink_row, 4] - np.array(brand.INK2)).max() <= 6           # ink from the frame's edge
-    assert z["bar_fade"] and np.abs(arr[bar_row, 540] - np.array(brand.INK2)).max() <= 6   # the far bar faded
-    win = (z["band_top"] + mf.STORY_ZONE_FADE + 10, 1500) if top else (300, z["band_top"] - mf.STORY_ZONE_FADE - 10)
-    assert arr[win[0]:win[1], :].std() > 15                                      # the photograph, full width
-    rec = lay.meta["layout_record"]
-    ob = rec["photo"]["out_box"]                                                 # the photograph's open rows
-    assert ob[0] == 0 and ob[2] == mf.VIDEO_WIDTH and (ob[1] == z["band_top"] if top else ob[3] == z["band_top"])
-    assert credit["placement"]["on_subject"] == 0.0
-
-
-def test_a_trusted_subject_the_text_and_credit_clear_keeps_the_full_bleed_story(tmp_path, trusted_subject):
-    # restated 2026-12-02 (round 9): a reviewed box (the only trusted source) instead of an agreed pair
-    from src.multi_format import MultiFormatGenerator
-    p = _photo(tmp_path, size=(1200, 2000))
-    trusted_subject("story")                                                      # clear of text and organic UI
-    try:
-        _im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})
-        assert lay.meta["zones"]["mode"] == "full_bleed"
-        # FZ-STORY, 2026-12-04: the original low box clears the copy but sits under the reply bar.
-        trusted_subject(box=[0.30, 0.86, 0.70, 0.99])
-        _im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})
-        assert lay.meta["zones"]["reason"] == "trusted subject outside the clear window"
-        # the same subject behind the text block: zoned
-        trusted_subject(box=[0.2, 0.15, 0.8, 0.5])
-        _im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})
-        assert lay.meta["zones"]["mode"] == "zoned"
-        assert lay.meta["zones"]["reason"] == "trusted subject under the text or the credit"
-    finally:
-        sr.clear_cache()
-
-
 # ---------------------------------------------------------------- L3: the masthead's known ground
 def test_a_busy_strip_under_the_masthead_gets_the_ink_header_band_and_a_calm_one_does_not(tmp_path):
     from src import brand

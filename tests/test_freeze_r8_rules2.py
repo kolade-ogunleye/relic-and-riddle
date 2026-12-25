@@ -127,10 +127,7 @@ def test_a_kicker_forced_off_its_ground_falls_back_and_says_so():
 # (no overlay label set to plan); its guards are tests/test_layout_c8_r7.py and _r8.py.
 SET_RENDERERS = [(end_card.frames, "plan_label_set"),
                  (multi_format.MultiFormatGenerator.generate_carousel_sequence, "deck_kicker_step"),
-                 # rc90: the run and an edit of a Story's words draw the set through one function, which plans it
-                 (multi_format.MultiFormatGenerator.generate_story_sequence, "_draw_story_set"),
-                 (multi_format.MultiFormatGenerator._draw_story_set, "deck_kicker_step"),
-                 (multi_format.redraw_carousel_slide, "kicker_set"), (multi_format.redraw_story_frame, "kicker_set")]
+                 (multi_format.redraw_carousel_slide, "kicker_set")]
 
 
 @pytest.mark.parametrize("fn, planner", SET_RENDERERS, ids=lambda x: getattr(x, "__qualname__", x))
@@ -328,8 +325,6 @@ def test_every_figure_colouring_renderer_reads_the_one_gold_source():
     checks = [(dc.plan_hook_frame, "runs=figure_line"), (dc._Card.text, "gold_runs")]
     for fn, needle in checks:
         assert needle in inspect.getsource(fn), fn.__qualname__
-    story = inspect.getsource(multi_format.MultiFormatGenerator._render_story_frame)
-    assert "gold_word_indices" in story and "DIMENSION_WORDS" not in story
 
 
 def _derive_never_end_module():

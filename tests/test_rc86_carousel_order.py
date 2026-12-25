@@ -48,13 +48,13 @@ def test_todays_four_carousels_each_get_a_slot_and_post_there(bench):
     """Acceptance 1, 2 and 8: 4 of 4 at or before their deadlines (3 of 4 newest first: the first carousel had no
     slot while Wed 30 Dec stayed free), no wait, no notice, also on the first pass after the release (a carousel
     that moved to a later slot inside its window rings nothing); the slot loop posts each at its planned slot, one
-    a day, and no Reel or Stories time changes."""
+    a day, and no Reel time changes."""
     got = M.part_today(bench)
     assert got["plan"] == {"richat": "Tue 22 Dec 18:00", "voynich": "Thu 24 Dec 18:00",
                            "gol_gumbaz": "Tue 29 Dec 11:00", "colossi": "Wed 30 Dec 18:00"}
     assert (got["planned"], got["waits"], got["notices_on_first_pass"], got["notices_to_2_jan"]) == (4, 0, 0, 0)
     assert got["posted"] == got["plan"] and got["posted_by_deadline"] == 4
-    assert got["one_carousel_a_day"] and got["due_rows"] == 8 and got["due_rows_unchanged"]
+    assert got["one_carousel_a_day"] and got["due_rows"] == 4 and got["due_rows_unchanged"]
 
 
 def test_the_order_is_priority_then_deadline_then_reel_then_booking(bench):

@@ -2,7 +2,6 @@
 (operator, 2026-10-24: "ensure our visual contents are within each social media platform's safe UI"): one spec
 (src/safe_zones.py), and each renderer measured against it rather than trusted: the caption pills' rectangles,
 bright text pixels on every 9:16 graphic, the Story frames' recorded text blocks, and the covers' centre square."""
-import json
 
 import numpy as np
 import pytest
@@ -11,7 +10,7 @@ from PIL import Image
 from src import graphics, safe_zones
 from src.config import CAPTION_MARGIN_V, VIDEO_HEIGHT, VIDEO_WIDTH
 from src.video_composer import MAX_CAPTION_WIDTH, VideoComposer, reel_caption_span
-from src.video_qa import QualityAuditor, caption_pills
+from src.video_qa import caption_pills
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
 
 W, H = VIDEO_WIDTH, VIDEO_HEIGHT
@@ -23,8 +22,7 @@ def test_the_reel_box_is_the_strictest_of_its_three_platforms():
     # 1248), centred width 696, (32, 144, 444, 624) at 540 x 960, margin 672, text box (65, 330, 888, 1058)): Shorts'
     # 288 top and 232 right rail, Facebook's 550 bottom and the Meta screenshots' 113 left decide the Reel box.
     assert safe_zones.REEL == safe_zones.Inset(top=288, bottom=550, left=113, right=232)
-    assert safe_zones.STORY == safe_zones.Inset(top=269, bottom=672, left=65, right=65)
-    assert safe_zones.safe_box("reel") == (113, 288, 848, 1370) and safe_zones.safe_box("story") == (65, 269, 1015, 1248)
+    assert safe_zones.safe_box("reel") == (113, 288, 848, 1370)
     assert safe_zones.REEL.centred_width() == 616 and safe_zones.REEL.box(540, 960) == (56, 144, 424, 685)
     assert safe_zones.cover_box() == (0, 420, 1080, 1500)
     # The renderers' constants come from the spec, so they cannot drift apart again.
@@ -126,38 +124,6 @@ def test_the_map_label_stays_inside_the_reel_box(tmp_path):
     assert _bright_outside(poster, graphics.map_text_box(W, H), threshold=235, grow=4) == 0  # the relief is never this bright
 
 
-def test_story_text_blocks_stay_inside_the_story_box(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    hero = tmp_path / "hero.jpg"
-    Image.new("RGB", (1080, 1920), (50, 50, 50)).save(hero)
-    payload = {
-        "title": "The Eye of the Sahara", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
-        "story_slides": [
-            {"kicker": "VISIBLE FROM SPACE", "line1": "A BULLSEYE", "line2": "IN THE SAND", "body": "Thirty miles across, and nobody built it. The rings are rock of different ages."},
-            {"kicker": "THE REVEAL", "line1": "NOT A CRATER", "line2": "A DOME", "body": "Erosion carved the rings from a dome that rose and collapsed."},
-            {"kicker": "YOUR CALL", "line1": "WHAT DO", "line2": "YOU SEE?", "body": "Is it a lost city, or geology? Which do you believe?"},
-        ],
-        "poll": {"question": "Lost city or geology?", "options": ["A lost city", "Geology, nothing more"]},
-    }
-    # lane B c3b: the layout copy's figures are signed ("Thirty miles across"), so the pre-draw gate draws them
-    from tests.figure_evidence import signed
-    slides = MultiFormatGenerator().generate_story_sequence(hero, signed(payload), tmp_path)
-    layout = json.loads((tmp_path / "stories" / "layout.json").read_text(encoding="utf-8"))
-    box = safe_zones.safe_box("story")
-    assert [e["frame"] for e in layout] == [p.name for p in slides] and len(layout) == 2  # hook, reveal (QF-80)
-    for entry, slide in zip(layout, slides):
-        assert safe_zones.inside(tuple(entry["text_box"]), box), (entry["frame"], entry["text_box"])
-        # the recorded block is honest: nothing bright is drawn outside it (the photo is flat grey)
-        assert _bright_outside(Image.open(slide), entry["text_box"], grow=8) == 0, entry["frame"]
-    # and the audit reads the same record
-    report = QualityAuditor().audit_story_cards(tmp_path)
-    assert not [i for i in report["issues"] if i["type"] == "story_text_outside_safe_zone"]
-    layout[0]["text_box"][3] = 1300
-    (tmp_path / "stories" / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
-    report = QualityAuditor().audit_story_cards(tmp_path)
-    assert [i["card"] for i in report["issues"] if i["type"] == "story_text_outside_safe_zone"] == ["story_01_hook.jpg"]
-
-
 def test_the_audit_reads_the_caption_pills_as_rectangles(tmp_path):
     ass = tmp_path / "c.ass"
     ass.write_text("[Events]\n"
@@ -165,5 +131,5 @@ def test_the_audit_reads_the_caption_pills_as_rectangles(tmp_path):
                    "Dialogue: 1,0:00:00.08,0:00:01.14,CapText,,0,0,0,,{\\pos(540,1248)\\q2}VISIBLE\n", encoding="utf-8")
     assert caption_pills(ass) == [(278, 1202, 802, 1309)]                           # the first publication's lowest pill
     # 61 px under the ads line (y 1248) it was measured against: the finding. QF-24 (decision QF-24/QF-87 layout,
-    # deliberate change): the organic Reel box ends at y 1370, so the Story box, which keeps that line, holds the check
-    assert not safe_zones.inside((278, 1202, 802, 1309), safe_zones.safe_box("story"))
+    # deliberate change): the organic Reel box ends at y 1370, so a box ending at that line holds the check
+    assert not safe_zones.inside((278, 1202, 802, 1309), (65, 269, 1015, 1248))

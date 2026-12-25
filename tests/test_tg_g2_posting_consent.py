@@ -84,7 +84,7 @@ def _said(calls) -> str:
 
 def _unknown_upload(desk, run_id="run_u1"):
     """A Reel whose booked upload started and never answered: run and topic publish_unknown, its booking unknown,
-    its Stories and carousel cancelled "the Reel did not post", the coordinator's unknown receipt."""
+    its carousel cancelled "the Reel did not post", the coordinator's unknown receipt."""
     db = desk.db
     topic = db.list_all_topics()[0]["id"]
     db.create_run(run_id, topic)
@@ -97,43 +97,44 @@ def _unknown_upload(desk, run_id="run_u1"):
     db.record_topic_status(topic, "publish_unknown", run_id=run_id)
     reel = db.add_scheduled_post(run_id, "reel", "2026-12-05T18:00:00+00:00", [])
     db.update_scheduled_post(reel, "unknown", detail={"error": "timeout"})
-    story = db.add_scheduled_post(run_id, "story", "2026-12-05T18:45:00+00:00", [])
-    db.update_scheduled_post(story, "cancelled", detail={"reason": "the Reel did not post"})
+    follower = db.add_scheduled_post(run_id, "carousel", None, [], status="waiting")
+    db.update_scheduled_post(follower, "cancelled", detail={"reason": "the Reel did not post"})
     db.record_publication(topic, run_id, "coordinator", "unknown", {"error_type": "Timeout"})
     db.record_publication(topic, run_id, "upload-post", "unknown",
                           {"error": "timeout", "failed": {"instagram": "timeout"}, "ok": ["facebook"]})
-    return run_id, topic, reel, story
+    return run_id, topic, reel, follower
 
 
-def _state(db, run_id, topic, reel, story):
+def _state(db, run_id, topic, reel, follower):
     run = db.get_run(run_id)
     t = next(x for x in db.list_all_topics() if x["id"] == topic)
     posts = {p["id"]: p for p in db.list_scheduled_posts(
         ("pending", "waiting", "published", "unknown", "failed", "cancelled", "blocked"), run_id=run_id)}
     answers = [p["status"] for p in db.list_publications(run_id) if p["channel"] == "manual-confirmation"]
     return {"run": run["status"], "topic": t["status"], "published_count": t.get("times_published"),
-            "reel": posts[reel]["status"], "story_reason": posts[story]["detail"].get("reason"), "answers": answers}
+            "reel": posts[reel]["status"], "follower_reason": posts[follower]["detail"].get("reason"),
+            "answers": answers}
 
 
 # ------------------------------------------------------------------------------------------------ QF-166
 @pytest.mark.parametrize("first", ["pubok", "pubno"])
 def test_qf166_opposite_answers_in_either_order_settle_one_result_everywhere(desk, monkeypatch, first):
     _accounts(monkeypatch, "upload-post")   # an account set up, so Retry Reel's question is offered (R2-1)
-    run_id, topic, reel, story = _unknown_upload(desk)
+    run_id, topic, reel, follower = _unknown_upload(desk)
     key = desk.db.run_key(run_id)
     second = "pubno" if first == "pubok" else "pubok"
     desk.tap(f"{first}:{key}")
-    settled = _state(desk.db, run_id, topic, reel, story)
+    settled = _state(desk.db, run_id, topic, reel, follower)
     replay = desk.tap(f"{second}:{key}")
-    assert _state(desk.db, run_id, topic, reel, story) == settled          # the second answer changed nothing
+    assert _state(desk.db, run_id, topic, reel, follower) == settled          # the second answer changed nothing
     assert "Already answered" in _said(replay) and "Nothing was changed" in _said(replay)
     if first == "pubok":
         assert settled == {"run": "published", "topic": "published", "published_count": 1, "reel": "published",
-                           "story_reason": "cancelled while the Reel's upload was unconfirmed; it did post",
+                           "follower_reason": "cancelled while the Reel's upload was unconfirmed; it did post",
                            "answers": ["published"]}
     else:
         assert settled == {"run": "failed", "topic": "failed", "published_count": 0, "reel": "cancelled",
-                           "story_reason": "the Reel did not post", "answers": ["not_posted"]}
+                           "follower_reason": "the Reel did not post", "answers": ["not_posted"]}
     # No Retry for the settled destination: neither on its episode nor by an old Retry Reel button
     from src.posting_view import posting_episode
     _, rows = posting_episode(desk.db, run_id)
@@ -144,7 +145,7 @@ def test_qf166_opposite_answers_in_either_order_settle_one_result_everywhere(des
 
 
 def test_qf166_two_answers_at_the_same_moment_settle_once(desk):
-    run_id, topic, reel, story = _unknown_upload(desk)
+    run_id, topic, reel, follower = _unknown_upload(desk)
     barrier, results = threading.Barrier(2), []
 
     def answer(posted):
@@ -157,22 +158,22 @@ def test_qf166_two_answers_at_the_same_moment_settle_once(desk):
         t.join()
     assert sorted(r["settled"] for r in results) == [False, True]
     won = next(r["answer"] for r in results if r["settled"])
-    state = _state(desk.db, run_id, topic, reel, story)
+    state = _state(desk.db, run_id, topic, reel, follower)
     assert state["answers"] == [won]
     assert (state["run"], state["topic"], state["reel"]) == (
         ("published", "published", "published") if won == "published" else ("failed", "failed", "cancelled"))
 
 
 def test_qf166_one_yes_settles_the_booking_and_closes_its_question(desk):
-    run_id, topic, reel, story = _unknown_upload(desk)
+    run_id, topic, reel, follower = _unknown_upload(desk)
     notifications.post(desk.db, notifications.NEEDS, notifications.UNCONFIRMED_PREFIX + run_id, "Publish unconfirmed",
                        actions=notifications.upload_question(desk.db.run_key(run_id)), run=run_id)
     desk.tap(f"pubok:{desk.db.run_key(run_id)}")
-    assert _state(desk.db, run_id, topic, reel, story)["reel"] == "published"   # it stayed "unknown" before
+    assert _state(desk.db, run_id, topic, reel, follower)["reel"] == "published"   # it stayed "unknown" before
     assert not notifications.has_open(desk.db, notifications.UNCONFIRMED_PREFIX + run_id)
     from src.posting_view import posting_episode
     text, rows = posting_episode(desk.db, run_id)
-    assert "rebookask:" in json.dumps(rows)   # its cancelled Stories can be booked again: the Reel did post
+    assert "rebookask:" in json.dumps(rows)   # its cancelled carousel can be booked again: the Reel did post
 
 
 # ------------------------------------------------------------------------------------------------ QF-187
@@ -462,14 +463,14 @@ def test_qf167_retry_reel_states_its_consequence_back_changes_nothing_and_yes_ac
 def test_qf167_retry_rebook_spacing_and_redraw_ask_with_their_consequence(live, monkeypatch):
     _failed_reel(live, monkeypatch)
     key = live.db.run_key("rev_a")
-    story = live.db.add_scheduled_post("rev_a", "story", "2026-12-01T18:45:00+00:00", [])
-    live.db.update_scheduled_post(story, "failed", detail={"failed": {"facebook": "x"}, "retries": 0})
-    text, buttons = live.tap(f"retrypost:{story}")
-    assert "Retry Stories?" in text and "to Facebook only" in text and live.co.publisher.calls == []
+    photos = live.db.add_scheduled_post("rev_a", "carousel", "2026-12-01T18:45:00+00:00", [])
+    live.db.update_scheduled_post(photos, "failed", detail={"failed": {"facebook": "x"}, "retries": 0})
+    text, buttons = live.tap(f"retrypost:{photos}")
+    assert "Retry Carousel?" in text and "to Facebook only" in text and live.co.publisher.calls == []
     with live.db._conn() as conn:
-        conn.execute("UPDATE scheduled_posts SET status='cancelled' WHERE id=?", (story,))
+        conn.execute("UPDATE scheduled_posts SET status='cancelled' WHERE id=?", (photos,))
     text, buttons = live.tap(f"rebook:{key}")
-    assert "Book Stories and carousel again?" in text and "Stories are booked for" in text
+    assert "Book carousel again?" in text and "Its carousel is booked for its next carousel slot" in text
     assert live.db.list_scheduled_posts(("pending", "waiting"), run_id="rev_a") == []
     car = live.db.add_scheduled_post("rev_a", "carousel", None, [], status="failed")
     live.db.update_scheduled_post(car, "failed", detail={"held": True, "error": "held"})
@@ -483,7 +484,7 @@ def test_qf197_a_replayed_next_free_slot_moves_each_booking_once(live, monkeypat
     _approved(live.chat)
     live.db.update_run("rev_a", "scheduled")
     reel = live.db.add_scheduled_post("rev_a", "reel", "2026-12-24T23:00:00+00:00", [])
-    story = live.db.add_scheduled_post("rev_a", "story", "2026-12-24T23:45:00+00:00", [])
+    tiktok = live.db.add_scheduled_post("rev_a", "tiktok", "2026-12-25T01:00:00+00:00", [])
     _, episode = live.tap(f"cpost:{live.db.run_key('rev_a')}")
     move = next(b for b in episode if b.startswith(f"movepost:{reel}:"))
     live.tap(move)
@@ -494,7 +495,7 @@ def test_qf197_a_replayed_next_free_slot_moves_each_booking_once(live, monkeypat
     assert "Already moved" in text and "Nothing was changed" in text
     live.tap(f"movepost:{reel}")                                            # an older button without its time
     assert {p["id"]: p["due_at"] for p in live.db.list_scheduled_posts(("pending",))} == first
-    assert story in first
+    assert tiktok in first
 
 
 @pytest.mark.parametrize("undo", [0.0, 10.0], ids=["no-undo", "undo"])
@@ -524,7 +525,7 @@ def _not_posted(desk, monkeypatch, outcome="published"):
         desk.co.publisher.calls.append(("reel", envelope.get("platforms"), dry_run))
         return {"status": outcome, "error": None if outcome == "published" else "refused"}
     monkeypatch.setattr(desk.co.publisher, "publish_reel", upload)
-    run_id, topic, reel, story = _unknown_upload(desk)
+    run_id, topic, reel, follower = _unknown_upload(desk)
     key = desk.db.run_key(run_id)
     said = _said(desk.tap(f"pubno:{key}"))
     return run_id, topic, key, said
@@ -651,7 +652,7 @@ def test_r2_f1_a_retry_whose_process_died_is_answered_and_posted_settles_everyth
 
 
 def test_r2_f2_a_documentary_is_never_re_sent_to_facebook_or_instagram(desk, monkeypatch):
-    run_id, topic, reel, story = _unknown_upload(desk)
+    run_id, topic, reel, follower = _unknown_upload(desk)
     desk.db.update_run(run_id, "publish_unknown", content_format="deep_dive",
                        script_payload={"title": "T", "topic_id": topic, "delivery_profile": "deep_dive_16x9"})
     from src import publisher
@@ -660,7 +661,7 @@ def test_r2_f2_a_documentary_is_never_re_sent_to_facebook_or_instagram(desk, mon
     desk.tap(f"pubno:{key}")
     asked = desk.tap(f"retryreelask:{key}")
     assert "not offered" in _said(asked) and "documentary" in _said(asked)
-    assert "Facebook" not in _said(asked) and "Stories" not in _said(asked)
+    assert "Facebook" not in _said(asked) and "Stor" not in _said(asked)
     notice_conditions.sync(desk.db)
     item = _open_items(desk.db, run_id)[notice_conditions.PREFIX + "notposted:" + run_id]
     assert [a["callback_data"] for a in item["actions"]] == [f"npqueueask:{key}", f"chist:{key}"]
@@ -741,7 +742,7 @@ def test_r3_r2_1_with_no_account_retry_is_not_offered_and_sends_nothing(desk, mo
 
 
 def test_r3_r2_1_retry_reel_itself_refuses_a_documentary(desk, monkeypatch):
-    run_id, topic, reel, story = _unknown_upload(desk)
+    run_id, topic, reel, follower = _unknown_upload(desk)
     desk.db.update_run(run_id, "publish_unknown", content_format="deep_dive",
                        script_payload={"title": "T", "topic_id": topic, "delivery_profile": "deep_dive_16x9"})
     _accounts(monkeypatch, "upload-post")

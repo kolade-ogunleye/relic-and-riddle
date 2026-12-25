@@ -28,7 +28,7 @@ OLD_ERROR = ("Upload-Post reported no successful platform: {'status': 'completed
 
 @pytest.fixture
 def episode(db, tmp_path, monkeypatch):
-    """A booked episode (Reel, Stories, carousel) of a live service that posts Shorts."""
+    """A booked episode (Reel, TikTok, carousel) of a live service that posts Shorts."""
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", True, raising=False)
     monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)
     run_id, reel, slot = _booked(db, tmp_path)
@@ -51,7 +51,7 @@ def episode(db, tmp_path, monkeypatch):
             lines = [x.strip() for x in text.splitlines()]
             found = [x for x in lines if x.startswith("▶️ YouTube Short")]
             assert len(found) <= 1
-            if found:   # beside its Reel, before the Stories
+            if found:   # beside its Reel, before the rest
                 assert lines[lines.index(found[0]) - 1].startswith("🎬 Reel"), text
             return found[0] if found else ""
 
@@ -190,7 +190,7 @@ def test_a_full_page_of_long_reasons_fits_one_telegram_message(db, monkeypatch):
         run = f"run_{n}"
         db.create_run(run, tid)
         db.update_run(run, "published", script_payload={"title": "A long hook title for an episode " * 3})
-        for kind in ("reel", "story", "carousel"):
+        for kind in ("reel", "tiktok", "carousel"):
             post = db.add_scheduled_post(run, kind, (datetime.now(UTC) - timedelta(days=n)).isoformat(), [])
             db.update_scheduled_post(post if isinstance(post, int) else post["id"], "published", detail={})
         db.record_publication(tid, run, "youtube-shorts", "failed", {"said": "youtube: " + "refused as it is " * 20})

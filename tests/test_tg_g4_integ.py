@@ -194,14 +194,14 @@ def _coordinator(db, said):
 
 
 def _booked_episode(db, run_id, topic_id, due):
-    """A scheduled episode: its Reel at `due` (stored as it is, however damaged) and its Stories 45 minutes later."""
+    """A scheduled episode: its Reel at `due` (stored as it is, however damaged) and its TikTok after it."""
     from datetime import UTC, datetime
     db.create_run(run_id, topic_id)
     db.update_run(run_id, "scheduled", script_payload={"title": run_id})
     reel = db.add_scheduled_post(run_id, "reel", datetime.now(UTC).isoformat(), [], status="pending")
-    story = db.add_scheduled_post(run_id, "story", datetime.now(UTC).isoformat(), ["s.jpg"], status="pending")
+    tiktok = db.add_scheduled_post(run_id, "tiktok", datetime.now(UTC).isoformat(), [], status="pending")
     with db._conn() as conn:
-        conn.execute("UPDATE scheduled_posts SET due_at=? WHERE id IN (?, ?)", (due, reel, story))
+        conn.execute("UPDATE scheduled_posts SET due_at=? WHERE id IN (?, ?)", (due, reel, tiktok))
     return reel
 
 
@@ -237,8 +237,8 @@ def test_n2_next_free_slot_repairs_an_unreadable_booking_through_the_posting_scr
     moved = next(p for p in db.list_scheduled_posts(("pending",), run_id="damaged") if p["kind"] == "reel")
     slot = post_schedule.booking_time(moved["due_at"])
     assert slot > datetime.now(UTC) and slot.astimezone(post_schedule.tz()).date() not in _days(db, exclude=reel)
-    story = next(p for p in db.list_scheduled_posts(("pending",), run_id="damaged") if p["kind"] == "story")
-    assert post_schedule.booking_time(story["due_at"]) == post_schedule.story_time(slot)   # its Stories moved with it
+    tiktok = next(p for p in db.list_scheduled_posts(("pending",), run_id="damaged") if p["kind"] == "tiktok")
+    assert post_schedule.booking_time(tiktok["due_at"]) == post_schedule.tiktok_time(slot)   # its TikTok moved with it
     assert not post_schedule.unreadable_reels(db.list_scheduled_posts(("pending",)))      # the hold has cleared
     assert not any("unreadable" in r for r in release_gate.check(str(db.db_path)))
 
@@ -328,26 +328,26 @@ def test_n3b_a_damaged_rejection_history_is_caught_before_vision_quota_and_selec
     assert skipped and "unreadable" in skipped[0][1]
 
 
-def test_n2_a_story_with_an_unreadable_time_after_its_reel_posted_names_what_works(db, tmp_path, monkeypatch):
+def test_n2_a_tiktok_with_an_unreadable_time_after_its_reel_posted_names_what_works(db, tmp_path, monkeypatch):
     from datetime import UTC, datetime
     first = db.list_all_topics()[0]
     _booked_episode(db, "posted", first["id"], None)
     db.update_run("posted", "published")
     reel = next(p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "reel")
     db.update_scheduled_post(reel["id"], "published")
-    story = next(p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "story")
+    tiktok = next(p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "tiktok")
     said = []
     c = _coordinator(db, said)
     monkeypatch.setattr(c, "_recover_photo_claims", lambda: None, raising=False)
     monkeypatch.setattr(c, "_post_carousel_if_due", lambda now: None, raising=False)
     c._post_due(datetime.now(UTC))
-    assert len(said) == 1 and "Cancel Stories booking" in said[0] and "fix its Reel" not in said[0]
+    assert len(said) == 1 and "Cancel TikTok" in said[0] and "fix its Reel" not in said[0]
     bot, wire, _, _ = _bot(db, monkeypatch, tmp_path / "assets", tmp_path)
     handle = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo,
                                           assets_dir=tmp_path / "assets", run_actions={"cancelpost": c.cancel_post})
     wire.messages[42] = {"text": "Posting"}
     episode = _tap_now(bot, handle, wire, f"cpost:{db.run_key('posted')}")
-    assert f"cancelask:{story['id']}" in episode            # the screen offers the action the hold names
-    assert f"cancelpost:{story['id']}" in _tap_now(bot, handle, wire, f"cancelask:{story['id']}")
-    _tap_now(bot, handle, wire, f"cancelpost:{story['id']}")
+    assert f"cancelask:{tiktok['id']}" in episode            # the screen offers the action the hold names
+    assert f"cancelpost:{tiktok['id']}" in _tap_now(bot, handle, wire, f"cancelask:{tiktok['id']}")
+    _tap_now(bot, handle, wire, f"cancelpost:{tiktok['id']}")
     assert not db.list_scheduled_posts(("pending",), run_id="posted")

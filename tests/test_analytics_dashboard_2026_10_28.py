@@ -131,7 +131,7 @@ def test_the_overview_reads_at_a_glance(production):
     assert "📘 Facebook — 1 video: 339 views" in body
     assert "▶️ YouTube Shorts — 2 videos: 2.1k views" in body
     assert "🎬 YouTube long: no data yet" in body                      # an empty row says so, never zeros
-    assert "Stories & carousels: none of 2 measurable" in body
+    assert "Carousels: none of 2 measurable" in body
     assert "Most views: Kailasa" in body and "1.4k" in body and "Fewest views: Göbekli" in body
     assert "Watch %: only Kailasa" in body                              # one video with watch data: no ranking
     assert "Data so far: 2 videos. Patterns from 12: 10 more, around" in body and "a week" in body
@@ -139,7 +139,7 @@ def test_the_overview_reads_at_a_glance(production):
     assert "✓ Facebook: Facebook Graph" in body and "✓ YouTube: Upload-Post" in body
     assert "<blockquote expandable>Instagram: instagram-graph: 1 failed" in text   # the full lines, folded
     callbacks = [b["callback_data"] for row in rows for b in row]
-    assert callbacks[:6] == ["caplat:ig", "caplat:fb", "caplat:yt", "caplat:ytlong", "caplat:stories", "capick:0"]
+    assert callbacks[:6] == ["caplat:ig", "caplat:fb", "caplat:yt", "caplat:ytlong", "caplat:carousels", "capick:0"]
     assert {"text": "← Audience overview", "callback_data": "canalytics:"} not in [b for row in rows for b in row]
 
 
@@ -159,7 +159,7 @@ def test_a_platform_screen_lists_its_videos_newest_first_with_retention(producti
     assert rows[-1] == [{"text": "← Audience overview", "callback_data": "canalytics:"}, HOME]
     text, _ = conventions(control.analytics_platform(production, "ytlong", now=NOW))
     assert "No data yet" in text and "0 views" not in text
-    text, _ = conventions(control.analytics_platform(production, "stories", now=NOW))
+    text, _ = conventions(control.analytics_platform(production, "carousels", now=NOW))
     assert "Instagram story 1 (story): not measurable: story expired" in plain(text)
 
 
@@ -191,7 +191,7 @@ def test_the_picker_numbers_videos_as_analytics_n_opens_them(production):
     ("", "📈 <b>Audience overview</b>"), ("ig", "📸 <b>Instagram</b>"), ("instagram", "📸 <b>Instagram</b>"),
     ("fb", "📘 <b>Facebook</b>"), ("yt", "▶️ <b>YouTube Shorts</b>"), ("shorts", "▶️ <b>YouTube Shorts</b>"),
     ("ytlong", "🎬 <b>YouTube long</b>"), ("youtube long", "🎬 <b>YouTube long</b>"),
-    ("stories", "🗂 <b>Stories &amp; carousels</b>"), ("carousels", "🗂 <b>Stories &amp; carousels</b>"),
+    ("stories", "🗂 <b>Carousels</b>"), ("carousels", "🗂 <b>Carousels</b>"),
     ("videos", "🎞 <b>Videos measured</b>"), ("1", "🎞 <b>Göbekli"), ("video 2", "🎞 <b>Kailasa"),
     ("run run_kailasa", "🎞 <b>Kailasa"),
 ])
@@ -287,7 +287,7 @@ def test_a_long_history_stays_one_message_and_pages(db):
     with db._conn() as conn:
         conn.executemany("INSERT INTO audience_metrics VALUES (?,?,?,?,?,?)", values)
     for reply in (control.analytics_overview(db, NOW), control.analytics_platform(db, "ig", 0, NOW),
-                  control.analytics_platform(db, "ig", 5, NOW), control.analytics_platform(db, "stories", 1, NOW),
+                  control.analytics_platform(db, "ig", 5, NOW), control.analytics_platform(db, "carousels", 1, NOW),
                   control.analytics_video(db, "run_03", NOW), control.analytics_picker(db, 2, NOW)):
         conventions(reply)
     _, rows = control.analytics_platform(db, "ig", 0, NOW)

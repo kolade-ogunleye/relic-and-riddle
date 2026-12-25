@@ -9,27 +9,12 @@ import json
 import pytest
 from PIL import Image, ImageDraw
 
-from src import config, safe_zones, still_layout, still_vision
+from src import config, still_layout, still_vision
 from src.multi_format import MultiFormatGenerator
 from src.visual_engine import COVER_STYLES, VisualEngine, cover_text_zone
 from tests.figure_evidence import signed  # lane B c3b: the layout copy's figures are signed
 
 # The production copy, verbatim (C:\tmp\audit\prod\output\<run>\verified_script.json).
-ANTIKYTHERA = {
-    "title": "The Antikythera Mechanism", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
-    "story_slides": [
-        {"kicker": "DEEP SEA DISCOVERY", "line1": "BRONZE IN THE REEF", "line2": "LOST TECHNOLOGY",
-         "body": "In 1901, divers retrieved a corroded bronze artifact from an ancient Roman shipwreck."},
-        {"kicker": "FORENSIC SCANS", "line1": "35 MESHTEETH GEARS", "line2": "ECLIPSE TRACKER",
-         "body": "By one estimate, computer X-ray tomography scans indicate the original mechanism contained 35 meshing "
-                 "bronze gears, 30 of which remain visible today."},
-        {"kicker": "ANCIENT INGENUITY", "line1": "CALCULATING ORBITS", "line2": "WHICH CAME FIRST?",
-         "body": "The bronze gear train was built to track solar and lunar movements through the zodiac, predict eclipses, "
-                 "and model the Moon's variable speed between apogee and perigee."},
-    ],
-    "poll": {"question": "Which ancient feat is more impressive?", "options": ["Predicting eclipses", "Cutting miniature gears"]},
-}
-ANTIKYTHERA = signed(ANTIKYTHERA)
 RICHAT = {
     "title": "The Eye of the Sahara", "poll": {"question": "What shaped the desert rings?",
                                                 "options": ["Subsurface intrusion", "Meteorite collision"]},
@@ -46,13 +31,6 @@ RICHAT = {
     ],
 }
 RICHAT = signed(RICHAT)
-LONG_LINE = ("By one estimate, computer X-ray tomography scans of every surviving fragment indicate that the original "
-             "mechanism once contained at least thirty-five meshing bronze gears, cut by hand with triangular teeth, "
-             "driven by a single crank on its side, read through dials on its front and back, and described in "
-             "thousands of tiny engraved letters that scholars are still reading today, more than a century after divers "
-             "first lifted it from the wreck")
-
-
 def _photo(tmp_path, name="p.jpg", size=(1200, 1600)):
     import numpy as np
     rng = np.random.default_rng(len(name))
@@ -72,28 +50,6 @@ def _assert_clean(entry, zone):
         assert still_layout.inside(tuple(e["box"]), tuple(zone)), (e["name"], e["box"], zone)
     boxes = [tuple(e["box"]) for e in entry["elements"]]
     assert not any(still_layout.intersects(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
-
-
-def test_antikythera_story_text_and_a_long_line_stay_whole_inside_the_story_box(tmp_path, monkeypatch):
-    # restated 2026-12-08 (U-20): every body is drawn whole, never cut and never withheld
-    photo = _photo(tmp_path)
-    slides = MultiFormatGenerator().generate_story_sequence(photo, ANTIKYTHERA, tmp_path)
-    records, layout = _records(tmp_path / "stories"), json.loads((tmp_path / "stories" / "layout.json").read_text(encoding="utf-8"))
-    zone = safe_zones.safe_box("story")
-    for slide, entry in zip(slides, layout):
-        assert Image.open(slide).size == (1080, 1920)
-        _assert_clean(records[slide.name], zone)
-        assert entry["body_drawn"] == entry["body_source"]                # "35 meshing" is followed by the rest
-        assert safe_zones.inside(tuple(entry["text_box"]), zone)
-    # the signed slide-2 body (round 6's budget withheld it on this frame) is drawn with its checked words
-    assert "30 of which remain visible today." in layout[1]["body_drawn"]
-    # A body beyond the available space must be refused, preserving its checked
-    # words for revision rather than delivering a shortened factual statement.
-    long_payload = {**ANTIKYTHERA, "story_slides": [dict(ANTIKYTHERA["story_slides"][2], body=LONG_LINE * 2)] * 3}
-    long_payload = signed(long_payload)
-    with pytest.raises(ValueError, match="Checked copy does not fit"):
-        MultiFormatGenerator().generate_story_sequence(photo, long_payload, tmp_path / "long")
-    assert not list((tmp_path / "long" / "stories").glob("*.jpg"))
 
 
 def test_richat_cover_draws_its_tagline_inside_the_square_in_every_style(tmp_path, monkeypatch):
@@ -144,10 +100,10 @@ def test_carousel_badges_and_headers_never_overlap(tmp_path, monkeypatch):
 
 def test_the_post_draw_check_catches_a_broken_layout(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "STILL_VISION_CHECK", False)                # numbers only: no model is asked
-    lay = still_layout.Layout("story", (1080, 1920), safe_zones.safe_box("story"))
+    lay = still_layout.Layout("cover", (1080, 1920), (65, 269, 1015, 1248))
     lay.add("title", (100, 600, 980, 700))
     lay.add("badge", (500, 650, 700, 720))                                  # over the title
-    lay.add("body", (100, 1200, 980, 1300))                                 # under the reply bar
+    lay.add("body", (100, 1200, 980, 1300))                                 # under its zone's foot
     lay.add("tagline", (900, 800, 1100, 850))                               # off the canvas
     found = lay.problems()
     assert any(p.startswith("layout_overlap: title") and "badge" in p for p in found)
@@ -223,23 +179,11 @@ def test_a_cut_off_finding_redraws_once_then_is_minor_if_it_persists(tmp_path, l
     assert issues[0]["severity"] == "minor" and "no layout record" in issues[0]["issue"] and looked["calls"] == 1
 
 
-def test_story_and_carousel_cut_offs_redraw_through_the_audit(tmp_path, looked, monkeypatch):
+def test_carousel_cut_offs_redraw_through_the_audit(tmp_path, looked, monkeypatch):
     from src.video_qa import QualityAuditor
     monkeypatch.setattr(MultiFormatGenerator, "_match_photos", lambda self, cards, stills: [stills[i % len(stills)] for i in range(len(cards))])
     photo = _photo(tmp_path)
-    MultiFormatGenerator().generate_story_sequence(photo, ANTIKYTHERA, tmp_path)
     MultiFormatGenerator().generate_carousel_sequence([photo, _photo(tmp_path, "q.jpg")], RICHAT, tmp_path)
-    cut = (["text_cut_off"], "The body text is truncated mid-sentence at '35 meshing'.")
-    looked["verdicts"] = [([], ""), cut, ([], "")]                         # frame 2 cut, its re-check clean
-    report = QualityAuditor().audit_story_cards(tmp_path / "stories", payload=ANTIKYTHERA)
-    looks = [i for i in report["issues"] if i["type"] == "story_frame_look"]
-    assert looked["redraws"] == 1 and [i["severity"] for i in looks] == ["info"] and looks[0]["card"] == "story_02_reveal.jpg"
-    assert _records(tmp_path / "stories")["story_02_reveal.jpg"]["tight"]
-    layout = json.loads((tmp_path / "stories" / "layout.json").read_text(encoding="utf-8"))
-    assert [e["frame"] for e in layout] == ["story_01_hook.jpg", "story_02_reveal.jpg"]  # no poll frame (QF-80)
-    # Nothing measured or cut; the production bodies' five lines are the script stage's three-line rule's to
-    # prevent (story_text_too_small), and are drawn whole.
-    assert {i["type"] for i in report["issues"] if i["severity"] in ("critical", "major")} <= {"story_text_too_small"}
     overlap = (["layout_overlap"], "The header text 'ARCHIVAL RECORD // 01 OF 07' collides with the solar panel.")
     looked.update(verdicts=[overlap, overlap], calls=0, redraws=0)
     report = QualityAuditor().audit_carousel_slides(tmp_path / "carousel", payload=RICHAT)

@@ -72,7 +72,7 @@ def test_a_brand_may_write_its_display_cap_and_is_validated_when_configured():
     too_big = _second().derive("Montserrat at Anton's caps", system={"type.display_cap": 1.0})
     with pytest.raises(brand.BrandRefused) as e:
         brand.configure(too_big)
-    assert any("THE ACOUSTIC DOME" in f for f in e.value.fails)
+    assert any("THE WHISPERING VAULT" in f for f in e.value.fails)
     assert brand.active() is brand.DEFAULT_BRAND
     with pytest.raises(ValueError, match="outside its range"):
         brand.DEFAULT_BRAND.derive("tiny", system={"type.display_cap": 0.2})
@@ -80,18 +80,8 @@ def test_a_brand_may_write_its_display_cap_and_is_validated_when_configured():
 
 def test_the_fit_corpus_is_the_boards_titles_and_each_surface_has_a_spec():
     lines = brand_system.fit_corpus()
-    assert {"THE ACOUSTIC DOME", "FLATTENED FOREST", "IMPACT THEORY DISPROVED"} <= {x["text"] for x in lines}
+    assert {"THE WHISPERING VAULT", "FLATTENED FOREST", "IMPACT THEORY DISPROVED"} <= {x["text"] for x in lines}
     assert {x["surface"] for x in lines} <= set(brand_system.FIT_SPECS)
-
-
-def test_the_story_title_takes_ladder_steps_only():
-    """Panel TY-A-6: the Story title drew 128 px, a size between ladder steps (150/120, 138/124, 112/96)."""
-    from src import multi_format
-    steps = brand_system.display_steps("tall", brand_system.GATES["heading.story_one_line_floor"])
-    assert steps == (150, 138, 124, 120, 112)
-    for words in ("THE DESERT EYE", "SEEN FROM SPACE", "THE ACOUSTIC DOME", "ANCIENT DOME"):
-        px = multi_format.story_title_px([{"title": words, "line1": words, "line2": "", "kicker": "", "body": ""}])
-        assert px in steps, (words, px)
 
 
 # ------------------------------------------------------------------ ruling 4: phrase exception, function rows
@@ -198,7 +188,7 @@ def test_the_reel_lockup_never_steps_under_the_grid_floor():
 
 # ------------------------------------------------------------------ ruling 6: one recorded refusal type
 def test_every_refusal_a_renderer_raises_is_the_one_refusal_type():
-    """Ruling 6: TextFitError, GlyphRefused, CardRefused and StoryCreditFitError are all refusal.LayoutError, so a
+    """Ruling 6: TextFitError, GlyphRefused and CardRefused are all refusal.LayoutError, so a
     caller that records LayoutError records every one (the cards' CardRefused was a bare ValueError)."""
     import ast
     import importlib

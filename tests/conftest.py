@@ -818,10 +818,10 @@ def trusted_subject(monkeypatch):
     """Layout c8 round 9 (lander ruling on the re-review: the test-only zone switches removed): `use(surface)` gives
     every photograph a REVIEWED subject region clear of that surface's copy, so the shipped path draws the full-bleed
     layout (subject_region.trusted, the region clear of the stack, the text block and the credit). "slide": a band
-    across the picture's top, over the carousel's foot stack; "story": a band under the Story's top text block and over
-    its foot credit; "youtube": the frame's right third, clear of the type column. `box` overrides it (0-1)."""
+    across the picture's top, over the carousel's foot stack; "youtube": the frame's right third,
+    clear of the type column. `box` overrides it (0-1)."""
     from src import subject_region as sr
-    boxes = {"slide": (0.40, 0.03, 0.60, 0.12), "story": (0.40, 0.66, 0.60, 0.74), "youtube": (0.72, 0.30, 0.95, 0.70)}
+    boxes = {"slide": (0.40, 0.03, 0.60, 0.12), "youtube": (0.72, 0.30, 0.95, 0.70)}
 
     def use(surface: str = "slide", box=None):
         rec = {"box": list(box or boxes[surface]), "source": "reviewed", "confidence": 1.0, "version": sr.VERSION,

@@ -5,8 +5,8 @@ import json
 import pytest
 from PIL import Image
 
-from src import control, graphics, script_engine
-from src.script_engine import engagement_bait, story_body_word_limit
+from src import control, graphics
+from src.script_engine import engagement_bait
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_state import get, put, review_fingerprint
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
@@ -193,10 +193,3 @@ def test_an_order_to_vote_is_engagement_bait(text):
 @pytest.mark.parametrize("text", NOT_VOTE_BAIT)
 def test_a_vote_told_a_question_or_the_share_and_follow_line_is_not_bait(text):
     assert engagement_bait(text) == [], text
-
-
-def test_the_poll_frames_body_has_the_full_story_budget(monkeypatch):
-    # The poll frame draws no option boxes since rc73, so slide 3's body is not shortened.
-    monkeypatch.setattr(script_engine, "_story_word_limits", {})
-    assert script_engine._POLL_BODY_SLACK == 0
-    assert story_body_word_limit(asks_poll=True) == story_body_word_limit()

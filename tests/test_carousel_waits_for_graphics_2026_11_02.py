@@ -36,7 +36,6 @@ def test_the_carousel_waits_for_the_graphics_posters(db, monkeypatch, tmp_path, 
                     QAReport(summary="", issues=[])])
     monkeypatch.setattr(main, "review_render", lambda *a: next(reports))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails", lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
-    monkeypatch.setattr(coord.multiformat_gen, "generate_story_sequence", lambda *a, **k: [])
     graphics_done = threading.Event()
     seen = []
 

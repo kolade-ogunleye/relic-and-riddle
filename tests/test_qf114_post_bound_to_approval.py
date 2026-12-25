@@ -2,7 +2,7 @@
 
 A master (with its composition record and provenance ledger) swapped after approval was caught only on QF-110's
 fact re-check path, and the carousel's slot check (QF-81b). Now every real posting path checks the run against the
-approved card first: the review fingerprint (copy, video, cover, Stories, carousel) and, for a card recorded since
+approved card first: the review fingerprint (copy, video, cover, carousel) and, for a card recorded since
 QF-114, the master's composition record and provenance ledger. Nothing is uploaded when it does not match.
 """
 import json
@@ -86,35 +86,35 @@ def test_changed_public_copy_is_not_posted(db, approved, monkeypatch):
         c._require_release(db.get_run(RUN))
 
 
-def test_stories_whose_master_changed_after_approval_are_not_posted(db, approved, tmp_path):
+def test_a_carousel_whose_master_changed_after_approval_is_not_posted(db, approved, tmp_path):
     folder = approved()
-    (folder / "stories").mkdir(exist_ok=True)
-    frame = folder / "stories" / "story_01_hook.jpg"
+    (folder / "carousel").mkdir(exist_ok=True)
+    frame = folder / "carousel" / "carousel_slide_01.jpg"
     frame.write_bytes(b"frame")
     from src.telegram_state import put, review_fingerprint
-    put(db, "review-card", f"{RUN}:{MID}", review_fingerprint(db, RUN))   # delivered with its Stories
-    post = db.add_scheduled_post(RUN, "story", datetime(2026, 11, 10, 17, 45, tzinfo=UTC).isoformat(), [str(frame)])
+    put(db, "review-card", f"{RUN}:{MID}", review_fingerprint(db, RUN))   # delivered with its carousel
+    post = db.add_scheduled_post(RUN, "carousel", datetime(2026, 11, 10, 17, 45, tzinfo=UTC).isoformat(), [str(frame)])
     SWAPS["master"](folder)
     sent, said = [], []
     c = _coordinator(db, sent)
     c._alert = lambda text, **item: said.append(text)
     booking = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == post)
-    assert c._post_photos(booking, db.get_run(RUN), "story") == "failed"
+    assert c._post_photos(booking, db.get_run(RUN), "carousel") == "failed"
     assert sent == []
     detail = next(p for p in db.list_scheduled_posts(("failed",)) if p["id"] == post)["detail"]
     assert detail.get("binding") and "after you approved the review" in detail["error"]
-    assert len(said) == 1 and "Stories not posted" in said[0] and "Nothing was posted" in said[0]
+    assert len(said) == 1 and "arousel not posted" in said[0] and "Nothing was posted" in said[0]
 
 
 def test_a_retry_and_the_short_button_post_only_the_approved_review(db, approved, monkeypatch):
     monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     folder = approved()
-    frame = folder / "stories" / "story_02_reveal.jpg"
+    frame = folder / "carousel" / "carousel_slide_02.jpg"
     frame.parent.mkdir(exist_ok=True)
     frame.write_bytes(b"frame")
     from src.telegram_state import put, review_fingerprint
     put(db, "review-card", f"{RUN}:{MID}", review_fingerprint(db, RUN))
-    post = db.add_scheduled_post(RUN, "story", datetime(2026, 11, 10, 17, 45, tzinfo=UTC).isoformat(), [str(frame)])
+    post = db.add_scheduled_post(RUN, "carousel", datetime(2026, 11, 10, 17, 45, tzinfo=UTC).isoformat(), [str(frame)])
     db.update_scheduled_post(post, "unknown", detail={"status": "unknown", "posted_parts": 1, "part": 2,
                                                       "failed": {"instagram": "media error"}})
     SWAPS["provenance ledger"](folder)

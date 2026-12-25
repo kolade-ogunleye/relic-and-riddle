@@ -111,14 +111,6 @@ def test_the_ladder_order_one_line_first_then_a_balanced_break_then_the_fallback
     assert heading.set_heading("THE MYSTERY OF THE DESERT RINGS", _measure, COVER_W, (L, L_FB)) is None
 
 
-def test_story_fields_repair_the_authored_seam():
-    from src.multi_format import story_fields
-    assert story_fields({"line1": "Seen from", "line2": "space"}) == ("SEEN", "FROM SPACE")
-    assert story_fields({"line1": "The desert eye", "line2": "seen from space"}) == ("THE DESERT EYE", "SEEN FROM SPACE")
-    l1, l2, lead = heading.lockup_fields("THE EYE OF", "THE SAHARA")
-    assert (l1, l2, lead) == ("THE EYE", "OF THE SAHARA", 2)
-
-
 # ------------------------------------------------------------------ the carousel: F2, F3, F4, F5
 
 def _slide(tmp_path, archetype, card, frame=2, photo_rgb=(70, 70, 70)):
@@ -186,40 +178,6 @@ def test_the_body_hangs_from_the_headings_last_baseline_by_one_gap(tmp_path):
 
 
 # ------------------------------------------------------------------ the Story: F10
-
-def test_one_story_title_size_the_least_over_its_frames_never_under_106():
-    from src.multi_format import story_title_px
-    floor = brand_system.GATES["heading.story_one_line_floor"]
-    design = brand_system.TYPE["tall"]["display_xl"]
-    short = {"line1": "Old rooms", "line2": "under salt", "kicker": "", "body": ""}
-    longer = {"line1": "The desert eye", "line2": "seen from space", "kicker": "", "body": ""}
-    longest = {"line1": "Brick and mortar of the", "line2": "whispering gallery dome", "kicker": "", "body": ""}
-    a, b = story_title_px([short]), story_title_px([longer])
-    assert a == design and floor <= b < design
-    assert story_title_px([short, longer]) == min(a, b)           # one size: the least over the frames
-    assert story_title_px([short, longer, longest]) >= floor      # never under the ruled floor
-
-
-def test_the_richat_story_anchor_one_line_a_field_at_the_story_size(tmp_path):
-    from src.multi_format import MultiFormatGenerator, story_title_px
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1200, 2100), (60, 55, 50)).save(photo)
-    slides = [{"kicker": "Orbital mystery", "line1": "The desert eye", "line2": "seen from space",
-               "body": "A colossal concentric formation marks the vast desert."},
-              {"kicker": "Up close", "line1": "Rings of rock", "line2": "worn by wind",
-               "body": "Erosion exposed the layers over millions of years."}]
-    px = story_title_px(slides)
-    for i, slide in enumerate(slides):
-        _, lay = MultiFormatGenerator()._render_story_frame(photo, slide, i, 2, {}, title_px=px)
-        assert lay.meta["title_px"] == px == lay.meta["story_title_px"] and not lay.meta["story_size_off"]
-        t1 = [p.text for p in lay.plates["title_1"]]
-        t2 = [p for p in lay.plates["title_2"]]
-        if i == 0:
-            assert t1 == ["THE DESERT EYE"] and " ".join(p.text for p in t2) == "SEEN FROM SPACE"
-            assert len({round(p.xy[1]) for p in t2}) == 1          # one line a field
-        assert all(tuple(p.fill) == tuple(brand.GOLD) for p in t2 if p.text.split()[0].lower() not in
-                   brand_system.LINE_END_NEVER)
-
 
 # ------------------------------------------------------------------ the Reel cover and YouTube lockups: F21
 
@@ -345,7 +303,7 @@ def test_no_renderer_breaks_a_display_line_outside_the_engine():
 
 
 def test_every_drawn_heading_is_a_form_the_engine_issued(tmp_path, monkeypatch):
-    """At run time: the carousel cover and interior, the Story frame and the Reel cover / YouTube lockups draw only
+    """At run time: the carousel cover and interior and the Reel cover / YouTube lockups draw only
     lines the engine handed out (heading._ISSUED instrumentation)."""
     issued: list = []
     monkeypatch.setattr(heading, "_ISSUED", [lambda f: issued.append(f.lines)])
@@ -354,14 +312,6 @@ def test_every_drawn_heading_is_a_form_the_engine_issued(tmp_path, monkeypatch):
         lay = _slide(tmp_path, archetype, {"heading": text, "body": "A body line of some words."})
         drawn = tuple(t for _, t, _ in _heading_lines(lay))
         assert drawn in issued, (drawn, issued[-3:])
-    from src.multi_format import MultiFormatGenerator
-    photo = tmp_path / "st.jpg"
-    Image.new("RGB", (1200, 2100), (60, 55, 50)).save(photo)
-    _, lay = MultiFormatGenerator()._render_story_frame(photo, {"kicker": "K", "line1": "The desert eye",
-                                                                "line2": "seen from space", "body": "A body."}, 0, 2, {})
-    for name in ("title_1", "title_2"):
-        drawn = tuple(t for _, t, _ in _heading_lines(lay, name))
-        assert drawn in issued, (name, drawn)
     issued.clear()
     from src import youtube_thumbnail
     youtube_thumbnail._lockup(_D, "THE SECRET WEAPON", "", 900)
@@ -369,35 +319,13 @@ def test_every_drawn_heading_is_a_form_the_engine_issued(tmp_path, monkeypatch):
 
 
 def test_the_engine_tokens_are_runtime_and_bounded():
-    for key in ("kicker.gap", "band.body_gap", "band.body_gap_tall", "lockup.line_ratio", "card.tall_centre"):
+    for key in ("kicker.gap", "band.body_gap", "lockup.line_ratio", "card.tall_centre"):
         assert key in brand_system.SYSTEM_TOKENS and key in brand_system.TOKEN_RANGES
         lo, hi = brand_system.TOKEN_RANGES[key]
         assert lo <= brand_system.SYSTEM_TOKENS[key] <= hi
 
 
 # ------------------------------------------------------------------ sweep S1 (CYCLE0-sweep-paths.codex.md, items 1-3)
-
-def test_a_story_title_is_never_drawn_under_the_ruled_floor(tmp_path):
-    """Item 1: long fields re-break at the floor or the frame is refused; never a title under 106 px."""
-    from src.multi_format import MultiFormatGenerator, story_title_px
-    from src.typography import TextFitError
-    floor = brand_system.GATES["heading.story_one_line_floor"]
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1200, 2100), (60, 55, 50)).save(photo)
-    for slide in ({"kicker": "K", "line1": "The extraordinarily long and winding underground passages",
-                   "line2": "carved beneath the ancient mountain city walls", "body": "A body line."},
-                  {"kicker": "K", "line1": "Brick and mortar of the", "line2": "whispering gallery dome",
-                   "body": "A body line."}):
-        px = story_title_px([slide])
-        assert px >= floor
-        for tight in (False, True):
-            try:
-                _, lay = MultiFormatGenerator()._render_story_frame(photo, slide, 0, 2, {}, tight=tight, title_px=px)
-            except TextFitError:
-                continue                                           # refused whole (QF-23), never drawn smaller
-            sizes = [p.font.size for n in ("title_1", "title_2") for p in lay.plates.get(n, [])]
-            assert sizes and min(sizes) >= floor, sizes
-
 
 def test_every_kicker_passes_its_gate_or_is_not_drawn():
     """Item 2: the one kicker function fails closed like the masthead: gold, else bone, else nothing (recorded)."""
@@ -470,19 +398,6 @@ def test_the_end_screen_kicker_takes_the_one_gate(ground, monkeypatch):
 
 # ------------------------------------------------------------------ real-runs sweep (CYCLE0-sweep-realruns.claude.md)
 
-def test_the_story_floors_are_read_from_the_gates(monkeypatch, tmp_path):
-    """S1: the Story's two ruled floors are what the renderer reads (moving a gate moves the frame)."""
-    src = (ROOT / "src" / "multi_format.py").read_text(encoding="utf-8")
-    assert 'GATES["heading.story_one_line_floor"]' in src and 'GATES["heading.story_floor"]' in src
-    from src.multi_format import MultiFormatGenerator
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1200, 2100), (60, 55, 50)).save(photo)
-    slide = {"kicker": "K", "line1": "Rings of rock", "line2": "worn by wind", "body": "A body line."}
-    _, lay = MultiFormatGenerator()._render_story_frame(photo, slide, 0, 2, {})
-    sizes = {p.font.size for n in ("title_1", "title_2") for p in lay.plates[n]}
-    assert len(sizes) == 1 and min(sizes) >= brand_system.GATES["heading.story_one_line_floor"]
-
-
 def test_a_non_content_body_keeps_the_ladder(tmp_path):
     """S1: a cover's (or a stat / CTA slide's) body is the deck's body size or its one fallback tier, never the
     stack's continuous scale (41.3 px on two real decks)."""
@@ -491,18 +406,6 @@ def test_a_non_content_body_keeps_the_ladder(tmp_path):
                                              "from orbit, and from the ground, for many decades of study."})
     ladder = {round(brand_system.TYPE["carousel"]["body"], 2), round(brand_system.TYPE_FALLBACK["carousel"]["body"], 2)}
     assert {round(p.font.size, 2) for p in lay.plates["body"]} <= ladder
-
-
-def test_story_title_contrast_is_recorded_on_the_composed_frame(tmp_path):
-    """S2: each title line's recorded ratio is measured after every line is drawn (title_2's ink sits in title_1's
-    ring)."""
-    from src.multi_format import MultiFormatGenerator
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1200, 2100), (90, 80, 70)).save(photo)
-    im, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "K", "line1": "The desert eye", "line2": "seen from space", "body": "A body."}, 0, 2, {})
-    for p in lay.plates["title_1"]:
-        assert p.contrast == pytest.approx(p.measure(im.convert("RGBA")), abs=0.05)
 
 
 # ------------------------------------------------------------------ integration: no real deck refused for its heading

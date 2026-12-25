@@ -192,20 +192,6 @@ def test_a_carousel_without_slide_records_is_held_when_a_photo_of_its_episode_wa
         _coordinator()._carousel_request("r1", {"carousel_caption": "Swipe."}, slides)
 
 
-@pytest.mark.parametrize("how", list(WITHDRAWALS))
-def test_a_story_frame_whose_photo_credit_was_withdrawn_after_drawing_is_a_posting_problem(tmp_path, how):
-    from src.multi_format import MultiFormatGenerator, story_credit_report
-    from tests.test_qf126c_story_tasl_credit import BY, _payload, _topic
-    photo = _topic(tmp_path, BY, "by.jpg")
-    run = tmp_path / "run"
-    run.mkdir()
-    frames = MultiFormatGenerator().generate_story_sequence(photo, _payload(), run, scene_images=[photo])
-    assert story_credit_report(frames)["problems"] == []
-    _withdraw(photo.parent / "credits.json", how)
-    problems = story_credit_report(frames)["problems"]
-    assert len(problems) == len(frames) and all("may no longer be shown" in p and "by.jpg" in p for p in problems)
-
-
 def test_an_illustration_with_its_own_lineage_record_has_no_credit_to_withdraw(tmp_path):
     from src.credits import withdrawn_credit
     art = tmp_path / "beat_images" / "gap_gen_beat04.jpg"

@@ -287,7 +287,7 @@ def test_the_social_job_draws_its_decks_through_production_and_replays_only_what
     social = _function(src, "social")
     assert "replay_why = production_decks(run, entry)" in social
     loop = social[social.index("for sub, kind in"):]
-    assert loop.split("\n")[1].strip() == 'if kind != "story" and replay_why is None:'
+    assert loop.split("\n")[1].strip() == "if replay_why is None:"
     assert loop.split("\n")[2].strip() == "continue"
     decks = _function(src, "production_decks")
     assert "board_decks.production_deck(run, payload," in decks and "except board_decks.NotDriven as e:" in decks

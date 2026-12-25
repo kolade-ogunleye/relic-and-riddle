@@ -240,7 +240,6 @@ def _render_stage(db, monkeypatch, tmp_path, payload, photos, plans_out, reports
     reports = iter(reports)
     monkeypatch.setattr(main, "review_render", lambda *a: next(reports))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails", lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
-    monkeypatch.setattr(coord.multiformat_gen, "generate_story_sequence", lambda *a, **k: [])
     monkeypatch.setattr(coord.multiformat_gen, "generate_carousel_sequence", lambda *a, **k: [])
     renders = []
     monkeypatch.setattr(coord.video_composer, "compose_video", lambda scenes, *a, **k: renders.append([Path(x).name for x in scenes]))

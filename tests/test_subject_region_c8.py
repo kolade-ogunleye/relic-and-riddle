@@ -8,7 +8,6 @@ import pytest
 from PIL import Image
 
 from src import end_card, safe_zones, subject_region as sr
-from src.multi_format import MultiFormatGenerator
 
 BY = {"title": "File:Rolling stone door Derinkuyu.jpg", "artist": "Arian Zwegers", "license": "CC BY 2.0",
       "license_url": "https://creativecommons.org/licenses/by/2.0/", "attribution_required": True,
@@ -80,29 +79,6 @@ def test_on_the_central_region_the_anchor_nearer_the_frames_edge_is_taken():
 
 
 # ---------------------------------------------------------------- the Story credit
-def test_the_story_credit_joins_the_text_block_when_the_foot_of_the_box_is_on_the_subject(tmp_path):
-    sr.clear_cache()
-    photo = _photo(tmp_path)
-    im, lay = MultiFormatGenerator()._render_story_frame(photo, SLIDE, 0, 3, {})
-    credit = lay.meta["photo_credit"]
-    place = credit["placement"]
-    # layout c8 round 3 (lander ruling L2, 2026-12-01): an untrusted photograph draws the zoned Story, where the credit
-    # sits under the block in the INK zone by construction (no fallback needed); the full-bleed frame's ruled fallback
-    # (join_text_block) is what the round-1 pin held
-    if lay.meta.get("zones", {}).get("mode") == "zoned":
-        assert place["anchor"] == "under_block" and place["zone"] == "ink" and place["on_subject"] == 0.0
-    else:
-        assert place["anchor"] == "under_block" and place["fallback"] == "join_text_block"
-    box = credit["box"]
-    text_bottom = lay.meta["text_box"][3]
-    sx0, sy0, sx1, sy1 = safe_zones.safe_box("story")
-    # directly under the block (the block gap), never at the foot of the box over the subject
-    assert 0 < box[1] - text_bottom <= 60
-    # restated 2026-12-01 (review F4): the zoned Story's block and credit end inside the safe box's foot
-    assert box[3] <= sy1 if lay.meta.get("zones", {}).get("mode") == "zoned" else sy1 - box[3] > 100
-    assert lay.problems() == []
-
-
 # ---------------------------------------------------------------- FOLLOW
 def test_follow_sits_on_its_first_anchor_clear_of_the_subject_or_the_least_on_it():
     last = Image.new("RGB", (1080, 1920), (90, 80, 70))

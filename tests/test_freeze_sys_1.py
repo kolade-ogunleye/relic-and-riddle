@@ -26,8 +26,8 @@ def test_the_figure_ladder_is_one_descending_ladder_headed_by_the_figure_size():
 
 
 def test_every_surface_figure_ladder_is_the_systems():
-    """Every module-level *FIGURE_STEPS a surface module holds is the system's ladder (YouTube reads it; the Story
-    reveal's multi_format.STORY_FIGURE_STEPS, once lane D lands, equals it), and each is declared in DEVIATIONS."""
+    """Every module-level *FIGURE_STEPS a surface module holds is the system's ladder (YouTube reads it), and
+    each is declared in DEVIATIONS."""
     import type_sites
     found = {}
     for mod in type_sites.SURFACE_MODULES:

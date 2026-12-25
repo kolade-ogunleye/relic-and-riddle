@@ -219,14 +219,12 @@ def test_post_now_names_only_what_will_be_attempted(db, tmp_path, monkeypatch, s
 
 
 @pytest.mark.parametrize("booked, upload, expected", [
-    (("story", "carousel"), True, "; its Stories follow 45 min later and the carousel in its slot."),
-    (("story",), True, "; its Stories follow 45 min later."),
+    (("carousel",), True, "; the carousel in its slot."),
     ((), True, "on Facebook and Instagram."),
-    (("story", "carousel"), False, "on Instagram."),          # only Upload-Post posts Stories and carousels
+    (("carousel",), False, "on Instagram."),          # only Upload-Post posts carousels
 ])
-def test_post_now_names_stories_and_carousel_only_when_booked(db, tmp_path, monkeypatch, booked, upload, expected):
+def test_post_now_names_the_carousel_only_when_booked(db, tmp_path, monkeypatch, booked, upload, expected):
     from src import posting_view, publisher
-    monkeypatch.setattr(config, "STORY_DELAY_MINUTES", 45)
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
     monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: upload)
     monkeypatch.setattr(publisher.InstagramGraphPublisher, "configured", lambda self: True)
@@ -237,13 +235,10 @@ def test_post_now_names_stories_and_carousel_only_when_booked(db, tmp_path, monk
     db.update_run("pb", "scheduled", master_video_path=tmp_path / "pb.mp4")
     db.add_scheduled_post("pb", "reel", "2099-01-01T00:00:00+00:00", ["r.mp4"])
     for kind in booked:
-        if kind == "carousel":
-            db.add_scheduled_post("pb", kind, None, ["x.jpg"], status="waiting")
-        else:
-            db.add_scheduled_post("pb", kind, "2099-01-01T01:00:00+00:00", ["x.jpg"])
+        db.add_scheduled_post("pb", kind, None, ["x.jpg"], status="waiting")
     text, _ = posting_view.confirm_post_now(db, "pb")
     assert expected in text
-    assert ("Stories" in text) == ("story" in booked and upload)
+    assert "Stor" not in text
     assert ("carousel" in text) == ("carousel" in booked and upload)
 
 

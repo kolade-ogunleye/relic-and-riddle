@@ -74,18 +74,17 @@ def _stills_bot(db, monkeypatch, tmp_path, stories, slides):
 
 @pytest.mark.parametrize("dry", [True, False], ids=["dry", "live"])
 def test_qf198_the_review_album_names_only_existing_parts_and_a_dry_run_posts_nothing(db, tmp_path, monkeypatch, dry):
-    """A dry review with two Story frames and no carousel said "Also posted on approval ... 0-slide carousel"."""
+    """A dry review with no carousel said "Also posted on approval ... 0-slide carousel". Story pictures an
+    earlier release drew are in no album."""
     bot, root, assets, albums = _stills_bot(db, monkeypatch, tmp_path, stories=2, slides=0)
     bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=dry)
-    caption = albums[-1][0]["caption"]
-    assert "0-slide" not in caption and "carousel" not in caption
-    if dry:
-        assert caption == "Dry-run preview · 2 Story frames. Nothing is posted."
-    else:
-        assert caption == "Also posted on approval: 2 Story frames"
+    said = json.dumps([[i.get("caption") for i in album] for album in albums], ensure_ascii=False)
+    assert "0-slide" not in said and "carousel" not in said and "Stor" not in said
     bot, root, assets, albums = _stills_bot(db, monkeypatch, tmp_path / "b", stories=1, slides=3)
-    bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=False)
-    assert albums[-1][0]["caption"] == "Also posted on approval: 1 Story frame, then the 3-slide carousel"
+    bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=dry)
+    assert len(albums[-1]) == 3 and albums[-1][0]["caption"] == (
+        "Dry-run preview · the 3-slide carousel. Nothing is posted." if dry else
+        "Also posted on approval: the 3-slide carousel")
 
 
 def test_r6_2_a_failed_short_is_upload_posts_word_on_the_receipt_and_the_card(db, tmp_path, monkeypatch):
@@ -306,21 +305,21 @@ def test_qf194_an_unidentified_exit_makes_no_posting_claim(db, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ QF-196
-def _due_story(live, monkeypatch, files=True):
-    """A published Reel whose Stories booking is due now, its frames on disk (or not)."""
-    from datetime import UTC, datetime, timedelta
+def _due_carousel(live, monkeypatch, files=True):
+    """A published Reel whose carousel has reached its slot, its slides on disk (or not)."""
     root, _ = g2._approved(live.chat)
     live.db.update_run("rev_a", "published", thumbnail_grid_path=root / "thumbnail_cover.jpg")
-    stories = root / "stories"
-    stories.mkdir(exist_ok=True)
-    frames = [stories / "story_01_hook.jpg", stories / "story_02_reveal.jpg"]
+    folder = root / "carousel"
+    folder.mkdir(exist_ok=True)
+    slides = [folder / "carousel_slide_01.jpg", folder / "carousel_slide_02.jpg"]
     if files:
-        for f in frames:
+        for f in slides:
             Image.new("RGB", (4, 4)).save(f)
-    due = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
-    post_id = live.db.add_scheduled_post("rev_a", "story", due, [str(f) for f in frames])
-    from src import release
-    monkeypatch.setattr(release, "story_credit_problems", lambda run_dir: [])
+    else:
+        for f in slides:
+            f.unlink(missing_ok=True)
+    post_id = live.db.add_scheduled_post("rev_a", "carousel", None, [str(f) for f in slides], status="waiting")
+    monkeypatch.setattr(live.co, "_carousel_request", lambda *a, **k: ("caption", ""))
     monkeypatch.setattr(live.co, "_binding_problem", lambda *a, **k: None)
     monkeypatch.setattr(live.co, "_may_post", lambda run_id: True)
     sent = []
@@ -329,23 +328,22 @@ def _due_story(live, monkeypatch, files=True):
         sent.append((kind, list(photos), platforms, retry_tag))
         return live.outcomes.pop(0)
     live.co.publisher.publish_photos = publish_photos
-    post = next(p for p in live.db.list_scheduled_posts(("pending",)) if p["id"] == post_id)
+    post = next(p for p in live.db.list_scheduled_posts(("waiting",)) if p["id"] == post_id)
     return post, sent
 
 
 def _pass(live, post):
-    from datetime import UTC, datetime
-    live.co._post_one_due(post, datetime.now(UTC))
+    live.co._post_photos(post, live.db.get_run(post["run_id"]), "carousel")
 
 
 def _items(db, key):
     return [i for i in notifications.open_items(db) if i["dedupe_key"] == key]
 
 
-def test_qf196_a_missing_booked_story_file_raises_one_incident_linked_to_its_booking(live, monkeypatch):
-    """At a due Story slot with missing files the booking became failed with zero notices."""
+def test_qf196_a_missing_booked_slide_raises_one_incident_linked_to_its_booking(live, monkeypatch):
+    """At a due slot with missing files the booking became failed with zero notices."""
     live.outcomes = []
-    post, sent = _due_story(live, monkeypatch, files=False)
+    post, sent = _due_carousel(live, monkeypatch, files=False)
     _pass(live, post)
     _pass(live, post)   # the posting loop's next pass: still one incident
     booking = next(p for p in live.db.list_scheduled_posts(("failed",)) if p["id"] == post["id"])
@@ -358,8 +356,8 @@ def test_qf196_a_missing_booked_story_file_raises_one_incident_linked_to_its_boo
 
 def test_qf196_an_unconfigured_provider_opens_repair_and_never_offers_retry(live, monkeypatch):
     """An unconfigured upload provider produced Retry; tapping it made zero further provider calls."""
-    live.outcomes = [{"status": "failed", "error": "Upload-Post is not configured (needed for Stories and carousels)"}]
-    post, sent = _due_story(live, monkeypatch)
+    live.outcomes = [{"status": "failed", "error": "Upload-Post is not configured (needed for carousels)"}]
+    post, sent = _due_carousel(live, monkeypatch)
     _pass(live, post)
     [item] = _items(live.db, f"post-failed:{post['id']}")
     actions = [a["callback_data"] for a in item["actions"]]
@@ -374,7 +372,7 @@ def test_qf196_a_recorded_failed_platform_offers_retry_and_it_retries_that_platf
     live.outcomes = [{"status": "failed", "error": "instagram refused", "failed": {"instagram": "refused"},
                       "posted_parts": 0},
                      {"status": "published", "post_urls": {"instagram": "https://i/s"}, "posted_parts": 1}]
-    post, sent = _due_story(live, monkeypatch)
+    post, sent = _due_carousel(live, monkeypatch)
     _pass(live, post)
     [item] = _items(live.db, f"post-failed:{post['id']}")
     assert [a["callback_data"] for a in item["actions"]] == [f"retrypostask:{post['id']}"]
@@ -385,21 +383,21 @@ def test_qf196_a_recorded_failed_platform_offers_retry_and_it_retries_that_platf
 
 
 # ------------------------------------------------------------------------------------------------ QF-195
-def test_qf195_an_uploading_story_beside_a_cancelled_carousel_keeps_each_parts_state(live, monkeypatch):
-    """With a published Reel, an uploading Story and a cancelled carousel, Episode said both followers were cancelled
+def test_qf195_an_uploading_carousel_beside_a_cancelled_tiktok_keeps_each_parts_state(live, monkeypatch):
+    """With a published Reel, an uploading carousel and a cancelled TikTok, Episode said both followers were cancelled
     and offered to book them again."""
     _failed_reel(live, monkeypatch)
     reel = next(p for p in live.db.list_scheduled_posts(("failed",)) if p["kind"] == "reel")
     live.db.update_scheduled_post(reel["id"], "published", detail={"posted_at": "2026-12-01T18:00:00+00:00"})
-    story = live.db.add_scheduled_post("rev_a", "story", "2026-12-01T18:45:00+00:00", [])
-    live.db.update_scheduled_post(story, "posting")
+    tiktok = live.db.add_scheduled_post("rev_a", "tiktok", "2026-12-01T20:00:00+00:00", [])
     car = live.db.add_scheduled_post("rev_a", "carousel", "2026-12-02T18:00:00+00:00", [])
-    live.db.update_scheduled_post(car, "cancelled", detail={"reason": "cancelled by the operator"})
+    live.db.update_scheduled_post(car, "posting")
+    live.db.update_scheduled_post(tiktok, "cancelled", detail={"reason": "cancelled by the operator"})
     text, buttons = live.tap(f"cpost:{live.db.run_key('rev_a')}")
-    assert "cancelled with the failed slot" not in text and "Stories and carousel:" not in text
+    assert "cancelled with the failed slot" not in text and "arousel and TikTok:" not in text
     assert not any(b.startswith(("rebook", "rebookask")) for b in buttons)
     from src.posting_view import STATUS
-    assert f"Stories</b> · {STATUS['posting']}" in text and "Carousel</b> · cancelled" in text
+    assert f"Carousel</b> · {STATUS['posting']}" in text and "TikTok</b> · cancelled" in text
     before = live.db.list_scheduled_posts(("pending", "waiting", "posting", "cancelled"), run_id="rev_a")
     _, asked = live.tap(f"rebookask:{live.db.run_key('rev_a')}")      # an older Book again button
     if any(b.startswith("rebook:") for b in asked):

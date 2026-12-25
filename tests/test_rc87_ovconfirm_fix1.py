@@ -218,25 +218,16 @@ def shape(n):
 
 
 def booked(folder, photos):
-    """What a carousel's caption and a Story's frame check read for `photos` at post time, through their own builders:
-    multi_format.carousel_credits and story_credit_report, on slides and frames drawn before (their layout records)."""
+    """What a carousel's caption and a photo card's credit read for `photos` at post time, through their own builders:
+    multi_format.carousel_credits, on slides drawn before (their layout record), and frame_credit."""
     from src import multi_format, still_layout
     run = folder.parent / "run"
-    slides = []
-    for kind in ("carousel", "stories"):
-        (run / kind).mkdir(parents=True, exist_ok=True)
-        stills = [run / kind / f"{kind}_{i:02d}.jpg" for i, _ in enumerate(photos, 1)]
-        (run / kind / still_layout.SIDECAR).write_text(json.dumps(
-            {still.name: {"recipe": {"photo": str(photo)}} for still, photo in zip(stills, photos, strict=True)}),
-            encoding="utf-8")
-        slides.append(stills)
-    drawn = run / "stories" / "layout.json"
-    if not drawn.is_file():   # each frame's credit as it was drawn: the lines its photo needed then
-        drawn.write_text(json.dumps([{"frame": frame.name, "photo_credit": {
-            "lines": (lines := multi_format.story_credit(photo)["lines"]), "drawn": lines, "fits": True, "px": 26,
-            "complete": True, "contrast": 21.0}} for frame, photo in zip(slides[1], photos, strict=True)]),
-            encoding="utf-8")
-    return multi_format.carousel_credits(slides[0])[0], multi_format.story_credit_report(slides[1])
+    (run / "carousel").mkdir(parents=True, exist_ok=True)
+    stills = [run / "carousel" / f"carousel_{i:02d}.jpg" for i, _ in enumerate(photos, 1)]
+    (run / "carousel" / still_layout.SIDECAR).write_text(json.dumps(
+        {still.name: {"recipe": {"photo": str(photo)}} for still, photo in zip(stills, photos, strict=True)}),
+        encoding="utf-8")
+    return multi_format.carousel_credits(stills)[0], [multi_format.frame_credit(photo)["lines"] for photo in photos]
 
 
 def test_f3_a_source_stating_the_same_author_and_licence_rewords_no_credit_line(tmp_path, monkeypatch):
@@ -245,18 +236,18 @@ def test_f3_a_source_stating_the_same_author_and_licence_rewords_no_credit_line(
     images = [held(n, shape(n)[0], license_url=shape(n)[1] + "/") for n in range(1, count + 1)]
     folder = save_set(tmp_path / "assets" / "01_topic", images)
     photos = [folder / image["file"] for image in images]
-    lines, stories = booked(folder, photos)
+    lines, cards = booked(folder, photos)
     assert len([line for line in lines if line.startswith("\U0001f4f7 Uploader")]) == count
-    assert len(stories["credited"]) == count and stories["problems"] == []
+    assert all(cards) and len(cards) == count
     fingerprint = json.dumps([(im["artist"], im["license"], im["license_url"]) for im in images])
     Commons(monkeypatch, [page(n, *shape(n), artist=SAME_AUTHORS[n % 3].format(n=n)) for n in range(1, count + 1)])
     assert fetch.reconfirm_held({"id": "01_topic"}, tmp_path / "assets")["confirmed"] == count
     after = credits.load_credits(folder)["images"]
     assert all(im["license_verified_at"] for im in after)
-    # post time: 0 credit lines changed (every line changed before), and every Story frame still carries its credit
-    lines_after, stories_after = booked(folder, photos)
+    # post time: 0 credit lines changed (every line changed before), and none of a photo card's
+    lines_after, cards_after = booked(folder, photos)
     assert sum(1 for a, b in zip(lines, lines_after, strict=True) if a != b) == 0 and lines_after == lines
-    assert stories_after == stories
+    assert cards_after == cards
     # the record: licence link (closing slash included) and author exactly as stored; the source replaced nothing
     assert json.dumps([(im["artist"], im["license"], im["license_url"]) for im in after]) == fingerprint
     assert not any("license_verification_replaced" in im for im in after)

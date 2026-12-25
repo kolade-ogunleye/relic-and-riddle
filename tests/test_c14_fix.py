@@ -120,7 +120,7 @@ def _tiktok_run(desk, monkeypatch, tiktok=True, status="publish_unknown"):
     monkeypatch.setattr(desk.co, "_ledger_platforms", lambda: ["facebook", "instagram"], raising=False)
     monkeypatch.setattr(publishable, "tiktok_caption", lambda db, run_id, meta: "ok")
     monkeypatch.setattr(publishable, "tiktok_card_privacy", lambda db, run_id: "SELF_ONLY")
-    run_id, topic, reel, story = g2._unknown_upload(desk)
+    run_id, topic, reel, follower = g2._unknown_upload(desk)
     desk.db.update_run(run_id, status, script_payload={
         "title": "T", "topic_id": topic, "hashtags": ["#Place"],
         "caption": "A long enough caption line about the place here.\n\nWould you go there one day?\n#Place"})
@@ -139,12 +139,12 @@ def test_s2_retry_reel_names_the_tiktok_yes_books_and_tiktok_posts_is_bound(desk
     run_id, key = _tiktok_run(desk, monkeypatch)
     desk.tap(f"pubno:{key}")
     asked = desk.tap(f"retryreelask:{key}")
-    assert "its Stories, carousel and TikTok are booked again after it" in g2._said(asked)
+    assert "its carousel and TikTok are booked again after it" in g2._said(asked)
     yes = g2._yes_in(asked, "retryreel")
     monkeypatch.setattr(config, "TIKTOK_POSTS", False)                   # changed between the question and Yes
     again = desk.tap(yes)
     assert desk.co.publisher.calls == [] and "Nothing was done" in g2._said(again)
-    assert "its Stories and carousel are booked again" in g2._said(again)   # the fresh question, as it is now
+    assert "its carousel is booked again" in g2._said(again)   # the fresh question, as it is now
     monkeypatch.setattr(config, "TIKTOK_POSTS", True)
     asked = desk.tap(f"retryreelask:{key}")
     done = desk.tap(g2._yes_in(asked, "retryreel"))
@@ -164,10 +164,10 @@ def test_s2_retry_reel_without_tiktok_posts_names_no_tiktok_and_books_none(desk,
 def test_s2_book_again_names_the_tiktok_and_its_time_and_the_episode_line_too(desk, monkeypatch):
     run_id, key = _tiktok_run(desk, monkeypatch, status="published")
     text, _ = posting_view.posting_episode(desk.db, run_id)
-    assert "Stories, carousel and TikTok: " in text
+    assert "Carousel and TikTok: " in text
     asked = desk.tap(f"rebookask:{key}")
     said = g2._said(asked)
-    assert "Book Stories, carousel and TikTok again?" in said and "its TikTok for " in said
+    assert "Book carousel and TikTok again?" in said and "Its TikTok is booked for " in said
     desk.tap(g2._yes_in(asked, "rebook"))
     assert len(_pending_tiktoks(desk.db, run_id)) == 1
     # a TikTok you cancelled alone is never named, nor booked
@@ -349,7 +349,7 @@ def test_s5_a_carousels_facebook_retry_waits_for_a_day_without_a_feed_post(revie
 
 # ------------------------------------------------------------------ S6: It didn't post / Back to queue say what stays
 def test_s6_it_didnt_post_and_back_to_queue_say_the_text_post_and_photo_card_stay_with_their_cancel(desk):
-    run_id, topic, reel, story = g2._unknown_upload(desk)
+    run_id, topic, reel, follower = g2._unknown_upload(desk)
     db = desk.db
     text_post = db.add_scheduled_post(run_id, "fb_text", "2026-12-09T14:00:00+00:00", [])
     card = db.add_scheduled_post(run_id, "fb_photo", "2026-12-12T17:00:00+00:00", [])

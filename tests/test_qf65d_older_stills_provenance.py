@@ -1,4 +1,4 @@
-"""QF-65d: an older run's Stories and carousels (stills with no record) are verified against the run's provenance.json
+"""QF-65d: an older run's carousels (stills with no record) are verified against the run's provenance.json
 before they are held off Facebook.
 
 QF-65b holds a record-less still off Facebook (no AI label exists there for photo posts) unless its run's video traces
@@ -100,18 +100,17 @@ def _ledger(run: Path) -> dict:
     return json.loads((run / "provenance.json").read_text(encoding="utf-8"))
 
 
-def _hold(run: Path, kind: str = "story") -> dict:
-    return ai_label.assess_photos(_bare_stills(run, kind))
+def _hold(run: Path) -> dict:
+    return ai_label.assess_photos(_bare_stills(run, "carousel"))
 
 
-@pytest.mark.parametrize("kind", ["story", "carousel"])
-def test_an_older_run_whose_gone_clips_the_ledger_verifies_posts_to_facebook(tmp_path, run_db, monkeypatch, kind):
+def test_an_older_run_whose_gone_clips_the_ledger_verifies_posts_to_facebook(tmp_path, run_db, monkeypatch):
     """The fix: parallax/ is gone, but the ledger binds each gone clip to a credited photo still here, by sha256.
     The post goes to Facebook; Instagram keeps its label (the stills themselves have no record)."""
     run, _ = _older_run(tmp_path, monkeypatch)
     assert not (run / "parallax").exists()
     sent = _capture(monkeypatch)
-    res = _publish(run_db, kind, _bare_stills(run, kind), platforms=["instagram", "facebook"])
+    res = _publish(run_db, "carousel", _bare_stills(run, "carousel"), platforms=["instagram", "facebook"])
     assert res["status"] == "published" and "held_platforms" not in res
     assert "facebook" in _platforms(sent)
     assert all(("is_ai_generated", "true") in s["data"] for s in sent if ("platform[]", "instagram") in s["data"])
@@ -133,9 +132,9 @@ def test_an_older_run_whose_video_has_an_ai_motion_clip_stays_held_and_says_so(t
     entry = next(a for a in _ledger(run)["assets"] if a["file"] == "motion_01.mp4")
     assert entry["origin"] == "source_media" and entry["license"] == "CC BY 4.0"   # the trap the check must see
     sent = _capture(monkeypatch)
-    res = _publish(run_db, "story", _bare_stills(run, "story"), platforms=["instagram", "facebook"])
+    res = _publish(run_db, "carousel", _bare_stills(run, "carousel"), platforms=["instagram", "facebook"])
     why = res.get("held_platforms", {}).get("facebook", "")
-    assert _platforms(sent) == ["instagram", "instagram"]
+    assert _platforms(sent) == ["instagram"]
     assert "from a video showing AI media: AI motion clip (motion_01.mp4" in why
 
 
@@ -145,7 +144,7 @@ def test_with_no_video_record_the_hold_names_the_ai_media_the_ledger_lists(tmp_p
     run, _ = _older_run(tmp_path, monkeypatch, "motion")
     (run / "topic_master.composition.json").unlink()
     why = _hold(run)["facebook_reasons"][0]
-    assert why == ("a still with no record (story_01.jpg) and no video record to judge it by; "
+    assert why == ("a still with no record (carousel_slide_01.jpg) and no video record to judge it by; "
                    "its provenance.json lists AI motion clip (motion_01.mp4)")
 
 

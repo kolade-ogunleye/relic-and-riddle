@@ -37,38 +37,6 @@ def test_title_moves_away_from_busy_detail():
     assert calm_center_y(bottom_busy) == 760
 
 
-def test_story_kicker_alignment(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    hero = tmp_path / "hero.jpg"
-    Image.new("RGB", (1080, 1920), (50, 50, 50)).save(hero)
-    payload = {
-        "title": "Ancient Engineering Marvel",
-        "narration_script": "Carvers started at the top and sculpted 200,000 tons of rock downward.",
-        "first_comment": "How do you think this was engineered?",
-        "hashtags": ["#Archaeology", "#AncientHistory"],
-        "story_slides": [
-            {"kicker": "ANCIENT MARVELS", "line1": "NOT BUILT FROM", "line2": "THE GROUND UP", "body": "Carvers started at the top."}
-        ],
-        "poll": {"options": ["Hand Tools", "Lost Technology"]}
-    }
-    gen = MultiFormatGenerator()
-    slides = gen.generate_story_sequence(hero, payload, tmp_path)
-    assert len(slides) == 1
-    assert Image.open(slides[0]).size == (1080, 1920)
-
-    # Verify multi-platform companion_posting.json
-    import json
-    comp_file = tmp_path / "companion_posting.json"
-    assert comp_file.exists()
-    comp_data = json.loads(comp_file.read_text(encoding="utf-8"))
-    assert "platforms" in comp_data
-    assert "instagram_reels" in comp_data["platforms"]
-    assert "facebook_reels" in comp_data["platforms"]
-    assert "youtube_shorts" in comp_data["platforms"]
-    assert comp_data["platforms"]["youtube_shorts"]["title"] == "Ancient Engineering Marvel"
-    assert comp_data["platforms"]["instagram_reels"]["hashtags"] == ["#Archaeology", "#AncientHistory"]
-
-
 def test_cover_generation_omits_unused_variant_suite(tmp_path):
     hero = tmp_path / "hero.jpg"
     Image.new("RGB", (1080, 1920), (70, 60, 50)).save(hero)
@@ -121,3 +89,22 @@ def test_split_balanced_keeps_words_whole():
     # freeze cycle 5: MORE is a last-resort line end (the one vocabulary), so the break goes after WORK
     assert split_balanced("WHICH TOOK MORE WORK AT KAILASA?") == ("WHICH TOOK MORE WORK", "AT KAILASA?")
     assert split_balanced("WHY?") == ("WHY?", "")
+
+
+def test_the_companion_file_holds_each_platforms_copy_and_no_direction_cue(tmp_path):
+    """companion_posting.json, for posting by hand: written for every run from its copy alone (it was the Story step's
+    until 2026-12-24)."""
+    import json
+
+    from src.multi_format import write_companion
+    payload = {"title": "Ancient Engineering Marvel", "caption": "The room below.",
+               "narration_script": "Carvers started at the top and sculpted 200,000 tons of rock downward.",
+               "first_comment": "How do you think this was engineered?",
+               "hashtags": ["#Archaeology", "#AncientHistory"]}
+    write_companion(tmp_path, payload)
+    made = json.loads((tmp_path / "companion_posting.json").read_text(encoding="utf-8"))
+    assert set(made) == {"first_comment", "platforms", "note"} and not [k for k in made if "stor" in k.lower()]
+    assert set(made["platforms"]) == {"instagram_reels", "facebook_reels", "youtube_shorts"}
+    assert made["platforms"]["youtube_shorts"]["title"] == "Ancient Engineering Marvel"
+    assert made["platforms"]["instagram_reels"]["hashtags"] == ["#Archaeology", "#AncientHistory"]
+    assert "comment" not in made["platforms"]["facebook_reels"]["caption"].lower()

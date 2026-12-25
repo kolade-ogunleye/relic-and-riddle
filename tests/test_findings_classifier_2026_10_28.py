@@ -28,11 +28,6 @@ SCRIPT_TEXTS = [
     ("The narration repeats the phrase 'ancient artisans engineered', 'engineered bronze gearwork', 'gearwork to "
      "track'; say it once (one hedge can cover two related figures) or reword the second, keeping every disputed "
      "fact hedged.", "script.repetition"),
-    # a Story slide's line count says "words": it is the slides (prod #69, dev #105 were script.length)
-    ("Story slide 2's body takes 4 lines on the frame (at most 3); rewrite it in about 9 words (14 now), keeping "
-     "one complete sentence.", "script.slides"),
-    ("Story slide 3's body takes 4 lines on the frame (at most 3); rewrite it in about 10 words (15 now), keeping "
-     "one complete sentence.", "script.slides"),
     ("Narration ends on trailing word 'that'.", "script.trailing_word"),  # dev #1 was script.other
     ("emphasis_words needs 1-3 entries.", "graphics.emphasis_words"),
     ("emphasis word 'Mauritanian desert' does not appear in the narration.", "graphics.emphasis_words"),
@@ -45,7 +40,6 @@ SCRIPT_TEXTS = [
      "somewhere) are not yes/no answers; ask an either/or question the two options answer, e.g. 'Which took more "
      "work?'.", "script.poll"),
     ("Contains pseudo-archaeology trope 'extraterrestrial'.", "script.trope"),
-    ("Expected 3 story slides, got 2.", "script.slides"),
     ("2 untraceable claim(s): 'Kailasa is the world's largest rock-cut temple.'", "script.facts"),
 ]
 

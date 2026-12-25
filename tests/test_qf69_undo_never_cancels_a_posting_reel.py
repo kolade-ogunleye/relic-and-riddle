@@ -38,8 +38,8 @@ def _booked(db, tmp_path, run_id="qf69", status="scheduled"):
                   script_payload={"title": "Kailasa", "origin": "gemini-free"})
     slot = datetime.now(UTC) + timedelta(hours=3)
     reel = db.add_scheduled_post(run_id, "reel", slot.isoformat(), [])
-    story = db.add_scheduled_post(run_id, "story", (slot + timedelta(minutes=45)).isoformat(), ["s1.jpg"])
-    return run_id, reel, story
+    tiktok = db.add_scheduled_post(run_id, "tiktok", (slot + timedelta(hours=2)).isoformat(), [])
+    return run_id, reel, tiktok
 
 
 def _coordinator(db):
@@ -56,11 +56,11 @@ def _status(db, post_id):
 
 @pytest.mark.parametrize("posting", ["publishing", "published", "publish_unknown"])
 def test_cancelling_a_reel_that_began_to_post_is_refused_and_changes_nothing(db, tmp_path, posting):
-    run_id, reel, story = _booked(db, tmp_path)
+    run_id, reel, tiktok = _booked(db, tmp_path)
     db.update_run(run_id, posting)                 # the upload has begun (or ended) since the booking was read
     reply = _coordinator(db).cancel_post(reel)
     assert reply.startswith("⏹ Not cancelled")
-    assert _status(db, reel) == "pending" and _status(db, story) == "pending"
+    assert _status(db, reel) == "pending" and _status(db, tiktok) == "pending"
     assert db.get_run(run_id)["status"] == posting
 
 
@@ -72,10 +72,10 @@ def test_a_recorded_live_publication_refuses_the_cancel(db, tmp_path):
 
 
 def test_a_cancel_before_posting_cancels_the_reel_and_its_followers(db, tmp_path):
-    run_id, reel, story = _booked(db, tmp_path)
+    run_id, reel, tiktok = _booked(db, tmp_path)
     reply = _coordinator(db).cancel_post(reel)
     assert reply.startswith("⏹ Booking cancelled")
-    assert _status(db, reel) == "cancelled" and _status(db, story) == "cancelled"
+    assert _status(db, reel) == "cancelled" and _status(db, tiktok) == "cancelled"
     assert db.get_run(run_id)["status"] == "simulated"
 
 
@@ -169,7 +169,7 @@ def _poster(c, reel, run_id, outcome):
 def test_threads_a_cancel_during_the_checks_before_the_claim_cancels_and_nothing_is_uploaded(db, tmp_path):
     """Real threads: the poster holds the run's upload lock through its release checks; the operator's cancel lands
     then. It cancels (nothing has posted), and the poster's claim refuses the cancelled booking."""
-    run_id, reel, story = _booked(db, tmp_path)
+    run_id, reel, tiktok = _booked(db, tmp_path)
     c = _uploadable(db, tmp_path, _coordinator(db))
     checking, go, outcome = threading.Event(), threading.Event(), {}
 
@@ -185,7 +185,7 @@ def test_threads_a_cancel_during_the_checks_before_the_claim_cancels_and_nothing
     worker.join(10)
     assert reply.startswith("⏹ Booking cancelled")
     assert isinstance(outcome.get("error"), ValueError) and "booking was cancelled" in str(outcome["error"])
-    assert c.uploads == [] and _status(db, reel) == "cancelled" and _status(db, story) == "cancelled"
+    assert c.uploads == [] and _status(db, reel) == "cancelled" and _status(db, tiktok) == "cancelled"
     assert db.get_run(run_id)["status"] == "simulated"
 
 
@@ -213,10 +213,10 @@ def test_threads_a_cancel_once_the_upload_began_is_refused_and_the_booking_stays
 
 
 def _read_then_cancel(db, tmp_path, c):
-    run_id, reel, story = _booked(db, tmp_path)
+    run_id, reel, tiktok = _booked(db, tmp_path)
     post = next(p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel")
     assert c.cancel_post(reel).startswith("⏹ Booking cancelled")
-    return run_id, reel, story, post
+    return run_id, reel, tiktok, post
 
 
 def test_a_missed_slot_reschedule_never_brings_back_a_booking_cancelled_after_the_pass_read_it(db, tmp_path,
@@ -226,10 +226,10 @@ def test_a_missed_slot_reschedule_never_brings_back_a_booking_cancelled_after_th
     monkeypatch.setattr(c, "_reel_slot", lambda rid, after, days: datetime.now(UTC) + timedelta(days=1), raising=False)
     notices = []
     monkeypatch.setattr(main, "_notice", lambda owner, text, **k: notices.append(text))
-    _, reel, story, post = _read_then_cancel(db, tmp_path, c)
+    _, reel, tiktok, post = _read_then_cancel(db, tmp_path, c)
     post["due_at"] = (datetime.now(UTC) - main.MISSED_SLOT_GRACE - timedelta(hours=1)).isoformat()
     c._post_one_due(post, datetime.now(UTC))
-    assert _status(db, reel) == "cancelled" and _status(db, story) == "cancelled"
+    assert _status(db, reel) == "cancelled" and _status(db, tiktok) == "cancelled"
     assert not db.booking_open(reel) and notices == []
 
 

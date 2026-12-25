@@ -16,7 +16,6 @@ from src.multi_format import (
     facebook_collage_report,
     facebook_pick,
     platform_encode,
-    poll_room_box,
     range_figure,
     typeset,
     warm_ground,
@@ -35,81 +34,10 @@ def _photo(path: Path, colour, size=(1200, 1600), top=None) -> Path:
     return path
 
 
-def _frame(tmp_path, slide, i, poll=None, colour=(120, 110, 95)):
-    photo = _photo(tmp_path / f"s{i}.jpg", colour, (1080, 1920))
-    return M()._render_story_frame(photo, slide, i, 3, poll or {})
-
-
 # ---------------------------------------------------------------- Stories
 
 POLL = {"question": "Would you hide underground for weeks?", "options": ["Yes", "No"]}
 QUESTION = {"kicker": "YOUR TURN", "line1": "WOULD YOU HIDE", "line2": "DOWN THERE?", "body": "Context only."}
-
-
-def test_the_poll_room_is_igs_sticker_footprint_centred_on_the_text_column(tmp_path) -> None:
-    _, lay = _frame(tmp_path, QUESTION, 2, POLL, colour=(200, 200, 200))
-    room = lay.meta["poll_sticker_room"]
-    assert room[2] - room[0] == multi_format.STORY_STICKER_W == 760 and room[3] - room[1] == 300
-    centre = multi_format.STORY_MARGIN + multi_format.story_body_width() / 2
-    assert abs((room[0] + room[2]) / 2 - centre) <= 1
-    assert poll_room_box(room[1]) == tuple(room)
-
-
-@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
-def test_the_poll_room_sits_on_a_feathered_band_not_a_hard_edged_box(tmp_path) -> None:
-    im, lay = _frame(tmp_path, QUESTION, 2, POLL, colour=(200, 200, 200))
-    x0, y0, x1, y1 = lay.meta["poll_sticker_room"]
-    g = np.asarray(im.convert("L"), dtype=np.float32)
-    inside = g[y0 + 4:y1 - 4, x0 + 4:x1 - 4]
-    assert np.percentile(inside, 95) <= 100                  # deep enough for the white sticker (about L* 40)
-    # No box: a band across the frame, so left and right of the room match it, and its edges fade, not step.
-    mid = (y0 + y1) // 2
-    assert abs(g[mid, 20] - g[mid, (x0 + x1) // 2]) < 6 and abs(g[mid, 1060] - g[mid, (x0 + x1) // 2]) < 6
-    below = g[y1:y1 + 140, 40]
-    assert np.abs(np.diff(below)).max() < 8                  # feathered over ~120 px under the room
-
-
-def test_no_poll_room_is_written_now_the_poll_frame_is_cut(tmp_path) -> None:
-    # Until QF-80 the poll frame's sticker room was written for the operator; the frame is no longer made.
-    photos = [_photo(tmp_path / f"p{i}.jpg", c, (1080, 1920)) for i, c in enumerate([(90, 80, 70), (60, 70, 90), (200, 200, 200)])]
-    payload = {"story_slides": [
-        {"kicker": "DID YOU KNOW?", "line1": "ONE MAN KNOCKED", "line2": "THROUGH HIS WALL", "body": "Cappadocia, 1963."},
-        {"kicker": "WHAT HE FOUND", "line1": "AN UNDERGROUND CITY", "line2": "~280 FEET DEEP", "body": "Stables and wells."},
-        QUESTION], "poll": POLL, "narration_script": "It was about 280 feet deep."}
-    payload = signed(payload)
-    M().generate_story_sequence(photos[0], payload, tmp_path / "run", scene_images=photos)
-    manifest = json.loads((tmp_path / "run" / "companion_posting.json").read_text(encoding="utf-8"))
-    layout = json.loads((tmp_path / "run" / "stories" / "layout.json").read_text(encoding="utf-8"))
-    assert "story_poll_sticker" not in manifest and manifest["story_frames"] == ["story_01_hook.jpg", "story_02_reveal.jpg"]
-    assert [e["frame"] for e in layout] == manifest["story_frames"] and not any(e.get("poll_sticker_room") for e in layout)
-
-
-def test_every_frame_sets_its_kicker_at_one_top_y(tmp_path) -> None:
-    slides = [{"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."},
-              {"kicker": "WHAT HE FOUND", "line1": "A CITY", "line2": "UNDER THE FIELDS", "body": "A longer body here."},
-              QUESTION]
-    colours = [(30, 30, 30), (230, 230, 230), (120, 110, 95)]   # busy and calm photos no longer move it
-    tops = []
-    for i, (s, c) in enumerate(zip(slides, colours)):
-        _, lay = _frame(tmp_path, s, i, POLL if i == 2 else None, colour=c)
-        tops.append(next(e["box"][3] for e in lay.elements if e["name"] == "kicker"))
-    # changed pin (layout c8 round 4, 2026-12-01, rulings L2 and review F4): the zoned Story sets its block under the
-    # photo zone's band edge, one of TWO positions; busy and calm photos still never move it
-    if lay.meta.get("zones", {}).get("mode") == "zoned":
-        assert len({round(t / 3) for t in tops}) <= 2
-        return
-    assert max(tops) - min(tops) <= 2
-
-
-def test_the_reveal_sets_qualifier_and_unit_as_one_matched_bone_pair(tmp_path) -> None:
-    slide = {"kicker": "WHAT HE FOUND", "line1": "AN UNDERGROUND CITY", "line2": "~280 FEET DEEP", "body": "Stables."}
-    _, lay = _frame(tmp_path, slide, 1)
-    q, fig, unit = (lay.plates[n][0] for n in ("figure_qualifier", "figure", "figure_unit"))
-    assert q.font.size == unit.font.size and q.font.path == unit.font.path      # one face, one size
-    # cycle 0 round 8 (operator ruling 8): the number and its unit gold, the qualifier and the dimension word bone
-    assert q.fill == brand.BONE and fig.fill == brand.GOLD and unit.fill == brand.GOLD and unit.text == "FT"
-    assert [p.text for p in lay.plates["figure_unit"]] == ["FT", "DEEP"] and lay.plates["figure_unit"][1].fill == brand.BONE
-    assert unit.box[1] - fig.box[3] <= 40 and fig.box[1] - q.box[3] <= 40          # tightened around the numeral
 
 
 # ---------------------------------------------------------------- carousel
@@ -251,16 +179,11 @@ def test_display_typography_changes_glyphs_never_words() -> None:
     assert typeset("the '60s") == "the ’60s"
 
 
-def test_slides_and_frames_draw_the_typeset_glyphs(photos, tmp_path, monkeypatch) -> None:
-    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
-    # the Story body typeset here is drawn on a reveal frame (the hook's pointer leaves no room for one)
+def test_slides_draw_the_typeset_glyphs(photos, tmp_path, monkeypatch) -> None:
     card = {"heading": "EARTH'S MARVELS", "body": "Rocks cooled 94 - 104 million years ago..."}
     _, lay = M()._render_carousel_slide("editorial_split", photos[0], photos[1], card, 3, 7, {}, "", False, subject="S")
     drawn = " ".join(p.text for ps in lay.plates.values() for p in ps)
     assert "EARTH’S" in drawn and "'" not in drawn and "94–104" in drawn
-    _, st = _frame(tmp_path, {"kicker": "IT'S OLD", "line1": "EARTH'S EYE", "line2": "SEEN...", "body": "It's 94 - 104 Ma."}, 1)
-    drawn = " ".join(p.text for ps in st.plates.values() for p in ps)
-    assert "'" not in drawn and "…" in drawn and "94–104" in drawn
 
 
 # ---------------------------------------------------------------- Facebook collage gate

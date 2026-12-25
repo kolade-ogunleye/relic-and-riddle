@@ -246,7 +246,7 @@ def test_the_slots_card_is_written_drawn_checked_and_put_on_its_review_card(setu
     assert entry["recipe"]["card"]["body"] == OVERLAY
     body = next(e for e in entry["elements"] if e["name"] == "body")
     assert body["contrast"] >= 4.5 and d["contrast_min"] >= 4.5
-    # the credit as Stories set it, the licence string word for word, a CC BY-SA photo's card under CC BY-SA
+    # the credit as its licence asks it, the licence string word for word, a CC BY-SA photo's card under CC BY-SA
     assert d["license"] == "CC BY-SA 3.0" and d["share_alike"] is True
     assert pc.credit_problems(entry, d["photo"], d["text"]) == []
     credit = d["credit"]
@@ -441,10 +441,10 @@ def test_cancelling_the_reel_says_the_photo_card_stays_and_offers_its_cancel(set
 
 
 def test_a_credit_wrapped_inside_an_address_is_still_the_photos_credit_and_a_changed_one_is_not(setup, tmp_path):
-    from src.multi_format import story_credit
+    from src.multi_format import frame_credit
     topic = setup.list_all_topics()[0]["id"]
     photo = str(tmp_path / "assets" / topic / "01_commons.jpg")
-    lines = story_credit(photo)["lines"]
+    lines = frame_credit(photo)["lines"]
     address = lines[0].index("commons.wikimedia.org") + 30   # a line broken inside the page's address (QF-126c)
     drawn = [lines[0][:address], lines[0][address:], *lines[1:]]
     entry = {"recipe": {"credit_place": "image", "credit_drawn": drawn}}
@@ -477,7 +477,7 @@ def test_a_credit_that_fails_after_the_platform_re_encode_goes_to_the_caption(se
     assert [t["fill"] for t in recipe["credit_trials"]] in (["STONE_LT", "BONE"], ["STONE_LT"])
     assert not any(e["name"] == "photo_credit" for e in entry["elements"]) and entry["problems"] == []
     text = pc.with_credit(recipe["credit"], "The caption.")
-    assert pc.credit_problems(entry, photo, text) == [] and multi_format.story_credit(photo)["share_alike"]
+    assert pc.credit_problems(entry, photo, text) == [] and multi_format.frame_credit(photo)["share_alike"]
 
 
 def test_the_card_is_drawn_from_the_photo_with_its_faces_blurred(setup, monkeypatch, tmp_path):
@@ -609,11 +609,9 @@ def test_a_photo_sharing_only_the_topics_common_words_shows_the_topic_not_the_fa
     assert pc.best_photo(fact, [entry], set()) is entry
 
 
-def test_a_card_credit_needs_its_page_and_licence_address_not_a_story_frame_fit(setup, monkeypatch, tmp_path):
-    from src import multi_format
+def test_a_card_credit_needs_its_page_and_licence_address(setup, monkeypatch, tmp_path):
     db = setup
     run = db.get_run(_run(db))
-    monkeypatch.setattr(multi_format, "story_credit_fits", lambda *a, **k: False)   # too long for a Story frame
     assert [Path(p["path"]).name for p in pc.fitting_photos(db, run, run["topic_id"])[0]] == [
         "01_commons.jpg", "02_commons.jpg"]
     folder = tmp_path / "assets" / run["topic_id"]
@@ -646,10 +644,10 @@ def test_a_credit_that_fits_on_the_card_is_drawn_only_when_it_clears_the_gate_af
 
 
 def test_credit_refusals_a_by_sa_card_unmarked_and_a_caption_head_that_is_not_the_credit(setup, tmp_path):
-    from src.multi_format import story_credit
+    from src.multi_format import frame_credit
     topic = setup.list_all_topics()[0]["id"]
     photo = str(tmp_path / "assets" / topic / "01_commons.jpg")
-    lines = story_credit(photo)["lines"]
+    lines = frame_credit(photo)["lines"]
     unmarked = {"recipe": {"credit_place": "image", "credit_drawn": lines[:1]}}
     assert any("not marked CC BY-SA" in p for p in pc.credit_problems(unmarked, photo))
     head = {"recipe": {"credit_place": "caption"}}

@@ -473,9 +473,8 @@ def test_a_decided_card_without_the_line_changes_no_post_s_ai_label(tmp_path, se
 
 
 def test_a_carousel_drawn_at_its_slot_is_not_claimed_by_the_cards_photo_line():
-    """Port onto QF-81: a planned carousel has no slides at review, so the card's photo assessment holds the Stories
-    only; the line names the Stories (the slot labels the carousel from its slides, and its alert names a Facebook
-    hold), and it is never longer than the line it replaces."""
+    """Port onto QF-81: a planned carousel has no slides at review: the slot labels it from its slides, and the slot's
+    alert names a Facebook hold, so the card says nothing of it yet."""
     from src.telegram_bot import _ai_label_line
     label = {"on": True, "ai_media": False, "unknown": False, "setting": True, "reasons": ["synthetic narration (setting)"],
              "ai_reasons": [], "unknown_reasons": []}
@@ -485,5 +484,5 @@ def test_a_carousel_drawn_at_its_slot_is_not_claimed_by_the_cards_photo_line():
     for brief in (False, True):
         drawn = _ai_label_line({"ai_label": label, "ai_label_photos": photos}, brief=brief)
         at_slot = _ai_label_line({"ai_label": label, "ai_label_photos": photos, "carousel_at_slot": True}, brief=brief)
-        assert "Stories/carousel" in drawn and "Stories/carousel" not in at_slot and "Stories" in at_slot
+        assert "arousel" in drawn and "arousel" not in at_slot and "Stor" not in drawn + at_slot
         assert len(at_slot) <= len(drawn)

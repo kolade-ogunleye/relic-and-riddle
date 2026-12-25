@@ -53,7 +53,7 @@ def _kinds_and_canvases() -> list[str]:
         out += [f"design_cards.{name}:{c}" for c, s in CANVAS.items() if s in canv]
     out += [f"graphics.{name}:{c}" for name in _entries(graphics, "render_") for c in CANVAS]
     out += [f"{m}.render:{c}" for m in ("then_now", "callouts") for c in CANVAS]
-    out += ["story.frame:tall", "youtube_thumbnail.render:wide", "end_card.frames:tall", "end_card.frames:wide",
+    out += ["youtube_thumbnail.render:wide", "end_card.frames:tall", "end_card.frames:wide",
             "end_card.loop_bridge:tall", "captions.build_subtitles:tall", "captions.build_subtitles:wide"]
     return out
 
@@ -61,7 +61,7 @@ def _kinds_and_canvases() -> list[str]:
 def registry() -> list[str]:
     """"<kind>:<canvas>" for every surface variant the code declares, and "<kind>[<branch>]:<canvas>" for each
     data-driven branch of it (cycle 0 round 7, sweep-paths #4: the kinds alone left out the 2-4-event timelines, the
-    range cards, the Story hero and credit, the water and neighbour names, the reconstruction badge and the loop
+    range cards, the water and neighbour names, the reconstruction badge and the loop
     bridge's variants, whose sizes no declaration ever saw)."""
     out = []
     table = branches()
@@ -255,15 +255,6 @@ def _callouts(ctx, size):
     callouts.render(photo, kept, ctx.tmp / f"co{w}.mp4", width=w, height=h, reveal=[0.6, 2.2])
 
 
-def _story(ctx, size):
-    from src.multi_format import MultiFormatGenerator
-    gen = MultiFormatGenerator()
-    slides = [{"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."},
-              {"kicker": "WHAT HE FOUND", "line1": "A CITY", "line2": "UNDER THE FIELDS", "body": "A longer body."}]
-    for i, s in enumerate(slides):
-        gen._render_story_frame(ctx.flat, s, i, 3, {})
-
-
 def _youtube(ctx, size):
     from src import youtube_thumbnail
     youtube_thumbnail.render(Image.open(ctx.flat), {"title": "THE EYE OF THE SAHARA"}, meta={})
@@ -364,35 +355,6 @@ def _scale(fact):
         from src import graphics
         graphics.render_scale(fact, ctx.tmp / f"sc_{size[0]}.mp4", width=size[0], height=size[1])
     return go
-
-
-def _story_slide(slide, i, count, poll=None, credited=False):
-    """One Story frame; `credited`: its photo carries a CC BY-SA credits.json entry (the credit at its foot)."""
-    def go(ctx, size):
-        from src.multi_format import MultiFormatGenerator
-        photo = ctx.flat
-        if credited:
-            folder = ctx.tmp / "credited"
-            folder.mkdir(exist_ok=True)
-            photo = folder / "vault.jpg"
-            Image.open(ctx.flat).save(photo)
-            (folder / "credits.json").write_text(json.dumps({"images": [{
-                "file": photo.name, "artist": "Ann Lee", "title": "File:Vault beneath the old city.jpg",
-                "license": "CC BY-SA 4.0", "attribution_required": True,
-                "source_url": "https://commons.wikimedia.org/wiki/File:Vault_beneath_the_old_city.jpg",
-                "license_url": "https://creativecommons.org/licenses/by-sa/4.0/"}]}), encoding="utf-8")
-        MultiFormatGenerator()._render_story_frame(photo, slide, i, count, poll or {})
-    return go
-
-
-def _story_copy_check(ctx, size):
-    """The Story's copy check: script_engine.validate_structure measures each Story body as the frame sets it
-    (multi_format.story_body_lines), here on the committed Derinkuyu script."""
-    from src.models import ScriptPackage
-    from src.script_engine import validate_structure
-    data = json.loads((ROOT / "data" / "scripts" / "derinkuyu_underground_city.json").read_text(encoding="utf-8"))
-    validate_structure(ScriptPackage.model_validate({k: v for k, v in data.items()
-                                                     if k in ScriptPackage.model_fields and not k.startswith("_")}))
 
 
 def _illustrated_cover(style):
@@ -624,20 +586,6 @@ def branches() -> dict[str, dict[str, Callable]]:
                                 "home_plate": _seeded(_on_world("map", _same_geo), {
                                     "country": (float("inf"), 4.43, "video_platform", 1)})},
         "graphics.render_route": {"coast": _on_world("route", _coast_geo)},
-        "story.frame": {
-            "hero": _story_slide({"kicker": "UNDERGROUND", "line1": "280 FEET", "line2": "BELOW THE HILL",
-                                  "body": "An old room lies underground."}, 1, 3),
-            "hero_qualifier": _story_slide({"kicker": "UNDERGROUND", "line1": "ABOUT 280 FEET",
-                                            "line2": "BELOW THE HILL", "body": "An old room lies underground."}, 1, 3),
-            "hero_range": _story_slide({"kicker": "HOW OLD", "line1": "94–104 MILLION YEARS OLD",
-                                        "line2": "THE RINGS", "body": "The rock is older than the desert."}, 1, 3),
-            "credit": _story_slide({"kicker": "WHAT LIES BELOW", "line1": "OLD ROOMS", "line2": "UNDER THE HILL",
-                                    "body": "Stone rooms lie beneath the fields."}, 1, 3, credited=True),
-            "poll": _story_slide({"kicker": "YOUR VERDICT", "line1": "AN OLD CITY", "line2": "UNDER THE HILL",
-                                  "body": "Which room came first?"}, 2, 3,
-                                 {"question": "Which room came first?", "options": ["The old room", "The new room"]}),
-            "copy_check": _story_copy_check,
-        },
         "end_card.frames": {"credits_slots": _only("wide", _end_screen(credits=True, slot_frames=True)),
                             "no_handoff": _only("wide", _end_screen(handoff=False))},
         "end_card.loop_bridge": {"plain": _loop_bridge(line=False), "follow": _loop_bridge(follow=True)},
@@ -712,7 +660,7 @@ def inputs() -> dict[str, Callable]:
                 for c in ("instagram", "facebook")})
     out.update({f"design_cards.{n}": _card_plan(n) for n in _entries(design_cards, "plan_") if n in CARD_PLANS})
     out.update({f"graphics.{n}": _graphic(n) for n in _entries(graphics, "render_") if n in GRAPHIC_INPUTS})
-    out.update({"then_now.render": _then_now, "callouts.render": _callouts, "story.frame": _story,
+    out.update({"then_now.render": _then_now, "callouts.render": _callouts,
                 "youtube_thumbnail.render": _youtube, "end_card.frames": _end_card,
                 "end_card.loop_bridge": _loop_bridge(), "captions.build_subtitles": _captions})
     return out

@@ -1,7 +1,7 @@
 """Lane C cycle 4: script-side copy items (cycle 3 lander rulings), no API call.
 
 (a) The writer is held to signed or hedged figures upstream, so the draw-time figure gate (visual_engine.gate_drawn)
-rarely fires: every carousel slide, Story frame and poll question is read at draft time by the gate itself over the
+rarely fires: every carousel slide and poll question is read at draft time by the gate itself over the
 gate's own evidence (script_engine.drawn_figure_problems), and the headline check reads the same evidence (slides and
 Stories are derived copy, never evidence). A finding gets the copy edit and never blocks a draft.
 (b) No prompt exempts titles or covers from hedging (the fact-review prompt's "not statistical assertions" framing is
@@ -35,12 +35,8 @@ def _slide(heading, body=""):
     return SimpleNamespace(heading=heading, body=body)
 
 
-def _frame(line1="", line2="", body=""):
-    return SimpleNamespace(kicker="", line1=line1, line2=line2, body=body)
-
-
-def _pkg(slides=(), frames=(), poll="", title="", cover=("", "", "", ""), **extra):
-    return SimpleNamespace(narration_script=NARRATION, carousel_slides=list(slides), story_slides=list(frames),
+def _pkg(slides=(), poll="", title="", cover=("", "", "", ""), **extra):
+    return SimpleNamespace(narration_script=NARRATION, carousel_slides=list(slides),
                            poll=SimpleNamespace(question=poll, options=["A", "B"]), title=title, caption="",
                            thumbnail=SimpleNamespace(**dict(zip(("eyebrow", "line1", "line2", "tagline"), cover))),
                            **extra)
@@ -65,14 +61,13 @@ def test_a_slide_figure_the_draw_gate_would_withhold_is_a_draft_finding(slide, w
 def test_a_signed_or_hedged_figure_passes_and_nothing_is_written_for_it():
     ok = [_slide("AN ESTIMATED 73-DAY SIEGE", "By one estimate, the siege lasted 73 days."),
           _slide("THE HALL", "It runs between 40 and 42 meters."), _slide("THE VAULT", "It held over 900 crates.")]
-    assert drawn_figure_problems(_pkg(ok, [_frame("OVER 900 CRATES", "IN ONE VAULT")]), SHEET) == []
+    assert drawn_figure_problems(_pkg(ok), SHEET) == []
 
 
-def test_story_frames_and_the_poll_are_read_like_the_deck():
-    found = drawn_figure_problems(_pkg(frames=[_frame("A 73-DAY SIEGE", "THE CITY FELL")],
-                                       poll="Could 1,000 crates fit?"), SHEET)
-    assert [p.split(":")[0] for p in found] == [DRAWN_FIGURE_PROBLEM + "Story slide 1", DRAWN_FIGURE_PROBLEM + "poll"]
-    assert copy_problem_fields(found[0], None) == ("story_slides",) and copy_problem_fields(found[1], None) == ("poll",)
+def test_the_poll_is_read_like_the_deck():
+    found = drawn_figure_problems(_pkg(poll="Could 1,000 crates fit?"), SHEET)
+    assert [p.split(":")[0] for p in found] == [DRAWN_FIGURE_PROBLEM + "poll"]
+    assert copy_problem_fields(found[0], None) == ("poll",)
 
 
 def test_a_finding_goes_to_the_copy_edit_and_never_blocks_a_draft():
@@ -89,26 +84,24 @@ def test_without_a_verified_sheet_nothing_is_judged():
 
 
 def test_the_draft_check_reads_the_draw_gates_evidence_never_derived_copy():
-    """Slides and Stories are derived copy at draw time (visual_engine.EVIDENCE_KEYS): a headline figure only a slide
+    """Slides are derived copy at draw time (visual_engine.EVIDENCE_KEYS): a headline figure only a slide
     states is not signed at draft time either."""
     slides = [_slide("THE VAULT", "Its door weighed 12 tonnes.")]
-    payload = script_engine._evidence_payload(_pkg(slides, [_frame("12 TONNES")]), SHEET)
+    payload = script_engine._evidence_payload(_pkg(slides), SHEET)
     assert set(payload) <= set(visual_engine.EVIDENCE_KEYS) and "carousel_slides" not in payload
-    pkg = _pkg(slides, [_frame("12 TONNES")], title="The 12-Tonne Door")
+    pkg = _pkg(slides, title="The 12-Tonne Door")
     assert any(p.startswith(script_engine.HEADLINE_PROBLEM + "title") for p in headline_problems(pkg, SHEET))
     pkg = _pkg(slides, title="A Hall 40 to 42 Meters Long")
     assert headline_problems(pkg, SHEET) == []
 
 
 def test_every_drawn_deck_field_is_read():
-    """The fields the draft check reads are the ones the deck and the Story gate (multi_format.gate_deck calls)."""
+    """The fields the draft check reads are the ones the deck gates (multi_format.gate_deck)."""
     import inspect
 
     from src import multi_format
-    src = inspect.getsource(multi_format)
-    assert 'gate_deck(slides_data, None, script_payload, "Story", ("line1", "line2", "body")' in src
     assert dict((k, f) for k, _l, f in script_engine.DRAWN_FIGURE_FIELDS) == {
-        "carousel_slides": ("heading", "body"), "story_slides": ("line1", "line2", "body")}
+        "carousel_slides": ("heading", "body")}
     assert inspect.signature(multi_format.gate_deck).parameters["fields"].default == ("heading", "body")
 
 
@@ -144,12 +137,12 @@ def test_the_writer_and_the_edit_rebuild_a_headline_whose_figure_is_left_out():
     for name in ("writer", "writer (verified)", "copy edit"):
         assert HEADLINE_RECAST in PROMPTS[name], name
     for name in ("writer", "writer (verified)"):
-        assert PROMPTS[name].count("never a figure only the") == 2, name   # the deck and the Story
+        assert PROMPTS[name].count("never a figure only the") == 1, name   # the deck
         fields = {f for _t, f, _s, _c in string.Formatter().parse(PROMPTS[name]) if f}
         PROMPTS[name].format(**{f: "x" for f in fields})                 # still a valid template
     # the copy edit reads the field rules from the writer's prompt: the slide rule reaches it
-    rules = script_engine._field_rules(("carousel_slides", "story_slides"))
-    assert rules.count("never a figure only the") == 2
+    rules = script_engine._field_rules(("carousel_slides",))
+    assert rules.count("never a figure only the") == 1
 
 
 def test_a_headline_finding_carries_the_recast_instruction():

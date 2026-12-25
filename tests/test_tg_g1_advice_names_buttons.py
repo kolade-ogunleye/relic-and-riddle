@@ -94,14 +94,14 @@ def test_a_blocked_reel_booking_and_its_episode(chat, reason):
 
 
 @pytest.mark.parametrize("reason", REASONS)
-def test_stories_after_the_live_reel(chat, reason):
+def test_a_carousel_after_the_live_reel(chat, reason):
     root = REASONS[reason](chat)
     chat.db.update_run("rev_a", "published")
     slot = datetime.now(UTC) - timedelta(minutes=1)
-    chat.db.add_scheduled_post("rev_a", "story", slot.isoformat(),
-                               sorted(str(p) for p in (root / "stories").glob("story_*.jpg")))
+    post = chat.db.add_scheduled_post("rev_a", "carousel", slot.isoformat(), [str(root / "thumbnail_cover.jpg")])
     co = _posting(chat)
-    co.post_due(now=slot + timedelta(minutes=1))
+    booking = next(p for p in chat.db.list_scheduled_posts(("pending",)) if p["id"] == post)
+    co._post_photos(booking, chat.db.get_run("rev_a"), "carousel")
     said = [a for a in co.alerts if "not posted" in a[0]]
     assert said, co.alerts
     advice_names_its_buttons(*said[-1])

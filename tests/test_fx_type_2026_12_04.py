@@ -35,35 +35,6 @@ def test_s4_block_gap_is_one_value_for_both_lockup_forms():
     assert t1[-1]["gap"] == cd.TITLE_BLOCK_GAP
 
 
-def _story_lay(tmp_path, slide, i=1):
-    from src import multi_format
-    photo = tmp_path / "p.jpg"
-    Image.new("RGB", (1620, 2880), (120, 112, 100)).save(photo, quality=90)
-    return multi_format.MultiFormatGenerator()._render_story_frame(photo, slide, i, 2, {})[1]
-
-
-def test_s2_story_title_lone_last_row_is_rebroken_as_one_heading(tmp_path):
-    # the board's Nazca Story reveal (run 1793247464): WOODEN STAKES / FOUND (a one-word last row, balance 0.38)
-    lay = _story_lay(tmp_path, {"kicker": "SIMPLE TOOLS", "line1": "WOODEN STAKES", "line2": "FOUND",
-                                "body": "Cords and stakes were enough."})
-    title = next(b for b in lay.meta["line_records"] if b["role"] == "title")
-    assert title["lines"] == ["WOODEN", "STAKES FOUND"]
-    assert not title["faults"]
-    assert lay.meta["title_rebreak"]["ruled"] == ["WOODEN STAKES", "FOUND"]
-    # each word keeps its field's colour: the payoff field gold, the first bone
-    fills = {p.text: tuple(p.fill)[:3] for k in ("title_1", "title_2") for p in lay.plates[k]}
-    assert fills["WOODEN"] == fills["STAKES"] != fills["FOUND"]
-    assert [p.text for p in lay.plates["title_2"]] == ["FOUND"]
-
-
-def test_s2_a_balanced_two_field_title_is_not_rebroken(tmp_path):
-    lay = _story_lay(tmp_path, {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE",
-                                "body": "A ring seen from space."}, i=0)
-    title = next(b for b in lay.meta["line_records"] if b["role"] == "title")
-    assert title["lines"] == ["THE DESERT EYE", "SEEN FROM SPACE"]
-    assert "title_rebreak" not in lay.meta
-
-
 def test_s2_line_record_reports_a_display_blocks_lone_last_row():
     from src import line_policy
     blk = line_policy.line_block("title", ["WOODEN STAKES", "FOUND"])
@@ -191,23 +162,3 @@ def test_s7_a_verified_draft_is_never_lost_to_a_chapter_retitle(db, tmp_path, mo
                                                               (False, GOOD_ACTS)])
     assert len(fb) == 3
     assert result == "STOP" and kept == UNSET_ACTS
-
-
-# review round 2: the real Odessa Story (run 1792970549, verified_script.json story_slides), hook frame
-ODESSA = [{"kicker": "SUBTERRANEAN ODESSA", "line1": "A HIDDEN LABYRINTH", "line2": "CARVED UNDERGROUND",
-           "body": "Beneath Odesa lies an extensive and complicated labyrinth of subterranean tunnels."},
-          {"kicker": "WARTIME SHELTER", "line1": "BOMBING DEFENSE", "line2": "SUBTERRANEAN HAVEN",
-           "body": "The catacombs served as a natural underground shelter for civilians escaping aerial bombing."},
-          {"kicker": "UNDERGROUND FRONT", "line1": "PARTISAN WARFARE", "line2": "TACTICAL CHOICES",
-           "body": "Soviet partisan fighters waged combat operations while hiding inside the subterranean network."}]
-
-
-def test_s2_a_long_last_row_and_an_unfitting_stack_are_never_rebroken(tmp_path):
-    from src import multi_format
-    photo = tmp_path / "p.jpg"
-    Image.new("RGB", (1620, 2880), (120, 112, 100)).save(photo, quality=90)
-    px = multi_format.story_title_px(ODESSA, poll={})
-    lay = multi_format.MultiFormatGenerator()._render_story_frame(photo, ODESSA[0], 0, 3, {}, title_px=px)[1]
-    title = next(b for b in lay.meta["line_records"] if b["role"] == "title")
-    assert title["lines"] == ["A HIDDEN LABYRINTH", "CARVED", "UNDERGROUND"]
-    assert "title_rebreak" not in lay.meta

@@ -853,9 +853,9 @@ def test_a_move_that_leaves_text_under_its_floor_and_lower_is_refused_one_that_r
     assert got[1] is lay
 
 
-def test_the_slide_and_story_renderers_are_held_to_the_text_guard():
-    """The guard is wired, not only written: both renderers are _holds_text_contrast wrappers of their drawing."""
+def test_the_slide_renderer_is_held_to_the_text_guard():
+    """The guard is wired, not only written: the renderer is a _holds_text_contrast wrapper of its drawing."""
     from src import multi_format as mf
     probe = mf._holds_text_contrast(lambda self: None)
-    for fn in (mf.MultiFormatGenerator._render_carousel_slide, mf.MultiFormatGenerator._render_story_frame):
-        assert fn.__code__ is probe.__code__ and fn.__wrapped__.__name__ == fn.__name__
+    fn = mf.MultiFormatGenerator._render_carousel_slide
+    assert fn.__code__ is probe.__code__ and fn.__wrapped__.__name__ == fn.__name__

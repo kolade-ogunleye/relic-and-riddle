@@ -69,20 +69,20 @@ def test_worker_caption_and_refused_resend_cannot_bind_an_unseen_revision(db, tm
     assert coordinator._binding_problem("shown")
 
 
-def test_same_path_story_uses_its_new_bytes_and_file_id(db, tmp_path, monkeypatch, wire):
+def test_same_path_slide_uses_its_new_bytes_and_file_id(db, tmp_path, monkeypatch, wire):
     bot = wire.bot
     root, payload = a_review(db, tmp_path, monkeypatch, "story")
     mid = deliver(bot, db, root, payload, "story")
     key = db.run_key("story")
     wire.tap(f"rvt:{key}:pic", mid)
-    story = root / "stories" / "story_01.jpg"
-    assert wire.visible[mid] == story.read_bytes()
+    slide = root / "carousel" / "carousel_slide_01.jpg"
+    assert wire.visible[mid] == slide.read_bytes()
     old_id = bot.review.record("story")["pictures"][0]["id"]
-    replace_bytes(story)
+    replace_bytes(slide)
     deliver(bot, db, root, payload, "story")
     wire.tap(f"rvt:{key}:pic", mid)
     assert bot.review.record("story")["pictures"][0]["id"] != old_id
-    assert wire.visible[mid] == story.read_bytes()
+    assert wire.visible[mid] == slide.read_bytes()
     wire.tap(f"rvt:{key}:sum", mid)
     assert wire.tap(wire.approve_button(mid), mid) == "approved"
 

@@ -91,7 +91,7 @@ def test_the_card_shows_them_as_reel_graphic_notes_in_plain_words(tmp_path, monk
 
 def test_a_still_note_keeps_its_own_heading_beside_them(tmp_path, monkeypatch):
     audit = _audit(tmp_path, monkeypatch)
-    audit["issues"].append({"type": "story_frame_look", "card": "story_02.jpg", "severity": "info",
+    audit["issues"].append({"type": "carousel_slide_look", "card": "carousel_slide_02.jpg", "severity": "info",
                             "issue": "The title crosses the blade it names."})
     card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "word " * 20,
                                                  "self_healing": audit}, "run_x")

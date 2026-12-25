@@ -28,7 +28,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 SETTINGS = {"CAROUSEL_DAYS": ["tue", "wed", "thu"], "CAROUSEL_GAP_HOURS": 48.0, "CAROUSEL_MAX_AGE_DAYS": 7.0,
-            "REEL_POST_TIMES": ["12:00", "19:00"], "SENSITIVE_TOPIC_GAP_DAYS": 1, "STORY_DELAY_MINUTES": 45,
+            "REEL_POST_TIMES": ["12:00", "19:00"], "SENSITIVE_TOPIC_GAP_DAYS": 1,
             "POST_TIMEZONE": "America/New_York", "TIMEZONE": "Etc/GMT+6", "TIMEZONE_LABEL": "ABT",
             "TELEGRAM_CLEAN_CHAT": False, "FB_TEXT_POSTS": False, "FB_PHOTO_CARDS": False, "TIKTOK_POSTS": False}
 ABT = timezone(timedelta(hours=-6))
@@ -128,8 +128,8 @@ class Bench:
 
     # ------------------------------------------------------------------ the fixture
     def build(self, name, episodes, now):
-        """A database holding `episodes` as they stood at `now`: each run with its Reel (booked, or posted), its
-        Stories 45 minutes after the Reel and its waiting carousel. Returns (db, {run: its ids})."""
+        """A database holding `episodes` as they stood at `now`: each run with its Reel (booked, or posted), and
+        its waiting carousel. Returns (db, {run: its ids})."""
         from src.db import PipelineDatabase
         ps = self.ps
         self.built = getattr(self, "built", 0) + 1
@@ -157,13 +157,12 @@ class Bench:
             state, when = e["reel"]
             slot = ps.reel_time(when.astimezone(ps.tz()).date())
             reel = db.add_scheduled_post(run_id, "reel", slot.astimezone(UTC).isoformat(), [])
-            story = db.add_scheduled_post(run_id, "story", ps.story_time(slot).astimezone(UTC).isoformat(), [])
             car = db.add_scheduled_post(run_id, "carousel", None, [str(run_dir / "slide.jpg")], status="waiting")
             with db._conn() as conn:
                 conn.execute("UPDATE runs SET created_at = ? WHERE run_id = ?", (e["made"], run_id))
                 conn.execute("UPDATE scheduled_posts SET created_at = ?, updated_at = ? WHERE run_id = ?",
                              (e["made"], e["made"], run_id))
-            ids[e["run"]] = {"car": car, "reel": reel, "story": story, "run_id": run_id, "slot": slot}
+            ids[e["run"]] = {"car": car, "reel": reel, "run_id": run_id, "slot": slot}
             if state == "posted":
                 self.reel_posted(db, ids[e["run"]], when)
         return db, ids
@@ -171,14 +170,12 @@ class Bench:
     def reel_posted(self, db, one, when):
         db.update_run(one["run_id"], "published")
         db.update_scheduled_post(one["reel"], "published", detail={"posted_at": when.astimezone(UTC).isoformat()})
-        db.update_scheduled_post(one["story"], "published")
         db.record_publication(db.get_run(one["run_id"])["topic_id"], one["run_id"], "upload-post:reel", "published", {})
         with db._conn() as conn:
             conn.execute("UPDATE publications SET created_at = ? WHERE id = (SELECT MAX(id) FROM publications)",
                          (when.astimezone(UTC).isoformat(),))
-            for booking, moment in ((one["reel"], when), (one["story"], when + timedelta(minutes=45))):
-                conn.execute("UPDATE scheduled_posts SET updated_at = ? WHERE id = ?",
-                             (moment.astimezone(UTC).isoformat(), booking))
+            conn.execute("UPDATE scheduled_posts SET updated_at = ? WHERE id = ?",
+                         (when.astimezone(UTC).isoformat(), one["reel"]))
 
     def coordinator(self, db):
         """The real coordinator; its notices are recorded and nothing is uploaded."""
@@ -247,9 +244,9 @@ class Bench:
         return {name: coord.posted_at.get(one["car"]) for name, one in ids.items()}
 
     def due_rows(self, db):
-        """Every Reel, Stories and TikTok booking's time (acceptance 2: none changes)."""
+        """Every Reel and TikTok booking's time (acceptance 2: none changes)."""
         return sorted((p["id"], p["kind"], p["due_at"]) for p in db.list_scheduled_posts(EVERY)
-                      if p["kind"] in ("reel", "story", "tiktok"))
+                      if p["kind"] in ("reel", "tiktok"))
 
     def carousel(self, db, one):
         return next(p for p in db.list_scheduled_posts(EVERY) if p["id"] == one["car"])
@@ -399,7 +396,7 @@ def part_consumers(bench):
     out["richat"]["names"]["Redraw reply"] = [abt(s) for s in said]
     out["richat"]["plan_after_redraw"] = abt(plan["richat"])
     out["richat"]["agree"] = out["richat"]["agree"] and said == [plan["richat"]]
-    # Status lists the first six posts to come: on the fixture, Reels and Stories. Read on Tue 22 Dec 12:00 ABT,
+    # Status lists the first six posts to come: on the fixture, Reels. Read on Tue 22 Dec 12:00 ABT,
     # when two Reels have posted as booked and its six lines hold the four carousels, against the plan of that moment
     db, ids = bench.build("consumers-status", TODAY, TODAY_NOW)
     coord = bench.coordinator(db)

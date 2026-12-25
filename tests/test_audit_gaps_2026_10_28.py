@@ -1,113 +1,15 @@
-"""Audit gaps of 2026-10-28 (C:/tmp/audit2/a4): the Story body's word budget is the frame's measured one and a
-Story body over three lines is shortened instead of the draft rewritten; the last-draft trim takes a blocked claim
-out of the captions, slides and graphics too, and everything is checked again; an AAC overshoot is limited once
-more before the run fails; a Telegram edit refused by flood control is held for the time given, and the latest
-content is sent once."""
+"""Audit gaps of 2026-10-28: the last-draft trim takes a blocked claim out of the captions, slides and graphics too,
+and everything is checked again; an AAC overshoot is limited once more before the run fails; a Telegram edit refused by
+flood control is held for the time given, and the latest content is sent once."""
 import json
 import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from src import script_engine
-from src.models import ScriptPackage
-from src.multi_format import STORY_BODY_LINES, story_body_lines
-from src.script_engine import ScriptEngine, story_body_word_limit, without_blocked_sentences
+from src.script_engine import without_blocked_sentences
 
 SHEET = {"topic_id": "t1", "facts": [], "sources": [{"title": "X", "url": "https://en.wikipedia.org/wiki/X", "tier": 2}]}
-# 18 words that read as one plain sentence; at the Story's size they take four lines (the rejected drafts' count).
-LONG_BODY = ("Archaeologists counted hundreds of rooms carved by hand across several underground levels "
-             "beneath ordinary village houses over centuries.")
-SHORT_BODY = "Hundreds of rooms were carved by hand beneath village houses."
-
-
-# ---------------------------------------------------------------- 1. the Story body's budget and the slide edit
-def test_the_prompts_story_budget_is_inside_what_the_frame_measures():
-    limit, poll = story_body_word_limit(), story_body_word_limit(asks_poll=True)
-    assert story_body_lines(LONG_BODY) > STORY_BODY_LINES and len(LONG_BODY.split()) == 18  # the old "18 words"
-    ruler = script_engine._STORY_RULER * 3
-    # The ruler's long words still fit with one word more than the limit, wherever the sentence starts.
-    assert all(story_body_lines(" ".join(ruler[r:r + limit + 1]) + ".") <= STORY_BODY_LINES
-               for r in range(len(script_engine._STORY_RULER)))
-    assert poll == limit <= 14   # the poll frame draws no option boxes (2026-10-29), so it gets the full budget
-
-
-def test_the_writer_is_told_the_measured_budget(monkeypatch):
-    seen = []
-
-    def stop(system, prompt, schema, **kw):
-        seen.append(prompt)
-        raise script_engine.LLMError("stop")
-    engine = ScriptEngine()
-    monkeypatch.setattr(script_engine, "_structured", stop)
-    monkeypatch.setattr(engine, "_sheet", lambda topic: SHEET)
-    with pytest.raises(script_engine.LLMError):
-        engine._generate_with_claude({"id": "t1", "title": "T"}, "")
-    assert (f"at most {story_body_word_limit()} words ({story_body_word_limit(asks_poll=True)} on slide 3)" in seen[0]
-            and "18 words" not in seen[0])
-
-
-def _surgical(monkeypatch, curated_payload, shortened_texts):
-    engine = ScriptEngine()
-    monkeypatch.setattr(script_engine, "_ready", lambda: True)
-    monkeypatch.setattr(engine, "_sheet", lambda topic: SHEET)
-    monkeypatch.setattr(engine, "_finalize", lambda pkg, topic, **k: {"story_slides": [s.model_dump() for s in pkg.story_slides], **k})
-    monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [])
-    monkeypatch.setattr(script_engine, "hook_problems", lambda narration: [])
-    monkeypatch.setattr(script_engine.improve, "note_problems", lambda problems, source: None)
-    slides = [dict(s) for s in curated_payload["story_slides"]]
-    slides[2]["body"] = LONG_BODY
-    revised = ScriptPackage.model_validate(dict(curated_payload, story_slides=slides))
-    assert [p for p in script_engine.validate_structure(revised)] == [
-        p for p in script_engine.validate_structure(revised) if p.startswith("Story slide 3's body takes 4 lines")]
-    monkeypatch.setattr(engine, "_revise_surgically", lambda previous, findings, sheet: revised)
-    calls = {"writer": 0, "shorten": []}
-
-    def write(topic, feedback):
-        calls["writer"] += 1
-        return ScriptPackage.model_validate(dict(curated_payload))
-    monkeypatch.setattr(engine, "_generate_with_claude", write)
-    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: True)
-    monkeypatch.setattr(script_engine.free_llm, "structured", lambda system, prompt, schema, **kw: (
-        calls["shorten"].append(prompt) or schema(texts=shortened_texts)))
-    previous = dict(curated_payload, fact_sheet=True)
-    out = engine.generate_script({"id": "t1", "title": "T"}, revision_notes="'a claim' (unsupported)", previous=previous)
-    return out, calls
-
-
-def test_a_surgical_revision_long_only_on_a_story_slide_is_shortened_not_rewritten(monkeypatch, curated_payload):
-    out, calls = _surgical(monkeypatch, curated_payload, [SHORT_BODY])
-    assert calls["writer"] == 0                                          # no full rewrite
-    assert len(calls["shorten"]) == 1 and calls["shorten"][0].startswith(f"Slide 3 (at most {story_body_word_limit(asks_poll=True)} words): ")
-    assert out["story_slides"][2]["body"] == SHORT_BODY and out["fact_sheet_used"] is True
-    assert out["story_slides"][:2] == curated_payload["story_slides"][:2]  # nothing else touched
-
-
-@pytest.mark.parametrize("texts", [[LONG_BODY], ["Was it carved by hand beneath the houses?"], [""], ["A. B."], []])
-def test_a_shortening_that_still_misses_falls_back_to_the_rewrite(monkeypatch, curated_payload, texts):
-    # still four lines / a question on the poll frame / empty / two sentences / the wrong count
-    out, calls = _surgical(monkeypatch, curated_payload, texts)
-    assert calls["writer"] == 1 and out["story_slides"] == curated_payload["story_slides"]
-
-
-def test_a_fresh_draft_long_only_on_a_story_slide_is_shortened_in_place(monkeypatch, curated_payload):
-    engine = ScriptEngine()
-    monkeypatch.setattr(script_engine, "_ready", lambda: True)
-    monkeypatch.setattr(engine, "_sheet", lambda topic: SHEET)
-    monkeypatch.setattr(engine, "_finalize", lambda pkg, topic, **k: {"story_slides": [s.model_dump() for s in pkg.story_slides]})
-    monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [])
-    monkeypatch.setattr(script_engine, "hook_problems", lambda narration: [])
-    monkeypatch.setattr(script_engine.improve, "note_problems", lambda problems, source: None)
-    slides = [dict(s) for s in curated_payload["story_slides"]]
-    slides[0]["body"] = LONG_BODY
-    written = []
-    monkeypatch.setattr(engine, "_generate_with_claude", lambda topic, feedback: written.append(1) or
-                        ScriptPackage.model_validate(dict(curated_payload, story_slides=slides)))
-    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: True)
-    monkeypatch.setattr(script_engine.free_llm, "structured",
-                        lambda system, prompt, schema, **kw: schema(texts=[SHORT_BODY]))
-    out = engine.generate_script({"id": "t1", "title": "T"})
-    assert len(written) == 1 and out["story_slides"][0]["body"] == SHORT_BODY
 
 
 # ---------------------------------------------------------------- 2. the trim, beyond the narration
@@ -126,7 +28,8 @@ def test_a_blocked_claim_only_in_the_caption_is_taken_out_and_nothing_else(curat
     payload = _with_caption_claim(curated_payload)
     out = without_blocked_sentences(payload, NOTES)
     assert CAPTION_CLAIM not in out["caption"] and out["caption"] == curated_payload["caption"]
-    assert out["narration_script"] == payload["narration_script"] and out["story_slides"] == payload["story_slides"]
+    assert out["narration_script"] == payload["narration_script"]
+    assert out["carousel_slides"] == payload["carousel_slides"]
     assert out["trimmed_sentences"] == [CAPTION_CLAIM] and out["trimmed_from"] == ["caption"]
     assert CAPTION_CLAIM in payload["caption"]                                       # the draft itself untouched
 
@@ -161,25 +64,21 @@ def test_a_trim_that_would_leave_a_back_reference_dangling_is_refused(curated_pa
     assert out["word_count"] == len(out["narration_script"].split())                 # counted again
 
 
-def test_a_blocked_story_heading_is_refused_as_the_checker_reads_it(curated_payload):
-    slides = [dict(s) for s in curated_payload["story_slides"]]
-    slides[1].update(kicker="WHAT HE FOUND", line1="AN UNDERGROUND CITY", line2="~85 METRES DEEP")
-    notes = "1 blocking claim(s): 'AN UNDERGROUND CITY 85 METRES DEEP' (unsupported)"   # "line1 line2" (fact_checker)
-    assert without_blocked_sentences(dict(curated_payload, story_slides=slides), notes) is None
+def test_a_blocked_slide_heading_is_refused_as_the_checker_reads_it(curated_payload):
+    slides = [dict(s) for s in curated_payload["carousel_slides"]]
+    slides[1].update(heading="An underground city ~85 metres deep")
+    notes = "1 blocking claim(s): 'AN UNDERGROUND CITY 85 METRES DEEP' (unsupported)"
+    assert without_blocked_sentences(dict(curated_payload, carousel_slides=slides), notes) is None
 
 
 def test_what_cannot_be_trimmed_is_left_to_the_rejection(curated_payload):
     first, rest = curated_payload["caption"].split("\n\n", 1)
     # the caption's first line
     assert without_blocked_sentences(_with_caption_claim(curated_payload, f"{CAPTION_CLAIM}\n\n{rest}"), NOTES) is None
-    # a story body that is that one sentence
-    slides = [dict(s) for s in curated_payload["story_slides"]]
+    # a slide body that is that one sentence
+    slides = [dict(s) for s in curated_payload["carousel_slides"]]
     slides[1]["body"] = CAPTION_CLAIM
-    assert without_blocked_sentences(dict(curated_payload, story_slides=slides), NOTES) is None
-    # the poll frame's body, whose only other sentence is a question the frame drops
-    slides = [dict(s) for s in curated_payload["story_slides"]]
-    slides[2]["body"] = f"{CAPTION_CLAIM} Would you hide there?"
-    assert without_blocked_sentences(dict(curated_payload, story_slides=slides), NOTES) is None
+    assert without_blocked_sentences(dict(curated_payload, carousel_slides=slides), NOTES) is None
     # a headline
     assert without_blocked_sentences(dict(curated_payload, title=CAPTION_CLAIM), NOTES) is None
 
@@ -198,7 +97,7 @@ def test_a_slide_body_and_a_graphic_entry_are_trimmed_and_the_graphic_dropped_wh
 def _public(payload):
     """What the package publishes (not the run's record of its rejections or of what a trim removed)."""
     return json.dumps({k: payload.get(k) for k in ("title", "narration_script", "caption", "carousel_caption",
-                                                   "first_comment", "story_slides", "carousel_slides", "stat_cards")})
+                                                   "first_comment", "carousel_slides", "stat_cards")})
 
 
 def _coordinator(db, payload, trimmed_passes):

@@ -551,7 +551,7 @@ def test_a_carousel_of_a_topic_that_is_not_sensitive_is_never_held_back(carousel
 
 def test_a_posted_sensitive_carousel_counts_as_the_topic_appearing(carousel_week):
     """Once A's carousel is out on Thursday, sensitive B cannot book Thursday or Friday: every surface the audience
-    saw counts (Reel, Stories, carousel), not only the latest Reel."""
+    saw counts (Reel, carousel), not only the latest Reel."""
     db, monday = carousel_week.db, carousel_week.monday
     db.update_scheduled_post(_carousel(db, "r2")["id"], "cancelled")
     carousel_week.week(4)
@@ -791,7 +791,7 @@ def _passes(coord, clock, start, hours, every=30, at=None):
 
 def _wrong_reason(text):
     return any(words in text for words in ("waited over 7 days", "cancelled with the failed slot",
-                                           "Book Stories and carousel again", "Rebook missing posts", "after its Reel",
+                                           "Book carousel again", "Rebook missing posts", "after its Reel",
                                            "first carousel slot 48 h"))
 
 

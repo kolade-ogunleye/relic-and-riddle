@@ -16,14 +16,14 @@ from test_ui02_receipt_and_v2_card import answers, tap, v2_review
 
 import main
 from src.control import dashboard_text_and_buttons, make_command_handler, status_text
-from src.publication_lock import publication_lock
+from src.publication_lock import PHOTO_CLAIM_LOCK, publication_lock
 
 
-def _story(db, run_id, status, tmp_path):
+def _carousel(db, run_id, status, tmp_path):
     due = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
-    frame = tmp_path / f"{run_id}_story_01.jpg"
-    frame.write_bytes(b"x")
-    post = db.add_scheduled_post(run_id, "story", due, [str(frame)])
+    slide = tmp_path / f"{run_id}_slide_01.jpg"
+    slide.write_bytes(b"x")
+    post = db.add_scheduled_post(run_id, "carousel", due, [str(slide)])
     db.update_scheduled_post(post, status, detail={"claim": {"at": "x", "retry": False}} if status == "posting" else {})
     return post
 
@@ -33,7 +33,7 @@ def test_an_undo_is_refused_while_a_booking_is_being_posted(db, tmp_path, monkey
     bot, calls, key = v2_review(db, tmp_path, monkeypatch)
     assert bot._handle_callback(tap(f"approve:{key}")) == "approved"
     bot.drain()
-    _story(db, "v2u", status, tmp_path)
+    _carousel(db, "v2u", status, tmp_path)
     calls.clear()
     result = bot._handle_callback(tap(f"undoappr:{key}", qid="u"))
     assert (result == "undone") is undone
@@ -51,22 +51,22 @@ def _published_run(db, tmp_path, run_id="ops1"):
 
 def test_the_status_card_lists_a_booking_being_posted(db, tmp_path):
     run_id = _published_run(db, tmp_path)
-    _story(db, run_id, "posting", tmp_path)
+    _carousel(db, run_id, "posting", tmp_path)
     text = status_text(db, None)
-    assert "Upcoming posts:" in text and "Stories posting now" in text
+    assert "Upcoming posts:" in text and "Carousel posting now" in text
 
 
 def test_the_dashboard_counts_a_booking_being_posted(db, tmp_path):
     run_id = _published_run(db, tmp_path)
-    _story(db, run_id, "posting", tmp_path)
+    _carousel(db, run_id, "posting", tmp_path)
     text, _ = dashboard_text_and_buttons(db, assets_dir=tmp_path)
     line = next(ln for ln in text.splitlines() if ln.startswith("🗓 Posting:"))
-    assert "1 Stories post" in line and "nothing waiting" not in line
+    assert "1 carousel" in line and "nothing waiting" not in line
 
 
 def test_a_typed_retry_of_a_booking_being_posted_says_it_is_busy(db, tmp_path):
     run_id = _published_run(db, tmp_path)
-    post = _story(db, run_id, "posting", tmp_path)
+    post = _carousel(db, run_id, "posting", tmp_path)
     c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     c.db = db
     h = make_command_handler(db, lambda: None, lambda: "", run_actions={"retrypost": c.retry_post})
@@ -79,16 +79,16 @@ def test_a_typed_retry_of_a_booking_being_posted_says_it_is_busy(db, tmp_path):
     assert db.list_scheduled_posts(("posting",))[0]["id"] == post
 
 
-def test_the_recovery_notice_says_stories_and_where_to_check(db, tmp_path):
+def test_the_recovery_notice_names_the_post_and_where_to_check(db, tmp_path):
     run_id = _published_run(db, tmp_path)
-    post = _story(db, run_id, "posting", tmp_path)
+    post = _carousel(db, run_id, "posting", tmp_path)
     c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     c.db, c.notices = db, []
     c._alert = lambda text, **k: c.notices.append(text)
     c.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
-    with publication_lock(db.db_path, main.PHOTO_CLAIM_LOCK + str(post)):
+    with publication_lock(db.db_path, PHOTO_CLAIM_LOCK + str(post)):
         c._recover_photo_claims()   # still uploading: left alone
     assert c.notices == []
     c._recover_photo_claims()
     assert len(c.notices) == 1
-    assert "Not sure the Stories posted" in c.notices[0] and "Check Facebook and Instagram" in c.notices[0]
+    assert "Not sure the carousel posted" in c.notices[0] and "Check Facebook and Instagram" in c.notices[0]

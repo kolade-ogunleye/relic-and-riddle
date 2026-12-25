@@ -39,7 +39,7 @@ def _rows(markup):
 
 
 @pytest.mark.parametrize("command,answer", [("newversion", "♻️ Making a new version."),
-                                            ("rebook", "📱 Stories and carousel booked again.")])
+                                            ("rebook", "📱 Carousel booked again.")])
 def test_run_actions_answer_on_the_episode_card(db, monkeypatch, command, answer):
     key = _run(db)
     monkeypatch.setattr(control, "take_consent", lambda *a, **k: "")   # its question was answered Yes

@@ -15,12 +15,7 @@ from src.cover_design import (
     redundant_tagline,
     render_cover,
 )
-from src.multi_format import (
-    MultiFormatGenerator,
-    facebook_pick,
-    story_display,
-    story_figure,
-)
+from src.multi_format import MultiFormatGenerator, facebook_pick
 
 GUMBAZ = {"eyebrow": "ANCIENT ACOUSTICS", "line1": "THE 144-FOOT", "line2": "WHISPERING DOME",
           "tagline": "BUILT WITHOUT RINGS"}
@@ -316,67 +311,6 @@ def test_the_facebook_gallery_takes_five_strongest_in_order(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------- Stories
-
-def test_story_display_lines_have_no_tilde_and_short_units() -> None:
-    assert story_display("~280 FEET DEEP") == "ABOUT 280 FT DEEP"
-    assert story_display("THE 25-MILE EYE") == "THE 25-MILE EYE"
-    assert story_figure("AN UNDERGROUND CITY", "ABOUT 280 FT DEEP") == {
-        "number": "280", "unit": "FT DEEP", "qualifier": "ABOUT", "title": "AN UNDERGROUND CITY"}
-    assert story_figure("A CITY", "UNDER THE FIELDS") is None
-
-
-def _frame(tmp_path, slide, i, poll=None, colour=(120, 110, 95)):
-    photo = tmp_path / f"s{i}.jpg"
-    Image.new("RGB", (1080, 1920), colour).save(photo)
-    return MultiFormatGenerator()._render_story_frame(photo, slide, i, 3, poll or {})
-
-
-def test_the_reveal_frame_makes_its_figure_the_monument(tmp_path) -> None:
-    slide = {"kicker": "WHAT HE FOUND", "line1": "AN UNDERGROUND CITY", "line2": "~280 FEET DEEP",
-             "body": "Stables, wells, chapels and stone doors."}
-    _, lay = _frame(tmp_path, slide, 1)
-    fig, unit = lay.plates["figure"][0], lay.plates["figure_unit"][0]
-    assert fig.text == "280" and fig.fill == brand.GOLD and fig.font.size >= 280
-    # cycle 0 round 8 (ruling 8): the unit gold with its number, the dimension word bone, on one baseline
-    assert unit.text == "FT" and unit.fill == brand.GOLD and unit.box[1] > fig.box[3]
-    assert lay.plates["figure_unit"][1].text == "DEEP" and lay.plates["figure_unit"][1].fill == brand.BONE
-    assert lay.plates["figure_qualifier"][0].text == "ABOUT"
-    placed = " ".join(p.text for ps in lay.plates.values() for p in ps)
-    assert "~" not in placed
-    assert not lay.problems() and lay.meta["hero_figure"] == "280"
-    assert all(e["box"][1] >= 250 and e["box"][3] <= 1600 for e in lay.elements)
-    # no figure: the two-tone title as before
-    _, plain = _frame(tmp_path, dict(slide, line2="UNDER THE FIELDS"), 1)
-    assert "figure" not in plain.plates and "title_2" in plain.plates
-
-
-def test_the_poll_sticker_room_sits_under_the_question_on_an_ink_panel(tmp_path) -> None:
-    import numpy as np
-    slide = {"kicker": "YOUR TURN", "line1": "WOULD YOU HIDE", "line2": "DOWN THERE?", "body": "Full story in our latest Reel."}
-    poll = {"question": "Would you hide underground for weeks?", "options": ["Yes", "No"]}
-    im, lay = _frame(tmp_path, slide, 2, poll, colour=(200, 200, 200))
-    room = lay.meta["poll_sticker_room"]
-    title_foot = max(e["box"][3] for e in lay.elements if e["name"].startswith("title"))
-    assert 0 < room[1] - title_foot <= 60 and room[3] - room[1] >= 240 and room[1] < 1000
-    assert lay.protected == [{"name": "poll_sticker_room", "box": room}] and not lay.problems()
-    inside = np.asarray(im.convert("L"))[room[1] + 4:room[3] - 4, room[0] + 4:room[2] - 4]
-    assert inside.max() < 160                                     # an ink panel, nothing drawn in it
-    assert all(e["box"][3] <= 1248 for e in lay.elements)       # clear of the reply bar
-
-
-def test_story_titles_take_three_lines_of_860_px_before_shrinking(tmp_path) -> None:
-    slide = {"kicker": "YOUR TURN", "line1": "WOULD YOU HIDE", "line2": "UNDERGROUND FOR WEEKS?", "body": "Short."}
-    _, lay = _frame(tmp_path, slide, 0)
-    titles = lay.plates["title_1"] + lay.plates["title_2"]
-    assert len(titles) <= 3 and all(p.box[2] - multi_format.STORY_MARGIN <= multi_format.STORY_TITLE_W + 8
-                                    for p in titles)
-    assert titles[0].font.size >= 128
-    # restated 2026-12-01 (layout c8 r7, lander ruling on round 6: the Story copy budget accepted): a body the budget
-    # withholds whole has no plates; a drawn one keeps one size
-    body = lay.plates.get("body") or []
-    assert all(p.font.size == body[0].font.size for p in body)
-    assert multi_format.STORY_BODY_WEIGHT == 600
-
 
 # ---------------------------------------------------------------- YouTube thumbnail
 

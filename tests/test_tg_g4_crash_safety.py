@@ -196,7 +196,7 @@ def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db
 
 
 @pytest.mark.parametrize(("kind", "bad_time"), [("reel", "not-a-date"), ("reel", None),
-                                                ("story", ""), ("carousel", "broken")])
+                                                ("tiktok", ""), ("carousel", "broken")])
 def test_qf183_slots_keeps_every_dated_booking_and_names_the_damaged_one(db, tmp_path, kind, bad_time):
     day = datetime.now(UTC).astimezone(post_schedule.tz()).date() + timedelta(days=2)
     due = post_schedule.reel_time(day)
@@ -207,9 +207,9 @@ def test_qf183_slots_keeps_every_dated_booking_and_names_the_damaged_one(db, tmp
             with db._conn() as conn:
                 conn.execute("UPDATE scheduled_posts SET due_at=? WHERE id=?", (bad_time, booking))
     # A readable follower keeps its own slot even when its Reel cannot be placed.
-    db.add_scheduled_post("first", "story", post_schedule.story_time(due).isoformat(), [])
+    db.add_scheduled_post("first", "tiktok", post_schedule.tiktok_time(due).isoformat(), [])
     if kind == "reel":
-        db.add_scheduled_post("damaged", "story", post_schedule.story_time(due).isoformat(), [])
+        db.add_scheduled_post("damaged", "tiktok", post_schedule.tiktok_time(due).isoformat(), [])
     handle = _handler(db, tmp_path)
     text, buttons = handle("cslots", "")
     for run in ("first", "last"):
@@ -218,7 +218,7 @@ def test_qf183_slots_keeps_every_dated_booking_and_names_the_damaged_one(db, tmp
     assert any(control.POST_NAME[kind] in line and damaged_label in line and "Booking time unreadable" in line
                for line in text.splitlines())
     if kind == "reel":
-        assert any("📱 Stories" in line and damaged_label in line for line in text.splitlines())
+        assert any("🎵 TikTok" in line and damaged_label in line for line in text.splitlines())
         assert "Free Reel count unavailable" in text
     nav = _callbacks(buttons)
     assert "cposts:" in nav and "cslots:1" in nav

@@ -340,15 +340,13 @@ def test_a_drawn_masthead_or_one_left_off_by_rule_is_no_omission(record):
     assert not payload.get("layout_holds") and not ledger
 
 
-def test_the_stills_record_keeps_the_masthead_and_pointer_decisions(tmp_path):
+def test_the_stills_record_keeps_the_masthead_decision(tmp_path):
     lay = still_layout.Layout("carousel", (1440, 1800), (0, 0, 1440, 1800))
     lay.meta["masthead"] = dict(WITHHELD)
-    lay.meta["pointer"] = {"shown": True, "text": multi_format.STORY_POINTER}   # 2026-11-28: drawn (reversal)
     path = tmp_path / "carousel_slide_02.jpg"
     Image.new("RGB", (8, 8)).save(path)
     entry = still_layout.save(path, lay, {"renderer": "test"})
     assert entry["masthead"]["shown"] is False and entry["masthead"]["contrast"] == 5.41
-    assert still_layout.load(path)["pointer"] == {"shown": True, "text": multi_format.STORY_POINTER}
     assert still_layout.check(path) == []
 
 
@@ -411,51 +409,6 @@ def test_the_badge_keeps_its_one_place_and_no_reconstruction_means_no_work():
 
 # ------------------------------------------------------------------------------------------------ Story pointer
 
-def _story_frame(tmp_path, i=0):
-    photo = tmp_path / "p.jpg"
-    _photo((1620, 2880)).save(photo, quality=90)
-    slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE",
-             "body": "A colossal concentric formation marks the vast Mauritanian desert."}
-    return multi_format.MultiFormatGenerator()._render_story_frame(photo, slide, i, 2, {})
-
-
-def test_the_hook_frame_draws_its_pointer_where_the_design_laid_it(tmp_path, monkeypatch):
-    """Operator reversal, 2026-11-28 (dev run c6): the lander ruling of 2026-11-26 withheld the pointer line unless the
-    publisher could attach a tap target, and laid its room as a ghost row for the band. The ruling is withdrawn: the
-    hook frame draws the line (it names the profile, which the Story's account header opens), records it as shown,
-    and no frame keeps a withheld-by-rule pointer or a ghost row."""
-    assert not hasattr(multi_format, "STORY_TAP_TARGET") and not hasattr(multi_format, "story_tap_target")
-    # restated 2026-12-08 (U-20): the hook's body is drawn whole, and the pointer stands under it
-    im, lay = _story_frame(tmp_path)
-    names = [e["name"] for e in lay.elements]
-    assert "body" in names and lay.meta["copy_budget"]["body"] == "drawn"
-    assert "reel_pointer" in names and names.index("reel_pointer") > names.index("body") > names.index("title_2")
-    assert lay.meta["pointer"] == {"shown": True, "text": multi_format.STORY_POINTER}
-    assert not lay.problems()
-    ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")
-    assert ptr["text"] == multi_format.STORY_POINTER and ptr["contrast"] >= 4.5
-    above = max(e["box"][3] for e in lay.elements if e["name"] == "title_2")
-    assert ptr["box"][1] > above and ptr["box"][3] <= lay.meta["text_box"][3]  # under the title, inside the block
-    # the reveal frame carries no pointer and no record of one
-    _, later = _story_frame(tmp_path, i=1)
-    assert "reel_pointer" not in [e["name"] for e in later.elements] and "pointer" not in later.meta
-
-
-def test_the_pointer_is_inside_the_one_block_with_the_block_form(tmp_path, monkeypatch, trusted_subject):
-    """RR_PLATE_FORM=block: the pointer row is a drawn line, so the frame's one block is laid over it too."""
-    # layout c8 round 3 (lander ruling L2, 2026-12-01): the full-bleed Story's block pin; the zoned Story is the default
-    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
-    trusted_subject("story")
-    monkeypatch.setenv("RR_PLATE_FORM", "block")
-    _, lay = _story_frame(tmp_path)
-    ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")
-    assert lay.meta["pointer"]["shown"] is True and ptr["contrast"] >= 4.5
-    pf = lay.meta["ground"]["plate_form"]
-    assert pf["laid"] == "block" and pf["blocks"]
-    assert any(b["box"][0] <= ptr["box"][0] and b["box"][1] <= ptr["box"][1] and ptr["box"][2] <= b["box"][2]
-               and ptr["box"][3] <= b["box"][3] for b in pf["blocks"]), (pf["blocks"], ptr["box"])
-
-
 # ------------------------------------------------------------------------------------------------ MOTION-05
 
 def test_the_wide_dim_takes_as_long_as_its_luma_drop_needs():
@@ -516,22 +469,6 @@ def test_text_on_a_photo_band_reads_at_seven_to_one_on_the_worst_ground(tmp_path
             assert e["contrast"] >= 7.0 or (band["short"] and e["contrast"] >= 4.8), (arch, e["name"], e["contrast"])
 
 
-def test_the_story_lines_read_at_seven_to_one_or_record_the_ceiling(tmp_path):
-    """PLATES-15 on the Story (the gold title line 4.92-5.18:1 at the bright percentile): every line reads at 7:1 on
-    the worst ground or its frame records the band's ceiling (ruling N1: no deeper band), and never under the 4.8
-    placement target."""
-    gen = multi_format.MultiFormatGenerator()
-    photo = _worst_ground(tmp_path)
-    slide = {"kicker": "ANCIENT MARVEL", "line1": "THE ACOUSTIC DOME", "line2": "OF GOL GUMBAZ",
-             "body": "Sound circles this vast chamber along its curved wall."}
-    _, lay = gen._render_story_frame(photo, slide, 0, 2, {})
-    band = (lay.ground or {}).get("text_band") or {}
-    assert band.get("target") == brand_system.tok("contrast.high"), lay.ground
-    for e in lay.elements:
-        if e["name"] not in ("kicker",) and e.get("contrast") is not None:
-            assert e["contrast"] >= 7.0 or (band.get("short") and e["contrast"] >= 4.5), (e["name"], e["contrast"], band)
-
-
 def test_a_band_grades_the_photograph_where_it_falls_off_and_is_ink_under_the_type():
     """PLATES-03 within rulings R2 / N2: where a text band falls off (its feather) it grades the photograph
     (band_edge.graded: the ground's hue within 2 degrees, >= 0.95 of its saturation, the plain alpha's luma) where a
@@ -562,7 +499,7 @@ def test_the_swipe_strip_clears_slide_ones_text_by_the_ledgers_margin():
 def test_the_seven_to_one_target_never_deepens_a_band_or_moves_a_label(tmp_path, monkeypatch, trusted_subject):
     """Lander ruling N1 / N2 (2026-11-26, review 2): 7:1 is a target recorded against the band's own strength; what
     the lines would need never changes a pixel (no deeper band, no darker photograph, the same kicker step and the same
-    contrast on every element). The slide and the Story frame are drawn once with the lines' need forced to nothing
+    contrast on every element). The slide is drawn once with the lines' need forced to nothing
     and once to an opaque band: identical."""
     # layout c8 (2026-12-01, lander ruling R2): this tests the full-bleed band path, which ships for a TRUSTED subject
     # region clear of the stack; an untrusted photo is drawn in separated zones (tests/test_layout_c8_r2.py)
@@ -571,18 +508,13 @@ def test_the_seven_to_one_target_never_deepens_a_band_or_moves_a_label(tmp_path,
     gen = multi_format.MultiFormatGenerator()
     photo = _worst_ground(tmp_path)
     card = {"heading": "Rings of quartzite", "body": "Erosion exposed the dome's rings over millions of years."}
-    slide = {"kicker": "ANCIENT MARVEL", "line1": "THE ACOUSTIC DOME", "line2": "OF GOL GUMBAZ",
-             "body": "Sound circles this vast chamber along its curved wall."}
     drawn = []
     for need in (0.0, 1.0):
         monkeypatch.setattr(band_edge, "text_strength", lambda *a, need=need, **k: need)
         im1, lay1 = gen._render_carousel_slide("immersive", photo, photo, card, 2, 7, {}, "", False)
-        im2, lay2 = gen._render_story_frame(photo, slide, 0, 2, {})
-        drawn.append((np.asarray(im1), np.asarray(im2), lay1, lay2))
-    (a1, a2, l1, l2), (b1, b2, m1, m2) = drawn
-    assert np.array_equal(a1, b1) and np.array_equal(a2, b2)
-    for la, lb in ((l1, m1), (l2, m2)):
-        ca = {e["name"]: e.get("contrast") for e in la.elements}
-        cb = {e["name"]: e.get("contrast") for e in lb.elements}
-        assert ca == cb
+        drawn.append((np.asarray(im1), lay1))
+    (a1, l1), (b1, m1) = drawn
+    assert np.array_equal(a1, b1)
+    assert ({e["name"]: e.get("contrast") for e in l1.elements}
+            == {e["name"]: e.get("contrast") for e in m1.elements})
     assert m1.meta["text_band"]["short"] and not l1.meta["text_band"]["short"]

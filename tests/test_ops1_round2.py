@@ -67,19 +67,19 @@ def test_a_typed_retry_takes_the_failed_carousel_not_the_stories_being_posted(db
 def test_a_typed_retry_with_only_a_booking_being_posted_still_reaches_it(db, tmp_path):
     """The fallback reaches that booking: its question says it is being posted, and offers nothing (QF-167)."""
     run_id = _run(db, tmp_path)
-    _book(db, run_id, "story", "posting", -5, tmp_path)
+    _book(db, run_id, "carousel", "posting", -5, tmp_path)
     asked, text = _typed_retry(db, run_id)
-    assert asked == [] and "Retry Stories" in text and "being posted or retried now" in text
+    assert asked == [] and "Retry Carousel" in text and "being posted or retried now" in text
 
 
 def test_the_posting_header_and_the_dashboard_agree_during_an_upload(db, tmp_path):
     run_id = _run(db, tmp_path)
-    _book(db, run_id, "story", "posting", -5, tmp_path)
+    _book(db, run_id, "carousel", "posting", -5, tmp_path)
     dash, _ = dashboard_text_and_buttons(db, assets_dir=tmp_path)
     dash_line = next(ln for ln in dash.splitlines() if ln.startswith("🗓 Posting:"))
     header = posting_panel(db)[0].splitlines()[1]
     for line in (dash_line, header):
-        assert "1 Stories post" in line and "nothing waiting" not in line, line
+        assert "1 carousel" in line and "nothing waiting" not in line, line
     assert dash_line.split("still to post:", 1)[1] == header.split("still to post:", 1)[1]
 
 

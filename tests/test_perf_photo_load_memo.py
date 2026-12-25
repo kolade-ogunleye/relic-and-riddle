@@ -186,7 +186,7 @@ def test_the_carousel_draw_drops_what_its_deck_kept(tmp_path, monkeypatch):
 
 
 def test_the_run_drops_the_kept_pictures_after_its_deck_renders():
-    """main.py's run: the Story frames, covers and posters are rendered inside loads_cleared()."""
+    """main.py's run: the covers and posters are rendered inside loads_cleared()."""
     tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
     found = []
     for node in ast.walk(tree):
@@ -195,7 +195,7 @@ def test_the_run_drops_the_kept_pictures_after_its_deck_renders():
             names = [getattr(c.func, "id", getattr(c.func, "attr", "")) for c in calls]
             if "ThreadPoolExecutor" in names:
                 body = ast.unparse(node)
-                if "generate_story_sequence" in body:
+                if "generate_thumbnails" in body:
                     found.append(names)
     # QF-68 (cost per run) binds the media stage on the same with-statement, innermost: it exits first, the pool then
     # joins its workers, and loads_cleared drops the kept pictures last, after every deck render, as before

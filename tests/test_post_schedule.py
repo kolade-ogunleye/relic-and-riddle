@@ -29,11 +29,6 @@ def test_next_reel_slot_skips_passed_and_booked_days():
     assert ps.next_reel_slot(slot_today - timedelta(hours=2), {day}).date() == day + timedelta(days=1)
 
 
-def test_story_follows_reel():
-    slot = et(2026, 10, 12, 12)
-    assert ps.story_time(slot) == et(2026, 10, 12, 12, 45)
-
-
 def test_carousel_only_tue_to_thu_at_the_other_reel_time():
     for i in range(7):
         d = date(2026, 10, 12) + timedelta(days=i)  # Mon 12 Oct .. Sun 18 Oct
@@ -52,10 +47,7 @@ def coord(db, tmp_path, curated_payload, monkeypatch):
     from main import PipelineCoordinator
     c = PipelineCoordinator(db, schedule_posts=True)
     run_dir = tmp_path / "r1"
-    (run_dir / "stories").mkdir(parents=True)
-    (run_dir / "carousel").mkdir()
-    for n in ("story_01_hook.jpg", "story_02_reveal.jpg"):
-        (run_dir / "stories" / n).write_bytes(b"x")
+    (run_dir / "carousel").mkdir(parents=True)
     for n in range(1, 4):
         (run_dir / "carousel" / f"carousel_slide_{n:02d}.jpg").write_bytes(b"x")
     (run_dir / "m.mp4").write_bytes(b"0")
@@ -78,8 +70,7 @@ def test_approval_books_slots_instead_of_posting(coord, monkeypatch):
     posts = {p["kind"]: p for p in coord.db.list_scheduled_posts()}
     reel_at = datetime.fromisoformat(posts["reel"]["due_at"])
     assert res["status"] == "scheduled" and reel_at == ps.next_reel_slot(now)
-    assert datetime.fromisoformat(posts["story"]["due_at"]) == reel_at + timedelta(minutes=45)
-    assert len(posts["story"]["files"]) == 2 and posts["carousel"]["status"] == "waiting"
+    assert "story" not in posts and posts["carousel"]["status"] == "waiting"
     assert coord.db.get_run("r1")["status"] == "scheduled"
     assert coord.db.get_topic_by_id("01_topic")["status"] == "scheduled"
     assert "SCHEDULED" in coord.alerts[-1].upper()
@@ -101,7 +92,7 @@ def _published(coord, run_id="r1"):
     return publish_run
 
 
-def test_due_reel_then_story_post_in_order(coord, monkeypatch):
+def test_a_due_reel_posts_and_its_carousel_waits(coord, monkeypatch):
     now = et(2026, 10, 13, 9, 30)
     coord.schedule_run("r1", now=now)
     reel_at = ps.next_reel_slot(now)
@@ -109,18 +100,17 @@ def test_due_reel_then_story_post_in_order(coord, monkeypatch):
     photos = []
     monkeypatch.setattr(coord.publisher, "publish_photos",
                         lambda run_id, tid, kind, files, caption="": photos.append((kind, len(files))) or {"status": "published"})
-    monkeypatch.setattr("src.release.story_credit_problems", lambda run_dir: [])   # the frames carry their credits
 
     coord.post_due(now=reel_at - timedelta(minutes=1))
     assert coord.db.get_run("r1")["status"] == "scheduled"  # not yet
     coord.post_due(now=reel_at + timedelta(minutes=1))
     assert coord.db.get_run("r1")["status"] == "published" and photos == []
-    coord.post_due(now=reel_at + timedelta(minutes=46))
-    assert photos == [("story", 2)]
+    coord.post_due(now=reel_at + timedelta(minutes=46))   # where a Story used to follow: nothing does
+    assert photos == []
     assert {p["kind"] for p in coord.db.list_scheduled_posts()} == {"carousel"}
 
 
-def test_failed_reel_cancels_its_story_and_carousel(coord, monkeypatch):
+def test_failed_reel_cancels_its_carousel(coord, monkeypatch):
     now = et(2026, 10, 13, 9, 30)
     coord.schedule_run("r1", now=now)
     monkeypatch.setattr(coord, "publish_run", lambda *a, **k: {"status": "failed", "publish_result": {"error": "x"}})
@@ -138,7 +128,6 @@ def test_missed_reel_slot_moves_to_next_free_slot(coord, monkeypatch):
     posts = {p["kind"]: p for p in coord.db.list_scheduled_posts()}
     new = datetime.fromisoformat(posts["reel"]["due_at"])
     assert new == ps.next_reel_slot(late) and new > late
-    assert datetime.fromisoformat(posts["story"]["due_at"]) == new + timedelta(minutes=45)
     assert "Missed" in coord.alerts[-1]
 
 
@@ -195,7 +184,7 @@ def test_carousel_waits_48h_after_its_reel(coord, monkeypatch):
 
 def test_only_one_process_posts_at_a_time(coord, monkeypatch):
     # The daemon and the bot both post due items; a pass already running elsewhere must not be
-    # doubled (the loser would see "not published" and cancel the run's Stories).
+    # doubled (the loser would see "not published" and cancel the run's carousel).
     from src.publication_lock import exclusive
     now = et(2026, 10, 13, 9, 30)
     coord.schedule_run("r1", now=now)
@@ -203,21 +192,4 @@ def test_only_one_process_posts_at_a_time(coord, monkeypatch):
     with exclusive(coord.db.db_path, main_module.SCHEDULED_POSTING_LOCK) as mine:
         assert mine
         coord.post_due(now=ps.next_reel_slot(now) + timedelta(minutes=1))
-    assert {p["kind"] for p in coord.db.list_scheduled_posts()} == {"reel", "story", "carousel"}
-
-
-def test_a_story_whose_credits_fail_is_not_posted(coord, monkeypatch):
-    """A Story frame redrawn after booking without its photo credit is held back at posting (2026-10-29)."""
-    now = et(2026, 10, 13, 9, 30)
-    coord.schedule_run("r1", now=now)
-    reel_at = ps.next_reel_slot(now)
-    monkeypatch.setattr(coord, "publish_run", _published(coord))
-    photos = []
-    monkeypatch.setattr(coord.publisher, "publish_photos",
-                        lambda run_id, tid, kind, files, caption="": photos.append(kind) or {"status": "published"})
-    monkeypatch.setattr("src.release.story_credit_problems", lambda run_dir: ["Story frame 1: no photo credit drawn"])
-    coord.post_due(now=reel_at + timedelta(minutes=1))
-    coord.post_due(now=reel_at + timedelta(minutes=46))
-    assert "story" not in photos
-    story = [p for p in coord.db.list_scheduled_posts(include_done=True) if p["kind"] == "story"]         if "include_done" in coord.db.list_scheduled_posts.__code__.co_varnames else []
-    assert all(p["status"] == "failed" for p in story)
+    assert {p["kind"] for p in coord.db.list_scheduled_posts()} == {"reel", "carousel"}

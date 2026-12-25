@@ -85,31 +85,6 @@ def test_the_refusal_is_one_type_every_hold_understands():
     assert " ".join(got.value.lines) == got.value.text      # the whole copy, never a shortened candidate
 
 
-def test_a_refused_deck_is_held_alone_and_its_saved_frames_leave_the_posting_glob(tmp_path):
-    import concurrent.futures
-
-    import main
-    from src.typography import TextFitError
-    (tmp_path / "stories").mkdir()
-    (tmp_path / "stories" / "story_01_hook.jpg").write_bytes(b"frame")      # saved before the refusal
-    bad = concurrent.futures.Future()
-    bad.set_exception(TextFitError("The proposed reconstruction remains disputed.", where="the Story body"))
-    good = concurrent.futures.Future()
-    good.set_result([tmp_path / "carousel" / "carousel_slide_01.jpg"])
-    payload = {}
-    assert main.hold_layout_error(bad, tmp_path, "stories", payload) == []
-    assert main.hold_layout_error(good, tmp_path, "carousel", payload) == [tmp_path / "carousel" / "carousel_slide_01.jpg"]
-    assert not list((tmp_path / "stories").glob("story_*.jpg"))
-    assert (tmp_path / "stories" / main.LAYOUT_HELD_DIR / "story_01_hook.jpg").is_file()
-    (hold,) = payload["layout_holds"]
-    assert hold["deck"] == "stories" and hold["moved"] == ["story_01_hook.jpg"]
-    assert hold["error"].startswith("Checked copy does not fit the Story body")
-    other = concurrent.futures.Future()
-    other.set_exception(ValueError("not a layout refusal"))
-    with pytest.raises(ValueError, match="not a layout refusal"):
-        main.hold_layout_error(other, tmp_path, "carousel_fb", payload)
-
-
 def test_a_refused_graphic_is_dropped_and_recorded_for_the_review_card(tmp_path, monkeypatch):
     from src import graphics
     from src.typography import TextFitError
@@ -127,12 +102,13 @@ def test_the_review_card_lists_each_held_surface_with_its_reason():
     from src.telegram_bot import TelegramApprovalBot
     payload = {"title": "The Richat Structure", "narration_script": "Sediment.", "first_comment": "Why?",
                "layout_holds": [
-                   {"deck": "stories", "error": 'Checked copy does not fit 5 line(s) of 860 px at 46 px: "A & B"',
-                    "moved": ["story_01_hook.jpg"]},
+                   {"deck": "carousel", "error": 'Checked copy does not fit 5 line(s) of 860 px at 46 px: "A & B"',
+                    "moved": ["carousel_slide_01.jpg"]},
+                   {"deck": "stories", "error": "an earlier release's Story", "moved": ["story_01_hook.jpg"]},
                    {"deck": "graphics/timeline", "error": "Checked copy does not fit the portrait timeline", "moved": []}]}
     text = TelegramApprovalBot.format_card_text(payload, "run_x")
     assert "Held, its text would not fit whole: 2" in text
-    assert "Story frames: Checked copy does not fit 5 line(s) of 860 px at 46 px: &quot;A &amp; B&quot;" in text
+    assert "Instagram carousel: Checked copy does not fit 5 line(s) of 860 px at 46 px: &quot;A &amp; B&quot;" in text
     assert "graphic: timeline: Checked copy does not fit the portrait timeline" in text
     assert "Held" not in TelegramApprovalBot.format_card_text({**payload, "layout_holds": []}, "run_x")
 
@@ -146,7 +122,7 @@ def test_a_still_whose_copy_fits_only_cut_gets_the_tighter_fit_before_it_is_refu
         calls.append(tight)
         if not tight:
             raise TextFitError("The proposed reconstruction remains disputed.", where="the design size")
-        lay = still_layout.Layout("story", (1080, 1920), (0, 0, 1080, 1920), tight=True)
+        lay = still_layout.Layout("cover", (1080, 1920), (0, 0, 1080, 1920), tight=True)
         return "image", lay
     im, lay, attempts = still_layout.drawn(render)
     assert calls == [False, True] and im == "image" and attempts == 2 and lay.tight

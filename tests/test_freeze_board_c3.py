@@ -186,13 +186,12 @@ DEV = Path(os.environ.get("RR_FIXTURE_REPO") or _main_checkout(Path(__file__).re
 SOCIAL_RUN = "run_richat_structure_sahara_eye_1793272675"
 
 
-@pytest.mark.skipif(not (DEV / "output" / SOCIAL_RUN / "stories" / "still_layout.json").is_file(),
+@pytest.mark.skipif(not (DEV / "output" / SOCIAL_RUN / "carousel" / "still_layout.json").is_file(),
                     reason="needs the dev checkout's recorded social run")
 def test_social_draws_only_what_production_delivers(tmp_path):
-    """Lane D's verification: the board redrew the retired Story poll frame and stale archetypes. A retired frame is
-    recorded, not drawn; every carousel slide takes today's routing; each Story frame carries its own layout record's
-    title size."""
-    from src.multi_format import RETIRED_STORY_FRAMES, MultiFormatGenerator
+    """Lane D's verification: the board redrew retired Story frames and stale archetypes. No Story picture is drawn
+    (retired 2026-12-24); every carousel slide takes today's routing."""
+    from src.multi_format import MultiFormatGenerator
     jobs = tmp_path / "jobs"
     jobs.write_text(f"social {SOCIAL_RUN}\n", encoding="utf-8")
     out = tmp_path / "surfaces.json"
@@ -200,13 +199,7 @@ def test_social_draws_only_what_production_delivers(tmp_path):
                     str(DEV), str(out), "--jobs", str(jobs)], check=True, timeout=1500, capture_output=True)
     res = json.loads(out.read_text(encoding="utf-8"))
     tag = SOCIAL_RUN[4:]
-    retired = {f"social__{tag}__story_{Path(n).stem}" for n in RETIRED_STORY_FRAMES}
-    assert retired and retired <= set(res.get("retired") or {})
-    assert not retired & set(res["surfaces"]) and not retired & set(res["errors"])
-    stories = {k: v for k, v in res["story_title_px"].items()}
-    assert stories and all(isinstance(v, dict) and v["drawn"] and v["story"] for v in stories.values())
-    # poll {} as production passes it (QF-80): no frame turns into a question frame, so each draws at the Story's size
-    assert all(v["drawn"] == v["story"] for v in stories.values()), stories
+    assert res["surfaces"] and not [k for k in (*res["surfaces"], *res["errors"]) if "__story_" in k]
     for sub, kind in (("carousel", "carousel"), ("carousel_fb", "fb")):
         recs = json.loads((DEV / "output" / SOCIAL_RUN / sub / "still_layout.json").read_text(encoding="utf-8"))
         rs = sorted((v["recipe"] for v in recs.values() if v.get("recipe")), key=lambda r: int(r["index"]))

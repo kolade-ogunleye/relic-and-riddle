@@ -133,7 +133,7 @@ def test_the_tiktok_slot_is_the_reels_plus_the_offset_on_the_reels_day(tiktok_on
     assert post_schedule.tiktok_time(SLOT) == SLOT + timedelta(hours=2)
     late = datetime(2026, 12, 9, 19, 0, tzinfo=post_schedule.tz())
     assert post_schedule.follower_time("tiktok", late).date() == late.date()
-    assert post_schedule.follower_time("story", late) == post_schedule.story_time(late)
+    assert set(post_schedule.TIMED_FOLLOWERS) == {"tiktok"}   # Story pictures are retired (2026-12-24)
 
 
 # ------------------------------------------------------------------ the review card
@@ -206,7 +206,7 @@ def test_the_tiktok_moves_with_its_reel_and_is_cancelled_with_it(review, monkeyp
     moved = next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok")
     assert datetime.fromisoformat(moved["due_at"]) == SLOT + timedelta(days=1, hours=9)
     text, _ = posting_view.confirm_cancel(db, reel)
-    assert "Its Reel, Stories, carousel and TikTok bookings are all cancelled" in text
+    assert "Its Reel, carousel and TikTok bookings are all cancelled" in text
     c.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
     c.cancel_post(reel)
     assert db.list_scheduled_posts(("cancelled",), run_id=RUN)[-1]["kind"] in ("reel", "tiktok")
@@ -238,7 +238,7 @@ def test_a_reel_that_did_not_post_never_posts_its_tiktok(review, monkeypatch, ti
     c._post_one_due(posts[0], (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
     assert sent.calls == [] and db.list_scheduled_posts(("cancelled",), run_id=RUN)[0]["detail"] == {
         "reason": "the Reel did not post"}
-    # and the Reel's own failure at its slot cancels it with the Stories and carousel
+    # and the Reel's own failure at its slot cancels it with the carousel
     db.update_run(RUN, "scheduled")
     tiktok = db.add_scheduled_post(RUN, "tiktok", (SLOT + timedelta(hours=2)).astimezone(UTC).isoformat(), [])
     reel = db.add_scheduled_post(RUN, "reel", SLOT.astimezone(UTC).isoformat(), [])
@@ -603,19 +603,19 @@ def test_the_settings_reader_takes_our_accounts_entry_from_a_multi_account_answe
     assert UploadPostPublisher(api_key="k", user="u").tiktok_privacy_options() == ["SELF_ONLY", "FOLLOWER_OF_CREATOR"]
 
 
-def test_a_tiktok_booking_error_never_costs_the_reel_its_stories(review, monkeypatch, tiktok_on):
+def test_a_tiktok_booking_error_never_costs_the_reel_its_carousel(review, monkeypatch, tiktok_on):
     db, run_dir = review
     _send_card(db, monkeypatch)
-    (run_dir / "stories").mkdir()
-    Image.new("RGB", (20, 20)).save(run_dir / "stories" / "story_01_hook.jpg")
+    (run_dir / "carousel").mkdir(exist_ok=True)
+    Image.new("RGB", (20, 20)).save(run_dir / "carousel" / "carousel_slide_01.jpg")
     c = _coordinator(db)
 
     def broken(*a, **k):
         raise KeyError("topic_id")
     monkeypatch.setattr(publishable, "envelope_metadata", broken)
     lines = c._book_followers(RUN, run_dir, SLOT)
-    assert any("Story frames" in x for x in lines) and any(x.startswith("🎵 TikTok: not booked") for x in lines)
-    assert [p["kind"] for p in db.list_scheduled_posts(("pending",), run_id=RUN)] == ["story"]
+    assert any("Carousel" in x for x in lines) and any(x.startswith("🎵 TikTok: not booked") for x in lines)
+    assert [p["kind"] for p in db.list_scheduled_posts(("pending", "waiting"), run_id=RUN)] == ["carousel"]
     assert sum("TikTok not booked" in n for n in c.notices) == 1
 
 

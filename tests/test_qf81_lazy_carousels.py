@@ -61,7 +61,6 @@ def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, 
     from src.models import QAReport
     monkeypatch.setattr(main, "review_render", lambda *a: QAReport(summary="", issues=[]))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails", lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
-    monkeypatch.setattr(coord.multiformat_gen, "generate_story_sequence", lambda *a, **k: [])
     monkeypatch.setattr(main.graphics, "make_all", lambda *a, **k: [])
     drawn = []
     monkeypatch.setattr(coord.multiformat_gen, "generate_carousel_sequence", lambda *a, **k: drawn.append(k) or [])
@@ -623,7 +622,7 @@ def test_a_carousel_whose_copy_cannot_be_set_whole_is_held_in_its_preview(coord)
 
 
 def test_a_facebook_copy_that_cannot_be_set_whole_leaves_facebook_the_instagram_slides(coord):
-    """QF-23's Facebook rule (hold_layout_error on carousel_fb, then Facebook gets the Instagram slides): its partial
+    """QF-23's Facebook rule (a refused Facebook copy, then Facebook gets the Instagram slides): its partial
     frames are removed from the drawing, so they are never installed in carousel_fb/ or credited."""
     run_dir, _ = coord.make("r1", TUE - timedelta(days=3))
     _refuse_at_slide_two(coord, copy_is_facebook=True)

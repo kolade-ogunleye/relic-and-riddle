@@ -242,7 +242,6 @@ def test_the_safe_zone_table_and_gates_are_the_repos():
     vc = critic()
     from src import brand, graphics, safe_zones
     assert vc.NONTEXT_MIN == graphics.NONTEXT_MIN and vc.TEXT_CONTRAST == brand.TEXT_CONTRAST
-    assert vc.platform_box("story", (W, H), "still") == safe_zones.safe_box("story", W, H)
     assert vc.platform_box("reel", (W, H), "graphic") == safe_zones.graphics_box(W, H)
     assert vc.covering_platforms((500, 1500, 600, 1560), "reel", (W, H)) == \
         ["facebook_reels", "instagram_reels", "youtube_shorts"]

@@ -241,11 +241,16 @@ def plan_visual(kind: str, visual: str | None) -> str:
 # multiple visits" was answered "abstract", so its beat took a crop chosen by detail alone, three rounds running). The
 # model's class stands unless the sentence says that something was carved, inscribed, painted, cut ... on or into a
 # thing the topic's own photo descriptions name; a question or a likeness ("looks like a target painted on") never.
-_MARK_VERBS = ("carved|inscribed|engraved|etched|painted|chiselled|chiseled|incised|scratched|stamped|written|cut|"
-               "sculpted|sculptured|hewn|moulded|molded")
-_MARK = re.compile(rf"\b(?:([a-z][a-z'-]+)\s+)?(?:{_MARK_VERBS})\s+(?:on|onto|into|upon|in|across|along|around|over|"
-                   r"inside)\s+(?:the|its|their|this|that|these|those|each|every|a|an|one|his|her)\s+"
-                   r"([a-z][a-z'-]+)(?:\s+([a-z][a-z'-]+))?", re.IGNORECASE)
+# never "written", "cut" or "stamped": treaties, roads and rivers (rc92 review 8)
+_MARK_VERBS = ("carved|inscribed|engraved|etched|painted|chiselled|chiseled|incised|scratched|sculpted|sculptured|"
+               "hewn|moulded|molded")
+_MARK_NOUNS = "inscriptions?|carvings?|engravings?|reliefs?|graffiti|hieroglyphs?|glyphs?|etchings?"
+_ON = r"(?:on|onto|into|upon|in|across|along|around|over|inside)"
+_DET = r"(?:the|its|their|this|that|these|those|each|every|a|an|one|his|her)"
+_MARK = re.compile(rf"\b(?:([a-z][a-z'-]+)\s+)?(?:(?:was|were|is|are|been)\s+)?"
+                   rf"(?:(?:{_MARK_VERBS})\s+(?:deep\s+|[a-z]+ly\s+)?|(?:{_MARK_NOUNS})\s+(?:[a-z]+ly\s+)?)"
+                   rf"{_ON}\s+{_DET}\s+([a-z][a-z'-]+)(?:\s+([a-z][a-z'-]+))?", re.IGNORECASE)
+_COPULA = re.compile(r"\b(?:was|were|is|are|been)\s+", re.IGNORECASE)
 _LIKENESS = re.compile(r"\b(like|as if|as though|resembl\w*)\b", re.IGNORECASE)
 _NOT_A_PART = {"century", "centuries", "year", "years", "era", "period", "age", "decade", "decades", "reign", "time",
                "times", "dynasty", "millennium", "morning", "night", "day", "days", "dawn", "past", "future", "modern",
@@ -254,7 +259,7 @@ _NOT_A_PART = {"century", "centuries", "year", "years", "era", "period", "age", 
 
 
 def _stem(word: str) -> str:
-    w = word.lower().strip("'")
+    w = re.sub(r"['’]s$", "", word.lower()).strip("'")
     return w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
 
 
@@ -273,7 +278,7 @@ def made_mark(sentence: str, photos: list[dict[str, str]] | list[str], subject: 
         if any(w.lower() in _NOT_A_PART for w in words):   # "carved in the eighth century": a time, not a part
             continue
         if any(len(w) >= 4 and _stem(w) in named for w in words):
-            return m.group(0)
+            return _COPULA.sub("", m.group(0))   # "verses were carved on the statue": the verses, located
     return ""
 
 

@@ -3,6 +3,7 @@ commons._get since 87b6283a. No run, review or post may fail for it: every calle
 client and a stand-in network."""
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -329,6 +330,62 @@ def test_nothing_else_waits_for_it(busy_run, world):
     assert made == [B] and clock["passed"] == timedelta(0)
     assert coordinator.run_cycle(A, dry_run=True, named=True)["status"] == "not_ready"
     assert clock["passed"] == timedelta(0)                              # a topic asked for by name: answered at once
+
+
+def test_after_the_wait_the_run_chooses_from_the_queue_as_it_is_then(busy_run, world, monkeypatch):
+    """The delta review: the choice used the queue from before the wait, so a topic dropped meanwhile was made and a bumped
+    one was not seen."""
+    coordinator, made, asked, _ = busy_run(1)
+    first, second, third = [t["id"] for t in world.db.ranked_topics()]
+    wait = main._wait_for_search
+
+    def meanwhile(owner, rests):
+        world.db.archive_topics([first], "Drop")
+        world.db.bump_topic(third)
+        wait(owner, rests)
+    monkeypatch.setattr(main, "_wait_for_search", meanwhile)
+    coordinator.run_cycle(None, dry_run=True)
+    assert made == [third] and asked == [first, third]
+    assert world.db.get_topic_by_id(first)["status"] == "archived"
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_a_pause_during_the_wait_ends_the_daily_run_and_no_other(busy_run, world, monkeypatch, scheduled):
+    from src import control
+    coordinator, made, _, _ = busy_run(1)
+    coordinator.scheduled = scheduled
+    monkeypatch.setattr(main, "_wait_for_search", lambda owner, rests, real=main._wait_for_search: (
+        real(owner, rests), world.db.set_setting(control.PAUSED_KEY, "true")))
+    result = coordinator.run_cycle(None, dry_run=True)
+    assert (result["status"], len(made)) == (("paused", 0) if scheduled else ("simulated", 1))
+
+
+def test_the_daily_run_tells_its_worker_that_it_is_the_daily_run():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert 'extra=extra if manual else ["--scheduled", *(extra or [])]' in source
+    assert 'coordinator.scheduled = getattr(args, "scheduled", False)' in source
+
+
+def test_the_waiting_item_closes_however_the_wait_ends(busy_run, world, monkeypatch):
+    from src import notifications
+    coordinator, _, _, _ = busy_run(1)
+
+    def died(owner, rests, real=main._wait_for_search):
+        real(owner, rests)
+        assert notifications.has_open(world.db, main.SEARCH_WAIT_ITEM)
+        raise RuntimeError("the database went away")
+    monkeypatch.setattr(main, "_wait_for_search", died)
+    with pytest.raises(RuntimeError):
+        coordinator.run_cycle(None, dry_run=True)
+    assert not notifications.has_open(world.db, main.SEARCH_WAIT_ITEM)
+
+
+def test_the_item_of_a_process_that_died_closes_at_the_next_start(world):
+    from src import notifications
+    notifications.post(world.db, notifications.INFO, main.SEARCH_WAIT_ITEM, "Waiting for Commons", "x", emoji="🖼")
+    coordinator = SimpleNamespace(db=world.db, topic_engine=None)
+    main._report_interrupted(coordinator, SimpleNamespace(notify=lambda *a, **k: None))
+    assert not notifications.has_open(world.db, main.SEARCH_WAIT_ITEM)
 
 
 # ------------------------------------------------------------------------------------------------ the idea search

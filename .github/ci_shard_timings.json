@@ -846,10 +846,6 @@
    "seconds": 0.12,
    "skipped": 0
   },
-  "tests/test_loc_rights_2026_11_02.py": {
-   "seconds": 0.0,
-   "skipped": 0
-  },
   "tests/test_local_time.py": {
    "seconds": 0.05,
    "skipped": 0

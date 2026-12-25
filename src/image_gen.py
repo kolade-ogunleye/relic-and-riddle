@@ -26,9 +26,8 @@ Reliable depiction (operator, 2026-11-02: "Any illustration we're going to be us
 depict that thing... that's the whole point"), a hard requirement of this tier:
 - A named subject (src/picture_coverage.NAMED_SUBJECT: one particular object or place) is drawn ONLY from at least
   one openly licensed or public-domain reference image of that very thing (find_references): the topic's approved
-  photos (credits.json Topic/Kept), museum_sources candidates (PD/CC0/CC BY/CC BY-SA, the title naming the subject)
-  or the Library of Congress (worldwide-unrestricted only). Up to REFERENCE_MAX of them go into the request as image
-  parts with REFERENCE_INSTRUCTION. No reference: nothing is requested (the cascade's next tier fills the beat) and
+  photos (credits.json Topic/Kept) or museum_sources candidates (PD/CC0/CC BY/CC BY-SA, the title naming the
+  subject). Up to REFERENCE_MAX of them go into the request as image parts with REFERENCE_INSTRUCTION. No reference: nothing is requested (the cascade's next tier fills the beat) and
   the reason is recorded. A kind of thing may be drawn without a reference, from its fact-sheet descriptors alone.
 - Two independent vision checks must BOTH pass (src/image_quarantine.score_candidate; either one unable to run
   rejects): the reference comparison (candidate beside its references: same object, same structure, nothing added)
@@ -79,7 +78,7 @@ REFERENCE_MAX = config.IMAGE_GEN_REFERENCE_MAX                    # reference im
 REFERENCE_MIN_CONFIDENCE = config.IMAGE_GEN_REFERENCE_MIN_CONFIDENCE   # the comparison's "yes"
 REMOTE_REFERENCES = config.IMAGE_GEN_REMOTE_REFERENCES
 IMAGE_SIZE = config.IMAGE_GEN_IMAGE_SIZE                          # generationConfig.imageConfig.imageSize
-REFERENCE_SOURCES = ("met", "nasa", "smithsonian", "europeana", "loc")     # museum_sources, LoC verified live
+REFERENCE_SOURCES = ("met", "nasa", "smithsonian", "europeana")     # museum_sources
 REFERENCE_DIR = "illustration_refs"
 REFERENCE_MAX_BYTES = 20 * 1024 * 1024
 REFERENCE_MIN_SIDE = 256
@@ -752,14 +751,6 @@ def reference_licence_ok(licence: str) -> bool:
     return bool(licence) and license_allowed(str(licence))
 
 
-def _loc_unrestricted(cand: dict[str, Any]) -> bool:
-    """A Library of Congress candidate whose recorded rights say "no known restrictions" with no U.S.-only limit
-    (checked again here: a cached answer may predate src/museum_sources.loc_search's U.S.-only refusal)."""
-    from . import museum_sources as ms
-    rights = str(cand.get("description") or "").lower()
-    return any(p in rights for p in ms._NO_KNOWN_RESTRICTIONS) and not any(p in rights for p in ms._LOC_US_ONLY)
-
-
 def _file_digest(path: Path) -> str:
     try:
         from .credits import sha256_file
@@ -836,8 +827,7 @@ def find_references(line: str, topic: dict[str, Any] | None, local: Sequence[dic
     "artist"} (src/scene_planner builds them from credits.json, Topic/Kept only). Then, when `remote` (default: the
     tier is available and REMOTE_REFERENCES), the museum sources (REFERENCE_SOURCES via the cached line search,
     src/museum_sources.cached_search), each file fetched into the run folder. A reference qualifies only when its
-    licence is open (reference_licence_ok) and its TITLE names the subject (names_subject); a Library of Congress
-    one only when its rights are unrestricted worldwide."""
+    licence is open (reference_licence_ok) and its TITLE names the subject (names_subject)."""
     terms = subject_terms(line, topic)
     if not terms:
         return [], "the line names no subject a reference could be matched to"
@@ -863,7 +853,7 @@ def find_references(line: str, topic: dict[str, Any] | None, local: Sequence[dic
     remote = (is_available() and REMOTE_REFERENCES) if remote is None else remote
     if remote and work_dir is not None:
         from . import museum_sources as ms
-        sources = tuple(n for n in REFERENCE_SOURCES if n in ms.line_sources() or n == "loc")
+        sources = tuple(n for n in REFERENCE_SOURCES if n in ms.line_sources())
         try:
             found = ms.cached_search(" ".join(terms), terms, sources=sources)
         except Exception as e:  # noqa: BLE001 - a museum is a saving, never a new way for a run to fail
@@ -871,8 +861,6 @@ def find_references(line: str, topic: dict[str, Any] | None, local: Sequence[dic
             found = []
         for cand in found:
             if not (reference_licence_ok(str(cand.get("license") or "")) and names_subject(str(cand.get("title") or ""), terms)):
-                continue
-            if cand.get("provider") == "loc" and not _loc_unrestricted(cand):
                 continue
             if not attribution_complete(str(cand.get("license") or ""), str(cand.get("artist") or ""),
                                         str(cand.get("license_url") or ""),

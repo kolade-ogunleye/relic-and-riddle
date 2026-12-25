@@ -46,7 +46,6 @@ ALLOWED_HOSTS = {
     # Flickr's static servers and Wikimedia's upload and thumbnail servers (the bulk of its CC/PD images); others are
     # left out.
     "openverse": {".staticflickr.com", "upload.wikimedia.org", "thumb.wikimedia.org"},
-    "loc": {"tile.loc.gov", "www.loc.gov", "cdn.loc.gov"},
     "artic": {"www.artic.edu"},
     # The museum still-image searches (src/museum_sources.py): each serves its files from its own image host (QF-44).
     "met": {"images.metmuseum.org"},
@@ -57,7 +56,7 @@ ALLOWED_HOSTS = {
 }
 # Still-image providers: a picture whose provider is not recorded (a Commons search result, a credits.json entry)
 # may come from any of their fixed hosts, never from a wildcard one.
-IMAGE_PROVIDERS = ("commons", "openverse", "loc", "artic", "met", "nasa", "smithsonian", "europeana")
+IMAGE_PROVIDERS = ("commons", "openverse", "artic", "met", "nasa", "smithsonian", "europeana")
 CREDIT_PREFIX = "🎥 Footage:"
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")   # the files a footage folder offers as clips
 

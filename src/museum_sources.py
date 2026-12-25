@@ -22,9 +22,6 @@ it is called, and must be checked live before it is enabled:
 
   - Openverse (api.openverse.org): CC0, public-domain mark, CC BY (and CC BY-SA where allowed) only; the file must
     be on a host footage.ALLOWED_HOSTS["openverse"] lists.
-  - Library of Congress (www.loc.gov JSON API): only items whose rights advisory says there are no known
-    restrictions. Earlier (2026-10) loc.gov answered automated clients with a bot challenge, and getting around that
-    would not be appropriate: a challenge page is not JSON, so it is simply skipped (nothing is worked around).
   - Art Institute of Chicago (api.artic.edu): is_public_domain artworks only (CC0), images from its IIIF server.
   - The US National Archives catalog is not included: its catalog API (v2) is understood to need an API key
     (not verified from its documentation here), and the brief was to skip a source that needs one.
@@ -61,7 +58,6 @@ NASA = "https://images-api.nasa.gov"
 SI = "https://api.si.edu/openaccess/api/v1.0/search"
 EUROPEANA = "https://api.europeana.eu/record/v2/search.json"
 OPENVERSE = "https://api.openverse.org/v1/images/"
-LOC = "https://www.loc.gov/photos/"
 ARTIC = "https://api.artic.edu/api/v1/artworks/search"
 ARTIC_IIIF = "https://www.artic.edu/iiif/2"
 PAUSE = 1.0
@@ -104,8 +100,8 @@ def _note(failure: bool, challenge: bool = False, item: bool = False) -> None:
 
 
 def bot_challenge(r: requests.Response) -> bool:
-    """A Cloudflare bot challenge: 403 with `cf-mitigated: challenge`, or its "Just a moment..." page. loc.gov sends
-    one to every non-browser client (source health audit, 2026-12-07). Never worked around: a source failure."""
+    """A Cloudflare bot challenge: 403 with `cf-mitigated: challenge`, or its "Just a moment..." page (source health
+    audit, 2026-12-07). Never worked around: a source failure."""
     if r.status_code != 403:
         return False
     if str(r.headers.get("cf-mitigated", "")).strip().lower() == "challenge":
@@ -602,57 +598,6 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
-_NO_KNOWN_RESTRICTIONS = ("no known restrictions", "no known copyright restrictions")
-_LOC_US_ONLY = ("in the u.s.", "in the united states", "use elsewhere may be restricted")
-
-
-def _loc_rights(result: dict) -> str:
-    """The rights advisory a Library of Congress search result carries (on the result or its "item"), as text."""
-    values = []
-    for holder in (result, result.get("item") if isinstance(result.get("item"), dict) else {}):
-        for key in ("rights_advisory", "rights"):
-            v = holder.get(key)
-            values += v if isinstance(v, list) else [v] if v else []
-    return " ".join(str(v) for v in values)
-
-
-def loc_search(query: str, limit: int = 12) -> list[dict]:
-    """Verified against the live API on 2026-11-02: GET /photos/?q=..&fo=json&c=<count>; each result has title, url
-    (the item page), date, image_url (sizes, smallest first) and its rights statement under item.rights. Only a
-    result whose statement says "no known restrictions" without a U.S.-only limit is taken ("Rights status not
-    evaluated" and "publication in the U.S. ... elsewhere may be restricted" are refused). A bot-challenge page is
-    not JSON: skipped by _get."""
-    found = _get(LOC, {"q": query, "fo": "json", "c": limit, "fa": "online-format:image"})
-    out = []
-    for r in (found or {}).get("results") or []:
-        if not isinstance(r, dict):
-            continue
-        rights = _loc_rights(r)
-        if not any(p in rights.lower() for p in _NO_KNOWN_RESTRICTIONS):
-            continue
-        if any(p in rights.lower() for p in _LOC_US_ONLY):
-            # "No known restrictions on publication in the U.S. Use elsewhere may be restricted": the channel
-            # publishes worldwide from Canada, so a U.S.-only clearance is not taken (2026-11-02).
-            continue
-        images = [str(u).split("#", 1)[0] for u in r.get("image_url") or [] if u]
-        images = ["https:" + u if u.startswith("//") else u for u in images]
-        best = images[-1] if images else ""   # the largest size; a thumbnail is never taken in its place
-        if not _file_allowed(best, "loc"):
-            continue
-        date = str(r.get("date") or "")
-        out.append(_candidate(
-            title=f"{r.get('title') or 'Item'} (Library of Congress)"[:200], download_url=best,
-            source_url=r.get("url") or r.get("id") or "", artist=", ".join(r.get("contributor") or [])[:120] or "Library of Congress",
-            license="Public domain", license_url="https://www.loc.gov/legal/understanding-copyright/",
-            worldwide_basis=basis("loc-no-known-restrictions", r.get("url") or r.get("id") or "",
-                                  statement=rights, us_only=False),
-            year=int(date[:4]) if date[:4].isdigit() else None,
-            description=(" ".join(r.get("description") or []) if isinstance(r.get("description"), list)
-                         else str(r.get("description") or ""))[:400] + f" Rights: {rights}"[:200],
-            categories=[str(s) for s in r.get("subject") or []][:10], provider="loc"))
-    return out
-
-
 ARTIC_WIDTH = 843   # the IIIF width the Art Institute documents as always available (larger may be refused)
 
 
@@ -683,7 +628,7 @@ def artic_search(query: str, limit: int = 12) -> list[dict]:
 
 
 SOURCES = {"met": met_search, "nasa": nasa_search, "smithsonian": smithsonian_search, "europeana": europeana_search,
-           "openverse": openverse_search, "loc": loc_search, "artic": artic_search}
+           "openverse": openverse_search, "artic": artic_search}
 BASE_SOURCES = ("met", "nasa", "smithsonian", "europeana")   # the topic pool's sources before 2026-11-02
 
 
@@ -699,7 +644,7 @@ def pool_sources(documentary: bool = False) -> tuple | None:
 
 def extra_sources() -> tuple:
     """The further sources the operator has enabled (config MUSEUM_*_ENABLED), in order."""
-    return tuple(name for name, flag in (("openverse", "MUSEUM_OPENVERSE_ENABLED"), ("loc", "MUSEUM_LOC_ENABLED"),
+    return tuple(name for name, flag in (("openverse", "MUSEUM_OPENVERSE_ENABLED"),
                                          ("artic", "MUSEUM_ARTIC_ENABLED")) if getattr(config, flag, False))
 
 
@@ -715,9 +660,8 @@ def _names_subject(cand: Dict, kws: List[str]) -> bool:
 # or topic (the daemon's Telegram "Fetch photos" runs pool fetches in-process). Only the line search (cached_search,
 # in a run's worker process) also keeps a wall-clock rest (_down_until: DOWN_SECONDS, CHALLENGE_SECONDS after a bot
 # challenge, since asking during a block restarts it), as it did before, because each of its fetches is one line.
-# Before, the pool fetch asked a challenged loc.gov for every curated query (17-20 refusals, ~25-30 s, per fetch).
 DOWN_SECONDS = 600       # a source that failed is not asked again for this long (each line would wait on it)
-CHALLENGE_SECONDS = 3600  # loc.gov: a request during a block restarts its one-hour timer
+CHALLENGE_SECONDS = 3600  # after a bot challenge: a request during a block can restart its timer
 _down_until: dict[str, float] = {}
 _errors_logged: set = set()   # sources whose own code raised: the traceback is logged once per process
 

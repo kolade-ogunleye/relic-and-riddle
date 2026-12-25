@@ -35,7 +35,7 @@ def test_other_hosts_get_no_contact(commons, url):
 
 def test_museum_sources_send_no_contact(monkeypatch):
     from src import commons, museum_sources
-    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Smithsonian, Europeana, LoC, Openverse, AIC
+    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Smithsonian, Europeana, Openverse, AIC
     sent = {}
 
     class Reply:
@@ -80,8 +80,7 @@ class _Stop:
 
 @pytest.mark.parametrize("url,provider", [("https://images.metmuseum.org/x.jpg", "met"),
                                           ("https://images-assets.nasa.gov/x.jpg", "nasa"),
-                                          ("https://live.staticflickr.com/x.jpg", "openverse"),
-                                          ("https://tile.loc.gov/x.jpg", "loc")])
+                                          ("https://live.staticflickr.com/x.jpg", "openverse")])
 def test_image_downloads_from_museum_hosts_send_no_contact(commons, monkeypatch, tmp_path, url, provider):
     # Review of 3d24ef05 (S1): the photo download path (download_jpeg -> _get) sent the contact to every host.
     sent = []

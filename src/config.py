@@ -1024,10 +1024,9 @@ DETAIL_CROP_MIN_WIDTH = int(os.getenv("DETAIL_CROP_MIN_WIDTH", "600"))  # px of 
 TOPIC_MIN_AUTHORITATIVE_IMAGES = int(os.getenv("TOPIC_MIN_AUTHORITATIVE_IMAGES", "8"))
 # Further open-access sources (src/museum_sources.py). Openverse and the Art Institute are off by default: their API
 # parameters could not be checked against the official documentation from the development container (2026-11-02);
-# enable after a live check. The Library of Congress is on by default (operator decision 2026-11-03; off until then).
+# enable after a live check.
 MUSEUM_OPENVERSE_ENABLED = os.getenv("MUSEUM_OPENVERSE_ENABLED", "false").lower() in ("true", "1", "yes")
 FLICKR_API_KEY = os.getenv("FLICKR_API_KEY", "")  # optional; verifies Openverse Flickr results at their source
-MUSEUM_LOC_ENABLED = os.getenv("MUSEUM_LOC_ENABLED", "true").lower() in ("true", "1", "yes")
 MUSEUM_ARTIC_ENABLED = os.getenv("MUSEUM_ARTIC_ENABLED", "false").lower() in ("true", "1", "yes")
 # <<< Picture coverage ------------------------------------------------------------------------------------------
 

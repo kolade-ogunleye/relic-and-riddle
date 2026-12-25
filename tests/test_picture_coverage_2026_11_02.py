@@ -365,18 +365,6 @@ def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
     assert "aqueduct" in got[0]["categories"]
 
 
-def test_library_of_congress_takes_only_no_known_restrictions(monkeypatch):
-    res = lambda rights, img="https://tile.loc.gov/storage-services/a/1r.jpg#h=100": {
-        "title": "Aqueduct at Segovia", "url": "https://www.loc.gov/item/1/", "date": "1890",
-        "image_url": ["https://tile.loc.gov/storage-services/a/1t.gif", img], "rights_advisory": rights}
-    _replies(monkeypatch, {"www.loc.gov": {"results": [
-        res("No known restrictions on publication."), res("Rights status not evaluated."),
-        res(["No known restrictions"], img="https://evil.example.com/x.jpg")]}})
-    [got] = ms.loc_search("segovia aqueduct")
-    assert got["download_url"] == "https://tile.loc.gov/storage-services/a/1r.jpg" and got["year"] == 1890
-    assert got["license"] == "Public domain" and got["provider"] == "loc" and "No known restrictions" in got["description"]
-
-
 def test_art_institute_takes_public_domain_artworks_through_iiif(monkeypatch):
     seen = []
     _replies(monkeypatch, {"api.artic.edu": {"config": {"iiif_url": "https://www.artic.edu/iiif/2"}, "data": [
@@ -391,20 +379,18 @@ def test_art_institute_takes_public_domain_artworks_through_iiif(monkeypatch):
 
 
 def test_the_further_sources_are_off_until_enabled(monkeypatch):
-    # item 5 (2026-11-03): the Library of Congress is on by default (was off: False, and no "loc" below)
     for flag in ("MUSEUM_OPENVERSE_ENABLED", "MUSEUM_ARTIC_ENABLED"):
         assert getattr(config, flag) is False
-    assert config.MUSEUM_LOC_ENABLED is True
     monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
     monkeypatch.setattr(config, "EUROPEANA_API_KEY", "")
-    assert ms.line_sources() == ("met", "nasa", "loc")
+    assert ms.line_sources() == ("met", "nasa")
     asked = []
     for name in ms.SOURCES:
         monkeypatch.setitem(ms.SOURCES, name, lambda q, limit=12, n=name: asked.append(n) or [])
     ms.search_all("x", [])
-    assert asked == [*ms.BASE_SOURCES, "loc"]                                # the pool's sources, then the LoC
+    assert asked == [*ms.BASE_SOURCES]
     monkeypatch.setattr(config, "MUSEUM_ARTIC_ENABLED", True)
-    assert ms.line_sources() == ("met", "nasa", "loc", "artic")
+    assert ms.line_sources() == ("met", "nasa", "artic")
 
 
 def test_cached_search_runs_new_sources_through_the_licence_and_keyword_filters(monkeypatch, tmp_path):
@@ -422,7 +408,7 @@ def test_cached_search_runs_new_sources_through_the_licence_and_keyword_filters(
 def test_new_hosts_are_on_the_download_allow_list():
     from src.footage import _host_allowed
     assert _host_allowed("live.staticflickr.com", "openverse") and _host_allowed("upload.wikimedia.org", "openverse")
-    assert _host_allowed("tile.loc.gov", "loc") and _host_allowed("www.artic.edu", "artic")
+    assert _host_allowed("www.artic.edu", "artic")
     assert not _host_allowed("staticflickr.com.evil.net", "openverse") and not _host_allowed("artic.edu.evil", "artic")
 
 

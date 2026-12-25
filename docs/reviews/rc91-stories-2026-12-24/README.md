@@ -99,3 +99,16 @@ reviewed, approved and posted with stubs that shows no Story anywhere).
 - Dated records: `docs/reviews/**` (their one-off scripts call functions that are gone), `docs/HANDOVER-design.md`,
   `decisions/`, and the scripts in `data/script_library` and `evals/`, whose signatures cover their Story lines.
 - "story", "stories" for a narrative or the floors of a building.
+
+## After the independent review
+
+- A waiting rc89 or rc90 review whose Video check, drawn figures or signed figures failed on the Story pictures alone is
+  no longer held. A row that does not surely name a Story picture stands, a cut list's "and 3 more" included; the gate
+  still runs on the files before anything is approved or posted.
+- Past Story views are in no total of the carousels; their own rows stay.
+- Rules the deleted tests also held for other posts are tested again: `test_reel_followers_kept.py` (a cancel that lands
+  while the Reel fails, what Retry Reel and Book again book, refuse and say, one cancel for each follower, the neutral
+  audit name), `test_rc90_edit_text.py` (the signature of the fact-check rules, the three answers for a text that can
+  no longer be changed, an edit after Undo approval or overtaken by a decision) and `test_r4_social` (the calm ground
+  under the masthead). One is not back: a photo credit drawn from every record of every photo pool (minutes of
+  drawing); the thin line that once broke it is tested in `test_qf126c_tasl_credit.py`.

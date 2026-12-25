@@ -88,7 +88,8 @@ def test_found_films_wait_for_the_operator_then_are_used_or_dropped_for_good(arc
 
 def test_the_credit_names_the_archive():
     from src.footage import credit_line
-    line = credit_line([{"provider": "archive.org", "artist": "AV Geeks", "license": "Public domain"}])
+    line = credit_line([{"provider": "archive.org", "artist": "AV Geeks", "license": "Public domain",
+                         "shows": "real"}])   # rc92: only film recorded as real is called footage
     assert line == "🎥 Footage: AV Geeks (Public domain) via the Internet Archive"
 
 

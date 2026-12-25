@@ -25,6 +25,10 @@ source measured failed its pass mark (1 of 40 topics). No third-party frame is k
   master made before today that shows one is held for a new render (`reconstruction_label`).
 - `segment`, `window`, `original`: the part and picture area cut from the original, and the original's checksum.
 - `match`: `"strong"`, else context, with `line_names` (the places or times its line must name).
+- `shows_decided`: who said on the film sheet what the film shows, and when. "Real film" there is the only way a found film
+  becomes real; the search never says it.
+- `clip_id` instead of `id` while it waits, and a mark before the checksum of a clip that is not real: rc91 and rc89 were run
+  on such records and left both clips out (docs/deployment.md has the rollback step).
 - `checks`: `passed`, `not run` or `could not run`. Anything but `passed` is said on the film sheet.
 
 ## The window

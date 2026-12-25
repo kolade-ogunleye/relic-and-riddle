@@ -40,7 +40,7 @@ def test_an_approved_film_is_cut_whole_passes_the_rights_check_and_is_credited(t
     _pending(tmp_path, "pompeii")
     assert footage.get_curated_footage("pompeii", tmp_path / "run")[0] == []          # pending is never used
     stamp = archive_film.revision("pompeii", archive_film.pending_list(tmp_path, "pompeii"))
-    archive_film.decide(tmp_path, "pompeii", [(1, archive_film.choice_tag(stamp, 1, True))], use=True)
+    archive_film.decide(tmp_path, "pompeii", [(1, archive_film.choice_tag(stamp, 1, "real"))], use="real")
     clips, credits = footage.get_curated_footage("pompeii", tmp_path / "run")
     assert len(clips) == 1 and footage.probe(clips[0])["width"] == 1080 and footage.probe(clips[0])["height"] == 1920
     rec = credits[0]

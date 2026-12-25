@@ -7103,7 +7103,9 @@ class PipelineCoordinator:
             if not (record.get(publishable.SHORT_COPY) or {}).get("copy") or not run.get("master_video_path"):
                 return False
             slugs = credits_page.publish_pages([credits_page.update_for(self.db, run)])
-            log.info("Credits page of %s published: %s.", run_id, ", ".join(slugs))
+            log.info("Credits page of %s written: %s.", run_id, ", ".join(slugs))
+            if not config.CREDITS_PAGE_GIT_REMOTE:   # nothing was pushed, so nothing new comes live by waiting
+                wait = 0
             run_dir, until = Path(run["master_video_path"]).parent, time.monotonic() + wait
             while True:
                 if publishable.short_copy_now(record, run_id, run_dir).copy:

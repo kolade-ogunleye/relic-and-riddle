@@ -22,7 +22,7 @@ captions were written by the old, longer prompt and are cut by whole sentences o
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Facebook Reel | 400 | 1,940 | 378 | 2,101 | 473 | 18 of 20 | 18 of 20 |
 | Instagram Reel | 480, aim 400 | 1,938 | 396 | 2,098 | 486 | 19 of 20 | 11 of 20 |
-| YouTube Short | 480, aim 400 | 1,982 | 437 | 2,150 | 486 | 19 of 20 | 4 of 20 |
+| YouTube Short | 480, aim 400 | 1,982 | 430 | 2,150 | 486 | 19 of 20 | 4 of 20 |
 
 Five of the 20 keep a sentence between the hook and the question; the others keep hook and question, which is accepted for
 captions the old prompt wrote. Over all 89 Reel runs that get a short form, 15 keep a sentence and 81 are within

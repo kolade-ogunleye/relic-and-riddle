@@ -760,6 +760,27 @@ def test_approve_publishes_the_page_and_the_daemon_again_while_it_is_not_live(st
     assert coordinator._publish_credits_page("run_stone") is False                    # a dry run publishes nothing
 
 
+@pytest.mark.parametrize("remote_set, waits", [("", False), ("git@example.invalid:x/y.git", True)])
+def test_a_post_made_now_waits_only_for_a_page_that_was_pushed(stone, web, page_on, monkeypatch, remote_set, waits):
+    """Review 2, R3: without a git remote it waited its three minutes for a page nothing would publish."""
+    import main
+    db, *_ = _approved(stone, monkeypatch)
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db, clock = db, [0.0]
+    monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", remote_set)
+    monkeypatch.setattr(page_on, "publish_pages", lambda updates: ["stone-city"])
+
+    class Clock:
+        time, monotonic = staticmethod(main.time.time), staticmethod(lambda: clock[0])
+
+        @staticmethod
+        def sleep(seconds):
+            clock[0] += seconds
+    monkeypatch.setattr(main, "time", Clock)
+    assert coordinator._publish_credits_page("run_stone", wait=180) is False
+    assert (clock[0] >= 180) is waits and (clock[0] > 0) is waits
+
+
 def test_a_page_that_cannot_be_published_never_stops_an_approval(stone, page_on, monkeypatch):
     import main
     db, *_ = _approved(stone, monkeypatch)

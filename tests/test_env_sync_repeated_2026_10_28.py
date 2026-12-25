@@ -1,5 +1,5 @@
-"""A setting written twice in .env, or under its old name beside the new one, is pointed out at start, and a
-run's worker takes .env as it is now (prod, 2026-10-28: one of two IMAGES_ALLOW_SHARE_ALIKE lines was turned
+"""A setting written twice in .env is pointed out at start, and a
+run's worker takes .env as it is now (prod, 2026-10-28: one of a setting's two lines was turned
 on, the other stayed in effect, and the daemon's start-up values reached every run until a restart)."""
 
 import os
@@ -9,15 +9,8 @@ from src import config, env_sync
 
 def test_a_setting_written_twice_names_the_line_that_counts(tmp_path):
     env = tmp_path / ".env"
-    env.write_text("IMAGES_ALLOW_SHARE_ALIKE=false\nX=1\nIMAGES_ALLOW_SHARE_ALIKE=true\n", encoding="utf-8")
-    assert env_sync.repeated(env) == ["IMAGES_ALLOW_SHARE_ALIKE is on lines 1, 3: the first one counts; in effect: false"]
-
-
-def test_the_old_name_beside_the_new_one_is_pointed_out(tmp_path):
-    env = tmp_path / ".env"
-    env.write_text("BEAT_IMAGES_ALLOW_SHARE_ALIKE=true\nIMAGES_ALLOW_SHARE_ALIKE=false\n", encoding="utf-8")
-    assert env_sync.repeated(env) == [
-        "BEAT_IMAGES_ALLOW_SHARE_ALIKE (line 1) does nothing while IMAGES_ALLOW_SHARE_ALIKE is set"]
+    env.write_text("A_FLAG=false\nX=1\nA_FLAG=true\n", encoding="utf-8")
+    assert env_sync.repeated(env) == ["A_FLAG is on lines 1, 3: the first one counts; in effect: false"]
 
 
 def test_a_secret_written_twice_never_shows_its_value(tmp_path):

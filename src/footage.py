@@ -318,6 +318,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
 
     work_dir.mkdir(parents=True, exist_ok=True)
     clips, credits = [], []
+    from .credits import retired_licence
     from .image_rights import effective_basis, rights_held
     for idx, p in enumerate(video_files):
         meta_file = p.with_suffix(".json")
@@ -339,6 +340,9 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         # or the operator's recorded approval) before the run-time note below replaces that record's check_note.
         if rights_held(cand):
             log.warning("Curated footage %s skipped: public domain without a worldwide basis.", p.name)
+            continue
+        if retired_licence(cand):
+            log.info("Curated footage %s not used: it has a licence we no longer use (share-alike).", p.name)
             continue
         derived = effective_basis(cand)
         if derived:
@@ -407,7 +411,7 @@ def approved_seconds(topic_id: str) -> list[float]:
     folder = config.ASSETS_DIR / topic_id / "footage"
     if not folder.is_dir():
         return []
-    from .credits import sha256_file
+    from .credits import retired_licence, sha256_file
     from .image_rights import rights_held
     out = []
     for p in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES):
@@ -418,7 +422,8 @@ def approved_seconds(topic_id: str) -> list[float]:
             record = {}
         record = record if isinstance(record, dict) else {}
         try:
-            if (record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record):
+            if (record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record) \
+                    or retired_licence(record):
                 continue
             duration = probe(p)["duration"]
         except (OSError, ValueError, subprocess.SubprocessError) as e:

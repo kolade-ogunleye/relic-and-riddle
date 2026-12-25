@@ -1524,6 +1524,7 @@ _SHARE_ALIKE = re.compile(r"^cc by-sa [2-4]", re.IGNORECASE)
 SHARE_ALIKE_NOTICE = ("🎬 Our edit of the pictures: CC BY-SA 4.0, sound not included: "
                       "https://creativecommons.org/licenses/by-sa/4.0/")
 EARLIER_SHARE_ALIKE_NOTICE = "🎬 This video is licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/"
+SHARE_ALIKE_GAP = "share-alike"   # rights_gap's reason for one; image_review.rights_held_text says it in full
 SHARE_ALIKE_NOTICES = (SHARE_ALIKE_NOTICE, EARLIER_SHARE_ALIKE_NOTICE)
 
 
@@ -1670,7 +1671,9 @@ def unconfirmed_at_source(rec: Any) -> bool:
 def _evidence_gap(rec: dict[str, Any]) -> str:
     """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it)."""
     licence = str(rec.get("license", "") or "")
-    if not license_allowed(licence):
+    if retired_licence(rec):
+        return SHARE_ALIKE_GAP
+    if not license_allowed(licence, allow_share_alike=True):
         return "licence not accepted"
     if not rec.get("source_url"):
         return "no source page"
@@ -1705,15 +1708,40 @@ def rights_gap(rec: dict[str, Any]) -> str:
 
 
 def license_allowed(short_name: str, allow_share_alike: Optional[bool] = None) -> bool:
-    """PD / CC0 / CC BY by default. CC BY-SA only when IMAGES_ALLOW_SHARE_ALIKE is on (our edit of the
-    pictures is then offered under it: SHARE_ALIKE_NOTICE)."""
-    if allow_share_alike is None:
-        from . import config
-        allow_share_alike = config.IMAGES_ALLOW_SHARE_ALIKE
+    """PD / CC0 / CC BY. CC BY-SA no longer (the owner's decision of 2026-12-25: a video with one has to offer our edit
+    under it), except in a run that already has such a picture (share_alike_kept), or where the caller asks about a
+    post that is made (`allow_share_alike`)."""
     name = (short_name or "").strip()
     if _ALLOWED.match(name):
         return True
-    return allow_share_alike and bool(_SHARE_ALIKE.match(name))
+    if not _SHARE_ALIKE.match(name):
+        return False
+    return share_alike_kept() if allow_share_alike is None else allow_share_alike
+
+
+def share_alike_kept(run_id: str | None = None) -> bool:
+    """Whether the run already has a CC BY-SA picture with its rights verified (its provenance.json): its Re-render
+    then has the same photos to choose from. No other run places one: a new version (Regenerate) is a new run. The
+    rule is code, not a setting, so no .env line brings them back. `run_id`: the run in progress by default
+    (run_cost.run_context)."""
+    from . import config
+    from .run_cost import current_run_id
+    run_id = run_id or current_run_id()
+    if not run_id:
+        return False
+    try:
+        data = json.loads((Path(config.OUTPUT_DIR) / run_id / "provenance.json").read_text(encoding="utf-8"))
+        return any(is_share_alike(str(a.get("license") or "")) and a.get("rights_status") == "verified"
+                   for a in data.get("assets") or [])
+    except (OSError, ValueError, AttributeError, TypeError):   # no ledger yet, or not readable: a new episode's rule
+        return False
+
+
+def retired_licence(record: dict[str, Any], run_id: str | None = None) -> bool:
+    """Whether a photo or clip has a licence we no longer use for new videos (CC BY-SA): not one you uploaded knowing
+    what it asks (telegram_images.add_image marks it), nor one in a run that already has such a picture."""
+    return (is_share_alike(str(record.get("license") or "")) and record.get("share_alike_accepted") is not True
+            and not share_alike_kept(run_id))
 
 
 def normalize(text: str) -> str:

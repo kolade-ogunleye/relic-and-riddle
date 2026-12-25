@@ -173,6 +173,10 @@ requeue the topics Queue shows as "its last run is over": rc88 does not know a r
   blur faces again in what they make. Resuming there a run made by rc91 can buy its motion clip again (one clip).
   `FACE_PRIVACY_ENABLED=false` in `.env` avoids both; rc91 ignores it, so it can be set before the install.
 
+**No share-alike photos in new videos (rc92).** The rule is in the code (`credits.retired_licence`).
+`IMAGES_ALLOW_SHARE_ALIKE` is no longer read, so a line for it in production's `.env` does nothing and may stay. A
+rollback to an older release reads it again.
+
 **Share-alike posts and a rollback from rc92.** rc92 changed the sentence a post with a CC BY-SA picture carries: it offers
 our edit of the pictures, no longer the whole video with its sound. rc91 and rc89 know only the earlier sentence. After a
 rollback to either, a post approved on rc92 that uses such a picture is refused at its slot ("a licence credit is

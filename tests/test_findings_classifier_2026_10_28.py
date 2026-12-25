@@ -298,7 +298,7 @@ def test_a_rule_is_drafted_on_the_free_quota_only_and_the_setting_restored(monke
 
 
 # --------------------------------------------------------------- 8. gate confirmed, policy classes
-def test_a_confirmed_gate_says_fix_upstream_and_a_policy_class_is_information(db, tmp_path):
+def test_a_confirmed_gate_says_fix_upstream(db, tmp_path):
     for i in range(3):
         rid = _run(db, f"run_g{i}")
         improve.record(db, "release.visual_checks", json.dumps([{"type": "video_check", "beat": 8, "severity": "major",
@@ -306,19 +306,12 @@ def test_a_confirmed_gate_says_fix_upstream_and_a_policy_class_is_information(db
                                 "narration discussing failing modern infrastructure."}]), "release", run_id=rid)
         improve.record(db, "video.picture_relevance", "The visual shows the interior of the ancient Roman Pantheon, "
                        "which contradicts the narration discussing failing modern infrastructure.", "qa", run_id=rid)
-        improve.record(db, "pictures.licence_excluded", f"beat {i}: 3 Commons result(s), none usable without "
-                       "share-alike licences (IMAGES_ALLOW_SHARE_ALIKE)", "pictures", run_id=rid)
     made = {p["klass"]: p for p in improve.make_proposals(db)}
     gate = made["release.visual_checks"]
     assert "gate correct, fix upstream" in gate["title"] and "needs a fix" not in gate["title"]
     assert "3 of these 3 run(s)" in gate["evidence"]["advice"]
     text, _ = improve.card(gate)
     assert "not the gate" in text
-    policy = made["pictures.licence_excluded"]
-    assert policy["tier"] == "info" and "not a defect" in policy["title"]
-    text, buttons = improve.card(policy)
-    assert "IMAGES_ALLOW_SHARE_ALIKE" in text and [b["text"] for b in buttons[0]] == ["✔ Noted"]
-    assert improve.decline(db, policy["id"], "op").startswith("Noted")
 
 
 def test_an_unconfirmed_gate_keeps_the_plain_title(db):
@@ -351,11 +344,12 @@ def test_free_only_holds_for_its_own_thread_and_a_run_beside_it_keeps_the_paid_f
     assert inside == [False] and beside == [True] and free_llm.paid_fallback_allowed() is True
 
 
-def test_a_policy_no_longer_in_force_is_not_proposed(db, monkeypatch):
-    """Share-alike turned on: findings made while it was off are not put to the operator again (prod, 2026-10-28)."""
-    from src import config
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)
+def test_the_licence_rule_is_never_proposed_and_an_open_card_of_it_says_so(db):
+    """rc92: no share-alike photo is used in new videos, by rule: an earlier release's counts ask for nothing."""
     for i in range(3):
         improve.record(db, "pictures.licence_excluded", f"beat {i}: 2 of 3 Commons result(s) usable only with "
-                       "share-alike licences (IMAGES_ALLOW_SHARE_ALIKE is off)", "pictures", run_id=_run(db, f"run_sa{i}"))
+                       "share-alike licences", "pictures", run_id=_run(db, f"run_sa{i}"))
     assert "pictures.licence_excluded" not in {p["klass"] for p in improve.make_proposals(db)}
+    text, buttons = improve.card({"id": "p1", "klass": "pictures.licence_excluded", "tier": "info", "title": "T",
+                                  "evidence": {}})
+    assert "not a defect" in text and [b["text"] for b in buttons[0]] == ["✔ Noted"]

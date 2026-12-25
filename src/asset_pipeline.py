@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR
-from .credits import PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits
+from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, retired_licence,
+                      save_credits)
 
 log = logging.getLogger(__name__)
 
@@ -620,11 +621,13 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         gap = max(0, r["need"] - r["usable"] - r["unchecked_usable"])  # missing even if every unchecked photo passes
         before = {image.get("source_sha256") or image.get("file") for image in images}
         added: set = set()
-        target = min(MAX_PHOTOS, max(TARGET_POOL, need, len(images) + 2 * gap + 2 * attempt))
+        # as the fetcher counts them (rc92): a share-alike photo takes no place
+        held = sum(1 for image in images if not retired_licence(image))
+        target = min(MAX_PHOTOS, max(TARGET_POOL, need, held + 2 * gap + 2 * attempt))
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
-            target = max(target, min(2 * doc_photos, len(images) + 2 * doc_gap + 2 * attempt))
-        if (len(images) < target or refresh_due(credits) or gap or doc_gap or not shot_quotas_met(images)) \
+            target = max(target, min(2 * doc_photos, held + 2 * doc_gap + 2 * attempt))
+        if (held < target or refresh_due(credits) or gap or doc_gap or not shot_quotas_met(images)) \
                 and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within
             # what one review looks at; an empty or thinned pool is refilled to the fetcher's pool size. The
@@ -632,7 +635,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             # run start for a pool that is ready; with it, how many photos it added.
             # the documentary's mode: no Europeana without a project key, at most the night's remaining downloads
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
-            fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None, **mode)
+            fetched = _fetch(tid, assets_dir, target if held >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
                 doc_left -= _downloads_made
             recorded = False

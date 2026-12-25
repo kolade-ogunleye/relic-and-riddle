@@ -144,8 +144,7 @@ def test_namesakes_and_off_topic_fallbacks_are_refused(monkeypatch, tmp_path):
 
 
 def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path):
-    from src import config
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)
     sa = page("Zhang Heng seismoscope share alike", 4000, 3000)
     sa["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"
     open_ = page("Zhang Heng seismoscope open", 3000, 2500)

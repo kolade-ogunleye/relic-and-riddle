@@ -13,7 +13,6 @@ Re-running this script refills gaps left by deleted images.
 Usage:
   python scripts/fetch_commons_images.py                 # every topic short of images
   python scripts/fetch_commons_images.py --topic-id kailasa_temple_monolith
-  python scripts/fetch_commons_images.py --allow-share-alike
 """
 
 import argparse
@@ -42,8 +41,8 @@ from src.commons import (  # noqa: E402
     search,
 )
 from src.credits import (  # noqa: E402
-    PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits,
-    write_contact_sheet,
+    PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, retired_licence,
+    save_credits, write_contact_sheet,
 )
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
@@ -156,6 +155,10 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                        checkpoint, documentary: bool = False, downloads: dict | None = None) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
+
+    def counted() -> int:
+        """The set's pictures a new video may use: one whose licence we no longer use (share-alike) takes no place."""
+        return sum(1 for record in images if not retired_licence(record))
     essential_titles = spec.get("essential_images") or {}
     if not isinstance(essential_titles, dict):
         raise TypeError("essential_images must map exact source titles to reasons")
@@ -179,18 +182,20 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         # A reserve the review set aside for a hold (image_review.HELD_ASIDE) would bring that hold back.
         reusable = [c for c in old_reserve if c.get("reserve_reason") != "near duplicate"
                     and not str(c.get("reserve_reason") or "").startswith("approval hold")
+                    and not retired_licence(c)
                     and c.get("title") not in rejected_titles and c.get("file") not in known_files
                     and (topic_dir / c.get("file", "")).is_file()]
         photo_pool.refresh(topic_dir, reusable)
-        selected, reserve = photo_pool.fetch_subset(images + reusable, target_images, retained=len(images))
+        selected, reserve = photo_pool.fetch_subset(images + reusable, target_images + len(images) - counted(),
+                                                    retained=len(images))
         images[:] = selected
         credits["diversity_reserve"] = [c for c in old_reserve if c not in reusable] + reserve
     missing_essential = set(essential_titles) - {record.get("title") for record in images}
-    if len(images) >= target_images and not missing_essential:
+    if counted() >= target_images and not missing_essential:
         credits["pool_diversity"] = photo_pool.assess(images)
         save_credits(topic_dir, credits)
-        print(f"  {topic['id']}: already has {len(images)} images")
-        return len(images)
+        print(f"  {topic['id']}: already has {counted()} images")
+        return counted()
 
     from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity
     queries, keyword_names, subject_anchor = query_plan(spec)
@@ -305,7 +310,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             break
         if cand["relevance"] <= 0 or namesake(cand):
             continue  # metadata says off-subject, nowhere near the site, or a namesake
-        if len(images) >= target_images and cand["title"] not in missing_essential:
+        if counted() >= target_images and cand["title"] not in missing_essential:
             continue
         if cand["title"] in have:
             continue
@@ -328,7 +333,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         added += 1
 
     # 2. Category fallback shares the beat search's namesake and place guards.
-    if len(images) < target_images and not capped():
+    if counted() < target_images and not capped():
         from src.commons import topic_anchor
         anchor = topic_anchor(topic, photos=images, aliases=spec["queries"], subject_anchor=subject_anchor,
                               category_search=find_categories)
@@ -339,7 +344,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             cat_q = f"incategory:{quoted(cat_clean)}"
             for cand in best_first(list(candidates(search(cat_q), keywords, allow_sa, **candidate_options)), keywords, place):
                 checkpoint()
-                if len(images) >= target_images or capped():
+                if counted() >= target_images or capped():
                     break
                 if cand["relevance"] <= 0 or namesake(cand):
                     continue
@@ -361,16 +366,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 save_credits(topic_dir, credits)
                 have.add(cand["title"])
                 added += 1
-            if len(images) >= target_images:
+            if counted() >= target_images:
                 break
 
     # 3. Museum Fallback: Openverse (Commercial CC Only, with Strict Dimension Gating)
-    if len(images) < target_images and not capped():
+    if counted() < target_images and not capped():
         for query in spec["queries"]:
             checkpoint()
             for cand in search_openverse(query, limit=15):
                 checkpoint()
-                if len(images) >= target_images or capped():
+                if counted() >= target_images or capped():
                     break
                 # Same subject rules as Commons: a topic word in the title, and no namesake.
                 if cand["title"] in have or not any(k in normalize(cand["title"]) for k in keywords) or namesake(cand):
@@ -392,7 +397,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 save_credits(topic_dir, credits)
                 have.add(cand["title"])
                 added += 1
-            if len(images) >= target_images:
+            if counted() >= target_images:
                 break
 
     if added:
@@ -412,9 +417,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         if images:
             write_contact_sheet(topic_dir, images)
 
-    status = "ok, needs review" if len(images) >= MIN_SCENE_IMAGES else f"SHORT (need {MIN_SCENE_IMAGES})"
-    print(f"  {topic['id']}: {len(images)} images, +{added} new [{status}]")
-    return len(images)
+    status = "ok, needs review" if counted() >= MIN_SCENE_IMAGES else f"SHORT (need {MIN_SCENE_IMAGES})"
+    print(f"  {topic['id']}: {counted()} images, +{added} new [{status}]")
+    return counted()
 
 
 def main() -> int:
@@ -423,7 +428,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--topic-id")
     parser.add_argument("--target-images", type=int, default=TARGET_IMAGES, help="Target image count (default: 8)")
-    parser.add_argument("--allow-share-alike", action="store_true", help="Also accept CC BY-SA images")
     parser.add_argument("--documentary", action="store_true",
                         help="The documentary's nightly intake: no Europeana without a project key")
     parser.add_argument("--max-downloads", type=int, default=None,
@@ -454,7 +458,7 @@ def main() -> int:
             mode = {"documentary": True} if args.documentary else {}   # the Reel's call exactly as before
             if args.max_downloads is not None:
                 mode["max_downloads"] = args.max_downloads
-            if fetch_topic(t, spec, args.allow_share_alike, target_images=args.target_images,
+            if fetch_topic(t, spec, False, target_images=args.target_images,
                            assets_dir=args.out_dir, **mode) < MIN_SCENE_IMAGES:
                 short.append(t["id"])
         except requests.RequestException as e:

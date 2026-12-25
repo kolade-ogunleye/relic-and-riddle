@@ -254,7 +254,7 @@
   },
   "src/beat_images.py": {
    "B023": 10,
-   "E501": 31,
+   "E501": 28,
    "E731": 1,
    "UP006": 75,
    "UP012": 1,
@@ -319,7 +319,7 @@
   },
   "src/config.py": {
    "E402": 2,
-   "E501": 16,
+   "E501": 15,
    "UP006": 3,
    "UP015": 1,
    "UP035": 1,
@@ -1220,9 +1220,6 @@
   "tests/test_env_reconcile.py": {
    "E501": 1
   },
-  "tests/test_env_sync_repeated_2026_10_28.py": {
-   "E501": 1
-  },
   "tests/test_europeana.py": {
    "E501": 1
   },
@@ -1256,7 +1253,7 @@
    "E731": 3
   },
   "tests/test_findings_classifier_2026_10_28.py": {
-   "E501": 9,
+   "E501": 8,
    "UP017": 1
   },
   "tests/test_footage.py": {

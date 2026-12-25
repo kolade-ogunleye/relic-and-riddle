@@ -91,7 +91,7 @@ class Commons:
 
 @pytest.fixture(autouse=True)
 def share_alike(monkeypatch):
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # as where the 31 records are held
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)   # as where the 31 records are held
 
 
 # ------------------------------------------------------------------------------------------------ R1: the curid form
@@ -250,7 +250,7 @@ def test_r2_a_flickr_photo_is_confirmed_where_a_key_is_set(monkeypatch):
                                                     ("All rights reserved", True), ("CC BY-SA 4.0", False),
                                                     ("Public domain", True)])
 def test_r3_a_refused_licence_or_a_mark_without_a_basis_stays_held_and_unstamped(monkeypatch, stated, share_alike_on):
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", share_alike_on)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: share_alike_on)
     api = Commons(monkeypatch, [page(1, stated)])   # the mark's page carries no template or category of a basis
     record = held(1, license="CC BY 4.0")
     before = json.dumps(record)

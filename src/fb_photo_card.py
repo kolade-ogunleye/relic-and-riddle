@@ -147,7 +147,7 @@ def _reviewed_real(entry: dict[str, Any], folder: Path) -> Path | None:
 def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[dict[str, Any]], list[str]]:
     """([{"path", "entry", "words"}], why each other reviewed photo was left out): the photos a card may show."""
     from . import content_ledger
-    from .credits import pool_images
+    from .credits import pool_images, retired_licence
     folder = Path(config.ASSETS_DIR) / topic_id
     run_dir = _run_dir(run)
     # the Reel cover's hero and the photos the run's carousel draws (round 4, ruling F6: an undrawn carousel reserves
@@ -159,6 +159,9 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
     for entry in pool_images(folder / "credits.json"):
         path = _reviewed_real(entry, folder)
         if path is None:
+            continue
+        if retired_licence(entry, str(run.get("run_id") or "")):
+            left.append(f"{path.name}: it has a licence we no longer use (share-alike)")
             continue
         sig = content_ledger.photo_signature(path)
         if sig and content_ledger._photo_hit(sig, own_index):

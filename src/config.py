@@ -79,7 +79,7 @@ def _load_env_file(path: Path) -> None:
 def worker_environment(path: Optional[Path] = None) -> Dict[str, str]:
     """The environment for a run's worker: this process's, with .env read again for the keys that came from it.
     The daemon reads .env once at start, and a worker inherited those values, so an operator's edit (prod,
-    2026-10-28: IMAGES_ALLOW_SHARE_ALIKE=true) silently waited for a restart. Real environment variables still win."""
+    2026-10-28) silently waited for a restart. Real environment variables still win."""
     env = dict(os.environ)
     current = read_env_file(path or BASE_DIR / ".env")
     for k in ENV_FILE_KEYS - set(current):
@@ -891,11 +891,6 @@ STILL_VISION_CHECK = os.getenv("STILL_VISION_CHECK", "true").lower() in ("true",
 FOOTAGE_ENABLED = os.getenv("FOOTAGE_ENABLED", "true").lower() in ("true", "1", "yes")
 FOOTAGE_MAX_SHARE = float(os.getenv("FOOTAGE_MAX_SHARE") or 0.4)
 FOOTAGE_MAX_MB = int(os.getenv("FOOTAGE_MAX_MB") or 600)  # per download (AI motion results)
-# One switch for every image path (fetch, upload, release). With it on, the post of a video that uses a CC BY-SA image
-# offers our edit of the pictures under CC BY-SA 4.0, the sound not included (credits.SHARE_ALIKE_NOTICE; the release
-# gate requires it): our voice and music providers' terms do not let us offer the sound (rc92, 2026-12-25).
-IMAGES_ALLOW_SHARE_ALIKE = (os.getenv("IMAGES_ALLOW_SHARE_ALIKE") or os.getenv("BEAT_IMAGES_ALLOW_SHARE_ALIKE") or "false").lower() in ("true", "1", "yes")
-BEAT_IMAGES_ALLOW_SHARE_ALIKE = IMAGES_ALLOW_SHARE_ALIKE  # earlier name
 CALLOUTS_ENABLED = (os.getenv("CALLOUTS_ENABLED") or "false").lower() in ("true", "1", "yes")
 
 # Narration & Voiceover (edge-tts and Azure Speech)

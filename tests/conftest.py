@@ -213,11 +213,9 @@ def rate_limit_holds_per_test():
 
 @pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
-    """Tests see the default licence policy (no CC BY-SA), whatever the developer's .env says."""
+    """Tests see the default settings, whatever the developer's .env says."""
     from src import config
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", False)
-    monkeypatch.setattr(config, "BEAT_IMAGES_ALLOW_SHARE_ALIKE", False)
-    # Nor the developer's formats, Shorts switch or retry waits (a test never sleeps a real minute).
+    # Not the developer's formats, Shorts switch or retry waits (a test never sleeps a real minute).
     monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel"])
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
     monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", False)   # QF-83's FOLLOW: its own tests turn it on

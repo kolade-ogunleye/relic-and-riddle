@@ -10,8 +10,8 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 
-from .credits import (PHOTO_SIDECARS, PoolBusy, license_allowed, load_credits, pool_lock, save_credits, sheet_order,
-                      write_contact_sheet)
+from .credits import (PHOTO_SIDECARS, PoolBusy, is_share_alike, license_allowed, load_credits, pool_lock, save_credits,
+                      sheet_order, write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
 
@@ -88,7 +88,12 @@ def parse_caption(args):
         rights[key.strip().lower().replace("license", "licence")] = value.strip()
     if not parts[0] or not all(rights.get(k) for k in ("source", "licence", "licence_url", "author")):
         raise ValueError("Include topic | source: URL | licence: CC BY 4.0 | licence_url: URL | author: Name")
-    if not license_allowed(rights["licence"]):
+    if is_share_alike(rights["licence"]):
+        if rights.get("share_alike", "").lower() != "yes":
+            raise ValueError("CC BY-SA is a share-alike licence, which we no longer use on our own: every post of a "
+                             "video that shows this photo must offer our edit of the pictures to everyone under "
+                             "CC BY-SA 4.0. To use it all the same, add | share_alike: yes")
+    elif not license_allowed(rights["licence"]):
         raise ValueError("Use an eligible PD, CC0 or CC BY licence; the image still needs human review")
     if any(urlparse(rights[k]).scheme not in ("http", "https") or not urlparse(rights[k]).netloc for k in ("source", "licence_url")):
         raise ValueError("Source and licence evidence must be HTTP(S) URLs")
@@ -131,7 +136,9 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
             credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
                 "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
                 "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
-                **({"own_work": True} if rights.get("own_work") else {})})
+                **({"own_work": True} if rights.get("own_work") else {}),
+                # both ways of uploading say what it asks before it is taken (rc92)
+                **({"share_alike_accepted": True} if is_share_alike(rights["licence"]) else {})})
             save_credits(directory, credits)
             write_contact_sheet(directory, credits["images"])
         except BaseException:
@@ -198,7 +205,6 @@ def fetch_images(db, assets_dir, ref):
         if not acquired:
             raise ValueError("An image job is already running for this topic")
         topic_for(db, topic_ref(topic["id"]))
-        from . import config
         from scripts.fetch_commons_images import fetch_topic, reconfirm_held
         spec = _image_queries().get(topic["id"])
         if not spec:
@@ -215,7 +221,7 @@ def fetch_images(db, assets_dir, ref):
             raise ValueError(held)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
-            count = fetch_topic(topic, spec, config.IMAGES_ALLOW_SHARE_ALIKE, assets_dir=Path(assets_dir))
+            count = fetch_topic(topic, spec, False, assets_dir=Path(assets_dir))
         except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
             if held := held_words():
                 raise ValueError(held) from e

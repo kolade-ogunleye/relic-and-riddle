@@ -12,8 +12,8 @@ same shape as commons.candidates() so ranking, the vision review and the credits
     (SMITHSONIAN_API_KEY); without one the public DEMO_KEY allows only a few calls an hour.
 
   - Europeana: Europe's museums, libraries and archives, each record carrying its holder's rights statement.
-    Only what may be reused, edited and published is taken: public domain, CC0, CC BY (and CC BY-SA where
-    IMAGES_ALLOW_SHARE_ALIKE allows it); in copyright, NonCommercial or NoDerivatives never (operator,
+    Only what may be reused, edited and published is taken: public domain, CC0, CC BY (CC BY-SA no longer:
+    credits.license_allowed); in copyright, NonCommercial or NoDerivatives never (operator,
     2026-10-28). Needs EUROPEANA_API_KEY; off without one.
 
 Further sources (2026-11-02), each off by default (config MUSEUM_*_ENABLED) because their API parameters could not
@@ -438,11 +438,12 @@ def _commons_file(pages: list, download_url: str, held: bool = False) -> dict | 
     """What Commons states for exactly the file at `download_url` among `pages`, read by commons.candidates (its
     licence filter, named author, worldwide basis and excluded sources: one reading for a search and for this), else
     None. `held`: the file is a photo a set already holds, so its size is not judged again (it was when it was
-    fetched), CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is, and the
+    fetched), CC BY-SA is read as credits.license_allowed has it, as its record is, and the
     two addresses are the same file when their scheme, host and path are equal (commons.without_query: the API's
     address carries a query the record's, from Openverse, never had). A search compares the whole address, as before."""
     from . import commons
-    options = ({"allow_sa": config.IMAGES_ALLOW_SHARE_ALIKE, "min_pixels": 0, "min_height": 0, "min_crop_width": 0}
+    from .credits import share_alike_kept
+    options = ({"allow_sa": share_alike_kept(), "min_pixels": 0, "min_height": 0, "min_crop_width": 0}
                if held else {})
     files = [page for page in pages if page.get("title") and page.get("imageinfo")]
     found = commons.candidates(files, [], **options)

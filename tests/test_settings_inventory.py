@@ -93,8 +93,6 @@ NOT_ACTIVE = {
                          "backup rules",
     "ONEDRIVE_CLIENT_ID": "the OneDrive app registration's id, set only where the API transport is enrolled "
                           "(docs/backup.md); it has no default to write",
-    "BEAT_IMAGES_ALLOW_SHARE_ALIKE": "the old name of IMAGES_ALLOW_SHARE_ALIKE, read only when that is unset "
-                                     "(src/env_sync.ALIASES)",
     **{name: "a path whose default is this machine's own (the app root or the profile), so no one line is the "
              "default everywhere" for name in ("REALESRGAN_BIN", "BACKUP_ONEDRIVE_DIR", "BACKUP_SPOOL_DIR",
                                                "BACKUP_KEY_FILE", "ONEDRIVE_TOKEN_CACHE", "BACKUP_STATUS_FILE")},

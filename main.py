@@ -7143,7 +7143,7 @@ class PipelineCoordinator:
             live = self._publish_credits_page(run_id)
             if not live and state["tries"] > 2 and not state.get("said"):
                 state["said"] = True
-                _notice(self, f"🔗 <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
+                _notice(self, f"⚠️ <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
                         f"{html.escape(found.why[:300])}\n\nIts posts go out with their full credits until the page is "
                         "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id,
                         actions=self._episode_action(run_id))

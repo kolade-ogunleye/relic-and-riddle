@@ -7182,6 +7182,52 @@ def badge_events(label: str, corner: str, width: int, height: int) -> list[tuple
             *((3, "ReconBadge", f"{{\\an7\\pos({tx},{ty})}}{text}") for text, (tx, ty) in geo["lines"])]
 
 
+def badge_styles(width: int, height: int, family: str) -> str:
+    """The badge's two ASS styles (its word, its plate) on a frame of this size: every file that draws it has these."""
+    size = recon_badge_geometry(width, height)["fs"]
+    plate = _brand.ass_colour(_brand.INK, RECON_PLATE_ALPHA)
+    none = "&H000000FF,&H00000000,&H00000000"
+    return (f"Style: ReconBadge,{family},{size},{_col_active()},{none},-1,0,0,0,100,100,{BADGE_TRACK:g},0,1,0,0,7,0,0,0,1\n"
+            f"Style: ReconPlate,{family},{size},{plate},{none},0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n")
+
+
+def ass_header(width: int, height: int, styles: str) -> str:
+    """A caption file up to its events. YCbCr Matrix None: it is drawn on RGB (build_subtitles says why)."""
+    return f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+{styles}
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+
+def badge_sheet(word: str, corner: str, width: int, height: int, start: float = 0.0, end: float = 9.0,
+                fonts_dir: Path = FONTS_DIR) -> str:
+    """A caption file that draws `word`'s badge alone, with the captions' own styles, face and events: the loop bridge
+    is labelled with it, and label_frames takes from it which pixels the badge has."""
+    from .font_assets import DERIVED_FAMILIES, ass_embedded_font, derived_font
+    family = _badge_family()
+    header = ass_header(width, height, badge_styles(width, height, family))
+    if family in DERIVED_FAMILIES:
+        header = header.replace("[Events]", ass_embedded_font(derived_font(family, fonts_dir)) + "\n[Events]")
+    on, off = (VideoComposer._format_ass_time(t) for t in (start, end))
+    return header + "".join(f"Dialogue: {layer},{on},{off},{style},,0,0,0,,{text}\n"
+                            for layer, style, text in badge_events(word, corner, width, height))
+
+
+def subtitles_filter(sheet: Path, fonts_dir: Path) -> str:
+    """ffmpeg's filter that draws a caption file, its paths escaped."""
+    paths = [str(Path(p).resolve()).replace("\\", "/").replace(":", "\\:") for p in (sheet, fonts_dir)]
+    return f"subtitles='{paths[0]}':fontsdir='{paths[1]}'"
+
+
 def bridge_words(scene_images: list[Any], opening_card: Path | None = None) -> tuple[str, str]:
     """(the word the loop bridge's outgoing picture carries, its incoming one's): the last scene's and the first's, ""
     for a real picture or an opening hook."""
@@ -8042,46 +8088,27 @@ class VideoComposer:
         # 16:9: three quarters of the frame, and never a plate over CAPTION_WIDE_MAX_PLATE (freeze pass C1)
         max_caption_width = (min(int(width * 0.75), round(CAPTION_WIDE_MAX_PLATE * width / 1920)) if is_widescreen
                              else MAX_CAPTION_WIDTH)
-        recon_plate = _brand.ass_colour(_brand.INK, RECON_PLATE_ALPHA)
 
         if is_widescreen:
             wide_px = round(CAPTION_WIDE_SIZE * height / 1080)
             wide_fs = ass_font_size(_brand.CAPTION_WIDE_FONT, wide_px, 700)
-            badge_px = round(RECON_SIZE_WIDE * height / 1080)
-            badge_fs = ass_font_size(_brand.BADGE_FONT, badge_px, BADGE_WEIGHT)
             styles = (
                 f"Style: CapText,{caption_family},{wide_fs},{_col_past()},&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n"
                 f"Style: CapBox,{caption_family},{wide_fs},{_col_back()},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
-                f"Style: ReconBadge,{badge_family},{badge_fs},{_col_active()},&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,1.5,0,1,0,0,7,0,0,0,1\n"
-                f"Style: ReconPlate,{badge_family},{badge_fs},{recon_plate},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
+                + badge_styles(width, height, badge_family)
             )
         else:
-            badge_px = RECON_SIZE_PORTRAIT
-            badge_fs = ass_font_size(_brand.BADGE_FONT, badge_px, BADGE_WEIGHT)
             # CapText Bold 0 (QF-87): Anton has one weight (400); Bold -1 asked libass for 700, and libass thickened
             # the outlines synthetically (about 10% more ink than the face draws). The caption face draws as designed.
             styles = (
                 f"Style: CapText,{caption_family},{FONT_SIZE_ASS},{_col_past()},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,{REEL_LETTER_SPACING:g},0,1,0,0,5,0,0,0,1\n"
                 f"Style: CapBox,{caption_family},{FONT_SIZE_ASS},{_col_back()},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
-                f"Style: ReconBadge,{badge_family},{badge_fs},{_col_active()},&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,1.5,0,1,0,0,7,0,0,0,1\n"
-                f"Style: ReconPlate,{badge_family},{badge_fs},{recon_plate},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
+                + badge_styles(width, height, badge_family)
             )
         # YCbCr Matrix: None (QF-02): the captions are drawn on the 16-bit RGB picture, so libass writes the colours as
         # they are and the master's one BT.709 conversion encodes them; a TV.709 header (QF-01, drawn on BT.709 YUV)
         # squeezed them into TV range on RGB (brand gold 242/182/48 came out about 223/172/56).
-        header = f"""[Script Info]
-ScriptType: v4.00+
-PlayResX: {width}
-PlayResY: {height}
-ScaledBorderAndShadow: yes
-YCbCr Matrix: None
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-{styles}
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
+        header = ass_header(width, height, styles)
 
         # freeze cycle 6 (panel 7 TY3, R8-8): the gold is the clip's one accent rule (CAPTION_ACCENT_RULE): every mention
         # of a key term, a figure with its unit, never a quantity's hedge; an attribution hedge's gold waits for its term
@@ -9016,8 +9043,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                          end=vo_dur + card_seconds)
                             + _master_chain(gain) + seam_fade + "[a_final]")
 
-        ass_str = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
-        fonts_str = str(self.fonts_dir.resolve()).replace("\\", "/").replace(":", "\\:")
         # Graphics are drawn to their own measured contrast: the lens vignette is lifted while one is on screen,
         # so a graphic can use the frame's full width (2026-11-02; at the edges it read 2.7:1 after grading).
         vignette_enable = graphic_vignette_enable(scene_images, durations)
@@ -9031,7 +9056,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         # so the 16:9 master draws at aspect 1), the card split and the captions, then one dithered conversion to
         # BT.709 yuv420p. The yuv420p guards around it stay (the planar-RGB right-edge bar is measured in QF-02).
         film_grade = picture_chain(film_grade, width, height, vignette_enable=vignette_enable, card_split=card_split,
-                                   captions=f"subtitles='{ass_str}':fontsdir='{fonts_str}'")
+                                   captions=subtitles_filter(ass_path, self.fonts_dir))
         filter_parts.append(f"[video_raw]format=yuv420p,{film_grade},format=yuv420p,{to_bt709('bt709')}[v_final]")
         if card:   # the end card's background frame: straight from the 16-bit RGB picture to 8-bit RGB
             filter_parts.append(f"[v_card_src]trim=start={max(0.0, vo_dur - 0.2):.3f}:end={vo_dur:.3f},"
@@ -9072,7 +9097,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                                                        output_mp4_path, motion,
                                                                        target_lufs=profile.target_lufs,
                                                                        words=bridge_words(scene_images, opening_card),
-                                                                       captions=(ass_path, self.fonts_dir))
+                                                                       fonts_dir=self.fonts_dir)
                 self.last_end_card["level"] = card_level
         finally:
             shutil.rmtree(camera_dir, ignore_errors=True)
@@ -9149,7 +9174,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     def _render_with_loop_bridge(head: List[str], delivery_args: List[str], share: str, vo_dur: float,
                                  output_mp4_path: Path, motion: Optional[Dict[str, float]] = None,
                                  target_lufs: Optional[float] = None, words: tuple[str, str] = ("", ""),
-                                 captions: tuple[Path, Path] | None = None) -> dict[str, Any]:
+                                 fonts_dir: Path | None = None) -> dict[str, Any]:
         """The Reel master ending on the loop bridge (src/end_card.py loop_bridge; operator decision 2026-11-03, in
         place of the full end card), in two passes. The first renders the narrated body (visually lossless), the
         whole mastered programme (narration, then the bed alone under the bridge) and the graded last frame without
@@ -9160,8 +9185,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         and on the longest crossfade (record: still_fallback, the first gate's problems); only if that fails too does
         the Reel end at the narration. `motion`: loop_motion's push through the seam.
         `words` (bridge_words): the labels of the picture the bridge leaves and of the one it lands on; each stands at
-        its full strength on every bridge frame that shows its picture, drawn by libass from the captions file's own
-        header (`captions`: that file and the fonts folder). Two different words cannot stand in one corner: no bridge.
+        its full strength on every bridge frame that shows its picture, drawn by libass as the captions
+        draw it (badge_sheet; `fonts_dir`: the fonts folder). Two different words cannot stand in one corner: no bridge.
         Returns what the bridge measured, for the record."""
         from . import end_card as card_mod
         stem = output_mp4_path.parent / output_mp4_path.stem
@@ -9229,18 +9254,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             label, draw = next((w for w in words if w), ""), ""
             fade_s = (gate.get("stats") or {}).get("crossfade", card_mod.LOOP_CROSSFADE[1])
             incoming = round((card_mod.LOOP_SECONDS - fade_s) * VIDEO_FPS) + 1   # the first picture shows from here
-            if label and captions:
+            if label and fonts_dir:
                 since = 0 if words[0] else incoming
                 sheet = Path(f"{stem}_bridge.ass")
-                head_text = captions[0].read_text(encoding="utf-8").split("\nDialogue:", 1)[0]
-                on = VideoComposer._format_ass_time(max(0.0, (since - 0.5) / VIDEO_FPS))
-                off = VideoComposer._format_ass_time(card_mod.LOOP_SECONDS + 1)
-                sheet.write_text(head_text + "\n" + "".join(
-                    f"Dialogue: {layer},{on},{off},{style},,0,0,0,,{text}\n"
-                    for layer, style, text in badge_events(label, "top_left", card_mod.WIDTH, card_mod.HEIGHT)),
-                    encoding="utf-8")
-                paths = [str(p.resolve()).replace("\\", "/").replace(":", "\\:") for p in (sheet, captions[1])]
-                draw = f"format=gbrp16le,subtitles='{paths[0]}':fontsdir='{paths[1]}',"
+                sheet.write_text(badge_sheet(label, "top_left", card_mod.WIDTH, card_mod.HEIGHT,
+                                             max(0.0, (since - 0.5) / VIDEO_FPS), card_mod.LOOP_SECONDS + 1, fonts_dir),
+                                 encoding="utf-8")
+                draw = f"format=gbrp16le,{subtitles_filter(sheet, fonts_dir)},"
             bridge_frames = card_mod.loop_bridge(background, frame0, share, stats, **kw)
             w, h = card_mod.WIDTH, card_mod.HEIGHT
             cmd = ["ffmpeg", "-y", "-hide_banner", "-nostats", "-v", "error",

@@ -19,31 +19,45 @@ from typing import Any
 
 import numpy as np
 
-STEP = 80          # 0-255: the letters over the plate, at least (drawn, about 190; bare pictures, near 0)
-PLATE_MAX = 110    # 0-255: the plate's mean on a labelled frame, at most (drawn over white, about 45)
+# Measured on 25 December 2026 through the delivery encode, both words on 9:16 and 16:9, over ten pictures (white,
+# black, grey, a gradient, checks of 3, 8 and 24 px, three film frames). The letters are lighter than the plate by 183
+# to 225 (0-255) where the word asked for is drawn, by 70 to 125 where the other word is, by -53 to 36 where none is;
+# the plate's mean is at most 51 under its own word. STEP stands midway between the first two.
+STEP = 154
+PLATE_MAX = 75
 
 
+@functools.lru_cache(maxsize=16)
 def _masks(word: str, width: int, height: int, corner: str) -> tuple[tuple[int, int, int, int], np.ndarray, np.ndarray]:
-    """((x, y, w, h) of the badge, its letters' pixels, its plate's pixels clear of them)."""
-    from PIL import Image, ImageDraw, ImageFilter
+    """((x, y, w, h) of the badge, its letters' pixels, its plate's pixels clear of them), read off the badge as libass
+    draws it from the composer's own file (video_composer.badge_sheet) on a black and on a white frame: the letters
+    are what is light on black, the plate what is dark on white."""
+    import tempfile
 
-    from . import brand
-    from .typography import get_font
-    from .video_composer import BADGE_PAD, BADGE_TRACK, BADGE_WEIGHT, recon_badge_geometry
-    geo = recon_badge_geometry(width, height, corner, word)
-    x0, y0, x1, y1 = geo["box"]
+    from PIL import Image, ImageFilter
+
+    from .config import FONTS_DIR
+    from .video_composer import badge_sheet, recon_badge_geometry, subtitles_filter
+    x0, y0, x1, y1 = recon_badge_geometry(width, height, corner, word)["box"]
     x, y, w, h = x0 // 2 * 2, y0 // 2 * 2, (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
-    scale = height / 1080 if width > height else 1
-    im = Image.new("L", (w, h))
-    draw, font = ImageDraw.Draw(im), get_font(brand.BADGE_FONT, geo["px"], weight=BADGE_WEIGHT, role="badge")
-    at = float(round(BADGE_PAD[0] * scale))
-    for letter in word:
-        draw.text((at, h - round(BADGE_PAD[1] * scale)), letter, font=font, fill=255, anchor="ls")
-        at += font.getlength(letter) + BADGE_TRACK
-    near = np.asarray(im.filter(ImageFilter.MaxFilter(9)))
-    inside = np.zeros((h, w), bool)
-    inside[4:-4, 6:-6] = True
-    return (x, y, w, h), np.asarray(im) > 200, (near < 20) & inside
+    grounds = []
+    with tempfile.TemporaryDirectory(prefix="badge-") as folder:
+        sheet = Path(folder) / "badge.ass"
+        sheet.write_text(badge_sheet(word, corner, width, height), encoding="utf-8")
+        for ground in ("black", "white"):
+            run = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                  f"color=c={ground}:s={width}x{height}:r=30", "-frames:v", "1", "-vf",
+                                  f"format=gbrp,{subtitles_filter(sheet, FONTS_DIR)},crop={w}:{h}:{x}:{y},format=gray",
+                                  "-f", "rawvideo", "-"], capture_output=True, timeout=120)
+            if run.returncode or len(run.stdout) != w * h:
+                raise ValueError(f"the badge could not be drawn: {run.stderr[-160:].decode('utf-8', 'replace')}")
+            grounds.append(np.frombuffer(run.stdout, np.uint8).reshape(h, w))
+    letters = grounds[0] > 200
+    near = np.asarray(Image.fromarray((grounds[0] > 40).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(7))) > 0
+    plate = np.asarray(Image.fromarray((grounds[1] < 100).astype(np.uint8) * 255).filter(ImageFilter.MinFilter(5))) > 0
+    if not letters.any() or not (plate & ~near).any():
+        raise ValueError(f"the badge {word} drew no letters or no plate")
+    return (x, y, w, h), letters, plate & ~near
 
 
 @functools.lru_cache(maxsize=16)

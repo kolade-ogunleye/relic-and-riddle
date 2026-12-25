@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src import footage, label_frames, release
+from src import config, footage, label_frames, release
 from src import video_composer as vc
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required to render a master")
@@ -121,3 +121,53 @@ def test_a_clip_whose_record_cannot_say_it_is_real_counts_as_unlabelled(tmp_path
     master.with_suffix(".composition.json").write_text(json.dumps(record), encoding="utf-8")
     assert label_frames.word_for(str(clip)) == CLIP
     assert _check(master)["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("name, word, other", [("ai", AI, CLIP), ("clip", CLIP, AI)])
+def test_a_composed_16x9_video_is_read_as_it_was_drawn(tmp_path, name, word, other):
+    """Delta review F1. Before: the check looked for the letters 4 px too high and 2 px too far left on 16:9, so a video
+    with its label plainly there was held."""
+    import soundfile as sf
+
+    from src.audio_engine import AudioEngine
+    pictures = _pictures(tmp_path / "pictures")
+    rng = np.random.default_rng(2)   # a busy picture under the badge, then a white one beside it
+    for n, grid in (("ai", rng.integers(0, 2, (240, 400, 1)) * 255), ("photo", np.full((240, 400, 1), 255))):
+        Image.fromarray(np.kron(grid, np.ones((5, 5, 3))).astype("uint8")).save(pictures[n])
+    t = np.arange(48000 * 4) / 48000
+    voice = tmp_path / "voiceover.wav"
+    sf.write(voice, 0.3 * np.sin(2 * np.pi * 180 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t)), 48000)
+    bed = AudioEngine().generate_ambient_bed(4.0, tmp_path / "ambient_bed.wav")
+    words = [{"word": w, "start": 0.3 + 0.8 * i, "dur": 0.5} for i, w in enumerate("Old walls still stand.".split())]
+    master = tmp_path / "t_master.mp4"
+    vc.VideoComposer().compose_deep_dive([pictures["photo"], pictures[name]], voice, bed, words, 4.0, master,
+                                         durations=[1.5, 2.5])
+    found = _check(master)
+    assert found["status"] == "pass", found
+
+    x0, y0, x1, y1 = vc.recon_badge_geometry(1920, 1080, label=word)["box"]
+    sheet = tmp_path / "other.ass"
+    sheet.write_text(vc.badge_sheet(other, "top_left", 1920, 1080), encoding="utf-8")
+    out = f"drawbox={x0 - 2}:{y0 - 2}:{x1 - x0 + 4}:{y1 - y0 + 4}:0xC8BEAA:fill"
+    swapped = f"{out},{vc.subtitles_filter(sheet, config.FONTS_DIR)}"
+    for case, drawn in (("painted out", out), ("the other word", swapped)):
+        changed = tmp_path / f"{case.replace(' ', '_')}_master.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(master), "-vf", drawn, "-an",
+                        str(changed)], check=True)
+        shutil.copy(master.with_suffix(".composition.json"), changed.with_suffix(".composition.json"))
+        held = _check(changed)
+        assert held["status"] == "needs_review" and held["measurement"]["unlabelled"][0]["frames"] == [45, 119], case
+
+
+def test_the_check_takes_its_pixels_from_the_badge_as_it_is_drawn(monkeypatch):
+    """The two cannot drift apart: the badge moved in the composer's own drawing call moves the check's pixels too."""
+    label_frames._masks.cache_clear()
+    _box, before, _plate = label_frames._masks(CLIP, 1920, 1080, "top_left")
+    events, at = vc.badge_events, vc.recon_badge_geometry(1920, 1080, label=CLIP)["text_pos"][0]
+    monkeypatch.setattr(vc, "badge_events", lambda *a: [
+        (layer, style, text.replace(f"pos({at},", f"pos({at + 5},"))
+        for layer, style, text in events(*a)])
+    label_frames._masks.cache_clear()
+    _box, after, _plate = label_frames._masks(CLIP, 1920, 1080, "top_left")
+    label_frames._masks.cache_clear()
+    assert (np.roll(before, 5, axis=1) == after).mean() > 0.99 and (before == after).mean() < 0.95

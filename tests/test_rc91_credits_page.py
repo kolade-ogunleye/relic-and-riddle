@@ -1096,5 +1096,5 @@ def test_edit_text_keeps_the_operators_own_photo_line_while_short_captions_are_o
     coordinator.topic_engine = type("Topics", (), {"get_topic_by_id": staticmethod(db.get_topic_by_id)})
     own = "📷 Photos: Ann (CC BY 4.0)"
     with pytest.raises(Checked):
-        coordinator._edit_copy("run_stone", {"caption": f"A new hook.\n\nWould you go?\n\n{own}"}, None)
+        coordinator.edit_copy("run_stone", {"caption": f"A new hook.\n\nWould you go?\n\n{own}"}, None)
     assert (own in seen[0].splitlines()) is not on and "📷 Ann Lee | " in seen[0]

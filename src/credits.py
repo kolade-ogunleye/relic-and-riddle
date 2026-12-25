@@ -727,11 +727,14 @@ def ledger_photo_credits(data: dict, photo: Path) -> list[dict[str, Any]] | None
     return out if found else None
 
 
-def credit_carried(item: dict[str, Any], text: str) -> bool:
+def credit_carried(item: dict[str, Any], text: str, on_page: Any = None) -> bool:
     """Whether `text` carries the required credit `item` whole: a photo's line (or a line written before QF-42 that
     rewrites to it, credit_present), the adapted notice (or the summary line's own "adapted" clause), any other line
-    as one of the text's lines."""
+    as one of the text's lines. `on_page` (short_caption.OnPage): the live credits page a short caption's one line
+    names, read just now; the text then also carries what that line and that page say together."""
     text = text or ""
+    if on_page is not None and on_page.carries(item, text):
+        return True
     if item["kind"] == "image":
         return credit_present(item["record"], text)
     if item["kind"] == "adapted":
@@ -781,13 +784,15 @@ def _names_someone(record: dict[str, Any]) -> bool:
 
 
 def credit_reach_problems(texts: dict[str, str], required: list[dict[str, Any]],
-                          limits: dict[str, int] | None = None, reviewed: dict[str, str] | None = None) -> list[str]:
+                          limits: dict[str, int] | None = None, reviewed: dict[str, str] | None = None,
+                          on_page: Any = None) -> list[str]:
     """Why a post must be held for its credits, [] when every platform's text carries every required credit whole.
     `texts`: {what the platform receives, by name: the exact string sent}; `limits`: {name: its character limit}. A
     text longer than its limit is refused or cut by the platform, and a text as long as its limit was cut to it by
     its builder (publisher.youtube_fields): the credits are the text's last lines, so they are what is lost.
     `reviewed`: the same texts as the review approved them, before the posting clean-up (publishable.envelope_metadata):
-    a credit they carry and the posted text lacks was lost to that clean-up, and the reason says so."""
+    a credit they carry and the posted text lacks was lost to that clean-up, and the reason says so. `on_page`: see
+    credit_carried."""
     from . import config
     from .publishable import YOUTUBE_DESCRIPTION
     problems = []
@@ -806,7 +811,7 @@ def credit_reach_problems(texts: dict[str, str], required: list[dict[str, Any]],
             problems.append(f"{name}: {len(text):,} characters with its credits; the platform takes {limit:,}. "
                             + hold_advice.SHORTEN_LIMIT)
             text = text[:limit]
-        missing = [item for item in required if not credit_carried(item, text)]
+        missing = [item for item in required if not credit_carried(item, text, on_page)]
         if missing:
             which = (f"{'; '.join(subjects[id(m)] for m in missing[:3])}"
                      f"{' and more' if len(missing) > 3 else ''}")
@@ -884,7 +889,7 @@ def _with_page_id_bound(required: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def ledger_credit_problems(ledger: Path, texts: dict[str, str], limits: dict[str, int] | None = None,
-                           reviewed: dict[str, str] | None = None) -> list[str]:
+                           reviewed: dict[str, str] | None = None, on_page: Any = None) -> list[str]:
     """credit_reach_problems for the run whose provenance ledger is `ledger` (its bed's rights record is read from
     the ledger's folder). An unreadable ledger is a problem: what the post must credit is then unknown."""
     try:
@@ -892,7 +897,7 @@ def ledger_credit_problems(ledger: Path, texts: dict[str, str], limits: dict[str
         required = required_credits(data, Path(ledger).parent)
     except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
         return [f"The run's provenance record could not be read ({type(exc).__name__}), so its credits cannot be checked."]
-    return credit_reach_problems(texts, required, limits, reviewed)
+    return credit_reach_problems(texts, required, limits, reviewed, on_page)
 
 
 def _sheet_number(record: dict[str, Any], cache: dict | None = None) -> int | None:
@@ -1503,6 +1508,28 @@ def is_attribution_line(line: str) -> bool:
             or bool(_CREDIT_SHAPE.match(line.strip())) or bool(_COMPACT_SHAPE.match(line.strip())))
 
 
+# rc91: a short caption's one credit line ("📷 A, B (CC BY / BY-SA, cropped). 🎵 C (CC BY, edited).
+# Credits: <address>"). The page it names holds the credits (src/short_caption.py); in a payload it is the
+# pipeline's own writing, never a credit by itself.
+_SHORT_LINE = re.compile(r"^(?:📷 .+ \(.+, cropped\)(?:\. 🎵 .+ \(.+, edited\))?|🎵 .+ \(.+, edited\))"
+                         r"(?:\. Credits: \S+)?$")
+
+
+def is_short_credit_line(line: str) -> bool:
+    return " | " not in line and bool(_SHORT_LINE.match(line.strip()))
+
+
+def without_short_lines(text: str) -> str:
+    """`text` without a short caption's credit line, also one changed by hand (a name taken out): an edit sent back with
+    one is stored with its full credits, from which the line is written again."""
+    from .beat_images import CREDIT_PREFIXES
+    lines = (text or "").splitlines()
+    kept = [line for line in lines if not (is_short_credit_line(line) or (
+        " | " not in line and not line.startswith(CREDIT_PREFIXES)
+        and re.match(r"📷.*(?:\(CC BY|[Cc]redits:)", line.strip())))]
+    return (text or "") if len(kept) == len(lines) else re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip()
+
+
 def is_credit_line(line: str) -> bool:
     """A credit line by its shape, never by its emoji alone (a writer's "🎵 Sound on for the drums." is copy): a
     per-item credit (asset_attribution's pipes, or the compact form), the caption's summary credit line, a footage or
@@ -1510,7 +1537,8 @@ def is_credit_line(line: str) -> bool:
     from .beat_images import CREDIT_PREFIXES
     from .footage import CREDIT_PREFIX as FOOTAGE_PREFIX
     s = line.strip()
-    return (s in (SHARE_ALIKE_NOTICE, ADAPTED_NOTICE) or s.startswith((*CREDIT_PREFIXES, FOOTAGE_PREFIX, "🎵 Music:"))
+    return (s in (SHARE_ALIKE_NOTICE, ADAPTED_NOTICE) or is_short_credit_line(s)
+            or s.startswith((*CREDIT_PREFIXES, FOOTAGE_PREFIX, "🎵 Music:"))
             or bool(_CREDIT_SHAPE.match(s)) or bool(_COMPACT_SHAPE.match(s)))
 
 

@@ -24,6 +24,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,9 @@ MADE_BEFORE_RELEASE = "made_before_release"   # checked_review_copy's flag on su
 # builders send them (publisher._approved_text). The checks still run on them: post_problems, lengths, credits; an
 # edit after approval is refused by the approval's binding (telegram_state.publication_problem).
 APPROVED_COPY = "approved_copy"
+# rc91: the same post as short captions with one credit line (short_copy), shown on the card beside "copy" and approved
+# with it. It is posted only while the credits page it names is live and complete (short_copy_now); else "copy" is.
+SHORT_COPY = "short_copy"
 COPY_SOURCES = PUBLISHABLE_FIELDS + ("location", "meta_topic_categories", "narration_script", "delivery_profile",
                                      "topic_id")
 HASHTAGS_MIN, HASHTAGS_MAX = 3, 5    # Instagram allows at most 5 per post
@@ -272,6 +276,8 @@ def tiktok_caption(db: Any, run_id: str, meta: dict[str, Any]) -> str:
         raise ReleaseBlocked("Not posted: the review card you approved did not list the TikTok caption (TikTok was "
                              "off when it was made), so its Approve does not cover a TikTok.")
     approved = approved_card_copy(db, run_id)
+    if approved is not None and posted_copy(record, meta.get(APPROVED_COPY)):
+        approved = meta[APPROVED_COPY]   # the envelope's: with the short captions while their page stands (rc91)
     if approved is not None and isinstance(approved.get("tiktok.caption"), str):
         # lander ruling r5: an approved run's TikTok posts the caption approved, never this release's rebuild
         meta = {**meta, APPROVED_COPY: approved}
@@ -448,6 +454,9 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     # (PipelineCoordinator._book_followers): the card says so instead of promising slides
     held = no_real_photo(run_dir) if at_slot else None
     held_copy = post_problems(copy, metadata=None if documentary else meta)
+    short = {} if documentary else short_copy(payload, meta, run_dir, run_id or payload.get("run_id") or "",
+                                              str((topic or {}).get("id") or payload.get("topic_id") or topic_id), copy,
+                                              topic)
     # review REL-BAIT S1: what the safe removal took out before posting, said on the card (never removed silently)
     from .bait_check import removed_sentences
     sources = [("caption", payload.get("caption")), ("first comment", payload.get("first_comment"))]
@@ -463,6 +472,7 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
             **({"carousel_at_slot": True} if at_slot else {}),
             **({"carousel_held": held} if held else {}),
             **({"copy_held": held_copy} if held_copy else {}),
+            **({SHORT_COPY: short} if short else {}),
             **({"copy_removed": removed} if removed else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),
             "ai_label": label, "ai_label_photos": ai_label.assess_photos(photos) if photos else None,
@@ -504,6 +514,151 @@ def made_before_release(record: dict[str, Any] | None, payload: dict[str, Any] |
     if BUILT_BY not in record:
         return True
     return record[BUILT_BY] is not None and record[BUILT_BY] != current_release()
+
+
+def _ledger_credits(run_dir: Path) -> list[dict[str, Any]]:
+    from .credits import required_credits
+    return required_credits(json.loads((Path(run_dir) / "provenance.json").read_text(encoding="utf-8")), Path(run_dir))
+
+
+def _ledger_topic(run_dir: Path) -> dict[str, Any]:
+    """The topic as the run's ledger names it: enough to know the subject's name where the topic record is not here."""
+    data = json.loads((Path(run_dir) / "provenance.json").read_text(encoding="utf-8"))
+    return {"title": str(data.get("topic_title") or "")}
+
+
+def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | None, run_id: str, topic_id: str,
+               copy: dict[str, str], topic: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The post's short captions (src/short_caption.py), for its card: {"copy": {label: exact text}, "address", "line",
+    "lengths", "over"}, or {"problem": why the full credits are posted instead}; {} while no credits page is set up
+    (the card is then exactly as before). `meta`, `copy`: the envelope's metadata and the card's full copy. The page is
+    written here as it will be published and read back: a page that would not hold every credit is no page."""
+    from . import credits_page, short_caption
+    from .credits import asset_attribution
+    from .publisher import ILLUSTRATION_DISCLOSURE, used_illustrations
+    deck_problem = ""
+    if not credits_page.enabled():
+        return {}
+    try:
+        if run_dir is None or not run_id:
+            raise credits_page.PageProblem("the episode's files are not here")
+        required = _ledger_credits(run_dir)
+        credit = short_caption.credit_of(required)
+        if credit.problem:
+            raise credits_page.PageProblem(credit.problem)
+        version = credits_page.record_of(run_id, Path(run_dir))
+        address = credits_page.address_of(credits_page.slug_for(topic_id))
+        written = credits_page.page_html({"title": topic_id, "versions": [version]})
+        page = credits_page.Page.read(address, written, run_id)
+        if page.missing(required):
+            raise credits_page.PageProblem("its credits page would not hold every credit")
+        said = credits_page.printed(address)
+        disclosure = ILLUSTRATION_DISCLOSURE if used_illustrations(payload) else ""
+        subject = short_caption.subject_of(topic or _ledger_topic(run_dir))
+        reel = short_caption.fit(meta["caption"], meta["hashtags"], credit, said,
+                                 short_caption.reel_texts(meta["title"], "tiktok.caption" in copy), disclosure, subject)
+        texts, over = dict(reel.texts), list(reel.over)
+        lengths = reel.lengths()
+        if "carousel.instagram" in copy:
+            # The slides are not drawn yet: measured with the credit of every photo they may show; the line itself is
+            # written at the slot, for the photos they do show (main._carousel_request)
+            pictures = [{"kind": "image", "line": asset_attribution(r), "record": r}
+                        for r in credits_page.picture_records(Path(run_dir)) if asset_attribution(r)]
+            shown = short_caption.credit_of(pictures)
+            deck_problem = shown.problem
+            if not deck_problem:
+                deck = short_caption.fit(carousel_base(payload, meta["hashtags"]), meta["hashtags"], shown, said,
+                                         short_caption.carousel_texts, subject=subject)
+                lengths.update(deck.lengths())
+                over += deck.over
+                for label, text in deck.texts.items():
+                    line = shown.line(deck.extra, said)
+                    texts[label] = text.removesuffix("\n\n" + line) if line else text
+        held = post_problems({**copy, **texts})
+        if held:
+            raise credits_page.PageProblem(held[0])
+    except Exception as e:  # noqa: BLE001 - a card without short captions, never no card
+        return {"problem": str(e) or type(e).__name__}
+    return {"copy": texts, "address": address, "line": credit.line(reel.extra, said), "lengths": lengths, "over": over,
+            **({"carousel_problem": deck_problem} if deck_problem else {})}
+
+
+def short_copy_check(payload: dict[str, Any], run_dir: Path, run: dict[str, Any]) -> dict[str, Any] | None:
+    """The release report's line on the short captions and the credits page: what they are, or why the full credits go
+    out. Never a hold of its own: "licence_credits" holds a post whose full credits are not whole, short captions or
+    not. None for a documentary, and while no credits page is set up."""
+    from .credits_page import enabled
+    if not enabled() or is_documentary(payload):
+        return None
+    meta = envelope_metadata({"title": "", "caption": "", **payload}, None)   # the gate has no topic record
+    meta["hashtags"] = [str(t) for t in payload.get("hashtags") or []][:HASHTAGS_MAX]
+    short = short_copy(payload, meta, run_dir, str(run.get("run_id") or ""), str(run.get("topic_id") or ""),
+                       card_copy(meta))
+    if "copy" not in short:
+        return {"name": "short_captions", "status": "pass",
+                "detail": f"The captions go out with their full credits: {short.get('problem')}."}
+    longest = short["lengths"].get("reel.facebook_caption")
+    return {"name": "short_captions", "status": "pass",
+            "detail": (f"The credits page {short['address']} will hold every credit; Facebook's caption is {longest} "
+                       "characters. The captions carry their full credits while the page is not live.")}
+
+
+@dataclass
+class ShortNow:
+    """What may be posted now of a card's short captions: the whole copy with them in place, and where their credits
+    stand; or nothing, and why the full credits are posted."""
+
+    copy: dict[str, str] | None = None
+    on_page: Any = None
+    why: str = ""
+
+
+def short_copy_now(record: dict[str, Any] | None, run_id: str, run_dir: Path) -> ShortNow:
+    """The approved card's short captions when they may be posted at this moment: the credits page is live, read over
+    HTTPS just now, and holds every credit of this run whole. Anything else is the full credits, never a hold."""
+    from . import credits_page, short_caption
+    short = (record or {}).get(SHORT_COPY)
+    if not isinstance(short, dict) or not isinstance(short.get("copy"), dict):
+        return ShortNow(why=str((short or {}).get("problem") or "") if isinstance(short, dict) else "")
+    why = credits_page.setup_problem()
+    if why:
+        return ShortNow(why=why)
+    address = str(short.get("address") or "")
+    if not address.startswith(credits_page.address_of("")):
+        return ShortNow(why="the credits page's address changed since the review")
+    try:
+        required = _ledger_credits(run_dir)
+        page = credits_page.live(address, run_id) if required else credits_page.Page(address)
+        missing = page.missing(required)
+        if missing:
+            return ShortNow(why=f"the credits page does not hold {len(missing)} of {len(required)} credits yet")
+        credit = short_caption.credit_of(required)
+    except Exception as e:  # noqa: BLE001 - whatever the page or its reader does, the post goes out with full credits
+        return ShortNow(why=str(e) or type(e).__name__)
+    copy = {**record["copy"], **{k: str(v) for k, v in short["copy"].items()}} if record else {}
+    on_page = short_caption.OnPage(page, credit, address)
+    for label in ("reel.caption", "reel.facebook_caption", "short.description", "tiktok.caption"):
+        if required and label in short["copy"] and not on_page.has_line(copy[label]):
+            return ShortNow(why=f"the {label} approved does not carry its credit line")
+    return ShortNow(copy, on_page)
+
+
+def on_page_of(envelope: dict[str, Any], run_dir: Path) -> Any:
+    """The credits page as the envelope's own check read it (publisher.build_envelope), None for full credits: a later
+    step of the same post never asks the page again, so it cannot disagree with the text already chosen."""
+    from . import credits_page, short_caption
+    held = envelope.get("credits") or {}
+    if held.get("form") != "short":
+        return None
+    page = credits_page.Page(str(held["address"]), held.get("page"))
+    return short_caption.OnPage(page, short_caption.credit_of(_ledger_credits(run_dir)), page.address)
+
+
+def posted_copy(record: dict[str, Any] | None, copy: Any) -> bool:
+    """Whether `copy` is what an approved card may post: its copy word for word, or that with its short captions."""
+    shown = (record or {}).get("copy") or {}
+    short = ((record or {}).get(SHORT_COPY) or {}).get("copy")
+    return copy == shown or (isinstance(short, dict) and copy == {**shown, **short})
 
 
 def approved_card_copy(db: Any, run_id: str) -> dict[str, str] | None:
@@ -847,7 +1002,7 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
     if record.get("error"):
         raise ValueError(f"Not posted: {record['error']}")
     shown = record.get("copy") or {}
-    if isinstance(metadata.get(APPROVED_COPY), dict) and metadata[APPROVED_COPY] == shown:
+    if isinstance(metadata.get(APPROVED_COPY), dict) and posted_copy(record, metadata[APPROVED_COPY]):
         return   # an approved run sends the approved strings themselves (APPROVED_COPY): checked above, never rebuilt
     legacy = not youtube and is_legacy_card(record)
     for label, text in card_copy(metadata, youtube=youtube).items():

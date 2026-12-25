@@ -378,6 +378,19 @@ def _entry(fn, layout_first: bool):
     return run
 
 
+def _text_to_edit(posted: Any, payload: dict[str, Any]) -> str:
+    """The caption Edit text offers. With short captions (rc91) it is the stored caption whole, without its credit
+    lines, which the pipeline writes: both forms of the post are made from it, so a cut form is never sent back as the
+    caption. "" while there are none: the posted caption is then offered as before."""
+    from .credits import without_credit_lines
+    return without_credit_lines(str(payload.get("caption") or "")) if isinstance(posted, dict) and posted.get(
+        "short_copy") else ""
+
+
+SHORT_EDIT_NOTE = ("This is the whole caption. The short captions are cut from it, and the credits are written again "
+                   "by themselves.\n")
+
+
 class ReviewPanel:
     """The one review panel of a bot. Only the renderer process sends, edits or deletes it (design §5.4): another
     process (a run worker, a CLI run beside the daemon) writes the review's records and asks the renderer to draw."""
@@ -671,14 +684,15 @@ class ReviewPanel:
             return text, [[{"text": "Cancel", "callback_data": f"rvc:{key}"}]], None
         if face == "edit":
             copy = (posted.get("copy") or {}) if isinstance(posted, dict) else {}
-            current = copy.get("reel.caption") or payload.get("caption") or ""
+            current = _text_to_edit(posted, payload) or copy.get("reel.caption") or payload.get("caption") or ""
             # QF-175: a copy button holds COPY_LIMIT characters, so it is offered only for a caption it holds whole
             # (a 565-character caption copied as 256 and sent back lost its ending and acknowledgement); a longer
             # one is sent whole by Full caption, to copy, edit and send back.
             whole = len(current.encode("utf-16-le")) // 2 <= COPY_LIMIT   # in UTF-16 units, as Telegram counts (F3)
             head = (f"{self._head(index, total, 'pst')}\n{title}\n\n✏️ <b>Edit the post text</b>\n"
                     "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n"
-                    + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n"))
+                    + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n")
+                    + (SHORT_EDIT_NOTE if _text_to_edit(posted, payload) else ""))
             tail = f"\nWaiting for your text · {INPUT_SECONDS // 60} min{notice}"
             room = ROOM - visible_len(head + tail) - 2
             shown = current if len(current) <= room else current[:max(0, room - 1)].rsplit(" ", 1)[0] + "…"
@@ -971,6 +985,7 @@ class ReviewPanel:
                 _plain,
                 _posted_hashtags_line,
                 _schedule_line,
+                short_caption_lines,
             )
             if posted.get("error"):
                 return [f"⚠️ <b>{evidence.hold}</b>\n{_e(posted['error'])}"]
@@ -987,6 +1002,12 @@ class ReviewPanel:
             ai = _ai_label_line(posted)   # QF-65a: the whole AI-label line, as the live card's reply has it
             if ai:
                 blocks.append(ai)
+            shorts = short_caption_lines(posted)   # rc91: posted while the credits page stands; else what follows
+            for said in shorts:
+                head, _, whole = said.partition("\n")
+                blocks.append(f"<b>{_e(head)}</b>\n{_e(whole)}" if whole else _e(said))
+            if shorts:
+                blocks.append("<b>With the full credits</b>")
             for label, value in (("Title", copy.get("reel.title")), ("Caption", copy.get("reel.caption")),
                                  ("First comment", copy.get("reel.first_comment")),
                                  ("Carousel caption", copy.get("carousel.instagram") if posted.get("carousel_own") else "")):
@@ -994,7 +1015,7 @@ class ReviewPanel:
                     blocks.append(f"<b>{label}</b>\n{_e(value)}")
             if not posted.get("documentary"):
                 blocks.append(_e(_plain(_posted_hashtags_line(posted))))
-            also = _also_posted(posted, copy)
+            also = _also_posted(posted, copy, short_captions=False)
             if also:
                 blocks.append("<b>Also posted</b>\n" + "\n".join("• " + _e(_plain(a)) for a in also))
             slot = _plain(_schedule_line(posted))
@@ -1059,7 +1080,7 @@ class ReviewPanel:
         payload = run.get("script_payload") or {}
         posted = ReviewEvidence.load(self.db, run_id, run).posted
         copy = (posted.get("copy") or {}) if isinstance(posted, dict) else {}
-        current = copy.get("reel.caption") or payload.get("caption") or ""
+        current = _text_to_edit(posted, payload) or copy.get("reel.caption") or payload.get("caption") or ""
         if not current:
             return "There is no caption to copy."
         self._send_for_edit(view, (

@@ -2190,9 +2190,10 @@ class PipelineCoordinator:
         approved = copy.deepcopy(run["script_payload"])   # the copy as its review checked it (rc87: edit scope)
         payload = dict(run["script_payload"])
         old = {f: payload.get(f, "") for f in changes}
-        from src.credits import keep_attribution, keep_hashtags
+        from src.credits import keep_attribution, keep_hashtags, without_short_lines
         for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
             if f in changes:
+                changes[f] = without_short_lines(changes[f])   # rc91: the one credit line is the pipeline's own
                 changes[f] = keep_attribution(old[f], keep_hashtags(old[f], changes[f]))
         # The edit card's template carries every field: what comes back unchanged is not an edit.
         def same(a, b):  # spacing and blank lines are not edits
@@ -3967,6 +3968,8 @@ class PipelineCoordinator:
                 short = "\n" + self.post_youtube_short(run_id)   # it went only with a publish that succeeded first time
             self._receipt_settled(run_id)
             said = _voice_gate_off_line(self.publisher, run_id, "Reel")   # QF-127: re-sent with the licence gate off
+            credits_said = self._reel_credits_line(envelope)
+            said += f"\n{credits_said}" if credits_said else ""
             return f"🔁 Reel re-sent to {', '.join(platforms)} for {label}: posted. {links}{then}{said}{short}"
         return f"🔁 Reel retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
 
@@ -6208,8 +6211,13 @@ class PipelineCoordinator:
                     backup_run(Path(run["master_video_path"]).parent, db_path=getattr(self.db, "db_path", None))
             except Exception as e:
                 log.warning("Tier 2 Gold Backup skipped: %s", e)
-        if self._approve_posting(run_id, dry_run) == "slot":
-            return self.schedule_run(run_id, now=picked_from)
+        posting = self._approve_posting(run_id, dry_run)
+        if posting == "slot":
+            booked = self.schedule_run(run_id, now=picked_from)
+            self._publish_credits_page(run_id)   # rc91: live long before the slot; checked again there
+            return booked
+        if posting == "now":
+            self._publish_credits_page(run_id, wait=self.CREDITS_PAGE_WAIT)
         return self.publish_run(run_id, dry_run=dry_run, previous_status=previous_status)
 
     def _approve_posting(self, run_id: str, dry_run: bool = False) -> str:
@@ -6891,8 +6899,117 @@ class PipelineCoordinator:
                         "credit its licence asks for is never shortened, left out or moved to a comment, and the "
                         "caption was approved with its review and cannot be changed now", final=True)
                 by_platform[name] = sent
-            caption = ApprovedCaptions(by_platform.get("instagram", caption), by_platform)
+            caption = (self._short_carousel(run_id, shown, slide_lines, records) if readable else None) \
+                or ApprovedCaptions(by_platform.get("instagram", caption), by_platform)
         return caption, comment
+
+    def _short_carousel(self, run_id: str, shown: list[Path], slide_lines: list[str],
+                        records: list[dict[str, Any]]) -> Any:
+        """The carousel's approved short captions (rc91, publishable.short_copy) with the one credit line of the photos
+        its own slides show, or None: the full captions, already checked, are posted. The credits page is read now and
+        must hold each of those photos whole."""
+        from src import credits_page, publishable, short_caption
+        from src.credits import asset_attribution, credit_carried
+        from src.multi_format import CAROUSEL_SHARE_ALIKE
+        from src.publisher import ApprovedCaptions
+        record = publishable.load_record(self.db, run_id)
+        now = publishable.short_copy_now(record, run_id, shown[0].parent.parent)
+        base = (((record or {}).get(publishable.SHORT_COPY) or {}).get("copy") or {}) if now.copy else {}
+        if "carousel.instagram" not in base or "carousel.facebook" not in base:
+            if now.why:
+                log.info("The carousel of %s is posted with its full credits: %s.", run_id, now.why)
+            return None
+        items = [{"kind": "image", "line": asset_attribution(r), "record": r} for r in records if asset_attribution(r)]
+        items += [{"kind": "share_alike", "line": "", "record": None}] if CAROUSEL_SHARE_ALIKE in slide_lines else []
+        credit, address = short_caption.credit_of(items), now.on_page.address
+        try:
+            page = credits_page.live(address, run_id) if items else now.on_page.page
+        except credits_page.PageProblem as e:
+            log.info("The carousel of %s is posted with its full credits: %s.", run_id, e)
+            return None
+        said = credits_page.printed(address)
+        for extra in range(credit.optional, -1, -1):   # as many of the names as fit; those that must stand always do
+            texts = {p: "\n\n".join(t for t in (base[f"carousel.{p}"], credit.line(extra, said)) if t)
+                     for p in ("instagram", "facebook")}
+            if all(short_caption.count(t) <= short_caption.limit_of(p) for p, t in texts.items()):
+                break
+        if texts["instagram"] == texts["facebook"]:   # no credit line to tell them apart: never one text twice
+            return None
+        on_page = short_caption.OnPage(page, credit, address)
+        if not all(credit_carried(item, text, on_page) for item in items for text in texts.values()):
+            log.info("The carousel of %s is posted with its full credits: its credits page does not hold every photo "
+                     "of its slides.", run_id)
+            return None
+        return ApprovedCaptions(texts["instagram"], texts)
+
+    # ------------------------------------------------------------ the public credits page (rc91, src/credits_page.py)
+    CREDITS_PAGE_WAIT = 180            # seconds a post made at once waits for the page it just published
+    CREDITS_PAGE_AGAIN = 30 * 60       # a page that is not live is published again after this long, a few times
+    CREDITS_PAGE_TRIES = 6
+
+    def _publish_credits_page(self, run_id: str, wait: float = 0) -> bool:
+        """Publishes an approved run's credits page and says whether it is live and complete (asked for `wait` seconds).
+        Whatever goes wrong is logged and costs nothing: the post then carries its full credits."""
+        from src import credits_page, publishable
+        try:
+            if not credits_page.enabled() or self.db.get_setting("run_mode:" + run_id) == "dry_run":
+                return False
+            record, run = publishable.shown_record(self.db, run_id), self.db.get_run(run_id) or {}
+            if not (record.get(publishable.SHORT_COPY) or {}).get("copy") or not run.get("master_video_path"):
+                return False
+            slugs = credits_page.publish_pages([credits_page.update_for(self.db, run)])
+            log.info("Credits page of %s published: %s.", run_id, ", ".join(slugs))
+            run_dir, until = Path(run["master_video_path"]).parent, time.monotonic() + wait
+            while True:
+                if publishable.short_copy_now(record, run_id, run_dir).copy:
+                    return True
+                if time.monotonic() >= until:
+                    return False
+                time.sleep(credits_page.FAILED_SECONDS / 2)
+                credits_page.forget(str(record[publishable.SHORT_COPY].get("address")))
+        except Exception as e:  # noqa: BLE001 - an approval and a post never fail for the page
+            log.warning("The credits page of %s could not be published: %s", run_id, e)
+            return False
+
+    def follow_credits(self, now: datetime | None = None) -> None:
+        """The daemon's pass every few minutes: the page of each booked run is live and complete, or published again."""
+        from src import credits_page, publishable
+        if not credits_page.enabled() or self._posting_held():
+            return
+        at = (now or datetime.now(UTC)).timestamp()
+        booked = {p["run_id"] for p in self.db.list_scheduled_posts(("pending", "waiting"))
+                  if p["kind"] in ("reel", "carousel")}
+        for run_id in sorted(booked):
+            record, run = publishable.shown_record(self.db, run_id), self.db.get_run(run_id) or {}
+            if not (record.get(publishable.SHORT_COPY) or {}).get("copy") or not run.get("master_video_path"):
+                continue
+            key, item = f"credits-page:{run_id}", f"credits-page:{run_id}"
+            state = json.loads(self.db.get_setting(key) or "{}")
+            found = publishable.short_copy_now(record, run_id, Path(run["master_video_path"]).parent)
+            if found.copy:
+                if state.pop("said", None):
+                    notifications.close_key(self.db, item)
+                    self.db.set_setting(key, json.dumps(state))
+                continue
+            if (at - float(state.get("at") or 0) < self.CREDITS_PAGE_AGAIN
+                    or state.get("tries", 0) >= self.CREDITS_PAGE_TRIES):
+                continue
+            state.update(at=at, tries=int(state.get("tries") or 0) + 1)
+            live = self._publish_credits_page(run_id)
+            if not live and state["tries"] > 2 and not state.get("said"):
+                state["said"] = True
+                _notice(self, f"⚠️ <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
+                        f"{html.escape(found.why[:300])}\n\nIts posts go out with their full credits until the page is "
+                        "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id,
+                        actions=self._episode_action(run_id))
+            self.db.set_setting(key, json.dumps(state))
+
+    @staticmethod
+    def _reel_credits_line(envelope: dict[str, Any]) -> str:
+        """What the Reel's receipt says when a run with short captions went out with its full credits: why (rc91)."""
+        form = envelope.get("credits") or {}
+        return (f"◽ Posted with the full credits: {html.escape(form['why'])}"
+                if form.get("form") == "full" and form.get("why") else "")
 
     @staticmethod
     def _run_ledger(run_dir: Path) -> dict[str, Any] | None:
@@ -8193,6 +8310,9 @@ class PipelineCoordinator:
                                            {"error_type": type(exc).__name__})
             raise
         status = pub["status"]
+        credits_said = self._reel_credits_line(envelope) if status == "published" else ""
+        if credits_said:
+            pub["credits_said"] = credits_said
         receipt = None
         if (status == "published" and config.TELEGRAM_CARDS_V2 and hasattr(self, "telegram_bot")
                 and hasattr(self.telegram_bot, "create_publish_receipt")):
@@ -8214,7 +8334,7 @@ class PipelineCoordinator:
                 failed = "".join(f"\n{_failed_line(p, why)}" for p, why in missed.items())
                 head = "⚠️ <b>Posted with problems</b>" if failed else "✅ <b>Published</b>"
                 # QF-127: posted with the gate off and an unlicensed voice
-                said = _voice_gate_off_line(self.publisher, run_id)
+                said = _voice_gate_off_line(self.publisher, run_id) + (f"\n{credits_said}" if credits_said else "")
                 _notice(self, f"{head}\n\n<b>{html.escape(payload.get('title', tid))}</b>\n\n{links}{failed}{said}",
                             section="needs" if failed else "info", key=f"posted:{run_id}", run=run_id, replace=True,
                              actions=self._episode_action(run_id) if failed else None)
@@ -8315,8 +8435,10 @@ class PipelineCoordinator:
             booked = {p["kind"] for p in self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)}
             follow = [name for kind, name in (("carousel", "carousel"), ("tiktok", "TikTok")) if kind in booked]
             verb = "follow" if len(follow) > 1 else "follows"
-            receipt.finalize(follow_up=(f"◽ Its {' and '.join(follow)} {verb} as booked (see Posting)." if follow else "")
-                             + _voice_gate_off_line(self.publisher, run_id, lead="\n" if follow else ""))
+            lines = [credits_said] if credits_said else []
+            lines += [f"◽ Its {' and '.join(follow)} {verb} as booked (see Posting)."] if follow else []
+            receipt.finalize(follow_up="\n".join(lines)
+                             + _voice_gate_off_line(self.publisher, run_id, lead="\n" if lines else ""))
         if dry_run and profile == "reel_9x16" and status == "simulated":
             # A live approval books the carousel for its slot; a dry run skipped it entirely, so it never tested it.
             # It is simulated here, each request as it would be sent.
@@ -8379,7 +8501,8 @@ class PipelineCoordinator:
                          "⚠️ <b>Approved · posted, partly unconfirmed</b>" if unsure else "✅ <b>Approved · posted</b>")
                         + "".join(f"\n✅ {html.escape(_PLATFORM_NAMES.get(k, k))}: {html.escape(str(v))}" for k, v in urls.items())
                         + "".join(f"\n{_failed_line(k, why)}" for k, why in problems.items()) + unsure
-                        + _voice_gate_off_line(getattr(self, "publisher", None), run_id))
+                        + _voice_gate_off_line(getattr(self, "publisher", None), run_id)
+                        + (f"\n{pub['credits_said']}" if pub.get("credits_said") else ""))
             elif status == "unknown":
                 text = ("⚠️ <b>Approved · publish unconfirmed</b>: check the accounts, then answer the "
                         "PUBLISH UNCONFIRMED alert (It posted / It didn't post).")  # it sits above the panel
@@ -8690,6 +8813,33 @@ def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
 
 
 POLL_BACKOFF_SECONDS, POLL_BACKOFF_MAX = 10, 120
+
+
+def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | None, push: bool) -> int:
+    """`credits-pages`: writes files only, into --out, unless --push says to publish them (rc91)."""
+    from src import credits_page
+    why = credits_page.setup_problem()
+    if action == "status":
+        print(f"Short captions are {'off: ' + why if why else 'on, at ' + credits_page.address_of('')}")
+        print("The pages are pushed to a git remote." if config.CREDITS_PAGE_GIT_REMOTE else
+              "No git remote is set: files are written and nothing is pushed.")
+        return 0
+    if push and (why or not config.CREDITS_PAGE_GIT_REMOTE):
+        print(f"Nothing was pushed: {why or 'CREDITS_PAGE_GIT_REMOTE is empty'}.")
+        return 1
+    if not push and out is None:
+        print("Say where to write the files with --out, or publish them with --push.")
+        return 1
+    try:
+        updates, left = credits_page.past_updates(db, run_ids)
+        slugs = credits_page.publish_pages(updates) if push else credits_page.write_files(Path(out or "."), updates)
+    except credits_page.PageProblem as e:
+        print(f"Not done: {e}.")
+        return 1
+    print(f"{'Pushed' if push else 'Written'}: {len(set(slugs))} page(s) for {len(updates)} run(s).")
+    for line in left:
+        print(f"Left out: {line}")
+    return 0
 
 
 def _undelivered(bot, run_id: str) -> bool:
@@ -10548,6 +10698,12 @@ def main(argv=None) -> int:
     facts_p.add_argument("--topic-id")
     facts_p.add_argument("--next", type=int, default=3, help="Build for the next N queued topics without a fresh sheet")
     facts_p.add_argument("--force", action="store_true", help="Rebuild even if a fresh sheet exists")
+    credits_p = sub.add_parser("credits-pages", help="The public credits pages of past episodes")
+    credits_p.add_argument("action", choices=("backfill", "status"),
+                           help="backfill: pages for past episodes; status: whether short captions are on, or why not")
+    credits_p.add_argument("run_ids", nargs="*", help="only these runs (default: every run that has posted)")
+    credits_p.add_argument("--out", type=Path, help="the folder to write the site into (required without --push)")
+    credits_p.add_argument("--push", action="store_true", help="publish to the configured git remote")
     policy_p = sub.add_parser("policy", help="Check for new Meta policy changes now (web-searched, sourced)")
     policy_p.add_argument("--telegram", action="store_true", help="Also send the digest to Telegram")
     update_p = sub.add_parser("update", help="Check pinned packages for updates and known vulnerabilities")
@@ -10706,6 +10862,9 @@ def main(argv=None) -> int:
         _write_result(result_file, {k: res.get(k) for k in WORKER_RESULT_KEYS if k in res})
         print(json.dumps({k: res.get(k) for k in ("status", "run_id", "master_video")}, indent=2))
         return 0 if res["status"] in RUN_COMPLETED_STATUSES or res.get("handed_off") else 1
+
+    if args.command == "credits-pages":
+        return credits_pages_command(PipelineDatabase(), args.action, args.run_ids, args.out, args.push)
 
     if args.command == "policy":
         import re
@@ -11365,6 +11524,14 @@ def main(argv=None) -> int:
                 log.warning("YouTube Short re-check failed: %s", e)
 
         scheduler.add_job(recheck_shorts, "interval", minutes=SHORT_RECHECK_MINUTES, max_instances=1, coalesce=True)
+
+        def follow_credits():   # rc91: nothing while no credits page is set up
+            try:
+                coordinator.follow_credits()
+            except Exception as e:  # noqa: BLE001 - the posts carry their full credits; the next pass goes on
+                log.warning("The credits pages could not be followed: %s", e)
+
+        scheduler.add_job(follow_credits, "interval", minutes=6, max_instances=1, coalesce=True)
 
         def pick_up_credentials():
             # A key the operator adds to .env is used without a restart where the code reads it at each use

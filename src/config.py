@@ -326,6 +326,24 @@ COMMONS_CONTACT = (os.getenv("COMMONS_CONTACT") or "").strip()
 # (https://commons.wikimedia.org/?curid=<id>, MediaWiki's own address for a page). Off: the full file-page links
 # only; a post whose credits then do not fit is held, as before.
 CREDIT_SHORT_SOURCE_LINKS = (os.getenv("CREDIT_SHORT_SOURCE_LINKS") or "true").lower() in ("true", "1", "yes")
+# rc91: short captions, with one credit line, and a public credits page for each episode (src/credits_page.py). On only
+# when the site's https address and this channel's section and name are all set; otherwise every caption keeps its full
+# credits, exactly as before. The git remote is where the page is published (GitHub Pages first; any host that serves
+# the branch works); without one the files are written and nothing is pushed.
+CREDITS_PAGE_BASE_URL = (os.getenv("CREDITS_PAGE_BASE_URL") or "").strip().rstrip("/")
+# printed on every page, exactly as it is: how to ask for a correction. Empty: no such line, never another address
+CREDITS_CONTACT = (os.getenv("CREDITS_CONTACT") or "").strip()
+# One site may serve several channels: this one's section of it (<base>/<channel slug>/<episode>) and its shown name
+CREDITS_PAGE_CHANNEL_SLUG = (os.getenv("CREDITS_PAGE_CHANNEL_SLUG") or "rr").strip().strip("/")
+CREDITS_PAGE_CHANNEL_NAME = (os.getenv("CREDITS_PAGE_CHANNEL_NAME") or "Relic & Riddle").strip()
+CREDITS_PAGE_GIT_REMOTE = (os.getenv("CREDITS_PAGE_GIT_REMOTE") or "").strip()
+CREDITS_PAGE_GIT_BRANCH = (os.getenv("CREDITS_PAGE_GIT_BRANCH") or "pages").strip()
+CREDITS_PAGE_DEPLOY_KEY = (os.getenv("CREDITS_PAGE_DEPLOY_KEY") or "").strip()       # a path, never the key itself
+CREDITS_PAGE_KNOWN_HOSTS = (os.getenv("CREDITS_PAGE_KNOWN_HOSTS") or "").strip()     # a path; empty: the account's own
+# The author of the publisher's public commits: never the machine's git identity
+CREDITS_PAGE_COMMIT_NAME = (os.getenv("CREDITS_PAGE_COMMIT_NAME") or "Credits publisher").strip()
+CREDITS_PAGE_COMMIT_EMAIL = (os.getenv("CREDITS_PAGE_COMMIT_EMAIL") or "credits-publisher@example.invalid").strip()
+CREDITS_SITE_DIR = HOST_STATE_DIR / "credits-site"   # this host's copy of the whole site (gitignored)
 # No longer sent anywhere (2026-12-04: a contact goes only to a service whose policy asks for it, commons.headers_for).
 # Kept only while .env.example still lists it; remove both together.
 BRAND_CONTACT = (os.getenv("BRAND_CONTACT") or "").strip()

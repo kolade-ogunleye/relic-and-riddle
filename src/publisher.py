@@ -1399,7 +1399,12 @@ class MetaPublisher:
                                                  publishable.topic_for(self.db, script_payload["topic_id"]),
                                                  ai_label=label)
         approved = publishable.approved_card_copy(self.db, run_id)
+        ledger = Path(video_path).parent / "provenance.json"
+        short = publishable.ShortNow()
         if approved is not None:   # lander ruling r5: exactly what was approved, whatever this release would write
+            if (platforms or []) != ["youtube"]:   # rc91: its short captions, while the page they name stands
+                short = publishable.short_copy_now(record, run_id, ledger.parent)
+            approved = short.copy or approved
             metadata[publishable.APPROVED_COPY] = approved
             # the readers of the plain fields (Instagram's own Reel request, its first comment, the ledger) too
             metadata.update({key: approved[f"reel.{key}"] for key in ("caption", "first_comment")
@@ -1407,17 +1412,29 @@ class MetaPublisher:
         publishable.check_envelope(metadata, record, youtube=(platforms or []) == ["youtube"], payload=script_payload)
         # QF-126: the strings as they are sent must carry every credit the run's licences ask for, whole; a post
         # whose credits do not fit is not sent (the release gate reads the same before the hashtags are final).
-        ledger = Path(video_path).parent / "provenance.json"
         if ledger.is_file():
             from .credits import ledger_credit_problems
             documentary = (platforms or []) == ["youtube"]
             unmet = ledger_credit_problems(ledger, *publishable.credit_texts(metadata, documentary),
-                                           reviewed=publishable.payload_credit_texts(script_payload, documentary)[0])
+                                           reviewed=publishable.payload_credit_texts(script_payload, documentary)[0],
+                                           on_page=short.on_page)
             if unmet:   # no retry changes it: a blocked booking with the reason, not one tried again each pass
                 from .release import ReleaseBlocked
                 raise ReleaseBlocked("Not posted: a licence credit is missing from the text to be posted. "
                                      + " ".join(unmet))
+        forms: dict[str, Any] = {}
+        if isinstance((record or {}).get(publishable.SHORT_COPY), dict) and publishable.APPROVED_COPY in metadata:
+            if short.why:
+                log.info("%s is posted with its full credits: %s.", run_id, short.why)
+            # which of the two approved forms this is, and the other one (a private Short may have gone up in it)
+            shown = record["copy"]
+            other = shown if short.copy else {**shown, **(record[publishable.SHORT_COPY].get("copy") or {})}
+            forms = {"credits": {"form": "short" if short.copy else "full", "why": short.why,
+                                 "address": record[publishable.SHORT_COPY].get("address") if short.copy else "",
+                                 "page": short.on_page.page.section if short.copy else None},
+                     "other_form": {**metadata, publishable.APPROVED_COPY: other}}
         return {
+            **forms,
             "run_id": run_id,
             "topic_id": script_payload["topic_id"],
             "platforms": platforms or ["facebook", "instagram"],
@@ -2321,7 +2338,8 @@ class MetaPublisher:
         ledger = Path(envelope["media"]["video_path"]).parent / "provenance.json"
         if ledger.is_file():
             from .credits import CAPTION_MAX, ledger_credit_problems
-            unmet = ledger_credit_problems(ledger, {"TikTok caption": text}, {"TikTok caption": CAPTION_MAX})
+            unmet = ledger_credit_problems(ledger, {"TikTok caption": text}, {"TikTok caption": CAPTION_MAX},
+                                           on_page=publishable.on_page_of(envelope, ledger.parent))
             if unmet:
                 from .release import ReleaseBlocked
                 raise ReleaseBlocked("Not posted: a licence credit is missing from the TikTok caption. "

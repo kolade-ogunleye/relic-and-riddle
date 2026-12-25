@@ -1,0 +1,50 @@
+{
+ "captions": 20,
+ "keep_a_sentence": 5,
+ "refused": [
+  "a credit lacks its author (the source names one: check the credit, or Regenerate without this photo)",
+  "the record of a photo on CC BY 2.5 names no author, and the short line must name everyone whose photo is on a licence older than 4.0"
+ ],
+ "reel.facebook_caption": {
+  "before": {
+   "median": 1939.5,
+   "worst": 2101,
+   "within_400": 0
+  },
+  "after": {
+   "median": 377.5,
+   "worst": 473,
+   "within_400": 18,
+   "limit": 400,
+   "within_limit": 18
+  }
+ },
+ "reel.caption": {
+  "before": {
+   "median": 1937.5,
+   "worst": 2098,
+   "within_400": 0
+  },
+  "after": {
+   "median": 395.5,
+   "worst": 486,
+   "within_400": 11,
+   "limit": 480,
+   "within_limit": 19
+  }
+ },
+ "short.description": {
+  "before": {
+   "median": 1982.0,
+   "worst": 2150,
+   "within_400": 0
+  },
+  "after": {
+   "median": 436.5,
+   "worst": 486,
+   "within_400": 4,
+   "limit": 480,
+   "within_limit": 19
+  }
+ }
+}

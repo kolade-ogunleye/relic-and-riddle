@@ -479,6 +479,21 @@ def content_of(envelope: dict[str, Any]) -> str:
     return digest.hexdigest()
 
 
+def form_uploaded(envelope: dict[str, Any], content: str, releasing: bool = True) -> dict[str, Any] | None:
+    """The envelope a private copy was made from, when the approved run still has it, else None. An approved run has two
+    forms of its text (rc91: short captions while the credits page stands, else the full credits): a copy uploaded in
+    the one is not out of date because the other would be sent now. When it is made public (`releasing`) a copy with the
+    short captions needs the credits page they name: without it the copy is out of date, and the Short goes up with its
+    full credits instead of waiting."""
+    if content_of(envelope) == content:
+        return envelope
+    if isinstance(envelope.get("other_form"), dict) and not (releasing and envelope["credits"]["form"] == "full"):
+        other = {**envelope, "metadata": envelope["other_form"]}
+        if content_of(other) == content:
+            return other
+    return None
+
+
 @contextlib.contextmanager
 def _sending(key: str) -> Iterator[None]:
     """While this process makes the upload `key`. A "sending" row this process wrote and is not making any more
@@ -823,7 +838,7 @@ class PrivateShorts:
                     told.append((run_id, self._found_public(row, now)))
                     continue
                 try:
-                    same = content_of(self._checked(run_id)) == row["content"]
+                    same = form_uploaded(self._checked(run_id), row["content"], releasing=False) is not None
                 except ValueError:   # refused now: its slot says so, and the copy is compared again there
                     same = True
                 if not same and seen in ("private", "missing"):
@@ -914,7 +929,7 @@ class PrivateShorts:
             except ValueError as e:
                 _move(self.db, row, "checked", next_at=(now + HELD_FOR).timestamp(), why=str(e)[:300])
                 return {"state": "held", "tell": ["held"]}
-            if content_of(current) != row["content"]:
+            if form_uploaded(current, row["content"]) is None:
                 if now_seen in ("private", "missing"):
                     _move(self.db, row, "spare", why="the video or its text changed since it was uploaded")
                 return {"state": "none"}

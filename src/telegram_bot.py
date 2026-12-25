@@ -1071,12 +1071,47 @@ def _tiktok_item(tiktok: dict[str, Any], label: Any, text: str) -> str:
     return f"TikTok, {after} after the Reel once it has posted ({who}; AI label {ai}), caption word for word: {caption}"
 
 
-def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
+SHORT_LABELS = (("reel.facebook_caption", "Facebook Reel"), ("reel.caption", "Instagram Reel"),
+                ("short.description", "YouTube Short"), ("tiktok.caption", "TikTok"),
+                ("carousel.facebook", "Facebook gallery"), ("carousel.instagram", "Instagram carousel"))
+
+
+def short_caption_lines(posted: dict[str, Any]) -> list[str]:
+    """What the card says of the post's short captions (rc91, publishable.short_copy): each text whole with its length
+    against its limit, the credits page, and when the full credits below go out instead. [] while no page is set up."""
+    from .short_caption import limit_of
+    short = posted.get("short_copy")
+    if not isinstance(short, dict):
+        return []
+    if not isinstance(short.get("copy"), dict):
+        return [f"Short captions: not for this episode, because {short.get('problem') or 'they could not be written'}. "
+                "The captions with the full credits are posted."]
+    copy, lengths, over = short["copy"], short.get("lengths") or {}, short.get("over") or []
+    lines = ["Short captions: these are posted when the credits page is live and holds every credit at that moment. If "
+             "it is not, the captions with the full credits, listed after them, are posted instead."]
+    lines.append(f"Credits page: {short.get('address')}" + ("" if short.get("line") else
+                                                          " (no photo or music here asks for a credit line)"))
+    for label, name in SHORT_LABELS:
+        if label not in copy or (label == "short.description" and not posted.get("shorts")):
+            continue
+        n, most = int(lengths.get(label) or 0), limit_of(label)
+        note = (f": {n - most} over. Its whole sentences and the names its licences need do not fit, and they win over "
+                "the limit; Edit text can shorten the caption" if label in over else "")
+        deck = ", with the longest credit line its photos can need; the line is written for the slides shown" \
+            if label.startswith("carousel.") else ""
+        lines.append(f"{name}, caption {n} of {most}{note}{deck}\n{copy[label]}")
+    if short.get("carousel_problem"):
+        lines.append(f"The carousel and the gallery are posted with their full credits: {short['carousel_problem']}")
+    return lines
+
+
+def _also_posted(posted: dict[str, Any], copy: dict[str, str], short_captions: bool = True) -> list[str]:
     """Every other string Approve posts, word for word, as card list items (QF-43): the Facebook Reel title, the
     YouTube Short's title, description and tags (a documentary: its YouTube title, description and tags), the
     carousel caption as Facebook's photo grid carries it, and each slide's alt text. A string the card already shows
     (the title, the caption, the carousel caption) is named, not repeated; one that differs from it only in a few
-    lines is said as those lines' changes."""
+    lines is said as those lines' changes. `short_captions`: with the short captions first (short_caption_lines), for
+    a card that does not show them itself."""
     e = html.escape
     if posted.get("error"):
         return [f"<i>could not be worked out ({e(str(posted['error'])[:200])}): Approve will not post</i>"]
@@ -1117,6 +1152,8 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
                         f"“{e(str(gone.get('text', '')))}” ({e(str(gone.get('why', '')))})")
     for held in posted.get("copy_held") or []:   # release bait check and caption variation (2026-12-05)
         items.insert(0, "⚠️ " + e(str(held)))
+    if short_captions:
+        items[:0] = [_one_line(said) for said in short_caption_lines(posted)]
     # review REL-BAIT S2 (QF-43: every posted string word for word): each platform's own text whole, after the summary
     if fb != caption:
         items.append(f"Facebook Reel text, word for word: {_one_line(fb)}")
@@ -3968,14 +4005,15 @@ class TelegramApprovalBot:
                                                                  for f in found]}]})
 
         # What Approve posts, word for word (QF-43's record, saved when the card is delivered)
-        posts: list[dict[str, Any]] = []
+        posts: list[dict[str, Any]] = [{"type": "paragraph", "text": said} for said in short_caption_lines(posted)]
         for label, value in (("Caption", copy.get("reel.caption")), ("First comment", copy.get("reel.first_comment")),
                              ("Carousel caption", copy.get("carousel.instagram") if posted.get("carousel_own") else "")):
             if value:
                 posts += [{"type": "heading", "size": 3, "text": label}, {"type": "paragraph", "text": value}]
         if not posted.get("documentary"):
             posts.append({"type": "paragraph", "text": _plain(_posted_hashtags_line(posted))})
-        posts += [{"type": "paragraph", "text": _plain(item)} for item in _also_posted(posted, copy)]
+        posts += [{"type": "paragraph", "text": _plain(item)}
+                  for item in _also_posted(posted, copy, short_captions=False)]
         when = _plain(_schedule_line(posted))
         if when:
             posts.append({"type": "paragraph", "text": when})

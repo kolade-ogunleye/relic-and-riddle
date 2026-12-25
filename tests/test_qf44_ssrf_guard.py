@@ -83,7 +83,8 @@ class _Net:
         return [re.sub(r"^https?://", "", u).split("/")[0] for _, u in self.seen]
 
 
-DNS = {"cited.example.org": "93.184.216.34", "images.metmuseum.org": "93.184.216.35", "images2.metmuseum.org": "93.184.216.37",
+DNS = {"cited.example.org": "93.184.216.34", "images.metmuseum.org": "93.184.216.35",
+       "images2.metmuseum.org": "93.184.216.37",
        "holder.example.net": "93.184.216.36", "upload.wikimedia.org": "198.35.26.112",
        "rebound.example.com": "127.0.0.1", "vm.corp-network.example": "10.20.30.40"}
 

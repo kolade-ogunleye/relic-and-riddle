@@ -382,13 +382,24 @@ def test_a_set_only_the_share_alike_rule_left_short_is_searched_once_whatever_it
 
 
 @pytest.mark.parametrize("accepted", [True, False])
-def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_of_yours(world, monkeypatch, accepted):
+def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_of_yours(
+        world, monkeypatch, capsys, accepted):
     import numpy as np
     from PIL import Image
 
     from scripts import fetch_commons_images as fetch
     from src.image_review import PhotoVerdict
     topic = _share_alike(world, A, 5, 6, review_note="Approved by you")
+    from src.storyboard import generate_storyboard
+    monkeypatch.chdir(world.tmp)
+    generate_storyboard(A, world.assets / A)
+    board = (world.assets / A / "storyboard.json").read_bytes()
+    gone = world.assets / A / "gone.png"
+    Image.fromarray(np.random.default_rng(1003).integers(0, 256, (48, 64, 3), dtype=np.uint8)).save(gone)
+    from src.photo_pool import signature
+    row = {"file": "gone.png", "title": "File:Another name.jpg", "operator_drop": "r", **signature(gone)}
+    gone.unlink()
+    _edit(world, A, rejected_by_review=[row, {"file": "old.png", "title": "File:Old.jpg", "operator_drop": "r"}])
     before = load_credits(world.assets / A)
     _night(world, monkeypatch)
     looked = []
@@ -408,7 +419,6 @@ def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_o
     monkeypatch.setattr(fetch, "best_first", lambda cands, *a, **k: list(cands))
     monkeypatch.setattr("src.commons.topic_anchor", lambda *a, **k: None)
     monkeypatch.setattr("src.photo_queries.query_plan", lambda spec: (["Pavlopetri"], ["pavlopetri"], {"qid": "Q1"}))
-    monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
 
     def download(url, dest, **k):
         pixels = np.random.default_rng(1000 + int(url[-5])).integers(0, 256, (48, 64, 3), dtype=np.uint8)
@@ -425,7 +435,9 @@ def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_o
     hashes = ("source_sha256", "phash", "dhash", "hash_flat")
     plain = [{k: v for k, v in im.items() if k not in hashes} for im in after["images"]]
     assert plain[:11] == [{k: v for k, v in im.items() if k not in hashes} for im in before["images"]]
-    assert len(plain) == 15 and looked == [c["title"] for c in found]                    # only the found ones
+    assert len(plain) == 14 and looked == [c["title"] for c in found[:3]]   # the fourth is one you dropped, renamed
+    assert "1 picture(s) you dropped have no stored hash" in capsys.readouterr().out
+    assert (world.assets / A / "storyboard.json").read_bytes() == board
     assert ti.pictures(A).ready is accepted and ti.due_for_search([topic]) == []
 
 

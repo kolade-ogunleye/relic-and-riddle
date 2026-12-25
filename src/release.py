@@ -195,7 +195,8 @@ def write_release_report(run, dry_run=False):
                                                       script=payload.get("narration_script") if kind == "voice" else None) if audio else (
                 False, "Required audio is absent from provenance")
             add(key + "_rights", ok, evidence, review=True)
-        checks.extend(clip_licence_check(data))
+        if not (approved_before_posting(run) and composed_before_rc92(master)):   # approved then: it posts as approved
+            checks.extend(clip_licence_check(data))
         checks.append(music_content_id_check(data, master.parent, deep_dive=profile.name == "deep_dive_16x9"))
     try:
         composition = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
@@ -535,6 +536,16 @@ def ai_label_on_screen_check(master: Path) -> dict | None:
                        f"label ({_untraced_why(str(u.get('scene')), str(u.get('why')))})" if isinstance(u, dict) else
                        f"{u}: not shown to be AI-made or real, so it is shown without the AI-GENERATED label"
                        for u in untraced]}
+
+
+def composed_before_rc92(master: Path) -> bool:
+    """Whether the master's own record shows a release before rc92 made it: it has no "scene_frames". An unreadable
+    record shows nothing."""
+    try:
+        record = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
+        return isinstance(record["scenes"], list) and "scene_frames" not in record
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def clip_licence_check(data: dict) -> list[dict]:

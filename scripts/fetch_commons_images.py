@@ -267,6 +267,10 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     # Photos a review already rejected are never fetched again.
     have = {c["title"] for c in images} | {c.get("title") for c in credits.get("rejected_by_review", [])}
     have |= {c.get("title") for c in credits.get("diversity_reserve", [])}
+    # Nor is one you dropped, under another title either (rc92): its file is gone, so its stored hashes are compared.
+    dropped = [c for c in credits.get("rejected_by_review", []) if c.get("operator_drop")]
+    if unhashed := sum(1 for c in dropped if not (c.get("phash") and c.get("dhash"))):
+        print(f"  {topic['id']}: {unhashed} picture(s) you dropped have no stored hash: only their titles are compared")
     added = 0
     candidate_options = {"essential_titles": essential_titles} if essential_titles else {}
 
@@ -305,6 +309,11 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             # As refresh() does: no hashes, recorded, so assess() reports "lack verified perceptual hashes".
             cand["hash_error"] = type(exc).__name__
         cand["shot_class"] = photo_pool.provisional_shot_class(cand)
+        if photo_pool.duplicate_of(cand, dropped):   # your drop stands, whatever the picture is called there
+            credits.setdefault("diversity_reserve", []).append(
+                {**cand, "file": dest.name, "reserve_reason": "near duplicate"})   # a reason never offered back
+            have.add(cand["title"])
+            return False
         placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
         duplicate = photo_pool.duplicate_of(cand, placed)
         cand_author = photo_pool.known_author(cand)
@@ -445,8 +454,11 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
 
     # Automatically generate storyboard and render storyboard contact sheet
     try:
-        from src.storyboard import generate_storyboard
-        generate_storyboard(topic["id"], topic_dir)
+        if keep_approval:   # the board of a set you approved stays as it is; the sheet shows the new pictures
+            write_contact_sheet(topic_dir, images)
+        else:
+            from src.storyboard import generate_storyboard
+            generate_storyboard(topic["id"], topic_dir)
     except Exception:
         if images:
             write_contact_sheet(topic_dir, images)

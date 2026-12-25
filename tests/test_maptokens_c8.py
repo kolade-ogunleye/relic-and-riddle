@@ -98,8 +98,8 @@ def test_no_map_draw_is_off_its_role_token(tmp_path):
     role and is one of its tokens, but the listed exceptions, and every line's record carries its role and site.
     Revert: a map site tagged 'label' again (its 27/28 px name off the label tier 30), a map size between two tokens,
     or draw_run's run record without its role and site (font_engine._record_run_label)."""
-    keys = {"graphics.render_map:tall", "graphics.render_map:wide", "graphics.render_route:tall",
-            "graphics.render_route:wide"}
+    keys = {"graphics.render_map:tall", "graphics.render_locator:tall", "graphics.render_map:wide",
+            "graphics.render_route:tall", "graphics.render_route:wide"}
     draws = _map_draws(keys, tmp_path)
     judge = runpy.run_path(str(JUDGE))
     assert set(draws) == keys
@@ -127,29 +127,25 @@ def test_no_map_draw_is_off_its_role_token(tmp_path):
     assert not off, off[:12]
 
 
-@pytest.mark.parametrize(("canvas", "expected", "qualifier"), [
-    ("wide", 36, "APPROX. LOCATION"), ("tall", 34, "Approximate location, Turkey")])      # tall: the Reel's map (rc92)
-def test_registered_region_qualifier_is_drawn_at_its_token(tmp_path, monkeypatch, canvas, expected, qualifier):
+@pytest.mark.parametrize(("canvas", "expected"), [("wide", 36), ("tall", 30)])
+def test_registered_region_qualifier_is_drawn_at_its_token(tmp_path, monkeypatch, canvas, expected):
     # The tracked line is recorded as individual glyphs. Capture the plate for its full text and check its glyphs.
     plates = []
     real = graphics.plan_text
 
     def plan(im, xy, text, font, *args, **kwargs):
         plate = real(im, xy, text, font, *args, **kwargs)
-        if text == qualifier:
+        if text == "APPROX. LOCATION":
             plates.append((font.size, plate.box))
         return plate
 
     monkeypatch.setattr(graphics, "plan_text", plan)
-    monkeypatch.setattr("src.map_card.plan_text", plan)
-    key = f"graphics.render_map[approx]:{canvas}"
+    key = f"graphics.render_locator[approx]:{canvas}"
     rows = _map_draws({key}, tmp_path)
     assert set(rows) == {key} and plates
     w, h = bs.CANVASES[canvas]
     for px, (left, top, right, bottom) in plates:
         assert px == expected and 0 <= left < right <= w and 0 <= top < bottom <= h
-    if canvas == "tall":
-        return
     glyphs = {r["text"] for r in rows[key] if r["site"] == "graphics:<lambda>"
               and r["role"] == "map_label" and r["px"] == expected}
     assert set("APPROX.LOCATION") <= set("".join(glyphs))

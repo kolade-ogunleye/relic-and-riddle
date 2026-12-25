@@ -293,21 +293,22 @@ _PLACED = frozenset("in at near within across inside beneath under from to into 
                     "above below beyond toward towards between".split())
 _AFTER = frozenset("is was were are has had have lies lay stands stood sits rises rose and or but with by for as at in "
                    "on to from of the a an that which who where when while until before after during near under over "
-                   "began became remains remained fell itself today now endured".split())
+                   "began became remains remained fell itself today now endured "
+                   "holds held covers covered marks grew saw lost kept drew still once also".split())
 
 
 def _stands_as_place(text: str, heard: Sequence[tuple[str, str]], j: int, n: int) -> bool:
     """Whether words j to j + n of the text name a place, not a thing called after it ("historical Damascus
-    steel"): they end a phrase, or a verb or a small word follows, or a word of place or a pause comes before them."""
+    steel"): they end a phrase, or a verb or a small word follows, or a word of place comes before them."""
     follows = heard[j + n][0] if j + n < len(heard) else ""
     if not follows or follows[:1].isupper() or follows[:1].isdigit() or follows.lower() in _AFTER:
         return True
     raw = [w for w in re.split(r"[\s/()]+", text) if re.search(r"\w", w)]
     if len(raw) == len(heard):
-        if re.search(r"[,;:.!?]$|['\u2019]s$", raw[j + n - 1]) or j == 0 or re.search(r"[,;:.!?]$", raw[j - 1]):
+        if re.search(r"[,;:.!?]$|['\u2019]s$", raw[j + n - 1]):
             return True
     before = [w[1] for w in heard[max(0, j - 2):j] if w[1] not in ("the", "a", "an")]
-    return not before or before[-1] in _PLACED or re.search(r"(?:ing|ed)$", follows) is not None
+    return bool(before) and before[-1] in _PLACED or re.search(r"(?:ing|ed)$", follows) is not None
 
 
 def name_said(name: str, text: str) -> str | None:

@@ -145,6 +145,9 @@ def test_no_other_beat_takes_the_map_by_a_word_it_shares(monkeypatch):
     at, _ = _map_on(monkeypatch, old_city, "What gave the old blades their famous pattern for so long? Tiny bands "
                     "refined the structure of Damascus steel, layer by layer in the forge.")
     assert at is None
+    at, _ = _map_on(monkeypatch, old_city, "Damascus steel is a crucible steel forged in the Near East for blades. Its "
+                    "surface shows bands that look like flowing water, and the smiths kept the secret.")
+    assert at is None
 
 
 # --------------------------------------------------------------------- 6. a figure that misses narrowly is still shown

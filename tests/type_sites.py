@@ -15,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SURFACE_MODULES = ("graphics", "design_cards", "multi_format", "cover_design", "youtube_thumbnail", "end_card",
-                   "then_now", "callouts", "video_composer", "art_direction", "timeline_dense", "masthead")
+                   "then_now", "callouts", "video_composer", "art_direction", "timeline_dense", "masthead",
+                   "map_card", "number_card", "span_card")
 LOADERS = {"get_font": 1, "fit_text": 3, "probe_text": 3, "fit_font": None, "fit_line": None, "field_font": None,
            "_fit_text": 3, "_design_wrap": 3,   # loader -> the size's positional index (None: always a computed fit)
            "font_variant": None, "truetype": 1, "FreeTypeFont": 1, "FeaturedFont": 1,   # round 4: every constructor
@@ -90,7 +91,8 @@ def sites() -> dict[str, set[str]]:
 
 GROUP_OF_MODULE = {"graphics": "A", "timeline_dense": "A", "then_now": "A", "cover_design": "B",
                    "youtube_thumbnail": "B", "video_composer": "C", "multi_format": "D", "end_card": "E",
-                   "design_cards": "F", "callouts": "F", "art_direction": "A", "masthead": "system"}
+                   "design_cards": "F", "callouts": "F", "art_direction": "A", "masthead": "system",
+                   "map_card": "A", "number_card": "A", "span_card": "A"}
 
 
 if __name__ == "__main__":

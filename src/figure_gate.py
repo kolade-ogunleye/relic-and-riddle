@@ -309,7 +309,8 @@ def stated_beside_graphics(payload: Mapping[str, Any]) -> list[list[figures.Figu
 
 
 _UNSURE = re.compile(r"\b(?:perhaps|possibly|probably|presumably|maybe|likely|reportedly|supposedly|allegedly|"
-                     r"reputedly|(?-i:may)(?=\s+[a-z])|might|could|(?:said|thought|believed|claimed|reported|supposed) to)\b",
+                     r"reputedly|(?-i:may)(?=\s+[a-z])|might|could|"
+                     r"(?:said|thought|believed|claimed|reported|supposed) to)\b",
                      re.IGNORECASE)
 _AS_EARLY = re.compile(r"\bas (early|late) as\s+(?:(?:the|AD|CE|A\.D\.)\s+)?$", re.IGNORECASE)
 UNSURE_WORDS = 8       # how far before a figure its uncertain word may stand in the same clause

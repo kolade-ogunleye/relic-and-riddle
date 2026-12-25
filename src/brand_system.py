@@ -780,6 +780,10 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "youtube_thumbnail:mast_size_rule": "B",       # freeze c6 M4: the mark's one size, its feed capitals recorded
     "youtube_thumbnail:_qual_font": "B",
     "youtube_thumbnail:_qual_px": "B",             # captype c8 r8: the qualifier's display_m step (role_sizes)
+    "map_card:set_title": "A",             # rc92: the Reel's cards: a name, a figure as large as its column holds
+    "number_card:_faces": "A",
+    "number_card:render": "A",
+    "span_card:render": "A",
     "youtube_thumbnail:_render": "B",
     "youtube_thumbnail:_figure_fonts": "B",        # cycle 0 round 8: the figure and unit held at their feed floors
     "youtube_thumbnail:_title_form": "B",          # cycle 0 round 8 (ruling 7): the figure title's ladder + two-line tier
@@ -820,6 +824,7 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:draw_plate": "A",
     "graphics:ink_box": "A",
     "graphics:quantity_plate": "A",          # cycle 0 round 8: a stated quantity's runs, drawn in a font sized by its caller
+    "graphics:draw_set": "A",                # rc92: plates' own draw, sized by their callers
     "masthead:plan_at.mk": "system",      # SYS-B-2: lane B c2's masthead fit ladder on YouTube (sized at run time)
     "masthead:plan_on.at": "system",
     "multi_format:MultiFormatGenerator._stack": "D",

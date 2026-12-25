@@ -409,7 +409,7 @@ def test_m4_every_production_scale_call_hands_the_runs_evidence():
     # parsed, not matched (FX-INTEG review F1: a regex stopped at the first ")" inside the call, out_of("scale"))
     calls = [node for node in ast.walk(ast.parse(src)) if isinstance(node, ast.Call)
              and getattr(node.func, "id", getattr(node.func, "attr", "")) == "render_scale" and node.args
-             and ast.unparse(node.args[0]) == "payload['scale_fact']"]
+             and ast.unparse(node.args[0]) in ("payload['scale_fact']", "drawn['scale_fact']")]
     assert calls and all(any(k.arg == "evidence" for k in c.keywords) for c in calls), [ast.unparse(c) for c in calls]
     mf = (ROOT / "src" / "multi_format.py").read_text(encoding="utf-8")
     assert all("evidence=evidence" in c for c in re.findall(r"graphics\.render_scale\([^)]*\)", mf))

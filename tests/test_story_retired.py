@@ -5,6 +5,7 @@ import copy
 import inspect
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -320,3 +321,11 @@ def test_no_module_keeps_a_way_to_draw_or_book_a_story():
         left = [n for n in dir(module) if n.lower().startswith(("story_", "_story", "generate_story"))]
         assert left in ([], ["story_retired"]), (module.__name__, left)
     assert "add_scheduled_post(run_id, \"story\"" not in inspect.getsource(main)
+
+
+def test_the_docs_say_what_a_rollback_does_to_stories_and_list_them_nowhere_else():
+    docs = Path(__file__).resolve().parent.parent / "docs"
+    guide = " ".join((docs / "deployment.md").read_text(encoding="utf-8").split())
+    after = guide.split("After a rollback from rc91 to rc89", 1)[1][:700]
+    assert "Book again" in after and "Retry Reel" in after and "books its Stories again" in after
+    assert "stories" not in (docs / "implementation-status.md").read_text(encoding="utf-8").lower()

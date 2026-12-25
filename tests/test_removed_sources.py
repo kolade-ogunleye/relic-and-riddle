@@ -64,7 +64,7 @@ def reading(record):
     return {"basis": image_rights.recorded_basis_ok(record), "gap": credits.rights_gap(record),
             "held": image_rights.rights_held(record), "blocked": source_policy.blocked_source(record),
             "credit": credits.asset_attribution(record), "page": credits_page.photo_entry(record),
-            "clip": footage.credit_line([record]), "asked_again": museum_sources.unconfirmed(record)}
+            "clip": footage.credit_line([{**record, "shows": footage.REAL}]), "asked_again": museum_sources.unconfirmed(record)}
 
 
 BEFORE = json.loads((Path(__file__).parent / "fixtures" / "removed_sources_before_rc92.json").read_text(

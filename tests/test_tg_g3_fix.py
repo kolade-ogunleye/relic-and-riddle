@@ -451,7 +451,7 @@ def test_approve_and_a_background_fetch_keep_an_offline_photos_credit(pictures, 
     approved = chat.tap(handler, _sheet_button(pictures, "✅ Approve")["callback_data"])
     assert "Approved" in approved[0]
     assert row in credits.load_credits(directory, include_missing=True)["images"]
-    fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, False, 9, directory.parent)
+    fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, 9, directory.parent)
     assert row in credits.load_credits(directory, include_missing=True)["images"]
     Image.new("RGB", (48, 36), (1, 2, 3)).save(directory / "offline.png")   # the file arrives
     assert "offline.png" in [r["file"] for r in credits.load_credits(directory)["images"]]
@@ -473,7 +473,7 @@ def test_a_drop_tapped_during_a_background_fetch_is_refused_not_saved_over(pictu
         return refresh(topic_dir, images)
 
     monkeypatch.setattr(photo_pool, "refresh", refresh_during_fetch)
-    fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, False, 9, directory.parent)
+    fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, 9, directory.parent)
     record = [r["file"] for r in credits.load_credits(directory, include_missing=True)["images"]]
     assert sorted(record) == sorted(p.name for p in directory.glob("tile-*.png"))   # every row has its file
     assert "photo fetch or check for this topic is running" in replies[0][0] and "open the set again" in replies[0][0]

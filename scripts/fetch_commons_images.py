@@ -109,6 +109,10 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     still missing afterwards: a video that uses one must itself be released under CC BY-SA, so most
     videos should not need one. Returns the topic's image count.
 
+    Commons leads: The Met is asked only once every Commons search is made, the CC BY-SA ones included, and the set
+    is still short of `target_images` (rc92: it was asked beside every Commons search, in both passes, at a second or
+    more for each object, and none of its pictures from the last 17 fetches is in a set).
+
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
     per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log).
@@ -122,7 +126,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
         mode["downloads"] = {"left": max_downloads, "made": 0}
     try:
         with fetch_session(topic["id"]) as museums:
-            count = _fetch_pass(topic, spec, False, target_images, assets_dir, **mode)
+            count = _fetch_pass(topic, spec, False, target_images, assets_dir, more=allow_sa, **mode)
             if allow_sa and count < target_images:
                 try:
                     count = _fetch_pass(topic, spec, True, target_images, assets_dir, **mode)
@@ -137,7 +141,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
 
 
 def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, downloads: dict | None = None) -> int:
+                assets_dir: Optional[Path] = None, downloads: dict | None = None, more: bool = False) -> int:
+    """`more`: another Commons pass follows if this one leaves the set short, so The Met is not asked yet."""
     from src.operator_jobs import checkpoint
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
@@ -146,11 +151,11 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
     # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
     with pool_lock(topic_dir, wait=120):
-        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads)
+        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads, more)
 
 
 def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
-                       checkpoint, downloads: dict | None = None) -> int:
+                       checkpoint, downloads: dict | None = None, more: bool = False) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
     essential_titles = spec.get("essential_images") or {}
@@ -280,46 +285,45 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 pages.append(p)
         return pages
 
-    # Museum and agency archives (The Met, NASA, Smithsonian) alongside Commons for each search, inside the topic's
-    # fetch session (fetch_topic): a museum that fails is not asked again in this fetch.
-    from src.museum_sources import fetch_session, search_all
-    ranked_lists = []
-    with fetch_session(topic["id"]):
-        for q in [*sorted(missing_essential), *queries]:
+    def admit(ranked_lists: list) -> None:
+        """Downloads the candidates, best of each search first, until the set has its target."""
+        nonlocal added
+        ordered = interleave(ranked_lists)
+        ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
+        for cand in ordered:
             checkpoint()
-            ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
-            # Museums get the hand-written searches, not the Wikidata identity searches.
-            if spec.get("museums", True) and museum_keywords and (q in missing_essential or q in curated):
-                ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
-    ordered = interleave(ranked_lists)
-    ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
-    for cand in ordered:
-        checkpoint()
-        if capped():
-            break
-        if cand["relevance"] <= 0 or namesake(cand):
-            continue  # metadata says off-subject, nowhere near the site, or a namesake
-        if len(images) >= target_images and cand["title"] not in missing_essential:
-            continue
-        if cand["title"] in have:
-            continue
-        n = 1
-        while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
-            n += 1
-        dest = topic_dir / f"{n:02d}_commons.png"
-        try:
-            dest = fetch_picture(cand, dest)
-            if not diverse_candidate(cand, dest):
+            if capped():
+                break
+            if cand["relevance"] <= 0 or namesake(cand):
+                continue  # metadata says off-subject, nowhere near the site, or a namesake
+            if len(images) >= target_images and cand["title"] not in missing_essential:
                 continue
-        except Exception as e:
-            print(f"    skip {cand['title']}: {e}")
-            continue
-        cand["file"] = dest.name
-        images.append(cand)
-        credits["reviewed"] = False
-        save_credits(topic_dir, credits)
-        have.add(cand["title"])
-        added += 1
+            if cand["title"] in have:
+                continue
+            n = 1
+            while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
+                n += 1
+            dest = topic_dir / f"{n:02d}_commons.png"
+            try:
+                dest = fetch_picture(cand, dest)
+                if not diverse_candidate(cand, dest):
+                    continue
+            except Exception as e:
+                print(f"    skip {cand['title']}: {e}")
+                continue
+            cand["file"] = dest.name
+            images.append(cand)
+            credits["reviewed"] = False
+            save_credits(topic_dir, credits)
+            have.add(cand["title"])
+            added += 1
+
+    searches = [*sorted(missing_essential), *queries]
+    ranked_lists = []
+    for q in searches:
+        checkpoint()
+        ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
+    admit(ranked_lists)
 
     # 2. Category fallback shares the beat search's namesake and place guards.
     if len(images) < target_images and not capped():
@@ -357,6 +361,20 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 added += 1
             if len(images) >= target_images:
                 break
+
+    # 3. The Met, for what Commons left short (fetch_topic): the hand-written searches, not the Wikidata identity ones,
+    # inside the topic's fetch session: once it fails it is not asked again in this fetch.
+    still_missing = missing_essential - {record.get("title") for record in images}
+    short = len(images) < target_images
+    if spec.get("museums", True) and museum_keywords and not capped() and (still_missing or (short and not more)):
+        from src.museum_sources import fetch_session, search_all
+        ranked_lists = []
+        with fetch_session(topic["id"]):
+            for q in searches:
+                if q in still_missing or (short and not more and q in curated):
+                    checkpoint()
+                    ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
+        admit(ranked_lists)
 
     if added:
         credits["reviewed"] = False  # new images always need a fresh look

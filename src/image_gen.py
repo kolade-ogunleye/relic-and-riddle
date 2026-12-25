@@ -28,7 +28,8 @@ depict that thing... that's the whole point"), a hard requirement of this tier:
   one openly licensed or public-domain reference image of that very thing (find_references): the topic's approved
   photos (credits.json Topic/Kept) or museum_sources candidates (PD/CC0/CC BY/CC BY-SA, the title naming the
   subject). Up to REFERENCE_MAX of them go into the request as image parts with REFERENCE_INSTRUCTION. No
-  reference: nothing is requested (the cascade's next tier fills the beat) and the reason is recorded. A kind of thing may be drawn without a reference, from its fact-sheet descriptors alone.
+  reference: nothing is requested (the cascade's next tier fills the beat) and the reason is recorded. A kind
+  of thing may be drawn without a reference, from its fact-sheet descriptors alone.
 - Two independent vision checks must BOTH pass (src/image_quarantine.score_candidate; either one unable to run
   rejects): the reference comparison (candidate beside its references: same object, same structure, nothing added)
   and the descriptor checklist (without the reference, another prompt framing and, where configured, another model).

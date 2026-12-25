@@ -140,3 +140,64 @@ def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path)
     fetch.fetch_topic({"id": "z2", "title": "Zhang Heng"}, spec, allow_sa=True, target_images=2, assets_dir=tmp_path)
     two = [i["license"] for i in json.loads((tmp_path / "z2" / "credits.json").read_text())["images"]]
     assert two == ["CC BY 4.0", "CC BY-SA 4.0"]                         # BY-SA only fills the gap
+
+
+# ------------------------------------------------------------------ rc92: The Met is asked for what Commons leaves short
+def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, essential=None, name="t"):
+    """A fetch over `open_photos` CC BY and `sa_photos` CC BY-SA photos on Commons and `met` objects at The Met for each
+    search it is asked. Returns (titles in the set, the searches The Met was asked, in order with Commons' own)."""
+    import json
+
+    from src import config
+    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)
+    pages = [page(f"Zhang Heng seismoscope {i}", 3000, 2500) for i in range(open_photos + sa_photos)]
+    for share_alike in pages[open_photos:]:
+        share_alike["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"
+    asked = []
+    monkeypatch.setattr(fetch, "search", lambda q, **k: asked.append(("commons", q)) or pages)
+    monkeypatch.setattr(fetch, "search_graded", lambda q, **k: [])
+    monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
+    monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: asked.append(("met", q)) or [
+        {"title": f"Seismoscope of Zhang Heng {q} (The Met {i})", "description": "", "categories": [], "license": "CC0",
+         "download_url": f"https://images.metmuseum.org/{q}{i}.jpg", "width": 0, "height": 0, "provider": "met"}
+        for i in range(met)])
+    monkeypatch.setattr(fetch, "download_jpeg", _downloaded)
+    monkeypatch.setattr("src.photo_pool.duplicate_of", lambda cand, images: None)
+    monkeypatch.setattr("src.photo_pool.deduplicated", lambda images: (images, []))
+    monkeypatch.setattr("src.photo_pool.author_quota_applies", lambda target: False)
+    monkeypatch.setattr("src.photo_pool.provisional_shot_class", lambda cand: "unknown")
+    monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
+    spec = {"queries": ["Zhang Heng", "seismoscope"], "keywords": ["zhang heng", "seismoscope"],
+            "exclude": ["boatman"]}
+    if essential:
+        spec["essential_images"] = {essential: "the only picture of it"}
+    fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, allow_sa=True, target_images=target,
+                      assets_dir=tmp_path)
+    images = json.loads((tmp_path / name / "credits.json").read_text(encoding="utf-8"))["images"]
+    return [i["title"] for i in images], asked
+
+
+def test_the_met_is_not_asked_when_commons_fills_the_set(monkeypatch, tmp_path):
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=3, sa_photos=2, target=3)
+    assert len(titles) == 3 and {who for who, _ in asked} == {"commons"}
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=4, name="u")
+    assert len(titles) == 4 and {who for who, _ in asked} == {"commons"}   # filled by the CC BY-SA pass
+
+
+def test_the_met_is_asked_once_after_every_commons_search_for_what_is_left(monkeypatch, tmp_path):
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=1, target=6)
+    who = [name for name, _ in asked]
+    assert [q for name, q in asked if name == "met"] == ["Zhang Heng", "seismoscope"]      # each search once
+    assert "commons" not in who[who.index("met"):]                                         # after all of Commons'
+    assert len(titles) == 6 and sum("The Met" in t for t in titles) == 3                   # three photos were missing
+
+
+def test_a_topic_commons_has_nothing_for_is_filled_from_the_met(monkeypatch, tmp_path):
+    titles, _ = _met_fetch(monkeypatch, tmp_path, open_photos=0, sa_photos=0, target=9, met=5)
+    assert len(titles) == 9 and all("The Met" in t for t in titles)                        # as Damascus steel is
+
+
+def test_a_full_set_asks_the_met_only_for_an_essential_picture_it_lacks(monkeypatch, tmp_path):
+    essential = "Seismoscope of Zhang Heng, the original"
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=3, sa_photos=0, target=3, met=0, essential=essential)
+    assert len(titles) == 3 and [q for name, q in asked if name == "met"] == [essential]

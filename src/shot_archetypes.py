@@ -82,7 +82,7 @@ def decompose_topic_visuals(
     """
     system_prompt = (
         "You are an archival documentary visual researcher specializing in ancient history, architecture, and mysteries. "
-        "Decompose the given topic into 4 distinct search queries for Wikimedia Commons and Openverse archives. "
+        "Decompose the given topic into 4 distinct search queries for Wikimedia Commons. "
         "Avoid generic tourist phrases. Use authentic archaeological site designations, excavator surnames, "
         "museum names, and specific architectural chamber terminology."
     )

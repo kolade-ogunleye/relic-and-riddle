@@ -1,0 +1,132 @@
+{
+ "records": {
+  "loc": {
+   "basis": true,
+   "gap": "",
+   "held": false,
+   "blocked": "",
+   "credit": "",
+   "page": {
+    "title": "Aqueduct at Segovia (Library of Congress)",
+    "author": "Library of Congress",
+    "notice": "",
+    "source": "https://www.loc.gov/item/1/",
+    "licence": "Public domain",
+    "licence_url": "https://www.loc.gov/legal/understanding-copyright/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: Library of Congress / Loc",
+   "asked_again": false
+  },
+  "artic": {
+   "basis": true,
+   "gap": "",
+   "held": false,
+   "blocked": "",
+   "credit": "",
+   "page": {
+    "title": "View of the Aqueduct (Art Institute of Chicago 1)",
+    "author": "Hubert Robert",
+    "notice": "",
+    "source": "https://www.artic.edu/artworks/1",
+    "licence": "CC0",
+    "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: Hubert Robert / Artic",
+   "asked_again": false
+  },
+  "europeana": {
+   "basis": false,
+   "gap": "",
+   "held": false,
+   "blocked": "",
+   "credit": "📷 Johann Smith | Town map of Wieliczka (Europeana, Deutsche Fotothek) | CC BY 4.0 | https://www.europeana.eu/item/350/x | https://creativecommons.org/licenses/by/4.0/",
+   "page": {
+    "title": "Town map of Wieliczka (Europeana, Deutsche Fotothek)",
+    "author": "Johann Smith",
+    "notice": "",
+    "source": "https://www.europeana.eu/item/350/x",
+    "licence": "CC BY 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: Johann Smith (CC BY 4.0) via Europeana",
+   "asked_again": false
+  },
+  "smithsonian": {
+   "basis": true,
+   "gap": "",
+   "held": false,
+   "blocked": "",
+   "credit": "",
+   "page": {
+    "title": "Seal (Smithsonian NMNH)",
+    "author": "NMNH - Anthropology Dept.",
+    "notice": "",
+    "source": "https://n2t.net/ark:/65665/x",
+    "licence": "CC0",
+    "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: NMNH - Anthropology Dept. / Smithsonian",
+   "asked_again": false
+  },
+  "nasa": {
+   "basis": true,
+   "gap": "",
+   "held": false,
+   "blocked": "",
+   "credit": "",
+   "page": {
+    "title": "Angkor from orbit (NASA PIA1)",
+    "author": "NASA/JPL",
+    "notice": "",
+    "source": "https://images.nasa.gov/details/PIA1",
+    "licence": "Public domain",
+    "licence_url": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: NASA",
+   "asked_again": false
+  },
+  "openverse": {
+   "basis": false,
+   "gap": "",
+   "held": false,
+   "blocked": "",
+   "credit": "📷 A. Person | Odessa catacombs (Openverse, wikimedia) | CC BY 4.0 | https://commons.wikimedia.org/w/index.php?curid=1001 | https://creativecommons.org/licenses/by/4.0/",
+   "page": {
+    "title": "Odessa catacombs (Openverse, wikimedia)",
+    "author": "A. Person",
+    "notice": "",
+    "source": "https://commons.wikimedia.org/w/index.php?curid=1001",
+    "licence": "CC BY 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: A. Person / Openverse",
+   "asked_again": false
+  },
+  "openverse, not confirmed": {
+   "basis": false,
+   "gap": "licence not confirmed at source",
+   "held": false,
+   "blocked": "",
+   "credit": "📷 A. Person | Odessa tunnel (Openverse, wikimedia) | CC BY 4.0 | https://commons.wikimedia.org/w/index.php?curid=1002 | https://creativecommons.org/licenses/by/4.0/",
+   "page": {
+    "title": "Odessa tunnel (Openverse, wikimedia)",
+    "author": "A. Person",
+    "notice": "",
+    "source": "https://commons.wikimedia.org/w/index.php?curid=1002",
+    "licence": "CC BY 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
+   },
+   "clip": "🎥 Footage: A. Person / Openverse",
+   "asked_again": true
+  }
+ },
+ "caption": "📷 Images via Wikimedia Commons and partner archives: Library of Congress (Public domain); Hubert Robert (CC0); Johann Smith (CC BY 4.0); NMNH - Anthropology Dept. (CC0); NASA/JPL (Public domain); A. Person (CC BY 4.0) · adapted: cropped, with motion and text added",
+ "signature": "bee7c50fa74699edc88f6bdce34475258f68ae220e22a7471bbfc80c4abc59c0"
+}

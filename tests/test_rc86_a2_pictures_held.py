@@ -44,7 +44,8 @@ def test_a_rights_short_set_before_an_approved_held_topic_opens_with_one_held_li
     [held] = _block(lines, "<b>Approved but held</b>")           # exactly the one held approved set
     assert held.startswith(f"  • #2 · Topic 2 · 12 photos · {words}"), held
     [short] = _block(lines, "<b>Short of ")
-    assert short == "  • #1 · Topic 1 · 13 photos · has 0, needs at least 9 usable pictures · 13 held back for rights (author unknown)"
+    assert short == ("  • #1 · Topic 1 · 13 photos · has 0, needs at least 9 usable pictures · "
+                     "13 held back for rights (author unknown)")
 
 
 def test_rights_short_sets_alone_show_no_held_block(db, assets):

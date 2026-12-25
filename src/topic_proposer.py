@@ -163,7 +163,7 @@ def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
     checkpoint()
     if proposals is None:
         proposals = _billed(lambda: gemini.structured(STRUCTURE_SYSTEM, struct_prompt, AssessedProposals,
-                                                      thinking="medium"))   # the effort the Claude path asks for (QF-99)
+                                                      thinking="medium"))   # the effort the Claude path asks for
     def _norm_url(u: str) -> str:
         return (u or "").strip().rstrip("/").lower().replace("http://", "https://")
 

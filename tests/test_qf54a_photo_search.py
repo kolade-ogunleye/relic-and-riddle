@@ -245,7 +245,6 @@ def test_fetch_runs_identity_searches_on_commons_and_curated_searches_on_museums
     monkeypatch.setattr(fetch, "search", lambda q, **k: commons_queries.append(q) or [])
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
-    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
     monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: museum_queries.append(q) or [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     kinds = ["wide", "interior", "detail", "people-scale", "archival", "detail"]

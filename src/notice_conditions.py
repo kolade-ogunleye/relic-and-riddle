@@ -208,7 +208,7 @@ def _queue(db) -> list[dict[str, Any]]:
                     "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
                                 else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
                     + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
-        out.append({"key": PREFIX + "low-queue", "keep": True})   # a day when every topic is held neither ends nor rings it
+        out.append({"key": PREFIX + "low-queue", "keep": True})   # neither ended nor rung by it
     elif queued:
         states = control.intakes(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
         if states is None:   # still being counted (QF-115): the item stays as it was until they are

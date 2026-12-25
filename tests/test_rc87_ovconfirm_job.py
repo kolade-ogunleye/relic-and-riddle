@@ -46,7 +46,7 @@ def searches(db, tmp_path, monkeypatch):
 
 
 def no_search(monkeypatch):
-    for name in ("search", "search_graded", "find_categories", "search_openverse"):
+    for name in ("search", "search_graded", "find_categories"):
         monkeypatch.setattr(fetch, name, lambda *a, **k: pytest.fail("a full set is not searched"))
     monkeypatch.setattr("src.museum_sources.search_all", lambda *a, **k: pytest.fail("a full set is not searched"))
 

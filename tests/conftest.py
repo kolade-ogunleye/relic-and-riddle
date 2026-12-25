@@ -207,6 +207,8 @@ def rate_limit_holds_per_test():
         commons._held_until.clear()
     if (film := sys.modules.get("src.archive_film")) is not None:
         film._held_until = 0.0
+    if (evidence := sys.modules.get("src.free_evidence")) is not None:
+        evidence._openalex_held_until, evidence._openalex_waited = None, False
     if (pool := sys.modules.get("src.asset_pipeline")) is not None:
         pool._held_until = None
 

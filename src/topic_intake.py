@@ -132,7 +132,8 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
 
 def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
     """A topic's subject page was set: its picture search is no longer held for one, and has not been made for this
-    page yet, so the next nightly check or run makes it. Its record is left as it is when it cannot be written; Fetch then clears the hold."""
+    page yet, so the next nightly check or run makes it. Its record is left as
+    it is when it cannot be written; Fetch then clears the hold."""
     from . import asset_pipeline
     from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
     folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
@@ -196,7 +197,8 @@ def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | 
                 sheet, topic, fact_sheet.MIN_VERIFIED_FACTS):
             return replace(seen, authority=authority(sheet))
         if fact_sheet.rebuild_refused_recently(topic["id"]):
-            return replace(seen, kind=FACTS, why=f"Pictures ready: research found too few, it needs {FACTS_NEEDED}", failed=True)
+            return replace(seen, kind=FACTS, failed=True,
+                           why=f"Pictures ready: research found too few, it needs {FACTS_NEEDED}")
     except Exception as e:  # noqa: BLE001 - as an unreadable sheet: its facts are not proven
         log.warning("The facts of %s could not be judged: %s", topic.get("id"), e)
     return replace(seen, kind=FACTS, why=f"Pictures ready: needs {FACTS_NEEDED}")
@@ -210,7 +212,8 @@ _RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTI
 def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
     """The topics as the next episode is chosen from them, production's order kept inside each group: those you
     bumped; those in the queue; those whose pictures are ready and whose facts the run can research (one whose research
-    failed after them: it costs one research, the topics below cost a picture search each); then the waiting ones, the most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
+    failed after them: it costs one research, the topics below cost a picture search each); then the waiting ones, the
+    most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
     the queue the run looks for pictures as it did before the gate."""
     def group(t: dict[str, Any]) -> float:
         s = states.get(t["id"])

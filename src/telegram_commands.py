@@ -28,7 +28,7 @@ GROUPS = {
         ("covers", "Preview a video's cover and profile-grid tile · 4"),
         ("music", "Documentary music · find · review · library"),
         ("footage", "Archive film and your clips · 4 · 4 find · [Open the topic’s film sheet to check the source and licence, "
-                    "then copy and send a Use or Drop choice. Find searches the Internet Archive and Europeana. To upload your own, send the clip "
+                    "then copy and send a Use or Drop choice. Find searches the Internet Archive. To upload your own, send the clip "
                     "with the caption /footage 4 | source: URL | licence: CC BY 4.0 | licence_url: URL, up to 20 MB]"),
     ],
     "Diagnostics": [

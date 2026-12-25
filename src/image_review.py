@@ -544,8 +544,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                            review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
                                         f"{len(images)} ({usable_note})"
                                         + ("" if approved else "; held: " + "; ".join(
-                                            holds + ([] if video_ready(kept)
-                                                     else [f"fewer than the at least {MIN_SCENE_IMAGES} usable pictures a video needs"])))
+                                            holds + ([] if video_ready(kept) else [
+                                                f"a video needs at least {MIN_SCENE_IMAGES} usable pictures"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=current.get("rejected_by_review", []) + dropped)
             save_credits(topic_dir, current)

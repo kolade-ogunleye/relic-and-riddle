@@ -376,8 +376,8 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy") -> R:
     from .db import PipelineDatabase
     spent, cap = _paid_spend(task_class), _paid_cap(task_class)
     if spent >= cap:
-        raise FreeQuotaUnavailable(f"The ${cap:.2f} monthly cap for {task_class} AI tasks is reached (${spent:.2f} spent). "
-                                   "Nothing was asked; it opens again next month.")
+        raise FreeQuotaUnavailable(f"The ${cap:.2f} monthly cap for {task_class} AI tasks is reached (${spent:.2f} "
+                                   "spent). Nothing was asked; it opens again next month.")
     gemini._set_usage(0, 0)
     try:
         return ask()

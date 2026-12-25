@@ -304,19 +304,11 @@ GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 # monthly cap in USD (0 = never): light = photo review and sound plan; heavy = writing and fact checks.
 PAID_FALLBACK_LIGHT_MONTHLY_USD = float(os.getenv("PAID_FALLBACK_LIGHT_MONTHLY_USD") or 0)
 PAID_FALLBACK_HEAVY_MONTHLY_USD = float(os.getenv("PAID_FALLBACK_HEAVY_MONTHLY_USD") or 0)
-SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()  # api.data.gov key (free); masked in logs
-# Europeana (European museums, libraries and archives; free key from pro.europeana.eu). Unset: the source is off
-# (the public demo key is for trying the API, not for a pipeline). Masked in logs.
+# The keys of photo sources removed in rc92 (the Smithsonian, Europeana, Flickr): nothing uses them. Read only so that
+# a log line never shows one while an environment's .env still holds it (ops.SecretMasker).
+SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()
 EUROPEANA_API_KEY = (os.getenv("EUROPEANA_API_KEY") or "").strip()
-# rc88 (lander ruling R1, named in fix round 2): what kind of key EUROPEANA_API_KEY is. "project" (its terms allow
-# production use) lets the automated nightly intake (the documentary's photo refresh and film search) ask Europeana;
-# "personal" (the default, and any other value) keeps it to archive.org and the other sources. The operator's own
-# Fetch and Find film, and a run's line search, use the key as before.
-EUROPEANA_KEY_KIND = (os.getenv("EUROPEANA_KEY_KIND") or "personal").strip().lower()
-
-
-def europeana_project_key() -> bool:
-    return EUROPEANA_KEY_KIND == "project"
+FLICKR_API_KEY = (os.getenv("FLICKR_API_KEY") or "").strip()
 # Archive film is often a whole reel (Prelinger's "Father Nile (Egypt)", 1931: 86 MB); only a 6 s segment is kept
 ARCHIVE_FILM_MAX_MB = max(20, int(os.getenv("ARCHIVE_FILM_MAX_MB") or 250))
 # Wikimedia's User-Agent policy: a contact (URL or email) for the bot, or requests may be throttled/blocked.
@@ -1011,13 +1003,6 @@ BACKUP_STATUS_FILE = BASE_DIR / (os.getenv("BACKUP_STATUS_FILE") or "data/backup
 # The fallback cascade under a line no photo shows (src/scene_planner.fit_to_lines, src/picture_coverage.py).
 PICTURE_CASCADE = os.getenv("PICTURE_CASCADE", "true").lower() in ("true", "1", "yes")
 DETAIL_CROP_MIN_WIDTH = int(os.getenv("DETAIL_CROP_MIN_WIDTH", "600"))  # px of the source a punch-in keeps, at least
-# Further open-access sources (src/museum_sources.py). Openverse and the Art Institute are off by default: their API
-# parameters could not be checked against the official documentation from the development container (2026-11-02);
-# enable after a live check. The Library of Congress is on by default (operator decision 2026-11-03; off until then).
-MUSEUM_OPENVERSE_ENABLED = os.getenv("MUSEUM_OPENVERSE_ENABLED", "false").lower() in ("true", "1", "yes")
-FLICKR_API_KEY = os.getenv("FLICKR_API_KEY", "")  # optional; verifies Openverse Flickr results at their source
-MUSEUM_LOC_ENABLED = os.getenv("MUSEUM_LOC_ENABLED", "true").lower() in ("true", "1", "yes")
-MUSEUM_ARTIC_ENABLED = os.getenv("MUSEUM_ARTIC_ENABLED", "false").lower() in ("true", "1", "yes")
 # <<< Picture coverage ------------------------------------------------------------------------------------------
 
 # >>> Illustration tier (2026-11-02): labelled illustrations for lines no authoritative photo shows -----------------

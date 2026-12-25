@@ -87,7 +87,8 @@ def test_five_facts_wait_and_the_reason_is_facts_not_pictures(world):
     world.facts(A, 5)
     assert world.state(A).kind == ti.FACTS
     fact_sheet.note_rebuild_refused(A, "only 5 facts")
-    assert world.state(A).failed and world.state(A).why == "Pictures ready: research found too few, it needs at least 6 proven facts"
+    assert world.state(A).failed
+    assert world.state(A).why == "Pictures ready: research found too few, it needs at least 6 proven facts"
     world.facts(A, 6)
     assert world.state(A).ready
 
@@ -379,7 +380,6 @@ def _fetch_pictures(world, monkeypatch, download=None, search=None):
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "candidates", lambda pages, *a, **k: [dict(cand)] if pages else [])
     monkeypatch.setattr(fetch, "best_first", lambda cands, *a, **k: list(cands))
-    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
     monkeypatch.setattr("src.museum_sources.search_all", lambda *a, **k: [])
     monkeypatch.setattr("src.commons.topic_anchor", lambda *a, **k: None)
     monkeypatch.setattr("src.photo_queries.query_plan", lambda spec: (["Pavlopetri"], ["pavlopetri"], {"qid": "Q1"}))
@@ -612,7 +612,8 @@ def test_approved_sets_a_video_cannot_use_are_named_as_that_and_never_as_missing
         coordinator.run_cycle(None, dry_run=True)
     text = str(said.value)
     assert "These approved photo sets cannot make a video (Topic 1: approved" in text and "Topic 2" in text
-    assert "1 topic waits for pictures or proven facts (1 too few pictures)" in text and "no approved" not in text.lower()
+    assert "1 topic waits for pictures or proven facts (1 too few pictures)" in text
+    assert "no approved" not in text.lower()
 
 
 def test_duplicates_and_weak_pictures_never_make_the_nine(world):
@@ -712,7 +713,7 @@ def test_only_sentences_that_name_the_subject_come_from_a_declared_page(monkeypa
     """Review H1: a tier 1 guide page gave Avebury, Stonehenge and the parking price as facts about Silbury Hill."""
     monkeypatch.setattr(free_evidence, "page_text", lambda url: (
         "Silbury Hill stands 39 metres high beside the old road. Avebury has 3 stone circles built by several hundred "
-        "people. Stonehenge was raised in 2500 BC with 80 bluestones from Wales. The hill car park costs 9 pounds here."))
+        "people. Stonehenge was raised in 2500 BC with 80 bluestones from Wales. The hill car park costs 9 pounds."))
     topic = {"id": "s", "title": "Silbury Hill", "location": {"name": "Silbury Hill", "country": ""},
              "sources": [{"title": "Silbury Hill", "url": "https://www.nps.gov/guide"}]}
     quotes, _ = free_evidence.declared_quotes(topic, ["silbury", "hill"])
@@ -727,9 +728,15 @@ def test_a_page_that_never_ends_is_given_up(monkeypatch):
 
     class Drip:
         status_code, headers = 200, {"Content-Type": "text/html"}
-        __enter__ = lambda self: self
-        __exit__ = lambda self, *a: None
-        close = lambda self: None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return None
+
+        def close(self):
+            return None
 
         def iter_content(self, size):
             while not end.is_set():

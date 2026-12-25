@@ -337,8 +337,8 @@ def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, skippe
     ready (db.ranked_topics' held_out: (topic, reason)) is named with its reason (r4 fixes C: production said "No
     queued topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it).
     `skipped`: the topics whose approved set could not make a video at the run's start (first_ready), named as that and
-    never as without pictures. `waiting`: what the others it could pick wait for (topic_intake.why_none). Reads each held pool's record only
-    (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
+    never as without pictures. `waiting`: what the others it could pick wait for (topic_intake.why_none). Reads each held
+    pool's record only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
     from src.asset_pipeline import pool_ready
     ready = []
     for topic, why in held:
@@ -608,7 +608,7 @@ class PipelineCoordinator:
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
             from src.asset_pipeline import choosing, first_ready
             skipped = []
-            # rc92: the topics in the queue (src/topic_intake) before those that wait. Every topic stays in the list, the
+            # rc92: the topics in the queue (src/topic_intake) before those that wait. Every topic stays in it, the
             # most hopeful first, so with none in the queue the run looks for pictures now, as it did before the gate.
             held_out: list = []   # topics a hold or the sensitive spacing kept out: named when nothing else is ready
             ranked = self.db.ranked_topics(held_out=held_out)
@@ -9632,17 +9632,6 @@ def busy_lease(db: PipelineDatabase, job: str):
             log.debug("Could not clear the %s lease: %s", job, e)
 
 
-def leases_held(db: PipelineDatabase) -> list[str]:
-    """The daemon jobs holding a busy_lease now (their names); an unreadable database counts as busy."""
-    try:
-        with db._conn() as conn:
-            rows = conn.execute("SELECT key FROM settings WHERE key LIKE 'busy:%' AND COALESCE(value, '') != ''")
-            return [r[0][len("busy:"):] for r in rows]
-    except Exception as e:  # noqa: BLE001 - unknown is busy: a key never changes under a job it cannot see
-        log.debug("Lease check failed: %s", e)
-        return ["unknown"]
-
-
 PRODUCTION_LEASE = "the production run"   # scripts/release_gate.py names it too
 
 
@@ -11543,19 +11532,6 @@ def main(argv=None) -> int:
 
         scheduler.add_job(follow_credits, "interval", minutes=6, max_instances=1, coalesce=True)
 
-        def pick_up_credentials():
-            # A key the operator adds to .env is used without a restart where the code reads it at each use
-            # (operator, 2026-10-28: production's restart needs an administrator). Said once, by name only.
-            from src.env_sync import pick_up_credentials as take
-            # QF-77: a changed (rotated) key waits for the daemon's next idle moment: no run, no daemon job leased
-            taken = take(idle=lambda: not run_lock.locked() and not leases_held(coordinator.db))
-            if taken:
-                log.info("Credential(s) taken in from .env without a restart: %s", ", ".join(taken))
-                bot.notify("🔑 Now in use, no restart needed: " + ", ".join(f"<code>{k}</code>" for k in taken)
-                           + ". The next photo search uses it.", record_alert=False, group="info")
-
-        scheduler.add_job(pick_up_credentials, "interval", minutes=2, max_instances=1, coalesce=True)
-
         def watch_deployer():  # a release about to install is announced before the bot goes quiet for it
             try:
                 from src.control import deployer_notice
@@ -11698,7 +11674,6 @@ def main(argv=None) -> int:
         def _prebuild_fact_sheets():
             from src import topic_intake
             from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
-            upcoming: list[dict[str, Any]] = []
             try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
                 documentary_space_notice(coordinator.db, bot.notify)
             except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
@@ -11716,18 +11691,6 @@ def main(argv=None) -> int:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
-            try:  # doc-adaptive: archive film for the documentary candidates among them, held for your choice
-                from src.asset_pipeline import documentary_film_intake
-                from src.control import topic_ref
-                for t, found in documentary_film_intake(upcoming, coordinator.db):
-                    if found.get("saved"):
-                        sheet = {"text": "🎞 Archive film", "callback_data": f"filmlist:{topic_ref(t['id'])}"}
-                        bot.notify(f"🎞 <b>Archive film found</b> · {html.escape(t['title'])}\n\n"
-                                   f"{len(found['saved'])} openly licensed film(s) for its documentary wait for your "
-                                   "choice. None is used until you choose it.", group="info",
-                                   key=f"film-found:{t['id']}", actions=[sheet])
-            except Exception as e:
-                log.warning("Nightly archive film search failed: %s", e)
             prebuild_sheets(coordinator.db, bot)
 
         # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)

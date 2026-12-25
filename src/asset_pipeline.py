@@ -86,6 +86,7 @@ FETCH_TAIL_LINES = 15     # its last lines (per-candidate skips, the summary) ar
 # tree (lander ruling R3): kept as a database setting, so the daemon, a run it starts and a restarted daemon all hold
 # it, and taken with this process's own commons hold (a Telegram Fetch is made in the daemon's process).
 RATE_LIMIT_SETTING = "wikimedia-rate-limit-until"   # UTC ISO time
+OPENALEX_HOLD_SETTING = "openalex-rate-limit-until"   # the same for OpenAlex (free_evidence)
 _held_until: datetime | None = None   # the same hold in this process, should the database refuse it
 
 
@@ -147,10 +148,10 @@ def clean_stored_hold() -> None:
         log.warning("The stored rate limit hold could not be checked: %s", e)
 
 
-def _stored_hold() -> datetime | None:
-    """The shared hold's end (capped: _capped_hold): read-only, with a short timeout (commons asks at each Wikimedia
-    request). A database that cannot be read holds nothing more than this process's own hold; that is said once per
-    process."""
+def _stored_hold(setting: str = RATE_LIMIT_SETTING) -> datetime | None:
+    """A shared hold's end (Wikimedia's, or `setting`'s; capped: _capped_hold): read-only, with a short timeout (commons
+    asks at each Wikimedia request). A database that cannot be read holds nothing more than this process's own hold;
+    that is said once per process."""
     global _hold_read_warned
     import sqlite3
 
@@ -161,8 +162,7 @@ def _stored_hold() -> datetime | None:
     try:
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=HOLD_READ_TIMEOUT)
         try:
-            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?",
-                               (RATE_LIMIT_SETTING,)).fetchone()
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?", (setting,)).fetchone()
         finally:
             conn.close()
     except sqlite3.Error as e:
@@ -207,12 +207,20 @@ def _store_hold(until: datetime) -> None:
         log.warning("The rate limit hold could not be kept: %s", e)
 
 
+def _store_openalex_hold(until: datetime) -> None:
+    """Keeps an OpenAlex hold's end for every process; the later end wins (free_evidence keeps its own on an error)."""
+    _hold_database().set_setting(OPENALEX_HOLD_SETTING, max(
+        t for t in (until, _stored_hold(OPENALEX_HOLD_SETTING)) if t is not None).isoformat())
+
+
 def register_holds() -> None:
     """rc88 fix round 2 (ruling 1): a Wikimedia 429 met anywhere in a process that imports this module (the daemon's
     Telegram Fetch, a run's beat images, Wikipedia and Wikidata reads, the fetch script) is kept for every process,
-    and each of them asks Wikimedia nothing while it lasts (commons.share_holds)."""
-    from . import commons
+    and each of them asks Wikimedia nothing while it lasts (commons.share_holds). OpenAlex's refusals are kept the same
+    way, apart from Wikimedia's (free_evidence.share_openalex_hold)."""
+    from . import commons, free_evidence
     commons.share_holds(_store_hold, _stored_hold)
+    free_evidence.share_openalex_hold(_store_openalex_hold, lambda: _stored_hold(OPENALEX_HOLD_SETTING))
 
 
 def rate_limit_hold(now=None) -> datetime | None:
@@ -246,8 +254,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
            max_downloads: int | None = None) -> bool:
     """Run the photo search. False only when it was not made: another writer held the pool (POOL_BUSY_EXIT), or a
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
-    request and a timeout count as made. `documentary`: the documentary's nightly intake (the fetch script's
-    --documentary: no Europeana without a project key); `max_downloads` caps the pictures it downloads."""
+    request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
+    `max_downloads` caps the pictures it downloads."""
     global _held_until, _downloads_made, _fetch_rate_limited
     from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT
     _downloads_made, _fetch_rate_limited = 0, False
@@ -259,8 +267,6 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
            "--out-dir", str(assets_dir)]
     if target:
         cmd += ["--target-images", str(target)]
-    if documentary:
-        cmd += ["--documentary"]
     if max_downloads is not None:
         cmd += ["--max-downloads", str(max(0, max_downloads))]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
@@ -363,13 +369,12 @@ def documentary_refresh_due(credits: dict, photos: int | None, now=None) -> bool
     return fetched is None or (now or datetime.now(UTC)) - fetched >= timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
-# rc88 (lander ruling D): the documentary's nightly work (its photo refresh and film search) starts in the night pass
+# rc88 (lander ruling D): the documentary's nightly work (its photo refresh) starts in the night pass
 # that main's prebuild_fact_sheets begins at NIGHTLY_HOUR, never later than DOC_LAST_START before the daily run
 # (SCHEDULE_DAILY_RUN_TIME, the daemon's run time: 05:00 for 07:00), and a step of it starts only if its time budget
 # ends before the run. A nightly pass the scheduler's misfire grace starts late does the Reel's refresh only.
 NIGHTLY_HOUR = 3
 DOC_LAST_START = timedelta(hours=2)
-FILM_STEP_SECONDS = 1800   # one film search's budget: a few films downloaded (ARCHIVE_FILM_MAX_MB each) and cut
 # rc88 fix round 2 (ruling 5): the documentary's photo search downloads originals (as every fetch does), at most this
 # many a night; renditions are the fetcher row's decision (a listed Wikimedia thumbnail step), for every fetch.
 DOC_DOWNLOADS_PER_NIGHT = 40
@@ -379,21 +384,14 @@ DOC_DOWNLOADS_PER_NIGHT = 40
 REVIEW_SECONDS_PER_PHOTO = 10
 # rc88 (lander ruling R2): the night's documentary intake keeps the pre-flight minimum free (ops.PreFlightHealthChecker,
 # what a run needs) after its own worst case: DOC_DOWNLOADS_PER_NIGHT originals at about 20 MB (production's largest
-# photo measured 16.9 MB) and a film search held to FILM_PENDING_MAX_MB, which may end one whole film past it (pending/
-# keeps the downloaded film: up to about 750 MB).
+# photo measured 16.9 MB).
 
 
 def documentary_space_headroom_gb() -> float:
     """One night's documentary intake at most (GiB), from its caps (fix round 3): DOC_DOWNLOADS_PER_NIGHT downloads at
-    COMMONS_DOWNLOAD_MAX_MB, the pending film cap and one whole film past it (ARCHIVE_FILM_MAX_MB)."""
+    COMMONS_DOWNLOAD_MAX_MB."""
     from . import config
-    return (DOC_DOWNLOADS_PER_NIGHT * config.COMMONS_DOWNLOAD_MAX_MB + FILM_PENDING_MAX_MB
-            + config.ARCHIVE_FILM_MAX_MB) / 1024
-
-
-# A topic's films waiting for the operator's choice, at most (nightly intake only): a topic at the cap is not searched
-# until films are chosen or dropped; a search stops at the cap, so no film past it is downloaded.
-FILM_PENDING_MAX_CLIPS, FILM_PENDING_MAX_MB = 2, 500
+    return DOC_DOWNLOADS_PER_NIGHT * config.COMMONS_DOWNLOAD_MAX_MB / 1024
 
 
 def _now() -> datetime:
@@ -447,7 +445,7 @@ def documentary_space_short(path: Path | None = None) -> str | None:
     if free >= minimum + headroom:
         return None
     return (f"{free:.1f} GB free, under the {minimum + headroom:.1f} GB it keeps (the {minimum:g} GB a run needs and "
-            f"{headroom:.1f} GB for one night's documentary photos and film)")
+            f"{headroom:.1f} GB for one night's documentary photos)")
 
 
 DOC_SPACE_NOTICE = "documentary-space-short"   # when the disk-full notice was sent ("" once there is room again)
@@ -456,8 +454,8 @@ DOC_SPACE_NOTICE = "documentary-space-short"   # when the disk-full notice was s
 def documentary_space_notice(db, notify, path: Path | None = None) -> str | None:
     """The nightly pass's word on disk room (rc88 ruling R2): with documentaries on and the disk too full for their
     intake (documentary_space_short), one log line a night and one notice until it has room again, when the notice is
-    closed. Returns the reason, None when there is room. The intake itself skips (documentary_refresh_pick and
-    documentary_film_intake check the same room)."""
+    closed. Returns the reason, None when there is room. The intake itself skips (documentary_refresh_pick checks
+    the same room)."""
     import html
 
     from . import config, notifications
@@ -469,10 +467,10 @@ def documentary_space_notice(db, notify, path: Path | None = None) -> str | None
             db.set_setting(DOC_SPACE_NOTICE, "")
             notifications.resolve(db, DOC_SPACE_NOTICE)
         return None
-    log.warning("No documentary photo search or film search tonight: %s.", short)
+    log.warning("No documentary photo search tonight: %s.", short)
     if not db.get_setting(DOC_SPACE_NOTICE):
         db.set_setting(DOC_SPACE_NOTICE, _now().isoformat())
-        notify(f"⚠️ <b>Disk nearly full</b>\n\nThe documentary's nightly photo and film search is paused: "
+        notify(f"⚠️ <b>Disk nearly full</b>\n\nThe documentary's nightly photo search is paused: "
                f"{html.escape(short)}. Reels are not affected. It resumes once there is room.",
                group="needs", key=DOC_SPACE_NOTICE)
     return short
@@ -563,10 +561,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     (documentary_length.photo_target), once per refresh period (documentary_refresh_due), through the same fetch, review
     and rights gates. Readiness, and so the Reel, still counts MIN_SCENE_IMAGES; a run start (refresh False) never
     searches for the documentary, and every other topic is refreshed exactly as before. A search a host stopped with
-    HTTP 429 ends the passes (rate_limit_hold). rc88 review fixes: the documentary's searches ask no Europeana without
-    a project key and download at most DOC_DOWNLOADS_PER_NIGHT originals (_fetch `documentary`, `max_downloads`); the
-    first starts inside the night's window and each only if its fetch and review end before the daily run
-    (documentary_pass_seconds); its search is recorded for the period only when its passes end on their own."""
+    HTTP 429 ends the passes (rate_limit_hold). rc88 review fixes: the documentary's searches download
+    at most DOC_DOWNLOADS_PER_NIGHT originals (_fetch `max_downloads`); the first starts inside the night's window and
+    each only if its fetch and review end before the daily run (documentary_pass_seconds); its search
+    is recorded for the period only when its passes end on their own."""
     from . import config
     from .image_review import (
         MAX_PHOTOS,
@@ -651,7 +649,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             # what one review looks at; an empty or thinned pool is refilled to the fetcher's pool size. The
             # search is recorded whatever its result, so a failing or timed-out search is not repeated at every
             # run start for a pool that is ready; with it, how many photos it added.
-            # the documentary's mode: no Europeana without a project key, at most the night's remaining downloads
+            # the documentary's mode: at most the night's remaining downloads
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
             searched = last_complete_search(credits)
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None, **mode)
@@ -722,58 +720,6 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
         if skipped is not None:
             skipped.append((topic, reason))
     return None
-
-
-FILM_SEARCH_SETTING = "documentary-film-search:"   # + topic id: when its archive film was last searched (UTC ISO)
-
-
-def documentary_film_intake(topics: Iterable[dict[str, Any]], db, assets_dir: Path | None = None,
-                            now: datetime | None = None, limit: int = 1) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """doc-adaptive: archive film for the documentary candidates (documentary_length.photo_target) among `topics`, the
-    nightly pass's next topics: at most `limit` searches a night (rc88: one, as the photo refresh). Each candidate is
-    searched once per PHOTO_POOL_REFRESH_DAYS with its photo queries, as the film sheet's Find film searches
-    (archive_film.find); what is found waits in footage/pending/ for the operator's choice, and nothing is used before
-    it. The search is recorded whatever its result, so an archive that fails is not asked again each night; one an
-    archive stopped with HTTP 429 (archive_film.rate_limited) is not recorded, and no other search is made that night.
-    rc88 review fixes: archive.org only unless EUROPEANA_KEY_KIND=project (R1); none outside the night's window or
-    without the disk room it keeps (documentary_window, documentary_space_short: R2, D); a topic whose films waiting
-    for a choice reach FILM_PENDING_MAX_CLIPS or FILM_PENDING_MAX_MB is passed over, and a search stops at that cap.
-    Returns (topic, archive_film.find's result) for each search made."""
-    from . import archive_film, config
-    from .documentary_length import photo_target
-    from .topic_store import read_queries
-    now = now or _now()
-    made: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    if documentary_window(now) is None or documentary_space_short(assets_dir):
-        return made
-    specs = None
-    for topic in topics:
-        tid = topic["id"]
-        if len(made) >= limit or archive_film.rate_limited() or not documentary_step_fits(FILM_STEP_SECONDS, now):
-            break
-        if photo_target(tid) is None:
-            continue
-        folder = assets_dir or ASSETS_DIR
-        waiting = len(archive_film.pending_list(folder, tid))
-        if waiting >= FILM_PENDING_MAX_CLIPS or archive_film.pending_mb(folder, tid) >= FILM_PENDING_MAX_MB:
-            continue   # its films wait for your choice; searched again once they are chosen or dropped
-        key = FILM_SEARCH_SETTING + tid
-        last = _fetched_at({"at": db.get_setting(key)}, "at")
-        if last is not None and timedelta(0) <= now - last < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS):
-            continue
-        if specs is None:
-            specs = read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
-        spec = specs.get(tid) or {"queries": [topic.get("title", "")], "keywords": [topic.get("title", "")]}
-        try:
-            result = archive_film.find(topic, spec, folder, max_clips=FILM_PENDING_MAX_CLIPS - waiting,
-                                       europeana=config.europeana_project_key(), max_pending_mb=FILM_PENDING_MAX_MB)
-        except Exception as e:  # noqa: BLE001 - a nightly search never stops the pass; recorded and tried next period
-            log.warning("Archive film search for %s failed: %s", tid, e)
-            result = {"saved": [], "ask": [], "error": str(e)}
-        if not archive_film.rate_limited():
-            db.set_setting(key, now.isoformat())
-        made.append((topic, result))
-    return made
 
 
 register_holds()

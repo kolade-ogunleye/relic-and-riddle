@@ -534,8 +534,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     and rights gates. Readiness, and so the Reel, still counts MIN_SCENE_IMAGES; a run start (refresh False) never
     searches for the documentary, and every other topic is refreshed exactly as before. A search a host stopped with
     HTTP 429 ends the passes (rate_limit_hold). rc88 review fixes: the documentary's searches download
-    at most DOC_DOWNLOADS_PER_NIGHT originals (_fetch `max_downloads`); the first starts inside the night's window and each only if its fetch and review end before the daily run
-    (documentary_pass_seconds); its search is recorded for the period only when its passes end on their own."""
+    at most DOC_DOWNLOADS_PER_NIGHT originals (_fetch `max_downloads`); the first starts inside the night's window and
+    each only if its fetch and review end before the daily run (documentary_pass_seconds); its search is recorded for the period only when its passes end on their own."""
     from . import config
     from .image_review import (
         MAX_PHOTOS,

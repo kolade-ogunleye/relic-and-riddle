@@ -62,9 +62,8 @@
    "UP017": 1
   },
   "scripts/fetch_commons_images.py": {
-   "E402": 5,
+   "E402": 4,
    "E501": 3,
-   "F401": 1,
    "UP045": 2
   },
   "scripts/fetch_geodata.py": {
@@ -1454,7 +1453,7 @@
    "E501": 6
   },
   "tests/test_image_ranking.py": {
-   "E501": 5
+   "E501": 3
   },
   "tests/test_image_review.py": {
    "E501": 1,
@@ -1639,8 +1638,7 @@
    "F401": 1
   },
   "tests/test_picture_coverage_2026_11_02.py": {
-   "E501": 6,
-   "E731": 1,
+   "E501": 5,
    "F401": 1
   },
   "tests/test_picture_side_and_graphic_edits_2026_10_29.py": {
@@ -1873,7 +1871,7 @@
    "E501": 1
   },
   "tests/test_qf57_image_rights.py": {
-   "E501": 4
+   "E501": 3
   },
   "tests/test_qf58_photo_readiness.py": {
    "B905": 1,

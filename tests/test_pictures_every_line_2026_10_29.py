@@ -206,7 +206,6 @@ def test_other_lines_changed_names_what_moved():
 def museums(tmp_path, monkeypatch):
     monkeypatch.setattr(museum_sources, "CACHE_FILE", tmp_path / "cache" / "museum_search.json")
     monkeypatch.setattr(museum_sources, "_down_until", {})
-    monkeypatch.setattr(museum_sources, "line_sources", lambda: ("met",))
     asked = []
 
     def met(query, limit=12):

@@ -27,27 +27,6 @@ def test_queries_take_turns_so_every_shot_type_is_covered():
     assert fetch.interleave([wide, detail]) == ["w1", "d1", "w2", "w3"]
 
 
-def test_openverse_licences_pass_the_same_filter(monkeypatch):
-    from src import config, museum_sources
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
-    results = [{"license": lic, "license_version": ver, "url": f"https://upload.wikimedia.org/{i}.jpg", "title": lic}
-               for i, (lic, ver) in enumerate([("by", "4.0"), ("by-nd", "4.0"), ("by-sa", "4.0"), ("cc0", "1.0"), ("pdm", "")])]
-
-    class R:
-        status_code = 200
-
-        def json(self):
-            return {"results": results}
-    monkeypatch.setattr(museum_sources, "_get", lambda *a, **k: R().json())
-    monkeypatch.setattr(museum_sources, "_verify_openverse_source", lambda item: {
-        "license": museum_sources.openverse_licence(item["license"], item["license_version"])[0],
-        "license_url": museum_sources.openverse_licence(item["license"], item["license_version"])[1],
-        "worldwide_basis": {"kind": "commons-pd-old", "evidence": "https://commons.wikimedia.org/wiki/File:Fixture.jpg",
-                            "checked_at": "2026-11-06T00:00:00+00:00", "source_life_term": "PD-old-100", "us_basis": "PD-US-expired"},
-        "license_verified_at": "2026-11-06T00:00:00+00:00", "license_verification_source": "https://commons.wikimedia.org/wiki/File:Fixture.jpg"})
-    assert [c["license"] for c in fetch.search_openverse("x")] == ["CC BY 4.0", "CC0", "Public domain"]
-
-
 class _Resp:
     def __init__(self, status=200, body=None, headers=None):
         self.status_code, self._body = status, body or {}
@@ -131,8 +110,6 @@ def test_namesakes_and_off_topic_fallbacks_are_refused(monkeypatch, tmp_path):
     monkeypatch.setattr(fetch, "search_graded", lambda q, **k: [])
     monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
-    monkeypatch.setattr(fetch, "search_openverse", lambda q, limit=15: [
-        {"title": "Egyptian bowl from Zakros", "download_url": "u", "license": "CC0"}])
     monkeypatch.setattr(fetch, "download_jpeg", _downloaded)
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = {"queries": ["Zhang Heng"], "keywords": ["zhang heng", "seismoscope"], "exclude": ["boatman"]}
@@ -153,7 +130,6 @@ def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path)
     monkeypatch.setattr(fetch, "search_graded", lambda q, **k: [])
     monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
-    monkeypatch.setattr(fetch, "search_openverse", lambda q, limit=15: [])
     monkeypatch.setattr(fetch, "download_jpeg", _downloaded)
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = {"queries": ["Zhang Heng"], "keywords": ["zhang heng", "seismoscope"], "exclude": ["boatman"]}

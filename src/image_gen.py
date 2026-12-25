@@ -27,8 +27,8 @@ depict that thing... that's the whole point"), a hard requirement of this tier:
 - A named subject (src/picture_coverage.NAMED_SUBJECT: one particular object or place) is drawn ONLY from at least
   one openly licensed or public-domain reference image of that very thing (find_references): the topic's approved
   photos (credits.json Topic/Kept) or museum_sources candidates (PD/CC0/CC BY/CC BY-SA, the title naming the
-  subject). Up to REFERENCE_MAX of them go into the request as image parts with REFERENCE_INSTRUCTION. No reference: nothing is requested (the cascade's next tier fills the beat) and
-  the reason is recorded. A kind of thing may be drawn without a reference, from its fact-sheet descriptors alone.
+  subject). Up to REFERENCE_MAX of them go into the request as image parts with REFERENCE_INSTRUCTION. No
+  reference: nothing is requested (the cascade's next tier fills the beat) and the reason is recorded. A kind of thing may be drawn without a reference, from its fact-sheet descriptors alone.
 - Two independent vision checks must BOTH pass (src/image_quarantine.score_candidate; either one unable to run
   rejects): the reference comparison (candidate beside its references: same object, same structure, nothing added)
   and the descriptor checklist (without the reference, another prompt framing and, where configured, another model).
@@ -78,7 +78,6 @@ REFERENCE_MAX = config.IMAGE_GEN_REFERENCE_MAX                    # reference im
 REFERENCE_MIN_CONFIDENCE = config.IMAGE_GEN_REFERENCE_MIN_CONFIDENCE   # the comparison's "yes"
 REMOTE_REFERENCES = config.IMAGE_GEN_REMOTE_REFERENCES
 IMAGE_SIZE = config.IMAGE_GEN_IMAGE_SIZE                          # generationConfig.imageConfig.imageSize
-REFERENCE_SOURCES = ("met",)     # museum_sources
 REFERENCE_DIR = "illustration_refs"
 REFERENCE_MAX_BYTES = 20 * 1024 * 1024
 REFERENCE_MIN_SIDE = 256
@@ -825,7 +824,7 @@ def find_references(line: str, topic: dict[str, Any] | None, local: Sequence[dic
 
     `local`: the topic's approved photos as {"path", "title", "description", "license", "license_url", "source_url",
     "artist"} (src/scene_planner builds them from credits.json, Topic/Kept only). Then, when `remote` (default: the
-    tier is available and REMOTE_REFERENCES), the museum sources (REFERENCE_SOURCES via the cached line search,
+    tier is available and REMOTE_REFERENCES), The Met (the cached line search,
     src/museum_sources.cached_search), each file fetched into the run folder. A reference qualifies only when its
     licence is open (reference_licence_ok) and its TITLE names the subject (names_subject)."""
     terms = subject_terms(line, topic)
@@ -853,9 +852,8 @@ def find_references(line: str, topic: dict[str, Any] | None, local: Sequence[dic
     remote = (is_available() and REMOTE_REFERENCES) if remote is None else remote
     if remote and work_dir is not None:
         from . import museum_sources as ms
-        sources = tuple(n for n in REFERENCE_SOURCES if n in ms.line_sources())
         try:
-            found = ms.cached_search(" ".join(terms), terms, sources=sources)
+            found = ms.cached_search(" ".join(terms), terms)
         except Exception as e:  # noqa: BLE001 - a museum is a saving, never a new way for a run to fail
             log.info("Reference search for %r failed (%s).", terms, e)
             found = []

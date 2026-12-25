@@ -39,12 +39,10 @@ ALLOWED_HOSTS = {
     "kling": {".klingai.com"},
     # Archive film (src/archive_film.py): archive.org/download redirects to its ia*.us.archive.org servers.
     "archive": {"archive.org", ".archive.org"},
-    # Still images from the further open-access sources (src/museum_sources.py, 2026-11-02): a candidate whose file
-    # is on another host is not taken. Openverse indexes files where their holders keep them: the hosts allowed are
-    # Flickr's static servers and Wikimedia's upload and thumbnail servers (the bulk of its CC/PD images); others are
-    # left out.
+    # Still images. Only The Met is searched beside Commons (src/museum_sources.py); Openverse, NASA and the
+    # Smithsonian are no longer (rc92), but a photo a set holds from one of them can be fetched again from its own host
+    # (src/photo_orientation.py). Openverse's files are on Flickr's or Wikimedia's servers.
     "openverse": {".staticflickr.com", "upload.wikimedia.org", "thumb.wikimedia.org"},
-    # The museum still-image searches (src/museum_sources.py): each serves its files from its own image host (QF-44).
     "met": {"images.metmuseum.org"},
     "nasa": {"images-assets.nasa.gov"},
     # ids.si.edu's download links redirect to the Smithsonian's own Open Access bucket (AWS Registry of Open Data,

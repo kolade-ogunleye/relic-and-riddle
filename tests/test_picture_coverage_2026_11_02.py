@@ -334,60 +334,18 @@ def test_the_selection_uses_the_gate_and_says_it():
     assert "ranked, thin = demote_thin(ranked)" in src and "Topics moved back: too few photos" in src
 
 
-# ------------------------------------------------------------------ 5. further open-access sources
-def _replies(monkeypatch, mapping, seen=None):
-    def get(url, params=None, timeout=30):
-        if seen is not None:
-            seen.append((url, params))
-        for key, value in mapping.items():
-            if key in url:
-                return value
-        return None
-    monkeypatch.setattr(ms, "_get", get)
-
-
-def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
-    monkeypatch.setattr(ms, "_verify_openverse_source", lambda item: {
-        "license": ms.openverse_licence(item["license"], item["license_version"])[0],
-        "license_url": ms.openverse_licence(item["license"], item["license_version"])[1],
-        "license_verified_at": "2026-11-06T00:00:00+00:00", "license_verification_source": item["foreign_landing_url"]})
-    item = lambda lic, url, v="4.0": {"title": "Pont du Gard", "url": url, "license": lic, "license_version": v,
-                                      "creator": "A. Photographer", "foreign_landing_url": "https://flickr.com/p/1",
-                                      "provider": "flickr", "tags": [{"name": "aqueduct"}]}
-    _replies(monkeypatch, {"api.openverse.org": {"results": [
-        item("by", "https://live.staticflickr.com/1/a.jpg"), item("cc0", "https://upload.wikimedia.org/b.jpg"),
-        item("by-nd", "https://live.staticflickr.com/1/c.jpg"), item("by-nc", "https://live.staticflickr.com/1/d.jpg"),
-        item("pdm", "https://evil.example.com/e.jpg"), item("by", "http://live.staticflickr.com/1/f.jpg")]}})
-    got = ms.openverse_search("pont du gard")
-    assert [c["license"] for c in got] == ["CC BY 4.0", "CC0"]
-    assert got[0]["attribution_required"] and got[0]["artist"] == "A. Photographer" and got[0]["provider"] == "openverse"
-    assert "aqueduct" in got[0]["categories"]
-
-
-def test_the_further_sources_are_off_until_enabled(monkeypatch):
-    assert config.MUSEUM_OPENVERSE_ENABLED is False
-    assert ms.line_sources() == ("met",)
-    asked = []
-    for name in ms.SOURCES:
-        monkeypatch.setitem(ms.SOURCES, name, lambda q, limit=12, n=name: asked.append(n) or [])
-    ms.search_all("x", [])
-    assert asked == [*ms.BASE_SOURCES]
-
-
-def test_cached_search_runs_new_sources_through_the_licence_and_keyword_filters(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
+# ------------------------------------------------------------------ 5. the museum source
+def test_a_line_search_keeps_the_licence_and_keyword_filters(monkeypatch, tmp_path):
     monkeypatch.setattr(ms, "CACHE_FILE", tmp_path / "museum.json")
-    monkeypatch.setitem(ms.SOURCES, "openverse", lambda q, limit=6: [
-        ms._candidate(title="Pont du Gard aqueduct", download_url="https://upload.wikimedia.org/a.jpg", license="CC BY 4.0",
-                      license_verified_at="2026-11-06T00:00:00+00:00"),
-        ms._candidate(title="Pont du Gard", download_url="https://upload.wikimedia.org/b.jpg", license="CC BY-SA 4.0"),
-        ms._candidate(title="A cat", download_url="https://upload.wikimedia.org/c.jpg", license="CC0")])
-    got = ms.cached_search("pont du gard", ["gard"], sources=("openverse",))
+    monkeypatch.setitem(ms.SOURCES, "met", lambda q, limit=6: [
+        ms._candidate(title="Pont du Gard aqueduct", download_url="https://images.metmuseum.org/a.jpg", license="CC BY 4.0"),
+        ms._candidate(title="Pont du Gard", download_url="https://images.metmuseum.org/b.jpg", license="CC BY-SA 4.0"),
+        ms._candidate(title="A cat", download_url="https://images.metmuseum.org/c.jpg", license="CC0")])
+    got = ms.cached_search("pont du gard", ["gard"])
     assert [c["title"] for c in got] == ["Pont du Gard aqueduct"]         # share-alike off by default; off-subject out
 
 
-def test_new_hosts_are_on_the_download_allow_list():
+def test_the_image_hosts_stay_on_the_download_allow_list():
     from src.footage import _host_allowed
     assert _host_allowed("live.staticflickr.com", "openverse") and _host_allowed("upload.wikimedia.org", "openverse")
     assert not _host_allowed("staticflickr.com.evil.net", "openverse")

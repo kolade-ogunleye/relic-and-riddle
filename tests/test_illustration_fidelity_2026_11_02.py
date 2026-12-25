@@ -156,7 +156,7 @@ def test_museum_references_need_an_open_licence_and_a_naming_title(tmp_path, mon
     refs, why = image_gen.find_references("The Pharos of Alexandria rose over the harbour.", TOPIC, [], tmp_path,
                                           remote=True)
     assert why == "" and fetched == ["https://m/1.jpg"] and refs[0]["source"] == "met" and refs[0]["licence"] == "CC0"
-    assert "met" in asked["s"] and asked["q"] == "pharos alexandria"
+    assert asked == {"q": "pharos alexandria", "s": None}   # every museum source
 
 
 # ------------------------------------------------------------------ 2. the reference goes into the request

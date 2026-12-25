@@ -42,11 +42,10 @@ from src.commons import (  # noqa: E402
     search,
 )
 from src.credits import (  # noqa: E402
-    PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits,
+    PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, normalize, pool_lock, save_credits,
     write_contact_sheet,
 )
 from src.db import PipelineDatabase  # noqa: E402
-from src.museum_sources import openverse_search as search_openverse  # noqa: E402
 
 # A ranked pool, not a fixed handful: the scene planner picks per beat from all of them, using
 # each image's caption (title, description, date) and the picture itself.
@@ -113,7 +112,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
     per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log).
-    `max_downloads` (--max-downloads; rc88, the documentary's nightly intake): at most that many pictures downloaded in all, said on commons.DOWNLOADS_LINE."""
+    `max_downloads` (--max-downloads; rc88, the documentary's nightly intake): at most that many pictures downloaded in
+    all, said on commons.DOWNLOADS_LINE."""
     from src import commons
     from src.museum_sources import fetch_session
     commons.begin_run()
@@ -348,37 +348,6 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                     if not diverse_candidate(cand, dest):
                         continue
                 except Exception:
-                    continue
-                cand["file"] = dest.name
-                images.append(cand)
-                credits["reviewed"] = False
-                save_credits(topic_dir, credits)
-                have.add(cand["title"])
-                added += 1
-            if len(images) >= target_images:
-                break
-
-    # 3. Museum Fallback: Openverse (Commercial CC Only, with Strict Dimension Gating)
-    if len(images) < target_images and not capped():
-        for query in spec["queries"]:
-            checkpoint()
-            for cand in search_openverse(query, limit=15):
-                checkpoint()
-                if len(images) >= target_images or capped():
-                    break
-                # Same subject rules as Commons: a topic word in the title, and no namesake.
-                if cand["title"] in have or not any(k in normalize(cand["title"]) for k in keywords) or namesake(cand):
-                    continue
-                n = 1
-                while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
-                    n += 1
-                dest = topic_dir / f"{n:02d}_commons.png"
-                try:
-                    dest = fetch_picture(cand, dest)
-                    if not diverse_candidate(cand, dest):
-                        continue
-                except Exception:
-                    # Skips low-res museum thumbnails or unreachable endpoints
                     continue
                 cand["file"] = dest.name
                 images.append(cand)

@@ -392,7 +392,6 @@ def test_the_fetch_script_downloads_at_most_its_cap(monkeypatch, tmp_path, capsy
     monkeypatch.setattr(fetch, "search", lambda q, **k: pages)
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
-    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "candidates", lambda found, *a, **k: iter(cands))
     monkeypatch.setattr(fetch, "best_first", lambda found, *a, **k: list(found))
     monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: [])
@@ -585,7 +584,8 @@ def _snapshot(root: Path):
 
 @pytest.mark.parametrize("formats", [["reel"], ["reel", "documentary"]])
 def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(formats, ap, tmp_path, monkeypatch):
-    """The reviewer's harness (review record, finding E): worst case, a deep sheet exists. With documentaries off nothing is asked, run or written; the control (on) does reach the intake."""
+    """The reviewer's harness (review record, finding E): worst case, a deep sheet exists. With
+    documentaries off nothing is asked, run or written; the control (on) does reach the intake."""
     from src import documentary_length
     monkeypatch.setattr(config, "VIDEO_FORMATS", formats)
     monkeypatch.setattr(documentary_length, "deep_facts", lambda tid: 60)

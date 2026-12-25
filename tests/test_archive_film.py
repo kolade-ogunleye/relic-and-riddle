@@ -97,7 +97,8 @@ def test_archive_orgs_429_stops_the_whole_film_search(tmp_path, monkeypatch):
     monkeypatch.setattr(archive_film, "_held_until", 0.0)
     monkeypatch.setattr(archive_film.time, "sleep", lambda s: None)
     asked = []
-    monkeypatch.setattr(requests, "get", lambda url, **k: asked.append(url) or SimpleNamespace(status_code=429, headers={}))
+    monkeypatch.setattr(requests, "get", lambda url, **k: asked.append(url) or SimpleNamespace(
+        status_code=429, headers={}))
     found = archive_film.find({"id": "t", "title": "T"}, {"queries": ["q1", "q2", "q3"], "keywords": ["k"]}, tmp_path)
     assert found == {"saved": [], "ask": []} and len(asked) == 1 and archive_film.rate_limited()
 

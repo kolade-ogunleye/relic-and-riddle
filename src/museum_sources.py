@@ -1,27 +1,22 @@
 """
 src/museum_sources.py
 =====================
-Authoritative open-access image sources beyond Wikimedia Commons, each returning candidates in the
-same shape as commons.candidates() so ranking, the vision review and the credits are shared:
+The Metropolitan Museum of Art, the one picture source asked beside Wikimedia Commons, and the licence re-check of the
+Openverse photos a set already holds.
 
-  - The Metropolitan Museum of Art: objects marked isPublicDomain (CC0), with dated, attributed
-    museum records. Search: /public/collection/v1.1/search (v1 was retired on 2026-10-01).
+  - The Met: objects marked isPublicDomain (CC0), with dated, attributed museum records, as candidates in the same
+    shape as commons.candidates() so ranking, the vision review and the credits are shared. Search:
+    /public/collection/v1.1/search (v1 was retired on 2026-10-01). Requests are made one at a time with a pause
+    between, and identify the bot like commons.PLAIN_HEADERS (no contact).
+    Asked by the topic's pool fetch (scripts/fetch_commons_images.py) and, since 2026-10-29, by the search for a
+    single narration line when Commons has nothing for it (src/beat_images.py): the same picture checks follow (the
+    look at the pixels, burned-in text, credits recorded). Line searches are cached (CACHE_FILE) so a resume or a
+    re-render asks no museum again.
+  - Openverse: no search (rc92). reconfirm_openverse asks Commons again about the held photos that came from it.
 
-Further sources (2026-11-02), each off by default (config MUSEUM_*_ENABLED) because their API parameters could not
-be checked against the official documentation from the development container; every one is marked UNVERIFIED where
-it is called, and must be checked live before it is enabled:
-
-  - Openverse (api.openverse.org): CC0, public-domain mark, CC BY (and CC BY-SA where allowed) only; the file must
-    be on a host footage.ALLOWED_HOSTS["openverse"] lists.
-  - The US National Archives catalog is not included: its catalog API (v2) is understood to need an API key
-    (not verified from its documentation here), and the brief was to skip a source that needs one.
-
-Requests are made one at a time with a pause between, and identify the bot like commons.PLAIN_HEADERS (no contact).
-
-Used by the topic's pool fetch (scripts/fetch_commons_images.py) and, since 2026-10-29, by the search for a single
-narration line when Commons has nothing for it (src/beat_images.py): the same picture checks follow (the look at
-the pixels, burned-in text, credits recorded). Those searches are cached (CACHE_FILE) so a resume or a re-render
-asks no museum again.
+rc92 (2026-12-24) removed the searches of the Library of Congress, the Art Institute of Chicago, Europeana, the
+Smithsonian, NASA and Openverse with its Flickr check: none had given a picture of its own to an episode. Pictures
+already taken from them keep their records, rights and credits (src/image_rights.py, src/credits.py, src/footage.py).
 """
 
 import logging
@@ -43,7 +38,6 @@ from .source_policy import blocked_source
 log = logging.getLogger(__name__)
 
 MET = "https://collectionapi.metmuseum.org/public/collection"
-OPENVERSE = "https://api.openverse.org/v1/images/"
 PAUSE = 1.0
 _last_request = 0.0
 OBJECT_FAILURES = 2   # consecutive per-object requests (The Met's objects) that fail a source
@@ -56,7 +50,6 @@ class _Tally:
     def __init__(self):
         self.failed = False       # the source failed: its search endpoint, or OBJECT_FAILURES objects in a row
         self.incomplete = False   # some request failed (an answer that saw one is not cached)
-        self.asked = False        # a request was made at all
         self.challenged = False   # a bot challenge among them
         self.error = False        # the source's own code raised (not a network or data answer)
         self.object_streak = 0
@@ -69,7 +62,6 @@ def _note(failure: bool, challenge: bool = False, item: bool = False) -> None:
     tally = getattr(_tally, "current", None)
     if tally is None:
         return
-    tally.asked = True
     if not failure:
         if item:
             tally.object_streak = 0
@@ -173,116 +165,6 @@ def open_licence(rights_url: str):
     return None  # InC, InC-EDU, NC, ND, unknown
 
 
-def _file_allowed(url: str, provider: str) -> bool:
-    """An https file on one of the provider's hosts (footage.ALLOWED_HOSTS)."""
-    from urllib.parse import urlparse
-
-    from .footage import _host_allowed
-    parsed = urlparse(url or "")
-    return parsed.scheme == "https" and _host_allowed(parsed.hostname or "", provider)
-
-
-def openverse_licence(code: str, version: str = "") -> tuple | None:
-    """(licence name as the licence filter reads it, licence URL) for an Openverse licence code we may reuse, edit
-    and publish; None for NoDerivatives, NonCommercial or anything unknown."""
-    code = (code or "").strip().lower()
-    if code == "pdm":
-        return "Public domain", "https://creativecommons.org/publicdomain/mark/1.0/"
-    if code == "cc0":
-        return "CC0", "https://creativecommons.org/publicdomain/zero/1.0/"
-    if code in ("by", "by-sa"):
-        version = (version or "4.0").strip()
-        return f"CC {code.upper()} {version}", f"https://creativecommons.org/licenses/{code}/{version}/"
-    return None
-
-
-def openverse_search(query: str, limit: int = 12) -> list[dict]:
-    """UNVERIFIED (api.openverse.org could not be fetched on 2026-11-02): GET /v1/images/ with q, license (comma-
-    separated codes), page_size, mature; results carry url, license, license_version, license_url, creator,
-    foreign_landing_url, title, tags[].name, width, height, provider. Anonymous use is rate limited."""
-    if not config.MUSEUM_OPENVERSE_ENABLED:
-        return []
-    found = _get(OPENVERSE, {"q": query, "license": "cc0,pdm,by,by-sa", "page_size": limit, "mature": "false"})
-    out = []
-    for it in (found or {}).get("results") or []:
-        if not isinstance(it, dict):
-            continue
-        rights = openverse_licence(it.get("license", ""), it.get("license_version", ""))
-        url = str(it.get("url") or "")
-        if not rights or not _file_allowed(url, "openverse"):
-            continue
-        verified = _verify_openverse_source(it)
-        if not verified:
-            continue
-        rights = verified["license"], verified["license_url"]
-        from .credits import license_allowed
-        if not license_allowed(rights[0]):
-            continue
-        if public_domain(rights[0]) and not recorded_basis_ok(verified):
-            continue
-        out.append(_candidate(
-            title=f"{it.get('title') or query} (Openverse, {it.get('provider') or it.get('source') or 'unknown'})"[:200],
-            download_url=url, source_url=it.get("foreign_landing_url") or url,
-            artist=verified.get("artist") or it.get("creator") or "Unknown",
-            license=rights[0], license_url=rights[1],
-            worldwide_basis=verified.get("worldwide_basis"),
-            license_verified_at=verified["license_verified_at"],
-            license_verification_source=verified["license_verification_source"],
-            attribution_required=not rights[0].startswith(("Public", "CC0")),
-            width=int(it.get("width") or 0), height=int(it.get("height") or 0),
-            categories=[t.get("name", "") for t in it.get("tags") or [] if isinstance(t, dict)][:10],
-            provider="openverse"))
-    return out
-
-
-def _verify_openverse_source(item: dict) -> dict | None:
-    """Recheck the exact Flickr photo or Commons file; other aggregations stay held. A Commons file is named by its
-    landing link: /wiki/File:<title>, or the page's id (?curid=<id>, the form Openverse gives; rc87)."""
-    from urllib.parse import unquote, urlparse
-
-    source, media = urlparse(str(item.get("foreign_landing_url") or "")), urlparse(str(item.get("url") or ""))
-    if source.scheme != "https":
-        return None
-    if source.hostname in ("flickr.com", "www.flickr.com"):
-        match = re.fullmatch(r"/photos/[^/]+/([0-9]+)/?", source.path)
-        file_id = re.match(r"([0-9]+)_", media.path.rsplit("/", 1)[-1])
-        if not config.FLICKR_API_KEY or not match or not file_id or match[1] != file_id[1]:
-            return None
-        if media.hostname != "live.staticflickr.com" and not (media.hostname or "").endswith(".staticflickr.com"):
-            return None
-        common = {"api_key": config.FLICKR_API_KEY, "format": "json", "nojsoncallback": 1}
-        result = _get("https://www.flickr.com/services/rest/", {
-            **common, "method": "flickr.photos.getInfo", "photo_id": match[1]}) or {}
-        photo = result.get("photo") or {}
-        if (result.get("stat") != "ok" or str(photo.get("id")) != match[1]
-                or str((photo.get("visibility") or {}).get("ispublic")) != "1"):
-            return None
-        licenses = _get("https://www.flickr.com/services/rest/", {
-            **common, "method": "flickr.photos.licenses.getInfo"}) or {}
-        license_url = next((entry.get("url", "") for entry in (licenses.get("licenses") or {}).get("license", [])
-                            if str(entry.get("id")) == str(photo.get("license"))), "")
-        rights = open_licence(license_url)
-        if not rights or public_domain(rights[0]):
-            return None  # a Flickr PD mark alone supplies no worldwide basis
-        owner = photo.get("owner") or {}
-        record = {"license": rights[0], "license_url": rights[1], "artist": owner.get("realname") or owner.get("username")}
-        if rights[0] == "CC0":
-            record["worldwide_basis"] = basis("cc0", source.geturl())
-    elif source.hostname == "commons.wikimedia.org" and (source.path.startswith("/wiki/File:")
-                                                         or _commons_page_id(source)):
-        page_id = _commons_page_id(source)
-        which = {"pageids": str(page_id)} if page_id else {"titles": unquote(source.path[len("/wiki/"):])}
-        try:
-            record = _commons_file(_commons_pages(**which), media.geturl())
-        except (requests.RequestException, ValueError):
-            return None
-        if record is None:
-            return None
-    else:
-        return None
-    return _confirmed(record, source.geturl())
-
-
 def _confirmed(record: dict, source: str) -> dict:
     """What a source page states for a file, with when and where it was read."""
     return {**record, "license_verified_at": basis("", "")["checked_at"], "license_verification_source": source}
@@ -320,20 +202,17 @@ def _commons_pages(basis_evidence: bool = True, **which) -> list[dict]:
     return [page for page in pages.values() if isinstance(page, dict)]
 
 
-def _commons_file(pages: list, download_url: str, held: bool = False) -> dict | None:
+def _commons_file(pages: list, download_url: str) -> dict | None:
     """What Commons states for exactly the file at `download_url` among `pages`, read by commons.candidates (its
     licence filter, named author, worldwide basis and excluded sources: one reading for a search and for this), else
-    None. `held`: the file is a photo a set already holds, so its size is not judged again (it was when it was
-    fetched), CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is, and the
-    two addresses are the same file when their scheme, host and path are equal (commons.without_query: the API's
-    address carries a query the record's, from Openverse, never had). A search compares the whole address, as before."""
+    None. The file is a photo a set already holds, so its size is not judged again (it was when it was fetched),
+    CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is, and the two addresses
+    are the same file when their scheme, host and path are equal (commons.without_query: the API's address carries a
+    query the record's, from Openverse, never had)."""
     from . import commons
-    options = ({"allow_sa": config.IMAGES_ALLOW_SHARE_ALIKE, "min_pixels": 0, "min_height": 0, "min_crop_width": 0}
-               if held else {})
     files = [page for page in pages if page.get("title") and page.get("imageinfo")]
-    found = commons.candidates(files, [], **options)
-    if not held:
-        return next((file for file in found if file.get("download_url") == download_url), None)
+    found = commons.candidates(files, [], allow_sa=config.IMAGES_ALLOW_SHARE_ALIKE, min_pixels=0, min_height=0,
+                               min_crop_width=0)
     wanted = commons.without_query(download_url)
     return next((file for file in found if wanted and commons.without_query(file.get("download_url")) == wanted), None)
 
@@ -360,7 +239,7 @@ def _record_confirmation(record: dict, stated: dict) -> bool:
     """Writes onto a held photo's `record` what its source page states (`stated`, from _confirmed): the licence, its
     link, the author and the worldwide basis, with when and where they were read. False, the record untouched, when
     the source states a licence credits.license_allowed refuses, or a public-domain mark with no worldwide basis: the
-    same refusals as a new search (openverse_search). Where the source states the record's own licence, the record's
+    same refusals as a new search. Where the source states the record's own licence, the record's
     licence link stays exactly as stored (Openverse's ends with a slash, Commons' does not: a booked post's credit
     line is built from today's record, and is not reworded for that); where it names the author the record's credit
     already prints (credits.named_author), or nobody, the record's author stays as stored. Where that replaces
@@ -398,14 +277,13 @@ def reconfirm_openverse(records: list) -> dict:
 
     Requests: Commons pages named by id are asked COMMONS_BATCH to a request (one request for a set's photos), plus
     one for each page that carries a public-domain mark (its templates and categories); a Commons page named by title
-    and a Flickr photo (with FLICKR_API_KEY) are asked one at a time, as a new search asks them. The first request
+    is asked on its own. No other site is asked (rc92). The first request
     that fails stops the asking for this call: the photos not yet answered stay as they are, nothing is asked again
     or another way, and one line is logged.
 
     Returns {"confirmed": photos confirmed now that end with no rights gap (credits.rights_gap): the only ones that
     count as confirmed, "held": photos still held, and among those "unchecked": photos that could not be checked at
-    a source (their file is at another address than the page's, no Flickr key, another aggregator: nothing there
-    answers for that file) and "other_hold": photos confirmed at their source that another rights check still holds
+    a source (their file is at another address than the page's, or their page is not on Commons) and "other_hold": photos confirmed at their source that another rights check still holds
     (their record is stamped and written), "stopped": a request failed}."""
     from urllib.parse import unquote, urlparse
 
@@ -434,7 +312,7 @@ def reconfirm_openverse(records: list) -> dict:
 
     def read(record: dict, pages: list) -> None:   # what Commons answered for the record's own page
         address = urlparse(str(record.get("download_url") or "")).geturl()
-        stated = _commons_file(pages, address, held=True)
+        stated = _commons_file(pages, address)
         if stated:
             settle(record, _confirmed(stated, str(record["source_url"])))
         elif any(_another_file(page, address) for page in pages):
@@ -459,19 +337,7 @@ def reconfirm_openverse(records: list) -> dict:
             if (source.scheme, source.hostname) == ("https", "commons.wikimedia.org") \
                     and source.path.startswith("/wiki/File:"):
                 read(record, _commons_pages(titles=unquote(source.path[len("/wiki/"):])))
-                continue
-            outer, tally = getattr(_tally, "current", None), _Tally()
-            _tally.current = tally   # Flickr is asked through _get, which answers a failed request with None
-            try:
-                stated = _verify_openverse_source({"foreign_landing_url": record.get("source_url"),
-                                                   "url": record.get("download_url")})
-            finally:
-                _tally.current = outer
-            if tally.incomplete:
-                raise requests.RequestException("the photo's source did not answer")
-            if stated:
-                settle(record, stated)
-            elif not tally.asked:   # no key, another aggregator, a file that is not the page's: nothing was asked
+            else:   # another site's photo: nothing is asked, it stays held
                 outcome["unchecked"] += 1
     except (requests.RequestException, ValueError) as e:
         outcome["stopped"] = True
@@ -488,13 +354,7 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
-SOURCES = {"met": met_search, "openverse": openverse_search}
-BASE_SOURCES = ("met",)
-
-
-def extra_sources() -> tuple:
-    """The further source, when the operator has enabled it (config MUSEUM_OPENVERSE_ENABLED)."""
-    return ("openverse",) if config.MUSEUM_OPENVERSE_ENABLED else ()
+SOURCES = {"met": met_search}
 
 
 def _names_subject(cand: Dict, kws: List[str]) -> bool:
@@ -589,14 +449,11 @@ def _ask(name: str, query: str, **kw) -> tuple[list[dict], _Tally]:
 
 
 def search_all(query: str, keywords: list[str], sources: tuple | None = None) -> list[dict]:
-    """Candidates from the museum sources whose title or description names the subject (BASE_SOURCES and the
-    further sources the operator enabled, unless given). A source that failed in the open fetch is not asked."""
+    """Candidates from the museum sources (SOURCES, unless given) whose title or description names the subject. A source that failed in the open fetch is not asked."""
     kws = [normalize(k) for k in keywords]
     out = []
     with fetch_session(f"search {query[:60]!r}") as session:
-        for name in sources or BASE_SOURCES + extra_sources():
-            if name == "openverse" and not config.MUSEUM_OPENVERSE_ENABLED:
-                continue
+        for name in sources or tuple(SOURCES):
             if name in session.failed:
                 continue
             found, _ = _ask(name, query)
@@ -619,11 +476,6 @@ LINE_LIMIT = 6           # objects asked for per source (The Met answers one req
 _cache_lock = threading.Lock()
 
 
-def line_sources() -> tuple:
-    """The sources a line search asks, in order."""
-    return ("met",) + extra_sources()
-
-
 def _cache_key(name: str, query: str, limit: int) -> str:
     return f"{name}|{limit}|{' '.join(normalize(query).split())}"
 
@@ -639,7 +491,7 @@ def _load_cache() -> Dict:
 
 def cached_search(query: str, keywords: List[str], sources: Optional[tuple] = None, limit: int = LINE_LIMIT,
                   deadline: Optional[float] = None) -> List[Dict]:
-    """Candidates for one search from the museum sources (line_sources() unless given), each source's answer cached
+    """Candidates for one search from the museum sources (SOURCES unless given), each source's answer cached
     for CACHE_DAYS by (source, query); an answer that saw a failed request is not cached, and that source rests for
     DOWN_SECONDS (CHALLENGE_SECONDS after a bot challenge) in this process. Only candidates whose metadata names the subject (keywords) and whose licence the
     project allows. `deadline` (time.monotonic()): no further source is asked once it has passed. Never raises."""
@@ -651,15 +503,11 @@ def cached_search(query: str, keywords: List[str], sources: Optional[tuple] = No
         cache = _load_cache()
     fresh, out = {}, []
     with fetch_session(f"line search {query[:60]!r}") as session:
-        for name in sources or line_sources():
-            if name not in SOURCES:
-                continue
-            if name == "openverse" and not config.MUSEUM_OPENVERSE_ENABLED:
-                continue
+        for name in sources or tuple(SOURCES):
             key = _cache_key(name, query, limit)
             hit = cache.get(key)
             asked = False
-            if name != "openverse" and isinstance(hit, dict) and now - float(hit.get("at") or 0) < CACHE_DAYS * 86400:
+            if isinstance(hit, dict) and now - float(hit.get("at") or 0) < CACHE_DAYS * 86400:
                 found = list(hit.get("found") or [])
             else:
                 if ((deadline is not None and time.monotonic() > deadline) or name in session.failed
@@ -673,7 +521,6 @@ def cached_search(query: str, keywords: List[str], sources: Optional[tuple] = No
                     fresh[key] = {"at": now, "found": found}
             kept = [dict(c) for c in found if isinstance(c, dict) and c.get("download_url")
                     and (not public_domain(str(c.get("license") or "")) or recorded_basis_ok(c))
-                    and (name != "openverse" or c.get("license_verified_at"))
                     and license_allowed(str(c.get("license") or "")) and _names_subject(c, kws)
                     and not blocked_source(c)]   # an excluded source (QF-126), a cached answer included
             if asked:   # a cached answer is no request: the summary tells only what was asked

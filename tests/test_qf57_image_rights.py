@@ -4,7 +4,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from scripts import fetch_commons_images as fetch
 from src import commons, config
 from src import museum_sources as museums
 from src.credits import rights_evidence_ok
@@ -34,105 +33,9 @@ def test_qualified_pd_retains_both_bases_through_release_evidence():
     assert not rights_evidence_ok({**record, "worldwide_basis": {"kind": "anything", "evidence": "text"}})
 
 
-def test_no_openverse_provider_call_when_flag_is_off(monkeypatch):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", False)
-    monkeypatch.setattr(museums, "_get", lambda *a, **k: pytest.fail("provider called while disabled"))
-    monkeypatch.setattr(fetch.requests, "get", lambda *a, **k: pytest.fail("bypassed provider flag"))
-    assert fetch.search_openverse("artifact") == []
-
-
-def flickr_item():
-    return {"title": "Artifact", "url": "https://live.staticflickr.com/12/123_secret.jpg",
-            "foreign_landing_url": "https://www.flickr.com/photos/fixture/123/", "license": "by",
-            "license_version": "4.0", "provider": "flickr", "creator": "Old name"}
-
-
-def flickr_responses(monkeypatch, license_id="4", public=1):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "fixture-key", raising=False)
-    calls = []
-
-    def get(url, params=None, **kwargs):
-        calls.append((url, params))
-        if "openverse" in url:
-            return {"results": [flickr_item()]}
-        if params["method"] == "flickr.photos.getInfo":
-            return {"stat": "ok", "photo": {"id": "123", "license": license_id,
-                "visibility": {"ispublic": public}, "owner": {"realname": "Current author"}}}
-        return {"stat": "ok", "licenses": {"license": [
-            {"id": "4", "url": "https://creativecommons.org/licenses/by/2.0/"},
-            {"id": "0", "url": "https://www.flickr.com/all-rights-reserved/"}]}}
-
-    monkeypatch.setattr(museums, "_get", get)
-    return calls
-
-
-@pytest.mark.parametrize("license_id,public", [("0", 1), ("4", 0), ("4", "0")])
-def test_flickr_revoked_or_private_photo_is_refused(monkeypatch, license_id, public):
-    flickr_responses(monkeypatch, license_id, public)
-    assert museums.openverse_search("artifact") == []
-
-
-def test_flickr_verifies_exact_photo_and_records_current_licence(monkeypatch):
-    calls = flickr_responses(monkeypatch)
-    [record] = museums.openverse_search("artifact")
-    assert record["license"] == "CC BY 2.0" and record["artist"] == "Current author"
-    assert record["license_verified_at"] and record["license_verification_source"].endswith("/123/")
-    assert any((params or {}).get("method") == "flickr.photos.getInfo" for url, params in calls)
-    assert rights_evidence_ok(record)
-
-
-def test_flickr_key_missing_and_mismatched_image_id_are_held(monkeypatch):
-    flickr_responses(monkeypatch)
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "")
-    assert museums.openverse_search("artifact") == []
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "fixture-key")
-    assert museums._verify_openverse_source({**flickr_item(), "url": "https://live.staticflickr.com/12/999_secret.jpg"}) is None
-
-
-def test_openverse_commons_pd_is_rechecked_against_exact_file(monkeypatch):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
-    source = page(["PD-old-100", "PD-US-expired"])
-    info = source["imageinfo"][0]
-    item = {"title": "Artifact", "license": "pdm", "url": info["url"], "foreign_landing_url": info["descriptionurl"]}
-    monkeypatch.setattr(museums, "_get", lambda *a, **k: {"results": [item]})
-    response = Mock()
-    response.json.return_value = {"query": {"pages": {"1": source}}}
-    monkeypatch.setattr(commons, "_get", lambda *a, **k: response)
-    [record] = museums.openverse_search("artifact")
-    assert record["worldwide_basis"]["kind"] == "commons-pd-old" and record["license_verified_at"]
-    info["url"] = "https://upload.wikimedia.org/a-different-file.jpg"
-    assert museums.openverse_search("artifact") == []
-
-
 def test_licence_link_host_cannot_impersonate_creative_commons():
     assert museums.open_licence("https://evil.example/creativecommons.org/licenses/by/4.0/") is None
     assert museums.open_licence("https://rightsstatements.org/vocab/NoC-US/1.0/") is None
-
-
-def test_cached_openverse_cannot_bypass_disabled_flag(monkeypatch):
-    import time
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", False)
-    key = museums._cache_key("openverse", "artifact", museums.LINE_LIMIT)
-    monkeypatch.setattr(museums, "_load_cache", lambda: {key: {"at": time.time(), "found": [{
-        "title": "Artifact", "download_url": flickr_item()["url"], "license": "CC BY 4.0",
-        "license_verified_at": "2026-11-06T00:00:00+00:00"}]}})
-    assert museums.cached_search("artifact", [], sources=("openverse",)) == []
-
-
-
-
-def test_cached_flickr_licence_is_reverified_after_revocation(monkeypatch, tmp_path):
-    import time
-    flickr_responses(monkeypatch, license_id="0")
-    monkeypatch.setattr(museums, "CACHE_FILE", tmp_path / "cache.json")
-    key = museums._cache_key("openverse", "artifact", museums.LINE_LIMIT)
-    monkeypatch.setattr(museums, "_load_cache", lambda: {key: {"at": time.time(), "found": [{
-        "title": "Artifact", "download_url": flickr_item()["url"], "license": "CC BY 4.0",
-        "license_verified_at": "2026-11-06T00:00:00+00:00"}]}})
-    assert museums.cached_search("artifact", [], sources=("openverse",)) == []
-
-
 
 
 def test_pd_old_auto_expired_template_clears_commons_basis():

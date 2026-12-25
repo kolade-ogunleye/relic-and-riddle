@@ -141,6 +141,42 @@ def test_the_words_prefer_the_sea_then_the_country_whole_and_never_an_edge():
     assert map_card.lies_on(_at(620, 800), (land, home), {1.8: (land, MASK)}, 8)[1] == 0.0
 
 
+def _bank():
+    from pathlib import Path
+    bank = json.loads((Path(__file__).resolve().parent.parent / "data" / "topics" / "topic_bank.json").read_text("utf-8"))
+    return [t for t in (bank.get("topics", bank) if isinstance(bank, dict) else bank) if t.get("location")]
+
+
+@pytest.mark.parametrize(("name", "city", "region", "country", "line"), [
+    ("The Golden Horn", "Constantinople / Istanbul", "", "Turkey", "Istanbul, Turkey"),
+    ("Newgrange", "", "County Meath / Boyne Valley", "Ireland", "Boyne Valley, Ireland"),
+    ("Nan Madol", "", "Pohnpei State", "Federated States of Micronesia", None),
+    ("Bougainville Copper Mine", "", "Autonomous Region of Bougainville", "Papua New Guinea", None),
+    ("Trinity Site", "", "White Sands Missile Range, New Mexico", "United States", None),
+    ("Port-aux-Francais", "", "", "French Southern and Antarctic Lands", "French Southern and Antarctic Lands")])
+def test_a_long_line_never_costs_the_map(name, city, region, country, line):
+    whole = ", ".join(p for p in (city or region, country) if p)
+    got = map_card.fitting_line(name, whole, 1080, 1920)
+    assert got in map_card.line_forms(whole) and got.endswith(country) and map_card.title_sizes(name, got, 1080, 1920)
+    assert line is None or got == line
+
+
+def test_every_topic_of_the_bank_has_words_for_its_map():
+    for topic in _bank():
+        loc = topic["location"]
+        for area in {str(loc.get(k) or "") for k in ("city", "region")}:
+            whole = ", ".join(p for p in (area, str(loc.get("country") or "")) if p)
+            said = map_card.drawable({**loc, "label": loc.get("name")}, {"name": str(loc.get("name")), "level": "site"},
+                                     1080, 1920)["name"]
+            line = map_card.fitting_line(said, whole, 1080, 1920)
+            assert map_card.title_sizes(said, line, 1080, 1920), topic["id"]
+
+
+def test_a_line_that_cannot_be_drawn_is_refused_with_its_reason():
+    with pytest.raises(graphics.LayoutError, match="does not fit under the name"):
+        map_card.fitting_line("Site", "Q" * 90, 1080, 1920)
+
+
 def test_a_lake_under_the_words_is_seen():
     lit = np.full((400, 400, 3), (214, 170, 74), np.uint8)
     lake = lit.copy()

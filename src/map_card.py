@@ -75,6 +75,7 @@ CALM_ENOUGH = 6.0       # a place this calm is taken at the largest type; else s
 FRAMINGS = ((1.0, 0.0), (1.2, 10.0), (0.82, 11.0), (0.68, 19.0), (0.56, 26.0))
 TITLE_STEP = (84, 54)   # px between two places tried for the words, across and down
 LINE_PX = (84, 52)      # px: the line under the name, at the most and at the least
+LINE_LEAST = 44         # and for a country's name that has to break between its words
 LINE_SHARE = 0.62       # and of the name's own size at the most: the name leads
 NEIGHBOURS = 2          # at most this many neighbours named, small, where their ground has room
 AIR = 34                # px between the words and the pin
@@ -169,12 +170,42 @@ def set_title(name: str, line: str, width: int, height: int, smaller: int = 0) -
     if not line:
         return lines, font, [], None
     halves = line.rsplit(", ", 1)
-    for px in range(max(LINE_PX[1], min(LINE_PX[0], round(font.size * LINE_SHARE))), LINE_PX[1] - 1, -2):
+    most = max(LINE_PX[1], min(LINE_PX[0], round(font.size * LINE_SHARE)))
+    for px in range(most, LINE_PX[1] - 1, -2):
+        f_line = g.place_font(px)
         for rows in ([line], [halves[0] + ",", halves[1]] if len(halves) > 1 else [line]):
-            f_line = g.place_font(px)
             if all(probe.textlength(row, font=f_line) <= room for row in rows):
                 return lines, font, rows, f_line
+    # a country of many words ("French Southern and Antarctic Lands"): whole, broken between its words; two names of one
+    # place ("Constantinople / Istanbul") give way to one of them instead (line_forms)
+    words = line.split() if " / " not in line else []
+    for px in range(most, LINE_LEAST - 1, -2):
+        f_line = g.place_font(px)
+        ways = [[" ".join(words[:k]), " ".join(words[k:])] for k in range(1, len(words))]
+        fits = [w for w in ways if all(probe.textlength(row, font=f_line) <= room for row in w)]
+        if fits:
+            return lines, font, min(fits, key=lambda w: max(probe.textlength(row, font=f_line) for row in w)), f_line
     raise g.refuse_map("map_title_refused", f"the line {line!r} does not fit under the name")
+
+
+def line_forms(line: str) -> list[str]:
+    """The line under the name, whole, then with one half of an "A / B" (its later, present name first), then the
+    country alone: the first that fits is drawn."""
+    parts = line.split(", ")
+    halves = [[p.split(" / ")[k].strip() if " / " in p else p for p in parts] for k in (-1, 0)]
+    return list(dict.fromkeys([line, *(", ".join(dict.fromkeys(h)) for h in halves if " / " in line), parts[-1]]))
+
+
+def fitting_line(name: str, line: str, width: int, height: int) -> str:
+    """The form of `line` that stands under the name, else refuse_map with what does not fit."""
+    refused: g.LayoutError | None = None
+    for form in line_forms(line):
+        try:
+            set_title(name, form, width, height)
+            return form
+        except g.LayoutError as e:
+            refused = e
+    raise refused or g.refuse_map("map_title_refused", f"{name!r} does not fit the frame at any size")
 
 
 def title_sizes(name: str, line: str, width: int, height: int) -> list[tuple[list[str], Any, list[str], Any]]:
@@ -611,6 +642,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         lon, lat = g.PolarProjection(lon, lat, 0.0, 0.0, 1.0).inverse(middle.x, middle.y)
     span, lat, lon = span_for(lat, lon, frame_home, width, height, home is None and not contested, whole)
     name, line = place_lines(as_said(place, said), home, contested)
+    line = fitting_line(name, line, width, height)
     near = home_near(lat, lon, frame_home)
     sizes = title_sizes(name, line, width, height)
     wides = (OPEN_COUNTRY,) if whole else (OPEN_COUNTRY, OPEN_WIDER)
@@ -720,6 +752,13 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     items += [graphic_timing.item(nm, pl.text, *SEA_IN, ambient=True) for nm, pl in beside]
     graphic_timing.write(out, "map", items)
     faults = g.water_name_fault(named.label.name, named.label.box, view.inverse, land) if named else ""
+    # the names as the independent checker reads them (tests/geo_truth.py): the home's, in the words or why it is not,
+    # and every sea's and neighbour's with the points of the ground under it
+    said_home = "" if home is None or not any(
+        geo._hint_matches(home, part) or part == home.get("full_name") for part in [name, line, *line.split(", ")]
+    ) else str(home["display"]).upper()
+    checks = [("water", named.label.name.upper(), named.label.box, faults)] if named else []
+    checks += [("neighbour", nm.removeprefix("neighbour_"), pl.box, "") for nm, pl in beside]
     Path(str(out) + ".layout.json").write_text(json.dumps({
         "form": "card", "kind": kind, "label": name, "line": line, "words": taken.name, "ink": ink,
         "unrest": unrest_at, "said": dict(said), "anchor": list(pin),
@@ -729,7 +768,11 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         "home_share": round(float(home_on.mean()), 3), "water": [named.label.name] if named else [],
         "neighbours": sorted({nm.removeprefix("neighbour_") for nm, _pl in beside}),
         "pin": region is None and not whole,
-        "name_checks": ([{"kind": "water", "text": named.label.name.upper(), "box": list(named.label.box),
-                          "fault": faults}] if named else []),
+        "country": {"text": said_home} if said_home else None,
+        "home_drop": ("contested ground: no claimant is named" if contested else
+                      "open sea: no country's ground at the site" if home is None else ""),
+        "name_checks": [{"kind": what, "text": text, "box": list(box), "fault": fault,
+                         "lonlat": [list(view.inverse(x_, y_)) for x_, y_ in g.name_check_points(box)]}
+                        for what, text, box, fault in checks],
         "settled_s": SETTLE_S, "beat_s": round(n / VIDEO_FPS, 3)}, indent=1), encoding="utf-8", newline="\n")
     return made

@@ -30,6 +30,13 @@ ROOM = 682
     ("as early as 400 BCE", "First yakhch\u0101ls constructed", "As early as 400 BCE",
      "First yakhch\u0101ls constructed"),
     ("72", "openwork stupas", "72", "Openwork stupas"),
+    ("AD 128", "Dedicated", "AD 128", "Dedicated"), ("c. AD 79", "Eruption", "About AD 79", "Eruption"),
+    ("$142 million", "Estimated value", "$142 MILLION", "Estimated value"),
+    ("Est. $1.2 million", "Cost", "Estimated $1.2 MILLION", "Cost"), ("~500", "Graves", "About 500", "Graves"),
+    ("minus 40 degrees", "Winter low", "MINUS 40 DEGREES", "Winter low"),
+    ("-40\u00b0F", "Winter low", "\u221240 \u00b0F", "Winter low"),
+    ("\u00b150 years", "Margin", "\u00b150 YEARS", "Margin"), ("Cave 16", "Its number", "CAVE 16", "Its number"),
+    ("at least 500", "Graves", "At least 500", "Graves"), ("no more than 500", "Graves", "No more than 500", "Graves"),
     ("By one estimate 73 days", "1941 Siege of Odesa", "By one estimate 73 DAYS", "1941 Siege of Odesa"),
 ])
 def test_each_thing_is_said_once(value, label, said, line):

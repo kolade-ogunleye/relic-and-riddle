@@ -108,7 +108,8 @@ def _pieces(words: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
     out = []
     for word, at in words:
         for part in re.split(r"[-‐-―/]", word):
-            part = part.strip(" \t\n\"'‘’“”()[]?!;:")
+            part = part.strip(" \t\n\"'‘’“”()[]?!;:~±≈+")
+            part = re.sub(r"^(?:US|C|A)?([$£€¥])(?=\d)", "", part)
             if part.rstrip("."):
                 out.append((part, at))
     return out

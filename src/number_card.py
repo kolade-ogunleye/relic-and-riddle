@@ -63,7 +63,7 @@ _ESTIMATE = {"est", "estimated", "estimate", "approx", "approximately", "about",
 _BOUND = {">": "Over", "<": "Under", "over": "Over", "more than": "More than", "under": "Under",
           "less than": "Less than"}
 _UNIT = {"yrs": "years", "yr": "year", "t": "tonnes", "lb": "pounds", "lbs": "pounds", "hrs": "hours"}
-_VALUE = re.compile(r"^\s*(?P<pre>[^\d]*?)\s*(?P<lo>\d[\d,.]*(?:st|nd|rd|th)?\+?)"
+_VALUE = re.compile(r"^\s*(?P<pre>[^\d]*?\s*)(?P<lo>\d[\d,.]*(?:st|nd|rd|th)?\+?)"
                     r"(?:\s*(?:[-\u2013]|\bto\b)\s*(?P<mid>(?:nearly|almost|about|over)\s+)?"
                     r"(?P<hi>\d[\d,.]*(?:st|nd|rd|th)?\+?))?"
                     r"\s*(?P<unit>.*?)\s*$", re.IGNORECASE)
@@ -87,9 +87,32 @@ class Statement:
         return " ".join(p for p in (self.hedge, self.lo, self.to, self.hi, self.unit) if p).replace(" %", "%")
 
 
+# what may stand between a hedge and its digits and belongs to the figure: a currency, a sign, an era
+_SIGN = re.compile(r"(?:(?:US|C|A)?\$|[\u00a3\u20ac\u00a5\u20b9]|\bA\.?D\.?|\bCE|\bBCE?|[+\-\u2212\u2013\u00b1])\s*$", re.IGNORECASE)
+_KNOWN = _ESTIMATE | {"approximate", "nearly", "almost", "over", "under", "more", "less", "fewer", "than", "at", "least",
+                      "most", "up", "to", "as", "early", "late", "many", "much", "no", "just", "well", "perhaps",
+                      "probably", "possibly", "likely", "maybe", "only", "exactly", "between", "from", "by", ">", "<",
+                      "~", "\u2248", "\u2265", "\u2264"}
+
+
+def _before(pre: str) -> tuple[str, str]:
+    """What stands before the digits as (its hedge, what belongs to the figure): "Est. $" -> ("Est.", "$"),
+    "AD " -> ("", "AD "), "Cave " -> ("", "Cave "). Only words that hedge are ever read as one."""
+    sign = _SIGN.search(pre)
+    mark = sign.group() if sign else ""
+    rest = pre[:sign.start()] if sign else pre
+    words = re.sub(r"([<>~\u2248\u2265\u2264])", r" \1 ", rest).split()
+    k = len(words)
+    while k and words[k - 1].lower().strip(".,") in _KNOWN:
+        k -= 1
+    own = " ".join(words[:k])
+    return " ".join(words[k:]), (own + " " if own else "") + mark
+
+
 def _hedge(words: str) -> tuple[str, bool]:
     """(the hedge as drawn, whether an estimate was said beside a bound): "Est. over" -> ("Over", True)."""
-    low = " ".join(words.lower().replace(">", " > ").replace("<", " < ").split())
+    low = " ".join(words.lower().replace(">", " > ").replace("<", " < ").replace("~", " about ").replace(
+        "\u2248", " about ").replace("\u2265", " at least ").replace("\u2264", " up to ").split())
     said = [w for w in re.split(r"[\s.]+", low) if w]
     estimate = any(w in _ESTIMATE for w in said)
     rest = " ".join(w for w in said if w not in _ESTIMATE)
@@ -108,8 +131,9 @@ def statement_of(value: str, label: str) -> Statement:
     value = re.sub(r"\([^)]*\)", " ", _BY_ONE.sub(" ", value))        # a bracketed conversion is a second figure
     m = _VALUE.match(value)
     if m:
-        hedge, beside = _hedge(m["pre"])
-        lo, hi, unit = m["lo"].rstrip(".,"), (m["hi"] or "").rstrip(".,"), m["unit"]
+        said, mark = _before(m["pre"])
+        hedge, beside = _hedge(said)
+        lo, hi, unit = mark.replace("-", "\u2212") + m["lo"].rstrip(".,"), (m["hi"] or "").rstrip(".,"), m["unit"]
         to = f"to {m['mid'].strip().lower()}" if m["mid"] else "to" if hi else ""
     else:                                  # a quantity in words: "Thousands", "Some two millennia"
         words = value.split()

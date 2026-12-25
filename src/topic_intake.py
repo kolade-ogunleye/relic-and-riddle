@@ -27,6 +27,7 @@ KINDS = {FACTS: "facts not proven yet", APPROVE: "waiting for approval", UNMEASU
          UNREADABLE: "picture record unreadable"}
 
 LOW_QUEUE = 3   # at this many ready topics or fewer the queue is said to run empty (one episode is made a day)
+LOW_QUEUE_OVER = 6   # and it is said until this many are ready: a count that goes 3, 4, 3 each day rings once
 # A night looks for pictures for at most this many waiting topics, one after the other. Measured on development
 # (2026-12-03): ten thin sets searched in one pass took 24 minutes, so four take about ten.
 SEARCHES_PER_NIGHT = 4

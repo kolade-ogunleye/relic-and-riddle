@@ -1451,12 +1451,19 @@ def queue_line(states: dict[str, topic_intake.Intake] | None, holds: dict[str, s
     return f"📋 Queue: {queue_counts(states)}" + (f" ({held} held: Queue says why)" if held else "")
 
 
-def low_queue(states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
-    """The warning that the queue runs empty: LOW_QUEUE ready topics or fewer are left, and why there are no more;
-    "" while there are more, none is queued, or the sets are still being counted."""
+LOW_QUEUE_KEY = "cond:low-queue"   # the item's key (notice_conditions.PREFIX + "low-queue")
+
+
+def low_queue(db: PipelineDatabase, states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
+    """The warning that the queue runs empty, from LOW_QUEUE ready topics down, and once said until LOW_QUEUE_OVER are
+    ready; "" above that, when none is queued, or while the sets are still being counted."""
     ready = [t for t, s in (states or {}).items() if s.ready]
-    if not states or len(ready) > topic_intake.LOW_QUEUE:
+    if not states or len(ready) >= topic_intake.LOW_QUEUE_OVER:
         return ""
+    if len(ready) > topic_intake.LOW_QUEUE:
+        from .notifications import has_open
+        if not has_open(db, LOW_QUEUE_KEY):
+            return ""
     held = sum(t in holds for t in ready)
     head = ("No topic is ready to be made" if not ready else "Only 1 topic is ready to be made" if len(ready) == 1 else
             f"Only {len(ready)} topics are ready to be made")
@@ -2906,7 +2913,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         needs.append("⚠️ " + e(account_problems[0]))
     from . import provider_status
     needs += provider_status.dashboard_lines()  # a provider shut by a limit or cap, said here not only in the log
-    if low := low_queue(states, holds):   # rc92: said while there is still time to add ideas or pictures
+    if low := low_queue(db, states, holds):   # rc92: said while there is still time to add ideas or pictures
         needs.append("📋 " + low)
     # a failed run's reason in its words (UI-01h): its item offers Re-render, not Edit
     from .hold_advice import FAILED, for_surface

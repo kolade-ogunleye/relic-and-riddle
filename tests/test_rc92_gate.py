@@ -442,11 +442,11 @@ def test_the_queue_running_empty_is_said_early_and_a_waiting_topic_never(world, 
     assert item["title"] == "The queue is running empty" and "Only 1 topic is ready to be made" in item["body"]
 
 
-def test_the_early_warning_is_at_three_topics():
+def test_the_early_warning_is_at_three_topics(db):
     ready = {str(i): ti.Intake(ti.IN) for i in range(4)}
-    assert control.low_queue(ready, {}) == ""
+    assert control.low_queue(db, ready, {}) == ""
     ready["3"] = ti.Intake(ti.SHORT)
-    assert control.low_queue(ready, {"0": "held"}) == "Only 3 topics are ready to be made (1 held: Queue says why)."
+    assert control.low_queue(db, ready, {"0": "held"}) == "Only 3 topics are ready to be made (1 held: Queue says why)."
 
 
 def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):
@@ -558,6 +558,35 @@ def test_one_search_that_fails_never_ends_the_night(world, monkeypatch):
     monkeypatch.setattr(ap, "ensure_pool", ensure)
     ti.look_for_pictures(_topics(6))
     assert len(searched) == 4
+
+
+def _low(world, monkeypatch, counts):
+    """The item after each count of ready topics (None: the read fails): (open, times it asked to ring)."""
+    rang, open_ = 0, []
+    for i, n in enumerate(counts):
+        def read(*a, _n=n, **k):
+            if _n is None:
+                raise OSError("the database is locked")
+            return {str(j): ti.Intake(ti.IN if j < _n else ti.SHORT) for j in range(8)}
+        monkeypatch.setattr(control, "intakes", read)
+        notice_conditions.sync(world.db, NOW.timestamp() + i * 21600)
+        with world.db._conn() as conn:
+            rang += conn.execute("SELECT COUNT(*) FROM notifications WHERE dedupe_key = 'cond:low-queue' AND "
+                                 "push_pending = 1").fetchone()[0]
+            conn.execute("UPDATE notifications SET push_pending = 0")
+        open_.append(notifications.has_open(world.db, control.LOW_QUEUE_KEY))
+    return open_, rang
+
+
+def test_the_warning_opens_at_three_and_closes_only_at_six(world, monkeypatch):
+    """Review M3: a count that went 3, 4, 3 each day closed and opened the item, and rang, every day."""
+    assert _low(world, monkeypatch, [4, 3, 4, 3, 5, 3, 5]) == ([False] + [True] * 6, 1)
+    assert _low(world, monkeypatch, [6, 5, 4]) == ([False] * 3, 0)
+
+
+def test_a_failed_read_neither_closes_the_warning_nor_rings_it_again(world, monkeypatch):
+    """Review M4: the failed read kept the item of an earlier name, so this one closed and rang again."""
+    assert _low(world, monkeypatch, [2, None, 2, None, 2]) == ([True] * 5, 1)
 
 
 # ------------------------------------------------------------------------------------------------ declared sources

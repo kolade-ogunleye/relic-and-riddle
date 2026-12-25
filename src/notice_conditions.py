@@ -61,7 +61,7 @@ def current(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)),
-                       (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "photos")),
+                       (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "low-queue")),
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
@@ -208,11 +208,12 @@ def _queue(db) -> list[dict[str, Any]]:
                     "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
                                 else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
                     + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
+        out.append({"key": PREFIX + "low-queue", "keep": True})   # a day when every topic is held neither ends nor rings it
     elif queued:
         states = control.intakes(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
         if states is None:   # still being counted (QF-115): the item stays as it was until they are
             out.append({"key": PREFIX + "low-queue", "keep": True})
-        elif low := control.low_queue(states, db.topic_holds()):
+        elif low := control.low_queue(db, states, db.topic_holds()):
             # rc92: the one message about the queue, while there is time; no waiting topic has one of its own
             out.append({"key": PREFIX + "low-queue", "section": notes.NEEDS, "emoji": "📋",
                         "title": "The queue is running empty", "subject": "", "count": 1,

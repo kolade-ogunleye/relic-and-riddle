@@ -210,7 +210,8 @@ def test_a_vague_group_object_is_not_kept():
 def test_the_shipped_specs_keep_every_museum_keyword_that_names_their_subject():
     shipped = json.loads((config.TOPICS_DIR / "image_queries.json").read_text(encoding="utf-8"))
     dropped = {slug: sorted(set(spec["keywords"]) - set(pq.naming_keywords(spec)))
-               for slug, spec in shipped.items() if isinstance(spec, dict) and spec.get("keywords")}
+               for slug, spec in shipped.items() if isinstance(spec, dict) and spec.get("keywords")
+               and "commons_categories" not in spec}   # rc92's: "great pyramid" admits Commons' titles, no museum's
     assert {slug: d for slug, d in dropped.items() if d} == {"roman_self_healing_concrete": ["baths of"]}
 
 

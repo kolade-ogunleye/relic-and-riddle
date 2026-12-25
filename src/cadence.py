@@ -317,16 +317,19 @@ def _skip(db: Any, today: date, why: str, notify: Callable[..., Any] | None = No
 
 def _topic(db: Any, others: list[dict[str, Any]], slot: datetime) -> dict[str, Any] | None:
     from . import topic_intake
+    from .anniversaries import season_day
     from .db import QueueEmpty
     try:
         ranked = db.ranked_topics()
     except QueueEmpty:
         return None
 
+    day = slot.astimezone(post_schedule.tz()).date()   # it posts today: one planned for a later day is left for it
+
     def unlike(t: dict[str, Any], key: str) -> bool:
         return str(t.get(key) or "").casefold() not in {str(o.get(key) or "").casefold() for o in others}
     states = topic_intake.states([t for t in ranked if unlike(t, "region_group") and unlike(t, "sub_theme") and not (
-        t.get("sensitivity") and any(o.get("sensitivity") for o in others))])
+        t.get("sensitivity") and any(o.get("sensitivity") for o in others)) and season_day(t, day) in (None, day)])
     return next((t for t in topic_intake.in_order([t for t in ranked if t["id"] in states], states)
                  if states[t["id"]].ready and not db.topic_problem(t["id"], slot, spacing_only=True)), None)
 

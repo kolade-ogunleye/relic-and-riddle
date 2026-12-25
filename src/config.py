@@ -577,6 +577,9 @@ TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
 # days ahead (POST_TIMEZONE) is made first, so its Reel is reviewed and booked for the day itself.
 ANNIVERSARY_LEAD_MIN_DAYS = 7
 ANNIVERSARY_LEAD_MAX_DAYS = 14
+# A topic with a planned day (its "season", src/anniversaries.py) is made this many days before it at the earliest: a
+# Reel made ahead leaves its own day's slot empty, so the lead is only what a failed run and your review need.
+SEASON_LEAD_DAYS = 5
 CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") if d.strip()]
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _DAY_NAMES = {name: name[:3] for name in WEEKDAYS + ("monday", "tuesday", "wednesday", "thursday", "friday",

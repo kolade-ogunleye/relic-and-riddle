@@ -1,0 +1,216 @@
+# Thirty new topics for the queue (2026-12-25)
+
+The operator approved thirty topics. They are in the bank (69 topics) with their photo searches. Eleven of them have a
+planned day. No live search, model call or bot was used.
+
+**In short**
+
+- Dated topics are made in the last 5 days before their day and booked for it. The simulation hit every planned day.
+- The night prepares more only while fewer than 14 topics are ready. **All thirty cost about $2 to $3 at December's prices,
+  $4 to $6 from January.** Most of it is money each episode costs anyway, spent earlier.
+- **Expect a post every second day from the middle of January, not every day.** By then the topics that are not sensitive are
+  used up, and sensitive ones need a clear day between them. Production's own ten topics count as sensitive only because
+  nobody assessed them. Assessing them and adding about 15 more topics that are not sensitive closes the gap.
+
+## The topics
+
+Each entry has 4 or 5 facts, at least two sources and no Wikipedia. I opened the sources and read the facts there today.
+Five sources refused an automatic reader and rest on today's fact check instead: Nature's two papers (the void, the
+Shroud), the National Portrait Gallery, the British Museum, and the Library of Congress exhibition. The last one is
+the only source of "may have been a keepsake" (Lincoln's Confederate note).
+
+Differences from the list, found in the sources:
+
+| Topic | The list says | The source says | In the bank |
+|---|---|---|---|
+| Lincoln's pockets | eight newspaper clippings | nine (Library of Congress blog) | no number |
+| Molasses Flood | 35 miles an hour | Scientific American 55 km/h; ScienceDaily prints 15 m/s as "11 miles per hour", which is wrong | "by one estimate about 35" |
+| Hunley | the Navy finds the blast unlikely | the Navy's pages could not be opened | the 2017 study, others' view, "still open"; no Navy claim |
+| El Castillo | nobody has entered the cavity | not found in a source read | left out |
+
+### Openings reworded
+
+An opening holds at most 12 words and may not start on a label. Seven approved riddles passed as they were. The rest:
+
+| Topic | Now | Why |
+|---|---|---|
+| Big Void | What did cosmic rays find above the Great Pyramid's Grand Gallery? | 16 words |
+| Liberty Bell | What silenced the Liberty Bell, if not its famous wide gap? | 14 words |
+| Great Wall | Why did people believe the Great Wall was visible from the Moon? | 17 words |
+| Tutankhamun | Was it malaria, a broken leg or something else that killed Tutankhamun? | 15 words; "about 19" is in the facts |
+| Endurance | Did Shackleton know his ship was weak before the ice crushed her? | 13 words |
+| Dollar bill | Who put a pyramid and an eye on America's Great Seal? | 13 words |
+| T. rex | What did Tyrannosaurus rex do with its tiny arms? | label; "T." ended the sentence |
+| Franklin | Why were human bones buried under Benjamin Franklin's home in London? | 15 words |
+| Cleopatra | Why does Cleopatra look so unlike the legend on her own coins? | 15 words |
+| Herculaneum | What is written in the burned scrolls that nobody has opened? | 14 words |
+| Winchester | Did fear of ghosts really drive Sarah Winchester to keep building? | 14 words |
+| Brontosaurus | Why did museums give Brontosaurus and its cousin the wrong head? | 15 words |
+| California | Why did mapmakers turn California into an island for over a century? | 15 words; 1620 to 1747 |
+| Pied Piper | What happened to the 130 children Hamelin says it lost in 1284? | 15 words |
+| Sphinx | Who broke the Sphinx's nose, if it was gone before Napoleon? | 14 words, no signal at its start |
+| Lincoln | Why was Lincoln carrying Confederate money the night he was shot? | 14 words |
+| Washington Crossing | Why does this 1776 scene show a flag adopted in 1777? | 15 words; "did not yet exist" is more than the source says: a navy committee used such rules from 1776 |
+| Washington Monument | Why does the Washington Monument change colour part of the way up? | 14 words |
+| Unfinished Washington | Why did Gilbert Stuart never finish the dollar bill's portrait of Washington? | 16 words |
+| Abu Simbel | Does sunlight at Abu Simbel really mark Ramesses' birthday and coronation? | 16 words |
+| El Castillo | Does hidden water lie beneath the great Maya pyramid at Chichén Itzá? | 16 words; the water is an interpretation |
+| Pocahontas | Where was Pocahontas buried, and why is the exact spot lost? | 13 words |
+| Shroud | How did the faint image on the Shroud of Turin form? | starts with "If"; takes no side |
+
+## Photo searches
+
+Each aims at the pictures its riddle needs: the 1919 street, the Great Seal, the 1903 photograph of the Declaration.
+A new optional field, `commons_categories`, adds up to two Commons categories; the title keywords and exclusions still
+decide what is admitted, and share-alike pictures stay out. At most 16 searches a topic. The subject page is named, and
+where today's records gave it, its Wikidata item. No answer of Wikidata is stored with the release for these thirty (the
+39 have one), so the first fetch asks it: one short request.
+
+Risk: the counts of free photos (10 to 44) were of whole categories. Crown of Thorns, Winchester House and Pocahontas
+have the fewest, and may stay short of nine.
+
+## Planned days
+
+| Topic | Posts in 2027 | |
+|---|---|---|
+| Great Molasses Flood | Fri 15 January | the day itself |
+| Two-tone Washington Monument | Mon 8 February | two weeks before the birthday |
+| Lincoln's pockets | Fri 12 February | his birthday |
+| Flag in Washington Crossing | Mon 15 February | a week before; Presidents' Day in 2027 |
+| Hunley | Wed 17 February | the day itself |
+| Abu Simbel | Sun 21 February | the day before the sun reaches the statues |
+| Unfinished Washington | Mon 22 February | his birthday |
+| El Castillo | Sat 20 March | the equinox |
+| Pocahontas | Sun 21 March | the burial in the register |
+| Shroud of Turin | Tue 23 March | before Easter, 28 March |
+| Crown of Thorns | Fri 26 March | Good Friday |
+
+All three Washington topics were wanted for 22 February. They are a week apart instead, each before the birthday.
+
+- `season` in a bank entry: a day (or `easter`), how many days before it, and why. `SEASON_LEAD_DAYS` is 5, not the 7 to 14
+  of the anniversaries: a Reel made ahead leaves the slot of its own day empty.
+- Before those days the daily run never takes the topic, even when it is ready. Queue says "Ready: kept for 22 February".
+  It does not count as ready for two Reels a day or for the low-queue warning. Your Bump overrides it.
+- A planned day that was missed waits for the next year.
+- **The first version let a kept topic be made when nothing else could be, and the simulation then made six of them in
+  January.** Now that day stays empty, and the message says which topic is kept.
+- The next Reel is of another region than the one before and after its slot, when it can be.
+
+## The order
+
+`order.py`: the real selection, booking and spacing on a frozen clock. Assumed: install on 28 December, 8 of 10 topics get
+nine pictures and six facts, you approve within an hour. Production's queue is what development's records of 21 to 24
+December show; 15 of the 17 are certain, `unfinished_obelisk_aswan` was seen queued on 23 December and
+`amber_room_heist` is inferred. Bold: new. Topics the draw left short do not appear (among them the Crown of Thorns).
+
+(s): sensitive. †: on its planned day. Days without a Reel are the days no topic could be taken.
+
+| Day | One a day | Up to two a day | Up to two, the host's ten assessed as not sensitive |
+|---|---|---|---|
+| Mon 28 Dec | The Unfinished Obelisk of Aswan | The Unfinished Obelisk of Aswan | The Unfinished Obelisk of Aswan |
+| Tue 29 Dec | **The Crack in the Liberty Bell** | **The Crack in the Liberty Bell** | **The Crack in the Liberty Bell** |
+| Wed 30 Dec | **Why Endurance Sank** | **Why Endurance Sank** | **Why Endurance Sank** |
+| Thu 31 Dec | Angkor (s) | Angkor (s); **The Eye on the Dollar Bill** | Angkor (s); **The Eye on the Dollar Bill** |
+| Fri 01 Jan | **The Eye on the Dollar Bill** | **Who Broke the Sphinx's Nose?**; **The Handprint on the Declaration** | **Who Broke the Sphinx's Nose?**; **The Handprint on the Declaration** |
+| Sat 02 Jan | **Who Broke the Sphinx's Nose?** | Nan Madol (s); **The Big Void in the Great Pyramid** | Nan Madol (s); **The Big Void in the Great Pyramid** |
+| Sun 03 Jan | Nan Madol (s) | **Why T. rex Had Tiny Arms** | **Why T. rex Had Tiny Arms**; The Nebra Sky Disc |
+| Mon 04 Jan | **The Big Void in the Great Pyramid** | **The Winchester House** | **The Winchester House** |
+| Tue 05 Jan | The Disappearance of the Amber Room (s) | **Brontosaurus and the Wrong Head** | Caligula's Lake Nemi Mega-Ships; **Brontosaurus and the Wrong Head** |
+| Wed 06 Jan | **The Handprint on the Declaration** | The Disappearance of the Amber Room (s); **The Island of California** | The Disappearance of the Amber Room (s); **The Island of California** |
+| Thu 07 Jan | **The Iron Maiden** (s) |  | Chand Baori |
+| Fri 08 Jan | **Why T. rex Had Tiny Arms** |  | Baiae |
+| Sat 09 Jan | **The Bones in Franklin's Basement** (s) |  | The Tunnel of Eupalinos |
+| Sun 10 Jan |  | **The Iron Maiden** (s) | **The Iron Maiden** (s); Monte Testaccio |
+| Mon 11 Jan | **The Empty Animal Mummies** (s) |  | The Longyou Caves |
+| Tue 12 Jan | **The Winchester House** |  | **The Bones in Franklin's Basement** (s) |
+| Wed 13 Jan | The Nebra Sky Disc (s) |  |  |
+| Thu 14 Jan | **Brontosaurus and the Wrong Head** |  |  |
+| Fri 15 Jan | **The Great Molasses Flood** (s) † | **The Great Molasses Flood** (s) † | **The Great Molasses Flood** (s) † |
+| Sat 16 Jan | **The Island of California** |  |  |
+| Sun 17 Jan | Caligula's Lake Nemi Mega-Ships (s) | **The Empty Animal Mummies** (s) | **The Empty Animal Mummies** (s) |
+| Tue 19 Jan | Chand Baori (s) |  | Lalibela (s) |
+| Thu 21 Jan | Baiae (s) | **The Bones in Franklin's Basement** (s) | Palenque (s) |
+| Sat 23 Jan | The Tunnel of Eupalinos (s) |  | **How Tutankhamun Died** (s) |
+| Mon 25 Jan | Monte Testaccio (s) | The Nebra Sky Disc (s) | **The Horns of Michelangelo's Moses** (s) |
+| Wed 27 Jan | The Longyou Caves (s) |  |  |
+| Fri 29 Jan | Lalibela (s) | Caligula's Lake Nemi Mega-Ships (s) |  |
+| Sun 31 Jan | Palenque (s) |  |  |
+| Tue 02 Feb | **How Tutankhamun Died** (s) | Chand Baori (s) |  |
+| Thu 04 Feb | **The Horns of Michelangelo's Moses** (s) |  |  |
+| Sat 06 Feb |  | Baiae (s) |  |
+| Mon 08 Feb | **The Two-Tone Washington Monument** † | **The Two-Tone Washington Monument** † | **The Two-Tone Washington Monument** † |
+| Wed 10 Feb |  | The Tunnel of Eupalinos (s) |  |
+| Fri 12 Feb | **What Lincoln Had in His Pockets** (s) † | **What Lincoln Had in His Pockets** (s) † | **What Lincoln Had in His Pockets** (s) † |
+| Sun 14 Feb |  | Monte Testaccio (s) |  |
+| Mon 15 Feb | **The Flag in Washington Crossing the Delaware** † | **The Flag in Washington Crossing the Delaware** † | **The Flag in Washington Crossing the Delaware** † |
+| Wed 17 Feb | **The Submarine H. L. Hunley** (s) † | **The Submarine H. L. Hunley** (s) † | **The Submarine H. L. Hunley** (s) † |
+| Fri 19 Feb |  | The Longyou Caves (s) |  |
+| Sun 21 Feb | **Abu Simbel's Sunlit Statues** † | **Abu Simbel's Sunlit Statues** † | **Abu Simbel's Sunlit Statues** † |
+| Mon 22 Feb | **The Unfinished Washington** † | **The Unfinished Washington** † | **The Unfinished Washington** † |
+| Tue 23 Feb |  | Lalibela (s) |  |
+| Thu 25 Feb |  | Palenque (s) |  |
+| **Reels in 60 days** | **35** | **33** | **35** |
+
+**With this stock two a day brings no more Reels** (33 to 35 in 60 days either way): it uses the same topics sooner.
+
+Later planned days, in all three: El Castillo 20 March, Pocahontas 21 March, Shroud 23 March. Two a day began on 31
+December and ended on 9 February (12 January with the ten assessed: they are used faster).
+
+The simulation's own check found nothing wrong but "approved in time and lost its day" for the planned topics, which is
+the plan: they wait for their day.
+
+## The night
+
+| | Before | Fewer than 14 ready | 14 or more |
+|---|---|---|---|
+| Picture searches | 4 | 8 | 4 |
+| Sets shown to the model | 2 | 4 | 2 |
+| Waiting topics' fact sheets | 1 | up to 5, never past 14 ready | 1 |
+
+- **Time.** On 24 December four sets took 5 to 20 minutes each; a sheet took 4 to 7. Eight sets and five sheets are 1 to 3
+  hours of the four between 03:00 and 07:00. A search starts only if its worst case (100 minutes) ends before the daily
+  run, and now a sheet only if 10 minutes do. A slow night does fewer.
+- **Commons.** One request at a time, as before. The first "too busy" answer or pause ends the night's searches. At most
+  about 260 search requests on a full night if every set needs one pass.
+- **Order.** The nearest planned day first (within 30 days), then the others, those planned for later last.
+
+### Cost
+
+From development's `llm_usage`; the free quota was used up in each case, so this is the most.
+
+| | December | From 1 January (doubled) |
+|---|---|---|
+| One fact sheet: $0.024 and $0.025 measured (11 and 9 calls), up to about $0.05 for a long one | $0.025 to $0.05 | $0.05 to $0.10 |
+| Pictures of one topic: $0.173 for the four sets of 24 December | $0.04 | $0.09 |
+| **Thirty topics** | **$2.00 to $2.80** | **$4.10 to $5.60** |
+| The dearest night (8 sets, 5 sheets) | $0.60 | $1.20 |
+| A month at one a day (30 topics) | | $4 to $6 |
+| A month at two a day (60 topics) | | $8 to $11 |
+
+Not extra: the measured $0.63 an episode from January already holds the nightly work. The monthly caps still refuse a call
+over them. Production's caps and free quota were not read.
+
+## The install
+
+- Thirty rows are added as "queued", in one log line. **No message is sent.** Production's topics keep their state, their
+  bumps and their place; Queue shows 47 topics, nearly all waiting.
+- No search starts by the install itself. The first night looks for eight.
+- A topic the host added under one of the thirty ids keeps its state, its pictures and its history (a posted one is not
+  made again) and takes the release's text and searches. None of production's 17 has such an id. An older record shows a
+  suggestion called `great_molasses_flood_1919` in October; it is not in the list of 21 December.
+- The daily run still tries topic after topic until one is ready, as before. With more topics that could be a longer
+  morning; the "too busy" rule and the 35-minute wait limit it.
+- Rollback: the thirty rows stay in the database and an older release would make them without their dates and searches.
+  Drop them on Queue if that happens.
+
+## Not proven
+
+- That any of the thirty reaches nine pictures or six proven facts: nothing was searched.
+- Big Void and Herculaneum: news can change the answer. Read it again before posting.
+- Moses: whether Italy asks for a permit to use pictures of the statue commercially was not settled.
+- Banknotes: the picture rules for them (one side, not life size) are not checked by code.
+
+## One side effect
+
+`data/never_end_words.json` is derived from the repository's own texts, the bank's among them. With the new topics it gains
+three words a caption line never ends on: "despite", "outside", "unlike". It was derived again by its script, not edited.

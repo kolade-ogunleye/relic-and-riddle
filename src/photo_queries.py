@@ -160,8 +160,11 @@ def query_plan(spec: dict, anchor: dict | None = None) -> tuple[list[str], list[
     anchored = []
     if anchor.get("qid"):
         anchored.append(f"haswbstatement:P180={anchor['qid']}")
-    if anchor.get("category"):
-        anchored.append(f"incategory:{quoted(anchor['category'])}")
+    # `commons_categories`: Commons categories curated for the topic (the riddle's own pictures, which its subject
+    # page's category need not hold). They add searches only; the keywords and exclusions still admit a file.
+    categories = [c.strip() for c in spec.get("commons_categories") or [] if isinstance(c, str) and c.strip()]
+    for category in dict.fromkeys([*([anchor["category"]] if anchor.get("category") else []), *categories]):
+        anchored.append(f"incategory:{quoted(category)}")
     if anchor.get("local_label"):
         anchored.append(quoted(anchor["local_label"]))
     # The topic's own searches keep their place first; the new ones follow.

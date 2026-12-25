@@ -198,7 +198,7 @@ _FULL = {"artist": "Jane Doe", "license_url": "https://creativecommons.org/licen
 @pytest.mark.parametrize("missing", ["artist", "license_url", "source_url"])
 @pytest.mark.parametrize("licence", ["CC BY 4.0", "CC BY-SA 4.0"])
 def test_a_cc_by_reference_without_its_full_credit_is_refused(tmp_path, monkeypatch, missing, licence):
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     p = _photo(tmp_path / "t" / "ref.jpg")
     entry = {"path": str(p), "title": "Antikythera mechanism, fragment A", "license": licence, **_FULL}
     refs, _ = image_gen.find_references(GEARS, TOPIC, [entry], tmp_path, remote=False)

@@ -147,7 +147,9 @@ def _reviewed_real(entry: dict[str, Any], folder: Path) -> Path | None:
 def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[dict[str, Any]], list[str]]:
     """([{"path", "entry", "words"}], why each other reviewed photo was left out): the photos a card may show."""
     from . import content_ledger
-    from .credits import pool_images, retired_licence
+    from .credits import pool_images, rights_gap
+    from .image_review import rights_held_text
+    from .run_cost import run_context
     folder = Path(config.ASSETS_DIR) / topic_id
     run_dir = _run_dir(run)
     # the Reel cover's hero and the photos the run's carousel draws (round 4, ruling F6: an undrawn carousel reserves
@@ -160,9 +162,6 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
         path = _reviewed_real(entry, folder)
         if path is None:
             continue
-        if retired_licence(entry, str(run.get("run_id") or "")):
-            left.append(f"{path.name}: it has a licence we no longer use (share-alike)")
-            continue
         sig = content_ledger.photo_signature(path)
         if sig and content_ledger._photo_hit(sig, own_index):
             left.append(f"{path.name}: the run's Reel cover or carousel shows it")
@@ -173,6 +172,11 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
             continue
         if not credit_complete(path):
             left.append(f"{path.name}: its credit has no page or licence address to give")
+            continue
+        with run_context(run.get("run_id")):   # the rule a video's own photos are counted by, as it stands in this run
+            gap = rights_gap(entry)
+        if gap:
+            left.append(f"{path.name}: {rights_held_text({gap: 1})}")
             continue
         out.append({"path": str(path), "entry": entry, "words": photo_words(entry)})
     return out, left

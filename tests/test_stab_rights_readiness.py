@@ -114,7 +114,7 @@ RECORDS = [
 @pytest.mark.parametrize("share_alike", [False, True])
 @pytest.mark.parametrize("index", range(len(RECORDS)))
 def test_the_render_time_rights_decision_is_unchanged(monkeypatch, share_alike, index):
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: share_alike)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: share_alike)
     rec = RECORDS[index]
     # Changed on purpose (next release, item (17)): a CC BY author is the name its credit prints (credits.named_author),
     # so an artist field naming no one ("  ", "Unknown artistUnknown artist") is held, as "Unknown" always was

@@ -27,7 +27,7 @@ def api_page(n, *args, **kwargs):
 
 @pytest.fixture(autouse=True)
 def share_alike(monkeypatch):
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)   # as where the held records are
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)   # as where the held records are
 
 
 # ------------------------------------------------------------- F1: the API's address of the same file has a query

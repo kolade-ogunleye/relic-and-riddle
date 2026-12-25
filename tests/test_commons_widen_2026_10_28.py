@@ -284,7 +284,7 @@ def test_the_beat_search_widens_within_the_topics_category_and_keeps_every_filte
     asked = _stub(monkeypatch, {'trench deepcategory:"Nazca lines"': 23})
     filtered = []
     monkeypatch.setattr(commons, "candidates", lambda pages, kw, sa: filtered.append((len(pages), kw)) or iter([]))
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")
     topic = {"id": "nazca", "title": "The Nazca Lines", "location": {"name": "Nazca Desert"}}
     beats = [{"text": f"Line {i}.", "start": i * 3.0, "end": i * 3.0 + 3} for i in range(5)]

@@ -1735,14 +1735,14 @@ def license_allowed(short_name: str, allow_share_alike: Optional[bool] = None) -
     return share_alike_kept() if allow_share_alike is None else allow_share_alike
 
 
-def share_alike_kept(run_id: str | None = None) -> bool:
+def share_alike_kept() -> bool:
     """Whether the run already has a CC BY-SA picture with its rights verified (its provenance.json): its Re-render
     then has the same photos to choose from. No other run places one: a new version (Regenerate) is a new run. The
-    rule is code, not a setting, so no .env line brings them back. `run_id`: the run in progress by default
+    rule is code, not a setting, so no .env line brings them back. The run is the one in progress
     (run_cost.run_context)."""
     from . import config
     from .run_cost import current_run_id
-    run_id = run_id or current_run_id()
+    run_id = current_run_id()
     if not run_id:
         return False
     try:
@@ -1753,10 +1753,10 @@ def share_alike_kept(run_id: str | None = None) -> bool:
         return False
 
 
-def retired_licence(record: dict[str, Any], run_id: str | None = None) -> bool:
+def retired_licence(record: dict[str, Any]) -> bool:
     """Whether a photo has a licence we no longer use for new videos (CC BY-SA), whoever added it: not in a run that
     already has such a picture."""
-    return is_share_alike(str(record.get("license") or "")) and not share_alike_kept(run_id)
+    return is_share_alike(str(record.get("license") or "")) and not share_alike_kept()
 
 
 def normalize(text: str) -> str:

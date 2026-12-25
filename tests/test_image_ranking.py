@@ -150,7 +150,7 @@ def test_namesakes_and_off_topic_fallbacks_are_refused(monkeypatch, tmp_path):
 
 
 def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path):
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     sa = page("Zhang Heng seismoscope share alike", 4000, 3000)
     sa["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"
     open_ = page("Zhang Heng seismoscope open", 3000, 2500)
@@ -179,7 +179,7 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
     `run`: makes the fetch itself, with the topic's search spec."""
     import json
 
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     pages = [page(f"Zhang Heng seismoscope {i}", 3000, 2500) for i in range(open_photos + sa_photos)]
     for share_alike in pages[open_photos:]:
         share_alike["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"

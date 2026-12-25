@@ -129,7 +129,14 @@ def test_a_photo_card_shows_none(pool, tmp_path, monkeypatch):
     monkeypatch.setattr("src.content_ledger.photo_signature", lambda path: None)
     monkeypatch.setattr("src.content_ledger.photo_in_use", lambda *a, **kw: "")
     fits, left = fb_photo_card.fitting_photos(None, {"run_id": "run_new"}, "stone")
-    assert len(fits) == 3 and len(left) == 2 and all("share-alike" in why for why in left)
+    assert len(fits) == 3 and len(left) == 2 and all("a licence we no longer use" in why for why in left)
+    record = tmp_path / "assets" / "stone" / "credits.json"
+    odd = json.loads(record.read_text(encoding="utf-8"))
+    odd["images"][4]["license"] = "CC-BY-SA-3.0"   # no search writes it so (review N6)
+    record.write_text(json.dumps(odd), encoding="utf-8")
+    fits, left = fb_photo_card.fitting_photos(None, {"run_id": "run_new"}, "stone")
+    assert len(fits) == 2 and "licence not accepted" in left[-1]
+    pool(alike=2, free=3)
     assert len(fb_photo_card.fitting_photos(None, {"run_id": _episode(tmp_path)}, "stone")[0]) == 5
 
 

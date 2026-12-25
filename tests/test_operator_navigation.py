@@ -182,7 +182,7 @@ def test_own_photo_needs_no_urls(db, tmp_path, monkeypatch):
 
 def test_share_alike_rule_and_release_obligation(monkeypatch, tmp_path):
     assert not credits.license_allowed("CC BY-SA 4.0")
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     assert credits.license_allowed("CC BY-SA 4.0") and credits.license_allowed("CC BY-SA 3.0")
     assert not credits.license_allowed("CC BY-SA 1.0")      # 1.0 does not allow a later-version adaptation
     ledger = tmp_path / "provenance.json"

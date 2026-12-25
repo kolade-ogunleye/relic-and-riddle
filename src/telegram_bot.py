@@ -2846,7 +2846,8 @@ class TelegramApprovalBot:
                     raise uncertain(f"Telegram {method} failed after an interrupted attempt: rate-limited") from None
                 raise
             except RuntimeError as e:
-                if isinstance(e, (TelegramTransient, TelegramEditUncertain)):   # a 5xx: it may have been done
+                # a 5xx: it may have been done. A 429 was not, but it is the same error here: one more wait at most
+                if isinstance(e, (TelegramTransient, TelegramEditUncertain)):
                     self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
                     raise uncertain(f"{e} (after an interrupted attempt)") from None
@@ -3532,11 +3533,13 @@ class TelegramApprovalBot:
         """The run's review is in the chat again: the items that asked for its Resend are done (QF-192: closed by the
         acknowledged delivery, never by the tap)."""
         from . import notifications as notes
-        for key in (f"undelivered:{run_id}", f"review-lost:{run_id}"):
+        for key in (f"undelivered:{run_id}", f"review-lost:{run_id}", f"redraw-refused:{run_id}"):
             notes.close_key(self.db, key, notes.RESOLVED)
         review_video_done(self.db, run_id)   # D-05: the card "Preparing the review video" promised is here
 
-    def _review_undelivered(self, run_id, reason, *, revision=None) -> None:
+    def _review_undelivered(self, run_id, reason, *, revision=None, key="undelivered") -> None:
+        """The item that offers Resend for review. `key`: "undelivered" ends the run's wait (_delivery_failed: no card
+        is in the chat); "redraw-refused" does not (the card is there, only its redrawing is refused)."""
         from . import notifications as notes
         if revision is not None:
             current = self.db.get_approval(run_id) or {}
@@ -3544,7 +3547,7 @@ class TelegramApprovalBot:
                 return
         notes.say(self.notify, f"⚠️ <b>Review not delivered</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                   "Approval is unavailable until the review is delivered.\n" + html.escape(plain_reason(reason, 300)),
-                  group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
+                  group="needs", key=f"{key}:{run_id}", run=run_id, replace=True,
                   subject=self.db.run_label(run_id),
                   buttons=[{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}])
 

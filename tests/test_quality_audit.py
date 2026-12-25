@@ -297,37 +297,6 @@ def test_audit_carousel_slides(tmp_path):
     assert any(i["type"] == "blank_slide" for i in res_blank["issues"])
 
 
-def test_audit_story_cards(tmp_path):
-    auditor = QualityAuditor()
-
-    # 1. Missing stories
-    res_empty = auditor.audit_story_cards(tmp_path)
-    assert res_empty["certified"] is False
-    assert any(i["type"] == "missing_stories" for i in res_empty["issues"])
-
-    # 2. Valid story frames (1080x1920)
-    story_dir = tmp_path / "stories"
-    story_dir.mkdir()
-    for idx in range(1, 4):
-        img = Image.new("RGB", (1080, 1920), color=(20, 24, 32))
-        d = ImageDraw.Draw(img)
-        d.rectangle([100, 200, 800, 1000], fill=(50, 50, 70))
-        d.text((200, 500), f"Valid Story Card {idx}", fill=(255, 215, 0))
-        img.save(story_dir / f"story_{idx}_card.jpg")
-
-    res_valid = auditor.audit_story_cards(tmp_path)
-    assert res_valid["certified"] is True
-    assert res_valid["score"] == 100
-    assert res_valid["cards_audited"] == 3
-
-    # 3. Blank card
-    blank = Image.new("RGB", (1080, 1920), color=(0, 0, 0))
-    blank.save(story_dir / "story_4_blank.jpg")
-    res_blank = auditor.audit_story_cards(story_dir)
-    assert res_blank["certified"] is False
-    assert any(i["type"] == "blank_card" for i in res_blank["issues"])
-
-
 def test_audit_thumbnails(tmp_path):
     auditor = QualityAuditor()
 

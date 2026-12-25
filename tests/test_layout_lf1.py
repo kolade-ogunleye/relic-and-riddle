@@ -1,24 +1,7 @@
 """Layout post-merge fix row LF1 (lander ruling on the early read, 2026-12-02): the deck's band tops, the photo
-window's top edge (the Story body the copy budget withheld is drawn since U-20)."""
-import json
-
-from tests.test_layout_c8_r3 import SLIDE, _photo
+window's top edge."""
+from tests.test_layout_c8_r3 import _photo
 from src import subject_region as sr
-
-
-def test_a_story_body_is_drawn_and_no_frame_records_it_withheld(db, tmp_path, monkeypatch, curated_payload):
-    # U-20 (2026-12-08): a run's Story draws every signed body; nothing on the card's drawn-without ledger says one
-    # was withheld (Nazca 1796654372: both frames' bodies were withheld by round 6's budget)
-    from main import PipelineCoordinator
-    from tests.test_qf65c_illustration_stills import _make_run
-
-    photo = _photo(tmp_path)
-    monkeypatch.setattr(PipelineCoordinator, "_prepare_images", staticmethod(lambda media, hero, run: (media, hero, 0)))
-    script = dict(curated_payload, story_slides=[SLIDE, SLIDE], caption="Story.", topic_id="01_topic")
-    run_dir = _make_run(db, tmp_path, monkeypatch, script, [photo], photo)
-    assert not [r for r in script.get("layout_holds", []) if "Story frame" in str(r.get("surface"))]
-    layout = json.loads((run_dir / "stories" / "layout.json").read_text(encoding="utf-8"))
-    assert layout and all(e["body_drawn"] == e["body_source"] == " ".join(SLIDE["body"].split()) for e in layout)
 
 
 # ---------------------------------------------------------------- item 1: two band tops per ratio, by construction

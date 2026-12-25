@@ -79,8 +79,6 @@ def test_the_reel_box_is_the_shared_organic_rectangle_with_a_240px_caption_band(
     assert safe_zones.caption_band_top() == REEL_RECT[3] - 240 == 1130
     assert safe_zones.graphics_box() == (113, 288, 848, GRAPHICS_FOOT)
     assert CAPTION_MARGIN_V == H - REEL_RECT[3] == 550
-    # the Stories keep their own (Meta) profile: the Reel screenshots say nothing about the Story viewer
-    assert safe_zones.safe_box("story") == (65, 269, 1015, 1248)
     # the graphics read the same statement: their text box and shared inset edges sit inside the organic box
     # freeze lane A cycle 3 (panel 4 MG-1): the 9:16 text column is the Reel box inset by safe_zones.TEXT_INSET
     col = safe_zones.text_box("reel", W, H)

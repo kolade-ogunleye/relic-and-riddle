@@ -20,6 +20,7 @@ from .credits import sha256_file, text_sha256s
 from .trace_check import surfaces, SYSTEM, EVIDENCE_SYSTEM
 from .reference_facts import selected_reference, REFERENCE_FILE
 from .operator_jobs import Refusal
+from .story_retired import signed_pairs
 
 
 def _digests(path):
@@ -34,7 +35,7 @@ def review_rules_fingerprint():
 
 
 def public_fingerprint(payload):
-    return fingerprint([(where, " ".join(text.split())) for where, text in surfaces(payload)])
+    return fingerprint([(where, " ".join(text.split())) for where, text in signed_pairs(payload, surfaces(payload))])
 
 
 _RUN_KEYS = ("model", "passed", "audits", "summary")

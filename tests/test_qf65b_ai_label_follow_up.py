@@ -1,6 +1,6 @@
 """QF-65b: QF-65a's follow-ups.
 
-- A Story frame or carousel slide with no record (a run made before still records) was sent to Facebook, which has no
+- A carousel slide with no record (a run made before still records) was sent to Facebook, which has no
   AI label for photo posts, whatever its run showed. Operator decision 2026-11-12 (fail closed): such a still is judged
   by its run's video (the master's scenes, the picture check's illustrated beats) and kept off Facebook unless every
   one of them traces to real media. Instagram's label is set for it as before.
@@ -27,11 +27,11 @@ def run_db(db):
 
 def _bare_stills(run: Path, kind: str, n: int = 2) -> list[str]:
     """Stills with no record beside them (no still_layout.json), as a run made before still records has them."""
-    folder = run / ("stories" if kind == "story" else "carousel")
+    folder = run / "carousel"
     folder.mkdir(parents=True, exist_ok=True)
     out = []
     for i in range(1, n + 1):
-        p = folder / (f"story_{i:02d}.jpg" if kind == "story" else f"carousel_slide_{i:02d}.jpg")
+        p = folder / f"carousel_slide_{i:02d}.jpg"
         p.write_bytes(FAKE_JPEG + p.name.encode())
         out.append(str(p))
     return out
@@ -47,33 +47,31 @@ def _platforms(sent):
     return sorted(v for s in sent for k, v in s["data"] if k == "platform[]")
 
 
-@pytest.mark.parametrize("kind", ["story", "carousel"])
 @pytest.mark.parametrize("video", ["motion", "illustration", "hook", "no video record"])
 def test_a_still_without_a_record_from_a_run_whose_video_is_not_wholly_real_is_kept_off_facebook(
-        tmp_path, run_db, monkeypatch, kind, video):
+        tmp_path, run_db, monkeypatch, video):
     if video == "no video record":
         run = tmp_path / "output" / "run_x"
         run.mkdir(parents=True)
     else:
         run, _, _ = _run(tmp_path, video)
-    stills = _bare_stills(run, kind)
+    stills = _bare_stills(run, "carousel")
     sent = _capture(monkeypatch)
-    res = _publish(run_db, kind, stills, platforms=["instagram", "facebook"])
+    res = _publish(run_db, "carousel", stills, platforms=["instagram", "facebook"])
     assert res["status"] == "published" and "facebook" in res.get("held_platforms", {})
-    assert _platforms(sent) == ["instagram"] * (2 if kind == "story" else 1)
+    assert _platforms(sent) == ["instagram"]
     assert all(("is_ai_generated", "true") in s["data"] for s in sent)
     why = res.get("held_platforms", {}).get("facebook", "")
     assert "a still with no record" in why
     assert ("no video record" in why) if video == "no video record" else ("from a video" in why)
 
 
-@pytest.mark.parametrize("kind", ["story", "carousel"])
-def test_a_still_without_a_record_from_a_wholly_real_video_still_goes_to_facebook(tmp_path, run_db, monkeypatch, kind):
+def test_a_still_without_a_record_from_a_wholly_real_video_still_goes_to_facebook(tmp_path, run_db, monkeypatch):
     """Option B, not a blanket hold: the run's video traces wholly to real media (a credited photo's parallax clip and
     our own graphic), so its record-less stills are posted to Facebook; Instagram still carries the label (fail
     closed: the stills themselves cannot be traced)."""
     run, _, _ = _run(tmp_path)
-    stills = _bare_stills(run, kind, 2 if kind == "story" else 12)
+    stills = _bare_stills(run, "carousel", 12)
     sent, counts = _capture(monkeypatch), []
     record = requests.post
 
@@ -81,18 +79,18 @@ def test_a_still_without_a_record_from_a_wholly_real_video_still_goes_to_faceboo
         counts.append(len(files or []))
         return record(url, headers=headers, data=data, files=files, timeout=timeout)
     monkeypatch.setattr(requests, "post", counting)
-    res = _publish(run_db, kind, stills, platforms=["instagram", "facebook"])
+    res = _publish(run_db, "carousel", stills, platforms=["instagram", "facebook"])
     assert res["status"] == "published" and "held_platforms" not in res
     assert "facebook" in _platforms(sent)
     assert all(("is_ai_generated", "true") in s["data"] for s in sent if ("platform[]", "instagram") in s["data"])
-    if kind == "carousel":   # Instagram's ten, Facebook's grid of five (as test_publisher's carousel had them)
-        assert [_platforms([s]) for s in sent] == [["instagram"], ["facebook"]] and counts == [10, 5]
+    # Instagram's ten, Facebook's grid of five (as test_publisher's carousel had them)
+    assert [_platforms([s]) for s in sent] == [["instagram"], ["facebook"]] and counts == [10, 5]
 
 
-def test_a_facebook_only_story_without_a_record_from_an_ai_video_is_not_sent(tmp_path, run_db, monkeypatch):
+def test_a_facebook_only_carousel_without_a_record_from_an_ai_video_is_not_sent(tmp_path, run_db, monkeypatch):
     run, _, _ = _run(tmp_path, "motion")
     sent = _capture(monkeypatch)
-    res = _publish(run_db, "story", _bare_stills(run, "story", 1), platforms=["facebook"])
+    res = _publish(run_db, "carousel", _bare_stills(run, "carousel", 1), platforms=["facebook"])
     assert res["status"] == "failed" and sent == [] and "facebook" in res.get("held_platforms", {})
 
 
@@ -118,14 +116,14 @@ def test_the_review_card_says_an_older_run_s_stills_are_kept_off_facebook(tmp_pa
     from src import publishable
     from src.telegram_bot import _ai_label_line
     run, master, cover = _run(tmp_path, "motion")
-    _bare_stills(run, "story")
+    _bare_stills(run, "carousel")
     record = publishable.card_record({"topic_id": "topic", "title": "T", "caption": "c"}, types.SimpleNamespace(),
                                      run_dir=run, master=master, cover=cover)
     assert record["ai_label_photos"].get("facebook_hold") is True
-    assert "Stories/carousel kept off Facebook" in _ai_label_line(record, brief=True)
+    assert "carousel kept off Facebook" in _ai_label_line(record, brief=True)
     whole = _ai_label_line(record)
-    assert "Stories/carousel: AI label on Instagram; not posted to Facebook" in whole
-    assert "a still with no record (story_01.jpg) from a video showing AI media" in whole
+    assert "Carousel: AI label on Instagram; not posted to Facebook" in whole
+    assert "a still with no record (carousel_slide_01.jpg) from a video showing AI media" in whole
 
 
 def test_a_real_photo_still_with_its_record_is_not_held(tmp_path, run_db, monkeypatch):

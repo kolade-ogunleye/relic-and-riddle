@@ -518,7 +518,7 @@ def begin_field(text: str) -> None:
 
 @contextmanager
 def surface(where: str):
-    """What this thread is drawing ("Story frame 2", "cover", "end card", "graphic map", "design card chapter",
+    """What this thread is drawing ("cover", "end card", "graphic map", "design card chapter",
     "carousel slide 3", "captions"): every glyph event inside is labelled with it, for the review card."""
     before = (getattr(_FIELD, "where", None), getattr(_FIELD, "text", None))
     _FIELD.where, _FIELD.text = where, None

@@ -11,8 +11,8 @@ made again (REMAKE_REUSES), and a run that can still be approved or posted keeps
 run with a live booking (pending, waiting, blocked, or one whose outcome is unknown), an
 open review, a Re-render or new version queued, or any other status (being made, a dry run, scheduled, approved) is
 never touched by any clean-up. Masters, narration, music bed, captions, covers,
-Stories, carousel slides, provenance and every rights record are never freed, for any run: they are what the release
-gate checks and what a dispute needs.
+carousel slides, an earlier release's Story pictures, provenance and every rights record are never freed, for any
+run: they are what the release gate checks and what a dispute needs.
 
 A run's age is from when its status last changed (runs.updated_at); a folder with no run record goes by its own
 modification time. A run folder, or an intermediate, that is a link or junction is never cleaned through.

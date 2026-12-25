@@ -13,7 +13,7 @@ finding 9: drawable() once deleted glyphs while the records still held the signe
   so only the letters decide. A word that is not in the pixels is a text_identity finding.
 - Overruns, cuts and safe zones are judged on the boxes found in the pixels: text_cut (a word crossing the frame
   edge: the edge is inside a word), safe_zone (the repo's safe-zone table, safe_zones: the Reel box and graphics box
-  for 9:16 graphics, the Story box, the cover's centre square), overlap (two fields' inks over each other in a still).
+  for 9:16 graphics, the cover's centre square), overlap (two fields' inks over each other in a still).
 - Contrast is measured on the pixels with the found glyph masks (typography.ring_contrast, WCAG AA 4.5:1, QF-88);
   essential marks keep their recorded 3:1 measure (WCAG 1.4.11) as a record-basis check.
 - The records are kept as a cross-check: a record box away from where the pixels put its text, or record text that is
@@ -115,7 +115,7 @@ class Frame:
     name: str                                  # stable id: the frame's path relative to the set
     kind: str                                  # still | graphic | card | caption | master | unreadable
     size: tuple[int, int]
-    deliverable: str                           # reel | story | cover | carousel | wide | none
+    deliverable: str                           # reel | cover | carousel | wide | none
     image: Path | None = None
     expect: list[dict[str, Any]] | None = None    # [{"field", "text", "truth"}]; None: no truth given
     elements: list[dict[str, Any]] = field(default_factory=list)  # the record: [{"name", "box", "text"?, ...}]
@@ -139,8 +139,6 @@ def _rel(p: Path, root: Path) -> str:
 
 def _deliverable_of(kind: str, size: tuple[int, int]) -> str:
     k = (kind or "").lower()
-    if "story" in k:
-        return "story"
     if "cover" in k or "thumb" in k:
         return "cover" if size[1] > size[0] else "wide"
     if "carousel" in k or "slide" in k or "gallery" in k:
@@ -151,23 +149,8 @@ def _deliverable_of(kind: str, size: tuple[int, int]) -> str:
 
 
 # The recipe fields each still renderer draws (its inputs: the truth for a real run's stills).
-RECIPE_FIELDS = {"multi_format.redraw_story_frame": ("slide", ("kicker", "line1", "line2", "body")),
-                 "multi_format.redraw_carousel_slide": ("card", ("heading", "title", "body", "kicker", "subtitle")),
+RECIPE_FIELDS = {"multi_format.redraw_carousel_slide": ("card", ("heading", "title", "body", "kicker", "subtitle")),
                  "visual_engine.redraw_cover": ("copy", ("eyebrow", "title", "tagline", "line1", "line2"))}
-
-
-def story_truth(slide: dict[str, Any], index: int, count: int, poll: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """What a Story frame must show of its slide: kicker, title lines and body; on the frame that asks the poll (the
-    last, with two or more options) the body keeps only its context (its questions are the platform sticker's) and
-    the poll's question is the headline when the slide has none (the design rule, multi_format)."""
-    slide, poll = dict(slide or {}), poll or {}
-    if index == count - 1 and len(poll.get("options") or []) >= 2:
-        slide["body"] = " ".join(x for x in re.split(r"(?<=[.!?])\s+", str(slide.get("body") or ""))
-                                 if not x.rstrip().endswith("?"))
-        if poll.get("question") and not (str(slide.get("line1") or "").strip() or str(slide.get("line2") or "").strip()):
-            slide["line1"] = str(poll["question"])
-    return [{"field": n, "text": slide[n], "truth": "recipe", "caps": n in CAPS_BY_DESIGN}
-            for n in ("kicker", "line1", "line2", "body") if isinstance(slide.get(n), str) and tokens(slide[n])]
 
 
 # The cover's editorial rule (cover_design.must_withhold / withhold_figure, operator default round 3), modelled here
@@ -232,8 +215,6 @@ def cover_truth(copy: dict[str, Any], figure: dict[str, Any] | None) -> list[dic
 def expect_from_recipe(recipe: dict[str, Any]) -> list[dict[str, Any]]:
     """The truth of a still from its recipe (the renderer's inputs) under the documented editorial rules; [] when the
     renderer has no truth reader (a coverage finding)."""
-    if str(recipe.get("renderer", "")) == "multi_format.redraw_story_frame" and isinstance(recipe.get("slide"), dict):
-        return story_truth(recipe["slide"], int(recipe.get("index") or 0), int(recipe.get("count") or 0), recipe.get("poll"))
     if str(recipe.get("renderer", "")) == "visual_engine.redraw_cover" and isinstance(recipe.get("copy"), dict):
         return cover_truth(recipe["copy"], recipe.get("figure"))
     key, names = RECIPE_FIELDS.get(str(recipe.get("renderer", "")), (None, ()))
@@ -251,19 +232,16 @@ CAPS_BY_DESIGN = {"heading", "title", "kicker", "subtitle", "eyebrow", "line1", 
 
 
 def harness_recipe_truth(recipe: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The truth of a harness still from its kept recipe (story: its slide and poll; carousel: its card), or None."""
+    """The truth of a harness still from its kept recipe (a carousel's card), or None."""
     if recipe.get("renderer"):
         return expect_from_recipe(recipe) or None
-    if recipe.get("kind") == "story" and isinstance(recipe.get("slide"), dict):
-        return story_truth(recipe["slide"], int(recipe.get("index") or 0), int(recipe.get("count") or 0),
-                           recipe.get("poll"))
     if isinstance(recipe.get("card"), dict):
         return expect_from_recipe({"renderer": "multi_format.redraw_carousel_slide", "card": recipe["card"]}) or None
     return None
 
 
 def frames_from_still_layout(path: Path, root: Path) -> list[Frame]:
-    """Each still of a still_layout.json (Story frames, carousel slides, covers) as a Frame, with its truth from its
+    """Each still of a still_layout.json (carousel slides, covers) as a Frame, with its truth from its
     recipe (None when it has no recipe or its renderer has no truth reader: a coverage finding, never a pass); a
     cover's profile-grid tile (visual_engine.grid_crop: the cover's centre square) as a frame of its own."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -349,7 +327,7 @@ def frame_from_contrast(path: Path, root: Path) -> Frame | None:
                  nontext=nontext, source=_rel(path, root))
 
 
-_SKIP_DIRS = {"stage_cache", "audit", "qa_frames", "parallax", "beat_images", "__pycache__"}
+_SKIP_DIRS = {"stories", "stage_cache", "audit", "qa_frames", "parallax", "beat_images", "__pycache__"}
 GRAPHIC_KINDS = ("map",)      # the graphic kinds with a truth reader (lineage_truth)
 
 
@@ -373,7 +351,7 @@ NOT_GATED = (
      "and a clip with no poster record fails as unjudged media"),
     "map labels other than the place (seas, countries) and map label placement",
     ("text outside the truth's fields: text burned into the photograph (a source's licence banner), the licence "
-     "credit block, the masthead, a carousel's share line, Story poll option rows and the 'REPLY WITH A OR B' line "
+     "credit block, the masthead, a carousel's share line "
      "(extra words are looked for inside the truth's own recorded boxes and on its own lines only; QF-144 crops "
      "photo-borne banners at source)"),
     "the cover's badge copy and the thumbnail variants a/b/c (the harness renders covers without variants)",
@@ -451,8 +429,6 @@ def platform_box(deliverable: str, size: tuple[int, int], kind: str) -> tuple[in
     w, h = size
     if deliverable == "reel" and h > w:
         return safe_zones.graphics_box(w, h) if kind in ("graphic", "card") else safe_zones.safe_box("reel", w, h)
-    if deliverable == "story" and h > w:
-        return safe_zones.safe_box("story", w, h)
     if deliverable == "cover" and h > w:
         return safe_zones.cover_box(w, h)
     return None

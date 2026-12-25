@@ -82,19 +82,6 @@ PROFILES: Dict[str, DeliveryProfile] = {
         requires_provenance=True,
         platforms=["instagram_carousel", "facebook_post"],
     ),
-    "story_vertical": DeliveryProfile(
-        name="story_vertical",
-        aspect_ratio="9:16",
-        width=1080,
-        height=1920,
-        duration_min=0.0,
-        duration_max=0.0,
-        loop_seamless=False,
-        subtitle_style="none",
-        requires_youtube_thumbnail=False,
-        requires_provenance=True,
-        platforms=["instagram_story", "facebook_story"],
-    ),
 }
 
 # A distinct editorial length, rather than padding the standard Reel to imply

@@ -29,7 +29,7 @@ KEPT = ("review-card", "review-files", "review-copy", "review-assets", "review-p
 
 def put(db, namespace, key, value, *, files=None, conn=None):
     # QF-114: every card also binds the master's composition record and its provenance ledger as they are now, so a
-    # post can be checked against the review you approved (the fingerprint binds the copy, video, cover, Stories and
+    # post can be checked against the review you approved (the fingerprint binds the copy, video, cover and
     # carousel; these two records it does not). Recorded here, wherever a card is recorded.
     companion = {"review-card": "review-files", "review-media": "review-media-files"}.get(namespace)
     if companion and files is None and value:
@@ -255,7 +255,7 @@ NOT_APPROVED = "its review in Telegram is not approved"
 
 def publication_problem(db, run_id, *, require_approval: bool = False) -> str | None:
     """Why this run may not post as the review you approved, or None: the one reader of the approval's proof for
-    every publisher boundary (the Reel, its Stories and carousel, their retries, Post now, the booking, the Short and
+    every publisher boundary (the Reel, its carousel, their retries, Post now, the booking, the Short and
     the Facebook finishing steps). Missing evidence is never permission: a run reviewed in Telegram needs its
     approval, the card it was approved on, that card's complete file record and the copy the card showed, all
     matching what is on disk now. Only an approval with an explicit origin and no card (the command line's
@@ -290,7 +290,7 @@ def approved_card_problem(db, run_id, approval) -> str | None:
     except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
         return f"a file of the review you approved can no longer be read ({e})"
     if now != shown:
-        return "its video, cover, Stories, carousel or text changed after you approved the review"
+        return "its video, cover, carousel or text changed after you approved the review"
     changed = [name for name, digest in files.items() if current.get(name) != digest]
     if changed:
         return f"its {' and '.join(changed)} changed after you approved the review"
@@ -456,15 +456,14 @@ def review_fingerprint(db, run_id, *, assets=None, run=None, legacy=False):
         raise ValueError("This run has no review video")
     video = Path(run["master_video_path"])
     root = video.parent.resolve()
-    from .story_edit import UNFINISHED, whole
-    if not whole(run):   # fails closed: no delivery, no approval and no post of a half-made Story set (rc90)
-        raise ValueError(UNFINISHED)
     digest = hashlib.sha256(json.dumps(run.get("script_payload") or {}, sort_keys=True).encode())
     if assets is not None:
         assets["copy"] = digest.hexdigest()
     paths = {video, Path(run.get("thumbnail_cover_path") or root / "thumbnail_cover.jpg")}
     if (root / "review_proxy.mp4").is_file():
         paths.add(root / "review_proxy.mp4")
+    # The Story pictures of an episode an earlier release made (src/story_retired.py): its card was bound with them, so
+    # they stay in its fingerprint, posted nowhere; a run folder made since has none
     paths.update((root / "stories").glob("story_*.jpg"))
     from .carousel_lazy import PLAN, planned
     # A planned carousel (QF-81) is drawn after review, at its slot: its slides were never on the card and are bound

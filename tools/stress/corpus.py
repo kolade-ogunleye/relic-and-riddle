@@ -169,9 +169,6 @@ def measure() -> dict:
             heads["accented_headings"] += acc
             heads["carousel_two_word_plus_accent"] += acc and len(h.split()) >= 2
         f("carousel.count").add(" ".join("x" for _ in p.get("carousel_slides") or []))
-        for s in p.get("story_slides") or []:
-            for k in ("kicker", "line1", "line2", "body"):
-                f(f"story.{k}").add(s.get(k))
         for x in p.get("photo_labels") or []:
             f("photo_labels").add(x)
         text = str(p.get("narration_script") or "") or " ".join(str(a.get("narration_text") or "")

@@ -34,7 +34,7 @@ GROUPS = {
     "Diagnostics": [
         ("jobs", "Background jobs, with Cancel"),
         ("alerts", "Recent alerts"), ("activity", "What the operator did, with times"),
-        ("analytics", "Audience dashboard, every platform · [/analytics ig|fb|yt|ytlong|stories, "
+        ("analytics", "Audience dashboard, every platform · [/analytics ig|fb|yt|ytlong|carousels, "
                       "/analytics videos, /analytics N]"),
         ("improve", "Improvement proposals"), ("digest", "This week's digest"),
         ("accounts", "Check the publishing connections"),

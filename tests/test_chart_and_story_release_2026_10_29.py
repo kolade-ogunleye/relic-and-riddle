@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import audience, audience_chart, control, release
+from src import audience, audience_chart, control
 from src.control import make_command_handler
 from src.telegram_ui import BUTTON_LIMIT, HOME, SCREENS
 
@@ -108,46 +108,3 @@ def test_derived_reach_keeps_a_real_zero():
 
 
 # ------------------------------------------------------------------ 3. Story credits at release
-def _report(tmp_path, with_stories):
-    master = tmp_path / "run" / "master.mp4"
-    master.parent.mkdir(parents=True)
-    master.write_bytes(b"")
-    if with_stories:
-        (master.parent / "stories").mkdir()
-        Image.new("RGB", (108, 192), (20, 20, 20)).save(master.parent / "stories" / "story_01_hook.jpg")
-    return release.write_release_report({"master_video_path": str(master), "script_payload": {}}, dry_run=True)
-
-
-def test_a_run_without_stories_has_nothing_to_check(tmp_path):
-    report = _report(tmp_path, with_stories=False)
-    assert "story_credits" not in [c["name"] for c in report["checks"]]
-    assert release.story_credit_problems(tmp_path / "run") is None
-
-
-def test_a_story_frame_without_its_credit_record_blocks_release_in_plain_words(tmp_path):
-    report = _report(tmp_path, with_stories=True)
-    check = next(c for c in report["checks"] if c["name"] == "story_credits")
-    assert check["status"] == "fail"
-    problems = [p for p in release.release_problems(report, dry_run=True) if p.startswith("story_credits")]
-    assert problems == ["story_credits: Story frame 1: no record of its photo and credit "
-                        "(made before Story credits were drawn: redraw the Stories)"]
-
-
-def test_wrong_lines_and_low_contrast_read_as_plain_words(tmp_path, monkeypatch):
-    from src import multi_format
-    stories = tmp_path / "stories"
-    stories.mkdir()
-    for name in ("story_01_hook.jpg", "story_02_reveal.jpg", "story_03_question.jpg"):
-        (stories / name).write_bytes(b"")
-    found = {"credited": [], "problems": [
-        "story_01_hook.jpg: the frame credits ['Photo: A'], its photo needs ['Photo: B · CC BY 4.0', 'creativecommons.org/licenses/by/4.0']",
-        "story_02_reveal.jpg: the credit's contrast is 3.1:1, under 4.5:1",
-        "story_03_question.jpg: the frame credits None, its photo needs ['Photo: C']"]}
-    monkeypatch.setattr(multi_format, "story_credit_report", lambda frames: found)
-    assert release.story_credit_problems(tmp_path) == [
-        'Story frame 1: the frame credits "Photo: A", its photo needs "Photo: B · CC BY 4.0" / '
-        '"creativecommons.org/licenses/by/4.0"',
-        "Story frame 2: the credit's contrast is 3.1:1, under 4.5:1",
-        'Story frame 3: the frame credits nothing, its photo needs "Photo: C"']
-    monkeypatch.setattr(multi_format, "story_credit_report", lambda frames: {"credited": [{}], "problems": []})
-    assert release.story_credit_problems(tmp_path) == []   # every frame credited: the check passes

@@ -64,7 +64,6 @@ def main():
     visual = VisualEngine()
     cover, grid = visual.generate_thumbnails(photos[0], payload, root)
     multiformat = MultiFormatGenerator()
-    multiformat.generate_story_sequence(photos[0], payload, root, scene_images=photos)
     multiformat.generate_carousel_sequence(photos, payload, root)
     composer.export_subtitles_srt(words, root / "captions.srt")
     composer.export_subtitles_vtt(words, root / "captions.vtt")

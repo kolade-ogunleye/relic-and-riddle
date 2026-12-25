@@ -18,14 +18,11 @@ from src.multi_format import (
     diagram_poster,
     even_rag,
     facebook_pick,
-    gold_clash,
-    ground_energy,
     is_map_poster,
     poll_problems,
     slide_alt_text,
     slide_strength,
     standalone_problems,
-    story_figure,
     swipe_strip,
 )
 from src.typography import get_font
@@ -44,11 +41,6 @@ def _noise(path: Path, size=(1080, 1920), amp=90, base=(120, 110, 95), seed=1) -
     a = np.clip(np.array(base, np.float32) + rng.normal(0, amp, (size[1], size[0], 1)), 0, 255).astype(np.uint8)
     Image.fromarray(np.repeat(a, 3, axis=2) if a.shape[2] == 1 else a).save(path)
     return path
-
-
-def _story(tmp_path, slide, i, poll=None, photo=None):
-    photo = photo or _photo(tmp_path / f"s{i}.jpg", (120, 110, 95), (1080, 1920))
-    return M()._render_story_frame(photo, slide, i, 3, poll or {})
 
 
 COVER = {"heading": "THE EYE OF THE SAHARA",
@@ -316,18 +308,6 @@ def test_slide_ones_strip_is_skipped_where_its_text_reaches_the_edge(tmp_path) -
 POLL = {"question": "Best way to view the Eye?", "options": ["From Earth orbit", "Walking the ridges"]}
 
 
-def test_the_poll_frame_sets_its_own_lines_and_leaves_the_question_to_the_sticker(tmp_path) -> None:
-    slide = {"kicker": "SURFACE EXPLORATION", "line1": "ORBIT OR GROUND", "line2": "HOW TO VIEW IT",
-             "body": "Best way to view the Eye?"}
-    _, lay = _story(tmp_path, slide, 2, POLL)
-    titles = " ".join(p.text for n in ("title_1", "title_2") for p in lay.plates.get(n, []))
-    assert titles == "ORBIT OR GROUND HOW TO VIEW IT" and "EYE?" not in titles
-    assert lay.meta["poll_sticker_room"] and not lay.problems()
-    # a slide with no lines of its own still asks the poll's question
-    _, bare = _story(tmp_path, dict(slide, line1="", line2=""), 2, POLL)
-    assert "VIEW THE EYE?" in " ".join(p.text for n in ("title_1", "title_2") for p in bare.plates.get(n, []))
-
-
 def test_poll_problems_names_a_yes_no_poll() -> None:
     assert poll_problems({"question": "Would you hide underground for weeks?",
                           "options": ["Yes, safety first", "No, I need daylight"]}) == [
@@ -336,81 +316,8 @@ def test_poll_problems_names_a_yes_no_poll() -> None:
     assert poll_problems({"question": "Was it impact or uplift?", "options": ["Impact", "Uplift"]}) == []
 
 
-def test_a_yes_no_poll_draws_no_story_frame(tmp_path) -> None:
-    # Until QF-80 a yes/no poll was recorded beside the poll frame for the operator; the frame is no longer made.
-    photos = [_photo(tmp_path / f"p{i}.jpg", (90, 80, 70), (1080, 1920)) for i in range(3)]
-    payload = {"story_slides": [
-        {"kicker": "K", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."},
-        {"kicker": "K", "line1": "A CITY", "line2": "BELOW", "body": "Short."},
-        {"kicker": "K", "line1": "WOULD YOU HIDE", "line2": "DOWN THERE?", "body": "Context."}],
-        "poll": {"question": "Would you hide?", "options": ["Yes", "No"]}}
-    M().generate_story_sequence(photos[0], payload, tmp_path / "run", scene_images=photos)
-    manifest = json.loads((tmp_path / "run" / "companion_posting.json").read_text(encoding="utf-8"))
-    assert "story_poll_sticker" not in manifest and len(manifest["story_frames"]) == 2
-
-
-def test_a_span_is_the_reveals_hero_whole() -> None:
-    assert story_figure("ANCIENT ROCKS", "94–104 MILLION YEARS OLD") == {
-        "number": "94–104", "unit": "MILLION YEARS OLD", "qualifier": "", "title": "ANCIENT ROCKS", "span": True}
-    assert story_figure("A CITY", "BETWEEN 8 AND 9 KM WIDE")["number"] == "8–9"
-    assert story_figure("THE", "ROCKS 94–104 MILLION YEARS OLD") is None     # words before it: the title stays
-    assert story_figure("A CITY", "ABOUT 280 FT DEEP")["number"] == "280"           # a single figure as before
-
-
-def test_the_reveal_draws_a_span_whole_and_never_its_first_number(tmp_path) -> None:
-    slide = {"kicker": "WHEN", "line1": "ANCIENT ROCKS", "line2": "94-104 MILLION YEARS OLD", "body": "They cooled."}
-    _, lay = _story(tmp_path, slide, 1)
-    assert lay.plates["figure"][0].text == "94–104" and lay.meta["hero_figure"] == "94–104"
-    # cycle 0 round 8 (ruling 8): the unit gold with its number, the dimension word "OLD" bone, one baseline
-    units = lay.plates["figure_unit"]
-    assert [u.text for u in units] == ["MILLION YEARS", "OLD"] and units[0].xy[1] == units[1].xy[1]
-    assert units[0].fill == brand.GOLD and units[1].fill == brand.BONE and not lay.problems()
-
-
-def test_the_qualifier_sits_inline_on_the_numerals_baseline(tmp_path) -> None:
-    slide = {"kicker": "WHAT HE FOUND", "line1": "AN UNDERGROUND CITY", "line2": "~280 FEET DEEP", "body": "Stables."}
-    _, lay = _story(tmp_path, slide, 1)
-    q, fig, unit = (lay.plates[n][0] for n in ("figure_qualifier", "figure", "figure_unit"))
-    assert q.xy[1] == fig.xy[1]                                  # one baseline: "ABOUT 280"
-    assert q.box[2] < fig.box[0] and fig.xy[0] > multi_format.STORY_MARGIN
-    assert abs(unit.xy[0] - fig.xy[0]) <= 1                       # the unit under the numeral it measures
-    assert q.box[1] > fig.box[1]                                  # no qualifier line above the numeral
-    assert not lay.problems()
-
-
-@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
-def test_a_busy_ground_gets_a_deeper_scrim_and_a_flat_one_does_not(monkeypatch, tmp_path, trusted_subject) -> None:
-    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
-    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
-    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
-    trusted_subject("story")
-    slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE",
-             "body": "A colossal concentric formation marks the desert."}
-    _, flat = _story(tmp_path, slide, 0)
-    assert flat.ground["scrim_target"] == multi_format.STORY_SCRIM_STEPS[0]
-    busy = _noise(tmp_path / "busy.jpg")
-    _, lay = _story(tmp_path, slide, 0, photo=busy)
-    assert lay.ground["scrim_target"] < multi_format.STORY_SCRIM_STEPS[0]
-    assert lay.meta["ground"] == lay.ground and not lay.problems()
-
-
-def test_gold_type_on_a_gold_ground_is_shaded_or_set_in_bone(tmp_path) -> None:
-    im = Image.new("RGB", (400, 200), (230, 170, 40))
-    assert gold_clash(im, (50, 50, 350, 150)) > 0.9
-    assert gold_clash(Image.new("RGB", (400, 200), (40, 80, 160)), (50, 50, 350, 150)) == 0
-    assert ground_energy(Image.new("RGB", (400, 200), (90, 90, 90)), (50, 50, 350, 150)) == 0
-    slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE", "body": "Short."}
-    photo = _photo(tmp_path / "gold.jpg", (250, 190, 50), (1080, 1920))
-    _, lay = _story(tmp_path, slide, 0, photo=photo)
-    g = lay.ground
-    assert g["gold_to_bone"] or g["gold_clash"] < multi_format.GOLD_CLASH_SHARE
-    if g["gold_to_bone"]:
-        assert all(p.fill == brand.BONE for p in lay.plates["title_2"])
-    assert not lay.problems()
-
-
 def test_the_share_weight_is_one_step_above_the_text_weight() -> None:
-    assert multi_format.SHARE_WEIGHT == 700 > multi_format.STORY_BODY_WEIGHT == 600
+    assert multi_format.SHARE_WEIGHT == 700
 
 
 # ---------------------------------------------------------------- round 4 review fixes (2026-11-02)

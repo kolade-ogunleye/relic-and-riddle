@@ -4,20 +4,16 @@ src/audience.py
 How the published videos actually did, measured where the platforms measure it.
 
 Snapshots are taken 1, 3, 7 and 28 days after posting (Meta's insights can lag up to 48 hours,
-so the first one is a first look, not a verdict). A Story is measured once, STORY_SNAPSHOT_HOURS
-after posting: Instagram keeps story insights for 24 hours only (developers.facebook.com/docs/
-instagram-platform/reference/instagram-media/insights, "Story metrics are available for 24 hours",
-read 2026-10-28), so the 1-day snapshot always came too late (production, every story snapshot
-"HTTP 400", 2026-10-28). Sources, in order, for each post:
+so the first one is a first look, not a verdict). The Story pictures posted until 2026-12-24
+(src/story_retired.py) are measured no more; their rows stay. Sources, in order, for each post:
 - Instagram Graph API media insights (META_ACCESS_TOKEN, META_IG_ACCOUNT_ID): views, reach, average
-  watch time, skip rate in the first 3 seconds, shares, saves, likes, comments; for a Story views,
-  reach, shares, follows, profile visits, replies, navigation. Metrics Meta marks "in development"
+  watch time, skip rate in the first 3 seconds, shares, saves, likes, comments. Metrics Meta marks "in development"
   are requested one by one, so one unsupported metric never empties the rest.
 - Facebook video insights (META_PAGE_ACCESS_TOKEN, else META_ACCESS_TOKEN): plays, average time
   watched, retention curve, follows. As for Instagram, a batch Meta refuses is asked again one metric
   at a time, so one metric Meta retired never empties the rest.
-- Upload-Post post analytics (by the request id it published with): the fallback for Reels and
-  Stories and the source for YouTube (the Short and the documentary) and carousels.
+- Upload-Post post analytics (by the request id it published with): the fallback for Reels
+  and the source for YouTube (the Short and the documentary) and carousels.
 
 The Graph needs the post's own id. Upload-Post publishes our Reels, and the direct publishers'
 post_ids were the only ids the Graph path ever read, so on production it never ran (2026-10-28:
@@ -25,9 +21,9 @@ every audience_metrics row came from "upload-post" though the Meta tokens are co
 is now found, in order: post_ids recorded by a direct publisher; the platform_post_id in the
 stored Upload-Post answer; Upload-Post's upload history by request id (docs.upload-post.com/api/
 upload-history, GET /api/uploadposts/history?request_id=); the id in the post URL (Facebook's
-/reel/<video id>); the account's recent media (Instagram /media or /stories, Facebook
+/reel/<video id>); the account's recent media (Instagram /media, Facebook
 /video_reels) matched by permalink, else by publication time. A found id is kept in
-audience_media_ids, so later snapshots (and an expired Story's) do not search again.
+audience_media_ids, so later snapshots do not search again.
 
 Every source's outcome is logged per post (info when it answered, a warning with the API's own
 message when not; tokens are redacted from every message) and kept in audience_sources, which
@@ -56,20 +52,12 @@ from .config import is_configured
 log = logging.getLogger(__name__)
 
 SNAPSHOTS = (("1d", 1), ("3d", 3), ("7d", 7), ("28d", 28))
-# A Story's one snapshot: late enough for most of its views, early enough that the 6-hourly collector
-# (main.py, minute 20) always has one pass before the 24-hour expiry. Instagram documents story
-# insights for 24 hours (developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights).
-STORY_SNAPSHOT = "story"
-STORY_SNAPSHOT_HOURS = 18
-STORY_LIFETIME_HOURS = 24
+STORY_SNAPSHOT = "story"   # the one snapshot of a Story picture (posted until 2026-12-24), in its stored row
 # developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights (read 2026-10-28):
 # REELS: views, reach, ig_reels_avg_watch_time, reels_skip_rate, shares, saved, likes, comments,
-# total_interactions; STORY: views, reach, shares, total_interactions, follows, profile_visits,
-# replies, navigation (impressions is deprecated for media made after 2 July 2024).
+# total_interactions (impressions is deprecated for media made after 2 July 2024).
 IG_METRICS = ("views", "reach", "ig_reels_avg_watch_time", "reels_skip_rate", "shares", "saved",
               "likes", "comments", "total_interactions")
-IG_STORY_METRICS = ("views", "reach", "shares", "total_interactions", "follows", "profile_visits",
-                    "replies", "navigation")
 # A carousel album is FEED media (media_type CAROUSEL_ALBUM; instagram-media reference, read 2026-11-11): its
 # insights are the FEED ones (its child photos have none). QF-81: carousels were never measured from the Graph.
 IG_CAROUSEL_METRICS = ("views", "reach", "saved", "shares", "likes", "comments", "total_interactions")
@@ -81,11 +69,11 @@ FB_METRICS = ("blue_reels_play_count", "fb_reels_total_plays",
               "post_video_avg_time_watched", "post_video_followers", "post_video_retention_graph")
 MIN_FOR_PATTERNS = 12
 PUBLISHED_CHANNELS = ("upload-post", "instagram-graph", "facebook-page", "youtube-shorts",
-                      "upload-post:carousel", "upload-post:story")
+                      "upload-post:carousel")
 VIDEO_PLATFORMS = ("instagram", "facebook", "youtube")
 # How far a post's own timestamp may lie from our publication record (written after Upload-Post's
 # asynchronous upload finished) for a timestamp match.
-MATCH_WINDOW = {"reel": timedelta(minutes=45), "story": timedelta(minutes=20)}
+MATCH_WINDOW = timedelta(minutes=45)
 GRAPH = "https://graph.facebook.com"
 
 
@@ -160,10 +148,6 @@ def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = N
 
 
 # ------------------------------------------------------------------ ids
-def _is_story(label: str) -> bool:
-    return "_story" in label
-
-
 def _result_rows(res: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The per-platform rows of a stored Upload-Post answer (status or synchronous form)."""
     rows: List[Dict[str, Any]] = []
@@ -267,18 +251,17 @@ def _fb_token() -> str:
     return config.META_PAGE_ACCESS_TOKEN or config.META_ACCESS_TOKEN or ""
 
 
-def instagram_media_id(post: Dict[str, Any], posted: Optional[datetime] = None, story: bool = False,
+def instagram_media_id(post: Dict[str, Any], posted: Optional[datetime] = None,
                        taken: Optional[set] = None, carousel: bool = False) -> Tuple[Optional[str], str]:
     """(IG media id, how it was found) from the stored answer, else the account's recent media
-    (/media for a Reel or, `carousel`, a carousel album; /stories for a live Story) by permalink shortcode,
+    (/media, for a Reel or, `carousel`, a carousel album) by permalink shortcode,
     else by publication time."""
     stored = stored_post_id(post, "instagram")
     if stored:
         return stored, "stored publish response"
     if not _ig_configured():
         return None, "not configured (META_ACCESS_TOKEN, META_IG_ACCOUNT_ID)"
-    edge = "stories" if story else "media"
-    body = _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_IG_ACCOUNT_ID}/{edge}",
+    body = _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_IG_ACCOUNT_ID}/media",
                 {"fields": "id,permalink,timestamp,media_product_type,media_type", "limit": 50,
                  "access_token": config.META_ACCESS_TOKEN})
     media = body.get("data") or []
@@ -289,11 +272,11 @@ def instagram_media_id(post: Dict[str, Any], posted: Optional[datetime] = None, 
         hit = next((m for m in media if f"/{shortcode}" in (m.get("permalink") or "")), None)
         if hit:
             return str(hit["id"]), "graph permalink"
-    pool = media if story or carousel else [m for m in media if m.get("media_product_type") in ("REELS", None)]
-    hit = _nearest(pool, posted, MATCH_WINDOW["story" if story else "reel"], taken or set(), "timestamp")
+    pool = media if carousel else [m for m in media if m.get("media_product_type") in ("REELS", None)]
+    hit = _nearest(pool, posted, MATCH_WINDOW, taken or set(), "timestamp")
     if hit:
         return str(hit["id"]), "graph timestamp"
-    return None, f"no {edge} item matched (of {len(media)} recent)"
+    return None, f"no media item matched (of {len(media)} recent)"
 
 
 def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = None,
@@ -309,7 +292,7 @@ def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = Non
         return None, "not configured (META_PAGE_ACCESS_TOKEN, META_PAGE_ID)"
     body = _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_PAGE_ID}/video_reels",
                 {"fields": "id,created_time,permalink_url", "limit": 25, "access_token": _fb_token()})
-    hit = _nearest(body.get("data") or [], posted, MATCH_WINDOW["reel"], taken or set(), "created_time")
+    hit = _nearest(body.get("data") or [], posted, MATCH_WINDOW, taken or set(), "created_time")
     return (str(hit["id"]), "graph timestamp") if hit else (None, "no Page reel matched")
 
 
@@ -339,13 +322,13 @@ def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tup
     return {k: v for k, v in out.items() if k and v is not None}, errors
 
 
-def instagram_insights(media_id: str, story: bool = False, carousel: bool = False) -> Dict[str, Any]:
+def instagram_insights(media_id: str, carousel: bool = False) -> Dict[str, Any]:
     """The media's insights; raises RuntimeError (Meta's own message) when none could be read."""
-    metrics = IG_STORY_METRICS if story else IG_CAROUSEL_METRICS if carousel else IG_METRICS
+    metrics = IG_CAROUSEL_METRICS if carousel else IG_METRICS
     out, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{media_id}/insights", metrics,
                             config.META_ACCESS_TOKEN, "IG")
     if not out:
-        # Meta: unavailable insights are an empty data set, not 0; a story under 5 viewers is error #10.
+        # Meta: unavailable insights are an empty data set, not 0.
         raise RuntimeError(errors[0] if errors else "no insights returned yet (Meta can lag up to 48 hours)")
     out["media_id"] = media_id
     return out
@@ -388,17 +371,17 @@ def upload_post_analytics(request_id: str, platform: Optional[str] = None) -> Di
 def targets(pub: Dict[str, Any], run: Dict[str, Any]) -> List[Tuple[str, str, Optional[str]]]:
     """What one publication is measured as: (label stored as its platform, Upload-Post request id,
     platform filter). A Reel is instagram + facebook, its Short youtube, a documentary youtube, a
-    carousel <platform>_carousel and each Story frame <platform>_story<part>."""
+    carousel <platform>_carousel."""
     channel, res, run_id = pub["channel"], pub["response"], pub["run_id"]
     rid = res.get("request_id") or (res.get("raw") or {}).get("request_id") or run_id
     if channel == "youtube-shorts":   # the key its upload (or retry) went under; a row without one, the first key
         return [("youtube", str(res.get("request_id") or f"{run_id}:youtube-short"), "youtube")]
-    if channel.startswith("upload-post:"):
-        kind = channel.split(":", 1)[1]
+    if channel == "upload-post:carousel":
         if not res.get("request_id"):  # recorded before request ids were kept: nothing to look it up by
             return []
-        suffix = "carousel" if kind == "carousel" else f"story{res.get('part', 1)}"
-        return [(f"{p}_{suffix}", rid, p) for p in (res.get("platforms") or ["instagram", "facebook"])]
+        return [(f"{p}_carousel", rid, p) for p in (res.get("platforms") or ["instagram", "facebook"])]
+    if channel == "upload-post:story":   # measured no more (src/story_retired.py)
+        return []
     if run.get("content_format") == "deep_dive":
         return [("youtube", rid, "youtube")]
     if channel == "instagram-graph":
@@ -415,8 +398,7 @@ def _posted_at(created_at: str) -> datetime:
 
 
 def due_snapshots(db, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
-    """(publication, snapshot) pairs old enough with a target not yet measured: the earliest one each.
-    A Story's frames have one snapshot, STORY_SNAPSHOT, due STORY_SNAPSHOT_HOURS after posting."""
+    """(publication, snapshot) pairs old enough with a target not yet measured: the earliest one each."""
     ensure_schema(db)
     now = now or datetime.now(timezone.utc)
     with db._conn() as conn:
@@ -433,14 +415,8 @@ def due_snapshots(db, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
         pub = {"run_id": p["run_id"], "channel": p["channel"], "response": json.loads(p["response_payload_json"] or "{}"),
                "posted_at": posted.isoformat()}
         wanted = targets(pub, db.get_run(p["run_id"]) or {})
-        stories = [t for t in wanted if _is_story(t[0])]
-        others = [t for t in wanted if not _is_story(t[0])]
-        measured_before = {plat for run, plat, _snap in taken if run == p["run_id"]}  # pre-rc68 1d/3d rows
-        missing = [t for t in stories if (p["run_id"], t[0], STORY_SNAPSHOT) not in taken and t[0] not in measured_before]
-        if missing and now - posted >= timedelta(hours=STORY_SNAPSHOT_HOURS):
-            due.append({**pub, "snapshot": STORY_SNAPSHOT, "targets": missing})
         for name, days in SNAPSHOTS:
-            missing = [t for t in others if (p["run_id"], t[0], name) not in taken]
+            missing = [t for t in wanted if (p["run_id"], t[0], name) not in taken]
             if now - posted >= timedelta(days=days) and missing:
                 due.append({**pub, "snapshot": name, "targets": missing})
                 break  # one snapshot per publication per pass: the most overdue one
@@ -479,8 +455,7 @@ def _graph_id(db, label: str, item: Dict[str, Any], rid: str) -> Tuple[Optional[
         posted = _when(item.get("posted_at"))
         taken = {v for k, v in known.items() if k.split("_")[0] == base}
         if base == "instagram":
-            found, how = instagram_media_id(res, posted, story=_is_story(label), taken=taken,
-                                            carousel=label.endswith("_carousel"))
+            found, how = instagram_media_id(res, posted, taken=taken, carousel=label.endswith("_carousel"))
         elif base == "facebook":
             found, how = facebook_video_id_for(res, posted, taken=taken)
     if found:
@@ -495,10 +470,6 @@ def _graph_metrics(label: str, res: Dict[str, Any], db=None, item: Optional[Dict
     # Instagram's carousel album has Graph insights (QF-81); Facebook's multi-photo post stays with Upload-Post.
     if base not in ("instagram", "facebook") or label == "facebook_carousel":
         return None, "skipped: no Graph source for this post type"
-    if base == "facebook" and _is_story(label):
-        # Page stories: the Page Stories API lists them (developers.facebook.com/docs/page-stories-api) but
-        # documents no insights endpoint (checked 2026-10-28), so Upload-Post stays their only source.
-        return None, "skipped: Meta documents no insights for Page stories"
     if base == "instagram" and not _ig_configured():
         return None, "skipped: not configured (META_ACCESS_TOKEN, META_IG_ACCOUNT_ID)"
     if base == "facebook" and not is_configured(_fb_token()):
@@ -507,13 +478,12 @@ def _graph_metrics(label: str, res: Dict[str, Any], db=None, item: Optional[Dict
     if db is not None:
         media_id, how = _graph_id(db, label, item, rid)
     elif base == "instagram":
-        media_id, how = instagram_media_id(res, _when(item.get("posted_at")), story=_is_story(label),
-                                           carousel=label.endswith("_carousel"))
+        media_id, how = instagram_media_id(res, _when(item.get("posted_at")), carousel=label.endswith("_carousel"))
     else:
         media_id, how = facebook_video_id_for(res, _when(item.get("posted_at")))
     if not media_id:
         raise RuntimeError(f"post id not found ({how})")
-    data = (instagram_insights(media_id, story=_is_story(label), carousel=label.endswith("_carousel"))
+    data = (instagram_insights(media_id, carousel=label.endswith("_carousel"))
             if base == "instagram" else facebook_insights(media_id))
     return {"source": f"{base}-graph", **data}, f"ok (id {how})"
 
@@ -557,8 +527,7 @@ def _add_youtube_retention(data: dict[str, Any], res: dict[str, Any], item: dict
 def collect(db, now: Optional[datetime] = None) -> int:
     """Takes every due snapshot; returns how many rows were stored. Meta's Graph first, Upload-Post when
     the Graph cannot answer. A platform that cannot be measured is stored as unavailable (so it never
-    holds back the later snapshots); a network failure of the fallback is retried. A Story collected
-    after its 24 hours is recorded as expired, without asking an API that can no longer answer."""
+    holds back the later snapshots); a network failure of the fallback is retried."""
     now = now or datetime.now(timezone.utc)
     collected_at = now.isoformat()
     stored = 0
@@ -567,17 +536,9 @@ def collect(db, now: Optional[datetime] = None) -> int:
         rows: Dict[str, Dict[str, Any]] = {}
         outcomes: List[Tuple[str, str, str, str]] = []
         cache: Dict[tuple, Dict[str, Dict[str, Any]]] = {}
-        age = now - (_when(item.get("posted_at")) or now)
         try:
             for label, rid, platform in item["targets"]:
                 base = label.split("_")[0]
-                if _is_story(label) and age >= timedelta(hours=STORY_LIFETIME_HOURS):
-                    why = (f"story expired before it was measured ({age.total_seconds() / 3600:.0f} h after posting; "
-                           f"Meta keeps story insights {STORY_LIFETIME_HOURS} h)")
-                    rows[label] = {"source": "expired", "unavailable": why}
-                    outcomes.append((label, "expired", "failed", why))
-                    log.warning("Audience %s %s %s: %s", run_id, snapshot, label, why)
-                    continue
                 graph_error = ""
                 try:
                     data, outcome = _graph_metrics(label, res, db, item, rid)
@@ -1125,15 +1086,15 @@ SNAPSHOT_ORDER = {STORY_SNAPSHOT: 0, "1d": 1, "3d": 2, "7d": 3, "28d": 4}
 # content_format tells the Short from the documentary.
 CHANNELS = (("ig", "Instagram", "📸"), ("fb", "Facebook", "📘"), ("yt", "YouTube Shorts", "▶️"),
             ("ytlong", "YouTube long", "🎬"))
-EXTRAS = ("stories", "Stories & carousels", "🗂")
+EXTRAS = ("carousels", "Carousels", "🗂")   # with the rows of past Story posts, under their own names
 MIN_FOR_TREND = 3  # videos at the same snapshot before the newest is compared with the platform's median
 
 
 def channel_of(label: str, content_format: Optional[str]) -> str:
-    """The dashboard channel a stored platform label belongs to: ig, fb, yt, ytlong, or stories (Stories
-    frames and carousels)."""
+    """The dashboard channel a stored platform label belongs to: ig, fb, yt, ytlong, or carousels
+    (carousels, and past Story posts)."""
     if "_" in label:
-        return "stories"
+        return EXTRAS[0]
     if label == "youtube":
         return "ytlong" if content_format == "deep_dive" else "yt"
     return {"instagram": "ig", "facebook": "fb"}.get(label, label)
@@ -1198,7 +1159,7 @@ def dashboard(db) -> List[Dict[str, Any]]:
         channel = channel_of(r["platform"], v["format"])
         m = {**measures(json.loads(r["metrics_json"] or "{}"), v["duration_s"]),
              "source": r["source"], "fetched_at": r["fetched_at"]}
-        home = v["extras"].setdefault(r["platform"], {}) if channel == "stories" else v["channels"].setdefault(channel, {})
+        home = v["extras"].setdefault(r["platform"], {}) if channel == EXTRAS[0] else v["channels"].setdefault(channel, {})
         home[r["snapshot"]] = m
     return sorted(videos.values(), key=lambda v: v["posted_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
 

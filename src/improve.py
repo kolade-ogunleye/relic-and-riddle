@@ -65,14 +65,14 @@ REGENERATE_EFFECT = {**{r: "the script is revised for it" for r in SCRIPT_REASON
 
 # Problem text -> stable class. First match wins; unknown text falls back to "<area>.other".
 # Order matters (ledger audit, 2026-10-28): a repetition hint ("repeats the phrase ...; keeping every
-# disputed fact hedged") was filed as script.facts, a Story slide's line count ("rewrite it in about 9
+# disputed fact hedged") was filed as script.facts, a slide's line count ("rewrite it in about 9
 # words") and "emphasis_words needs 1-3 entries" as script.length, and "Narration ends on trailing word"
 # fell to script.other. The specific checks come first; length and facts last, by whole words.
 CLASS_PATTERNS: List[Tuple[str, str]] = [
     (r"^Payoff:", "script.payoff"),   # QF-15: before "hook" and "word", which its findings also say
     (r"^Hedge:", "script.hedge"),     # QF-16: before "facts" and "disputed", which its findings also say
     (r"^Caption break:", "script.caption_break"),   # QF-150: before "facts", "words" and the sentence it quotes
-    (r"^Drawn figure in ", "script.drawn_figure"),  # lane C cycle 4: before "poll", "story slide" and "facts"
+    (r"^Drawn figure in ", "script.drawn_figure"),  # lane C cycle 4: before "poll", the slides and "facts"
     (r"\bpoll\b", "script.poll"),
     (r"repeats the phrase|repeated phrase", "script.repetition"),
     (r"trailing word", "script.trailing_word"),
@@ -90,7 +90,7 @@ CLASS_PATTERNS: List[Tuple[str, str]] = [
     (r"emoji", "script.emoji"),
     (r"trope", "script.trope"),
     (r"machine-sounding|AI phrasing", "script.ai_phrasing"),
-    (r"story slides?\b|carousel slides?\b|carousel_caption", "script.slides"),
+    (r"carousel slides?\b|carousel_caption", "script.slides"),
     (r"when spoken|\bseconds\b|too long|too short|word count|\bwords\b", "script.length"),
     (r"\bhook\b", "script.hook"),
     (r"untrace|not traced|unsupported|disputed|\bfacts?\b", "script.facts"),
@@ -1236,7 +1236,7 @@ FINDING_NAMES = {"run.failed.ScriptUnavailableError": "Runs stopped: no usable s
                  "run.failed.audio_master": "Runs stopped: the audio could not meet its loudness limits",
                  "script.repetition": "Narration repeated a phrase",
                  "script.ending": "Narration's ending",
-                 "script.slides": "Story or carousel slide text",
+                 "script.slides": "Carousel slide text",
                  "video.picture_relevance": "Pictures that don't show what is said",
                  "video.text_mismatch": "On-screen text that differs from the narration",
                  "video.picture_text": "Pictures with printed text (placards, signs)",

@@ -397,21 +397,6 @@ def _body_gap_carousel():
     return g._content_frame(g._px(1440), False, 2)["heading_last"]
 
 
-def _body_gap_story():
-    import tempfile
-
-    from src.multi_format import MultiFormatGenerator
-    photo = Path(tempfile.gettempdir()) / "rr_probe_story_ground.png"
-    if not photo.exists():
-        Image.new("RGB", (1080, 1920), (40, 40, 44)).save(photo)
-    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
-    # the token moves the body where the body is drawn: the probe is a reveal frame, whose short body fits the budget
-    # (the hook's pointer leaves no room for a body)
-    _, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "K", "line1": "Old rooms", "line2": "under salt", "body": "A short body."}, 1, 2, {})
-    return min(p.xy[1] for p in lay.plates["body"]) - max(p.xy[1] for p in lay.plates["title_2"])
-
-
 def _lockup_ratio():
     from PIL import ImageDraw
 
@@ -580,7 +565,6 @@ TOKEN_PROBES = {   # token -> (an override value, a probe of the renderer that r
     "kicker.colour": ("TEAL", _carousel_kicker_pixels),
     "kicker.gap": (1.2, lambda: __import__("src.multi_format", fromlist=["x"]).kicker_gap(40)),
     "band.body_gap": (2.6, _body_gap_carousel),
-    "band.body_gap_tall": (2.4, _body_gap_story),
     "lockup.line_ratio": (1.4, _lockup_ratio),
     "card.tall_centre": (0.32, _card_centre),
     "motion.back": (4.0, _callout_ease),
@@ -656,7 +640,7 @@ def test_every_runtime_token_has_a_probe():
     assert set(TOKEN_PROBES) == set(brand_system.SYSTEM_TOKENS)
     assert not set(brand_system.SPEC) & set(brand_system.SYSTEM_TOKENS)
     with pytest.raises(ValueError, match="not runtime tokens"):
-        brand.DEFAULT_BRAND.derive("spec override", system={"lead.body": 0.5})
+        brand.DEFAULT_BRAND.derive("spec override", system={"lead.label": 0.5})
 
 
 @pytest.mark.parametrize("token", sorted(TOKEN_PROBES))

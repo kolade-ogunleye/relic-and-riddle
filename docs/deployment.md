@@ -104,7 +104,7 @@ production voices with ElevenLabs itself. Rules:
   What works is said where it is shown: a held Reel booking, or a finished dry
   run not yet posted (it is no longer offered Post for real), offers ♻️ Make a
   new version, which comes back for review; once the Reel is live, its later
-  steps (Facebook captions and cover, the Short and its thumbnail, Stories and
+  steps (Facebook captions and cover, the Short and its thumbnail, the
   carousel) say they are not done here (do them on the platform, or leave
   them). The settings key `migration:review-copy-digest` records the runs
   stamped and held.

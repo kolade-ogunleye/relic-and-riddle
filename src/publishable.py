@@ -415,15 +415,12 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
 
 
 def photo_posts(run_dir: Path | None) -> list[Path]:
-    """The Story frames and carousel slides a run would post (Stories: multi_format.story_posting_frames; a carousel:
-    at most 10 slides, Instagram's copy and Facebook's), for the card's AI-label line."""
+    """The carousel slides a run would post (at most 10, Instagram's copy and Facebook's), for the card's AI-label
+    line."""
     if run_dir is None or not Path(run_dir).is_dir():
         return []
-    from .multi_format import story_posting_frames
-    stories = [Path(p) for _, p in story_posting_frames(sorted(str(p) for p in (Path(run_dir) / "stories").glob("story_*.jpg")))]
-    slides = [p for folder in ("carousel", "carousel_fb")
-              for p in sorted((Path(run_dir) / folder).glob("carousel_slide_*.jpg"))[:10]]
-    return stories + slides
+    return [p for folder in ("carousel", "carousel_fb")
+            for p in sorted((Path(run_dir) / folder).glob("carousel_slide_*.jpg"))[:10]]
 
 
 def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,

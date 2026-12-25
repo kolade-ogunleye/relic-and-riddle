@@ -166,48 +166,6 @@ def test_graph_first_then_upload_post_with_the_apis_own_message_logged(db, meta,
     assert IG_TOKEN not in text and PAGE_TOKEN not in text
 
 
-def test_a_story_is_measured_before_it_expires_and_said_expired_after(db, meta, monkeypatch):
-    story = lambda part: {"request_id": f"run_s-story-{part}", "part": part, "platforms": ["instagram", "facebook"],
-                          "post_urls": {"instagram": "https://www.instagram.com/stories/relic_and_riddle/"}}
-    posted = NOW - timedelta(hours=19)
-    publish(db, "run_s", "upload-post:story", story(1), posted)
-    publish(db, "run_s", "upload-post:story", story(2), posted + timedelta(minutes=2))
-
-    # Not due before STORY_SNAPSHOT_HOURS; due after, as the "story" snapshot (never 1d).
-    assert audience.due_snapshots(db, now=posted + timedelta(hours=10)) == []
-    due = audience.due_snapshots(db, now=NOW)
-    assert {d["snapshot"] for d in due} == {"story"} and len(due) == 2
-
-    stories = {"data": [{"id": "s1", "timestamp": (posted - timedelta(seconds=40)).isoformat()},
-                        {"id": "s2", "timestamp": (posted + timedelta(minutes=2, seconds=-30)).isoformat()}]}
-    story_insights = lambda u, p: (
-        {"data": [{"name": "views", "values": [{"value": 55 if "/s1/" in u else 41}]},
-                  {"name": "reach", "values": [{"value": 50}]}]}
-        if set(p["metric"].split(",")) == set(audience.IG_STORY_METRICS) else Resp({"error": {"message": "x"}}, 400))
-    calls = route(monkeypatch, {("/uploadposts/history", None): {"history": []},
-                                ("/17840000000000001/stories", None): stories,
-                                ("/insights", None): story_insights,
-                                ("/uploadposts/post-analytics/", None): lambda u, p: {"platforms": {
-                                    "facebook": {"success": True, "post_metrics": {"views": 12}}}}})
-    assert audience.collect(db, now=NOW) == 4
-    got = rows(db)
-    assert got[("instagram_story1", "story")][1]["views"] == 55 and got[("instagram_story1", "story")][1]["media_id"] == "s1"
-    assert got[("instagram_story2", "story")][1]["media_id"] == "s2"  # each frame its own story
-    assert got[("facebook_story1", "story")][0] == "upload-post"  # Meta documents no Page story insights
-    assert not any("/media" in u for u, _ in calls)
-    assert audience.due_snapshots(db, now=NOW + timedelta(days=30)) == []  # one snapshot per story, done
-
-
-def test_a_story_collected_after_24_hours_is_recorded_expired_without_any_call(db, meta, monkeypatch):
-    publish(db, "run_x", "upload-post:story", {"request_id": "run_x-story-1", "part": 1, "platforms": ["instagram"]},
-            NOW - timedelta(hours=30))
-    calls = route(monkeypatch, {})
-    assert audience.collect(db, now=NOW) == 1
-    source, data = rows(db)[("instagram_story1", "story")]
-    assert source == "expired" and "expired" in data["unavailable"] and "HTTP 400" not in data["unavailable"]
-    assert calls == []
-
-
 def test_the_sources_health_says_who_answered_for_each_platform(db, meta, monkeypatch):
     res = {"post_urls": REEL_URLS, "raw": {"results": [{"platform": "instagram", "success": True, "platform_post_id": "999"}]}}
     publish(db, "run_f", "upload-post", res, NOW - timedelta(days=1, hours=1))
@@ -246,3 +204,18 @@ def test_no_token_ever_reaches_a_log_or_the_database(db, meta, monkeypatch, capl
         assert secret not in caplog.text and secret not in stored
     assert "access_token=***" in caplog.text
     assert audience.due_snapshots(db, now=NOW)  # still due: nothing stored as measured
+
+
+def test_a_past_story_post_keeps_its_row_and_is_measured_no_more(db, meta, monkeypatch):
+    """Story images are retired (2026-12-24): one posted before is never asked for again, and what was measured stays."""
+    posted = NOW - timedelta(hours=19)
+    publish(db, "run_s", "upload-post:story", {"request_id": "run_s-story-1", "part": 1,
+                                               "platforms": ["instagram", "facebook"]}, posted)
+    audience.ensure_schema(db)
+    with db._conn() as conn:
+        conn.execute("INSERT INTO audience_metrics VALUES (?,?,?,?,?,?)", (
+            "run_s", "instagram_story1", "story", "instagram-graph", json.dumps({"views": 55}), NOW.isoformat()))
+    calls = route(monkeypatch, {})
+    for later in (NOW, NOW + timedelta(days=30)):
+        assert audience.due_snapshots(db, now=later) == [] and audience.collect(db, now=later) == 0
+    assert calls == [] and rows(db)[("instagram_story1", "story")][1]["views"] == 55

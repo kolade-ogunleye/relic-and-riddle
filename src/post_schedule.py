@@ -4,7 +4,6 @@ src/post_schedule.py
 When each kind of post goes out (POST_TIMEZONE, US Eastern by default).
 
   Reels      one a day, alternating between REEL_POST_TIMES (12:00 / 19:00)
-  Stories    STORY_DELAY_MINUTES after that day's Reel (it points viewers to the Reel)
   Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together; to Instagram
              and, on FACEBOOK_CAROUSEL_DAYS (unset: every carousel day), Facebook (carousel_platforms)
   TikTok     TIKTOK_OFFSET_MINUTES after that day's Reel (its cross-post, QF-152), on the Reel's day
@@ -49,17 +48,13 @@ def next_reel_slot(now: datetime, taken_days: Iterable[date] = ()) -> datetime:
         day += timedelta(days=1)
 
 
-def story_time(reel_slot: datetime) -> datetime:
-    return reel_slot + timedelta(minutes=config.STORY_DELAY_MINUTES)
-
-
 def tiktok_time(reel_slot: datetime) -> datetime:
     """The TikTok cross-post's slot: TIKTOK_OFFSET_MINUTES after its Reel (config keeps it on the Reel's day)."""
     return reel_slot + timedelta(minutes=config.TIKTOK_OFFSET_MINUTES)
 
 
 # The companions timed from their Reel's slot (moved with it, re-timed when it posts early): {kind: its time}
-TIMED_FOLLOWERS = {"story": story_time, "tiktok": tiktok_time}
+TIMED_FOLLOWERS = {"tiktok": tiktok_time}
 
 
 def follower_time(kind: str, reel_slot: datetime) -> datetime:
@@ -254,7 +249,7 @@ def carousel_expired(slot: datetime, reel_at: datetime) -> bool:
 
 def first_carousel_slot(reel_at: datetime, now: Optional[datetime] = None) -> Optional[datetime]:
     """The first carousel slot not before now that a carousel whose Reel is out at reel_at may take, or None when
-    its deadline has passed (only when booked late: Stories and carousel booked again days after the Reel)."""
+    its deadline has passed (only when booked late: a carousel booked again days after the Reel)."""
     now = now or datetime.now(timezone.utc)
     start = max(now, reel_at + carousel_gap())
     day, last = start.astimezone(tz()).date(), carousel_deadline(reel_at).astimezone(tz()).date()

@@ -10,7 +10,7 @@ mock-ups 9, 10 and 11): one video message for every review waiting, below the da
   again. A review that arrives while another is shown only raises the count.
 - **Tabs.** Summary (the verdict, with the decision rows), Script, Posts (what Approve posts, word for word: it
   replaces "In full"), Checks (the release gate, a blocking check first) and Pictures (each illustration beside its
-  reference, then the Story frames and carousel slides, one photo a page). Every face fits a 1,024-character caption;
+  reference, then the carousel slides, one photo a page). Every face fits a 1,024-character caption;
   a longer text continues on the tab's own pages.
 - **Decisions.** Approve & post is one tap: the review leaves the pager and the info item "✅ Approved" carries Undo
   until 15 minutes before its slot. A version the release gate blocks names the blocking checks in its lede, lists
@@ -61,14 +61,15 @@ INPUT = "rvin"                      # the review panel's name in the bot's one a
 TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures", "cov": "Covers"}
 PICTURE_TABS = {"pic": "pictures", "cov": "covers"}   # the tabs drawn as photos: their record's list
 FULL_CAPTION_KEY = "review-full-caption"   # the message Edit text's 📄 Full caption sent (D-10)
-STORY_TEXT_KEY = "review-story-text"       # the message its 📱 Story text sent (rc90)
+EDIT_FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
+EDIT_BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
 # A tab's way back (batch 2026-12-09): the open tab is named in the head line (U-05's intent); a "✓ <tab>" button
 # beside Summary re-opened the same tab, so its tap changed nothing and read as broken
 BACK_TO_SUMMARY = "← Summary"
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
-                  "rvshow", "rvua", "rvx", "rvf", "rvy"}
-DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf", "rvy"}
+                  "rvshow", "rvua", "rvx", "rvf"}
+DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
 COPY_LIMIT = 256                    # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 REASON_VERBS = {"rej": "Reject", "reg": "Regenerate"}   # a reason step's stamp -> the button that opens it again
@@ -282,9 +283,8 @@ def covers_of(payload: dict[str, Any], run_dir: Path, cover: Path) -> list[dict[
 
 def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
     """The Pictures tab, in order: each illustration beside its reference(s) (one picture; the narrated line, the
-    reference's title and licence as its caption, from the run's picture_fit record), then the Story frames and the
+    reference's title and licence as its caption, from the run's picture_fit record), then the
     carousel slides Approve posts."""
-    from .multi_format import RETIRED_STORY_FRAMES
     out: list[dict[str, Any]] = []
     for g in (payload.get("picture_fit") or {}).get("generated") or []:
         if not isinstance(g, dict):
@@ -308,9 +308,7 @@ def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
             out.append({"path": str(art), "caption": caption})
             out += [{"path": str(r["path"]), "caption": f"Beat {_e(beat)} · reference: {_e(str(r.get('title') or '')[:160])} "
                                                         f"({_e(r.get('licence') or '?')})"} for r in refs]
-    story = [p for p in sorted((run_dir / "stories").glob("story_*.jpg")) if p.name not in RETIRED_STORY_FRAMES]
     slides = sorted((run_dir / "carousel").glob("carousel_slide_*.jpg"))
-    out += [{"path": str(p), "caption": f"Story frame {n} of {len(story)} · posted on approval"} for n, p in enumerate(story, 1)]
     out += [{"path": str(p), "caption": f"Carousel slide {n} of {len(slides)} · posted on approval"} for n, p in enumerate(slides, 1)]
     return out
 
@@ -319,8 +317,8 @@ def video_photos(run_dir: Path) -> int | None:
     """How many photos the video shows: the distinct source pages of the photos its provenance ledger records
     (origin "source_media"; a graphic drawn over a photo counts that photo once, a drawn map or timeline none). None
     when the ledger cannot be read. The card's facts line says this, and the Pictures tab's button counts its own
-    pages (pictures_of: illustrations, Story frames, carousel slides): "2 pictures" on a video of 7 photos counted
-    the Story frames (dev Derinkuyu, 2026-12-18). The operator's own photographs count too, each by its file (its
+    pages (pictures_of: illustrations, carousel slides): "2 pictures" on a video of 7 photos counted
+    those (dev Derinkuyu, 2026-12-18). The operator's own photographs count too, each by its file (its
     sha256, else its name): they have no public page (their source is "Own work ...", image_upload), and every
     upload has the same title ("Operator-supplied image": review round 2, L-a counted 3 of them as 1)."""
     try:
@@ -436,7 +434,10 @@ class ReviewPanel:
     # ---------------------------------------------------------- state
     def record(self, run_id: str) -> dict[str, Any] | None:
         from .telegram_state import get_record
-        return get_record(self.db, STATE, run_id)
+        value = get_record(self.db, STATE, run_id)
+        if isinstance(value, dict) and value.get("pictures"):   # an earlier release listed its Story pictures too
+            value["pictures"] = [p for p in value["pictures"] if Path(str(p.get("path") or "")).parent.name != "stories"]
+        return value
 
     def _put_record(self, run_id: str, value: dict[str, Any]) -> None:
         from .telegram_state import put
@@ -678,10 +679,6 @@ class ReviewPanel:
             head = (f"{self._head(index, total, 'pst')}\n{title}\n\n✏️ <b>Edit the post text</b>\n"
                     "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n"
                     + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n"))
-            from . import story_edit
-            stories = bool(story_edit.editable(run))
-            if stories:
-                head += "📱 Story text sends the words on the Story pictures, to edit them instead.\n"
             tail = f"\nWaiting for your text · {INPUT_SECONDS // 60} min{notice}"
             room = ROOM - visible_len(head + tail) - 2
             shown = current if len(current) <= room else current[:max(0, room - 1)].rsplit(" ", 1)[0] + "…"
@@ -689,13 +686,11 @@ class ReviewPanel:
             offer = ({"text": "Copy current text", "copy_text": {"text": current}} if whole
                      else {"text": "📄 Full caption", "callback_data": f"rvf:{key}"})
             rows = [[offer] if current else [],
-                    [{"text": "📱 Story text", "callback_data": f"rvy:{key}"}] if stories else [],
                     [{"text": "Cancel", "callback_data": f"rvc:{key}"}]]
             return text, [r for r in rows if r], None
         if face == "got":
-            from .story_edit import CHECKING
             text = (f"{self._head(index, total, 'pst')}\n{title}\n\n✅ Got it: ‘{_e(view.get('said') or '')}’\n"
-                    + (CHECKING if view.get("drawing") else "⏳ Re-checking the release gate…"))
+                    + "⏳ Re-checking the release gate…")
             return text, [[{"text": BACK_TO_SUMMARY, "callback_data": f"rvt:{key}:sum"}]], None
         if face in ("carwait", "car"):
             return self._carousel_face(view, index, total, key, title, record, notice)
@@ -1067,31 +1062,14 @@ class ReviewPanel:
         current = copy.get("reel.caption") or payload.get("caption") or ""
         if not current:
             return "There is no caption to copy."
-        self._send_for_edit(view, "full_sent", FULL_CAPTION_KEY, (
+        self._send_for_edit(view, (
             "📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message.\n"
             f"<pre>{_e(current)}</pre>"))
         return "The full caption is below the panel. Copy it, edit it and send it."
 
-    def _story_text(self, view: dict[str, Any], run_id: str) -> str:
-        """📱 Story text on Edit text (rc90): the drawn Stories' words, one field a line, sent as Full caption is; the
-        lines changed and sent back draw the Stories again (src/story_edit.py)."""
-        from . import story_edit
-        if view.get("face") != "edit" or not self.waiting_input():
-            return "The text prompt has closed. Tap Edit text again."
-        if view.get("story_sent") == view.get("prompt"):
-            return "The Story text is already below the panel."
-        words = story_edit.template(self.db.get_run(run_id))
-        if not words:
-            return "This episode's Stories cannot be edited."
-        self._send_for_edit(view, "story_sent", STORY_TEXT_KEY, (
-            "📱 <b>Story text</b>\nTap the text to copy it, change the lines you want, then send it as a new message "
-            "with the labels as they are. The changed Story is drawn again on its own photo; the video, voice, music "
-            f"and cover stay as they are.\n<pre>{_e(words)}</pre>"))
-        return "The Story text is below the panel. Copy it, edit it and send it."
-
-    def _send_for_edit(self, view: dict[str, Any], sent: str, setting: str, text: str) -> None:
-        """A text to copy and edit, sent below the panel until the prompt closes; noted on the view (`sent`) and in the
-        settings, so _drop_edit_texts takes it away."""
+    def _send_for_edit(self, view: dict[str, Any], text: str) -> None:
+        """A text to copy and edit, sent below the panel until the prompt closes; noted on the view and in the
+        settings, so _drop_edit_text takes it away."""
         until = float(view.get("input_until") or self.clock() + INPUT_SECONDS)
         bot = self.bot
 
@@ -1106,19 +1084,18 @@ class ReviewPanel:
             mid = result.get("message_id") if isinstance(result, dict) else None
             if mid:
                 bot.layout.keep_until(int(mid), until)
-                self.db.set_setting(setting, str(int(mid)))   # Cancel or the saved text takes it away
-        view[sent] = view.get("prompt")
+                self.db.set_setting(FULL_CAPTION_KEY, str(int(mid)))   # Cancel or the saved text takes it away
+        view["full_sent"] = view.get("prompt")
         self._save(view)
         self._later(send)
 
-    def _drop_edit_texts(self) -> None:
-        """D-10: the messages Full caption and Story text sent leave with the prompt they served (Cancel, or the new
+    def _drop_edit_text(self) -> None:
+        """D-10: the message Full caption sent leaves with the prompt it served (Cancel, or the new
         text taken), never left in the chat until the prompt's time runs out."""
-        for setting in (FULL_CAPTION_KEY, STORY_TEXT_KEY):
-            mid = self.db.get_setting(setting)
-            if mid and mid.isdigit():
-                self.db.set_setting(setting, "")
-                self._later(lambda mid=int(mid): self.bot.delete_message(mid))
+        mid = self.db.get_setting(FULL_CAPTION_KEY)
+        if mid and mid.isdigit():
+            self.db.set_setting(FULL_CAPTION_KEY, "")
+            self._later(lambda: self.bot.delete_message(int(mid)))
 
     def _reason_face(self, view, index, total, key, title, payload):
         regen = view.get("face") == "regen"
@@ -1635,11 +1612,9 @@ class ReviewPanel:
             if command_handler is None:   # nothing here can apply it: said, never consumed in silence (TG G1 F4)
                 self._toast_into(view, "Edit text works while the bot is running; your text was not applied.")
                 return True
-            from . import story_edit
-            view.update(face="got", said=said, input=None, notice=None, drawing=story_edit.names_story(text),
-                        drawn_by=self._process())
+            view.update(face="got", said=said, input=None, notice=None, drawn_by=self._process())
             self.draw(view=view)
-            self._drop_edit_texts()
+            self._drop_edit_text()
 
             def check() -> None:   # the fact check of the new text can take a while: not under the panel's lock
                 self._edit_result(run_id, revision, self._edited(command_handler, f"{key}@{revision} {text}"))
@@ -1677,7 +1652,6 @@ class ReviewPanel:
     @staticmethod
     def _edited(command_handler, args: str) -> str:
         """The edit's answer. Whatever stops it is an answer too, so the panel gets its buttons back (rc90 F2)."""
-        from . import story_edit
         from .operator_jobs import JobCancelled, refusal_of
         try:
             reply = command_handler("edittext", args)
@@ -1686,13 +1660,12 @@ class ReviewPanel:
         except Exception as e:  # noqa: BLE001 - said in plain words; the details are the log's
             log.exception("An edit from the review panel did not finish")
             why = refusal_of(e)
-            return f"❌ Not changed: {_e(why)}" if why else story_edit.FAILED
+            return f"❌ Not changed: {_e(why)}" if why else EDIT_FAILED
         return str((reply[0] if isinstance(reply, tuple) else reply) or "")
 
     def _edit_beside(self, run_id: str, revision: int, check) -> None:
-        """An edit is checked for up to about a minute (a Story's is drawn first): it runs as an operator job, so every
+        """An edit is checked for up to about a minute: it runs as an operator job, so every
         other tap is answered meanwhile. One at a time for a review; a second is refused in words."""
-        from . import story_edit
         key = self.db.run_key(run_id)
         answered = []
 
@@ -1703,14 +1676,14 @@ class ReviewPanel:
         def complete(job, _result):
             if not answered:   # cancelled in Jobs, or stopped
                 self._edit_result(run_id, revision, "❌ Not changed: the edit was cancelled."
-                                  if job.get("state") == "cancelled" else story_edit.FAILED)
+                                  if job.get("state") == "cancelled" else EDIT_FAILED)
             return True
         try:
             self.bot.jobs.submit(self.bot._background(), "Editing text", work, complete, resource=f"edittext:{key}")
         except ValueError as e:
             log.info("The edit of %s was not started: %s", run_id, e)
             busy = any(job.get("resource") == f"edittext:{key}" for job, _event in list(self.bot.jobs.active.values()))
-            self._edit_result(run_id, revision, story_edit.BUSY if busy else
+            self._edit_result(run_id, revision, EDIT_BUSY if busy else
                               "❌ Not changed: too many jobs are waiting. Send it again when one has finished.")
 
     @_serial
@@ -2232,15 +2205,13 @@ class ReviewPanel:
                     answer = "Could not open the text prompt."
             elif action == "rvf":
                 answer = self._full_caption(view, run_id)
-            elif action == "rvy":
-                answer = self._story_text(view, run_id)
             elif action == "rvc":
                 came = view.get("edit_from") if view.get("face") == "edit" else None
                 view.update(face=None, input=None, notice=None, edit_from=None)
                 if came:   # D-10: Edit text's Cancel goes back to the tab it was tapped on (Summary)
                     view.update(tab=came[0], sub=came[1])
                 self.draw(view=view, media=view.get("tab") in PICTURE_TABS)
-                self._drop_edit_texts()
+                self._drop_edit_text()
                 answer = "Cancelled"
         except self._ApprovalHeld as held:
             answer = str(held)

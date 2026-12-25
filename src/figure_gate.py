@@ -9,12 +9,12 @@ element of every surface the run recorded is read from its layout record, every 
 whole, with its hedge:
 
 - the records: every still_layout.json under the run (the Reel covers and grid tile at the root, carousel/,
-  carousel_fb/, stories/ and any other still), every <clip>.contrast.json (graphics, number cards, scale and
+  carousel_fb/ and any other still), every <clip>.contrast.json (graphics, number cards, scale and
   section, map and route, timeline, hook / chapter / myth / quote cards, callouts, then-and-now, the caption file's
   bursts), the YouTube thumbnail's <thumb>.qa.json "elements" and the end card's line in the master's
   composition.json: each text element's "text" (typography.TextPlate.record and record_contrast record it now;
   graphics sidecars always did);
-- the signed values: the run's signed copy (narration, title, captions, carousel and Story slides, cover copy, the
+- the signed values: the run's signed copy (narration, title, captions, carousel slides, cover copy, the
   end card, the share line, the fact sheet's statements and hedges) and its signed graphics fields (stat cards, the
   scale fact with its hedge, the cross-section, the timeline, the route);
 - a match: the same number or span in the same unit (a unit's conversion to the other system within CONVERT_TOL of a
@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from . import figures, unit_trace
+from .story_retired import about_story
 
 # Elements whose numbers are derived from signed values, from a photo's own record (then-and-now capture years:
 # then_now's honesty rule) or structural (named and counted, never a claim):
@@ -57,13 +58,17 @@ DERIVED = re.compile(r"^(then_year|now_year|ruler|axis|tick|scale$|scale_seconda
                      r"ref_note|bracket|numeral|total|chapter|header_brand|masthead|photo_credit|credit|licence|swipe|progress|counter|"
                      r"source|badge)", re.IGNORECASE)
 CONVERSION = re.compile(r"^(figure_metric|secondary|conversion|figure_conv)", re.IGNORECASE)
-SKIP_DIRS = ("stage_cache", "source_versions", "archive", "graphics_redrawn_tmp")
+# ("stories": the Story pictures an earlier release drew, posted nowhere since 2026-12-24: src/story_retired.py)
+SKIP_DIRS = ("stage_cache", "source_versions", "archive", "graphics_redrawn_tmp", "stories")
 # a conversion within 2 % of a signed value in the other system: figures' one constant, which the renderers' conversion
 # rule (figures.converted_number) draws within, so the two never disagree (SYS-R8-1)
 CONVERT_TOL = figures.CONVERT_TOL
 SIGNED_COPY_KEYS = ("narration_script", "title", "caption", "description", "carousel_caption", "carousel_slides",
-                    "story_slides", "thumbnail", "thumbnail_youtube", "hook_sentence", "closing_sentence", "end_card",
+                    "thumbnail", "thumbnail_youtube", "hook_sentence", "closing_sentence", "end_card",
                     "share_line", "first_comment", "poll", "photo_labels", "emphasis_words", "stat_cards", "location")
+# Copy only an episode made before 2026-12-24 has (src/story_retired.py). Its figures still sign what that episode drew,
+# so one approved or booked then gets the verdict it had; no new episode has any, and nothing is held for it.
+EARLIER_COPY_KEYS = ("story_slides",)
 
 _FT_PER = figures.LENGTH_PER_FT
 _LB_PER = figures.MASS_PER_LB
@@ -88,14 +93,14 @@ def is_credit_line(line: str) -> bool:
 
 def without_credits(text: str) -> str:
     """`text` without its credit and licence lines: the pipeline's own (credits.split_attribution, the one filter
-    the copy checks use) and the story and licence lines (CREDIT_LINE)."""
+    the copy checks use) and the licence lines (CREDIT_LINE)."""
     from .credits import split_attribution
     kept, held = split_attribution(text)
     lines = kept.splitlines()
-    story = [line for line in lines if CREDIT_LINE.match(line.strip())]
-    if not held and not story:
+    licence = [line for line in lines if CREDIT_LINE.match(line.strip())]
+    if not held and not licence:
         return text
-    return "\n".join(line for line in lines if line not in story)
+    return "\n".join(line for line in lines if line not in licence)
 
 
 def _strings(value: Any) -> Iterable[str]:
@@ -129,7 +134,7 @@ def signed_texts(payload: Mapping[str, Any]) -> list[str]:
     """The run's signed copy and its signed graphics fields, as texts the figure parser reads (a deep dive: its acts'
     narration and titles and its YouTube title too)."""
     out: list[str] = []
-    for key in SIGNED_COPY_KEYS:
+    for key in SIGNED_COPY_KEYS + EARLIER_COPY_KEYS:
         out += list(_strings(payload.get(key)))
     if not payload.get("narration_script") and payload.get("acts"):
         out.append(narration(payload))
@@ -170,8 +175,8 @@ def signed_texts(payload: Mapping[str, Any]) -> list[str]:
 # 1,000 TONNES") stands only where the signed statement is itself a floor, drawn as the same kind of hedge. Covers are
 # not exempt from hedges. Evidence is any signed field of the run (the verified body: narration, the acts, the stat
 # cards, graphics fields, the fact sheet; the fact audits and the second check of those) and never derived copy (titles,
-# thumbnail lines, comments, captions, the carousel slides and Story frames, nor an audit OF one of them). Freeze cycle 4
-# (SYS-lane-c-c4-1): the slides and Stories are derived copy here as at draw time (visual_engine.EVIDENCE_KEYS, lane B
+# thumbnail lines, comments, captions, the carousel slides, nor an audit OF one of them). Freeze cycle 4
+# (SYS-lane-c-c4-1): the slides are derived copy here as at draw time (visual_engine.EVIDENCE_KEYS, lane B
 # c3 lander ruling), so a headline figure only a slide states is withheld by the draw gate AND refused by this one (the
 # production sample: 2 of 34 runs' unhedged titles passed on a slide's unhedged figure while the body hedged it). The dev Aswan run 1792985912 drew 'THE 1,200-TON'
 # over "nearly 1,090 tonnes to 1,168 tonnes" (source: "nearly 1,200 short tons"), in a metric run.
@@ -181,7 +186,7 @@ HEADLINE_FIGURE_RULE = ('A figure in a title or a cover line is a signed stateme
 # copy derived from the headline or written to promote it, never evidence for it (the Aswan first comment repeated
 # "1,200 tons")
 DERIVED_COPY_KEYS = ("first_comment", "emphasis_words", "poll", "share_line", "end_card", "caption", "carousel_caption",
-                     "description", "carousel_slides", "story_slides")
+                     "description", "carousel_slides") + EARLIER_COPY_KEYS
 _DERIVED_WHERE = re.compile(r"title|cover|thumbnail|caption|comment|description|poll|share", re.IGNORECASE)
 _AUDIT_KEYS = ("fact_audits", "final_fact_audits")
 
@@ -491,7 +496,7 @@ def caption_sequence(record: Mapping[str, Any]) -> str:
 # The drawn surfaces each run renders whose layout records carry their drawn text (still_layout.json, the graphics'
 # and cards' contrast records, the thumbnail's qa record): a run with such a surface and no judged text is held,
 # never passed (production audit 2026-11-18: three published runs passed with 0 elements judged).
-DRAWN_SURFACES = ("carousel/carousel_slide_*.jpg", "carousel_fb/carousel_slide_*.jpg", "stories/story_*.jpg",
+DRAWN_SURFACES = ("carousel/carousel_slide_*.jpg", "carousel_fb/carousel_slide_*.jpg",
                   "graphics/graphic_*.mp4", "thumbnail_*.jpg")
 
 
@@ -515,7 +520,7 @@ def _is_text(e: Mapping[str, Any]) -> bool:
             or bool(TEXT_NAMES.match(str(e.get("name") or ""))))
 
 
-# A figure drawn in parts (a cover's or Story frame's qualifier, figure, unit and dimension word; a number card's prefix,
+# A figure drawn in parts (a cover's qualifier, figure, unit and dimension word; a number card's prefix,
 # figure and unit) is judged as the one figure its consecutive part elements draw ("ABOUT" + "280" + "FT DEEP").
 FIGURE_PARTS = re.compile(r"^(figure_qualifier|qualifier|hedge|figure|figure_unit|figure_dim|unit|prefix)$",
                           re.IGNORECASE)
@@ -952,7 +957,7 @@ def check_run(run_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
                               + (f"; nearest signed value {near!r}" if near else ""))
     faults += headline_faults(payload)
     # Fail closed (production audit 2026-11-18): a drawn surface with no record carrying its text is never passed
-    # unjudged. Carousel slides, Story frames and graphics record their text by construction, so each one is checked;
+    # unjudged. Carousel slides and graphics record their text by construction, so each one is checked;
     # the root covers and thumbnails when no surface of the run recorded any text at all.
     def recorded(rel: str) -> bool:
         stem = rel.rsplit(".", 1)[0]
@@ -983,7 +988,7 @@ def held_note(payload: Mapping[str, Any]) -> str:
     """The surfaces this render refused (refusal.LayoutError, payload["layout_holds"]: the cover job's per-surface
     records and the decks' holds), named in the gate's pass so it never reads as judging a surface that was not
     drawn (cycle 0 round 8 integration: the cover job holds a refused surface; its own checks block the release)."""
-    holds = [h for h in (payload.get("layout_holds") or []) if isinstance(h, Mapping)]
+    holds = [h for h in (payload.get("layout_holds") or []) if isinstance(h, Mapping) and not about_story(h)]
     held = [str(h.get("surface") or h.get("deck") or "?") for h in holds if not h.get("drawn")]
     # cycle 3 (SYS-S1-3): a surface drawn with a part left out (refusal.omit's ledger rows, "drawn": True) is named
     # apart: it was judged, without the part its rule left out
@@ -995,7 +1000,7 @@ def held_note(payload: Mapping[str, Any]) -> str:
 
 # ------------------------------------------------------------------------------- contradictory signed values (ruling B)
 # Operator ruling (2026-11-18, B): a run whose signed values for the SAME quantity disagree is held for review, both
-# values named (audit run 1793034688: 9,600-8,200 BCE on a carousel slide, 9500-9000 BCE in the narration, Story
+# values named (audit run 1793034688: 9,600-8,200 BCE on a carousel slide, 9500-9000 BCE in the narration
 # and number card). "Same quantity", conservatively: two signed spans in the same unit and era whose intervals overlap
 # but whose ends differ, whose dimension words do not differ (DEEP vs LONG are two quantities), and whose own sentences
 # share a content word (the subject: "enclosures", "megaliths"). Two different quantities (a founding and an

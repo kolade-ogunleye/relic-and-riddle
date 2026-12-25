@@ -244,7 +244,7 @@ CHAIN_PAYLOAD = {
     "thumbnail": {"eyebrow": "ANCIENT MYSTERY", "line1": "INCOMPREHENSIBILITIES", "line2": "WRECKAGE",
                   "tagline": "FOUND BY DIVERS"},
     "carousel_slides": [{"heading": "THE BRONZE MACHINE NOBODY"}, {"heading": "INTERIOR SLIDE LINE"}],
-    "story_slides": [{"line1": "SUNKEN GEARS", "line2": "OF BRONZE"}, {"line1": "STORY BODY", "line2": "LINE"}],
+    "stat_cards": [{"value": "1901", "label": "GEARS FOUND"}, {"value": "2", "label": "LATER CARD"}],
 }
 
 
@@ -262,11 +262,11 @@ def test_the_chain_is_ranked_with_the_eyebrow_last_and_each_source_gated():
     assert by["youtube_headline"]["skipped"] == "none in this run"
     assert by["carousel_cover"]["copy"] is None                         # a fragment ending on NOBODY, or the title
     texts = " ".join(c["text"] for c in chain)
-    assert "INTERIOR SLIDE LINE" not in texts and "STORY BODY" not in texts           # interior lines never used
-    assert by["story_hook"]["copy"] is not None                         # GEARS: a word of this run's subject
+    assert "INTERIOR SLIDE LINE" not in texts and "LATER CARD" not in texts           # interior lines never used
+    assert by["number_card"]["copy"] is not None                        # GEARS: a word of this run's subject
     # a non-thumbnail source is the headline alone: the render's own fallback to the eyebrow / tagline (QF-23
     # headline_from) can never draw a line past the chain's gates (lander review: "ANCIENT MARVELS" drawn via it)
-    assert by["story_hook"]["copy"]["eyebrow"] == by["story_hook"]["copy"]["tagline"] == ""
+    assert by["number_card"]["copy"]["eyebrow"] == by["number_card"]["copy"]["tagline"] == ""
 
 
 def test_a_candidates_figures_are_held_to_the_evidence_never_to_derived_copy():

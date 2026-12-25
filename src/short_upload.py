@@ -88,7 +88,7 @@ PACIFIC = ZoneInfo("America/Los_Angeles")   # YouTube's daily quotas reset at it
 WINDOW_FROM = timedelta(minutes=15)         # the guide's "08:15 and 12:00 UTC", counted from the winter reset
 WINDOW_TO = timedelta(hours=4)
 AHEAD = timedelta(hours=48)                 # a booked Reel this near has its Short uploaded: two windows for most
-UPLOAD_LOCK = "short-upload"                # one early upload at a time; never the lock a Reel or Story posts under
+UPLOAD_LOCK = "short-upload"                # one early upload at a time; never the lock a Reel posts under
 MARK_PREFIX = "short-flow:"                 # whose Short a posted Reel's is (claim_mark)
 TOLD_PREFIX = "short-told:"                 # what you were told of a run's Short (note)
 READ_AGAIN = timedelta(minutes=10)          # an upload with no final answer, or not yet read, is asked about this often
@@ -601,7 +601,7 @@ class PrivateShorts:
     def upload(self, run_id: str, now: datetime | None = None) -> dict[str, Any]:
         """One private upload of the run's Short, under a key of its own. {"state": the copy's state, "busy",
         "unread" (a known copy could not be read, so nothing was sent) or "settled"} and "tell" (see release). Its
-        lock is its own, so a Reel, Story or carousel due meanwhile posts as usual."""
+        lock is its own, so a Reel or carousel due meanwhile posts as usual."""
         now = now or datetime.now(UTC)
         with exclusive(self.db.db_path, UPLOAD_LOCK) as mine:
             if not mine:

@@ -10,12 +10,12 @@
   },
   "main.py": {
    "B905": 6,
-   "E501": 222,
+   "E501": 217,
    "E702": 2,
    "E731": 2,
    "F401": 1,
    "UP006": 102,
-   "UP017": 22,
+   "UP017": 21,
    "UP035": 3,
    "UP045": 40
   },
@@ -134,10 +134,8 @@
    "E402": 11
   },
   "scripts/render_safe_zone_evidence.py": {
-   "B007": 1,
-   "B905": 1,
-   "E402": 7,
-   "E501": 16
+   "E402": 6,
+   "E501": 12
   },
   "scripts/render_validation.py": {
    "B905": 2,
@@ -159,10 +157,10 @@
    "E501": 1
   },
   "scripts/visual_critic.py": {
-   "E501": 5
+   "E501": 3
   },
   "scripts/visual_critic_plant.py": {
-   "E501": 9
+   "E501": 7
   },
   "src/accounts.py": {
    "E501": 6,
@@ -195,7 +193,7 @@
    "UP045": 7
   },
   "src/audience.py": {
-   "E501": 14,
+   "E501": 13,
    "E731": 1,
    "UP006": 74,
    "UP017": 8,
@@ -413,7 +411,7 @@
   },
   "src/figure_gate.py": {
    "B905": 1,
-   "E501": 15,
+   "E501": 13,
    "F821": 3,
    "F841": 2
   },
@@ -561,7 +559,7 @@
   },
   "src/models.py": {
    "E501": 7,
-   "UP006": 43,
+   "UP006": 42,
    "UP035": 1,
    "UP045": 20
   },
@@ -573,8 +571,8 @@
   },
   "src/multi_format.py": {
    "B007": 1,
-   "B905": 13,
-   "E501": 62,
+   "B905": 12,
+   "E501": 44,
    "F401": 6,
    "F841": 1,
    "UP035": 3
@@ -664,7 +662,7 @@
   },
   "src/posting_view.py": {
    "B023": 1,
-   "E501": 8,
+   "E501": 7,
    "E731": 1,
    "F401": 1,
    "UP006": 28,
@@ -704,10 +702,10 @@
    "E501": 2
   },
   "src/publishable.py": {
-   "E501": 6
+   "E501": 5
   },
   "src/publisher.py": {
-   "B905": 5,
+   "B905": 4,
    "E501": 20,
    "UP006": 46,
    "UP017": 1,
@@ -756,16 +754,16 @@
    "UP045": 35
   },
   "src/script_engine.py": {
-   "B007": 2,
-   "B905": 5,
+   "B007": 1,
+   "B905": 4,
    "E402": 1,
-   "E501": 150,
+   "E501": 141,
    "E731": 3,
    "F541": 1,
-   "UP006": 163,
+   "UP006": 159,
    "UP015": 1,
    "UP035": 4,
-   "UP045": 61
+   "UP045": 58
   },
   "src/script_library.py": {
    "E501": 3,
@@ -813,7 +811,7 @@
   },
   "src/still_vision.py": {
    "E501": 6,
-   "UP006": 11,
+   "UP006": 10,
    "UP035": 3
   },
   "src/storyboard.py": {
@@ -926,17 +924,17 @@
    "B007": 1,
    "B023": 2,
    "B905": 3,
-   "E501": 70,
+   "E501": 55,
    "E731": 2,
-   "UP006": 130,
+   "UP006": 126,
    "UP035": 3,
-   "UP045": 50,
+   "UP045": 49,
    "W293": 1
   },
   "src/visual_critic.py": {
    "B007": 1,
    "B905": 10,
-   "E501": 91
+   "E501": 89
   },
   "src/visual_engine.py": {
    "B023": 1,
@@ -1002,7 +1000,6 @@
   },
   "tests/test_audience_graph_2026_10_28.py": {
    "E501": 6,
-   "E731": 2,
    "UP017": 1
   },
   "tests/test_audio_engine_v3.py": {
@@ -1010,7 +1007,7 @@
    "F401": 3
   },
   "tests/test_audit_gaps_2026_10_28.py": {
-   "E501": 15
+   "E501": 11
   },
   "tests/test_backup.py": {
    "W293": 9
@@ -1033,7 +1030,7 @@
   },
   "tests/test_brand_overhaul_2026_10_29.py": {
    "B905": 1,
-   "E501": 10,
+   "E501": 7,
    "E731": 1,
    "F401": 1
   },
@@ -1139,7 +1136,7 @@
    "E501": 6
   },
   "tests/test_carousel_chrome_2026_10_28.py": {
-   "E501": 14,
+   "E501": 12,
    "E702": 1
   },
   "tests/test_carousel_content_2026_10_28.py": {
@@ -1159,7 +1156,6 @@
    "E501": 1
   },
   "tests/test_chart_and_story_release_2026_10_29.py": {
-   "E501": 1,
    "UP017": 1
   },
   "tests/test_chat_tidiness.py": {
@@ -1196,10 +1192,10 @@
    "E501": 1
   },
   "tests/test_covers.py": {
-   "E501": 2
+   "E501": 1
   },
   "tests/test_covers_carousel_round2_2026_11_02.py": {
-   "E501": 5
+   "E501": 4
   },
   "tests/test_credits.py": {
    "E501": 1
@@ -1311,13 +1307,13 @@
   },
   "tests/test_freeze_c5_plates.py": {
    "E402": 1,
-   "E501": 4
+   "E501": 3
   },
   "tests/test_freeze_c6_masthead.py": {
    "E501": 1
   },
   "tests/test_freeze_c6_opfb.py": {
-   "E501": 3
+   "E501": 2
   },
   "tests/test_freeze_c7_maps.py": {
    "B007": 1,
@@ -1357,9 +1353,6 @@
   },
   "tests/test_freeze_lane_a_c3.py": {
    "F401": 1
-  },
-  "tests/test_freeze_lane_d_c1.py": {
-   "E501": 1
   },
   "tests/test_freeze_lane_d_c3.py": {
    "B905": 2,
@@ -1451,7 +1444,7 @@
    "E501": 2
   },
   "tests/test_heading_r7.py": {
-   "E501": 10
+   "E501": 8
   },
   "tests/test_health_probes.py": {
    "E501": 1,
@@ -1607,10 +1600,6 @@
   "tests/test_music.py": {
    "E501": 1
   },
-  "tests/test_no_cut_text.py": {
-   "E501": 4,
-   "E702": 2
-  },
   "tests/test_onedrive_backup.py": {
    "E501": 2,
    "F401": 1
@@ -1686,7 +1675,6 @@
    "E501": 2
   },
   "tests/test_plate_form_c6.py": {
-   "E501": 1,
    "E731": 1
   },
   "tests/test_policy_watch.py": {
@@ -1698,10 +1686,10 @@
   "tests/test_post_candidate.py": {
    "E501": 6,
    "F401": 1,
-   "UP017": 2
+   "UP017": 1
   },
   "tests/test_post_schedule.py": {
-   "E501": 6
+   "E501": 5
   },
   "tests/test_posting_panel.py": {
    "E501": 25,
@@ -1783,9 +1771,6 @@
   "tests/test_qf126b_credits_fit.py": {
    "E501": 10
   },
-  "tests/test_qf126c_story_tasl_credit.py": {
-   "E501": 1
-  },
   "tests/test_qf127_voice_licence_gate.py": {
    "E501": 30
   },
@@ -1838,7 +1823,7 @@
    "B905": 1
   },
   "tests/test_qf23_checked_copy.py": {
-   "E501": 7,
+   "E501": 6,
    "F401": 1
   },
   "tests/test_qf24_full_frame.py": {
@@ -2035,8 +2020,7 @@
    "F401": 2
   },
   "tests/test_r3_social_2026_11_02.py": {
-   "B905": 1,
-   "E501": 14
+   "E501": 5
   },
   "tests/test_r4_callouts_2026_11_02.py": {
    "B905": 1
@@ -2061,7 +2045,7 @@
    "F401": 1
   },
   "tests/test_r4_social_2026_11_02.py": {
-   "E501": 10
+   "E501": 9
   },
   "tests/test_regenerate_reason_2026_10_28.py": {
    "E501": 6,
@@ -2098,7 +2082,7 @@
    "F401": 1
   },
   "tests/test_review_fixes_2026_10_25.py": {
-   "E501": 9
+   "E501": 7
   },
   "tests/test_review_history.py": {
    "B905": 1,
@@ -2179,8 +2163,7 @@
    "E501": 3
   },
   "tests/test_safe_zones.py": {
-   "B905": 1,
-   "E501": 11,
+   "E501": 7,
    "F401": 1
   },
   "tests/test_scale_graphic_2026_11_01.py": {
@@ -2236,15 +2219,11 @@
    "E731": 1
   },
   "tests/test_still_layout_2026_10_28.py": {
-   "B905": 1,
-   "E501": 22,
+   "E501": 16,
    "E702": 1,
    "F401": 2
   },
   "tests/test_still_vision.py": {
-   "E501": 12
-  },
-  "tests/test_story_credits_2026_10_29.py": {
    "E501": 5
   },
   "tests/test_story_motion_colour_2026_10_29.py": {
@@ -2291,7 +2270,7 @@
   },
   "tests/test_text_body_c5b.py": {
    "E501": 1,
-   "E731": 5
+   "E731": 4
   },
   "tests/test_text_captions_c5b.py": {
    "B905": 6,

@@ -38,7 +38,7 @@ def test_each_post_type_is_measured_as_what_it_is(db):
     assert audience.targets(short, {}) == [("youtube", "r1:youtube-short", "youtube")]
     assert audience.targets(reel, {"content_format": "deep_dive"}) == [("youtube", "r1", "youtube")]
     assert audience.targets(carousel, {}) == [("facebook_carousel", "r1-carousel-facebook-1", "facebook")]
-    assert [t[0] for t in audience.targets(story, {})] == ["instagram_story3", "facebook_story3"]
+    assert audience.targets(story, {}) == []   # a past Story post is measured no more (retired, 2026-12-24)
 
 
 def test_a_platform_that_cannot_be_measured_never_holds_back_the_next_snapshot(db, monkeypatch):

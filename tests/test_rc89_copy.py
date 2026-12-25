@@ -421,7 +421,6 @@ SURFACES = {
     "caption": lambda t: {"caption": t},
     "carousel caption": lambda t: {"carousel_caption": t}, "comment": lambda t: {"first_comment": t},
     "on-screen cover": lambda t: {"thumbnail": {"line1": t}}, "description": lambda t: {"description": t},
-    "story": lambda t: {"story_slides": [{"kicker": "K", "line1": "L", "line2": "M", "body": t}]},
     "slide": lambda t: {"carousel_slides": [{"heading": "H", "body": t}]},
     "graphic": lambda t: {"stat_cards": [{"value": t, "label": "long"}]}}
 

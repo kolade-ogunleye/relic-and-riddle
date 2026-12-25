@@ -4,7 +4,7 @@ src/script_engine.py
 Produces the complete script package for one Reel:
 1. 5-beat, 42-48 second narration (hook -> evidence -> hypotheses -> relevance -> loop-back takeaway),
    measured by speaking it before the real voiceover.
-2. All on-screen copy (thumbnail, 3 story frames, poll, 7 carousel slides) and Meta metadata.
+2. All on-screen copy (thumbnail, poll, 7 carousel slides) and Meta metadata.
 3. Stage 2.5 guardrail: structural checks + search-grounded claim verification.
 
 Source of scripts, in order:
@@ -35,7 +35,7 @@ from .llm import LLMError, claude_available, format_sources, research, structure
 from . import fact_sheet, improve, prompt_fence, trace_check, unit_trace
 from .models import (ActDraft, ActPlan, CarouselSlide, DeepDivePackage, DocumentaryAct, DocumentaryOutline,
                      DocumentaryRetitle, GraphicsPlan, Poll, ScriptCore, ScriptPackage, SentenceTrace, Source,
-                     StorySlide, ThumbnailCopy)
+                     ThumbnailCopy)
 
 
 log = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ Editorial rules:
 - Hedge placement: a DISPUTED fact (and any "by one estimate"/"by one account") belongs in the body, never in the first sentence, the payoff or the final loop sentence; open, pay off and close on undisputed facts or a question. Keep those three sentences free of qualifiers ("roughly", "most likely", "suggests"). Never drop a needed qualifier to make a claim sound certain: move the whole qualified claim into the body instead.
 - No conspiracy or pseudo-archaeology framing (aliens, lost super-civilizations, etc.).
 - Topic notes supplied by the user may contain errors or exaggerations. Check them; do not repeat them unverified.
-- On-screen copy is short and uppercase-friendly: thumbnail lines at most 22 characters, story and carousel headings at most 26 characters, bodies at most 90 characters.
+- On-screen copy is short and uppercase-friendly: thumbnail lines at most 22 characters, carousel headings at most 26 characters, bodies at most 90 characters.
 - Audience: primarily the United States, then the UK, Canada and Australia. Use American English spelling, and give measurements in US units first with metric beside: "about 280 feet, or 85 meters," in the narration (the voice drops brackets), "about 280 feet (85 m)" in captions and slides.
 - The narration must add facts, context and interpretation a viewer could not get from the pictures alone (Meta treats voiceover that merely describes what is on screen as unoriginal). Never narrate the visuals ("here we see", "as you can see", "this photo shows").
 - Write like a sharp human documentary narrator: concrete nouns, active verbs, specific numbers and names. Avoid generic AI phrasing such as "delve", "testament to", "tapestry", "unveil", "unravel", "shrouded in mystery", "realm", "embark", "intricate", "a glimpse into", "stands as", "it's important to note".
@@ -121,10 +121,9 @@ Requirements:
 - title: the Facebook Reel title shown under the video: at most 60 characters, specific and intriguing (a name, a number or a tension, not a label like "The History of X"); at most one relevant emoji. A figure in it follows the headline rule (see thumbnail).
 - caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name), with the place worked naturally into the prose. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
 - carousel_caption: a separate caption for the 7-slide carousel of the same topic, different wording from the Reel caption (not a rephrase of its first line): a short invitation to look through the slides ("Swipe through ..." is fine; never say which way), one fresh detail, one question, then the same hashtags. Use 1-3 relevant emoji where they add warmth or meaning, as in the caption (never a pointing hand or an arrow). Under 800 characters. It is posted as Instagram's carousel and as Facebook's photo grid, which place the caption and the photos differently.
-- No direction cues in any text (captions, title, first comment, share line, slides, stories): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
+- No direction cues in any text (captions, title, first comment, share line, slides): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
 - No engagement bait or clickbait in any text (Meta demotes both, and TikTok and YouTube do not recommend spam): never ask for comments ("let us know in the comments", "weigh in with your thoughts in the comments", "comment below", "share your thoughts in the comments"), likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people or on a condition ("share with 5 friends", "share if"), tags ("tag a friend who") or set replies ("comment YES", "type 1 if"); no sensational or withholding phrasing ("you won't believe", "what happened next will shock you", "wait for the end", "find out why in the video", a sentence that stops on "this..."); no words in all capitals for emphasis and no "!!". Ask a genuine question instead, and let it stand on its own: the question invites the answer without telling anyone to comment.
 - hashtags: 3-5 (Instagram allows at most 5), each starting with "#": specific to the place, era or subject (e.g. "#<Place>", "#<Era>History"); no generic engagement tags like "#viral", "#fyp", "#ReelsViral", "#explore".
-- story_slides: exactly 3 (hook, revelation, question). Slide 3 asks the poll's question; its body gives context and asks nothing else. Each body is one complete sentence of at most {story_words} words ({poll_words} on slide 3): it must fit three lines at the Story's text size, and long words and names take more room. A figure in a frame is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the on-screen copy gives; a line that cannot carry the figure whole says another verified detail instead.
 - poll: an either/or question (at most 60 characters) and exactly 2 options (each at most 24 characters) that are its two answers, e.g. "Planned or lucky?" with "Careful planning" / "Lucky accident". Never a yes/no question with options that are not yes/no.
 - carousel_slides: exactly 7 (title slide, five fact slides, closing question slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia: a genuine question worth answering, with no ask to comment (never "share your thoughts in the comments", "comment below" or "tell us"). A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
 - first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
@@ -144,10 +143,9 @@ Requirements:
 - title: the Facebook Reel title shown under the video: at most 60 characters, specific and intriguing (a name, a number or a tension, not a label like "The History of X"); at most one relevant emoji. A figure in it follows the headline rule (see thumbnail).
 - caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name){caption_place}. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
 - carousel_caption: a separate caption for the 7-slide carousel of the same topic, different wording from the Reel caption (not a rephrase of its first line): a short invitation to look through the slides ("Swipe through ..." is fine; never say which way), one fresh detail, one question, then the same hashtags. Use 1-3 relevant emoji where they add warmth or meaning, as in the caption (never a pointing hand or an arrow). Under 800 characters. It is posted as Instagram's carousel and as Facebook's photo grid, which place the caption and the photos differently.
-- No direction cues in any text (captions, title, first comment, share line, slides, stories): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
+- No direction cues in any text (captions, title, first comment, share line, slides): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
 - No engagement bait or clickbait in any text (Meta demotes both, and TikTok and YouTube do not recommend spam): never ask for comments ("let us know in the comments", "weigh in with your thoughts in the comments", "comment below", "share your thoughts in the comments"), likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people or on a condition ("share with 5 friends", "share if"), tags ("tag a friend who") or set replies ("comment YES", "type 1 if"); no sensational or withholding phrasing ("you won't believe", "what happened next will shock you", "wait for the end", "find out why in the video", a sentence that stops on "this..."); no words in all capitals for emphasis and no "!!". Ask a genuine question instead, and let it stand on its own: the question invites the answer without telling anyone to comment.
 - hashtags: 3-5 (Instagram allows at most 5), each starting with "#": specific to the place, era or subject (e.g. "#<Place>", "#<Era>History"); no generic engagement tags like "#viral", "#fyp", "#ReelsViral", "#explore".
-- story_slides: exactly 3 (hook, revelation, question). Slide 3 asks the poll's question; its body gives context and asks nothing else. Each body is one complete sentence of at most {story_words} words ({poll_words} on slide 3): it must fit three lines at the Story's text size, and long words and names take more room. A figure in a frame is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the on-screen copy gives; a line that cannot carry the figure whole says another verified detail instead.
 - poll: an either/or question (at most 60 characters) and exactly 2 options (each at most 24 characters) that are its two answers, e.g. "Planned or lucky?" with "Careful planning" / "Lucky accident". Never a yes/no question with options that are not yes/no.
 - carousel_slides: exactly 7 (title slide, five fact slides, closing question slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia: a genuine question worth answering, with no ask to comment (never "share your thoughts in the comments", "comment below" or "tell us"). A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
 - first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
@@ -209,7 +207,7 @@ def writer_origin() -> str:
 
 
 FACTS_ONLY_RULES = """Write from the verified facts ONLY. Every factual statement in the narration, caption, title,
-on-screen text, slides, stories and first comment must come from a listed fact; for a DISPUTED fact use natural, fluent
+on-screen text, slides and first comment must come from a listed fact; for a DISPUTED fact use natural, fluent
 hedging (e.g. 'physicists calculate that...', 'models suggest roughly...', 'ranging between X and Y').
 CRITICAL BAN ON ROBOTIC PREFIXES: NEVER start sentences with 'Estimated,' or 'Approximately,'. Integrate hedges seamlessly into verbs or clauses.
 Do not add details, names, causes, numbers or dates that are not in a fact, and do not derive new figures (no subtracting dates, no unit-free rounding, no unit conversion of your own: the US figures of <us_figures> are the only converted ones).
@@ -240,7 +238,7 @@ If a claim cannot be substantiated by an existing fact ID, delete it cleanly or 
 Titles and on-screen covers are intrigue headlines and must NEVER be hedged with 'Estimated'.
 Return exact find/replace edits: "find" must be copied character-for-character from the draft
 (a whole sentence or phrase), "replace" is its new text ("" to delete). Fix every place the claim appears
-(narration, caption, title, on-screen text, slides, stories, graphics). Never add facts that are not verified.
+(narration, caption, title, on-screen text, slides, graphics). Never add facts that are not verified.
 If you change the narration's last sentence, apply the same edit to closing_sentence. payoff_sentence is the
 narration's penultimate sentence word for word: an edit of that sentence changes payoff_sentence with it.
 A LENGTH finding names a word window for the narration. Too short: add one or two sentences made only of
@@ -846,7 +844,7 @@ def _concerns(fact: Dict[str, Any], texts: List[str]) -> bool:
 
 def mandatory_hedges_note(sheet: Optional[Dict[str, Any]], texts: Optional[List[str]] = None) -> str:
     """The disputed figures and the hedge each keeps, wherever it is stated: the checkers require it in the
-    captions, slides, stories, first comment and graphics as in the narration (development, Nazca 2026-10-28: a
+    captions, slides, first comment and graphics as in the narration (development, Nazca 2026-10-28: a
     carousel caption and a slide dropped "by one estimate" and the draft was rejected). Titles and covers keep them
     too (freeze SYS batch 3: the headline rule, figure_gate.HEADLINE_FIGURE_RULE). `texts`: only the facts those texts state (an edit of a few lines)."""
     facts = [f for f in (sheet or {}).get("facts", []) if f.get("disputed") and f.get("hedge")]
@@ -865,7 +863,7 @@ def mandatory_hedges_note(sheet: Optional[Dict[str, Any]], texts: Optional[List[
                         if f.get("conflicts_with") else ""))
     return ("\n\nMANDATORY HEDGES: these figures are disputed. Every text that states one keeps its hedge, or an "
             "equivalent (\"about\", \"roughly\", \"an estimated\", \"up to\", a range): the narration, the caption, "
-            "the carousel caption, the first comment, every story and carousel slide, and every graphic (titles and "
+            "the carousel caption, the first comment, every carousel slide, and every graphic (titles and "
             "covers too: the headline rule). In the narration they stay in the body: never the first sentence, the payoff or the final loop "
             "sentence. A flat figure anywhere is rejected. GRAPHICS too: a stat card's value or label, a "
             "timeline entry, the scale figure, a cross-section depth, a route or photo label that states a disputed "
@@ -953,7 +951,7 @@ def trace_following(rows: list[Any] | None, before: str, after: str) -> list[Sen
 def _graphic_lines(key: str, value: Any) -> List[str]:
     """A graphic's text exactly as the fact checkers are shown it (ClaimFactChecker._material)."""
     from .fact_checker import ClaimFactChecker
-    bare = {"narration_script": "", "caption": "", "first_comment": "", "story_slides": [], "carousel_slides": [],
+    bare = {"narration_script": "", "caption": "", "first_comment": "", "carousel_slides": [],
             "thumbnail": {k: "" for k in ("eyebrow", "line1", "line2", "tagline")}, key: value}
     try:
         material = ClaimFactChecker._material(bare)
@@ -1184,7 +1182,7 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
     take out (the reason is logged). Used once, after the last rewrite failed on a claim or two (production
     2026-10-25: three Antikythera drafts, the last blocked only on "The bronze lump was pulled specifically from the
     Aegean Sea."). A sentence goes from wherever it is read: the narration, both captions, the first comment, a
-    story or carousel slide's body; a graphic's entry is dropped (a claim outside the narration still rejected the
+    carousel slide's body; a graphic's entry is dropped (a claim outside the narration still rejected the
     script: dev, Paracas, 2026-10-26). Nothing is written, so nothing new can be claimed. Headlines (title, cover,
     slide headings, poll) and set pieces (the hook, the closing sentence, each caption's first line, a body's only
     sentence, the payoff) are never removed: a blocked claim there means no trim. The result must pass every check again
@@ -1242,10 +1240,6 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
              ("the payoff", payload.get("payoff_sentence")),   # QF-15: a trim never takes the payoff
              ("the cover", " ".join(str(thumb.get(k) or "") for k in ("eyebrow", "line1", "line2", "tagline"))),
              ("the poll", (payload.get("poll") or {}).get("question"))]
-    # A heading as each checker reads it: "line1 line2" (the first checker), and after the kicker (the second).
-    for i, s in enumerate(payload.get("story_slides") or [], 1):
-        fixed += [(f"story slide {i}'s heading", f"{s.get(k) or ''} {s.get('line1') or ''} {s.get('line2') or ''}")
-                  for k in ("", "kicker")]
     fixed += [(f"carousel slide {i}'s heading", c.get("heading"))
               for i, c in enumerate(payload.get("carousel_slides") or [], 1)]
     for where, text in fixed:
@@ -1295,15 +1289,14 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
         if changed:
             out[field] = re.sub(r"\n{3,}", "\n\n", "\n".join(ln for ln in lines if ln is not None)).strip()
 
-    def body_without(body: str, where: str, poll: bool = False) -> Optional[str]:
-        """The body less its blocked sentences, or None when nothing would be left of it (on the poll frame, which
-        drops a body's questions (multi_format), a question alone is nothing)."""
+    def body_without(body: str, where: str) -> Optional[str]:
+        """The body less its blocked sentences, or None when nothing would be left of it."""
         parts = _split_sentences(body)
         hits = [x for x in parts if blocked(x)]
         if not hits:
             return body
         rest = [x for x in parts if x not in hits]
-        if not [x for x in rest if not (poll and x.rstrip().endswith("?"))] or dangling(parts, hits):
+        if not rest or dangling(parts, hits):
             return None
         for x in hits:
             take(x, where)
@@ -1315,17 +1308,16 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
         if kept is None:
             return refuse("the first comment would be left empty or pointing back at it")
         out["first_comment"] = kept
-    for field, name in (("story_slides", "story slide"), ("carousel_slides", "carousel slide")):
-        slides = payload.get(field) or []
-        new = []
-        for i, s in enumerate(slides, 1):
-            body = s.get("body") or ""
-            kept = body_without(body, f"{name} {i}", poll=field == "story_slides" and i == len(slides))
-            if kept is None:
-                return refuse(f"{name} {i}'s body would be left empty or pointing back at it")
-            new.append(dict(s, body=kept) if kept != body else s)
-        if slides:
-            out[field] = new
+    slides = payload.get("carousel_slides") or []
+    new = []
+    for i, s in enumerate(slides, 1):
+        body = s.get("body") or ""
+        kept = body_without(body, f"carousel slide {i}")
+        if kept is None:
+            return refuse(f"carousel slide {i}'s body would be left empty or pointing back at it")
+        new.append(dict(s, body=kept) if kept != body else s)
+    if slides:
+        out["carousel_slides"] = new
 
     for key in ("timeline", "route", "stat_cards"):
         entries = payload.get(key) or []
@@ -2010,7 +2002,7 @@ def headline_problems(pkg: ScriptPackage, sheet: Optional[Dict[str, Any]] = None
     gate's): the hedge the facts give it, both span ends, in the copy's unit (a bare ton is a tonne in metric copy, a
     short ton in US customary copy); a floor only for a fact that is one; covers not exempt from hedges. Evidence: the
     verified sheet and the package's evidence fields as the draw-time gate reads them (_evidence_payload: narration,
-    stat cards, graphics fields), never its derived copy (slides and Stories included: lane C cycle 4)."""
+    stat cards, graphics fields), never its derived copy (slides included: lane C cycle 4)."""
     if sheet is None:
         sheet = _draft_sheet.get()
         sheet = sheet() if callable(sheet) else sheet   # the run's sheet, as the engine has it (never built here)
@@ -2043,24 +2035,23 @@ def headline_problems(pkg: ScriptPackage, sheet: Optional[Dict[str, Any]] = None
 # ---------------------------------------------------------------- drawn figures upstream (lane C cycle 4)
 # Cycle 3 lander ruling (a): the writer is held to signed or hedged figures upstream, so the draw-time figure gate
 # (visual_engine.gate_drawn) rarely fires. The gate held the cover's figure ("THE 6-TON ROOM" drawn as "THE ROOM") and
-# withheld or refused whole decks whose slide or Story copy stated a figure the run's evidence does not sign ("73-DAY"
+# withheld or refused whole decks whose slide copy stated a figure the run's evidence does not sign ("73-DAY"
 # for an estimated 73 days, one end of a signed span, a floor the facts do not give): 10 of 34 dev runs had such a
-# slide or Story line, and no draft check saw them (headline_problems reads the title, cover and caption only, and
-# counted the slides and Stories as their own evidence, which the draw-time gate never does). Each is now a finding at
+# line, and no draft check saw them (headline_problems reads the title, cover and caption only, and
+# counted the slides as their own evidence, which the draw-time gate never does). Each is now a finding at
 # draft time, read by the gate itself over the gate's own evidence (_evidence_payload, visual_engine.EVIDENCE_KEYS),
-# after the deck's unit rule (typography.spoken_units, figures.deck_lead), on the fields the deck and the Story draw.
+# after the deck's unit rule (typography.spoken_units, figures.deck_lead), on the fields the deck draws.
 # It gets the copy edit (never a rewrite: the narration and its facts stay) and never blocks a draft: a figure the edit
 # cannot sign ships and the gate withholds it at draw, recorded as before. Nothing here writes a figure: the finding
 # asks for the signed hedge, both span ends, or the figure left out and the line rebuilt (HEADLINE_RECAST).
 DRAWN_FIGURE_PROBLEM = "Drawn figure in "
-# the drawn copy per field, as the deck and the Story draw it (multi_format: gate_deck's fields), and the poll question
-DRAWN_FIGURE_FIELDS = (("carousel_slides", "carousel slide", ("heading", "body")),
-                       ("story_slides", "Story slide", ("line1", "line2", "body")))
+# the drawn copy per field, as the deck draws it (multi_format: gate_deck's fields), and the poll question
+DRAWN_FIGURE_FIELDS = (("carousel_slides", "carousel slide", ("heading", "body")),)
 # Cycle 3 quality note (lander): a headline whose figure was left out read as a bare noun ("THE ROOM", "THE SIEGE"):
 # truthful but weak. The writer rebuilds the line instead (said after the headline rule, which figure_gate owns).
 HEADLINE_RECAST = ("When a figure is left out, rebuild the line around another verified detail (what happened, a "
                    "name, a place or a time), never the bare noun the figure described left on its own.")
-DRAWN_FIGURE_RULE = ("A figure in a slide, a Story frame or the poll is drawn as the narration or the verified facts "
+DRAWN_FIGURE_RULE = ("A figure in a slide or the poll is drawn as the narration or the verified facts "
                      "state it: with their hedge (\"about\", \"over\", \"nearly\", \"an estimated\"), both ends of a "
                      "span, never a figure only the on-screen copy gives. " + HEADLINE_RECAST)
 
@@ -2068,7 +2059,7 @@ DRAWN_FIGURE_RULE = ("A figure in a slide, a Story frame or the poll is drawn as
 def _evidence_payload(pkg: Any, sheet: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The package's evidence for a drawn figure, as the draw-time gate reads it (visual_engine.EVIDENCE_KEYS: the
     narration, the stat cards, the graphics fields and the verified sheet), never its derived copy (title, cover,
-    captions, slides, Stories, comments)."""
+    captions, slides, comments)."""
     from .visual_engine import EVIDENCE_KEYS
 
     def plain(v: Any) -> Any:
@@ -2122,7 +2113,7 @@ def scale_fit_problems(pkg: Any) -> list[str]:
 
 
 def drawn_figure_problems(pkg: Any, sheet: Optional[Dict[str, Any]] = None) -> List[str]:
-    """One finding per carousel slide, Story frame and poll question whose drawn copy states a figure the draw-time gate
+    """One finding per carousel slide and poll question whose drawn copy states a figure the draw-time gate
     would withhold (visual_engine.gate_drawn over _evidence_payload, after the deck's unit rule): the figure as drawn,
     the field and the gate's reason. [] without a verified sheet (nothing to hold the figures to). Never blocking
     (blocking_problems): the copy edit is asked once; a figure it cannot sign is withheld at draw, recorded."""
@@ -2763,14 +2754,13 @@ def _bait_fields(pkg: ScriptPackage) -> List[Tuple[str, str]]:
     fields = [("title", pkg.title), ("narration's closing sentence", closing[0]), ("caption", pkg.caption),
               ("carousel_caption", pkg.carousel_caption or ""), ("first_comment", pkg.first_comment),
               ("share_line", pkg.share_line or ""), ("poll", pkg.poll.question)]
-    fields += [(f"story slide {i}", f"{s.line1} {s.line2}. {s.body}") for i, s in enumerate(pkg.story_slides, 1)]
     fields += [(f"carousel slide {i}", f"{c.heading}. {c.body}") for i, c in enumerate(pkg.carousel_slides, 1)]
     return fields
 
 
 def _bait_problem(field: str, text: str, display: str = "") -> str:
     """The structural problem for the bait in one public text (bait_check: asks, clickbait and shouting), or "".
-    `display`: the field's lines drawn in capitals by design (slide headings, Story title lines), read for asks and
+    `display`: the field's lines drawn in capitals by design (slide headings), read for asks and
     clickbait only. The narration's closing sentence is speech: its capitals are not read."""
     from .bait_check import bait_findings
     spoken = field.startswith("narration")
@@ -2784,53 +2774,17 @@ def _bait_problem(field: str, text: str, display: str = "") -> str:
             "shouting in capitals or '!!'; keep a genuine question, with no ask to comment.")
 
 
-# A ruler for the Story body's word budget: a sentence of the long words (about 7 letters on average) that names,
-# places and measurements make; an average sentence fits a word or two more.
-_STORY_RULER = "Engineers recorded twelve separate chambers beneath the plateau during careful modern surveys".split()
-_STORY_WORDS_FALLBACK = 12   # what the ruler measured (2026-10-28), if the fonts can't be read
-_POLL_BODY_SLACK = 0         # the poll frame's body has the same three lines: it draws no option boxes since rc73
-                             # (multi_format.POLL_STICKER_ROOM), so its context line is not shortened (2026-10-29)
-_story_word_limits: Dict[bool, int] = {}
-
-
-def story_body_word_limit(asks_poll: bool = False) -> int:
-    """The most words the writer is asked for in a Story body, measured on the frame as it is drawn
-    (multi_format.story_body_lines): one less than the ruler fits in STORY_BODY_LINES wherever its sentence starts,
-    since a writer lands on the limit and names run longer than the ruler's words. The prompt said 18 words, and 18
-    words take four lines; fourteen long ones did too (8 rejections, production and development, 2026-10-25/28)."""
-    if asks_poll not in _story_word_limits:
-        try:
-            from .multi_format import STORY_BODY_LINES, story_body_lines
-            ruler = _STORY_RULER * 3
-            fits = 1
-            while fits < 3 * len(_STORY_RULER) and all(
-                    story_body_lines(" ".join(ruler[r:r + fits + 1]) + ".") <= STORY_BODY_LINES
-                    for r in range(len(_STORY_RULER))):
-                fits += 1
-            limit = max(6, fits - 1)
-        except (OSError, ImportError, ValueError) as e:
-            log.debug("Story body not measured (%s); asking for %d words.", e, _STORY_WORDS_FALLBACK)
-            limit = _STORY_WORDS_FALLBACK
-        _story_word_limits[asks_poll] = limit - (_POLL_BODY_SLACK if asks_poll else 0)
-    return _story_word_limits[asks_poll]
-
-
-STORY_OVERFLOW = re.compile(r"^Story slide (\d)'s body takes \d+ lines on the frame")
-
-
 def validate_structure(pkg: ScriptPackage) -> List[str]:
     """Returns a list of problems; empty means the package is structurally publishable. The opening's hook rule
     is separate: a new draft's (draft_problems) and verify_claims's, for a curated or cached script."""
     problems = []
     for field, text in _bait_fields(pkg):
-        # Slides and Story frames: the heading and title lines are drawn in capitals by design (their asks and
-        # clickbait are read; their capitals are not), the body is read whole (release bait check, 2026-12-05)
-        slide = re.match(r"(story|carousel) slide (\d+)$", field)
+        # A slide's heading is drawn in capitals by design (its asks and clickbait are read; its capitals are not), its
+        # body is read whole (release bait check, 2026-12-05)
+        slide = re.match(r"carousel slide (\d+)$", field)
         if slide:
-            item = (pkg.story_slides if slide.group(1) == "story" else pkg.carousel_slides)[int(slide.group(2)) - 1]
-            display = (f"{item.kicker}. {item.line1} {item.line2}." if slide.group(1) == "story"
-                       else f"{item.heading}.")
-            problem = _bait_problem(field, item.body, display)
+            item = pkg.carousel_slides[int(slide.group(1)) - 1]
+            problem = _bait_problem(field, item.body, f"{item.heading}.")
         else:
             problem = _bait_problem(field, text)
         if problem:
@@ -2877,25 +2831,11 @@ def validate_structure(pkg: ScriptPackage) -> List[str]:
         if share_repeats_narration(pkg.share_line, pkg.narration_script):
             problems.append("share_line: the narration's last sentence already makes this ask; the end card shows it "
                             "right after, so word one of them differently (or end the narration on the story).")
-    if len(pkg.story_slides) != 3:
-        problems.append(f"Expected 3 story slides, got {len(pkg.story_slides)}.")
-    else:
-        # Each body fits three lines at the Story's fixed text size (it was shrunk to an unreadable 30 px
-        # instead: operator, 2026-10-25). Measured as the renderer draws it.
-        from .multi_format import STORY_BODY_LINES, story_body_lines
-        for i, s in enumerate(pkg.story_slides, 1):
-            lines = story_body_lines(s.body, asks_poll=i == 3)
-            if lines > STORY_BODY_LINES:
-                words = len(s.body.split())
-                fit = max(6, min(story_body_word_limit(asks_poll=i == 3), words * STORY_BODY_LINES // lines - 1))
-                problems.append(f"Story slide {i}'s body takes {lines} lines on the frame (at most {STORY_BODY_LINES}); "
-                                f"rewrite it in about {fit} words ({words} now), keeping one complete sentence.")
     if len(pkg.carousel_slides) != 7:
         problems.append(f"Expected 7 carousel slides, got {len(pkg.carousel_slides)}.")
     problems.extend(poll_problems(pkg.poll.question, pkg.poll.options))
     public_text = " ".join([
         pkg.title, pkg.narration_script, pkg.caption, pkg.carousel_caption or "", pkg.first_comment, pkg.share_line or "",
-        *(s.line1 + " " + s.line2 + " " + s.body for s in pkg.story_slides),
         *(c.heading + " " + c.body for c in pkg.carousel_slides),
     ])
     for trope in find_banned_tropes(public_text):
@@ -2962,7 +2902,6 @@ class _Shortened(BaseModel):
 
 
 SHORTEN_SYSTEM = """You shorten on-screen labels of a history documentary's graphics to fit their character limits. Keep each label's meaning and facts exactly: drop words, use a shorter phrasing, never add a fact, a number or a name, never change one. Return the labels in the same order."""
-STORY_SHORTEN_SYSTEM = """You shorten the body lines of a history video's Story frames so each fits three lines on screen. Keep each body's meaning and facts exactly: drop words or use a shorter phrasing; never add a fact, a number or a name, never change one, and keep every hedge ("about", "up to", "estimated"). Each result is one complete sentence of at most the words given; the poll frame's body (slide 3) gives context and asks no question. Return the bodies in the same order."""
 
 
 def shorten_graphic_text(pkg: ScriptPackage) -> ScriptPackage:
@@ -3147,14 +3086,14 @@ def split_caption_first_line(caption: str) -> str:
 # miss, a 615-character caption line and a yes/no poll with two choices. Such faults are now fixed by one short
 # edit of those fields only; the narration, its structure and the graphics stay byte for byte.
 COPY_FIELDS = ("title", "caption", "carousel_caption", "first_comment", "share_line", "hashtags", "poll",
-               "story_slides", "carousel_slides", "thumbnail")
+               "carousel_slides", "thumbnail")
 _COPY_PREFIXES = (
     ("Title ", ("title",)), ("Caption's first line repeats", ("caption",)), ("Caption", ("caption",)),
     # The captions end on the hashtags line: a tag changed in the list alone would stay in the posted caption.
     ("Hashtags must", ("hashtags", "caption", "carousel_caption")),
     ("Generic hashtags", ("hashtags", "caption", "carousel_caption")),
     ("The caption and first comment carry", ("caption", "first_comment", "hashtags", "carousel_caption")),
-    ("share_line:", ("share_line",)), ("Expected 3 story slides", ("story_slides",)), ("Story slide ", ("story_slides",)),
+    ("share_line:", ("share_line",)),
     ("Expected 7 carousel slides", ("carousel_slides",)), ("carousel_caption", ("carousel_caption",)),
     ("The poll", ("poll",)), ("Poll options", ("poll",)),
     (HEADLINE_PROBLEM + "title", ("title",)), (HEADLINE_PROBLEM + "thumbnail", ("thumbnail",)),
@@ -3162,19 +3101,18 @@ _COPY_PREFIXES = (
     (trace_check.COVER_PROBLEM, ("thumbnail",)),   # a cover line that drops a limit or a size's measure
     ("Cover fit: ", ("thumbnail",)),   # round 8: a headline the YouTube thumbnail or Reel cover cannot set (cover_fit)
     (SCALE_FIT_PROBLEM, ("scale_fact",)),   # FX-MOTION round 3: a scale comparison too long to read on its beat
-    # lane C cycle 4: a slide, Story or poll figure the draw-time gate would withhold (drawn_figure_problems)
+    # lane C cycle 4: a slide or poll figure the draw-time gate would withhold (drawn_figure_problems)
     (DRAWN_FIGURE_PROBLEM + "carousel slide", ("carousel_slides",)),
-    (DRAWN_FIGURE_PROBLEM + "Story slide", ("story_slides",)), (DRAWN_FIGURE_PROBLEM + "poll", ("poll",)),
+    (DRAWN_FIGURE_PROBLEM + "poll", ("poll",)),
 )
 _BAIT_FIELD = re.compile(r"^Engagement bait in the (title|caption|carousel_caption|first_comment|share_line|poll"
-                         r"|story slide \d+|carousel slide \d+) \(")
+                         r"|carousel slide \d+) \(")
 
 
 def _copy_texts(pkg: ScriptPackage) -> Dict[str, str]:
     """Each copy field's public text, for finding which one holds a phrase."""
     return {"title": pkg.title, "caption": pkg.caption, "carousel_caption": pkg.carousel_caption or "",
             "first_comment": pkg.first_comment, "share_line": pkg.share_line or "",
-            "story_slides": " ".join(f"{s.line1} {s.line2} {s.body}" for s in pkg.story_slides),
             "carousel_slides": " ".join(f"{c.heading} {c.body}" for c in pkg.carousel_slides)}
 
 
@@ -3184,8 +3122,7 @@ def copy_problem_fields(problem: str, pkg: ScriptPackage) -> Optional[Tuple[str,
     m = _BAIT_FIELD.match(problem)
     if m:
         field = m.group(1)
-        return ("story_slides",) if field.startswith("story") else ("carousel_slides",) if field.startswith("carousel slide") \
-            else (field,)
+        return ("carousel_slides",) if field.startswith("carousel slide") else (field,)
     for prefix, fields in _COPY_PREFIXES:
         if problem.startswith(prefix):
             return fields
@@ -3211,8 +3148,7 @@ def _field_rules(fields: Tuple[str, ...]) -> str:
         rules[name] = "- " + line.strip()
     general = [r for n, r in rules.items() if n.startswith("No ")]
     chosen = [rules[f] for f in fields if f in rules]
-    return "\n".join(chosen + general).format(story_words=story_body_word_limit(),
-                                              poll_words=story_body_word_limit(asks_poll=True))
+    return "\n".join(chosen + general)
 
 
 COPY_EDIT_SYSTEM = """You fix the copy around a finished, fact-checked history video: only the fields you are given,
@@ -3220,7 +3156,7 @@ only so the listed problems are gone. Keep each field's facts, names, numbers an
 the problem needs (move, cut or reword); never add a fact that is not in the verified facts, and never a figure
 without its hedge. Each field you return replaces the old one whole and must follow its rules and limits. Return
 only the fields you were given; the narration is shown for context and is not yours to change. A title or caption
-leads with the story the narration tells (its discovery, figures and place), never one it does not. A headline (title, cover, the caption's first line) follows the headline rule. A figure in a title or a cover line is a signed statement drawn whole: the hedge the facts give it ("about", "over", "nearly", "an estimated", "roughly"), both ends of a span, in the copy's unit (in metric copy a ton is a tonne, in US customary copy a short ton; name the ton when it matters). A floor ("1,000+", "over 1,000") only where the fact itself is a floor, with the same kind of hedge. Never one number taken from a range, never a rounded or derived figure the facts do not state; titles and covers are not exempt from hedges. A headline that cannot carry the figure whole leaves the figure out. When a figure is left out, rebuild the line around another verified detail (what happened, a name, a place or a time), never the bare noun the figure described left on its own. A figure in a slide, a Story frame or the poll is drawn as the narration or the verified facts state it, with their hedge and both ends of a span. On the cover, a size says what it measures in the facts' word ("144 FT ACROSS"), and a
+leads with the story the narration tells (its discovery, figures and place), never one it does not. A headline (title, cover, the caption's first line) follows the headline rule. A figure in a title or a cover line is a signed statement drawn whole: the hedge the facts give it ("about", "over", "nearly", "an estimated", "roughly"), both ends of a span, in the copy's unit (in metric copy a ton is a tonne, in US customary copy a short ton; name the ton when it matters). A floor ("1,000+", "over 1,000") only where the fact itself is a floor, with the same kind of hedge. Never one number taken from a range, never a rounded or derived figure the facts do not state; titles and covers are not exempt from hedges. A headline that cannot carry the figure whole leaves the figure out. When a figure is left out, rebuild the line around another verified detail (what happened, a name, a place or a time), never the bare noun the figure described left on its own. A figure in a slide or the poll is drawn as the narration or the verified facts state it, with their hedge and both ends of a span. On the cover, a size says what it measures in the facts' word ("144 FT ACROSS"), and a
 shortened line keeps every word that limits the claim ("NO IRON CLAMPS", never "BUILT WITHOUT CLAMPS" for "without iron clamps");
 a year says what happened in it in the facts' word ("FOUND 1963" for "rediscovered in 1963"), never bare beside a place."""
 
@@ -3233,7 +3169,6 @@ class _CopyEdit(BaseModel):
     share_line: Optional[str] = None
     hashtags: Optional[List[str]] = None
     poll: Optional[Poll] = None
-    story_slides: Optional[List[StorySlide]] = None
     carousel_slides: Optional[List[CarouselSlide]] = None
     thumbnail: Optional[ThumbnailCopy] = None   # the cover's words, for a headline figure the sheet does not support
 
@@ -3279,7 +3214,7 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
         value = update.get(key, getattr(pkg, key))
         if value and neutral_cues(value) != value:
             update[key] = neutral_cues(value)
-    for key, fields in (("story_slides", ("kicker", "line1", "line2", "body")), ("carousel_slides", ("heading", "body")),
+    for key, fields in (("carousel_slides", ("heading", "body")),
                         ("thumbnail", ("eyebrow", "line1", "line2", "tagline"))):
         items = getattr(pkg, key)
         many = isinstance(items, list)
@@ -3303,12 +3238,11 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
         if value and strip_bait(value)[0] != value:
             update[key] = strip_bait(value)[0]
             unbaited.append(key)
-    for key in ("story_slides", "carousel_slides"):
-        items = update.get(key, getattr(pkg, key))
-        fixed = [it.model_copy(update={"body": strip_bait(it.body)[0]}) for it in items]
-        if any(a.body != b.body for a, b in zip(fixed, items, strict=True)):
-            update[key] = fixed
-            unbaited.append(key)
+    items = update.get("carousel_slides", pkg.carousel_slides)
+    fixed = [it.model_copy(update={"body": strip_bait(it.body)[0]}) for it in items]
+    if any(a.body != b.body for a, b in zip(fixed, items, strict=True)):
+        update["carousel_slides"] = fixed
+        unbaited.append("carousel_slides")
     if unbaited:
         log.info("Engagement bait removed from: %s.", ", ".join(unbaited))
         improve.note("script.bait_removed", f"engagement bait removed from {', '.join(unbaited)}", "repair")
@@ -3411,7 +3345,7 @@ def blocking_problems(problems: List[str]) -> List[str]:
     # recorded on the review card (main.cover_job_results), never a silent stop
     # QF-150 (lander ruling): a caption break the plan cannot make gets one narrow edit (_fix_caption_breaks) and is
     # otherwise recorded (payload["caption_lint"]): it never sends a draft back or costs a rewrite
-    # Lane C cycle 4: a slide, Story or poll figure the draw-time gate would withhold (DRAWN_FIGURE_PROBLEM) gets the
+    # Lane C cycle 4: a slide or poll figure the draw-time gate would withhold (DRAWN_FIGURE_PROBLEM) gets the
     # copy edit like a cover's fit; one the edit cannot sign is withheld at draw and recorded, never a rewrite
     return [p for p in problems
             if not p.startswith((STORY_PROBLEM, HOOK_SIGNAL_PROBLEM, PAYOFF_NOUN_PROBLEM, HEDGE_WORDING_PROBLEM,
@@ -3604,9 +3538,9 @@ class ScriptEngine:
         return settled
 
     def _settled(self, pkg: ScriptPackage, topic: dict[str, Any], sheet: dict[str, Any]) -> dict[str, Any] | None:
-        """A surgical revision held to the draft checks, or None when it fails them. A Story body that runs long, a
+        """A surgical revision held to the draft checks, or None when it fails them. A
         copy fault or a repeat is edited, not the whole draft rewritten, which must pass both fact checks again
-        (production 2026-10-28: "Story slide 3's body takes 4 lines"; 2026-10-29: a caption line and a poll); a
+        (production 2026-10-29: a caption line and a poll); a
         revision that changed the length is edited to the window (production, Derinkuyu 2026-10-29: 112 words,
         53.8 s). A lone repeated phrase, a hedge the revision added twice (development 2026-10-28), is reworded."""
         pkg = prune_graphics(pkg)
@@ -3696,7 +3630,7 @@ class ScriptEngine:
                 pkg = prune_graphics(pkg)  # an invalid graphic is dropped, not allowed to sink the script
                 # Structure, length and the opening together: one rewrite fixes all of them.
                 problems = draft_problems(pkg)
-                # Story bodies, copy faults and a lone repeat are edited in place (short calls), the narration and
+                # Copy faults and a lone repeat are edited in place (short calls), the narration and
                 # its length kept; a length miss left with them is then edited below, as on its own (production,
                 # Roman concrete 2026-10-29: a caption line, then a poll, each cost a rewrite and a new length).
                 pkg, problems = self._narrow_edits(pkg, problems, self._sheet(topic))
@@ -4120,8 +4054,8 @@ class ScriptEngine:
 
     def _narrow_edits(self, pkg: ScriptPackage, problems: List[str], sheet: Optional[Dict[str, Any]]
                       ) -> Tuple[ScriptPackage, List[str]]:
-        """The short edits a draft's faults allow, when every blocking one is a Story body too long, a copy fault, a
-        repeated phrase or the spoken length: the Story bodies shortened, the copy edited, a lone repeat reworded,
+        """The short edits a draft's faults allow, when every blocking one is a copy fault, a
+        repeated phrase or the spoken length: the copy edited, a lone repeat reworded,
         each checked again in full (draft_problems). The length itself is left to _fit_length_by_editing. Returns
         the draft and its problems, unchanged when an edit cannot apply (the caller rewrites as before)."""
         def blocking() -> List[str]:
@@ -4146,17 +4080,12 @@ class ScriptEngine:
         fit = any(p.startswith(("Cover fit: ", DRAWN_FIGURE_PROBLEM)) for p in problems)
         if not (blocking() or fit) or not all(narrow(p) for p in blocking()):
             return self._fix_caption_breaks(pkg, problems, sheet)   # QF-150: asked only when nothing blocks
-        if any(STORY_OVERFLOW.match(p) for p in blocking()):
-            # A Story body over three lines is shortened in place (one short call), as on its own.
-            shortened = self._shorten_story_slides(pkg, blocking(), sheet)
-            if shortened is not None:
-                pkg, problems = shortened, draft_problems(shortened)
         copy = [p for p in blocking() if copy_problem_fields(p, pkg) is not None]
         copy += [p for p in problems if p.startswith(("Cover fit: ", DRAWN_FIGURE_PROBLEM)) and p not in copy]
         for p in copy:
             if p.startswith(HEADLINE_PROBLEM):   # a figure the sheet does not support: a finding, then the copy edit
                 improve.note("script.headline_figure", p[:300], "structure")
-            elif p.startswith(DRAWN_FIGURE_PROBLEM):   # lane C cycle 4: likewise a slide, Story or poll figure
+            elif p.startswith(DRAWN_FIGURE_PROBLEM):   # lane C cycle 4: likewise a slide or poll figure
                 improve.note("script.drawn_figure", p[:300], "structure")
             elif p.startswith(trace_check.COVER_PROBLEM):   # a dropped limit or an unmeasured size, likewise
                 improve.note("script.cover_copy", p[:300], "structure")
@@ -4346,46 +4275,6 @@ class ScriptEngine:
         log.info("Opening edited: %s", " ".join(f[:80] for f in faults))
         return edited
 
-    def _shorten_story_slides(self, pkg: ScriptPackage, problems: List[str],
-                              sheet: Optional[Dict[str, Any]] = None) -> Optional[ScriptPackage]:
-        """A draft whose Story bodies run past three lines, with only those bodies shortened (one short call), or
-        None when the call fails or a body still misses: the caller rewrites as before. Nothing else changes, so
-        the narration, its measured length and its graphics stand; each shortened body must be one sentence,
-        shorter than it was, fit the frame as drawn, and (slide 3) ask nothing; the draft is then checked again,
-        both fact checks included, like any other."""
-        from .multi_format import STORY_BODY_LINES, story_body_lines
-        over = sorted({int(m.group(1)) for m in (STORY_OVERFLOW.match(p) for p in problems) if m})
-        items = [(i, story_body_word_limit(asks_poll=i == 3), pkg.story_slides[i - 1].body)
-                 for i in over if 1 <= i <= len(pkg.story_slides)]
-        if not items:
-            return None
-        prompt = ("\n".join(f"Slide {i} (at most {limit} words): {body}" for i, limit, body in items)
-                  + mandatory_hedges_note(sheet, texts=[body for _, _, body in items]) + unit_trace.us_note(sheet))
-        try:
-            if free_llm.enabled():
-                out = free_llm.call(STORY_SHORTEN_SYSTEM, prompt, _Shortened, role="writer", task_class="light", effort="low", max_tokens=800)
-            else:
-                out = structured_call(STORY_SHORTEN_SYSTEM, prompt, _Shortened, effort="low", max_tokens=800)
-        except (LLMError, OSError, ValueError) as e:
-            log.warning("Story slide shortening failed (%s); rewriting the draft.", e)
-            return None
-        if len(out.texts) != len(items):
-            log.warning("Story slide shortening returned %d bodies for %d; rewriting the draft.", len(out.texts), len(items))
-            return None
-        slides = list(pkg.story_slides)
-        for (i, limit, old), new in zip(items, out.texts):
-            new = " ".join((new or "").split())
-            poll = i == 3
-            if (not new or len(new.split()) >= len(old.split()) or len(_split_sentences(new)) != 1
-                    or not new.endswith((".", "!")) and not (new.endswith("?") and not poll)
-                    or story_body_lines(new, asks_poll=poll) > STORY_BODY_LINES):
-                log.warning("Story slide %d's shortened body still misses (%r); rewriting the draft.", i, new[:90])
-                return None
-            slides[i - 1] = slides[i - 1].model_copy(update={"body": new})
-            log.info("Story slide %d's body shortened: %d -> %d words.", i, len(old.split()), len(new.split()))
-        improve.note_problems([p for p in problems if STORY_OVERFLOW.match(p)], "structure")  # still the writer's miss
-        return pkg.model_copy(update={"story_slides": slides})
-
     @staticmethod
     def _sheet_context(sheet: Dict[str, Any]) -> Tuple[str, List[Source]]:
         """The writer's view of a fact sheet: the verified facts as notes, and its sources best tier first."""
@@ -4422,8 +4311,6 @@ class ScriptEngine:
             hook=topic.get("hook", ""),
             location=", ".join(v for v in (loc.get("name"), loc.get("city"), loc.get("country")) if v),
             key_facts="; ".join(topic.get("key_facts", [])),
-            story_words=story_body_word_limit(),
-            poll_words=story_body_word_limit(asks_poll=True),
         )
         sheet = self._sheet(topic)
         if sheet is not None:

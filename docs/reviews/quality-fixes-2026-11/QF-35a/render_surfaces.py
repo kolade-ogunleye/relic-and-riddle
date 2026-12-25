@@ -24,9 +24,9 @@ the freeze-panel catalogue (docs/reviews/freeze-panel-2026-11-04/fixtures) and t
 - then-and-now: the catalogue's two accepted pairs, both formats;
 - loop bridge and end screen: the catalogue's nine end-card cases, every frame;
 - covers: the catalogue's five heroes and payloads (Reel cover, grid tile, YouTube thumbnail);
-- carousels, Facebook gallery and Stories: the runs that kept per-slide recipes; each carousel deck (both copies)
+- carousels and Facebook gallery: the runs that kept per-slide recipes; each carousel deck (both copies)
   is drawn by production's own entry, generate_carousel_sequence, on the run's verified script and recorded photo
-  match (board_decks.py, cycle 5); a Story frame, and a deck whose saved data cannot drive that entry, is redrawn
+  match (board_decks.py, cycle 5); a deck whose saved data cannot drive that entry is redrawn
   from its recorded recipe;
 - hook, chapter and myth cards: the tests' committed card fields (no run has a checked card field) on two real
   heroes, every frame, signed with the tests' throwaway key in this process only;
@@ -249,9 +249,9 @@ class AttributedSurfaces(dict):
         free = [i for i in range(len(self.lines)) if i not in self.lines_claimed]
         hit = [i for i in free if Path(self.lines[i]["still"]).stem and Path(self.lines[i]["still"]).stem in name]
         # a deck's Instagram and Facebook copies save the same file names in their own folders (carousel/,
-        # carousel_fb/, stories/): the surface's kind (social__<run>__<kind>_<stem>) names the folder
+        # carousel_fb/): the surface's kind (social__<run>__<kind>_<stem>) names the folder
         kind = name.split("__")[2].split("_")[0] if name.startswith("social__") and name.count("__") >= 2 else ""
-        folder = {"carousel": "carousel", "fb": "carousel_fb", "story": "stories"}.get(kind)
+        folder = {"carousel": "carousel", "fb": "carousel_fb"}.get(kind)
         if folder and len(hit) > 1:
             hit = [i for i in hit if Path(self.lines[i]["still"]).parent.name == folder] or hit
         pick = hit or [i for i in new if i not in self.lines_claimed]
@@ -281,7 +281,7 @@ class AttributedSurfaces(dict):
 
 def copy_swap(payload: dict, entry: dict) -> dict:
     """A run payload with its words replaced by a copy-set entry's (cycle 3, portability): title, thumbnail lines,
-    YouTube title, carousel and Story slides (cycled over the run's own count, so every recipe keeps its slide),
+    YouTube title, carousel slides (cycled over the run's own count, so every recipe keeps its slide),
     share line, poll, narration and emphasis words. Fields the entry does not give keep the run's own; the figures a
     cover may carry are the entry's own and its narration says them, so the figure checks read real support."""
     import copy as _copy
@@ -292,10 +292,9 @@ def copy_swap(payload: dict, entry: dict) -> dict:
             p[k] = _copy.deepcopy(entry[k])
     if "thumbnail" in entry:
         p["thumbnail"] = {**(p.get("thumbnail") or {}), **entry["thumbnail"]}
-    for k in ("carousel_slides", "story_slides"):
-        src = entry.get(k) or []
-        if src and p.get(k):
-            p[k] = [{**s, **src[i % len(src)]} for i, s in enumerate(p[k])]
+    src = entry.get("carousel_slides") or []
+    if src and p.get("carousel_slides"):
+        p["carousel_slides"] = [{**s, **src[i % len(src)]} for i, s in enumerate(p["carousel_slides"])]
     return p
 
 
@@ -748,19 +747,12 @@ def main() -> None:
                 result["errors"][f"cover__{case['topic']}__youtube"] = traceback.format_exc()[-1200:]
         job("covers", f"cover {case['topic']}", cover)
 
-    # ------------------------------------------------------------------ carousels, gallery, Stories
+    # ------------------------------------------------------------------ carousels, gallery
     from src.multi_format import MultiFormatGenerator
     from src.refusal import LayoutError
 
-    def draw_social(gen, kind, r, rec, title_px=None):
-        """One recorded frame redrawn as production draws it: a Story at its deck's one title size (the recipe's,
-        else story_title_px over the deck); a carousel slide with the run's lead unit and its deck window (round 8)."""
-        if kind == "story":
-            # cycle 3 (lane D): poll {} as generate_story_sequence passes it since QF-80 (no frame asks the poll);
-            # an older recipe's poll would turn the reveal into a question frame and step its title down
-            return gen._render_story_frame(Path(r["photo"]), r["slide"], int(r["index"]), int(r["count"]),
-                                           {}, tight=bool(rec.get("tight")),
-                                           title_px=int(r.get("title_px") or title_px or 0) or None)
+    def draw_social(gen, r, rec):
+        """One recorded slide redrawn as production draws it, with the run's lead unit and its deck window (round 8)."""
         return gen._render_carousel_slide(
             r["archetype"], Path(r["photo"]), Path(r["photo_next"]), r["card"], int(r["index"]),
             int(r["total"]), r.get("poll") or {}, r.get("share") or "", bool(r.get("facebook")),
@@ -769,18 +761,16 @@ def main() -> None:
             window=int(r.get("window") or 0))
 
     def swap_recipe(r: dict, entry: dict | None) -> dict:
-        """A recorded slide recipe with the copy set's words (cycle 3): the card's heading / body, the Story's lines,
+        """A recorded slide recipe with the copy set's words (cycle 3): the card's heading / body,
         the poll and the share prompt; the run's lead unit is dropped (it names the run's own figure)."""
         if not entry or not r:
             return r
         r = dict(r)
         k = int(r.get("index") or 0)
-        cards, stories = entry.get("carousel_slides") or [], entry.get("story_slides") or []
+        cards = entry.get("carousel_slides") or []
         if r.get("card") is not None and cards:
             r["card"] = {**r["card"], **cards[k % len(cards)]}
             r["lead"] = None
-        if r.get("slide") is not None and stories:
-            r["slide"] = {**r["slide"], **stories[k % len(stories)]}
         if r.get("poll") and entry.get("poll"):
             r["poll"] = entry["poll"]
         if r.get("share") and entry.get("share_prompt"):
@@ -849,42 +839,27 @@ def main() -> None:
         def social(run=run, entry=entry):
             from src import multi_format as mf
             gen = MultiFormatGenerator()
-            retired_frames = tuple(getattr(mf, "RETIRED_STORY_FRAMES", ()))
             # cycle 5 (review item 5): both carousel copies through production's own entry
             # (generate_carousel_sequence, board_decks.production_deck); the replay below only for a deck whose saved
             # data cannot drive that entry, each of its tiles saying so
             replay_why = production_decks(run, entry)
-            for sub, kind in (("carousel", "carousel"), ("carousel_fb", "fb"), ("stories", "story")):
-                if kind != "story" and replay_why is None:
+            for sub, kind in (("carousel", "carousel"), ("carousel_fb", "fb")):
+                if replay_why is None:
                     continue
                 rec_file = run / sub / "still_layout.json"
                 if not rec_file.is_file():
                     continue
                 recs = json.loads(rec_file.read_text(encoding="utf-8"))
-                # cycle 3 (lane D verification): only what production delivers today. A retired Story frame (the
-                # poll's question, QF-80) is recorded, never drawn; the Story's count is the frames it still makes
-                for frame_name in sorted(recs):
-                    if kind == "story" and frame_name in retired_frames:
-                        result.setdefault("retired", {})[f"social__{run.name[4:]}__{kind}_{Path(frame_name).stem}"] = (
-                            "retired frame kind (multi_format.RETIRED_STORY_FRAMES): production no longer makes or "
-                            "posts it; not drawn")
-                live = {k: v for k, v in recs.items() if not (kind == "story" and k in retired_frames)}
-                ordered = [r for r in (swap_recipe(v.get("recipe") or {}, entry) for v in live.values()) if r]
+                ordered = [r for r in (swap_recipe(v.get("recipe") or {}, entry) for v in recs.values()) if r]
                 ordered.sort(key=lambda r: int(r.get("index", 0)))
-                title_px = None
                 current: dict[int, str] = {}
-                if kind == "story":   # cycle 0 round 8 (panel AD E1): the Story's ONE title size, as production
-                    # passes it (multi_format.py: story_title_px over the Story's slides, poll {}); a recipe that
-                    # recorded its size keeps it. Cycle 3: over the frames production still makes
-                    slides = [r["slide"] for r in ordered]
-                    title_px = mf.story_title_px(slides, poll={}) if slides else None
-                elif ordered and hasattr(MultiFormatGenerator, "sequence_archetypes"):
+                if ordered and hasattr(MultiFormatGenerator, "sequence_archetypes"):
                     # cycle 3: every slide through today's archetype routing (a recorded archetype can be stale:
                     # Richat's slides 4 and 5 recorded "comparison"); a recorded drawing slide keeps its poster
                     routed = MultiFormatGenerator.sequence_archetypes([r["card"] for r in ordered])
                     current = {int(r["index"]): a for r, a in zip(ordered, routed)}
                 guarded: dict[int, tuple[str, str | None, dict]] = {}
-                if kind != "story" and ordered and hasattr(mf, "deck_photo_guard"):
+                if ordered and hasattr(mf, "deck_photo_guard"):
                     # cycle 5 (SYS-photo-c5-1): the recorded photographs through the picker production calls before
                     # it draws a deck (multi_format.deck_photo_guard over the run's own photo pool), so the board
                     # draws the photograph the tree would ship, and each slide's reason is recorded
@@ -898,14 +873,12 @@ def main() -> None:
                             guarded[int(r["index"])] = (str(chosen[k]), nxt, dict(choice[k]) if k < len(choice) else {})
                     except Exception:  # noqa: BLE001  recorded; the deck is drawn on its recorded photographs
                         result["errors"][f"social__{run.name[4:]}__{kind}_photo_guard"] = traceback.format_exc()[-1200:]
-                for frame_name, rec in sorted(live.items()):
+                for frame_name, rec in sorted(recs.items()):
                     r = swap_recipe(rec.get("recipe") or {}, entry)
                     if not r:
                         continue
                     key = f"social__{run.name[4:]}__{kind}_{Path(frame_name).stem}"
-                    if kind == "story" and len(ordered) != int(r.get("count") or 0):
-                        r = dict(r, count=len(ordered))
-                    if kind != "story" and r.get("archetype") != "diagram":
+                    if r.get("archetype") != "diagram":
                         now = current.get(int(r.get("index") or 0), r.get("archetype"))
                         if now != r.get("archetype"):
                             result.setdefault("rerouted", {})[key] = {"recorded": r.get("archetype"), "current": now}
@@ -915,13 +888,13 @@ def main() -> None:
                         result.setdefault("photo_choice", {})[key] = {
                             k: (str(v) if isinstance(v, Path) else v) for k, v in why.items()} | {
                             "recorded": str(r.get("photo")), "drawn_on_recorded": r.get("archetype") == "diagram"}
-                    if kind != "story":   # this deck is the replay, and its tile says so (board_evidence.record_note)
-                        result.setdefault("photo_choice", {}).setdefault(key, {}).update(
-                            replay=replay_why, drawn_through="multi_format._render_carousel_slide")
-                        if r.get("archetype") != "diagram":   # a drawing slide keeps its poster
-                            r = dict(r, photo=photo, photo_next=nxt or r.get("photo_next"))
+                    # this deck is the replay, and its tile says so (board_evidence.record_note)
+                    result.setdefault("photo_choice", {}).setdefault(key, {}).update(
+                        replay=replay_why, drawn_through="multi_format._render_carousel_slide")
+                    if r.get("archetype") != "diagram":   # a drawing slide keeps its poster
+                        r = dict(r, photo=photo, photo_next=nxt or r.get("photo_next"))
                     try:   # round 8: one frame's refusal never takes the run's other frames with it
-                        im, lay = draw_social(gen, kind, r, rec, title_px)
+                        im, lay = draw_social(gen, r, rec)
                     except LayoutError as e:   # a refusal: the one record shape {"refused", "class", "code"}
                         result["surfaces"][key] = refused(e)
                         continue
@@ -933,12 +906,6 @@ def main() -> None:
                         result.setdefault("layout_records", {})[key] = dict(meta["layout_record"])
                     if "masthead" in meta:   # cycle 4 (BC): the frame's own masthead record (drawn or why not)
                         result.setdefault("masthead_records", {})[key] = dict(meta["masthead"])
-                    if "pointer" in meta:   # cycle 5 (SYS-plates-c5-1): the Story pointer's decision
-                        result.setdefault("pointer_records", {})[key] = dict(meta["pointer"])
-                    if kind == "story":   # cycle 3: the frame's own layout record (the size it drew at)
-                        result.setdefault("story_title_px", {})[key] = {
-                            "drawn": meta.get("title_px"), "story": meta.get("story_title_px"),
-                            "passed": int(r.get("title_px") or title_px or 0) or None}
                     if meta.get("line_records"):   # cycle 8 round 2 (ruling C4): the replayed frame's drawn lines
                         from src.line_policy import publish_lines
                         publish_lines(key, blocks=meta["line_records"])

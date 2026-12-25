@@ -102,13 +102,13 @@ def test_the_editors_prompt_carries_the_phrases_said_and_the_mandatory_hedges(mo
     ScriptEngine()._revise_surgically(dict(curated_payload, narration_script=narration), "LENGTH: extend it", SHEET)
     system, prompt = seen[0]
     assert "MANDATORY HEDGES" in prompt and "by one estimate, the desert holds over 800 straight lines." in prompt
-    assert 'the hedge: "by one estimate"' in prompt and "every story and carousel slide" in prompt
+    assert 'the hedge: "by one estimate"' in prompt and "every carousel slide" in prompt
     assert "the carousel caption" in prompt and "The lines are shallow trenches" not in prompt.split("MANDATORY")[1]
     assert "REPEATS:" in prompt and '"by one estimate"' in prompt and '"geoglyphs etched into"' in prompt
     assert "one hedge can cover two related figures" in prompt.lower() and "REPEAT finding" in system
 
 
-def test_the_writer_and_the_story_shortener_are_told_the_mandatory_hedges(monkeypatch, curated_payload):
+def test_the_writer_is_told_the_mandatory_hedges(monkeypatch):
     seen = []
 
     def stop(system, prompt, schema, **kw):
@@ -120,15 +120,6 @@ def test_the_writer_and_the_story_shortener_are_told_the_mandatory_hedges(monkey
     with pytest.raises(script_engine.LLMError):
         engine._generate_with_claude({"id": "t1", "title": "T"}, "")
     assert "MANDATORY HEDGES" in seen[0] and script_engine.REPEAT_RULE in seen[0]
-    shortened = []
-    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: True)
-    monkeypatch.setattr(script_engine.free_llm, "structured", lambda system, prompt, schema, **kw: (
-        shortened.append(prompt) or schema(texts=[])))
-    slides = [dict(x) for x in curated_payload["story_slides"]]
-    slides[0]["body"] = "Over 800 straight lines cross the desert floor."
-    pkg = ScriptPackage.model_validate(dict(curated_payload, story_slides=slides))
-    engine._shorten_story_slides(pkg, ["Story slide 1's body takes 4 lines on the frame (at most 3)"], SHEET)
-    assert "MANDATORY HEDGES" in shortened[0]
 
 
 def test_the_notes_are_empty_without_disputed_facts_and_list_each_said_phrase_once():

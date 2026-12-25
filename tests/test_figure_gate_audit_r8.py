@@ -203,8 +203,8 @@ GOBEKLI = {   # the audit's run 1793034688, its signed copy as synthetic text
     "carousel_slides": [{"heading": "THE FIRST TEMPLES",
                          "body": "Monumental stone enclosures constructed during the Pre-Pottery Neolithic age "
                                  "between 9,600 and 8,200 BCE."}],
-    "story_slides": [{"body": "Hunter-gatherers erected monumental stone enclosures in south-eastern Anatolia "
-                              "between 9500 and 9000 BCE."}],
+    "first_comment": "Hunter-gatherers erected monumental stone enclosures in south-eastern Anatolia "
+                     "between 9500 and 9000 BCE.",
     "stat_cards": [{"value": "9500–9000 BCE", "label": "Enclosures raised"}],
     "narration_script": "Hunter-gatherers erected the world's oldest known megaliths between 9500 and 9000 BCE."}
 

@@ -3046,7 +3046,7 @@ def unambiguous(points: list[tuple], width: int = VIDEO_WIDTH, height: int = VID
 
 
 def approved_photos(photos: list[Path], topic: dict[str, Any], stems: Any = ...) -> list[Path]:
-    """Only the topic's approved photos (image_review tier "topic" or "kept": the strong set Stories and covers use),
+    """Only the topic's approved photos (image_review tier "topic" or "kept": the strong set carousels and covers use),
     never a context shot, a beat image or film. `stems` defaults to the topic folder's credits; None means a folder
     without credits, the photos you supplied yourself, which are all yours to label. Unlike image_review.only_strong
     there is no fallback to every photo: none approved -> none."""

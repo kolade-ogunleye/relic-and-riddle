@@ -28,7 +28,7 @@ from . import config
 log = logging.getLogger(__name__)
 
 FORMS = ("discovery", "question", "figure", "contradiction")
-# The Reel's own rows only: audience.table also holds carousel and Story rows, which carry the run's fields but
+# The Reel's own rows only: audience.table also holds carousel (and past Story) rows, which carry the run's fields but
 # did not open with its hook (PR review, 2026-11-02).
 VIDEO_PLATFORMS = ("instagram", "facebook", "youtube")
 STEERS = {

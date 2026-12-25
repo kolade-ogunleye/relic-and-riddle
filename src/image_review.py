@@ -334,7 +334,7 @@ def rights_held_text(held: dict[str, int]) -> str:
 
 
 def strong_stems(topic_dir: Path) -> Optional[set]:
-    """File stems of the photos that show the topic or that you kept: the only ones a Story frame, a carousel
+    """File stems of the photos that show the topic or that you kept: the only ones a carousel
     slide or a cover uses (no context shots there). None for a folder without credits (photos you supplied)."""
     if not host_state.exists(Path(topic_dir) / "credits.json"):
         return None
@@ -345,7 +345,7 @@ def only_strong(paths: List[Path], stems: Optional[set]) -> List[Path]:
     """`paths` (prepared copies keep their source's stem as a prefix) narrowed to the strong photos; the
     list as given when nothing is known or none is strong (a frame needs a picture). An AI-made picture (an
     illustration, ai_label.is_ai_picture) is never one of them, not even in the fallback (QF-65c): with no real
-    photo the list is empty, and the Story or carousel is not made rather than padded with one."""
+    photo the list is empty, and the carousel is not made rather than padded with one."""
     from .ai_label import real_stills
     paths, _ = real_stills(paths)
     if stems is None:

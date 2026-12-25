@@ -7,7 +7,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import hold_advice
+from . import hold_advice, story_retired
 from .credits import (SHARE_ALIKE_NOTICE, asset_attribution, credit_line_problems, credit_present, credit_reach_problems,
                       is_share_alike, required_credits, sha256_file)
 from .fact_evidence import fact_review_problem, fact_review_shown, human_review_shown, human_review_text
@@ -219,7 +219,7 @@ def write_release_report(run, dry_run=False):
         add("composition_inputs", False, "Complete composition evidence is missing or malformed.")
     quality = payload.get("self_healing") or {}
     audited_master = bool(quality.get("master_sha256")) and quality["master_sha256"] == sha256_file(master)
-    issues = [i for i in (quality.get("issues") or []) if isinstance(i, dict)]
+    issues = [i for i in (quality.get("issues") or []) if isinstance(i, dict) and not story_retired.about_story(i)]
     # The automated look at the frames (the card's "Automated video check") gates with the audit: a major
     # picture finding (a modern car under "ancient surveyors") sat beside "all checks pass" (Nazca, 2026-10-25).
     look = [{"type": "video_check", **i} for i in ((payload.get("video_check") or {}).get("issues") or []) if isinstance(i, dict)]
@@ -254,11 +254,6 @@ def write_release_report(run, dry_run=False):
     if profile.requires_youtube_thumbnail:
         thumbnail = payload.get("thumbnail_youtube")
         add("youtube_thumbnail", bool(thumbnail) and Path(thumbnail).is_file(), thumbnail)
-    # Stories go out with no caption, so image_attribution (caption and description) never saw their photos'
-    # credits; each frame must carry its own (2026-10-29). A run with no Story frames has nothing to check.
-    stories = story_credit_problems(master.parent)
-    if stories is not None:
-        add("story_credits", not stories, stories or "Every Story frame credits its photo as its licence asks.")
     # Cycle 0 round 8 (QF-147, structural): every drawn number on every recorded surface is a signed value of the
     # run with its unit and hedge (src/figure_gate.py); a mismatch fails closed and names surface, figure and value.
     from .figure_gate import release_check as _figure_gate
@@ -273,9 +268,6 @@ def write_release_report(run, dry_run=False):
     on_screen = ai_label_on_screen_check(master)
     if on_screen is not None:
         checks.append(on_screen)
-    refused_frames = story_refusals(master.parent)
-    if refused_frames:   # QF-94: shown and decided by the operator, never a silent short Story
-        add("story_frames", False, refused_frames, review=True)
     status ="fail" if any(c["status"] == "fail" for c in checks) else (
         "needs_review" if any(c["status"] == "needs_review" for c in checks) else "pass")
     # 1.1: the report carries the picture measurement (QF-10); a 1.0 report was written by the gate before it.
@@ -949,66 +941,10 @@ def _colour_vision_checks(run_dir: Path) -> list:
     return out
 
 
-def story_frames(run_dir: Path) -> list:
-    """The run's Story frames, as main.py books and posts them (run_dir/stories/story_*.jpg): the sequence's
-    frames only, never a retired poll frame an older run left (multi_format.story_posting_frames, QF-80)."""
-    from .multi_format import story_posting_frames
-    return [Path(p) for _, p in story_posting_frames(sorted((Path(run_dir) / "stories").glob("story_*.jpg")))]
-
-
-def _plain_story_problem(text: str) -> str:
-    """multi_format.story_credit_report's sentence in the operator's words (2026-10-29): "Story frame 2", not
-    "story_02_reveal.jpg", and credit lines quoted, not a Python list."""
-    import ast
-    text = re.sub(r"^story_0*(\d+)\w*\.jpg:", lambda m: f"Story frame {int(m.group(1))}:", str(text))
-    text = text.replace("no layout record of its photo and credit (drawn before 2026-10-29?)",
-                        "no record of its photo and credit (made before Story credits were drawn"
-                        + hold_advice.STORY_REDRAW)
-
-    def lines(m):
-        try:
-            found = ast.literal_eval(m.group(0))
-        except (ValueError, SyntaxError):
-            return m.group(0)
-        return " / ".join(f'"{x}"' for x in found) if isinstance(found, list) and found else "nothing"
-    return re.sub(r"\[[^\[\]]*\]|\bNone\b", lines, text)
-
-
-def story_credit_problems(run_dir: Path):
-    """None when the run has no Story frames; otherwise its frames' credit problems in plain words ([] when
-    every frame credits its photo whole, at 4.5:1 contrast or more, as its licence asks)."""
-    frames = story_frames(run_dir)
-    if not frames:
-        return None
-    from .multi_format import story_credit_report
-    return [_plain_story_problem(p) for p in story_credit_report(frames)["problems"]]
-
-
-def story_refusals(run_dir: Path) -> list:
-    """The Story frames refused because a field on them (their copy, or their photo's credit) has characters no
-    bundled face draws (QF-94), in the operator's words: which frame, what it could not draw, and that the Story
-    would post short. [] when none was refused."""
-    try:
-        layout = json.loads((Path(run_dir) / "stories" / "layout.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    entries = [e for e in layout if isinstance(e, dict)] if isinstance(layout, list) else []
-    refused = [e for e in entries if e.get("refused")]
-    drawn = len(story_frames(run_dir))
-    out = []
-    for e in refused:
-        frame = re.sub(r"^story_0*(\d+)\w*\.jpg$", lambda m: f"Story frame {int(m.group(1))}", str(e.get("frame")))
-        chars = " ".join(str(e.get("chars") or ""))
-        scripts = ", ".join(e.get("scripts") or [])
-        text = " / ".join(" ".join(line.split()) for line in str(e.get("text") or "").splitlines() if line.strip())
-        out.append(f"{frame} not drawn: no bundled face draws {chars} ({scripts}) in \u201c{text}\u201d; the Story "
-                   f"would post {drawn} of {len(entries)} frames")
-    return out
-
-
 def blocking_checks(report, dry_run=False):
     blocking_statuses = ("fail",) if dry_run else ("fail", "needs_review")
-    return [c for c in (report or {}).get("checks", []) if c.get("status") in blocking_statuses]
+    return [c for c in (report or {}).get("checks", []) if c.get("status") in blocking_statuses
+            and c.get("name") not in story_retired.CHECKS]   # a report an earlier release saved
 
 
 def plain_finding(issue) -> str:
@@ -1062,7 +998,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
                 "ai_label_on_screen": "On-screen AI label",
-                "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
+                "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",
                 "release_report": "Release report", "youtube_thumbnail": "YouTube thumbnail",

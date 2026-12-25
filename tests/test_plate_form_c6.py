@@ -1,7 +1,7 @@
 """The block family (src/plate_form.py), lander decision of design freeze cycle 6, behind RR_PLATE_FORM.
 
 Every test names the rule it guards and fails when that rule is reverted, at the level production calls it
-(plate_form.layer / block_rects / choose, multi_format.scrim / story_ground / text_band_items / plan_kicker /
+(plate_form.layer / block_rects / choose, multi_format.scrim / text_band_items / plan_kicker /
 keep_text_contrast / swipe_strip, design_cards' hook plan and myth ground). The shipped default ("base") is unchanged.
 """
 from __future__ import annotations
@@ -132,11 +132,12 @@ def test_blocks_share_the_column_left_edge_a_snapped_width_and_the_gap_token():
 
 @pytest.mark.parametrize("kind,ink", [("reel", [((137, 760, 810, 878), BONE, "main"), ((137, 892, 520, 1011), BONE,
                                                                                          "main")]),
-                                      ("story", [((84, 400, 950, 520), BONE, "main")])])
+                                      ("free", [((84, 400, 950, 520), BONE, "main")])])
 def test_a_block_keeps_its_safe_box_with_equal_side_pads(kind, ink):
     """Rules 3 and 6: inside the safe box, the pad the box cuts sets the other side's (left = right, >= pad_min)."""
     from src.safe_zones import safe_box
-    box = safe_box(kind, 1080, 1920)
+    wide = (65, 269, 1015, 1248)   # a box wider than the Reel's, with equal sides
+    box = wide if kind == "free" else safe_box(kind, 1080, 1920)
     blocks, rec = plate_form.block_rects(ink, (1080, 1920), box)
     x0, y0, x1, y1 = blocks[0]["box"]
     assert x0 >= box[0] and x1 <= box[2] and y0 >= box[1] and y1 <= box[3]
@@ -144,7 +145,7 @@ def test_a_block_keeps_its_safe_box_with_equal_side_pads(kind, ink):
     assert abs((lx - x0) - (x1 - rx)) <= 1, rec
     assert lx - x0 >= plate_form.tk("block.pad_min") - 1
     # a line the box leaves under pad_min on a side: symmetric still, and recorded clamped
-    tight, rec2 = plate_form.block_rects([((84, 400, 1005, 520), BONE, "main")], (1080, 1920), safe_box("story", 1080, 1920))
+    tight, rec2 = plate_form.block_rects([((84, 400, 1005, 520), BONE, "main")], (1080, 1920), wide)
     assert rec2["blocks"][0]["clamped"] and abs(rec2["blocks"][0]["pad_x"][0] - rec2["blocks"][0]["pad_x"][1]) <= 1
 
 
@@ -285,36 +286,6 @@ def test_a_kicker_inside_its_block_takes_its_colour_and_on_a_band_frame_the_deck
         _p, rec = multi_format.plan_kicker(im, (150, 300), "THE SALT CATHEDRAL", font, GOLD)
     assert rec["variant"] == "plate", rec
     multi_format._render_state.frame_form = None
-
-
-# ------------------------------------------------------------------------------------------------ Story
-def test_a_story_frames_credit_kicker_and_text_are_one_block_family(monkeypatch, tmp_path, trusted_subject):
-    """Rules 1 and 4: the Story frame's kicker in its main block, no withheld pointer's room laid, and the credit a
-    block of the same family (left edge, snap, record) chosen with the frame (one form)."""
-    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
-    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
-    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
-    trusted_subject("story")
-    from src.multi_format import MultiFormatGenerator
-    monkeypatch.setenv(plate_form.ENV, "block")
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1080, 1920), (236, 232, 224)).save(photo)
-    im, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."}, 0, 3, {})
-    rec = (getattr(lay, "ground", None) or {}).get("plate_form") or {}
-    assert rec.get("laid") == "block", rec
-    k = next(e for e in lay.elements if e["name"] == "kicker")
-    main = next(b for b in rec["blocks"] if "main" in b["tag"])
-    assert main["box"][1] <= k["box"][1] and main["box"][0] <= k["box"][0]
-    body = max(e["box"][3] for e in lay.elements if e["name"] not in ("photo_credit",))
-    assert main["box"][3] <= body + 2 * plate_form.tk("block.pad_min") + plate_form.tk("block.gap"), rec   # no ghost
-    d = ImageDraw.Draw(im)
-    credit = [((84, 1180, 700, 1206), (184, 177, 163), "credit")]
-    base = Image.new("RGB", (1080, 1920), (236, 232, 224))
-    rows = [("title_1", 0, "ONE MAN", multi_format.get_font(multi_format.brand.DISPLAY_FONT, 120), BONE, 0, 0)]
-    _shaded, _rows, g = multi_format.story_ground(base, d, rows, 84, 500, 200, plain=credit, band_on=base)
-    tags = [b["tag"] for b in g["plate_form"]["blocks"]]
-    assert "credit" in tags and len({b["box"][0] for b in g["plate_form"]["blocks"]}) == 1
 
 
 # ------------------------------------------------------------------------------------------------ hook and myth
@@ -493,30 +464,6 @@ def test_the_myth_plan_grows_its_block_to_the_drawn_lines(monkeypatch, tmp_path)
     assert seen and seen[0] >= 5
 
 
-def test_a_story_frames_drawn_credit_is_a_block_of_its_frame(monkeypatch, tmp_path, trusted_subject):
-    """Rule 4 at the frame: a Story frame with a credit lays the credit as a block of the frame's family (tag
-    "credit", the frame's left edge), in the frame's one record, never a band of its own."""
-    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
-    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
-    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
-    trusted_subject("story")
-    from src.multi_format import MultiFormatGenerator
-    monkeypatch.setenv(plate_form.ENV, "block")
-    monkeypatch.setattr(multi_format, "story_credit", lambda photo, pages=None: {
-        "required": True, "lines": ["Photo: Jane Doe, CC BY 4.0"], "license": "CC BY 4.0"})
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1080, 1920), (236, 232, 224)).save(photo)
-    _im, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."}, 0, 3, {})
-    rec = (getattr(lay, "ground", None) or {}).get("plate_form") or {}
-    assert rec.get("laid") == "block", rec
-    tags = [b["tag"] for b in rec["blocks"]]
-    # changed pin (layout c8, 2026-12-01: the credit's ruled fallback joins the frame's text block when the foot is on
-    # the subject region, one composition): the credit is then a block merged with the main one ("main+credit")
-    assert any("credit" in t.split("+") for t in tags), tags
-    assert len({b["box"][0] for b in rec["blocks"]}) == 1, rec["blocks"]
-
-
 def test_the_hooks_eyebrow_is_in_its_block(monkeypatch, tmp_path):
     """Rules 1/2 on the hook: the eyebrow is a line of the hook's main block (one form for the frame), so the block
     reaches above it, never a band or plate of its own."""
@@ -687,19 +634,16 @@ def test_a_pad_is_never_inside_the_measuring_ring(monkeypatch):
 
 
 def test_a_frames_form_ends_with_the_frame(monkeypatch, tmp_path, trusted_subject):
-    """Flip round (2026-11-28): a carousel or Story frame's form is reset when the frame is drawn, so a surface drawn
+    """Flip round (2026-11-28): a carousel slide's form is reset when the frame is drawn, so a surface drawn
     after it in the same thread (a YouTube thumbnail's or a cover's kicker through plan_kicker) never inherits the
     block's colour step."""
-    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
-    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
-    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
-    trusted_subject("story")
+    trusted_subject("slide")
     from src.multi_format import MultiFormatGenerator
     monkeypatch.delenv(plate_form.ENV, raising=False)            # the default: block
     photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1080, 1920), (236, 232, 224)).save(photo)
-    _im, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."}, 0, 3, {})
-    assert ((getattr(lay, "ground", None) or {}).get("plate_form") or {}).get("laid") == "block"
+    Image.new("RGB", (1440, 1800), (236, 232, 224)).save(photo)
+    _im, lay = MultiFormatGenerator()._render_carousel_slide(
+        "immersive", photo, photo, {"heading": "ONE MAN KNOCKED", "body": "Short."}, 2, 7, {}, "", False)
+    assert (lay.meta.get("plate_form") or {}).get("laid") == "block"
     assert getattr(multi_format._render_state, "frame_form", None) is None
     assert getattr(multi_format._render_state, "shipped_image", None) is None

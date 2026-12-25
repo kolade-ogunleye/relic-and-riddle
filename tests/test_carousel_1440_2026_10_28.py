@@ -92,7 +92,7 @@ def test_slides_are_1440x1800_on_both_copies_and_pass_every_check(gen, tmp_path,
 
 def test_the_overlong_card_refuses_its_deck_rather_than_drawing_it_shortened(gen, tmp_path):
     # QF-23: the deck with the overlong card raised nothing and drew it cut ("shortened" in its record); it is
-    # refused now (main.hold_layout_error then holds that deck alone)
+    # refused now (carousel_lazy.draw then holds that deck alone)
     photos = _photos(tmp_path / "photos")
     payload = {"title": "T", "poll": POLL, "carousel_slides": CARDS}
     payload = signed(payload)

@@ -324,7 +324,7 @@ def test_the_console_reports_a_review_drawing_of_a_blocked_dry_run(tmp_path, cur
     run, payload = _carousel_run(tmp_path, curated_payload)
     carousel_lazy.draw_for_review(run, payload, _Gen(), _Auditor())
     line = main.run_outputs_line({"master_video": str(run / "x_master.mp4"), "status": "blocked"})
-    assert line.startswith("Story frames on disk: 0; carousel " + carousel_lazy.REVIEW_MARK) and "(status: blocked)" in line
+    assert line.startswith("Carousel " + carousel_lazy.REVIEW_MARK) and "(status: blocked)" in line
 
 
 # ------------------------------------------------------------------------------------------------ follow-up (review)
@@ -360,7 +360,6 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
     monkeypatch.setattr(main, "review_render", lambda *a: QAReport(summary="", issues=[]))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails",
                         lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
-    monkeypatch.setattr(coord.multiformat_gen, "generate_story_sequence", lambda *a, **k: [])
     run_dir = tmp_path / "run"
 
     def graphics_make_all(*a, **k):   # the posters land after the carousel plan was written (the pool's order)

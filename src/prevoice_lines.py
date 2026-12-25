@@ -268,8 +268,7 @@ def needs_rewrite(verdicts: list[dict[str, Any]], payload: dict[str, Any] | None
 
 # ------------------------------------------------------------------ protected "marvel" lines (2026-11-02)
 # The operator's intent: a striking fact is not rewritten away for lack of a photo. Protected: the hook and the closing
-# sentence, and any sentence carrying a figure the packaging shows (a stat card, the title, the thumbnail's two lines,
-# the second story slide).
+# sentence, and any sentence carrying a figure the packaging shows (a stat card, the title, the thumbnail's two lines).
 _ENTITY_STOP = {"The", "A", "An", "This", "That", "These", "Those", "It", "Its", "In", "On", "At", "By", "For", "And",
                 "But", "Or", "Yet", "So", "When", "Where", "What", "Why", "How", "Who", "Today", "Then", "There", "Here",
                 "One", "Some", "Many", "Most", "Each", "Every", "No", "Not", "As", "If", "Of", "To", "From", "With"}
@@ -288,7 +287,7 @@ def _figures(text: str) -> set:
 
 
 def packaging_figures(payload: dict[str, Any]) -> set:
-    """The figures the packaging shows: stat cards, the title, the thumbnail's two lines and story slide 2."""
+    """The figures the packaging shows: stat cards, the title and the thumbnail's two lines."""
     parts = [str(payload.get("title") or "")]
     for card in payload.get("stat_cards") or []:
         if isinstance(card, dict):
@@ -296,9 +295,6 @@ def packaging_figures(payload: dict[str, Any]) -> set:
     thumb = payload.get("thumbnail") or {}
     if isinstance(thumb, dict):
         parts += [str(thumb.get("line1") or ""), str(thumb.get("line2") or "")]
-    slides = payload.get("story_slides") or []
-    if len(slides) > 1 and isinstance(slides[1], dict):
-        parts += [str(slides[1].get(f) or "") for f in ("kicker", "line1", "line2", "body")]
     return set().union(*(_figures(x) for x in parts)) if parts else set()
 
 

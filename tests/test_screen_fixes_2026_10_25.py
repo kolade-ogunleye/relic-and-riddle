@@ -74,7 +74,6 @@ def _book(db, tmp_path):
     # an hour ahead (tests of the carousel's slot freeze the clock: see FROZEN_NOW)
     due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(second=0, microsecond=0)
     reel = db.add_scheduled_post("run_p", "reel", due.isoformat(), [])
-    db.add_scheduled_post("run_p", "story", (due + timedelta(minutes=45)).isoformat(), ["s.jpg"])
     db.add_scheduled_post("run_p", "carousel", None, ["c.jpg"], status="waiting")
     return reel
 
@@ -82,8 +81,8 @@ def _book(db, tmp_path):
 def test_posting_is_a_numbered_list_with_a_post_a_line_and_slots(db, tmp_path):
     _book(db, tmp_path)
     text, buttons = _h(db)("cposts", "")
-    assert "\n1. <b>" in text and "🎬 Reel" in text and "📱 Stories" in text and "🖼 Carousel" in text
-    assert not too_packed(text) and "· still to post: 1 Reel, 1 Stories post, 1 carousel, from 1 episode" in text
+    assert "\n1. <b>" in text and "🎬 Reel" in text and "Stories" not in text and "🖼 Carousel" in text
+    assert not too_packed(text) and "· still to post: 1 Reel, 1 carousel, from 1 episode" in text
     flat = [b for row in buttons for b in row]
     assert flat[0] == {"text": "1", "callback_data": f"cpost:{db.run_key('run_p')}"}
     assert {"text": "🗓 Slots", "callback_data": "cslots:"} in flat
@@ -203,7 +202,7 @@ def test_the_next_free_slot_is_not_read_as_booked(db, tmp_path):
     booked = db.list_scheduled_posts(("pending", "waiting"))
     line = next_slot_line(db, booked)
     assert line.startswith("next free Reel slot ") and "episode(s) booked" not in line
-    assert line.endswith("· still to post: 1 Reel, 1 Stories post, 1 carousel, from 1 episode")
+    assert line.endswith("· still to post: 1 Reel, 1 carousel, from 1 episode")
     carousels = [{"kind": "carousel", "run_id": r} for r in ("a", "b", "c")]
     assert still_to_post(carousels) == "still to post: 3 carousels, from 3 episodes"
     assert still_to_post([]) == "nothing waiting to post"

@@ -2,7 +2,7 @@
 src/heading.py
 ==============
 The one heading-break engine (design-freeze cycle 0 round 7, preview panel F1, F5, F10, F18, F21). Every renderer
-that breaks a heading or a display line sets it here: the carousel (covers and interiors), the Story frames, the Reel
+that breaks a heading or a display line sets it here: the carousel (covers and interiors), the Reel
 covers, the YouTube thumbnail and the hook / chapter / myth / quote cards (src/design_cards.py `_wrap`, display type);
 caption chunking (src/video_composer.py) reads the same never-end vocabulary for its burst ends.
 
@@ -25,7 +25,7 @@ The rules (src/brand_system.py "Heading rules" and "Accent"; operator rulings FR
   A cover passes one size only (display_xl is locked: the break and the band give way, never the cover size).
 
 Accent (F5, decided in round 7; brand_system "Accent"): the payoff run is gold on a LOCKUP (the carousel cover, the
-Reel cover, the YouTube headline, a Story title: the surfaces whose copy states a payoff), on one line or two: the
+Reel cover, the YouTube headline: the surfaces whose copy states a payoff), on one line or two: the
 words from the accent seam on (an authored line1 / line2 seam, else the break the engine would make for two lines),
 less the function words that open it, which stay bone (OF THE SAHARA: SAHARA gold). An INTERIOR heading (a carousel
 content slide) is never gold, wrapped or not; only a stated quantity in it is (operator ruling 3: Anton gold).

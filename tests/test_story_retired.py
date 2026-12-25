@@ -1,0 +1,230 @@
+"""Story images are retired (owner ruling, 2026-12-24; src/story_retired.py): nothing writes, draws, reviews, books or
+posts one, and an episode an earlier release made still loads, approves, posts and re-renders with its Story copy
+ignored."""
+import copy
+import inspect
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+import main
+from src import fact_evidence, figure_gate, notifications, posting_view, script_engine, story_retired
+from src.models import ScriptPackage
+from src.publication_lock import PHOTO_CLAIM_LOCK, publication_lock
+from tests.test_carousel_waits_for_graphics_2026_11_02 import (
+    test_the_carousel_waits_for_the_graphics_posters as _render_a_run,
+)
+
+SLIDES = [
+    {"kicker": "Harbour works", "line1": "WAVES BROKE", "line2": "THE WALL", "body": "It took every storm."},
+    {"kicker": "What held", "line1": "12 METRES", "line2": "OF STONE", "body": "Clay kept the water out."}]
+EARLIER = {"title": "The harbour wall", "narration_script": "Waves cannot break this wall. It is 12 metres high.",
+           "caption": "A wall by the sea.", "first_comment": "Seen it?", "youtube_title": "The wall",
+           "thumbnail": {"line1": "THE WALL", "line2": "HELD"}, "story_slides": SLIDES,
+           "carousel_slides": [{"heading": "The wall", "body": "It is 12 metres high."}],
+           "poll": {"question": "Wall or dyke?", "options": ["Wall", "Dyke"]}, "share_line": "Send this on."}
+
+
+# ------------------------------------------------------------------ an earlier release's episode
+def test_an_earlier_script_keeps_its_signature_and_a_new_one_signs_no_story():
+    """The fact review of a booked episode is bound to these bytes (rc89 and rc90 computed the same value)."""
+    assert fact_evidence.public_fingerprint(EARLIER) == (
+        "0bacb5f715fb6a82838be433230de4e132a2220a431895d986f99723451c21b8")
+    new = {k: v for k, v in EARLIER.items() if k != "story_slides"}
+    assert fact_evidence.public_fingerprint(new) == "5fe10436e1e1090373f081a7b9795d6eac6cb2466feddeef689ed2cf5c532b33"
+    changed = copy.deepcopy(EARLIER)
+    changed["story_slides"][0]["body"] = "Another line."
+    assert fact_evidence.public_fingerprint(changed) != fact_evidence.public_fingerprint(EARLIER)
+
+
+def test_an_earlier_payload_loads_with_its_story_copy_ignored(curated_payload):
+    payload = {k: v for k, v in curated_payload.items() if k in ScriptPackage.model_fields}
+    loaded = ScriptPackage.model_validate({**payload, "story_slides": SLIDES})
+    assert "story_slides" not in ScriptPackage.model_fields and not hasattr(loaded, "story_slides")
+    assert loaded == ScriptPackage.model_validate(payload)
+    # its figures stay signed as they were, and it can no longer contradict the copy that is posted
+    assert "story_slides" in figure_gate.EARLIER_COPY_KEYS
+
+
+def test_the_writer_is_asked_for_no_story():
+    schema = json.dumps(ScriptPackage.model_json_schema())
+    assert "story_slides" not in schema and "StorySlide" not in schema
+    prompts = " ".join(v for k, v in vars(script_engine).items() if k.isupper() and isinstance(v, str))
+    assert "story_slides" not in prompts and "Story slide" not in prompts and "Story frame" not in prompts
+
+
+@pytest.mark.parametrize("row, about", [
+    ({"type": "story_text_too_small", "issue": "x"}, True), ({"type": "missing_stories"}, True),
+    ({"deck": "stories", "surface": "slide 1"}, True), ({"surface": "Story frame 2", "drawn": "x"}, True),
+    ({"type": "text_contrast", "issue": "stories/story_01.jpg: low"}, True),
+    ({"type": "text_contrast", "issue": "carousel/slide_01.jpg: low"}, False),
+    ({"type": "other", "issue": "the story drags"}, False), ({"surface": "cover"}, False), ("story", False)])
+def test_a_finding_about_the_story_pictures_is_told_from_the_rest(row, about):
+    assert story_retired.about_story(row) is about
+
+
+def test_an_earlier_release_report_is_read_without_its_story_checks():
+    checks = [{"name": "facts", "status": "pass"}, {"name": "story_credits", "status": "fail", "detail": "x"}]
+    report = {"status": "fail", "checks": checks}
+    assert story_retired.without_checks(report) == {"status": "pass", "checks": checks[:1]}
+    assert report["checks"] == checks and story_retired.without_checks(None) is None
+    plain = {"status": "pass", "checks": checks[:1]}
+    assert story_retired.without_checks(plain) is plain
+
+
+# ------------------------------------------------------------------ the bookings still open at the upgrade
+def _booked(db, tmp_path, status, run_id="old", kind="story"):
+    topic = db.list_all_topics()[0]["id"]
+    if not db.get_run(run_id):
+        db.create_run(run_id, topic)
+        db.update_run(run_id, "published", master_video_path=tmp_path / run_id / "m.mp4", script_payload=EARLIER)
+    due = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    return db.add_scheduled_post(run_id, kind, due, ["a.jpg"], status=status)
+
+
+def _row(db, post_id):
+    with db._conn() as conn:
+        row = dict(conn.execute("SELECT * FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone())
+    return row["status"], json.loads(row["detail_json"] or "{}")
+
+
+def _activity(db):
+    with db._conn() as conn:
+        return [r[0] for r in conn.execute("SELECT payload FROM audit_log WHERE action = 'Story booking' ORDER BY id")]
+
+
+def test_open_story_bookings_are_cancelled_once_logged_and_ask_nothing(db, tmp_path):
+    open_ones = [_booked(db, tmp_path, s) for s in ("pending", "waiting", "blocked")]
+    past = {s: _booked(db, tmp_path, s) for s in ("published", "failed", "unknown", "cancelled")}
+    carousel = _booked(db, tmp_path, "waiting", kind="carousel")
+    before = {s: _row(db, i) for s, i in past.items()}
+    notifications.post(db, notifications.NEEDS, f"post-failed:{past['failed']}", "Stories not posted")
+    notifications.post(db, notifications.NEEDS, f"post-failed:{carousel}", "Carousel not posted")
+    story_retired.retire(db, tmp_path)
+    assert [_row(db, i) for i in open_ones] == [("cancelled", {"reason": story_retired.REASON})] * 3
+    assert {s: _row(db, i) for s, i in past.items()} == before          # what already ended keeps its record
+    assert _row(db, carousel)[0] == "waiting"
+    run = db.run_key("old")
+    assert _activity(db) == [f"Story booking of run #{run} cancelled. Stories are no longer posted."] * 3
+    # nothing "needs you" about a Story any more, and the other posts' items stay
+    assert [n["dedupe_key"] for n in notifications.open_items(db)] == [f"post-failed:{carousel}"]
+    story_retired.retire(db, tmp_path)
+    assert story_retired.cancel_bookings(db) == 0 and len(_activity(db)) == 3   # once
+
+
+def test_an_upload_an_ended_process_left_is_of_unknown_outcome(db, tmp_path):
+    post = _booked(db, tmp_path, "posting")
+    with publication_lock(db.db_path, PHOTO_CLAIM_LOCK + str(post)):   # still uploading: left alone
+        assert story_retired.cancel_bookings(db) == 0 and _row(db, post)[0] == "posting"
+    assert story_retired.cancel_bookings(db) == 1
+    status, detail = _row(db, post)
+    assert status == "unknown" and detail["error"] == story_retired.UNANSWERED
+    assert "outcome unknown" in _activity(db)[0] and notifications.open_items(db) == []
+
+
+def test_the_posting_pass_cancels_a_story_booked_since_and_posts_none(db, tmp_path):
+    """A booking an earlier release's process wrote after this one started (or a rollback left) is taken at a pass."""
+    post = _booked(db, tmp_path, "pending")
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db, c.schedule_posts, c.only_promoted, c.notices = db, True, False, []
+    c._alert = lambda text, **k: c.notices.append(text)
+    c.publisher = SimpleNamespace(publish_photos=lambda *a, **k: pytest.fail("a Story was posted"))
+    c._post_due(datetime.now(UTC))
+    assert _row(db, post)[0] == "cancelled" and c.notices == []
+
+
+@pytest.mark.parametrize("status", ["failed", "unknown", "cancelled"])
+def test_an_ended_story_booking_offers_no_action_and_a_stale_tap_posts_nothing(db, tmp_path, status):
+    from src import control
+    post = _booked(db, tmp_path, status)
+    text, keys = control.posting_episode(db, "old")
+    data = [b.get("callback_data", "") for row in keys or [] for b in row]
+    assert "Stories" in text                                                 # its history is kept
+    assert not [d for d in data if str(post) in d.split(":")[1:]]
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db = db
+    c.publisher = SimpleNamespace(publish_photos=lambda *a, **k: pytest.fail("a Story was posted"))
+    reply = c.retry_post(post)                                               # the button on a card already sent
+    assert isinstance(reply, str) and "posted." not in reply and _row(db, post)[0] == status
+
+
+# ------------------------------------------------------------------ an edit rc90 left half way
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_half_made_story_edit_is_finished(db, tmp_path, kept):
+    run_dir = tmp_path / "run_x"
+    for name, text in (("stories", "new"), ("stories_edit_before", "before"), ("stories_edit_new", "staged")):
+        (run_dir / name).mkdir(parents=True)
+        (run_dir / name / "story_01.jpg").write_text(text, encoding="utf-8")
+    (run_dir / "stories_edit.json").write_text(json.dumps({"story_slides": SLIDES}), encoding="utf-8")
+    db.create_run("run_x", db.list_all_topics()[0]["id"])
+    db.update_run("run_x", "pending_approval", script_payload=EARLIER if kept else {"story_slides": SLIDES[:1]})
+    assert story_retired.settle_edits(db, tmp_path) == 1
+    assert (run_dir / "stories" / "story_01.jpg").read_text(encoding="utf-8") == ("new" if kept else "before")
+    assert sorted(p.name for p in run_dir.iterdir()) == ["stories"]
+    assert story_retired.settle_edits(db, tmp_path) == 0
+
+
+def test_a_caption_sent_with_story_lines_is_refused():
+    sent = "A wall by the sea.\n\nstory 1 line 1: NO WAVE\nstory 1 sentence: It held."
+    assert story_retired.EDIT_LINE.search(sent)
+    assert not story_retired.EDIT_LINE.search("The story of 1 line: a wall.\nstory: it held.")
+    assert "Story pictures" in story_retired.EDIT_REFUSED
+
+
+# ------------------------------------------------------------------ a Reel's retry and its carousel
+@pytest.mark.parametrize("status, reason, standing", [
+    ("waiting", None, "live"), ("published", None, "live"), ("posting", None, "live"),
+    ("cancelled", "cancelled by the operator", "settled"), ("failed", None, "settled"),
+    ("cancelled", main.CANCELLED_WITH_REEL, None)])
+def test_a_reel_retry_books_the_carousel_only_when_none_stands(db, tmp_path, status, reason, standing):
+    post = _booked(db, tmp_path, status, kind="carousel")
+    if reason:
+        db.update_scheduled_post(post, status, detail={"reason": reason})
+    assert posting_view.carousel_standing(db, "old") == standing
+
+
+# ------------------------------------------------------------------ no Story step anywhere
+def test_a_run_drawn_reviewed_approved_and_posted_has_no_story_step(db, monkeypatch, tmp_path, curated_payload):
+    """The render stage, the review card, the approval and the posting passes, every provider a stub."""
+    from tests.test_ui01e_review_panel import a_review, deliver, make_bot
+    _render_a_run(db, monkeypatch, tmp_path, curated_payload)          # draws a run and leaves its folder
+    assert not (tmp_path / "stories").exists()
+    companion = json.loads((tmp_path / "companion_posting.json").read_text(encoding="utf-8"))
+    assert "story" not in json.dumps(sorted(companion)).lower()
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "rev", slides=1)
+    deliver(bot, db, root, payload, "rev")
+    said = json.dumps([m for m in fake.messages.values()], default=str, ensure_ascii=False)
+    assert "Stories" not in said and "Story" not in said
+    assert not [u for u in fake.uploads if "story" in str(u).lower()]
+    monkeypatch.setattr("src.release.require_release", lambda *a, **k: {"status": "pass"})
+    c = main.PipelineCoordinator(db, schedule_posts=True)
+    alerts, posted = [], []
+    c._alert = lambda text, *a, **k: alerts.append(text)
+    now = datetime(2026, 10, 13, 13, 30, tzinfo=UTC)
+    assert c.schedule_run("rev", now=now)["status"] == "scheduled"
+    assert "story" not in {p["kind"] for p in db.list_scheduled_posts()}
+
+    def publish_run(run_id, dry_run=False, previous_status="queued"):
+        posted.append("reel")
+        db.update_run(run_id, "published")
+        return {"status": "published"}
+    monkeypatch.setattr(c, "publish_run", publish_run)
+    monkeypatch.setattr(c.publisher, "publish_photos",
+                        lambda run_id, tid, kind, files, **k: posted.append(kind) or {"status": "published"})
+    due = datetime.fromisoformat(next(p["due_at"] for p in db.list_scheduled_posts() if p["kind"] == "reel"))
+    for minutes in (1, 46, 120):
+        c.post_due(now=due + timedelta(minutes=minutes))
+    assert posted == ["reel"]
+    assert not [t for t in alerts if "Stories" in t or "Story" in t], alerts
+
+
+def test_no_module_keeps_a_way_to_draw_or_book_a_story():
+    from src import multi_format, post_schedule, release, telegram_bot
+    assert "story" not in main.REEL_FOLLOWERS and "story" not in main.PHOTO_UPLOAD_NAME
+    for module in (multi_format, post_schedule, release, telegram_bot):
+        left = [n for n in dir(module) if n.lower().startswith(("story_", "_story", "generate_story"))]
+        assert left in ([], ["story_retired"]), (module.__name__, left)
+    assert "add_scheduled_post(run_id, \"story\"" not in inspect.getsource(main)

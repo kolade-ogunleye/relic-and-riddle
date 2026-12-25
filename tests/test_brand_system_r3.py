@@ -184,15 +184,6 @@ def test_the_end_card_fail_closed_record_carries_its_reason():
 
 # ------------------------------------------------- tokens drive every caller (r2 finding 2), on complete renders
 
-def _story_render(tmp_path, ground=(120, 110, 95)):
-    from src.multi_format import MultiFormatGenerator
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1080, 1920), ground).save(photo)
-    im, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."}, 0, 3, {})
-    return np.asarray(im.convert("RGB")).tobytes(), lay
-
-
 def _carousel_render(tmp_path, facebook, ground=(150, 120, 90), archetype="immersive"):
     from src.multi_format import MultiFormatGenerator
     photo = tmp_path / "c.jpg"
@@ -203,7 +194,7 @@ def _carousel_render(tmp_path, facebook, ground=(150, 120, 90), archetype="immer
     return np.asarray(im.convert("RGB")).tobytes(), lay
 
 
-@pytest.mark.parametrize("surface", ["story", "carousel", "facebook"])
+@pytest.mark.parametrize("surface", ["carousel", "facebook"])
 @pytest.mark.parametrize("token,value", [("kicker.weight", 500), ("kicker.colour", "TEAL"), ("kicker.track", 0.3),
                                          ("kicker.rule_thick", 0.4)])
 def test_kicker_tokens_change_the_complete_surfaces(tmp_path, surface, token, value):
@@ -213,8 +204,6 @@ def test_kicker_tokens_change_the_complete_surfaces(tmp_path, surface, token, va
     ground = {"ground": (40, 36, 30)} if token == "kicker.colour" else {}
 
     def render():
-        if surface == "story":
-            return _story_render(tmp_path, **ground)
         return _carousel_render(tmp_path, surface == "facebook", **ground)
     before, lay = render()
     assert any(e["name"] == "kicker" for e in lay.elements), "the surface draws a kicker"

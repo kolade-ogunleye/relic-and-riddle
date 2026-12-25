@@ -5,7 +5,7 @@ drive(case, work) renders one case in `work` (a fresh run folder) and returns a 
 records, the captured plates, the delivered images), what it was asked to draw (`expect`) and the signed payload the
 figure gate reads. invariants.check(ctx) judges it.
 
-Harness substitutions (never a drawing path): the carousel's and Story's photo matching (the scene planner's vision
+Harness substitutions (never a drawing path): the carousel's photo matching (the scene planner's vision
 call) is replaced by rotation, so no paid API or network is reached; graphics, callouts, then-and-now and the cards
 hand their frames to capture's collector instead of the encoder; the end card's ground is memoised exactly as the
 board's board_speed.py does (same pixels). The geo cache is a private copy (never the dev checkout's file).
@@ -24,20 +24,20 @@ from typing import Any
 import generators as gen
 import grounds as gr
 
-SURFACES = ("cover", "youtube", "carousel_ig", "carousel_fb", "story", "captions_916", "captions_169", "badge_916",
+SURFACES = ("cover", "youtube", "carousel_ig", "carousel_fb", "captions_916", "captions_169", "badge_916",
             "badge_169", "hook", "chapter_916", "chapter_169", "myth_916", "myth_169", "callout_916", "callout_169",
             "endcard", "bridge", "endscreen", "map_916", "map_169", "route_916", "timeline_916", "timeline_169",
             "scale_916", "scale_169", "section_916", "section_169", "numbers_916", "numbers_169", "thennow_916",
             "thennow_169")
 # the lane each surface belongs to (FREEZE-PLAYBOOK.md section 2)
-LANE = {"cover": "B", "youtube": "B", "carousel_ig": "D", "carousel_fb": "D", "story": "D", "captions_916": "C",
+LANE = {"cover": "B", "youtube": "B", "carousel_ig": "D", "carousel_fb": "D", "captions_916": "C",
         "captions_169": "C", "badge_916": "F", "badge_169": "F", "hook": "F", "chapter_916": "F", "chapter_169": "F",
         "myth_916": "F", "myth_169": "F", "callout_916": "F", "callout_169": "F", "endcard": "E", "bridge": "E",
         "endscreen": "E"}
 for _s in SURFACES:
     LANE.setdefault(_s, "A")
 # relative cost (seconds per case, measured on 72ac97a8): run.py scales --count by it so a slow surface runs fewer
-COST = {"cover": 3, "youtube": 2, "carousel_ig": 25, "carousel_fb": 25, "story": 6, "captions_916": 0.5,
+COST = {"cover": 3, "youtube": 2, "carousel_ig": 25, "carousel_fb": 25, "captions_916": 0.5,
         "captions_169": 0.5, "badge_916": 0.5, "badge_169": 0.5, "hook": 4, "chapter_916": 3, "chapter_169": 3,
         "myth_916": 3, "myth_169": 3, "callout_916": 110, "callout_169": 150, "endcard": 105, "bridge": 13,
         "endscreen": 650, "map_916": 150, "map_169": 120, "route_916": 900, "timeline_916": 30, "timeline_169": 30,
@@ -145,11 +145,6 @@ def inputs(case) -> dict:
                 "narration": _signed(*(f"{s['heading']}. {s['body']}" for s in slides), fig["signed"]),
                 "share_line": "Share this with a friend who loves a riddle.",
                 "closing_sentence": _signed(slides[-1]["body"])}
-    if fam == "story":
-        slides = [{"kicker": _t(case, 3 * k), "line1": _t(case, 3 * k + 1), "line2": _t(case, 3 * k + 2),
-                   "body": (fig["text"] + " " if k == 1 else "") + _t(case, 3 * k + 3)} for k in range(3)]
-        return {"story_slides": slides, "title": _t(case, 0),
-                "narration": _signed(*(f"{s['line1']} {s['line2']}. {s['body']}" for s in slides), fig["signed"])}
     if fam in ("captions", "badge"):
         text = " ".join([_t(case, 0), fig["text"] + ".", _t(case, 1), _t(case, 2) + "?", _t(case, 3)])
         return {"words": _words(text)}
@@ -210,8 +205,6 @@ def _boxes(w: int, h: int, kind: str):
         return safe_zones.graphics_box(w, h) if h > w else get_text_box(w, h)
     if kind == "reel":
         return safe_zones.safe_box("reel", w, h) if h > w else (0, 0, w, h)
-    if kind == "story":
-        return safe_zones.safe_box("story", w, h)
     return (0, 0, w, h)
 
 
@@ -351,27 +344,6 @@ def d_carousel(case, ctx: Ctx):
         with Image.open(p) as im:
             ctx.images.append({"name": Path(p).stem, "im": im.convert("RGB"), "safe": entry.get("zone"),
                                "floor": _floor(im.width, im.height), "kind": "still"})
-
-
-def d_story(case, ctx: Ctx):
-    from PIL import Image
-
-    from src.multi_format import MultiFormatGenerator
-    MultiFormatGenerator._match_photos = _no_match
-    inp = inputs(case)
-    slides = [dict(s) for s in inp["story_slides"]]
-    ctx.payload = {"title": inp["title"], "story_slides": slides, "topic_id": "stress_topic",
-                   "narration_script": inp["narration"], "poll": {}}
-    for k, s in enumerate(slides[:2]):    # STORY_FRAMES: hook and reveal (the poll frame is not drawn: QF-80)
-        ctx.expect += [(f"story{k + 1}.{f}", s[f]) for f in ("kicker", "line1", "line2", "body")]
-    photos = gr.credited([_ground(case, k, ctx.work) for k in range(3)], ctx.work / "photos")
-    paths = MultiFormatGenerator().generate_story_sequence(photos[0], ctx.payload, ctx.work, scene_images=photos)
-    data = _still_records(ctx, ctx.work / "stories" / "still_layout.json", "stories")
-    for p in paths:
-        with Image.open(p) as im:
-            ctx.images.append({"name": Path(p).stem, "im": im.convert("RGB"), "safe": _boxes(1080, 1920, "story"),
-                               "floor": _floor(1080, 1920), "kind": "still"})
-    _ = data
 
 
 def _words(text: str, t0: float = 0.1, rate: float = 2.6) -> list[dict]:
@@ -784,7 +756,7 @@ def d_thennow(case, ctx: Ctx):
 
 def driver(surface: str) -> Callable:
     base = surface.split("_")[0]
-    return {"cover": d_cover, "youtube": d_cover, "carousel": d_carousel, "story": d_story, "captions": d_captions,
+    return {"cover": d_cover, "youtube": d_cover, "carousel": d_carousel, "captions": d_captions,
             "badge": d_captions, "hook": d_card, "chapter": d_card, "myth": d_card, "callout": d_callout,
             "endcard": d_endcard, "bridge": d_endcard, "endscreen": d_endcard, "thennow": d_thennow,
             "map": lambda c, x: _graphic(c, x, "map"), "route": lambda c, x: _graphic(c, x, "route"),

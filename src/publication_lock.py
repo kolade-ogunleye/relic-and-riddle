@@ -18,6 +18,9 @@ def exclusive(database_path, name):
         yield True
 
 
+PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a carousel or card's claim to its outcome (QF-69b)
+
+
 @contextmanager
 def publication_lock(database_path, run_id, wait: float = 0):
     """Holds the named OS lock. wait > 0 retries for that many seconds before refusing: the approval tap

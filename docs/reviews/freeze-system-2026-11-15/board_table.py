@@ -23,7 +23,6 @@ from typing import Any
 # render_surfaces.py call them); a name the tree does not have shows as "not in this tree"
 ENTRY = {
     "carousel slide": ("multi_format", "MultiFormatGenerator._render_carousel_slide"),
-    "Story frame": ("multi_format", "MultiFormatGenerator._render_story_frame"),
     "Reel cover / grid": ("visual_engine", "VisualEngine.generate_thumbnails"),
     "YouTube thumbnail": ("youtube_thumbnail", "render"),
     "end screen 16:9 / end card 9:16": ("end_card", "frames"),

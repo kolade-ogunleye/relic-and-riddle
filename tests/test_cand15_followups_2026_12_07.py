@@ -157,8 +157,8 @@ def test_provenance_control_one_side_without_a_builder_is_no_match(run):
 
 # ------------------------------------------------------------------------------------------------ D-12
 def _blocked_review(db, tmp_path, monkeypatch):
-    """The real development run's review (tests/fixtures/ui02_review_v2) with its two failed checks, provenance and
-    story_credits, delivered to the real review panel."""
+    """The real development run's review (tests/fixtures/ui02_review_v2) with its failed check, provenance (and
+    story_credits, which release no longer reads: Stories are retired), delivered to the real review panel."""
     from test_ui01e_review_panel import a_review, deliver, make_bot
 
     from src import config, telegram_bot
@@ -189,7 +189,7 @@ def test_d12_checks_names_each_check_in_plain_words_never_its_key(db, tmp_path, 
     from src import release
     bot, fake, mid = _blocked_review(db, tmp_path, monkeypatch)
     checks = _face(bot, fake, db, mid, "chk")
-    assert "• Source files: " in checks and "• Story credits: " in checks
+    assert "• Source files: " in checks and "Story credits" not in checks
     for key in ("provenance", "story_credits", "caption_length", "composition_inputs", "sync_drift",
                 "thumbnail_cover_path", "visual_checks"):
         assert key not in checks, key
@@ -202,10 +202,10 @@ def test_d12_the_block_line_names_the_blocking_checks(db, tmp_path, monkeypatch)
     from test_ui01e_review_panel import answers, tap
     bot, fake, mid = _blocked_review(db, tmp_path, monkeypatch)
     posts = _face(bot, fake, db, mid, "pst")
-    assert "2 checks block this version: Source files, Story credits" in posts
+    assert "A check blocks this version: Source files" in posts
     tap(bot, f"rvb:{db.run_key('blk')}", mid)
-    assert answers(fake)[-1] == ("2 checks block this version: Source files, Story credits. Below: why, and what "
-                                 "you can do.")   # rc-blockline: the tap opens Checks
+    assert answers(fake)[-1] == (   # rc-blockline: the tap opens Checks
+        "A check blocks this version: Source files. Below: why, and what you can do.")
 
 
 def test_d12_one_blocking_check_is_named_after_a_check_blocks(db):

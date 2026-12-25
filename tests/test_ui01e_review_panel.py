@@ -96,9 +96,10 @@ def make_bot(db, monkeypatch):
     return bot, fake
 
 
-def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, stories=2, closes=None):
+def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, closes=None):
     """The real development run's records (tests/fixtures/ui02_review_v2) in a folder of its own, with a stand-in
-    video and cover (bytes only); `passing` turns its two failed checks to pass (an approvable version)."""
+    video and cover (bytes only); `passing` turns its two failed checks to pass (an approvable version). Two carousel
+    slides are its pictures; a Story picture, as an earlier release drew, is shown nowhere."""
     from src import release
     from src.telegram_state import initialize
     initialize(db)
@@ -112,8 +113,11 @@ def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, stories=2, clos
     (root / "master.mp4").write_bytes(b"offline review video " + run_id.encode())
     Image.new("RGB", (20, 20), "blue").save(root / "thumbnail_cover.jpg")
     (root / "stories").mkdir(exist_ok=True)
-    for n in range(1, stories + 1):
-        Image.new("RGB", (9, 16), "red").save(root / "stories" / f"story_{n:02d}.jpg")
+    Image.new("RGB", (9, 16), "red").save(root / "stories" / "story_01.jpg")
+    if slides:
+        (root / "carousel").mkdir(exist_ok=True)
+    for n in range(1, slides + 1):
+        Image.new("RGB", (8, 10), "red").save(root / "carousel" / f"carousel_slide_{n:02d}.jpg")
     reports = getattr(release, "_ui01e_reports", {})
     reports[str(root)] = report
     release._ui01e_reports = reports
@@ -259,17 +263,19 @@ def test_every_face_of_a_real_run_fits_a_caption_and_posts_says_every_word(db, t
     from src.notifications import plain
     for word in copy["reel.caption"].split():
         assert word in plain(shown)                                            # word for word, across its pages
-    assert "Pictures 1 of 2" in faces["pic"][0] and "Story frame 1 of 2" in faces["pic"][0]
+    assert "Pictures 1 of 2" in faces["pic"][0] and "Carousel slide 1 of 2" in faces["pic"][0]
     for word in payload["narration_script"].split():
         assert word in plain(" ".join(faces["scr"]))                           # the whole narration
     if not passing:
         assert plain(faces["chk"][0]).split("\n\n", 1)[1].startswith("⛔ Blocked")   # what blocks, first
 
 
-def test_pictures_put_each_illustration_beside_its_reference_then_the_story_frames(db, tmp_path, monkeypatch):
+def test_pictures_put_each_illustration_beside_its_reference_then_the_slides(db, tmp_path, monkeypatch):
     from src.review_panel import pictures_of
     root = tmp_path / "pics"
     (root / "stories").mkdir(parents=True)
+    (root / "carousel").mkdir()
+    Image.new("RGB", (8, 10), "red").save(root / "carousel" / "carousel_slide_01.jpg")
     Image.new("RGB", (40, 60), "green").save(root / "art.jpg")
     Image.new("RGB", (80, 60), "white").save(root / "ref.jpg")
     Image.new("RGB", (9, 16), "red").save(root / "stories" / "story_01.jpg")
@@ -281,7 +287,7 @@ def test_pictures_put_each_illustration_beside_its_reference_then_the_story_fram
     with Image.open(found[0]["path"]) as pair:
         assert pair.height == 720 and pair.width > 720                       # one side-by-side picture
     assert "“They rocked them upright.”" in found[0]["caption"] and "Routledge, 1914 (public domain)" in found[0]["caption"]
-    assert found[1]["caption"].startswith("Story frame 1 of 1")
+    assert found[1]["caption"].startswith("Carousel slide 1 of 1")   # and no Story picture an earlier release drew
 
 
 def test_a_blocked_gate_shows_why_its_blocked_and_approve_cannot_decide(db, tmp_path, monkeypatch):
@@ -295,7 +301,7 @@ def test_a_blocked_gate_shows_why_its_blocked_and_approve_cannot_decide(db, tmp_
     assert tap(bot, f"rva:{db.run_key('blk')}", mid) is None
     assert (db.get_approval("blk") or {})["decision"] == "pending"
     tap(bot, f"rvb:{db.run_key('blk')}", mid)
-    assert answers(fake)[-1].startswith("2 checks block this version: Source files, Story credits")   # D-12
+    assert answers(fake)[-1].startswith("A check blocks this version: Source files.")   # D-12
 
 
 # ------------------------------------------------------------------------------------------------ decisions

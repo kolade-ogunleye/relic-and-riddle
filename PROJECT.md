@@ -107,7 +107,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/engagement_learning.py` | Which share-and-follow ask and which audience question a Reel is written with, learned from what its viewers did (2026-11-01). |
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
 | `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
-| `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the Story credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
+| `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |
 | `src/fact_evidence.py` | Bind a successful factual review to the exact public copy and research file. |
@@ -132,7 +132,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
 | `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |
 | `src/heading.py` | The one heading-break engine (design-freeze cycle 0 round 7, preview panel F1, F5, F10, F18, F21). |
-| `src/hero_photo.py` | Which photograph a run's cover, Stories and graphics are built on (2026-11-01). |
+| `src/hero_photo.py` | Which photograph a run's cover and graphics are built on (2026-11-01). |
 | `src/hero_window.py` | The hero-window rule (design-freeze cycle 0 round 7, panel F9): no delivered crop of a photograph contains a panel seam or a printed banner row. |
 | `src/hold_advice.py` | What a hold reason tells the operator to do, phrased from the actions the surface it is read on offers (UI-01h). |
 | `src/host_state.py` | This host's own copies of tracked files the runtime changes, under `data/host/`: read first, written instead of the shipped file (QF-111). |
@@ -159,7 +159,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/models.py` | Typed contracts shared by the script engine, fact checker, and renderers. |
 | `src/motion.py` | AI motion for a still that opens the video (plan item 7): a few seconds of subtle, realistic movement generated from a REAL verified photo. |
 | `src/moving_text.py` | Text and sprites that move, at a fraction of a pixel: a moving word is its resting pixels under one transform, so it glides, stays crisp and runs into its rest without a step (rc90). |
-| `src/multi_format.py` | Companion assets derived from the Reel's script package: a 2-frame Story sequence (hook and revelation) and a 7-slide 4:5 carousel, posted on their own schedule. |
+| `src/multi_format.py` | Companion assets derived from the Reel's script package: a 7-slide 4:5 carousel, posted on its own schedule, and companion_posting.json. |
 | `src/museum_sources.py` | Authoritative open-access image sources beyond Wikimedia Commons, each returning candidates in the same shape as commons.candidates() so ranking, the vision... |
 | `src/music.py` | Background music for each Reel, best source first: ElevenLabs Music on a paid plan, then an approved CC0 / CC BY library track, else the synthesized drone; rotation counts published uses only. |
 | `src/narrative_hedges.py` | The hedge rule's lexical parts (QF-16): one quantity matcher, the uncertainty markers, the automatic hedge's scope. |
@@ -223,9 +223,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/stage_timer.py` | Per-stage wall-clock timings for a run, logged and kept in <run_dir>/timings.json. |
 | `src/stem_composer.py` | Pillar II: Adaptive 4-Stem Dynamic Scoring. |
 | `src/still_camera.py` | The composer's camera on a still photograph or an AI hook clip (QF-22), through the shared camera_motion sampler. |
-| `src/still_layout.py` | The measured layout of each still (Story frame, Reel cover, carousel slide), checked after it is drawn (still-layout audit, 2026-10-28: production...) |
-| `src/still_vision.py` | A look at each rendered Story frame and carousel slide before it reaches the review card (quality step 5, 2026-10-25). |
-| `src/story_edit.py` | Edit text for the drawn Story frames: the fields, the rules, the redraw and the swap of the set (rc90). |
+| `src/still_layout.py` | The measured layout of each still (Reel cover, carousel slide), checked after it is drawn (still-layout audit, 2026-10-28: production...) |
+| `src/still_vision.py` | A look at each rendered carousel slide before it reaches the review card (quality step 5, 2026-10-25). |
+| `src/story_retired.py` | Story images are retired (2026-12-24): what an episode an earlier release made still needs (its signatures, its open bookings cancelled once). |
 | `src/storyboard.py` | Script-First Storyboard Generator & Beat Synchronizer. |
 | `src/subject_region.py` | One subject region per photograph and the one placement rule every overlay on it follows (design-freeze cycle 8, LAYOUT stream). |
 | `src/substrate_compositor.py` | Physical Substrate Compositor for Era-Conditioned Historical Illustrations. |

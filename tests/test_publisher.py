@@ -220,24 +220,6 @@ def _recorded(folder, name, content):
     side.write_text(json.dumps(data), encoding="utf-8")
 
 
-def test_story_frames_post_one_by_one_as_stories(monkeypatch, run, tmp_path):
-    calls = []
-
-    def fake_post(url, headers, data, files, timeout):
-        calls.append((url, headers["Idempotency-Key"], dict(data), len(files)))
-        return _response(200, {"success": True, "results": {"instagram": {"success": True, "url": "u"}}})
-
-    monkeypatch.setattr(requests, "post", fake_post)
-    up = UploadPostPublisher(api_key="k" * 20, user="u", base_url="https://api.upload-post.com/api")
-    res = MetaPublisher(db=run, publishers=[up]).publish_photos("r1", "01_topic", "story", _photos(tmp_path, 3))
-    assert res["status"] == "published" and res["posted_parts"] == 2
-    assert [c[1] for c in calls] == ["r1-story-1", "r1-story-2"]
-    url, _, data, nfiles = calls[0]
-    assert url == "https://api.upload-post.com/api/upload_photos" and nfiles == 1
-    assert data["media_type"] == "STORIES" and data["facebook_media_type"] == "STORIES"
-    assert "facebook_no_story" not in data
-
-
 def test_carousel_is_one_post_with_caption_and_max_ten(monkeypatch, run, tmp_path):
     calls = []
     monkeypatch.setattr(requests, "post", lambda url, headers, data, files, timeout: calls.append((dict(data), len(files)))
@@ -255,17 +237,8 @@ def test_carousel_is_one_post_with_caption_and_max_ten(monkeypatch, run, tmp_pat
     assert data["is_ai_generated"] == "true" and "a still with no record" in res["held_platforms"]["facebook"]
 
 
-def test_story_failure_after_first_frame_is_unknown(monkeypatch, run, tmp_path):
-    responses = iter([_response(200, {"success": True, "results": {"instagram": {"success": True}}}),
-                      _response(400, {"success": False, "message": "bad"})])
-    monkeypatch.setattr(requests, "post", lambda *a, **k: next(responses))
-    up = UploadPostPublisher(api_key="k" * 20, user="u")
-    res = MetaPublisher(db=run, publishers=[up]).publish_photos("r1", "01_topic", "story", _photos(tmp_path, 3))
-    assert res["status"] == "unknown" and res["posted_parts"] == 1
-
-
 def test_photos_need_upload_post(run, tmp_path):
-    res = MetaPublisher(db=run, publishers=[]).publish_photos("r1", "01_topic", "story", _photos(tmp_path, 1))
+    res = MetaPublisher(db=run, publishers=[]).publish_photos("r1", "01_topic", "carousel", _photos(tmp_path, 1))
     assert res["status"] == "failed" and "Upload-Post" in res["error"]
 
 
@@ -427,3 +400,19 @@ def test_set_youtube_thumbnail_respects_the_size_limit_and_reports_refusals(monk
     assert res["set"] is False and "verified channel" in res["error"]
     monkeypatch.setattr(pub.requests, "post", lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: {"success": True, "video_id": "vid", "thumbnails": {"high": {"url": "u"}}}, text=""))
     assert up.set_youtube_thumbnail("vid", small) == {"set": True, "error": None, "thumbnails": {"high": {"url": "u"}}}
+
+
+def test_a_facebook_failure_after_instagram_took_the_carousel_is_unknown(monkeypatch, run, tmp_path):
+    """A carousel goes in two requests, Instagram's first: once one is out, a refused second is no clean failure."""
+    responses = iter([_response(200, {"success": True, "results": {"instagram": {"success": True}}}),
+                      _response(400, {"success": False, "message": "bad"})])
+    monkeypatch.setattr(requests, "post", lambda *a, **k: next(responses))
+    folder = tmp_path / "carousel"
+    folder.mkdir()
+    slides = [folder / f"carousel_slide_{i:02d}.jpg" for i in (1, 2, 3)]
+    for slide in slides:
+        _recorded(folder, slide.name, b"IG")
+    up = UploadPostPublisher(api_key="k" * 20, user="u")
+    res = MetaPublisher(db=run, publishers=[up]).publish_photos("r1", "01_topic", "carousel", [str(s) for s in slides],
+                                                                caption="c")
+    assert res["status"] == "unknown" and res["posted_parts"] == 1

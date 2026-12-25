@@ -237,7 +237,7 @@ class PipelineDatabase:
             self._add_column(conn, "media_usage", "run_id", "TEXT")
             self._add_column(conn, "media_usage", "stage", "TEXT")
             self._add_column(conn, "media_usage", "units", "INTEGER")
-            # Reel / Story / carousel posts waiting for their slot (due_at in UTC; NULL = next carousel slot).
+            # Reel, carousel and other posts waiting for their slot (due_at in UTC; NULL = next carousel slot).
             conn.execute("""
             CREATE TABLE IF NOT EXISTS scheduled_posts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -843,7 +843,7 @@ class PipelineDatabase:
     def settle_upload_answer(self, run_id: str, posted: bool) -> dict[str, Any]:
         """Your answer to an upload of unknown outcome (It posted / It didn't post), settled in one transaction and
         only while the run is still publish_unknown: the run, its topic, the answer's receipt, the Reel's booking
-        and the reason on its cancelled Stories and carousel. Posted: published everywhere (the topic counts it
+        and the reason on its cancelled carousel. Posted: published everywhere (the topic counts it
         once). Not posted: the run failed, its booking cancelled, and a choice left open (NOT_POSTED_PREFIX:
         Retry Reel re-sends the approved video, Back to queue requeues the topic; choose_not_posted), the topic held
         out of the queue until then (lander ruling on QF-166).
@@ -1697,7 +1697,7 @@ class PipelineDatabase:
             VALUES (?, ?, ?, ?, ?, ?)
             """, (topic_id, run_id, channel, status, json.dumps(response_payload, default=str), _now()))
 
-    # A video's own receipts: every channel but the companions ("upload-post:story", "facebook:cover", ...), the dry
+    # A video's own receipts: every channel but the companions ("upload-post:carousel", "facebook:cover", ...), the dry
     # run and the coordinator's placeholder. One run counts once whatever the number of platforms or retries. A
     # published documentary (its upload goes through upload-post too) counts each of its movements once: the
     # track was heard in a published video, which is what a published use means.
@@ -1807,11 +1807,11 @@ class PipelineDatabase:
 
     def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator",
                              follower_reason: str | None = None) -> int | None:
-        """Cancels a Reel's open bookings (its Stories, carousel and TikTok cross-post with it) in one transaction,
+        """Cancels a Reel's open bookings (its carousel and TikTok cross-post with it) in one transaction,
         only while nothing of it has begun to post: the run is not publishing, published or of unknown outcome, and
         no publication of it is recorded as published or unknown (QF-69). A run waiting in its slot ("scheduled") is
         a post candidate again ("simulated"). Returns how many bookings it cancelled, or None when it refused because
-        posting began. `follower_reason`: the reason written on its Stories, carousel and TikTok (default `reason`),
+        posting began. `follower_reason`: the reason written on its carousel and TikTok (default `reason`),
         so a follower cancelled with its Reel is told apart from one cancelled alone (cand14 review S1: Cancel Reel
         wrote "cancelled by the operator" on the TikTok too, and Post for real never booked the approved TikTok).
         A cancel that read the booking and then wrote "cancelled" over it marked a Reel that was being posted as
@@ -1834,7 +1834,7 @@ class PipelineDatabase:
             # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled',
                 detail_json = CASE WHEN kind = 'reel' THEN ? ELSE ? END, updated_at = ?
-                WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'story', 'carousel', 'tiktok')""",
+                WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'carousel', 'tiktok')""",
                                (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
                                 _now(), run_id, *self.OPEN_BOOKING_STATUSES))
             if run is not None and run["status"] == "scheduled":
@@ -1842,10 +1842,10 @@ class PipelineDatabase:
                              f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))
             return cur.rowcount
 
-    POSTING_BOOKING = "posting"   # a Stories or carousel booking whose upload has begun (QF-69b): never cancelled
+    POSTING_BOOKING = "posting"   # a carousel or card booking whose upload has begun (QF-69b): never cancelled
 
     def cancel_photo_booking(self, post_id: int, reason: str = "cancelled by the operator") -> bool | None:
-        """Cancels one Stories or carousel booking in one statement, only while it is still open (QF-69b). True when
+        """Cancels one booking other than a Reel's in one statement, only while it is still open (QF-69b). True when
         it cancelled; None when it refused because its upload has begun ("posting") or ended (published or of
         unknown outcome); False when it was already settled otherwise (cancelled, failed, expired, gone). The poster
         claims the booking ("posting") by compare-and-set just before it uploads, so the two are serialized by the

@@ -186,13 +186,13 @@ def test_a_carousel_whose_reel_posted_over_a_week_ago_expires(coord, clock):
 
 
 def test_the_confirmation_says_so_when_a_carousel_has_no_slot_left(coord, clock):
-    """Stories and carousel booked again (📱) for a Reel posted Mon 2 Nov 19:00, on Fri 6 Nov: its window ends
+    """A carousel booked again (📱) for a Reel posted Mon 2 Nov 19:00, on Fri 6 Nov: its window ends
     Mon 9 Nov 19:00 and no Tue-Thu slot is left in it. The line says so instead of naming a slot it can't take."""
     from src.posting_view import carousel_plan
     clock(datetime(2026, 11, 2, 9, 0, tzinfo=ET))
     coord.schedule_run("r1", now=datetime(2026, 11, 2, 9, 0, tzinfo=ET))
     _reel_posts(coord, datetime(2026, 11, 2, 19, 0, tzinfo=ET))
-    for p in _posts(coord, "story") + _posts(coord, "carousel"):
+    for p in _posts(coord, "carousel"):
         coord.db.update_scheduled_post(p["id"], "cancelled", detail={"reason": "the Reel did not post"})
     clock(datetime(2026, 11, 6, 12, 0, tzinfo=ET))
     text = coord.rebook_followers("r1")
@@ -201,7 +201,7 @@ def test_the_confirmation_says_so_when_a_carousel_has_no_slot_left(coord, clock)
 
 
 def test_a_reel_posted_without_a_booking_counts_from_its_carousels_booking(coord, clock):
-    """Post for real (promote_run) posts the Reel at once and books only its Stories and carousel: the carousel's
+    """Post for real (promote_run) posts the Reel at once and books only its carousel: the carousel's
     own booking time stands for the Reel's, in the plan, the daemon and the confirmation alike."""
     from src.posting_view import carousel_plan
     posted = clock(datetime(2026, 11, 2, 15, 0, tzinfo=ET))

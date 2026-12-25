@@ -70,8 +70,6 @@ def data_gates(case) -> list[str]:
         d["thumbnail"] = dict(inp["thumbnail"])
     elif fam == "carousel":
         d["carousel_slides"] = [dict(s) for s in inp["carousel_slides"]]
-    elif fam == "story":
-        d["story_slides"] = [dict(s) for s in inp["story_slides"]]
     elif fam in ("captions", "badge"):
         text = " ".join(str(w["word"]) for w in inp["words"])
         d["narration_script"] = text
@@ -165,7 +163,7 @@ def ground_tag(spec: dict, root: Path) -> tuple[str, str]:
     return "SYNTHETIC", f"synthetic {spec['kind']} ground (admissible by size; no real photograph)"
 
 
-GROUNDS_USED = {"cover": 1, "youtube": 1, "carousel": 4, "story": 3, "hook": 1, "chapter": 1, "myth": 1,
+GROUNDS_USED = {"cover": 1, "youtube": 1, "carousel": 4, "hook": 1, "chapter": 1, "myth": 1,
                 "callout": 1, "endcard": 1, "bridge": 2, "endscreen": 1, "timeline": 1, "numbers": 1, "thennow": 2}
 
 
@@ -259,13 +257,6 @@ def realistic_inputs(fam: str, rnd) -> dict:
                 "narration": " ".join(f"{x['body']}" for x in slides), "share_line": _text(rnd, "share_line", 14,
                                                                                            caps=False) + ".",
                 "closing_sentence": slides[-1]["body"]}
-    if fam == "story":
-        slides = [{"kicker": _text(rnd, "story.kicker", 2), "line1": _text(rnd, "story.line1", 2),
-                   "line2": _text(rnd, "story.line2", 2),
-                   "body": _text(rnd, "story.body", 12, caps=False, figure=_figure(rnd) if k == 1 else "") + "."}
-                  for k in range(3)]
-        return {"story_slides": slides, "title": _text(rnd, "title", 8, caps=False),
-                "narration": " ".join(x["body"] for x in slides)}
     if fam in ("captions", "badge"):
         import surfaces
         sents = []
@@ -383,7 +374,7 @@ def _signed_narration(case) -> None:
     inp = case["inputs"]
     if "narration" in inp:
         texts = []
-        for k in ("thumbnail", "carousel_slides", "story_slides"):
+        for k in ("thumbnail", "carousel_slides"):
             v = inp.get(k)
             if isinstance(v, dict):
                 texts += [str(x) for x in v.values()]
@@ -465,12 +456,6 @@ def mutation_inputs(fam: str, real: tuple, kind: str, rnd) -> tuple[dict | None,
         inp = {"carousel_slides": sl, "title": p.get("title") or "", "narration": narration,
                "share_line": p.get("share_line") or "", "closing_sentence": p.get("closing_sentence") or ""}
         targets = [("carousel_slides", i, k) for i in range(len(sl)) for k in ("heading", "body")]
-    elif fam == "story":
-        sl = [dict(s) for s in p.get("story_slides") or []][:3]
-        if len(sl) < 2:
-            return None, "no story slides"
-        inp = {"story_slides": sl, "title": p.get("title") or "", "narration": narration}
-        targets = [("story_slides", i, k) for i in range(min(2, len(sl))) for k in ("kicker", "line1", "line2", "body")]
     elif fam in ("captions", "badge"):
         wj = Path(run) / "words.json"
         if not wj.is_file():

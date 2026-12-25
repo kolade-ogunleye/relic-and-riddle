@@ -2,7 +2,7 @@
 src/brand.py
 ============
 The channel's colour tokens, in one place (visual overhaul, 2026-10-29). Until then each renderer kept its own
-gold: (255, 215, 0) in the Story frames, carousels, graphics, covers and art direction, (212, 175, 55) on the
+gold: (255, 215, 0) in the carousels, graphics, covers and art direction, (212, 175, 55) on the
 end card, so one Reel showed three golds side by side (visual critic round 4, conflict 3). Every renderer now
 reads these; the values are the critic's measured palette (C:/tmp/visual_review/critic_round4/brand4.py), chosen
 so each text colour clears WCAG 4.5:1 on INK with room to spare:
@@ -229,7 +229,7 @@ class BrandConfig:
             r = _ratio(self.colour(a), self.colour(b))
             if r < _G[gate]:
                 raise ValueError(f"brand {self.name!r}: {a} on {b} is {r:.2f}:1, under the {_G[gate]}:1 {gate} gate")
-        # The kicker (cycle 0 round 7, sweep S1: kicker.colour = INK drew a Story kicker at 1.55:1): its colour sits on
+        # The kicker (cycle 0 round 7, sweep S1: kicker.colour = INK drew a kicker at 1.55:1): its colour sits on
         # the INK text band; a colour that cannot reach the kicker gate there is refused before any surface draws it
         # (on a busy ground multi_format.plan_kicker then takes bone, or draws none).
         k_role = self.system.get("kicker.colour")

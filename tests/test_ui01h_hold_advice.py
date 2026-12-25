@@ -123,8 +123,6 @@ def gate_holds(tmp_path):
     holds = {kind: ("licence_credits", text) for kind, text in credit_holds(tmp_path).items()}
     holds["credit_lines"] = ("credit_lines", ["Credit line has a link: https://example.org",
                                               "Edit the text or Regenerate: either rewrites the credit lines."])
-    holds["story_credits"] = ("story_credits", release._plain_story_problem(
-        "story_02_reveal.jpg: no layout record of its photo and credit (drawn before 2026-10-29?)"))
     holds["caption_rate"] = ("caption_rate", release._reading_rate_checks({"reading_rate": {
         "max_cps": 17, "timing_defects": [{"at": 12.0, "text": "Fifteen thousand", "shown_cps": 24.0,
                                            "spoken_cps": 18.0}]}})[0]["detail"])
@@ -169,7 +167,7 @@ def render_holds(tmp_path):
     return out
 
 
-HOLDS = ("fit", "written_before", "cleaned", "lacks", "over", "over_its_limit", "cut", "credit_lines", "story_credits",
+HOLDS = ("fit", "written_before", "cleaned", "lacks", "over", "over_its_limit", "cut", "credit_lines",
          "caption_rate", "black", "freeze", "bars", "range", "flash", "flash_held", "dropout", "colour_tags",
          "graphic_colours")
 

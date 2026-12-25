@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 class TracedClaim(BaseModel):
     claim: str
-    where: str                     # narration, caption, title, on-screen, slide, story, graphic, comment
+    where: str                     # narration, caption, title, on-screen, slide, graphic, comment
     fact_ids: List[str] = []
     claim_type: Literal["domain_fact", "epistemic_negation", "open_historical_debate", "rhetorical_framing"] = "domain_fact"
     verdict: Literal["traced", "untraced", "contradicts", "overstated"]
@@ -44,6 +44,9 @@ class TraceReport(BaseModel):
     claims: List[TracedClaim]
 
 
+# Both checkers' SYSTEM prompts (here and EVIDENCE_SYSTEM) still name "stories" among the surfaces, though no package
+# has any since 2026-12-24: every stored fact review is signed under these exact words (fact_evidence.
+# review_rules_fingerprint), so one word less would unsign every booked episode, and again after a rollback.
 SYSTEM = """You check a short history video package against its verified fact sheet. List every factual
 claim in the package (narration, caption, title, on-screen text, slides, stories, graphics, first
 comment). For each claim, determine claim_type:
@@ -124,12 +127,10 @@ def surfaces(payload: Dict[str, Any]) -> List[Tuple[str, str]]:
         out.append(("carousel caption", "\n".join(ln for ln in payload["carousel_caption"].splitlines() if not ln.startswith("#"))))
     th = payload.get("thumbnail") or {}
     out.append(("on-screen cover", " ".join(str(th.get(k, "")) for k in ("eyebrow", "line1", "line2", "tagline"))))
-    out += [("story", f"{s.get('kicker', '')} {s.get('line1', '')} {s.get('line2', '')} {s.get('body', '')}")
-            for s in payload.get("story_slides") or []]
     out += [("slide", f"{c.get('heading', '')}: {c.get('body', '')}") for c in payload.get("carousel_slides") or []]
     from .fact_checker import ClaimFactChecker  # graphics text, exactly as the fact checker sees it
     material_payload = {"narration_script": "", "caption": "", "first_comment": "",
-                        "story_slides": [], "carousel_slides": [], **payload}
+                        "carousel_slides": [], **payload}
     material_payload["thumbnail"] = {k: th.get(k, "") for k in ("eyebrow", "line1", "line2", "tagline")}
     material = ClaimFactChecker._material(material_payload)
     out += [("graphic", ln) for ln in material.splitlines()
@@ -183,7 +184,7 @@ def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
                      for x in unit_trace.false_limits(text, stated)]
         traced, finer = unit_trace.number_verdicts(text, sheet)
         for n in fact_sheet.numbers_in(text):
-            if n <= 10 and where in ("slide", "story"):
+            if n <= 10 and where == "slide":
                 continue  # slide/step counters ("02") aren't claims
             if n in supported or n in traced:
                 continue
@@ -306,7 +307,7 @@ def _finding(claim: str, where: str, why: str) -> dict[str, str]:
 _HEADLINE_SURFACES = ("title", "YouTube title", "on-screen cover")
 # The surfaces an edit can reach (Edit text's fields; their credit lines go through the credit rewrite). Any other
 # surface that differs leaves nothing to reduce: the whole copy is checked, as before.
-_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title", "story")
+_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+")
 
 
@@ -342,7 +343,7 @@ def edit_scope(approved: dict[str, Any], payload: dict[str, Any]) -> list[tuple[
     out: list[tuple[str, str]] = []
     for where, texts in new.items():
         followed: dict[str, set[str | None]] = {}   # each sentence -> what came just before it (None: it opened)
-        for text in old.get(where, []):   # each text on its own: one Story frame is no context for the next
+        for text in old.get(where, []):   # each text on its own
             before = [_norm(u) for u in _units(where, text)]
             for i, unit in enumerate(before):
                 followed.setdefault(unit, set()).add(before[i - 1] if i else None)
@@ -364,21 +365,21 @@ EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator chan
              "list none of its claims.")
 
 
-# rc90: a Story said the very thing the narration denies ("X CRUSHED Y" over a narration that opens "X cannot crush
+# rc90: a headline said the very thing the narration denies ("X CRUSHED Y" over a narration that opens "X cannot crush
 # Y"), and each surface traced to a fact of its own. The first check already reads both, so it is asked to compare them
 # in the same call. The rule goes in the prompt and never in SYSTEM, which every stored fact review is signed under
 # (fact_evidence.review_rules_fingerprint): a new SYSTEM would unsign every booked episode, and a rollback again.
 SELF_CONSISTENCY_NOTE = (
-    "The title, cover and story lines in <package> are headlines of the episode's [narration] (it is in <package>, "
+    "The title and cover lines in <package> are headlines of the episode's [narration] (it is in <package>, "
     "or in <checked_copy> when only an edit is judged; read it there for this rule too). A headline that states as "
     "true what a sentence of the [narration] says is not so, or cannot be, has the verdict 'contradicts' even where "
     "a fact seems to support its words: 'X CRUSHED Y' over a narration that says 'X cannot crush Y' contradicts it, "
     "also when the narration raises that belief only to correct it, because many viewers see the headline alone. "
     "Quote that narration sentence in the note. These are not contradictions: a line that itself presents a belief "
-    "as a belief (a question, 'said to', 'the myth of'), or corrects it in the same story, title or cover; a line "
+    "as a belief (a question, 'said to', 'the myth of'), or corrects it in the same title or cover; a line "
     "saying nobody knows, or that it is debated, where the narration gives views or estimates; and a shorter or "
     "differently worded line that agrees with the narration.")
-_CONSISTENT_SURFACES = ("title", "YouTube title", "on-screen cover", "story")
+_CONSISTENT_SURFACES = ("title", "YouTube title", "on-screen cover")
 
 
 def _consistency_note(payload: dict[str, Any], pairs: list[tuple[str, str]]) -> str:
@@ -518,7 +519,7 @@ _OPENERS = {"today", "later", "early", "earlier", "modern", "ancient", "local", 
             "some", "most", "other", "several", "few", "new", "old", "first", "all", "both", "no", "prehistoric",
             "medieval", "neolithic", "paleolithic", "indigenous", "native", "nomadic", "enslaved", "royal", "imperial",
             "northern", "southern", "eastern", "western", "expert", "master", "thousands", "hundreds", "generations"}
-# A heading run into its body ("CARVED FROM A MOUNTAIN Builders carved ...": a Story's kicker and lines), every word in
+# A heading run into its body ("CARVED FROM A MOUNTAIN Builders carved ..."), every word in
 # capitals: read apart from the sentence after it (review of rc89, R2).
 _CAPITALS_RUN = re.compile(r"^(?=\W*(?:\S+\s+)*?\S*[A-Z][A-Z])(?:[^a-z\s]+\s+)+(?=\S*[a-z])")
 
@@ -896,7 +897,7 @@ def trace_act(act_text: str, sheet: dict[str, Any], act_number: int) -> tuple[bo
 
 class EvidenceVerdict(BaseModel):
     claim: str
-    where: str = "narration"       # narration, caption, title, on-screen cover, slide, story, graphic, comment
+    where: str = "narration"       # narration, caption, title, on-screen cover, slide, graphic, comment
     claim_type: Literal["domain_fact", "epistemic_negation", "open_historical_debate", "rhetorical_framing"] = "domain_fact"
     verdict: Literal["supported", "hedged_ok", "unsupported", "contradicted"]
     quote_ids: List[int] = []

@@ -124,30 +124,6 @@ def test_an_approved_carousel_posts_its_approved_captions_after_a_release_change
     assert publisher._batch_caption("carousel", caption, ["instagram"]) == approved["carousel.instagram"]
 
 
-def test_an_approved_story_posts_after_a_release_changes_the_text_builders(stone, monkeypatch):
-    from PIL import Image
-    db, run_dir = stone
-    (run_dir / "stories").mkdir(exist_ok=True)
-    frames = []
-    for n in (1, 2):
-        Image.new("RGB", (20, 20)).save(run_dir / "stories" / f"story_{n:02d}.jpg")
-        frames.append(str(run_dir / "stories" / f"story_{n:02d}.jpg"))
-    coordinator, sent, _ = _carousel_coordinator(db, run_dir, monkeypatch)
-    _send(db, monkeypatch, CAROUSEL)
-    _approve(db)
-    _rc82_orders_facebook_differently(monkeypatch)
-    import src.release
-    monkeypatch.setattr(src.release, "story_credit_problems", lambda folder: [])   # these frames carry no photo
-    post_id = db.add_scheduled_post("run_stone", "story", None, frames)
-    out = coordinator._post_photos({"id": post_id, "run_id": "run_stone", "kind": "story", "files": frames},
-                                   db.get_run("run_stone"), "story")
-    assert out == "published", (_dbg(db), coordinator.alerts)
-
-
-def _dbg(db):
-    return [dict(p) for p in db.list_scheduled_posts(("failed", "pending", "published"))]
-
-
 def _blocked_reel(db, run_dir, monkeypatch):
     """Booking 27's state: an approved Reel held at its slot by rc82's reorder, its Story cancelled by "the Reel did
     not post"; then the release that posts the approved text is installed."""
@@ -171,7 +147,7 @@ def _blocked_reel(db, run_dir, monkeypatch):
     return coordinator, reel
 
 
-def test_a_blocked_reel_is_booked_again_from_posting_with_its_story(stone, monkeypatch):
+def test_a_blocked_reel_is_booked_again_from_posting(stone, monkeypatch):
     from datetime import UTC, datetime
 
     from src import posting_view
@@ -184,9 +160,6 @@ def test_a_blocked_reel_is_booked_again_from_posting_with_its_story(stone, monke
     assert "booked again for" in said, said
     booked = next(p for p in db.list_scheduled_posts(("pending",), run_id="run_stone") if p["kind"] == "reel")
     assert booked["id"] == reel and datetime.fromisoformat(booked["due_at"]) > datetime.now(UTC)
-    stories = [p for p in db.list_scheduled_posts(("pending",), run_id="run_stone") if p["kind"] == "story"]
-    assert len(stories) == 1 and datetime.fromisoformat(stories[0]["due_at"]) > datetime.fromisoformat(
-        booked["due_at"])                                                    # its Story, after the Reel again
     assert coordinator.move_post(int(post_id), revision).startswith("⏭ Already moved")   # a replayed tap: once
 
 

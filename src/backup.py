@@ -53,7 +53,7 @@ GOLD_FILES = [
 ]
 
 GOLD_DIRS = [
-    "stories",
+    "stories",   # an earlier release's Story pictures: the review they were approved with is checked against them
     "carousel",
 ]
 

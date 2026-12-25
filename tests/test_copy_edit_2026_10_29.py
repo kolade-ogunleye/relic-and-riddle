@@ -130,7 +130,6 @@ def test_copy_faults_are_told_apart_from_narration_faults(curated_payload):
     pkg = ScriptPackage.model_validate(curated_payload)
     assert copy_problem_fields("Caption's first line is 615 characters; keep it within the 125 shown before 'more'.", pkg) == ("caption",)
     assert copy_problem_fields(script_engine.poll_problems(MIXED_POLL["question"], MIXED_POLL["options"])[0], pkg) == ("poll",)
-    assert copy_problem_fields("Engagement bait in the story slide 2 ('Tag a friend'): ...", pkg) == ("story_slides",)
     assert copy_problem_fields("Engagement bait in the narration's closing sentence ('x'): ...", pkg) is None
     # the captions' hashtag lines are edited with the list, so a tag changed in one is not left in the other
     assert copy_problem_fields("Generic hashtags ['#viral']; use specific subject tags.", pkg) == (

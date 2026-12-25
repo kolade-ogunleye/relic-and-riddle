@@ -367,8 +367,7 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
     # the episode is all posted either way: the same statuses for a both-platform episode and an Instagram-only one
     states = {n: sorted((p["kind"], p["status"]) for p in db.list_scheduled_posts(M.EVERY, run_id=one["run_id"]))
               for n, one in ids.items()}
-    assert states["gol_gumbaz"] == states["richat"] == [("carousel", "published"), ("reel", "published"),
-                                                        ("story", "published")]
+    assert states["gol_gumbaz"] == states["richat"] == [("carousel", "published"), ("reel", "published")]
     # what was said: one Info notice a carousel; the two say Instagram only, the others read as they always did
     done = {n: [t for _, t, _, g in coord.said if "Carousel posted" in t and pv.html.escape(
         db.run_label(one["run_id"])) in t] for n, one in ids.items()}
@@ -379,8 +378,8 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
         assert done[name][0].endswith(f". {ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so "
                                       "nothing was sent to Facebook.")
     assert not [t for _, t, _, g in coord.said if g == "needs"]              # nothing failed, nothing is asked
-    # nothing was booked again or moved: every Reel and Stories row is where it was
-    assert bench.due_rows(db) == sorted((i, k, d) for i, _, k, _, d, _, _ in before["rows"] if k in ("reel", "story"))
+    # nothing was booked again or moved: every Reel row is where it was
+    assert bench.due_rows(db) == sorted((i, k, d) for i, _, k, _, d, _, _ in before["rows"] if k == "reel")
 
 
 def test_unset_every_carousel_makes_the_two_requests_it_always_made(bench, monkeypatch):

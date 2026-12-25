@@ -352,10 +352,10 @@ class UploadPostPublisher:
                        alt_texts: Optional[List[str]] = None, first_comment: str = "",
                        ai_generated: bool = False) -> Dict[str, Any]:
         _assert_recovery_unlocked()
-        """A carousel (several photos, one post) or a single Story frame (kind="story", one photo).
-        Docs: docs.upload-post.com/api/upload-photo/ (media_type / facebook_media_type = STORIES).
+        """A carousel (several photos, one post) or a photo card (kind="fb_photo", one photo).
+        Docs: docs.upload-post.com/api/upload-photo/.
         A carousel's `alt_texts` (one per photo, in order) go as instagram_alt_text / facebook_alt_text, each a
-        JSON list (the documented per-photo form; at most 1,000 characters an item); Stories take none. Its
+        JSON list (the documented per-photo form; at most 1,000 characters an item). Its
         `first_comment` goes as each platform's own <platform>_first_comment (a failed first comment never
         fails the post, Upload-Post reports it under `warnings`). `ai_generated`: Instagram's AI label
         (is_ai_generated, documented for photos and carousels, the whole post; QF-65a). Facebook photo posts take no
@@ -367,20 +367,17 @@ class UploadPostPublisher:
                                        ("async_upload", "true"), ("request_id", key)]
         if ai_generated:
             data.append(("is_ai_generated", "true"))
-        if kind == "story":
-            data += [("media_type", "STORIES"), ("facebook_media_type", "STORIES")]
-        else:
-            # On Facebook a carousel is a multi-photo post (Pages have no organic swipe carousel). It is not sent
-            # facebook_no_story: Upload-Post documents it only as "do not publish a story from this post", and the
-            # Graph field it mirrors (no_story) suppresses the post's feed and timeline story, which would keep the
-            # carousel out of followers' feeds (operator review, 2026-10-25).
-            data += [("title", caption), ("description", caption)]
-            alts = [str(a or "").strip()[:1000] for a in (alt_texts or [])]
-            if len(alts) == len(photos) and all(alts):
-                data += [(f"{p}_alt_text", json.dumps(alts, ensure_ascii=False)) for p in platforms
-                         if p in ("instagram", "facebook")]
-            if first_comment.strip():
-                data += [(f"{p}_first_comment", first_comment.strip()) for p in platforms]
+        # On Facebook a carousel is a multi-photo post (Pages have no organic swipe carousel). It is not sent
+        # facebook_no_story: Upload-Post documents it only as "do not publish a story from this post", and the
+        # Graph field it mirrors (no_story) suppresses the post's feed and timeline story, which would keep the
+        # carousel out of followers' feeds (operator review, 2026-10-25).
+        data += [("title", caption), ("description", caption)]
+        alts = [str(a or "").strip()[:1000] for a in (alt_texts or [])]
+        if len(alts) == len(photos) and all(alts):
+            data += [(f"{p}_alt_text", json.dumps(alts, ensure_ascii=False)) for p in platforms
+                     if p in ("instagram", "facebook")]
+        if first_comment.strip():
+            data += [(f"{p}_first_comment", first_comment.strip()) for p in platforms]
         if self.facebook_page_id:
             data.append(("facebook_page_id", self.facebook_page_id))
 
@@ -399,7 +396,7 @@ class UploadPostPublisher:
             if "results" in body:
                 return self._summarize(body["results"], body)
             return self._poll(body.get("request_id") or key)
-        # Stories and carousels keep their rule for now (a follow-up row): the same key sent again after a timeout
+        # Carousels keep their rule for now (a follow-up row): the same key sent again after a timeout
         response = None
         for attempt in (1, 2):  # same Idempotency-Key on retry, as for Reels
             handles = [open(p, "rb") for p in photos]
@@ -703,7 +700,7 @@ class UploadPostPublisher:
             return {"status": "published", "post_urls": {r["platform"]: r.get("post_url") or r.get("url") for r in live},
                     "skipped": [r["platform"] for r in skipped], "raw": raw}
         if live and failed:
-            # The failed platform's own reason travels with the outcome (the first Stories, 2026-10-24: only
+            # The failed platform's own reason travels with the outcome (2026-10-24: only
             # "failed=['instagram']" was kept and the cause was lost), and the record lets a retry target it.
             reasons = {r["platform"]: platform_words(r) or "no reason given" for r in failed}
             why = "; ".join(f"{p}: {reason}" for p, reason in reasons.items())
@@ -1317,7 +1314,7 @@ def _caption_for(kind: str, caption: str, platforms: List[str]) -> str:
     pointed right while its caption sat above the photos). No request carries a direction cue (neutral_cues:
     the script stage removes them, and an operator's edit is held to the same rule). Facebook's own request,
     a multi-photo post shown as a grid, also says nothing about swiping (facebook_photo_caption)."""
-    if kind in ("story", "fb_photo") or not caption:
+    if kind == "fb_photo" or not caption:
         # a photo card's caption (QF-151 P1) is Facebook's own, reviewed and approved word for word: sent as it is
         return caption
     from .script_engine import facebook_photo_caption, neutral_cues
@@ -2381,48 +2378,35 @@ class MetaPublisher:
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",
                        platforms: Optional[List[str]] = None, dry_run: bool = False, retry_tag: str = "",
                        first_comment: str = "") -> Dict[str, Any]:
-        """Stories (one post per frame, in order) or a carousel, via Upload-Post only (the direct
+        """A carousel, or a Facebook photo card, via Upload-Post only (the direct
         Graph publishers here handle Reels only). Same outcome rules as Reels: an unknown outcome
         stops there so nothing is posted twice. `retry_tag` names a deliberate re-send of a failed
         platform (operator, 2026-10-24) so its idempotency keys differ from the first attempt's.
         A carousel's slides carry alt text built from what each shows (multi_format.slide_alt_text);
-        `first_comment` (the credits, when they do not fit the caption) is posted under it on each platform.
-        Stories post the sequence's frames only (multi_format.story_posting_frames, QF-80): a retired poll frame
-        booked by an older run is not sent, and each request keeps its frame's number in the sequence."""
+        `first_comment` (the credits, when they do not fit the caption) is posted under it on each platform."""
         platforms = platforms or ["facebook", "instagram"]
-        parts: list[int] = []
-        if kind == "story":
-            from .multi_format import story_posting_frames
-            numbered = story_posting_frames(photos)
-            parts, photos = [n for n, _ in numbered], [p for _, p in numbered]
-            if not photos:
-                return {"status": "failed", "error": "no Story frame to post (the poll frame is no longer posted)",
-                        "posted_parts": 0}
         if not dry_run:
             _assert_recovery_unlocked()
         channel = f"upload-post:{kind}"
         tag = f"-{retry_tag}" if retry_tag else ""
-        # (photos, platforms, key) per request. Stories: one frame per request, in order. A carousel goes as
+        # (photos, platforms, key) per request. A carousel goes as
         # one post per platform group; Facebook gets its own request, from its copy when the run made one
         # (carousel_fb/: no "swipe" in its text), with at most FACEBOOK_PHOTOS (5): its collage put "+3" over the
         # fourth of seven, hiding the closing slide (multi_format.facebook_pick; audit 2026-10-28; 4 until 2026-11-03).
         # Upload-Post puts a Facebook multi-photo post's caption on its first photo, which is the cover.
-        if kind == "story":
-            batches = [([p], platforms, f"{run_id}-{kind}-{n}{tag}") for n, p in zip(parts, photos)]
+        from .multi_format import facebook_pick
+        slides = photos[:10]  # Instagram carousels: max 10
+        fb_copy = [Path(p).parent.parent / "carousel_fb" / Path(p).name for p in slides]
+        fb_slides = facebook_pick([str(f) for f in fb_copy] if all(f.is_file() for f in fb_copy) else slides)
+        others = [x for x in platforms if x != "facebook"]
+        if "facebook" in platforms and others:
+            batches = [(slides, others, f"{run_id}-{kind}-1{tag}"),
+                       (fb_slides, ["facebook"], f"{run_id}-{kind}-facebook-1{tag}")]
+        elif "facebook" in platforms:
+            batches = [(fb_slides, ["facebook"], f"{run_id}-{kind}-1{tag}")]
         else:
-            from .multi_format import facebook_pick
-            slides = photos[:10]  # Instagram carousels: max 10
-            fb_copy = [Path(p).parent.parent / "carousel_fb" / Path(p).name for p in slides]
-            fb_slides = facebook_pick([str(f) for f in fb_copy] if all(f.is_file() for f in fb_copy) else slides)
-            others = [x for x in platforms if x != "facebook"]
-            if "facebook" in platforms and others:
-                batches = [(slides, others, f"{run_id}-{kind}-1{tag}"),
-                           (fb_slides, ["facebook"], f"{run_id}-{kind}-facebook-1{tag}")]
-            elif "facebook" in platforms:
-                batches = [(fb_slides, ["facebook"], f"{run_id}-{kind}-1{tag}")]
-            else:
-                batches = [(slides, platforms, f"{run_id}-{kind}-1{tag}")]
-        parts = parts or list(range(1, len(batches) + 1))  # a Story request's part is its frame's number
+            batches = [(slides, platforms, f"{run_id}-{kind}-1{tag}")]
+        parts = list(range(1, len(batches) + 1))
         # The AI label (QF-65a): a request whose stills show AI media, or media whose origin cannot be traced
         # (ai_label.assess_photos, fails closed), carries Instagram's flag. Facebook has none for photo posts, so a
         # request showing AI media is not sent there (held_platforms says why). Nor is one with a still that has no
@@ -2455,47 +2439,43 @@ class MetaPublisher:
                 self.db.record_publication(topic_id, run_id, channel, "failed",
                                            {"error": held["facebook"], "held": held, **rights})
             return {"status": "failed", "error": held["facebook"], "posted_parts": 0, "held_platforms": held, **rights}
-        alt_texts = {}
-        if kind != "story":  # Stories take no alt text through Upload-Post
-            from .multi_format import slide_alt_text
-            alt_texts = {key: [slide_alt_text(Path(p)) for p in batch] for batch, _, key in batches}
-            # r5 review F6: an approved card's alt texts, when it showed one for every slide of the request
-            from . import publishable
-            approved = (publishable.approved_card_copy(self.db, run_id) or {}) if kind == "carousel" else {}
-            for batch, batch_platforms, key in batches:
-                name = "facebook" if batch_platforms == ["facebook"] else "instagram"
-                shown = [approved.get(f"alt.{name}.{n}") for n in range(1, len(batch) + 1)]
-                if batch and all(isinstance(a, str) and a for a in shown) and not approved.get(
-                        f"alt.{name}.{len(batch) + 1}"):
-                    alt_texts[key] = shown
+        from .multi_format import slide_alt_text
+        alt_texts = {key: [slide_alt_text(Path(p)) for p in batch] for batch, _, key in batches}
+        # r5 review F6: an approved card's alt texts, when it showed one for every slide of the request
+        from . import publishable
+        approved = (publishable.approved_card_copy(self.db, run_id) or {}) if kind == "carousel" else {}
+        for batch, batch_platforms, key in batches:
+            name = "facebook" if batch_platforms == ["facebook"] else "instagram"
+            shown = [approved.get(f"alt.{name}.{n}") for n in range(1, len(batch) + 1)]
+            if batch and all(isinstance(a, str) and a for a in shown) and not approved.get(
+                    f"alt.{name}.{len(batch) + 1}"):
+                alt_texts[key] = shown
         if dry_run:  # the real plan, each request recorded as it would be sent, nothing sent
             for i, (batch, batch_platforms, key) in zip(parts, batches):
                 self.db.record_publication(topic_id, run_id, channel, "simulated",
                                            {"part": i, "platforms": batch_platforms, "request_id": key, "photos": batch,
                                             "caption": _batch_caption(kind, caption, batch_platforms),
                                             "is_ai_generated": flagged.get(key, False),
-                                            **({"alt_text": alt_texts.get(key), "first_comment": first_comment}
-                                               if kind != "story" else {}),
+                                            "alt_text": alt_texts.get(key), "first_comment": first_comment,
                                             **({"held": held} if held else {}), **rights})
             log.info("Dry run: %s not posted (%d request(s) planned).", kind, len(batches))
             return {"status": "simulated", "posted_parts": 0, "planned_parts": len(batches),
                     **({"held_platforms": held} if held else {}), **rights}
         up = next((p for p in self.publishers if isinstance(p, UploadPostPublisher)), None)
         if up is None or not up.configured():
-            return {"status": "failed", "error": "Upload-Post is not configured (needed for Stories and carousels)"}
+            return {"status": "failed", "error": "Upload-Post is not configured (needed for carousels)"}
         done = []
         for i, (batch, batch_platforms, key) in zip(parts, batches):
             try:
                 text = _batch_caption(kind, caption, batch_platforms)
                 res = up.publish_photos(kind, batch, text, batch_platforms, key,
                                         alt_texts=alt_texts.get(key),
-                                        first_comment=first_comment if kind != "story" else "",
+                                        first_comment=first_comment,
                                         **({"ai_generated": True} if flagged.get(key) else {}))
             except PublishFailed as e:
                 self.db.record_publication(topic_id, run_id, channel, "failed", {"error": str(e), "part": i})
-                status = "unknown" if done else "failed"  # earlier frames already went out
-                return {"status": status, "error": str(e), "posted_parts": len(done),
-                        **({"part": i} if kind == "story" else {})}
+                status = "unknown" if done else "failed"  # an earlier request already went out
+                return {"status": status, "error": str(e), "posted_parts": len(done)}
             except PublishUnknown as e:
                 failed, ok = getattr(e, "failed", {}) or {}, getattr(e, "ok", {}) or {}
                 self.db.record_publication(topic_id, run_id, channel, "unknown",

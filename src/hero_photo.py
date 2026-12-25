@@ -1,4 +1,4 @@
-"""Which photograph a run's cover, Stories and graphics are built on (2026-11-01).
+"""Which photograph a run's cover and graphics are built on (2026-11-01).
 
 The hero was the first still of the scene sequence, whatever it looked like: Gol Gumbaz's interior (grey, flat,
 low resolution) made every cover style look weak, while its sharp, colourful exterior was in the same pool.

@@ -314,10 +314,10 @@ def test_the_gate_judges_every_record_kind_and_holds_an_unrecorded_text(tmp_path
 
 
 @pytest.mark.parametrize("body, old, new", QF147, ids=["decimal", "word-span", "between-pair", "hedge", "41"])
-@pytest.mark.parametrize("surface", ["cover/thumbnail_cover.jpg", "stories/story_02_reveal.jpg",
+@pytest.mark.parametrize("surface", ["cover/thumbnail_cover.jpg", "carousel/carousel_slide_02.jpg",
                                      "cards/hook.mp4", "graphics/graphic_numbers.mp4"])
 def test_the_gate_on_every_figure_bearing_surface(tmp_path, body, old, new, surface):
-    """The same drawn figure judged on each kind of record (a cover or Story still, a card or graphic clip)."""
+    """The same drawn figure judged on each kind of record (a cover or slide still, a card or graphic clip)."""
     payload = {"narration_script": body, "carousel_slides": [{"heading": "X", "body": body}]}
     for drawn, ok in ((old, False), (new, True)):
         run = tmp_path / ("ok" if ok else "bad")
@@ -346,17 +346,17 @@ def test_the_gate_reads_the_youtube_thumbnail_and_the_end_card(tmp_path):
 
 
 def test_a_figure_drawn_in_parts_is_judged_whole(tmp_path):
-    """A Story reveal or cover draws its qualifier, number and unit as separate elements: one figure."""
+    """A slide or cover draws its qualifier, number and unit as separate elements: one figure."""
     run, payload = _run(tmp_path, "UP TO 20,000 PEOPLE")
-    (run / "stories").mkdir()
+    (run / "carousel").mkdir(exist_ok=True)
     parts = [{"name": "figure_qualifier", "text": "ABOUT"}, {"name": "figure", "text": "280"},
              {"name": "figure_unit", "text": "FT"}, {"name": "figure_unit", "text": "DEEP"}]
-    rec = {"story_02_reveal.jpg": {"elements": [{**e, "box": [0, 0, 1, 1]} for e in parts]}}
-    (run / "stories" / "still_layout.json").write_text(json.dumps(rec), encoding="utf-8")
+    rec = {"carousel_slide_02.jpg": {"elements": [{**e, "box": [0, 0, 1, 1]} for e in parts]}}
+    (run / "carousel" / "still_layout.json").write_text(json.dumps(rec), encoding="utf-8")
     assert figure_gate.check_run(run, payload)["faults"] == []
-    rec["story_02_reveal.jpg"]["elements"] = rec["story_02_reveal.jpg"]["elements"][1:]   # the hedge dropped
-    (run / "stories" / "still_layout.json").write_text(json.dumps(rec), encoding="utf-8")
-    assert any("story_02_reveal.jpg (figure)" in f for f in figure_gate.check_run(run, payload)["faults"])
+    rec["carousel_slide_02.jpg"]["elements"] = rec["carousel_slide_02.jpg"]["elements"][1:]   # the hedge dropped
+    (run / "carousel" / "still_layout.json").write_text(json.dumps(rec), encoding="utf-8")
+    assert any("carousel_slide_02.jpg (figure)" in f for f in figure_gate.check_run(run, payload)["faults"])
 
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)], ids=["9x16", "16x9"])

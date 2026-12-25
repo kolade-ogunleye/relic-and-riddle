@@ -1,4 +1,4 @@
-"""A look at each rendered Story frame and carousel slide before it reaches the review card (quality step 5,
+"""A look at each rendered carousel slide before it reaches the review card (quality step 5,
 2026-10-25). The geometric audits catch blank frames, aspect ratios, margins and the safe-zone boxes; they
 cannot see text cut off by its own box, a title across the subject's face, a kicker unreadable over bright
 sand, or a photograph that has nothing to do with the words on it. One light vision call per still, with the
@@ -50,7 +50,7 @@ class StillVerdict(BaseModel):
     reason: str  # one short sentence, from the image itself
 
 
-SYSTEM = ("You check a finished social-media still from a history documentary (a Story frame or a carousel slide) for "
+SYSTEM = ("You check a finished social-media still from a history documentary (a carousel slide or a cover) for "
           "defects a viewer would notice on a phone. Report only what the image itself shows: text cut off at an edge or "
           "by its own box (text_cut_off); text too small, too faint or too low in contrast against its background to "
           "read (text_unreadable); a title or label covering the main subject's face or the very detail the words are "
@@ -110,19 +110,6 @@ def look(path: Path, kind: str, copy: str = "") -> Tuple[List[str], str]:
     return problems, reason
 
 
-def story_copy(payload: Dict[str, Any], index: int) -> str:
-    """The words on Story frame `index` (0-based), as the renderer puts them there."""
-    slides = (payload or {}).get("story_slides") or []
-    if index >= len(slides):
-        return ""
-    s = slides[index]
-    words = " / ".join(str(s.get(k, "")) for k in ("kicker", "line1", "line2", "body") if s.get(k))
-    poll = (payload or {}).get("poll") or {}
-    if index == len(slides) - 1 and poll.get("question"):
-        words += f" / {poll['question']} / A: {' / B: '.join(str(o) for o in poll.get('options', [])[:2])}"
-    return words
-
-
 def carousel_copy(payload: Dict[str, Any], index: int, slide: Path | None = None) -> str:
     """The words on carousel slide `index` (0-based): with `slide`, the card its own layout record drew (a deck that
     dropped a slide, lane D cycle 4, numbers its slides past the drop differently from the script's cards)."""
@@ -166,8 +153,7 @@ def findings(paths: List[Path], kind: str, copies: List[str], issue_type: str, k
                             "issue": f"{where}: its measured layout fails"
                                      f"{' after one redraw with a tighter fit' if redrawn else ''}: {'; '.join(measured[:3])}"})
         entry = still_layout.load(path) or {}
-        # The Story body has its own major finding when shortened (video_qa: story_text_incomplete).
-        short = [n for n in entry.get("shortened") or [] if not (entry.get("kind") == "story" and n == "body")]
+        short = list(entry.get("shortened") or [])
         if short:
             out.append({"type": issue_type, "severity": "minor", key: path.name, "problems": ["text_shortened"],
                         "issue": f"{where}: text shortened to fit its box ({', '.join(short)}): the copy is longer than "

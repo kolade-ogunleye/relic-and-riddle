@@ -98,19 +98,6 @@ def test_an_accented_second_heading_line_keeps_the_line_gap(tmp_path):
             assert got["accent"] and min(got["accent"]) >= min(got["plain"]) - 2, got
 
 
-def test_an_accented_story_title_keeps_its_gaps(tmp_path):
-    photo = tmp_path / "s.jpg"
-    Image.new("RGB", (1080, 1920), (110, 100, 90)).save(photo)
-    g = MultiFormatGenerator()
-    for line1, line2 in (("BUILT WITHOUT", "WITHOÚT TENSION"), ("ÁNTIKYTHERA", "THE FIRST COMPUTER")):
-        slide = {"kicker": "THE DOME", "line1": line1, "line2": line2, "body": "A short body line."}
-        _im, lay = g._render_story_frame(photo, slide, 0, 2, {})
-        titles = [p for n in ("title_1", "title_2") for p in lay.plates.get(n, [])]
-        assert all(gap > 0 for gap in _gaps(titles)), _gaps(titles)
-        kicker = next(e["box"] for e in lay.elements if e["name"] == "kicker")
-        assert min(p.box[1] for p in titles) > kicker[3]
-
-
 # --------------------------------------------------------------------------------- 4. the stat lockup's record
 def test_a_stacked_stat_unit_is_recorded_in_reading_order(tmp_path):
     from src import figure_gate, figures

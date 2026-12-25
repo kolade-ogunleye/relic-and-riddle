@@ -143,7 +143,7 @@ FOCUS_KEEP = 0.995        # of a reviewed subject's box in view: all of it (type
 # (75 placements). So a window asks for the subject as whole as any crop of its shape at the plain fit can show it
 # (`focus_need` / `held_need` in the record), and a moved crop never shows less of it than the asked crop.
 # Window.hold_min: the least of the subject a window's `hold` must keep when it cannot keep all of it; under it the
-# window is unfit (the Reel cover then stands contained: the subject whole, smaller). 0 for the slide and Story
+# window is unfit (the Reel cover then stands contained: the subject whole, smaller). 0 for the slide
 # windows (the deck shows the photograph as it can); SUBJECT_WHOLE for the Reel cover (cover_design).
 SUBJECT_CUT_MAX = 0.85    # of a subject: a crop keeping less cuts it (the subject stream's failure measure)
 SUBJECT_WHOLE = 0.98      # of a subject in a cover's hold: nothing a viewer reads as cut (lander ruling, round 3)
@@ -489,7 +489,7 @@ def clear_loaded() -> None:
 
 @contextlib.contextmanager
 def loads_cleared():
-    """Around a deck render (the Story frames, a carousel's two copies): the pictures it kept are dropped when it
+    """Around a deck render (a carousel's two copies): the pictures it kept are dropped when it
     ends, however it ends, so the rest of the process never holds them (perf2 F5)."""
     try:
         yield
@@ -879,7 +879,7 @@ def _place(photo: Path | None, window: Window, centering: Sequence[float] = (0.5
     # under the type, a REVIEWED subject out of view. What salience suggests of an unreviewed photograph (SOFT) is
     # recorded and decides between the crops once a move is due, and between photographs (the pickers: rank(), the
     # deck's photo guard); alone it moves nothing. Salience is no subject detector: a move made for it alone took
-    # a Story frame's window to the aircraft's wing at the photograph's edge, the most salient thing in it.
+    # a frame's window to the aircraft's wing at the photograph's edge, the most salient thing in it.
     due = [p for p in base["problems"] if p not in SOFT or (p == "subject" and a.focus is not None)]
     if fixed or (not due and not crowded(base)):
         return {**base, "fit": not base["problems"], "moved": False, "window": window.name}
@@ -1022,7 +1022,7 @@ def _clearing_position(a: Analysis, cx: float, cy: float, bw: float, bh: float) 
 def _minimal_move(a: Analysis, window: Window, asked: Box, base: dict[str, Any], judged, kept, keeps
                   ) -> dict[str, Any]:
     """A move caused ONLY by the source's frame is the minimal one (third review, B7: the most salient clearing crop
-    slid a Story window 230 px sideways off a 15 px scan edge and cut the Eye's ring): at the least zoom about the
+    slid a window 230 px sideways off a 15 px scan edge and cut the Eye's ring): at the least zoom about the
     asked centre (steps of 0.005) that leaves room, the crop nearest the asked one that shows no frame, measured on
     the frame mask itself, so each side moves only as far as its own frame needs (a re-verification: trimming all
     four sides to the content box asked Amber 05's lantern slide, framed at its foot and right side only, for a

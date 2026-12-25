@@ -78,13 +78,10 @@ def test_normalize_copy_clears_every_public_text(curated_payload):
              caption=p["caption"].replace("\n", " 👇\n", 1))
     p["carousel_slides"] = [dict(s) for s in p["carousel_slides"]]
     p["carousel_slides"][-1]["body"] = "Tell us in the comments below ⬇️"
-    p["story_slides"] = [dict(s) for s in p["story_slides"]]
-    p["story_slides"][0]["body"] = "Swipe up 👆 for the full story."
     out = normalize_copy(ScriptPackage.model_validate(p)).model_dump()
     assert out["share_line"] is None   # operator ruling 2026-12-05: no share/follow ask on Facebook/Instagram/TikTok
     texts = [out["title"], out["caption"], out["carousel_caption"], out["first_comment"],
              *(s["heading"] + " " + s["body"] for s in out["carousel_slides"]),
-             *(" ".join(s[k] for k in ("kicker", "line1", "line2", "body")) for s in out["story_slides"]),
              *out["thumbnail"].values()]
     for t in texts:
         assert not _DIRECTION_MARKS.search(t) and not any(c in t.lower() for c in DIRECTIONAL), t
@@ -258,26 +255,6 @@ def test_the_text_uses_the_band_the_cues_reserved(gen, tmp_path):
     assert "footer" not in names and "share" in names
     share = next(e["box"] for e in lay.elements if e["name"] == "share")
     assert share[3] <= px(gen.KEY_BOTTOM) and share[3] >= px(gen.KEY_BOTTOM - gen.KEY_GAP) - px(14)
-
-
-def test_story_frames_carry_no_arrow(gen, tmp_path, monkeypatch):
-    # the pointer is drawn on the hook frame (operator reversal of the 2026-11-26 ruling, 2026-11-28)
-    drawn = []
-    real_text = ImageDraw.ImageDraw.text
-    monkeypatch.setattr(ImageDraw.ImageDraw, "text", lambda self, xy, text, *a, **k: drawn.append(str(text)) or real_text(self, xy, text, *a, **k))
-    slide = {"kicker": "THE FIND", "line1": "A LUMP", "line2": "OF BRONZE", "body": "Divers raised it in 1901."}
-    payload = {"story_slides": [slide, slide, slide], "poll": PAYLOAD["poll"], "title": "T", "caption": "", "first_comment": ""}
-    payload = signed(payload)
-    photos = _photos(tmp_path)
-    gen.generate_story_sequence(photos[0], payload, tmp_path, scene_images=photos)
-    # tracked: drawn a letter at a time (2026-10-29); lane D cycle 4: it names the profile, never a link it lacks
-    assert "FULL STORY ON OUR PROFILE" in "".join(drawn)
-    assert "NEW REEL" not in "".join(drawn)
-    assert not any("REPLY" in t for t in drawn)       # no set-reply ask on the poll frame (2026-10-29)
-    assert not any(_DIRECTION_MARKS.search(t) or "BELOW" in t for t in drawn)
-    manifest = json.loads((tmp_path / "companion_posting.json").read_text(encoding="utf-8"))
-    assert "below" not in manifest["platforms"]["facebook_reels"]["caption"]
-
 
 
 def test_place_words_in_facts_are_never_rewritten():

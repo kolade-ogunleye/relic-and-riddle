@@ -28,12 +28,13 @@ NO_SLOT = "no carousel slot before its deadline"   # rc86: why one expired that 
 PLAN_REASONS = (SPACING, NO_SLOT)     # an expiry the carousel plan caused: its booking's "spacing_why" says how
 AFTER_REEL = "after its Reel, in a carousel slot"   # a waiting carousel with no planned slot, nothing held against it
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
+# ("story": the Story pictures posted until 2026-12-24, src/story_retired.py, in an episode's history only)
 KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞", "tiktok": "🎵"}
 SHORT_UNCONFIRMED = "YouTube Short: unconfirmed; check YouTube before retrying"
 FOLLOWER_LIVE = ("pending", "waiting", "published", "unknown", "posting")   # main.rebook_followers refuses beside these
-REBOOK_LABEL = "📱 Rebook missing posts"   # within the 28-character label cap ("Book Stories and carousel again": 33)
+REBOOK_LABEL = "📱 Rebook missing posts"   # within the 28-character label cap
 # Why a booking was cancelled, in the operator's words (a bare "cancelled" gave no idea what had happened or
-# whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
+# whether anything was needed: operator, 2026-10-27)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",
               "cancelled by the operator": "you cancelled it",
               "cancelled with its Reel": "you cancelled its Reel",
@@ -42,7 +43,7 @@ CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not po
 # A cancel (or the clean chat's Undo of a booked Approve) refused because the Reel began to post (QF-69, wording
 # approved 2026-11-16); the review panel keeps its Approved item when a cancel answers this
 NOT_CANCELLED = "⏹ Not cancelled: the Reel has started posting or has posted. Posting shows what happened."
-# The same for a Stories or carousel booking whose upload has begun or ended (QF-69b): {name} is POST_NAME's word
+# The same for a carousel or card booking whose upload has begun or ended (QF-69b): {name} is POST_NAME's word
 NOT_CANCELLED_PHOTOS = "⏹ Not cancelled: its {name} upload has begun or has ended. Posting shows what happened."
 BLOCKED_NEXT = ("Trying again won't change this. Make a new version (it comes to you for review first), or cancel "
                 "the booking. Its slot is free for other episodes. Once its cause is put right (a release that fixes "
@@ -74,7 +75,7 @@ def new_version_button(db, run_id: str) -> dict[str, str]:
 def blocked_buttons(db, post: dict[str, Any]) -> list[list[dict[str, str]]]:
     """What can work on a blocked booking: a new version (it asks first); booking it again at the next free slot,
     which checks it now and books it only when nothing holds it any more (r5: a release that fixes its cause, lander
-    ruling 2026-12-19; its Stories are booked again with it); cancelling it (asks first); the details."""
+    ruling 2026-12-19); cancelling it (asks first); the details."""
     key = db.run_key(post["run_id"])
     return [[new_version_button(db, post["run_id"])],
             [{"text": "⏭ Book again: next free slot",   # bound to the time shown: a replay books it once (QF-197)
@@ -137,12 +138,9 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
         return words
     reason = str((p.get("detail") or {}).get("reason") or "")
     words += ": " + CANCEL_WHY.get(reason, reason or "no reason was recorded")
-    live = [x for x in db.list_scheduled_posts(FOLLOWER_LIVE, run_id=p["run_id"])
-            if x["kind"] in ("story", "carousel")]
-    # Booking again is for an episode whose Stories and carousel are all off (main.rebook_followers refuses otherwise);
-    # never for Stories you cancelled alone, which it does not book again (stories_standing; rc86 review R-C2)
-    rebooks = p["kind"] == "carousel" or (p["kind"] == "story" and stories_standing(db, p["run_id"]) != "cancelled")
-    if rebooks and not live and (db.get_run(p["run_id"]) or {}).get("status") == "published":
+    # Booking again is for an episode whose carousel is off (main.rebook_followers refuses otherwise)
+    live = [x for x in db.list_scheduled_posts(FOLLOWER_LIVE, run_id=p["run_id"]) if x["kind"] == "carousel"]
+    if p["kind"] == "carousel" and not live and (db.get_run(p["run_id"]) or {}).get("status") == "published":
         words += "; its Reel has posted since: " + (f"tap {REBOOK_LABEL} below" if on_episode
                                                      else "open the episode to book it again")
     return words
@@ -224,9 +222,7 @@ def post_error(detail: Dict[str, Any]) -> str:
         return f"{names} didn't post; the others did"
     # A carousel held at its slot keeps its reason whole up to an item's folded text (LAND-32 port 2): a "Carousel
     # not posted" item that has to cut a long reason says the whole of it is here, one tap away.
-    # A Story not posted for its frames' credits (QF-126c) keeps its reason whole the same way.
-    return clip_words(str(detail.get("error") or detail.get("reason") or ""),
-                      HELD_NOTE if detail.get("held") or detail.get("whole_reason") else 300)
+    return clip_words(str(detail.get("error") or detail.get("reason") or ""), HELD_NOTE if detail.get("held") else 300)
 
 
 INSTAGRAM_ONLY = "Instagram only"
@@ -763,15 +759,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             name = "Reel & Short"  # its YouTube Short goes with it, and its link is under it (operator, 2026-10-27)
         lines += ["", f"{KIND_ICON.get(p['kind'], '•')} <b>{e(name)}</b> · {e(status_words(db, p, on_episode=True))}",
                   f"  Booked: {e(_when(p.get('created_at'), ahead=False))}"]
-        if p["kind"] == "story":   # QF-103: what went out (retries included), or what it will post
+        if p["kind"] == "story":   # QF-103: what went out (retries included), of an episode posted while they were
             sent = story_frames_sent(db, run_id, detail)
-            if p["status"] in ("published", "unknown") or (p["status"] == "failed" and sent):
-                if sent:
-                    lines.append(f"  Frames {'posted' if p['status'] == 'published' else 'confirmed'}: {sent}")
-            elif p["status"] in ("pending", "waiting", "failed"):
-                # the frames it will post: hook and reveal, never an older run's poll frame (QF-80)
-                from .multi_format import story_posting_frames
-                lines.append(f"  Frames: {len(story_posting_frames(p.get('files') or []))}")
+            if sent:
+                lines.append(f"  Frames {'posted' if p['status'] == 'published' else 'confirmed'}: {sent}")
         wait = spacing_wait(db, p, outlook=outlook) if p["status"] == "waiting" else None
         if wait:   # QF-73: why it waits, until when, and (no slot left) what you can do, all from the one plan
             lines.append("  " + e(_first_upper(spacing_words(wait, wait["earliest"]))))
@@ -839,11 +830,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⏹ Cancel TikTok", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] == "tiktok" and p["status"] == "unknown":   # its upload never answered: you say which
             buttons.append(tiktok_settle_row(p["id"]))
-        if p["kind"] == "story" and p["status"] == "pending":
-            # withdrawn alone, whatever its time (one held with an unreadable time too: main._post_one_due); the
-            # Reel stands, and it stays cancelled (stories_standing; rc86: only an unreadable time had this button)
-            buttons.append([{"text": "⏹ Cancel Stories booking", "callback_data": f"cancelask:{p['id']}"}])
-        if p["kind"] in ("story", "carousel") and p["status"] in ("unknown", "failed") and (
+        if p["kind"] == "carousel" and p["status"] in ("unknown", "failed") and (
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
             buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypostask:{p['id']}"}])
         if p["kind"] == "reel" and p["status"] in ("unknown", "failed"):
@@ -885,14 +872,12 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                     row.append({"text": "▶️ YouTube thumbnail", "callback_data": f"ytthumb:{key}"})
             if row:
                 buttons.append(row)
-            # Stories you cancelled alone are not missing: Rebook does not book them again (stories_standing; R-C2)
-            alone = stories_standing(db, run_id) == "cancelled"
-            followers = [x for x in posts if x["kind"] == "carousel" or (x["kind"] == "story" and not alone)]
+            followers = [x for x in posts if x["kind"] == "carousel"]
             spaced = any(x["status"] == "expired" and (x.get("detail") or {}).get("reason") in PLAN_REASONS
                          for x in followers)   # QF-73: its own line gives the reason; nothing was cancelled
             # QF-195: an uploading part ("posting") is live: never "cancelled", never booked again beside it
             if not spaced and not any(x["status"] in FOLLOWER_LIVE for x in followers):
-                # the Reel posted after all (a retry), its Stories and carousel cancelled with the failed slot; one
+                # the Reel posted after all (a retry), its carousel cancelled with the failed slot; one
                 # whose expiry recorded why (UI-01g round 3), or cancelled for another reason, says so on its line
                 lines.append(f"  {_first_upper(_followers_words(db, run_id))}: " + (
                     "not booked" if not followers else "cancelled with the failed slot" if all(
@@ -919,23 +904,20 @@ def reach_line(post: dict[str, Any], slot: datetime | None = None) -> str:
 
 
 def _post_now_followers(db, run_id: str, run: dict[str, Any]) -> set:
-    """The Stories and carousel Post now will really post: those booked for the run, or (a run not booked yet,
-    whose Post now books them after the Reel: main.promote_run) those on disk. Only Upload-Post posts them, so
-    none without it (it promised them whatever was booked or set up: review 1 of UI-02)."""
+    """The carousel Post now will really post: the one booked for the run, or (a run not booked yet, whose Post now
+    books it after the Reel: main.promote_run) the one on disk or planned. Only Upload-Post posts it, so
+    none without it (it was promised whatever was booked or set up: review 1 of UI-02)."""
     from .publisher import UploadPostPublisher
     if not UploadPostPublisher().configured():
         return set()
     if run.get("status") == "scheduled":
-        return {p["kind"] for p in db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)} & {"story", "carousel"}
-    from .release import story_frames
+        return {p["kind"] for p in db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)} & {"carousel"}
     run_dir = Path(run.get("master_video_path") or "").parent if run.get("master_video_path") else None
     if run_dir is None or not run_dir.is_dir():
         return set()
     from .carousel_lazy import planned
-    # A planned carousel (QF-81) has no slides on disk until its slot draws it, yet promote_run books it; Stories you
-    # cancelled alone are not booked again (stories_standing, the rule main._book_followers reads), so never named
-    return ({"story"} if story_frames(run_dir) and stories_standing(db, run_id) != "cancelled" else set()) | (
-        {"carousel"} if planned(run_dir) or any((run_dir / "carousel").glob("carousel_slide_*.jpg")) else set())
+    # A planned carousel (QF-81) has no slides on disk until its slot draws it, yet promote_run books it
+    return {"carousel"} if planned(run_dir) or any((run_dir / "carousel").glob("carousel_slide_*.jpg")) else set()
 
 
 def _is_documentary(run: dict[str, Any]) -> bool:
@@ -979,7 +961,6 @@ def targets_words(targets: list[str]) -> str:
 def consent_words(db, run_id: str, now: bool) -> str | None:
     """The sentence a posting confirmation states (QF-162): what posts, where, and when; None when no account is
     set up, so nothing can post. `now`: Post now (else Post for real, which books a slot where posting slots are on)."""
-    from . import config
     plan = posting_plan(db, run_id)
     if not plan["targets"]:
         return None
@@ -989,13 +970,8 @@ def consent_words(db, run_id: str, now: bool) -> str | None:
     follows = _post_now_followers(db, run_id, run)
     where = targets_words(plan["targets"])
     if now or plan["plan"] == "now":
-        then = [f"its Stories follow {config.STORY_DELAY_MINUTES} min later" if "story" in follows else "",
-                "the carousel in its slot" if "carousel" in follows else ""]
-        then = [x for x in then if x]
-        return f"The Reel goes out now on {where}" + (f"; {' and '.join(then)}." if then else ".")
-    then = [x for x in ("its Stories after it" if "story" in follows else "",
-                        "the carousel in its next slot" if "carousel" in follows else "") if x]
-    after = f"; {' and '.join(then)}." if then else "."
+        return f"The Reel goes out now on {where}" + ("; the carousel in its slot." if follows else ".")
+    after = "; the carousel in its next slot." if follows else "."
     if plan["hold"]:
         return f"The Reel would be booked on {where}, but no slot can be booked for it yet: {plan['hold']}"
     if plan["slot"]:
@@ -1058,7 +1034,7 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
                 platforms -= set(payload.get("platforms") or [])
             continue
         channel = str(pub.get("channel") or "")
-        if ":" in channel or channel == "dry-run":  # Stories, carousel, captions: not the Reel's own receipts
+        if ":" in channel or channel == "dry-run":  # carousel, captions, past Stories: not the Reel's own receipts
             continue
         if channel == db.UPLOAD_ANSWER_CHANNEL and pub.get("status") == db.NOT_POSTED:
             # you said it did not post: none of its Reel targets has it (QF-166 ruling), as the accounts set up
@@ -1088,7 +1064,7 @@ def booking_revision(due_at: Any) -> str:
 
 
 def photo_failed_platforms(detail: dict[str, Any]) -> dict[str, str]:
-    """The platforms a Stories frame or carousel did not reach: its record's `failed`, or (an older record) the
+    """The platforms a carousel did not reach: its record's `failed`, or (an older record) the
     platforms named in its error text."""
     failed = dict(detail.get("failed") or {})
     if not failed:
@@ -1202,20 +1178,18 @@ def tiktok_standing(db, run_id: str) -> str | None:
     return None
 
 
-STORIES_CANCELLED = "📱 Stories: not booked (you cancelled it)"   # the receipt's line, as the TikTok's
-
-
-def stories_standing(db, run_id: str) -> str | None:
-    """Why the run's Stories are not booked (again) by the paths that book a Reel's followers (main._book_followers
-    and main._rebook_stories read this one rule, as tiktok_standing): "live" while one is booked, posting, posted or
-    of unknown outcome; "cancelled" when you cancelled it alone (that stays; one cancelled with its Reel or its
-    failed slot is booked again); else None."""
-    stories = [p for p in db.list_scheduled_posts(FOLLOWER_LIVE + ("cancelled",), run_id=run_id)
-               if p["kind"] == "story"]
-    if any(p["status"] != "cancelled" for p in stories):
+def carousel_standing(db, run_id: str) -> str | None:
+    """Why a Reel's retry does not book its carousel again (main._retry_reel_locked and its confirmation read this one
+    rule): "live" while one is booked, posting or posted; "settled" when you cancelled it alone, or its own post
+    failed, expired or was never answered (Rebook is there for it); None when there is none, or it was cancelled with
+    its Reel or its failed slot."""
+    carousels = [p for p in db.list_scheduled_posts(FOLLOWER_LIVE + ("cancelled", "failed", "expired"), run_id=run_id)
+                 if p["kind"] == "carousel"]
+    if any(p["status"] in ("pending", "waiting", "published", "posting") for p in carousels):
         return "live"
-    if any((p.get("detail") or {}).get("reason") == "cancelled by the operator" for p in stories):
-        return "cancelled"
+    if any(p["status"] != "cancelled" or (p.get("detail") or {}).get("reason") == "cancelled by the operator"
+           for p in carousels):
+        return "settled"
     return None
 
 
@@ -1241,12 +1215,10 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
             if held else None)
 
 
-def _followers_words(db, run_id: str) -> str:
-    """What booking the run's followers books, in words: "Stories and carousel", or with its TikTok; never Stories
-    you cancelled alone, which it does not book again (stories_standing; rc86 review R-C1)."""
-    names = (["Stories"] if stories_standing(db, run_id) != "cancelled" else []) + ["carousel"] + (
-        ["TikTok"] if tiktok_follows(db, run_id) else [])
-    return f"{', '.join(names[:-1])} and {names[-1]}" if len(names) > 1 else names[0]
+def _followers_words(db, run_id: str, carousel: bool = True) -> str:
+    """What booking the run's followers books, in words: "carousel", or with its TikTok; "" when neither
+    (`carousel` False: a Reel's retry that leaves a settled carousel as it is)."""
+    return " and ".join((["carousel"] if carousel else []) + (["TikTok"] if tiktok_follows(db, run_id) else []))
 
 
 def tiktok_follows(db, run_id: str) -> bool:
@@ -1290,11 +1262,11 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         then = []
         if _short_follows(db, run_id):
             then.append("then its YouTube Short")
-        if config.POST_SCHEDULING and not any(p["kind"] in ("story", "carousel") for p in db.list_scheduled_posts(
-                ("pending", "waiting", "published", "posting"), run_id=run_id)):
-            # main._retry_reel_locked books them with _book_followers, the TikTok included (cand14 review S2)
-            words = _followers_words(db, run_id)
-            then.append(f"its {words} {'is' if words == 'carousel' else 'are'} booked again after it")
+        stands = carousel_standing(db, run_id)
+        # main._retry_reel_locked books them with _book_followers, the TikTok included (cand14 review S2)
+        words = _followers_words(db, run_id, carousel=stands is None) if stands != "live" else ""
+        if config.POST_SCHEDULING and words:
+            then.append(f"its {words} {'are' if ' and ' in words else 'is'} booked again after it")
         names = " and ".join(PLATFORM_WORDS.get(p, p) for p in platforms)
         if choice == db.CHOICE_OPEN:   # after "It didn't post": the approved video, and the queue it closes
             return ("Retry Reel", f"The approved Reel is sent again now to {names} (retry {retries + 1} of 2), after "
@@ -1315,31 +1287,23 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
     if verb == "rebook":
         run_id = db.resolve_run(ref)
         run = db.get_run(run_id) or {}
-        alone = stories_standing(db, run_id) == "cancelled"   # not booked again, so never promised (R-C1)
         if run.get("status") != "published":
-            return "Book again", "", "The Reel must be posted first; its " + (
-                "carousel follows it." if alone else "Stories and carousel follow it.")
+            return "Book again", "", "The Reel must be posted first; its carousel follows it."
         now = datetime.now(UTC)
-        when = post_schedule.fmt(post_schedule.story_time(now))
-        if alone and tiktok_follows(db, run_id):
+        if tiktok_follows(db, run_id):   # main.rebook_followers -> _book_followers books it too (cand14 review S2)
             return ("Book carousel and TikTok again", f"Its TikTok is booked for "
                     f"{post_schedule.fmt(post_schedule.tiktok_time(now))} and its carousel for its next carousel slot "
                     "(Posting shows it once booked). Each posts when due.", None)
-        if alone:
-            return ("Book carousel again", "Its carousel is booked for its next carousel slot (Posting shows it once "
-                    "booked). It posts when due.", None)
-        if tiktok_follows(db, run_id):   # main.rebook_followers -> _book_followers books it too (cand14 review S2)
-            return ("Book Stories, carousel and TikTok again",
-                    f"Its Stories are booked for {when}, its TikTok for "
-                    f"{post_schedule.fmt(post_schedule.tiktok_time(now))} and its carousel for its next carousel slot "
-                    "(Posting shows it once booked). Each posts when due.", None)
-        return ("Book Stories and carousel again", f"Its Stories are booked for {when} and its carousel for its next "
-                "carousel slot (Posting shows it once booked). Each posts when due.", None)
+        return ("Book carousel again", "Its carousel is booked for its next carousel slot (Posting shows it once "
+                "booked). It posts when due.", None)
     post = _booking(db, ref)
     if post is None:
         return "Posting", "", "That booking is no longer recorded."
     name = POST_NAME.get(post["kind"], post["kind"])
     if verb == "retrypost":
+        if post["kind"] == "story":   # an older notice's button
+            from .story_retired import REASON
+            return f"Retry {name}", "", f"{REASON}, so nothing is sent again."
         failed = photo_failed_platforms(post.get("detail") or {})
         if post["status"] == "posting":
             return f"Retry {name}", "", "It is being posted or retried now; its result shows on Posting."
@@ -1573,7 +1537,7 @@ PRIVATE_SHORT_ICON = {"wait": POST_ICON["pending"], "send": POST_ICON["posting"]
 
 
 def short_state(db, run_id: str, reel: dict[str, Any] | None = None) -> tuple[str, str] | None:
-    """(icon, words) for the episode's YouTube Short beside its Reel, Stories and carousel, or None when there is
+    """(icon, words) for the episode's YouTube Short beside its Reel and carousel, or None when there is
     none to speak of (Shorts off, a documentary, a cancelled Reel). `reel`: its Reel's booking. The Short has no
     booking of its own, so it is never counted in "still to post": it goes with the Reel that is."""
     from .publisher import attempted_platforms
@@ -1970,9 +1934,7 @@ def _reel_cancel_words(db, run_id: str) -> str:
     from .control import _postable, _promotion_problem
     after = {**(db.get_run(run_id) or {}), "status": "simulated"}   # db.cancel_reel_bookings: scheduled -> simulated
     tiktok = any(p["kind"] == "tiktok" for p in db.list_scheduled_posts(("pending", "waiting"), run_id=run_id))
-    # Stories you cancelled alone are off already: not named (stories_standing; rc86 review)
-    names = ["Reel"] + (["Stories"] if stories_standing(db, run_id) != "cancelled" else []) + ["carousel"] + (
-        ["TikTok"] if tiktok else [])
+    names = ["Reel", "carousel"] + (["TikTok"] if tiktok else [])
     said = (f"its {', '.join(names[:-1])} and {names[-1]} bookings are {'all ' if len(names) > 2 else ''}cancelled, "
             "its topic goes back to the queue, and ")
     if _postable(after, db):
@@ -1987,7 +1949,7 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     if post is None:
         return "⏹ That booking is no longer pending.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if post["status"] == "posting":   # QF-69b: its upload has begun, so it can no longer be cancelled
-        return (NOT_CANCELLED_PHOTOS.format(name={"story": "Stories"}.get(post["kind"], post["kind"])),
+        return (NOT_CANCELLED_PHOTOS.format(name=post["kind"]),
                 [[{"text": "← Posting", "callback_data": "cposts:"}]])
     label = html.escape(db.run_label(post["run_id"]))
     what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"
@@ -2040,7 +2002,7 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
 
 
 def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """🗓 Slots: the coming week, day by day in time order: each Reel, Stories and carousel slot, and each TikTok,
+    """🗓 Slots: the coming week, day by day in time order: each Reel and carousel slot, and each TikTok,
     Facebook text post and photo card slot whose flag is on, with what is booked in it, or free; a waiting carousel
     in the slot it will really take."""
     now = now or datetime.now(timezone.utc)
@@ -2137,7 +2099,7 @@ def episode_by_number(db, n: str) -> Optional[str]:
 def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
     """Where to check a booking whose upload never answered, and its own one-use answer row (cand14 review N1, S4):
     a TikTok's It posted / It didn't post; a text post's or photo card's, with its Open button (the Facebook Page
-    alone); a Stories or carousel booking is checked on Facebook and Instagram (Posting offers its retry), a
+    alone); a carousel booking is checked on Facebook and Instagram (Posting offers its retry), a
     carousel sent to Instagram only (carousel_reach) on Instagram."""
     kind = post["kind"]
     if kind == "tiktok":

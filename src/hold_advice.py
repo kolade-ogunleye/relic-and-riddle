@@ -36,8 +36,6 @@ SHORTEN_LIMIT = ("Shorten it (Edit, for a caption) or Regenerate with fewer phot
 AUTHOR_REGENERATE = ", or Regenerate without this photo"
 # src/release.py: a credit line with a link, address, handle or hashtag (QF-42) ...
 CREDIT_LINES = "Edit the text or Regenerate: either rewrites the credit lines."
-# ... a Story frame drawn before Story credits were drawn ...
-STORY_REDRAW = ": redraw the Stories)"
 # ... and captions shown faster than they are read (QF-88).
 CAPTION_RATE = "Re-render: the caption timing must hold them longer."
 # ... and word timings no voice could speak (rc-wordtiming): a render keeps the voiceover, so it is voiced again (U-27).
@@ -106,11 +104,6 @@ PHRASES: dict[str, dict[str, str]] = {
         REVIEW: "Edit text or Regenerate: either rewrites the credit lines.",
         BOOKED: "A new version rewrites the credit lines.",
         FAILED: "A new render rewrites the credit lines.",
-    },
-    STORY_REDRAW: {
-        REVIEW: ": the Stories must be drawn again, in a new render: Regenerate makes one)",
-        BOOKED: ": the Stories must be drawn again)",
-        FAILED: ": the Stories must be drawn again)",
     },
     CAPTION_RATE: {
         REVIEW: "A new render must hold them longer: Regenerate makes one.",

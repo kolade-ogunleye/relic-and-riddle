@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import publishable
 from .checkpoints import fingerprint
+from .story_retired import without_checks
 
 
 def valid_gate(report):
@@ -47,6 +48,7 @@ class ReviewEvidence:
     def _assess(cls, db, run, report, posted):
         from .release import blocking_checks
         posted = publishable.checked_review_copy(db, run, posted)
+        report = without_checks(report)
         if report:
             # A dry report can contain checks that still hold a live post. Use the actual posting plan.
             report = {**report, "dry_run": posted.get("posting") == "dry_run"}
@@ -98,7 +100,7 @@ class ReviewEvidence:
     @property
     def blocker_names(self) -> str:
         """D-12: the checks that block this version, in plain words (release.PLAIN_CHECKS), never their keys: at most
-        three named, the rest counted ("Video check, Source files, Story credits and 2 more"); "" when none blocks.
+        three named, the rest counted ("Video check, Source files, Photo credits and 2 more"); "" when none blocks.
         The hold line and the review's lede (rc-blockline) both name them with this."""
         from .release import plain_check
         names = list(dict.fromkeys(plain_check(c.get("name")) for c in self.blockers))

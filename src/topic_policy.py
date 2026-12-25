@@ -11,7 +11,7 @@ spacing between editorially sensitive topics.
 - Sensitivity: a topic's "sensitivity" list gives the reasons for care (deaths, human remains, war, living sacred
   practice, animal harm); an empty list is an assessment of none. A sensitive topic is never published within
   config.SENSITIVE_TOPIC_GAP_DAYS audience-calendar days (config.POST_TIMEZONE) of another sensitive topic, counting
-  every surface published (Reel, Stories, carousel), publications in flight or unconfirmed, and booked Reels. A
+  every surface published (Reel, carousel), publications in flight or unconfirmed, and booked Reels. A
   waiting carousel is checked at its slot and waits for a later one (main._post_carousel_if_due). The check runs
   inside the caller's SQLite transaction (db.claim_publication, add/update_scheduled_post), so two runs cannot both
   pass it.
@@ -216,7 +216,7 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
             continue
         if other[1] in ("publishing", "publish_unknown"):
             return UNCONFIRMED
-        # Every surface the audience saw it on: the Reel, its Stories and its carousel each record a publication
+        # Every surface the audience saw it on: the Reel and its carousel each record a publication
         # (an uncertain one counts on the day it was tried); a run with none yet counts on its last update.
         shown = [r[0] for r in conn.execute("SELECT created_at FROM publications WHERE run_id = ? "
                                             "AND status IN ('published', 'unknown')", (other[0],)).fetchall()]

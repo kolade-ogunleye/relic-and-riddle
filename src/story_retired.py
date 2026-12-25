@@ -1,0 +1,136 @@
+"""Story images are retired (owner ruling, 2026-12-24): none is written, drawn, reviewed, booked or posted any more.
+
+What is left here is only for episodes an earlier release made. Their review and their fact check are signed over what
+they held then, the two Story pictures and the Story lines of the script included, so both are still read where a
+signature is checked (telegram_state.review_fingerprint, `signed_pairs`): nothing approved or booked is refused, or
+made again, for a picture that is no longer posted. Their Story bookings are cancelled once (`cancel_bookings`), and a
+Story picture edit that rc90 left half way is finished (`settle_edits`). Past Story posts keep their history: their
+bookings, receipts and audience rows are not touched.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+KIND = "story"                  # an earlier release's booking and content ledger kind; its receipts' channel ends in it
+REASON = "Stories are no longer posted"                 # on the booking, and read as it is by an earlier release
+OPEN = ("pending", "waiting", "blocked")
+CHECKS = ("story_credits", "story_frames")               # the release checks of the Story pictures
+UNANSWERED = "the upload was interrupted before its answer came"
+
+# A line of the Story block rc90's Edit text sent ("story 1 line 1: ..."): in a caption sent back from such a message
+# it is no caption text
+EDIT_LINE = re.compile(r"^[ \t]*story[ \t]*[1-9][ \t]*(?:small[ \t]+heading|line[ \t]*[12]|sentence)[ \t]*:",
+                       re.IGNORECASE | re.MULTILINE)
+EDIT_REFUSED = ("❌ Not changed: this text has lines for the Story pictures (“story 1 line 1: …”), which are no longer "
+                "made. Take them out and send it again.")
+_STAGED, _BEFORE, _JOURNAL = "stories_edit_new", "stories_edit_before", "stories_edit.json"   # rc90's edit of the set
+
+
+def about_story(row: Any) -> bool:
+    """Whether a record an earlier release kept with a run (an audit finding, a hold, a figure note) is about its Story
+    pictures: nothing they lack holds or marks a review any more."""
+    if not isinstance(row, dict):
+        return False
+    surface = str(row.get("surface") or row.get("where") or "")
+    return (str(row.get("type") or "").startswith(("story_", "missing_stories")) or row.get("deck") == "stories"
+            or surface.startswith("Story frame")
+            or row.get("type") == "text_contrast" and str(row.get("issue") or "").startswith("stories/"))
+
+
+def without_checks(report: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A release report an earlier release saved, without its checks of the Story pictures; any other as it is."""
+    checks = (report or {}).get("checks") or []
+    kept = [c for c in checks if not (isinstance(c, dict) and c.get("name") in CHECKS)]
+    if not report or len(kept) == len(checks):
+        return report
+    statuses = {c.get("status") for c in kept}
+    verdict = "fail" if "fail" in statuses else "needs_review" if "needs_review" in statuses else "pass"
+    return {**report, "checks": kept, **({"status": verdict} if "status" in report else {})}
+
+
+def signed_pairs(payload: dict[str, Any], pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """`pairs` (trace_check.surfaces) with the Story lines of a script an earlier release wrote, where its fact review
+    was signed with them: after the cover, before the slides. The review's fingerprint alone reads them."""
+    lines = [("story", f"{s.get('kicker', '')} {s.get('line1', '')} {s.get('line2', '')} {s.get('body', '')}")
+             for s in payload.get("story_slides") or []]
+    lines = [(where, text) for where, text in lines if text.strip()]
+    after = ("title", "narration", "caption", "comment", "YouTube title", "description", "carousel caption",
+             "on-screen cover")
+    at = next((i for i, (where, _) in enumerate(pairs) if where not in after), len(pairs))
+    return [*pairs[:at], *lines, *pairs[at:]] if lines else pairs
+
+
+def cancel_bookings(db: Any) -> int:
+    """Cancels every Story booking still open and returns how many. One whose upload had begun and whose process is
+    gone is left as of unknown outcome. Each is written once (a booking is settled by it) with a line in the activity
+    log, and nobody is asked anything: the open notices of Story bookings are closed too."""
+    from .publication_lock import PHOTO_CLAIM_LOCK, exclusive
+    done = 0
+    for post in db.list_scheduled_posts((*OPEN, db.POSTING_BOOKING)):
+        if post["kind"] != KIND:
+            continue
+        if post["status"] == db.POSTING_BOOKING:
+            with exclusive(db.db_path, PHOTO_CLAIM_LOCK + str(post["id"])) as mine:   # not one still uploading
+                settled = mine and db.update_scheduled_post(post["id"], "unknown", expect=post["status"], detail={
+                    **(post.get("detail") or {}), "error": UNANSWERED})
+            said = "was being uploaded when it stopped: outcome unknown"
+        else:
+            settled = db.update_scheduled_post(post["id"], "cancelled", detail={"reason": REASON},
+                                               expect=post["status"])
+            said = "cancelled"
+        if not settled:   # settled or claimed meanwhile
+            continue
+        done += 1
+        db.record_audit_event("system", username="pipeline", action="Story booking",
+                              payload=f"Story booking of run #{db.run_key(post['run_id'])} {said}. {REASON}.")
+        log.info("Story booking %s of %s %s: %s.", post["id"], post["run_id"], said, REASON)
+    return done
+
+
+def close_notices(db: Any) -> int:
+    """Closes what was still asked about a Story booking (not posted, held, not sure it posted): nothing is left to
+    decide about a picture that is gone from both platforms after a day."""
+    from . import notifications
+    posts = db.list_scheduled_posts(("cancelled", "failed", "unknown", "expired"))
+    return notifications.resolve(db, *(f"{key}:{p['id']}" for p in posts if p["kind"] == KIND
+                                       for key in ("post-failed", "post-held")))
+
+
+def settle_edits(db: Any, output_dir: Path) -> int:
+    """Finishes the Story picture swaps a stopped rc90 left half way: the set the database's copy names stays, else the
+    one before it is put back, so the review approved with it still matches its files. Never raises."""
+    done = 0
+    for journal in sorted(Path(output_dir).glob(f"run_*/{_JOURNAL}")):
+        run_dir = journal.parent
+        live, before = run_dir / "stories", run_dir / _BEFORE
+        try:
+            run = db.get_run(run_dir.name) or {}
+            meant = json.loads(journal.read_text(encoding="utf-8")).get("story_slides")
+            kept = live.is_dir() and (run.get("script_payload") or {}).get("story_slides") == meant
+            if before.is_dir() and not kept:
+                if live.is_dir():
+                    shutil.rmtree(live)
+                before.rename(live)
+            shutil.rmtree(before, ignore_errors=True)
+            shutil.rmtree(run_dir / _STAGED, ignore_errors=True)
+            journal.unlink()
+            done += 1
+        except (OSError, ValueError, AttributeError) as e:
+            log.warning("The unfinished Story edit of %s could not be settled: %s", run_dir.name, e)
+    return done
+
+
+def retire(db: Any, output_dir: Path) -> None:
+    """Everything above, when the service starts. Never raises: each step is tried again at the next start."""
+    for step in (lambda: settle_edits(db, output_dir), lambda: cancel_bookings(db), lambda: close_notices(db)):
+        try:
+            step()
+        except Exception:  # noqa: BLE001 - never stops startup
+            log.exception("A step of retiring Story images did not finish; it is tried again at the next start.")

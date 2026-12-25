@@ -95,7 +95,7 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-M = 84  # a 9:16 graphic's left text margin (19 px inside the ads Reel box), shared with the Story column
+M = 84  # a 9:16 graphic's left text margin (19 px inside the ads Reel box)
 # Where a 9:16 graphic may put text and figures: the Reel box every platform leaves free (safe_zones: the shared
 # organic Reel profile, x 113-848, y 288-1370 at 1080 x 1920), less the caption band and its gap at its bottom (the
 # graphics end at y 1090). TEXT_TOP stays a little below the box's top edge, as it was; TEXT_MAX_W is the widest

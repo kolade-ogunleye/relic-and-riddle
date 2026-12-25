@@ -1129,7 +1129,7 @@ def test_the_other_streams_records_reach_the_tile_and_the_table(mods):
     assert rows[1][-3:] == ("412", "2", "0")
     rs = (QF35A / "render_surfaces.py").read_text(encoding="utf-8")
     assert 'hasattr(mf, "deck_photo_guard")' in rs and 'run / "carousel_photos.json"' in rs
-    assert 'result.setdefault("photo_choice", {})[key]' in rs and 'result.setdefault("pointer_records", {})[key]' in rs
+    assert 'result.setdefault("photo_choice", {})[key]' in rs
     assert 'r.get("archetype") != "diagram":   # a drawing slide keeps its poster' in rs
     bx = (BOARD / "board_extras.py").read_text(encoding="utf-8")
     assert '(rec.get(p.name) or {}).get("masthead")' in bx and 'payload.get("layout_holds")' in bx

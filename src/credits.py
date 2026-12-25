@@ -447,7 +447,7 @@ def find_source_links(ledger: Path, lookup) -> int:
 
 
 def find_page_ids(run_dir: Path, records: list, lookup) -> int:
-    """find_source_links for any credit records (a Story's photos, QF-126c, before the run has a ledger): the Commons
+    """find_source_links for any credit records (the photos of a run that has no ledger yet, QF-126c): the Commons
     page id of each Commons photo among `records` whose licence asks for a credit and whose id is not yet known,
     recorded in the run's folder (SOURCE_LINKS_FILE). Returns how many were found; a failed lookup finds none."""
     run_dir = Path(run_dir)

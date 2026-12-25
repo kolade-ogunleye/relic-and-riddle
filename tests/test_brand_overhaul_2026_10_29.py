@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 
 from src import brand, end_card, graphics, multi_format, safe_zones, still_layout, typography, video_qa
 from src.font_evidence import font_rights
-from src.multi_format import MultiFormatGenerator, POLL_STICKER_ROOM
+from src.multi_format import MultiFormatGenerator
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,44 +89,6 @@ def test_place_text_raises_a_halo_only_as_far_as_the_photo_needs():
     dark = Image.new("RGB", (1080, 600), (20, 22, 26))
     _, plate = typography.place_text(dark, (80, 300), "THE EYE OF THE SAHARA", font, brand.BONE, "ls")
     assert plate.halo == 0 and plate.contrast > 10
-
-
-def _story(tmp_path, i, count=3, poll=None, body="Stairways cut through the rock lead down, level by level, about 280 ft."):
-    gen = MultiFormatGenerator()
-    slide = {"kicker": "Down to about", "line1": "A city", "line2": "underground", "body": body}
-    return gen._render_story_frame(_photo(tmp_path), slide, i, count, poll or {})
-
-
-def test_story_frame_layout_contrast_and_safe_box(tmp_path, monkeypatch):
-    # restated 2026-12-08 (U-20): the hook (its pointer drawn) draws this body whole; the band reflows under it
-    # the pointer is drawn on the hook frame (operator reversal of the 2026-11-26 ruling, 2026-11-28)
-    im, lay = _story(tmp_path, 0)
-    rec = lay.to_dict()
-    assert not still_layout.problems(rec)
-    names = [e["name"] for e in rec["elements"]]
-    assert names[:4] == ["kicker", "title_1", "title_2", "body"] and "reel_pointer" in names
-    assert lay.meta["copy_budget"]["body"] == "drawn" and lay.meta["body_drawn"] == lay.meta["body_source"]
-    _, rev = _story(tmp_path, 1, body="Stairways lead down to it.")
-    rec_rev = rev.to_dict()
-    assert not still_layout.problems(rec_rev) and "body" in [e["name"] for e in rec_rev["elements"]]
-    assert rev.meta["body_drawn"] == rev.meta["body_source"]
-    sx0, sy0, sx1, sy1 = safe_zones.safe_box("story")
-    for e in rec["elements"] + rec_rev["elements"]:
-        assert e["contrast"] >= 4.5, e                                     # measured on the bright photo
-        assert sx0 <= e["box"][0] and e["box"][2] <= sx1 and sy0 <= e["box"][1] and e["box"][3] <= sy1
-        assert e["box"][0] >= multi_format.STORY_MARGIN - 1                 # one left-aligned column
-    t1, t2 = (next(e for e in rec["elements"] if e["name"] == n) for n in ("title_1", "title_2"))
-    assert t1["fill"] == list(brand.BONE) and t2["fill"] == list(brand.GOLD) and t1["px"] == t2["px"]  # two-tone, one size
-    assert rev.meta["body_px"] >= multi_format.STORY_BODY_PX
-
-
-def test_the_poll_frame_keeps_the_sticker_room_empty(tmp_path):
-    im, lay = _story(tmp_path, 2, poll={"question": "Hideout or home?", "options": ["Hideout", "Home"]},
-                     body="Up to 20,000 people could shelter here. Would you?")
-    rec = lay.to_dict()
-    assert not still_layout.problems(rec)
-    assert all(e["box"][3] < POLL_STICKER_ROOM[0] for e in rec["elements"])
-    assert lay.meta["body_drawn"] == "Up to 20,000 people could shelter here."   # the frame's one question is the poll's
 
 
 # ---------------------------------------------------------------- carousel

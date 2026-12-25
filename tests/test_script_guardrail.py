@@ -22,7 +22,6 @@ def test_curated_script_offline_requires_human_review(curated_payload):
     (lambda p: p.update(narration_script=p["narration_script"][:-1] + " and", closing_sentence="x"), "trailing word"),
     (lambda p: p.update(caption=p["caption"] + " Built by aliens."), "trope"),
     (lambda p: p.update(caption=p["caption"] + " A study reported discoveries."), "machine-sounding phrasing"),
-    (lambda p: p.update(story_slides=p["story_slides"][:2]), "3 story slides"),
     (lambda p: p.update(title="x" * 61), "Title"),
 ])
 def test_structural_rejections(curated_payload, mutate, expected):

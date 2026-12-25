@@ -177,10 +177,13 @@ def test_the_words_take_the_calmest_place():
 
 # ------------------------------------------------------------------ the hedge
 def test_a_hedged_fact_draws_its_hedge():
-    evidence = figures.signed_figures(["It was about 144 feet across.", "It holds 72 stupas."])
+    evidence = [figures.signed_figures(["It was about 144 feet across.", "It holds 72 stupas."])]
     assert figure_gate.bind_hedge("144 ft", evidence) == "About 144 ft"
     assert figure_gate.bind_hedge("Est. 144 ft", evidence) == "Est. 144 ft"
     assert figure_gate.bind_hedge("72", evidence) == "72"
+    heavy = [figures.signed_figures(["It weighs nearly 1,090 tonnes to 1,168 tonnes."]),
+             figures.signed_figures(["1,090 to 1,168 tonnes, calculated."])]     # one source without it changes nothing
+    assert figure_gate.bind_hedge("1,090 to 1,168 tonnes", heavy) == "Nearly 1,090 to 1,168 tonnes"
 
 
 def test_a_disputed_date_is_drawn_circa(monkeypatch):

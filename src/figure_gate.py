@@ -296,12 +296,12 @@ def headline_figure_faults(drawn: str, evidence: list[figures.Figure],
 
 
 # ---- a graphic's figure bound to its signed statement before it is drawn (rc92, graphics redesign rule 1)
-GRAPHIC_FIELDS = ("stat_cards", "timeline", "scale_fact", "cross_section", "route")
-
-
-def stated_beside_graphics(payload: Mapping[str, Any]) -> list[figures.Figure]:
-    """The run's signed figures but for the graphics' own fields (a card is no evidence for itself)."""
-    return figures.signed_figures(evidence_texts({k: v for k, v in payload.items() if k not in GRAPHIC_FIELDS}))
+def stated_beside_graphics(payload: Mapping[str, Any]) -> list[list[figures.Figure]]:
+    """What signs a graphic's figure, each on its own: the narration it is drawn under, and the fact sheet (a disputed
+    fact by its hedge alone). Never the graphics' own fields, nor a checker's restatement of a claim."""
+    said = {k: payload[k] for k in ("narration_script", "acts") if payload.get(k)}
+    sheet = {"fact_sheet": payload["fact_sheet"]} if isinstance(payload.get("fact_sheet"), Mapping) else {}
+    return [figures.signed_figures(evidence_texts(part)) for part in (said, sheet) if part]
 
 
 def _signed_as(d: figures.Figure, evidence: list[figures.Figure]) -> list[figures.Figure]:
@@ -315,22 +315,30 @@ _HEDGE_WORD = re.compile(r"\b(?:est|estimated|estimates?|approx|approximately|ab
                          r"[<>~≈]", re.IGNORECASE)
 
 
-def hedged(drawn: str, evidence: list[figures.Figure]) -> bool:
-    """Whether every signed statement of the figure `drawn` ("AD 780", "60 ft") hedges it."""
-    said = [s for d in figures.parse(drawn) for s in _signed_as(d, evidence)]
-    return bool(said) and all(s.hedge for s in said)
+def _hedges(drawn: str, evidence: list[list[figures.Figure]]) -> list[str]:
+    """The hedge of the figure `drawn` in the first source that never states it without one; [] where none does."""
+    for source in evidence:
+        said = [s for d in figures.parse(drawn) for s in _signed_as(d, source)]
+        if said and all(s.hedge for s in said):
+            return [s.hedge for s in said]
+    return []
 
 
-def bind_hedge(value: str, evidence: list[figures.Figure]) -> str | None:
-    """A graphic's figure as its signed statement gives it: `value` unchanged where it states its own hedge or no signed
-    statement of it is hedged; with the signed hedge before it where every statement has one and `value` has none; None
-    where the hedged figure still is not the signed one (it is then not drawn)."""
-    if _HEDGE_WORD.search(value) or not hedged(value, evidence):
+def hedged(drawn: str, evidence: list[list[figures.Figure]]) -> bool:
+    """Whether the narration or the sheet gives the figure `drawn` ("AD 780", "60 ft") only with a hedge."""
+    return bool(_hedges(drawn, evidence))
+
+
+def bind_hedge(value: str, evidence: list[list[figures.Figure]]) -> str | None:
+    """A graphic's figure as its signed statement gives it: `value` unchanged where it states its own hedge or no source
+    hedges it; with the signed hedge before it where a source always has one and `value` has none; None where the hedged
+    figure still is not the signed one (it is then not drawn)."""
+    hedge = "" if _HEDGE_WORD.search(value) else next(iter(_hedges(value, evidence)), "")
+    if not hedge:
         return value
-    figure = figures.parse(value)[0]
-    hedge = next(s.hedge for s in _signed_as(figure, evidence))
-    bound = f"{'About' if not figures.hedge_direction(hedge) else hedge.capitalize()} {value}"
-    return None if any("hedge" in f for f in figure_faults(bound, evidence)) else bound
+    own = figures.hedge_direction(hedge) or hedge.upper() in ("NEARLY", "ALMOST")      # "nearly" is not "about"
+    bound = f"{hedge.capitalize() if own else 'About'} {value}"
+    return None if any("hedge" in f for source in evidence for f in figure_faults(bound, source)) else bound
 
 
 def headline_faults(payload: Mapping[str, Any]) -> list[str]:

@@ -71,6 +71,29 @@ def test_persistent_maxlag_is_an_error_not_an_empty_result(monkeypatch):
         commons._get(commons.API, params={}, max_wait=10)
 
 
+def test_a_search_that_is_too_busy_never_says_that_nothing_was_found(monkeypatch):
+    """25 December 2026: Commons answered HTTP 200 with 'cirrussearch-too-busy-error', read as no picture at all."""
+    busy = _Resp(body={"error": {"code": "cirrussearch-too-busy-error", "info": "Search is currently too busy."}})
+    replies, asked = [busy, _Resp(body={"query": {"pages": {"1": {"title": "File:A.jpg", "index": 1}}}})], []
+    monkeypatch.setattr(commons.requests, "get", lambda *a, **k: asked.append(k["params"]) or replies.pop(0))
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    monkeypatch.setattr(commons, "_search_rests_until", {})
+    assert [p["title"] for p in commons.search("Lalibela")] == ["File:A.jpg"]           # waited, and asked again
+
+    replies[:] = [busy] * 9
+    with pytest.raises(commons.requests.RequestException, match="too busy"):
+        commons.search("Lalibela")
+    asked.clear()
+    with pytest.raises(commons.requests.RequestException, match="not asked again yet"):
+        commons.search("Petra")                                                         # a run is not held up by each
+    assert asked == []
+    replies[:] = [_Resp(body={"query": {}})]
+    commons._get(commons.API, params={"action": "query", "titles": "File:A.jpg"})       # only the search rests
+    monkeypatch.setattr(commons, "_search_rests_until", {})
+    replies[:] = [_Resp(body={"query": {}})]
+    assert commons.search("Nowhere") == []                                              # a real "nothing found" stays
+
+
 def test_downloads_take_the_original_unless_it_is_huge():
     # The cached rendition measured 32-37 dB PSNR against the original at final frame size.
     p = page("temple", 9000, 6000)

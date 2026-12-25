@@ -34,6 +34,9 @@ SHELVES = GEO / "ne_50m_antarctic_ice_shelves_polys.geojson"
 TOL_KM = 2.0          # km: a name's point this near its own ground is on it (the fill's rasterisation)
 HOME_NEAR_KM = 50.0   # km: an offshore site's home lies within this
 SNAP_KM = 5.0         # km: the data's own error, within which a site's ground may be the next polygon
+# Ground the raw data draws as an area of its own though no country ends there: Russia leases the cosmodrome at Baikonur
+# from Kazakhstan (to 2050), whose territory it is. This one and no other: every other area answers for itself.
+LEASED = {"Baikonur": "Kazakhstan"}
 NAME_KEYS = ("NAME", "NAME_LONG", "ADMIN", "GEOUNIT", "SUBUNIT", "NAME_EN", "FORMAL_EN")
 
 
@@ -155,7 +158,8 @@ def _near(fs: list[Feature], lon: float, lat: float, km: float) -> bool:
 
 def features_named(text: str) -> list[Feature]:
     t = norm(text)
-    return [f for f in _load(SUBUNITS) if t in f.names or names_match(text, set(), [f.props])] + \
+    return [f for f in _load(SUBUNITS) if t in f.names or names_match(text, set(), [f.props])
+            or norm(LEASED.get(str(f.props.get("NAME")), "")) == t] + \
         ([f for f in _load(SHELVES) if t == "antarctica"] if SHELVES.is_file() else [])
 
 

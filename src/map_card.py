@@ -151,6 +151,8 @@ def place_lines(place: Mapping[str, Any], home: Any, contested: bool) -> tuple[s
     for p in parts:
         if not any(geo.fold(p) == geo.fold(q) for q in kept):
             kept.append(p)
+    if not kept and home is None and not contested and said:         # on the open sea, which is no country's
+        kept.append(f"Off {said}")
     return name, ", ".join(kept)
 
 
@@ -704,7 +706,7 @@ def riding(plate: TextPlate, scale: float, pin: tuple[float, float]) -> TextPlat
 
 
 def seas(rest: Image.Image, view: Any, land: Any, title: Title, pin: tuple[float, float], width: int, height: int,
-         k: float, on_plate: bool) -> list[Sea]:
+         k: float, on_plate: bool, name: str) -> list[Sea]:
     """The sea named: the first of the waters in view that holds its name clear of the words, the pin and the captions
     (graphics.water_labels: whole on its own water). Beside a plate, which stands on a sea and hides some of it, two."""
     head = g.PIN_HEIGHT * PIN_K * k
@@ -715,7 +717,8 @@ def seas(rest: Image.Image, view: Any, land: Any, title: Title, pin: tuple[float
             (pin[0] - head, pin[1] - head * 1.3, pin[0] + head, pin[1] + head * 0.6),
             (0.0, float(caption_band_top(width, height)), float(width), float(height))]
     out = []
-    found = g.water_labels(width, height, view.inverse, land, keep, to_frame=view, site=pin)
+    found = [label for label in g.water_labels(width, height, view.inverse, land, keep, to_frame=view, site=pin)
+             if geo.fold(label.name).casefold() != geo.fold(name).casefold()]           # the place itself (Weddell Sea)
     for label in found[:2 if on_plate else 1]:
         got = g.water_plate(rest, label)
         if got is not None:
@@ -869,7 +872,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     reads = words_read(ground, best.view, wider, best.ground, n, k)
     plates = _plates(rest, title)
     land, home_on = g.view_masks(width, height, 0.0, 0.0, 1.0, home, polar=view)
-    waters = seas(rest, view, land, title, pin, width, height, k, on_plate)
+    waters = seas(rest, view, land, title, pin, width, height, k, on_plate, name)
     words_held = [plate_box(title, k) if on_plate else title.box, *(sea.label.box for sea in waters)]
     beside = [] if home is None else neighbours(rest, view, home, words_held, pin, width, height, k)
     region = extent_mask(ground, place) if kind == "area" and said["level"] in ("site", "region") else None

@@ -53,7 +53,6 @@ ALLOW = {
     ("brand_system", "DEVIATIONS", "(64, 60, 56)"): "type sizes (end screen hand-off)",
     ("brand_system", "DEVIATIONS", "(190, 160)"): "type sizes (YouTube headline ladder; r8: no last resort)",
     ("brand_system", "DEVIATIONS", "(84, 52, 2)"): "type sizes (carousel stat heading from, floor, step)",
-    ("brand_system", "DEVIATIONS", "(150, 106, 120)"): "type sizes (Story title)",
     ("end_card", "LANDSCAPE_SHARE_SIZES", "(64, 60, 56)"): "type sizes",
     ("end_card", "layout", "(44, 40, 36)"): "type sizes",
     ("then_now", "geometric_match", "[0, 0, 1]"): "a homography row",

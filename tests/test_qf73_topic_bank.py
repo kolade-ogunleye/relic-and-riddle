@@ -52,7 +52,7 @@ def test_bank_lint_is_clean_and_no_region_holds_more_than_40_percent():
     regions = [t["region_group"] for t in BANK["topics"]]
     assert max(regions.count(r) for r in set(regions)) <= 0.4 * len(regions)
     assert {"Sub-Saharan Africa", "Mesoamerica", "Southeast Asia", "Oceania"} <= set(regions)
-    assert BANK["total"] == len(BANK["topics"]) == 84   # 39, and the 45 of rc92
+    assert BANK["total"] == len(BANK["topics"]) == 83   # 39, and the 44 of rc92
 
 
 def test_the_new_topics_cite_their_verified_unesco_record_and_their_hold_is_lifted():
@@ -123,7 +123,7 @@ def test_pre_existing_data_entries_equal_the_parents():
     # parent had must hash the same, field for field, except the fields this row owns.
     parity = json.loads(PARITY.read_text(encoding="utf-8"))
     queries = json.loads((TOPICS / "image_queries.json").read_text(encoding="utf-8"))
-    assert set(queries) >= set(parity["image_queries"])   # rc92 added 45 topics after them
+    assert set(queries) >= set(parity["image_queries"])   # rc92 added 44 topics after them
     assert {k: _digest(queries[k]) for k in parity["image_queries"]} == parity["image_queries"]
     topics = {t["id"]: t for t in BANK["topics"]}
     for tid, record in parity["topic_bank"].items():

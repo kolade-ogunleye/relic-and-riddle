@@ -137,6 +137,14 @@ def test_the_release_starts_at_one_a_day_and_two_come_only_by_your_switch(sim):
     assert cadence.two(sim.db) and "Two Reels a day" in sim.said[-1][2]
 
 
+def test_two_a_day_stored_without_your_switch_is_one_a_day_everywhere(sim):
+    """A record of an earlier build: the screen said one while two were made."""
+    sim.db.set_setting(cadence.STATE, json.dumps({"two": True}))
+    assert not cadence.two(sim.db)
+    sim.db.set_setting(cadence.STATE, json.dumps({"two": True, "allowed": 2}))
+    assert cadence.two(sim.db)
+
+
 def test_one_a_day_tapped_while_the_topics_are_counted_holds(sim, monkeypatch):
     from src import topic_intake
     count = topic_intake.state

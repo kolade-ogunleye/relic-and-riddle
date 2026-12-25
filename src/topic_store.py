@@ -60,7 +60,7 @@ def _assessed(topic: dict, by: dict | None) -> dict:
     take = {}
     if topic.get("region_group") in (None, "", UNCLASSIFIED):
         take["region_group"] = by["region_group"]
-    if topic.get("sensitivity") is None or UNASSESSED in topic["sensitivity"]:
+    if topic.get("sensitivity") in (None, [UNASSESSED]):   # a reason set beside the mark is yours
         take["sensitivity"] = list(by["sensitivity"])
     return {**topic, **take}
 

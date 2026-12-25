@@ -1,4 +1,4 @@
-"""The 45 topics of rc92 and what they need: planned days (src/anniversaries.py `season`), the night's larger share
+"""The 44 topics of rc92 and what they need: planned days (src/anniversaries.py `season`), the night's larger share
 while few topics are ready, their photo searches, and an install on a host that has a queue of its own. No network."""
 import contextlib
 import json
@@ -37,10 +37,10 @@ def _db(tmp_path, *topics):
     return PipelineDatabase(tmp_path / "t.db", bank)
 
 
-# ------------------------------------------------------------------------------------------------ the 45 topics
+# ------------------------------------------------------------------------------------------------ the 44 topics
 
-def test_the_45_topics_have_facts_two_sources_and_no_wikipedia():
-    assert len(NEW) == 45
+def test_the_44_topics_have_facts_two_sources_and_no_wikipedia():
+    assert len(NEW) == 44
     for t in NEW:
         sites = {an.site(s["url"]) for s in t["sources"]}
         assert len(t["sources"]) >= 2 and not sites & set(an.WIKIMEDIA_SITES), t["id"]
@@ -63,7 +63,7 @@ def test_what_the_fact_check_warned_of_is_not_said():
         "moses_michelangelo_horns": ("mistake", "devil"), "hunley_submarine": ("solved",),
         "enigma_fatal_habit": ("war", "killed", "u-boat", "hitler"), "betsy_ross_first_flag": ("she did not",),
         "mary_queen_of_scots_letters": ("behead", "execut"), "machu_picchu_purpose": ("skelet", "buried", "bones"),
-        "chastity_belt_myth": ("sex", "crusade"), "mona_lisa_margin_note": ("never delivered",)}
+        "nefertiti_unfinished_eye": ("certain",), "mona_lisa_margin_note": ("never delivered",)}
     said = [(tid, w) for tid, words in never.items() for w in words if w in text[tid]]
     assert said == []
 
@@ -81,14 +81,17 @@ def test_each_topics_photo_search_can_be_planned_and_never_shuts_out_its_own_pic
     spec = QUERIES[tid]
     searches = photo_queries.query_plan(spec, anchor={})[0]
     photo_queries.require_identity(spec, {})
-    # one topic has no subject page: its Commons category holds modern sexual objects
-    assert (spec.get("wikidata_title") or len(spec["exclude"]) >= 20) and len(searches) <= 16
+    assert spec.get("wikidata_title") and len(searches) <= 16
     assert all(f'incategory:"{c}"' in searches for c in spec["commons_categories"])
     # An exclusion is a substring of title, description and categories: a short word shuts out others ("man" Roman)
-    assert not [x for x in spec["exclude"] if len(x) < 5 and x not in ("a171", "iowa", "bdsm")]
+    assert not [x for x in spec["exclude"] if len(x) < 5 and x not in ("a171", "iowa")]
     own = " | ".join([*spec["queries"], *(s["query"] for s in spec["shot_queries"]), *spec["commons_categories"]])
     from src.commons import normalize
     assert not [x for x in spec["exclude"] if normalize(x) in normalize(own)]
+    # and it is caught whatever stands beside it: a space inside the term ("nude ") would miss "Nude,"
+    beside = [form.format(x) for x in spec["exclude"] for form in ("{}, 1900", "A ({})", "Old {}.")]
+    assert not [b for b in beside if not any(normalize(x) in normalize(b) for x in spec["exclude"])]
+    assert not [x for x in spec["exclude"] if x != x.strip()]
     assert photo_queries.naming_keywords(spec), "no keyword names it, so no museum is asked"
 
 
@@ -377,11 +380,11 @@ def test_an_install_keeps_the_hosts_queue_and_a_topic_it_added_under_the_same_id
     db.bump_topic("mine_only")
     before = {t["id"]: (t["status"], t["priority"], t["times_published"]) for t in db.list_all_topics()}
 
-    bank.write_text(json.dumps({"total": 46, "topics": [_topic("old"), *NEW]}), encoding="utf-8")
+    bank.write_text(json.dumps({"total": 45, "topics": [_topic("old"), *NEW]}), encoding="utf-8")
     queries.write_text(json.dumps({t["id"]: QUERIES[t["id"]] for t in NEW}), encoding="utf-8")
     db = PipelineDatabase(tmp_path / "t.db", bank)
     after = {t["id"]: t for t in db.list_all_topics()}
-    assert len(after) == 47
+    assert len(after) == 46
     assert {i: (after[i]["status"], after[i]["priority"], after[i]["times_published"]) for i in before} == before
     assert after[mine]["title"] == NEW[0]["title"]
     assert mine not in {t["id"] for t in db.ranked_topics()}                            # posted: never made again
@@ -400,8 +403,9 @@ def test_a_topic_nobody_assessed_on_the_host_takes_the_releases_assessment_and_n
     monkeypatch.setattr(host_state, "host_copy", lambda p: tmp_path / "own" / Path(p).name)
     pending = {"region_group": "unclassified", "sensitivity": [topic_policy.UNASSESSED]}
     own = [_topic("host_a", **pending), _topic("host_b", **pending), _topic("host_c", **pending),
-           _topic("judged", region_group="Oceania", sensitivity=["yours"]), _topic("unnamed", **pending)]
-    (tmp_path / "own" / "topic_bank.json").write_text(json.dumps({"total": 5, "topics": own}), encoding="utf-8")
+           _topic("judged", region_group="Oceania", sensitivity=["yours"]), _topic("unnamed", **pending),
+           _topic("both", region_group="Oceania", sensitivity=[topic_policy.UNASSESSED, "Deaths"])]
+    (tmp_path / "own" / "topic_bank.json").write_text(json.dumps({"total": 6, "topics": own}), encoding="utf-8")
     bank.write_text(json.dumps({"total": 1, "topics": [_topic("old")]}), encoding="utf-8")
     db = PipelineDatabase(tmp_path / "t.db", bank)
     db.bump_topic("host_b")
@@ -411,12 +415,13 @@ def test_a_topic_nobody_assessed_on_the_host_takes_the_releases_assessment_and_n
 
     by = {"region_group": "Europe", "sensitivity": [], "why": "x"}
     bank.write_text(json.dumps({"total": 1, "topics": [_topic("old")], "assessments": {"topics": {
-        "host_a": by, "host_b": {**by, "sensitivity": ["Animals killed"]}, "host_c": by, "judged": by, "gone": by}}}),
+        "host_a": by, "host_b": {**by, "sensitivity": ["Animals killed"]}, "host_c": by, "judged": by, "both": by,
+        "gone": by}}}),
         encoding="utf-8")
     after = {t["id"]: t for t in PipelineDatabase(tmp_path / "t.db", bank).list_all_topics()}
     assert list(after) == list(before)                                                    # none added, same order
     new = {i: {k: v for k, v in t.items() if v != before[i][k]} for i, t in after.items()}
-    assert new == {"old": {}, "judged": {}, "unnamed": {},
+    assert new == {"old": {}, "judged": {}, "both": {}, "unnamed": {},
                    "host_a": {"region_group": "Europe", "sensitivity": []},
                    "host_b": {"region_group": "Europe", "sensitivity": ["Animals killed"]},
                    "host_c": {"region_group": "Europe", "sensitivity": []}}
@@ -424,7 +429,8 @@ def test_a_topic_nobody_assessed_on_the_host_takes_the_releases_assessment_and_n
 
 def test_the_ten_assessments_are_of_topics_the_release_does_not_ship():
     given = BANK["assessments"]["topics"]
-    assert len(given) == 10 and [i for i, a in given.items() if a["sensitivity"]] == ["gate_of_pluto_hierapolis"]
+    assert len(given) == 10 and {i for i, a in given.items() if a["sensitivity"]} == {
+        "gate_of_pluto_hierapolis", "sanxingdui_bronzes"}
     assert topic_policy.lint_bank(BANK) == []
     bad = {"total": 1, "topics": [_topic("a")], "assessments": {"topics": {
         "a": {"region_group": "Europe", "sensitivity": [], "why": "x"}, "b": {"region_group": "", "why": "x"}}}}

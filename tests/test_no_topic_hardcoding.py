@@ -26,6 +26,7 @@ animal archives beneath bones broke church coins crack crossing crown declaratio
 history house island kings liberty monument national natural north portrait pyramid scrolls shroud space states
 statues theatre united valley washington water wrong
 bright emperor enigma first gardens giant letters louvre mausoleum medieval queen state terracotta university wrongly
+burned ended machine painting statue
 """.split())
 
 

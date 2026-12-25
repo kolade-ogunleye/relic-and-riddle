@@ -109,8 +109,15 @@ The sources were opened again and all of the second batch was read for words of 
 ### Titles that a heading can shorten
 
 A heading on the phone shows the part of a title before its colon and, when that is too long, only its first words. "The Crack in
-the Liberty Bell" became "Crack". 36 titles now begin with their subject ("The Liberty Bell: The Crack"), as many of the bank's
-older titles do. No code changed. No new title is cut to one word in the usual heading of a review.
+the Liberty Bell" became "Crack". 34 titles now begin with their subject ("The Liberty Bell: The Crack"), as many of the bank's
+older titles do. The same part is also the name research searches for and a caption can open with, so it stays a real name:
+"Pocahontas's Lost Grave" again, not "Lost Grave".
+
+- The heading test allows four names cut to one word, and four older topics, whose entries a test keeps as they are, use them up.
+  "The Declaration of Independence" would be a fifth ("Declaration"), so the title says "The Declaration of 1776".
+- "Island of California" is one character too long for the review heading, so the title says "The California Island".
+- Research reads the subject's page stored with the photo search first (`wikidata_title`), then searches for the title's words.
+  "The Iron Maiden" finds the band only if that page is ever gone.
 
 ### Production's ten topics that nobody had assessed
 
@@ -172,37 +179,37 @@ December show; 15 of the 17 are certain, `unfinished_obelisk_aswan` was seen que
 |---|---|---|
 | Mon 28 Dec | The Unfinished Obelisk of Aswan | The Unfinished Obelisk of Aswan |
 | Tue 29 Dec | **The Liberty Bell: The Crack** | **The Liberty Bell: The Crack** |
-| Wed 30 Dec | **Endurance: Why the Ship Sank** | **Endurance: Why the Ship Sank** |
+| Wed 30 Dec | **Shackleton's Ship Endurance: Why She Sank** | **Shackleton's Ship Endurance: Why She Sank** |
 | Thu 31 Dec | Angkor (s) | Angkor (s); **The Dollar Bill: The Eye on the Pyramid** |
-| Fri 01 Jan | **The Dollar Bill: The Eye on the Pyramid** | **The Sphinx's Nose: Who Broke It?**; **The Declaration: The Handprint** |
+| Fri 01 Jan | **The Dollar Bill: The Eye on the Pyramid** | **The Sphinx's Nose: Who Broke It?**; **The Declaration of 1776: The Handprint** |
 | Sat 02 Jan | **The Sphinx's Nose: Who Broke It?** | Nan Madol (s); **The Great Pyramid: The Big Void** |
 | Sun 03 Jan | Nan Madol (s) | **T. rex: The Tiny Arms**; **The Enigma Machine: The Fatal Habit** |
 | Mon 04 Jan | **The Great Pyramid: The Big Void** | **The Winchester House** |
 | Tue 05 Jan | The Disappearance of the Amber Room (s) | **Mary, Queen of Scots: The Lost Letters**; **The Hanging Gardens** |
-| Wed 06 Jan | **The Declaration: The Handprint** | **Tutankhamun: How He Died** (s); **The Mona Lisa: Her Name** |
+| Wed 06 Jan | **The Declaration of 1776: The Handprint** | **Tutankhamun: How He Died** (s); **The Mona Lisa: Her Name** |
 | Thu 07 Jan | **Tutankhamun: How He Died** (s) | **Brontosaurus: The Wrong Head**; **Animal Mummies: The Empty Ones** |
-| Fri 08 Jan | **T. rex: The Tiny Arms** | **California: The Island on the Map** |
+| Fri 08 Jan | **T. rex: The Tiny Arms** | **The California Island: How Maps Made It** |
 | Sat 09 Jan | **The Iron Maiden** (s) | **Nefertiti's Bust: The Unfinished Eye**; **Oviraptor: The Wrongly Accused** |
 | Sun 10 Jan | – | The Disappearance of the Amber Room (s); **The Alexandria Library: How It Ended** |
 | Mon 11 Jan | **Animal Mummies: The Empty Ones** | **Girl with a Pearl Earring**; The Iron Pillar of Delhi |
 | Tue 12 Jan | **Mary, Queen of Scots: The Lost Letters** | The Longyou Caves |
 | Wed 13 Jan | **The Hanging Gardens** | The Nebra Sky Disc; **Betsy Ross: The First Flag** |
-| Thu 14 Jan | **The Mona Lisa: Her Name** | Baiae; **Jefferson's Claw: The Giant Beast** |
+| Thu 14 Jan | **The Mona Lisa: Her Name** | Baiae; **Jefferson's Giant Claw** |
 | Fri 15 Jan | **The Great Molasses Flood** (s) † | **The Great Molasses Flood** (s) †; The Tunnel of Eupalinos |
 | Sat 16 Jan | **The Enigma Machine: The Fatal Habit** | Monte Testaccio |
 | Sun 17 Jan | **The Winchester House** | **The Iron Maiden** (s) |
 | Mon 18 Jan | **Franklin's House: The Bones in the Basement** (s) | – |
 | Tue 19 Jan | **Brontosaurus: The Wrong Head** | The Gate of Pluto at Hierapolis (s) |
 | Wed 20 Jan | **Girl with a Pearl Earring** | – |
-| Thu 21 Jan | **California: The Island on the Map** | **Franklin's House: The Bones in the Basement** (s) |
+| Thu 21 Jan | **The California Island: How Maps Made It** | **Franklin's House: The Bones in the Basement** (s) |
 | Fri 22 Jan | **Nefertiti's Bust: The Unfinished Eye** | – |
 | Sat 23 Jan | **Oviraptor: The Wrongly Accused** | The Sanxingdui Bronzes (s) |
 | Sun 24 Jan | **The Alexandria Library: How It Ended** | – |
 | Mon 25 Jan | **Betsy Ross: The First Flag** | Lalibela (s) |
 | Tue 26 Jan | The Nebra Sky Disc | – |
-| Wed 27 Jan | **Jefferson's Claw: The Giant Beast** | Palenque (s) |
+| Wed 27 Jan | **Jefferson's Giant Claw** | Palenque (s) |
 | Thu 28 Jan | The Gate of Pluto at Hierapolis (s) | – |
-| Fri 29 Jan | The Iron Pillar of Delhi | **The Horned Moses: Michelangelo's Statue** (s) |
+| Fri 29 Jan | The Iron Pillar of Delhi | **The Moses Statue of Michelangelo: The Horns** (s) |
 | Sat 30 Jan | Baiae | – |
 | Sun 31 Jan | The Longyou Caves | – |
 | Mon 01 Feb | The Tunnel of Eupalinos | – |
@@ -213,20 +220,20 @@ December show; 15 of the 17 are certain, `unfinished_obelisk_aswan` was seen que
 | Sat 06 Feb | Palenque (s) | – |
 | Sun 07 Feb | – | – |
 | Mon 08 Feb | **The Washington Monument: The Two Tones** † | **The Washington Monument: The Two Tones** † |
-| Tue 09 Feb | **The Horned Moses: Michelangelo's Statue** (s) | – |
+| Tue 09 Feb | **The Moses Statue of Michelangelo: The Horns** (s) | – |
 | Wed 10 Feb | – | – |
 | Thu 11 Feb | – | – |
 | Fri 12 Feb | **Lincoln's Pockets: What Was in Them** (s) † | **Lincoln's Pockets: What Was in Them** (s) † |
 | Sat 13 Feb | – | – |
 | Sun 14 Feb | – | – |
-| Mon 15 Feb | **The Delaware Crossing: The Flag in the Painting** † | **The Delaware Crossing: The Flag in the Painting** † |
+| Mon 15 Feb | **Washington Crossing the Delaware: The Flag** † | **Washington Crossing the Delaware: The Flag** † |
 | Tue 16 Feb | – | – |
 | Wed 17 Feb | **H. L. Hunley: The Lost Submarine** (s) † | **H. L. Hunley: The Lost Submarine** (s) † |
 | Thu 18 Feb | – | – |
 | Fri 19 Feb | – | – |
 | Sat 20 Feb | – | – |
 | Sun 21 Feb | **Abu Simbel: The Sunlit Statues** † | **Abu Simbel: The Sunlit Statues** † |
-| Mon 22 Feb | **The Dollar Portrait: The Unfinished Washington** † | **The Dollar Portrait: The Unfinished Washington** † |
+| Mon 22 Feb | **Stuart's Washington: The Unfinished Portrait** † | **Stuart's Washington: The Unfinished Portrait** † |
 | Tue 23 Feb | – | – |
 | Wed 24 Feb | – | – |
 | Thu 25 Feb | – | – |

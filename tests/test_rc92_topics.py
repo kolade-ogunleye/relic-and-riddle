@@ -95,6 +95,21 @@ def test_each_topics_photo_search_can_be_planned_and_never_shuts_out_its_own_pic
     assert photo_queries.naming_keywords(spec), "no keyword names it, so no museum is asked"
 
 
+def test_research_reads_the_page_stored_with_the_photo_search_before_it_searches_the_titles_words(monkeypatch):
+    """"The Iron Maiden" searched as words finds the band."""
+    from src import free_evidence
+    pages, searched = {"Iron maiden": "The iron maiden is a cabinet with spikes."}, []
+    monkeypatch.setattr(free_evidence, "article", lambda t: ("https://wiki.example", pages.get(t, ""), []))
+    monkeypatch.setattr(free_evidence, "subject_article", lambda q: searched.append(q) or "Iron Maiden")
+    topic = next(t for t in NEW if t["id"] == "iron_maiden_nuremberg")
+    assert free_evidence._subject_articles(topic) == ["Iron maiden"] and searched == []
+    linked = {**topic, "sources": [{"url": "https://en.wikipedia.org/wiki/Virgin_of_Nuremberg"}]}
+    assert free_evidence._subject_articles(linked) == ["Virgin of Nuremberg"]          # the topic's own link first
+    pages.clear()                                                                      # renamed or gone: the words
+    assert free_evidence._subject_articles(topic) == ["Iron Maiden"] and searched == ["The Iron Maiden"]
+    assert free_evidence._subject_articles({**topic, "id": "no_photo_search"}) == ["Iron Maiden"]
+
+
 # ------------------------------------------------------------------------------------------------ planned days
 
 @pytest.mark.parametrize("year, day", [(2024, (3, 31)), (2026, (4, 5)), (2027, (3, 28)), (2028, (4, 16)),

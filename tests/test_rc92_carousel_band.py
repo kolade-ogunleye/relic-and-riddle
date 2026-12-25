@@ -80,6 +80,15 @@ def test_a_scans_own_frame_is_not_drawn(tmp_path):
     assert held[3] == "fill" and held[2].size[0] <= 2000 and held[2].size[1] <= 1400
 
 
+@pytest.mark.parametrize("width", [1080, 1440])
+def test_the_text_has_the_same_room_at_both_sizes_on_both_copies(width):
+    """A pixel lost to rounding set an Instagram stat's number a step smaller, and one gained set the debate heading
+    another size at 1080 than at 1440 (joined CI, 2026-12-25)."""
+    px = GEN._px(width)
+    for facebook in (False, True):
+        assert px(GEN.key_line(facebook)) - px(GEN.band_first("immersive", facebook)) == px(488)
+
+
 def test_the_zone_window_for_any_shape():
     rng = random.Random(2)
     for _ in range(4000):

@@ -1609,9 +1609,11 @@ class MultiFormatGenerator:
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
     # The photo band's least height: a two-line deck's kicker line. The band ends at the stack's top wherever that lies
-    # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both.
-    SPLIT_PHOTO_H = 799     # one less than the even share: rounded, 800 took a pixel, and a stat's number a step
-    SPLIT_PHOTO_H_FB = 706
+    # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both. The fractions make
+    # the text's room under it (key_line less this, each rounded) 488 design px at 1080 and at 1440: with whole numbers one
+    # size or the other lost or gained a pixel, and a stack that just fits took another type step there.
+    SPLIT_PHOTO_H = 799.6
+    SPLIT_PHOTO_H_FB = 706.6
 
     # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
     # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
@@ -1620,7 +1622,7 @@ class MultiFormatGenerator:
     SPLIT_PHOTO_H_FB_LADDER = 592
 
     @classmethod
-    def band_first(cls, archetype: str, facebook: bool) -> int:
+    def band_first(cls, archetype: str, facebook: bool) -> float:
         """The least photo band (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, on Facebook SPLIT_PHOTO_H_FB, or
         SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
         if not facebook:

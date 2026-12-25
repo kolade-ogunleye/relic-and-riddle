@@ -88,3 +88,15 @@ def test_smithsonian_key_travels_in_a_header_not_the_url(monkeypatch):
     monkeypatch.setattr("src.config.SMITHSONIAN_API_KEY", "secret-key")  # read once, in config
     ms.smithsonian_search("x")
     assert seen["headers"] == {"X-Api-Key": "secret-key"} and "secret-key" not in str(seen["params"])
+
+
+def test_only_open_rights_are_reusable():
+    o = ms.open_licence
+    assert o("http://creativecommons.org/publicdomain/mark/1.0/")[0] == "Public domain"
+    assert o("http://creativecommons.org/publicdomain/zero/1.0/")[0] == "CC0"
+    assert o("https://creativecommons.org/licenses/by/4.0/")[0] == "CC BY 4.0"
+    assert o("http://creativecommons.org/licenses/by-sa/3.0/")[0] == "CC BY-SA 3.0"
+    for closed in ("http://rightsstatements.org/vocab/InC/1.0/", "http://rightsstatements.org/vocab/InC-EDU/1.0/",
+                   "http://creativecommons.org/licenses/by-nc/4.0/", "http://creativecommons.org/licenses/by-nd/4.0/",
+                   "http://creativecommons.org/licenses/by-nc-nd/3.0/de/", ""):
+        assert o(closed) is None, closed

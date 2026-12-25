@@ -23,8 +23,7 @@ card why and what would reach it ("4:40, limited by pictures: 8:00 needs 26 more
 are documentary candidates: one candidate a night has its photo refresh aim at the photos the target needs, and one
 has its archive film searched for (each once per refresh period; film waits in `footage/pending/` for the operator),
 only from the daemon with `COMMONS_CONTACT` set, and Wikimedia's HTTP 429 stops the search (rc88). That intake
-downloads originals, at most 40 a night (renditions are the fetcher row's decision, for every fetch); asks Europeana
-only with `EUROPEANA_KEY_KIND=project`; starts by two hours before the daily run (05:00 for 07:00), each pass only if
+downloads originals, at most 40 a night (renditions are the fetcher row's decision, for every fetch); starts by two hours before the daily run (05:00 for 07:00), each pass only if
 its fetch and review end before the run; is skipped, said once, when the disk holds less than the pre-flight minimum
 plus one night's caps (40 downloads at `COMMONS_DOWNLOAD_MAX_MB`, the 500 MB film cap and one film); and holds at most
 2 films (500 MB) waiting per topic. A Wikimedia 429's hold (its Retry-After whole) is kept in the database and held

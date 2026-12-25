@@ -244,8 +244,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
            max_downloads: int | None = None) -> bool:
     """Run the photo search. False only when it was not made: another writer held the pool (POOL_BUSY_EXIT), or a
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
-    request and a timeout count as made. `documentary`: the documentary's nightly intake (the fetch script's
-    --documentary: no Europeana without a project key); `max_downloads` caps the pictures it downloads."""
+    request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
+    `max_downloads` caps the pictures it downloads."""
     global _held_until, _downloads_made, _fetch_rate_limited
     from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT
     _downloads_made, _fetch_rate_limited = 0, False
@@ -257,8 +257,6 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
            "--out-dir", str(assets_dir)]
     if target:
         cmd += ["--target-images", str(target)]
-    if documentary:
-        cmd += ["--documentary"]
     if max_downloads is not None:
         cmd += ["--max-downloads", str(max(0, max_downloads))]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
@@ -543,9 +541,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     (documentary_length.photo_target), once per refresh period (documentary_refresh_due), through the same fetch, review
     and rights gates. Readiness, and so the Reel, still counts MIN_SCENE_IMAGES; a run start (refresh False) never
     searches for the documentary, and every other topic is refreshed exactly as before. A search a host stopped with
-    HTTP 429 ends the passes (rate_limit_hold). rc88 review fixes: the documentary's searches ask no Europeana without
-    a project key and download at most DOC_DOWNLOADS_PER_NIGHT originals (_fetch `documentary`, `max_downloads`); the
-    first starts inside the night's window and each only if its fetch and review end before the daily run
+    HTTP 429 ends the passes (rate_limit_hold). rc88 review fixes: the documentary's searches download
+    at most DOC_DOWNLOADS_PER_NIGHT originals (_fetch `max_downloads`); the first starts inside the night's window and each only if its fetch and review end before the daily run
     (documentary_pass_seconds); its search is recorded for the period only when its passes end on their own."""
     from . import config
     from .image_review import (
@@ -630,7 +627,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             # what one review looks at; an empty or thinned pool is refilled to the fetcher's pool size. The
             # search is recorded whatever its result, so a failing or timed-out search is not repeated at every
             # run start for a pool that is ready; with it, how many photos it added.
-            # the documentary's mode: no Europeana without a project key, at most the night's remaining downloads
+            # the documentary's mode: at most the night's remaining downloads
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
@@ -710,7 +707,7 @@ def documentary_film_intake(topics: Iterable[dict[str, Any]], db, assets_dir: Pa
     (archive_film.find); what is found waits in footage/pending/ for the operator's choice, and nothing is used before
     it. The search is recorded whatever its result, so an archive that fails is not asked again each night; one an
     archive stopped with HTTP 429 (archive_film.rate_limited) is not recorded, and no other search is made that night.
-    rc88 review fixes: archive.org only unless EUROPEANA_KEY_KIND=project (R1); none outside the night's window or
+    rc88 review fixes: none outside the night's window or
     without the disk room it keeps (documentary_window, documentary_space_short: R2, D); a topic whose films waiting
     for a choice reach FILM_PENDING_MAX_CLIPS or FILM_PENDING_MAX_MB is passed over, and a search stops at that cap.
     Returns (topic, archive_film.find's result) for each search made."""
@@ -741,7 +738,7 @@ def documentary_film_intake(topics: Iterable[dict[str, Any]], db, assets_dir: Pa
         spec = specs.get(tid) or {"queries": [topic.get("title", "")], "keywords": [topic.get("title", "")]}
         try:
             result = archive_film.find(topic, spec, folder, max_clips=FILM_PENDING_MAX_CLIPS - waiting,
-                                       europeana=config.europeana_project_key(), max_pending_mb=FILM_PENDING_MAX_MB)
+                                       max_pending_mb=FILM_PENDING_MAX_MB)
         except Exception as e:  # noqa: BLE001 - a nightly search never stops the pass; recorded and tried next period
             log.warning("Archive film search for %s failed: %s", tid, e)
             result = {"saved": [], "ask": [], "error": str(e)}

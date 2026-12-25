@@ -482,10 +482,6 @@
    "seconds": 0.09,
    "skipped": 0
   },
-  "tests/test_europeana.py": {
-   "seconds": 0.08,
-   "skipped": 0
-  },
   "tests/test_eval_prompts.py": {
    "seconds": 0.03,
    "skipped": 0

@@ -12,7 +12,7 @@ Wikimedia rule.
 3. Archive film: at most one search a night; archive.org's 429 stops the whole search and is not recorded as made.
 
 Review fix round 1 (lander rulings R1-R3, A, C, D, E, G):
-R1. The nightly intake (photo refresh and film search) asks no Europeana without EUROPEANA_KEY_KIND=project.
+R1. (gone: the nightly intake's Europeana rule went with that source in rc92.)
 R2. A disk under the pre-flight minimum plus one night's intake skips it, said once; pending film is capped per topic.
 R3. One 429 hold for the process tree: the fetch script reports the hold it applied (Retry-After whole), kept in the
     database (a run and a restarted daemon hold it too) with this process's own commons hold.
@@ -177,9 +177,9 @@ def test_the_fetch_script_stops_and_says_so_after_a_429(monkeypatch, capsys):
     assert 880 < left <= 900
     commons._held_until.clear()
     searched.clear()
-    monkeypatch.setattr(sys, "argv", ["fetch_commons_images.py", "--documentary"])
+    monkeypatch.setattr(sys, "argv", ["fetch_commons_images.py", "--max-downloads", "12"])
     fetch.main()
-    assert searched == [("a", {"documentary": True})]                 # A, R1: the documentary's mode
+    assert searched == [("a", {"max_downloads": 12})]                 # the documentary's cap reaches the fetch
 
 
 def test_after_a_429_no_photo_search_is_made_and_the_documentary_search_is_not_recorded(ap, monkeypatch):
@@ -241,7 +241,6 @@ def test_archive_orgs_429_stops_the_whole_film_search_and_is_not_recorded(ap, db
                                                                                 "keywords": ["k"]}})
     monkeypatch.setattr(archive_film, "_held_until", 0.0)
     monkeypatch.setattr(archive_film.time, "sleep", lambda s: None)
-    monkeypatch.setattr(archive_film, "europeana_candidates", lambda q, k: [])
     asked = []
     monkeypatch.setattr(requests, "get", lambda url, **k: asked.append(url) or _Resp(status_code=429, headers={}))
     made = ap.documentary_film_intake([{"id": "01_topic", "title": "Topic 1"}], db, tmp_path)
@@ -383,7 +382,7 @@ def test_a_museum_hosts_429_holds_only_that_host(ap, monkeypatch, capsys):
     assert "rate limited" not in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------------------------------------- R1. Europeana
+# ---------------------------------------------------------------------------------------------- recorded requests
 
 
 def _record_requests(monkeypatch):
@@ -405,59 +404,6 @@ def _record_requests(monkeypatch):
 
 def _hosts(urls):
     return sorted({u.split("/")[2] for u in urls})
-
-
-@pytest.mark.parametrize("project_key", [False, True])
-def test_the_nightly_film_search_asks_europeana_only_with_a_project_key(project_key, ap, db, tmp_path, monkeypatch):
-    """The reviewer's harness: documentaries on, a personal Europeana key, EUROPEANA_KEY_KIND personal (the default)
-    -> no api.europeana.eu request; EUROPEANA_KEY_KIND=project -> Europeana is asked."""
-    from src import documentary_length
-    monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
-    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "personal-key")
-    monkeypatch.setattr(config, "EUROPEANA_KEY_KIND", "project" if project_key else "personal")
-    monkeypatch.setattr(documentary_length, "deep_facts", lambda tid: 60)
-    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
-    asked = _record_requests(monkeypatch)
-    made = ap.documentary_film_intake([{"id": "t1", "title": "Stone ring"}], db, tmp_path)
-    assert len(made) == 1 and "archive.org" in _hosts(asked)
-    assert ("api.europeana.eu" in _hosts(asked)) is project_key
-
-
-def test_the_documentary_photo_search_asks_europeana_only_with_a_project_key(monkeypatch):
-    from src import museum_sources
-    monkeypatch.setattr(config, "EUROPEANA_KEY_KIND", "personal")
-    assert museum_sources.pool_sources(False) is None                   # the Reel's and operator's: every source
-    assert "europeana" not in museum_sources.pool_sources(True)
-    asked = []
-    monkeypatch.setattr(museum_sources, "_ask", lambda name, query: asked.append(name) or ([], False))
-    museum_sources.search_all("stone ring", [], museum_sources.pool_sources(True))
-    assert asked and "europeana" not in asked
-    monkeypatch.setattr(config, "EUROPEANA_KEY_KIND", "project")
-    assert "europeana" in museum_sources.pool_sources(True)
-    # the fetch script passes them to every museum search of its pass
-    source = (ROOT / "scripts" / "fetch_commons_images.py").read_text(encoding="utf-8")
-    assert "sources = pool_sources(documentary)" in source
-    assert "else search_all(q, museum_keywords, sources))" in source
-
-
-def test_the_key_kind_is_a_setting_that_changes_nothing(tmp_path):
-    """Fix round 2 (ruling 7): EUROPEANA_KEY_KIND=personal|project, never mistaken for a credential; missing means
-    personal, what runs now."""
-    from src import env_sync
-    assert config.EUROPEANA_KEY_KIND == "personal" and config.europeana_project_key() is False
-    assert not env_sync.is_secret("EUROPEANA_KEY_KIND") and env_sync.is_secret("EUROPEANA_API_KEY")
-    assert not hasattr(env_sync, "NOT_SECRET") and not hasattr(config, "EUROPEANA_PROJECT_KEY")
-    template = (ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "\nEUROPEANA_API_KEY=\nEUROPEANA_KEY_KIND=personal\n" not in template   # its comment stands between
-    assert "\nEUROPEANA_API_KEY=\n" in template and "\nEUROPEANA_KEY_KIND=personal\n" in template
-    environment = tmp_path / "environment"
-    environment.write_text("EUROPEANA_API_KEY=x\n", encoding="utf-8")
-    example = tmp_path / "example"
-    example.write_text("EUROPEANA_API_KEY=\nEUROPEANA_KEY_KIND=personal\n", encoding="utf-8")
-    safe, differ, secrets, _ = env_sync.plan(environment, example)
-    assert safe == [("EUROPEANA_KEY_KIND", "personal")] and differ == [] and secrets == []
-    example.write_text("EUROPEANA_KEY_KIND=project\n", encoding="utf-8")
-    assert env_sync.plan(environment, example)[1] == [("EUROPEANA_KEY_KIND", "project", "personal")]   # a change
 
 
 # ---------------------------------------------------------------------------------------------- A. originals, capped
@@ -496,7 +442,7 @@ def test_the_fetch_script_downloads_at_most_its_cap(monkeypatch, tmp_path, capsy
         OSError("not a picture")))
     spec = {"queries": ["Temple"], "keywords": ["temple"], "exclude": ["Temple Bar"]}
     fetch.fetch_topic({"id": "capped", "title": "Temple"}, spec, False, target_images=8, assets_dir=tmp_path,
-                      documentary=True, max_downloads=3)
+                      max_downloads=3)
     assert len(downloads) == 3 and f"{commons.DOWNLOADS_LINE}3" in capsys.readouterr().out
     downloads.clear()
     fetch.fetch_topic({"id": "reel", "title": "Temple"}, spec, False, target_images=8, assets_dir=tmp_path)
@@ -526,7 +472,6 @@ def test_the_documentary_downloads_at_most_40_a_night(ap, monkeypatch):
     monkeypatch.setattr(ap.subprocess, "run", run)
     assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
     assert allowed == [40, 10]                                          # 30 + 10, then no third pass
-    assert all("--documentary" in c for c in runs)
     assert "pool_doc_fetched_at" not in state                           # cut by the cap: searched again tomorrow
 
 
@@ -535,14 +480,14 @@ def ap_commons():
     return commons
 
 
-def test_only_the_documentarys_fetch_asks_for_the_documentary_mode(ap, monkeypatch):
+def test_only_the_documentarys_fetch_is_capped(ap, monkeypatch):
     runs = []
     monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
         returncode=0, stdout="", stderr=""))
     ap._fetch("t", Path("assets"), 30)
     ap._fetch("t", Path("assets"), 30, documentary=True, max_downloads=12)
-    assert "--documentary" not in runs[0] and "--max-downloads" not in runs[0]
-    assert runs[1] == runs[0] + ["--documentary", "--max-downloads", "12"]
+    assert "--max-downloads" not in runs[0]
+    assert runs[1] == runs[0] + ["--max-downloads", "12"]
 
 
 # ---------------------------------------------------------------------------------------------- R2. disk room
@@ -598,7 +543,7 @@ def test_pending_film_is_capped_per_topic(ap, db, tmp_path, monkeypatch):
     topics = [{"id": t, "title": t} for t in ("full", "big", "one")]
     made = ap.documentary_film_intake(topics, db, tmp_path)
     assert [t["id"] for t, _ in made] == ["one"]                       # at the cap: passed over, not recorded
-    assert asked == [("one", {"max_clips": 1, "europeana": False, "max_pending_mb": ap.FILM_PENDING_MAX_MB})]
+    assert asked == [("one", {"max_clips": 1, "max_pending_mb": ap.FILM_PENDING_MAX_MB})]
     assert not db.get_setting(ap.FILM_SEARCH_SETTING + "full")
 
 
@@ -606,16 +551,15 @@ def test_a_film_search_stops_at_the_pending_cap(tmp_path, monkeypatch):
     from src import archive_film
     cands = [{"id": f"c{i}", "source_url": f"https://archive.org/details/c{i}"} for i in range(4)]
     monkeypatch.setattr(archive_film, "archive_candidates", lambda q, k: (cands, []))
-    monkeypatch.setattr(archive_film, "europeana_candidates", lambda q, k: pytest.fail("no Europeana"))
     offered = []
     monkeypatch.setattr(archive_film, "_offer", lambda folder, cand: offered.append(cand["id"]) or {"id": cand["id"]})
     monkeypatch.setattr(archive_film, "pending_mb", lambda assets, tid: 300.0 * len(offered))
     found = archive_film.find({"id": "t", "title": "T"}, {"queries": ["q1", "q2"]}, tmp_path, max_clips=4,
-                              europeana=False, max_pending_mb=500)
+                              max_pending_mb=500)
     assert offered == ["c0", "c1"] and len(found["saved"]) == 2         # 600 MB after two: no third film
     offered.clear()
-    assert len(archive_film.find({"id": "t2", "title": "T"}, {"queries": ["q"]}, tmp_path,
-                                 europeana=False)["saved"]) == 4        # the operator's Find film: as before
+    assert len(archive_film.find({"id": "t2", "title": "T"}, {"queries": ["q"]},
+                                 tmp_path)["saved"]) == 4               # the operator's Find film: as before
 
 
 # ---------------------------------------------------------------------------------------------- C. pictures first
@@ -719,11 +663,9 @@ def _snapshot(root: Path):
 
 @pytest.mark.parametrize("formats", [["reel"], ["reel", "documentary"]])
 def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(formats, ap, db, tmp_path, monkeypatch):
-    """The reviewer's harness (review record, finding E): worst case, a deep sheet exists and a personal Europeana
-    key is set. With documentaries off nothing is asked, run or written; the control (on) does reach the intake."""
+    """The reviewer's harness (review record, finding E): worst case, a deep sheet exists. With documentaries off nothing is asked, run or written; the control (on) does reach the intake."""
     from src import documentary_length
     monkeypatch.setattr(config, "VIDEO_FORMATS", formats)
-    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "personal-key")
     monkeypatch.setattr(documentary_length, "deep_facts", lambda tid: 60)
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
     asked, runs = _record_requests(monkeypatch), []
@@ -744,7 +686,7 @@ def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(format
         from src.control import documentary_photos
         assert documentary_photos("t1", [_photo(i) for i in range(12)]) == ""
     else:
-        assert pick == "t1" and len(film) == 1 and _hosts(asked) == ["archive.org"]   # R1: no Europeana
+        assert pick == "t1" and len(film) == 1 and _hosts(asked) == ["archive.org"]
 
 
 # ---------------------------------------------------------------------------------------------- G. a bare figure
@@ -825,7 +767,7 @@ def _fetch_script_with_shared_hold(monkeypatch, ap, argv):
     return fetch, commons
 
 
-@pytest.mark.parametrize("argv", [[], ["--documentary", "--max-downloads", "40"]])
+@pytest.mark.parametrize("argv", [[], ["--max-downloads", "40"]])
 def test_a_shared_hold_stops_the_fetch_script_as_rate_limited(argv, ap, monkeypatch, capsys):
     """Fix round 3 (ruling 2): a hold another process met, already in force: no topic searched, exit 76."""
     fetch, commons = _fetch_script_with_shared_hold(monkeypatch, ap, argv)
@@ -836,7 +778,7 @@ def test_a_shared_hold_stops_the_fetch_script_as_rate_limited(argv, ap, monkeypa
     assert commons.HOLD_UNTIL_LINE in out
 
 
-@pytest.mark.parametrize("argv", [[], ["--documentary", "--max-downloads", "40"]])
+@pytest.mark.parametrize("argv", [[], ["--max-downloads", "40"]])
 def test_a_shared_hold_met_mid_search_exits_rate_limited_not_failed(argv, ap, monkeypatch, capsys):
     """Fix round 3 (ruling 2), the reviewer's race: the hold lands while the script runs; its next request raises
     RateLimited from the shared hold. Before: "Commons request failed", exit 2, recorded as an empty search."""

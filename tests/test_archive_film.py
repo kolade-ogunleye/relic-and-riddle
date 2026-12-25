@@ -59,7 +59,6 @@ def test_only_films_with_their_own_open_licence_and_named_subject_are_taken(arch
 
 def test_found_films_wait_for_the_operator_then_are_used_or_dropped_for_good(archive, tmp_path, monkeypatch):
     from src import footage
-    monkeypatch.setattr(archive_film, "europeana_candidates", lambda q, k: [])
     monkeypatch.setattr(footage, "download", lambda url, provider, dest, **k: dest.write_bytes(b"mp4") or dest)
     monkeypatch.setattr(footage, "probe", lambda p: {"duration": 505.7, "width": 640, "height": 480})
     # ffmpeg can finish successfully without producing a still for a very short movie.
@@ -104,7 +103,7 @@ def test_the_commands_route_and_an_upload_caption_is_left_alone():
 def test_downloads_stay_on_the_archives_hosts():
     from src.footage import _host_allowed
     assert _host_allowed("archive.org", "archive") and _host_allowed("ia800202.us.archive.org", "archive")
-    assert not _host_allowed("archive.org.evil.com", "archive") and not _host_allowed("", "europeana")
+    assert not _host_allowed("archive.org.evil.com", "archive") and not _host_allowed("", "archive")
 
 
 def test_a_wide_shot_is_shown_whole_and_a_vertical_one_fills_the_frame():

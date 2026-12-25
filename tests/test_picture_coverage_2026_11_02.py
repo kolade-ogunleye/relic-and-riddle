@@ -368,7 +368,6 @@ def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
 def test_the_further_sources_are_off_until_enabled(monkeypatch):
     assert config.MUSEUM_OPENVERSE_ENABLED is False
     monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
-    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "")
     assert ms.line_sources() == ("met", "nasa")
     asked = []
     for name in ms.SOURCES:

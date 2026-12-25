@@ -39,8 +39,6 @@ ALLOWED_HOSTS = {
     "kling": {".klingai.com"},
     # Archive film (src/archive_film.py): archive.org/download redirects to its ia*.us.archive.org servers.
     "archive": {"archive.org", ".archive.org"},
-    # Europeana's holders serve their own files: any https host, still size-capped, video-only and re-encoded.
-    "europeana": {"*"},
     # Still images from the further open-access sources (src/museum_sources.py, 2026-11-02): a candidate whose file
     # is on another host is not taken. Openverse indexes files where their holders keep them: the hosts allowed are
     # Flickr's static servers and Wikimedia's upload and thumbnail servers (the bulk of its CC/PD images); others are
@@ -54,26 +52,25 @@ ALLOWED_HOSTS = {
     "smithsonian": {"ids.si.edu", "smithsonian-open-access.s3-us-west-2.amazonaws.com"},
 }
 # Still-image providers: a picture whose provider is not recorded (a Commons search result, a credits.json entry)
-# may come from any of their fixed hosts, never from a wildcard one.
-IMAGE_PROVIDERS = ("commons", "openverse", "met", "nasa", "smithsonian", "europeana")
+# may come from any of their hosts.
+IMAGE_PROVIDERS = ("commons", "openverse", "met", "nasa", "smithsonian")
 CREDIT_PREFIX = "🎥 Footage:"
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")   # the files a footage folder offers as clips
 
 
 def _host_allowed(host: str, provider: str) -> bool:
-    return bool(host) and any(h == "*" or host == h or (h.startswith(".") and host.endswith(h)) for h in ALLOWED_HOSTS[provider])
+    return bool(host) and any(host == h or (h.startswith(".") and host.endswith(h)) for h in ALLOWED_HOSTS[provider])
 
 
 def url_allowed(url: str, provider: str | None) -> bool:
-    """An https URL on the provider's hosts (any image provider's fixed hosts when `provider` is None) whose host is
-    public (src/url_guard: no private, loopback or link-local address, no local name). A wildcard provider's host is
-    also resolved and refused when it points inside (QF-44)."""
+    """An https URL on the provider's hosts (any image provider's hosts when `provider` is None) whose host is
+    public (src/url_guard: no private, loopback or link-local address, no local name). Every provider's hosts are
+    fixed names (QF-44)."""
     if provider is None:
-        return url_guard.checked(url, lambda h: any(_host_allowed(h, p) and "*" not in ALLOWED_HOSTS[p]
-                                                    for p in IMAGE_PROVIDERS), resolve=False)
+        return url_guard.checked(url, lambda h: any(_host_allowed(h, p) for p in IMAGE_PROVIDERS), resolve=False)
     if provider not in ALLOWED_HOSTS:
         return False
-    return url_guard.checked(url, lambda h: _host_allowed(h, provider), resolve="*" in ALLOWED_HOSTS[provider])
+    return url_guard.checked(url, lambda h: _host_allowed(h, provider), resolve=False)
 
 
 # ----------------------------------------------------------- download & clip

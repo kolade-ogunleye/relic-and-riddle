@@ -11,11 +11,6 @@ same shape as commons.candidates() so ranking, the vision review and the credits
   - Smithsonian Open Access: media whose usage is CC0. Needs a free api.data.gov key
     (SMITHSONIAN_API_KEY); without one the public DEMO_KEY allows only a few calls an hour.
 
-  - Europeana: Europe's museums, libraries and archives, each record carrying its holder's rights statement.
-    Only what may be reused, edited and published is taken: public domain, CC0, CC BY (and CC BY-SA where
-    IMAGES_ALLOW_SHARE_ALIKE allows it); in copyright, NonCommercial or NoDerivatives never (operator,
-    2026-10-28). Needs EUROPEANA_API_KEY; off without one.
-
 Further sources (2026-11-02), each off by default (config MUSEUM_*_ENABLED) because their API parameters could not
 be checked against the official documentation from the development container; every one is marked UNVERIFIED where
 it is called, and must be checked live before it is enabled:
@@ -55,7 +50,6 @@ log = logging.getLogger(__name__)
 MET = "https://collectionapi.metmuseum.org/public/collection"
 NASA = "https://images-api.nasa.gov"
 SI = "https://api.si.edu/openaccess/api/v1.0/search"
-EUROPEANA = "https://api.europeana.eu/record/v2/search.json"
 OPENVERSE = "https://api.openverse.org/v1/images/"
 PAUSE = 1.0
 _last_request = 0.0
@@ -232,8 +226,7 @@ def smithsonian_search(query: str, limit: int = 12) -> List[Dict]:
 def open_licence(rights_url: str):
     """(short licence name, licence URL) for a rights statement we may reuse, edit and publish, else None:
     public domain, CC0, CC BY, CC BY-SA (the caller's licence gate decides on share-alike). In copyright,
-    educational use only, NonCommercial and NoDerivatives are never reusable here (ERT's Antikythera films on
-    Europeana are "In Copyright - Educational Use Permitted": operator, 2026-10-28)."""
+    educational use only, NonCommercial and NoDerivatives are never reusable here (operator, 2026-10-28)."""
     import re
     from urllib.parse import urlparse
     url = (rights_url or "").strip().replace("https://", "http://").rstrip("/")
@@ -247,37 +240,6 @@ def open_licence(rights_url: str):
     if m:
         return ("CC BY-SA " if m.group(1) == "by-sa" else "CC BY ") + m.group(2), rights_url
     return None  # InC, InC-EDU, NC, ND, unknown
-
-
-def europeana_search(query: str, limit: int = 12, media_type: str = "IMAGE") -> List[Dict]:
-    from . import config
-    from .credits import license_allowed
-    if not config.EUROPEANA_API_KEY:
-        return []
-    # The key in the X-Api-Key header: Europeana deprecated the wskey parameter, and a URL can end up in logs
-    found = _get(EUROPEANA, {"query": query, "reusability": "open", "media": "true", "qf": f"TYPE:{media_type}",
-                             "rows": limit, "profile": "rich"}, headers={"X-Api-Key": config.EUROPEANA_API_KEY})
-    out = []
-    for it in (found or {}).get("items") or []:
-        rights = open_licence((it.get("rights") or [""])[0])
-        media = (it.get("edmIsShownBy") or [""])[0]
-        if media.startswith("http://"):  # many holders list http; it is asked for over https or not at all
-            media = "https://" + media[len("http://"):]
-        if not rights or not license_allowed(rights[0]) or not media.startswith("https://"):
-            continue  # a page to view, not a file, is not taken either
-        if public_domain(rights[0]):
-            continue  # a generic aggregated PD mark supplies no source/life-term evidence
-        holder = (it.get("dataProvider") or [""])[0]
-        names = [v for vals in (it.get("dcCreatorLangAware") or {}).values() for v in vals] + list(it.get("dcCreator") or [])
-        creator = next((n for n in names if n and not n.startswith("http")), "")  # a name, not an authority link
-        year = next((int(y[:4]) for y in it.get("year") or [] if str(y)[:4].isdigit()), None)
-        out.append(_candidate(
-            title=f"{(it.get('title') or ['Untitled'])[0]} (Europeana, {holder})"[:200], download_url=media,
-            source_url=it.get("guid") or (it.get("edmIsShownAt") or [""])[0], artist=creator or holder or "Europeana",
-            license=rights[0], license_url=rights[1], attribution_required=not rights[0].startswith(("Public", "CC0")),
-            description=" ".join((it.get("dcDescription") or [])[:1])[:400], categories=(it.get("edmConceptPrefLabelLangAware") or {}).get("en", [])[:10],
-            year=year, provider="europeana"))
-    return out
 
 
 def _file_allowed(url: str, provider: str) -> bool:
@@ -595,19 +557,9 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
-SOURCES = {"met": met_search, "nasa": nasa_search, "smithsonian": smithsonian_search, "europeana": europeana_search,
+SOURCES = {"met": met_search, "nasa": nasa_search, "smithsonian": smithsonian_search,
            "openverse": openverse_search}
-BASE_SOURCES = ("met", "nasa", "smithsonian", "europeana")   # the topic pool's sources before 2026-11-02
-
-
-def pool_sources(documentary: bool = False) -> tuple | None:
-    """The museum sources a pool fetch asks (search_all's `sources`): None, every one as before, for the Reel's and the
-    operator's fetches; for the documentary's nightly intake (rc88, lander ruling R1) Europeana only with
-    EUROPEANA_KEY_KIND=project, so a personal key's terms are never stretched by an automated search."""
-    if not documentary:
-        return None
-    return tuple(name for name in BASE_SOURCES + extra_sources()
-                 if name != "europeana" or config.europeana_project_key())
+BASE_SOURCES = ("met", "nasa", "smithsonian")   # the topic pool's sources before 2026-11-02
 
 
 def extra_sources() -> tuple:
@@ -729,9 +681,8 @@ def search_all(query: str, keywords: list[str], sources: tuple | None = None) ->
 # Production Derinkuyu, 2026-10-29: three lines (livestock and food supplies; sections sealed in the Arab-Byzantine
 # wars; the 1923 population exchange) had no Commons photo, and went on screen over unrelated pictures. Before a
 # line is given up on, the museums and archives with free, documented open-access APIs are asked too: The Met (CC0
-# objects, no key), NASA (its own works, no key), the Smithsonian (CC0 media, with an api.data.gov key only: the
-# public DEMO_KEY is for trying the API, not for a pipeline) and Europeana (open rights statements only, with its
-# key). Every result passes credits.license_allowed again when it is read (a licence setting changed since it was
+# objects, no key), NASA (its own works, no key) and the Smithsonian (CC0 media, with an api.data.gov key only: the
+# public DEMO_KEY is for trying the API, not for a pipeline). Every result passes credits.license_allowed again when it is read (a licence setting changed since it was
 # cached counts), and the caller looks at each picture as it looks at a Commons one.
 CACHE_FILE = config.BASE_DIR / "cache" / "museum_search.json"
 CACHE_DAYS = 14          # a museum's open-access set changes slowly; a fortnight-old answer is still good
@@ -744,8 +695,6 @@ def line_sources() -> tuple:
     names = ["met", "nasa"]
     if config.SMITHSONIAN_API_KEY:
         names.append("smithsonian")
-    if config.EUROPEANA_API_KEY:
-        names.append("europeana")
     return tuple(names) + extra_sources()
 
 

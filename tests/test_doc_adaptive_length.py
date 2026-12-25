@@ -330,7 +330,7 @@ def test_a_documentary_candidates_nightly_refresh_aims_at_the_target_once_a_peri
     fetches = [c for c in got["calls"] if c[0] == "fetch"]
     assert fetches[0] == ("fetch", min(2 * 61, 12 + 2 * 49), "documentary")   # two candidates per photo it lacks
     assert len(fetches) == 3 and got["photos"] == 72               # up to PHOTO_POOL_FETCH_PASSES passes
-    assert all(c[-1] == "documentary" for c in fetches)            # rc88: renditions, no Europeana (no project key)
+    assert all(c[-1] == "documentary" for c in fetches)            # said in the log as the documentary's
     assert got["ready"] is True and "pool_doc_fetched_at" in got["keys"]
     # the next night: searched for the documentary within the period, so it is settled as the Reel's pool is
     state_before = copy.deepcopy(state)

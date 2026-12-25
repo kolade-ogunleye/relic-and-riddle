@@ -173,7 +173,7 @@
   },
   "src/archive_film.py": {
    "E501": 12,
-   "UP006": 13,
+   "UP006": 11,
    "UP035": 3,
    "UP045": 3
   },
@@ -426,7 +426,7 @@
   },
   "src/footage.py": {
    "B007": 1,
-   "E501": 8,
+   "E501": 7,
    "UP006": 34,
    "UP035": 3,
    "UP045": 3
@@ -578,8 +578,8 @@
    "UP035": 3
   },
   "src/museum_sources.py": {
-   "E501": 11,
-   "UP006": 15,
+   "E501": 6,
+   "UP006": 13,
    "UP035": 2,
    "UP045": 5
   },
@@ -823,7 +823,7 @@
    "B905": 4,
    "E401": 1,
    "E402": 3,
-   "E501": 150,
+   "E501": 149,
    "E731": 1,
    "F401": 1,
    "UP006": 72,
@@ -1223,9 +1223,6 @@
   "tests/test_env_sync_repeated_2026_10_28.py": {
    "E501": 1
   },
-  "tests/test_europeana.py": {
-   "E501": 1
-  },
   "tests/test_eval_prompts.py": {
    "E731": 1
   },
@@ -1447,7 +1444,7 @@
    "E501": 1
   },
   "tests/test_illustration_fidelity_2026_11_02.py": {
-   "E501": 11,
+   "E501": 10,
    "E741": 5
   },
   "tests/test_illustration_followups_2026_11_02.py": {
@@ -1646,8 +1643,8 @@
    "F401": 1
   },
   "tests/test_picture_coverage_2026_11_02.py": {
-   "E501": 7,
-   "E731": 2,
+   "E501": 6,
+   "E731": 1,
    "F401": 1
   },
   "tests/test_picture_side_and_graphic_edits_2026_10_29.py": {
@@ -1861,7 +1858,7 @@
    "E501": 7
   },
   "tests/test_qf44_ssrf_guard.py": {
-   "E501": 5
+   "E501": 4
   },
   "tests/test_qf47_dry_run_docs.py": {
    "E501": 1

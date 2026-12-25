@@ -24,7 +24,7 @@ def test_wikimedia_hosts_get_the_contact(commons, url):
     assert CONTACT in commons.headers_for(url)["User-Agent"]
 
 
-@pytest.mark.parametrize("url", ["https://api.europeana.eu/record/v2/search.json", "https://collectionapi.metmuseum.org/x",
+@pytest.mark.parametrize("url", ["https://collectionapi.metmuseum.org/x",
                                  "https://images-api.nasa.gov/search", "https://api.openalex.org/works",
                                  "https://www.loc.gov/photos/", "https://notwikimedia.org/x", "https://wikimedia.org.evil.example/x",
                                  "https://live.staticflickr.com/a.jpg", "", "not a url"])
@@ -35,7 +35,7 @@ def test_other_hosts_get_no_contact(commons, url):
 
 def test_museum_sources_send_no_contact(monkeypatch):
     from src import commons, museum_sources
-    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Smithsonian, Europeana, Openverse
+    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Smithsonian, Openverse
     sent = {}
 
     class Reply:
@@ -51,7 +51,7 @@ def test_museum_sources_send_no_contact(monkeypatch):
 
     monkeypatch.setattr(museum_sources.requests, "get", fake_get)
     monkeypatch.setattr(museum_sources, "PAUSE", 0)
-    museum_sources._get("https://api.europeana.eu/record/v2/search.json", headers={"X-Api-Key": "k"})
+    museum_sources._get("https://api.si.edu/openaccess/api/v1.0/search", headers={"X-Api-Key": "k"})
     assert sent["headers"]["User-Agent"] == commons.PLAIN_HEADERS["User-Agent"] and sent["headers"]["X-Api-Key"] == "k"
 
 

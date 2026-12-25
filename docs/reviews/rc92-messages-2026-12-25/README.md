@@ -12,7 +12,10 @@ Branch `claude/rc92-messages`, on top of step 1. Built 2026-12-25. This is the b
 | Silent messages stand in What happened for 90 days | `_noted`, `notices_screen` | every line is reached, 10 a page, and opens whole |
 | Today's video on Home and Status, with the reason when there is none | `src/today.py` | made, waits, being made, stopped, cancelled, not started, paused, not due yet |
 | What is wrong stands first on Status; never "All in order" while paused or without a video | `control.wrong_lines`, `today.not_in_order` | Status, Home and the pinned card |
-| The bot was off when the video was due: "No video today" rings. Nothing missed: "Back online" only waits | `layout_repost.back` | six cases |
+| The bot was off when the video was due, or stopped while it was being prepared: "No video today" rings. Nothing missed: "Back online" only waits | `today.missed_start`, `layout_repost.back` | off over it, lost 5 s to 70 min after the start, refused, paused, another video of that day |
+| The daily run that ends before it has a record: "No video today" rings with the reason | `say_run_not_begun` | failed, refused, the process could not start, the topic before it set aside |
+| Another run still going when the daily run is due: it waits, and starts when that one ends. Too late for its slot: rings | `start_waiting_daily`, `today.start_until` | started, once; the other made the day's video; a new version did not; over a restart |
+| The queue running empty rings, and once more when none is ready | `notice_conditions._queue` | 2, 1, none: two rings |
 | An agent marks its session with `/activity agent on`; it ends by itself after 60 minutes | `control.agent_session` | its taps are written as "agent" |
 
 No new setting in `.env`. No new button code: What happened uses its own code with a page or line number, which an earlier
@@ -39,7 +42,11 @@ of its own for each release. "Card": it stands on the pinned card.
 | a check stops every run (a tool, a key, the voice) | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
 | no topic is ready when the run is due | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
 | every topic waits for a timed-out review | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
-| another run was still going | rings / rings / rings | card / card / card | by the approved rule: pinned card, Home and Status say it; rings no more (section 5, line 19) |
+| another run was still going | rings / rings / rings | card / card / card | by the approved rule: pinned card: the daily run starts when that one ends; too late for it rings |
+| another run went on until it was too late for today's video | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
+| the daily run ended before it had a record | nothing / nothing / nothing | rings / card / rings | no |
+| a run you asked for ended before it had a record | nothing / nothing / nothing | rings / card / card | no |
+| power lost just after the daily run's start | rings / card / card | rings / card / card | no |
 | Wikipedia asked us to wait, no video | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
 | a new version waits for Wikipedia | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
 | the bot was off when the video was due | rings / card / card | rings / card / card | no |
@@ -54,10 +61,12 @@ of its own for each release. "Card": it stands on the pinned card.
 | a real run has no licensed voice | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
 | a re-render could not start | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
 | a batch stopped after two equal failures | rings / rings / rings | card / card / card | by the approved rule: pinned card; each failed episode has rung |
+| a batch stopped, no episode of it had a record; a new batch each time | rings / rings / rings | rings / rings / rings | no |
 | an episode of a batch failed before it began | card / card / card | rings / card / card | no |
 | the topic you asked for has too few pictures | rings / rings / rings | card / card / card | by the approved rule: answered on the page where you asked (step 3), and pinned card |
-| few topics have pictures | rings / card / card | card / card / card | by the approved rule: pinned card, Home and Pictures; a day without a ready topic rings |
-| the next topics need pictures | rings / rings / rings | card / card / card | by the approved rule: pinned card, Pictures and Queue; a day without a ready topic rings |
+| few topics are ready | rings / card / card | rings / card / card | no |
+| two topics are ready, seven hours later none | rings / card / card | rings / rings / card | no |
+| the next topics need pictures | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
 | the facts of a topic were not found at night | rings / rings / rings | card / card / card | by the approved rule: pinned card; its run looks again and rings if it stops |
 | a service is shut or at its limit | rings / card / card | rings / card / card | no |
 | the voice licence is not checked | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
@@ -90,7 +99,7 @@ of its own for each release. "Card": it stands on the pinned card.
 | approved although it was blocked | rings / rings / rings | rings / rings / rings | no |
 | no more new versions | rings / rings / rings | rings / rings / rings | no |
 
-53 fault paths; heard later without an approval: 0.
+59 fault paths; heard later without an approval: 0.
 
 ### How many rings remain
 
@@ -202,7 +211,7 @@ Now:
 
 ```
 --- The pinned card after the bot was off over the daily run, with a review waiting
-🔴 LIVE · 2 need you
+🔴 LIVE · 3 need you
 
 🎬 Nazca Lines · review · run 1 · closes Fri 10:20
 
@@ -210,15 +219,16 @@ Decide by Fri 25 Dec 10:20 ABT (11:20 EST audience).
 10:20
 
 Also waiting
-2. ⛔ No video today
+2. 📋 The queue is running empty
+3. ⛔ No video today
 
-ℹ️ 2 info
+ℹ️ 1 info
 [ 🎬 Reviews ]
-[ 2 ]
-[ ℹ️ Info (2) ]
+[ 2 | 3 ]
+[ ℹ️ Info (1) ]
 
 --- What the lock screen shows
-🔴 LIVE · 🔔 2 need you · newest: Review ready
+🔴 LIVE · 🔔 3 need you · newest: The queue is…
 
 --- Home
 🔴 LIVE BOT · posts for real
@@ -229,7 +239,7 @@ Also waiting
 
 Production
 ▶️ Schedule active · next run Fri 25 Dec 09:00 ABT
-📋 Queue: 3 topics · 1 with photos ready
+📋 Queue: 0 ready · 3 waiting
 ➡️ Next up: 1. The Gol Gumbaz: A Whispering Vault
 🖼 No topic has its photos ready to render
 🗓 Posting: next free Reel slot Fri 25 Dec 18:00 ABT (19:00 EST audience) · nothing waiting to post
@@ -239,7 +249,7 @@ This month
 
 Last 7 days
 🩺 1 run(s) · 1 reached review · 0 failed · card checks: no runs ended
-💓 Last heartbeat Fri 03:22 ABT
+💓 Last heartbeat Fri 07:59 ABT
 [ 🎬 Reviews (1) ]
 [ 📋 Queue | 🗓 Posting ]
 [ 🖼 Pictures | 🎵 Music ]
@@ -281,7 +291,7 @@ Kept for 90 days, newest first
 Thu 24 Dec
 1. 10:20 ABT 🎙 Fallback voice unavailable
 2. 10:20 ABT ⏸ Scheduled run skipped
-3. 10:20 ABT 🖼 Topics need pictures
+3. 10:20 ABT 📋 The queue is running empty
 4. 10:20 ABT 🎬 Review ready · Nazca Lines
 5. 10:20 ABT 🟢 Back online
 6. 10:20 ABT ⛔ No video today
@@ -310,7 +320,7 @@ Can wait
 
 ```
 Typed: /photos 999                          Typed: /queue, while the review waits for your text
-🧪 TEST BOT · nothing is posted             🧪 TEST BOT · nothing is posted
+🧪 TEST BOT · runs aren't posted            🧪 TEST BOT · runs aren't posted
 
 🤔 Unknown topic number                     ✋ The review was waiting for your words. Nothing was sent to it.
 Nothing was done.                           It still waits.
@@ -323,6 +333,22 @@ seconds again, as any message under the review does. A tap moves nothing.
 
 **The first line's room:** Telegram allows 1,024 characters under a video. The line takes 34 of them, so a page of the
 review holds about 20 characters fewer than before; what does not fit goes to the next page, as before.
+
+## After the independent review
+
+| Point | Fixed |
+|---|---|
+| B1, M3 | A lost start is any start time without a run or a recorded refusal, from two hours before the bot went off (the checks, the pictures and a wait for Commons come before the run's record). Looked for first at every start, also after a short one. Not when that day already has a video |
+| B2 | Merged with `claude/rc92-gate`; its message rings again when none is ready |
+| B3 | A run without a record is listed and rings |
+| B4 | Nine tests read the earlier chat; the code was right each time. Reasons in the commit |
+| B5 | The daily run waits for its turn. The latest start is the slot it was for less a run of full length, and never into the next day |
+| M1 | A stop is written over the last failure; a new batch answers the last one's message |
+| M2 | A refusal that is an answer like any other is read by the handler's own word, its sign, or its first lines. When in doubt the command stays |
+| L1 to L4 | The caption without the bot's lines; a changed message is answered; "runs aren't posted"; a long plain text goes in two |
+
+The rings of the forecast do not hold the two new ones (a run without a record, the queue at none): the live bot's
+counts do not name them. Each is a day that ended in silence before.
 
 ## Unproven until seen on a phone
 

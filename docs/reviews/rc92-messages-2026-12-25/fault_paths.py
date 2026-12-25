@@ -22,9 +22,7 @@ ORDER = {"rings": 0, "card": 1, "record": 2, "nothing": 3}
 HOURS = (0, 7, 24)
 # What the operator approved as quiet although it rang (FINAL.md section 5, MESSAGES.md), and what tells it instead
 APPROVED_QUIET = {
-    "another run was still going": "pinned card, Home and Status say it; rings no more (section 5, line 19)",
-    "the next topics need pictures": "pinned card, Pictures and Queue; a day without a ready topic rings",
-    "few topics have pictures": "pinned card, Home and Pictures; a day without a ready topic rings",
+    "another run was still going": "pinned card: the daily run starts when that one ends; too late for it rings",
     "a version changed files this computer keeps": "What happened; it is for the repairer",
     "updates were not installed": "pinned card (test bot only: production cannot install them)",
     "the facts of a topic were not found at night": "pinned card; its run looks again and rings if it stops",
@@ -293,17 +291,74 @@ def empty_queue(w):
     sync(w)
 
 
+def ready_topics(*counts):
+    """So many topics are ready at each telling (the whole queue is six)."""
+    def tell(w):
+        n = counts[HOURS.index(round((w.now - START) / 3600))]
+        control.ready_pools = lambda *a, **k: n
+        if hasattr(control, "intakes"):
+            control.intakes = lambda *a, **k: {f"t{i}": SimpleNamespace(ready=i <= n) for i in range(1, 7)}
+        sync(w)
+        quiet_conditions(w)
+    return tell
+
+
+def night_pictures(w):
+    """rc92's gate: the nightly pass has no message of its own; the queue running empty says it."""
+    try:
+        told_by_source("key='photos-not-ready'")(w)
+    except LookupError:
+        ready_topics(2, 2, 2)(w)
+
+
+def power_lost_after_the_start(w):
+    if w.now != START:
+        return
+    w.db.set_setting("daemon_schedule", json.dumps({"time": "08:55", "timezone": "America/Edmonton"}))
+    w.now = START + 20 * 60   # due 08:55 in Alberta; the power went at 09:00, with no run on record yet
+    w.bot.layout.repost.back(START)
+    w.now = START
+
+
+def ended_before_its_record(daily):
+    def tell(w):
+        if hasattr(main, "say_run_not_begun"):
+            main.say_run_not_begun(SimpleNamespace(db=w.db), w.bot, daily, "OSError: no space left", w.now)
+    return tell
+
+
+def another_run_until_too_late(w):
+    if hasattr(main, "say_no_video"):
+        main.say_no_video(w.db, w.bot, "Another run went on until it was too late.")
+    else:
+        told_by_source("[Aa]nother run was still")(w)
+
+
+def whole_batch_stops(w):
+    """A batch whose episodes all fail before they have a run, a new one each time: until it stops by itself."""
+    main.reserve_batch(w.db, 9, lambda: "Started.", lambda: None)
+    w.db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+    while main.batch_step(w.db, "failed", w.bot.notify, launched=True, error="RuntimeError: no answer"):
+        notes.clear_pushes(w.db, [i["id"] for i in notes.open_items(w.db)])
+
+
 def quiet_conditions(w):
     """The other conditions of a fresh database are not the fault being told."""
     provider_status.dashboard_lines = lambda: []
     control.ready_pools = lambda *a, **k: 5
+    if hasattr(control, "intakes"):
+        control.intakes = lambda *a, **k: {f"t{i}": SimpleNamespace(ready=True) for i in range(1, 9)}
 
 
 FAULTS = {
     "a check stops every run (a tool, a key, the voice)": preflight,
     "no topic is ready when the run is due": empty_queue,
     "every topic waits for a timed-out review": lambda w: main.say_queue_empty(w.bot, {"detail": "timed-out review"}),
-    "another run was still going": told_by_source("[Aa]nother run was still"),
+    "another run was still going": told_by_source("[Aa]nother run (was|is) still"),
+    "another run went on until it was too late for today's video": another_run_until_too_late,
+    "the daily run ended before it had a record": ended_before_its_record(True),
+    "a run you asked for ended before it had a record": ended_before_its_record(False),
+    "power lost just after the daily run's start": power_lost_after_the_start,
     "Wikipedia asked us to wait, no video": research(False),
     "a new version waits for Wikipedia": research(True),
     "the bot was off when the video was due": off_over_the_daily_run,
@@ -319,10 +374,12 @@ FAULTS = {
     "a real run has no licensed voice": told_by_source("Held: "),
     "a re-render could not start": told_by_source(r"Re-render not started.*result\.get"),
     "a batch stopped after two equal failures": told_by_source("Batch (production )?stopped"),
+    "a batch stopped, no episode of it had a record; a new batch each time": whole_batch_stops,
     "an episode of a batch failed before it began": told_by_source("Batch episode failed"),
     "the topic you asked for has too few pictures": told_by_source("key=f.not-ready:"),
-    "few topics have pictures": patched(control, "ready_pools", lambda *a, **k: 1, sync),
-    "the next topics need pictures": told_by_source("key='photos-not-ready'"),
+    "few topics are ready": ready_topics(2, 2, 2),
+    "two topics are ready, seven hours later none": ready_topics(2, 0, 0),
+    "the next topics need pictures": night_pictures,
     "the facts of a topic were not found at night": told_by_source("key=f.fact-sheet:"),
     "a service is shut or at its limit": providers,
     "the voice licence is not checked": told_by_source("Voice licence"),
@@ -361,7 +418,7 @@ FAULTS = {
 
 def tell(name, sender) -> list[str]:
     w = World()
-    if name not in ("few topics have pictures", "a service is shut or at its limit"):
+    if name != "a service is shut or at its limit":
         quiet_conditions(w)
     rang, real = [], notes.post
 

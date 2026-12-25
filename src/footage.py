@@ -129,8 +129,12 @@ def probe(path: Path) -> Dict[str, Any]:
 
 
 FILL = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30"
-# rc92: how much an upright crop may enlarge a hand-picked clip; past it the clip is drawn whole, as a wide window.
-UPRIGHT_ENLARGE_MAX = 1.35
+# rc92: how much a hand-picked clip's window may be enlarged to the frame's width (operator ruling, 2026-12-25: the
+# picture takes the frame, with the ground only as a margin; a wide window left two thirds of it black).
+ENLARGE_MAX = 1.35
+WINDOW_AIR = 40             # px of picture kept under the lowest caption line, the covers' gap to their type
+SHARE_ALIKE_REFUSED = ("it is {licence}: a video made with it must itself be published under CC BY-SA 4.0, and our "
+                       "voice, music and sound effects cannot be. A CC BY 4.0 clip can be used")
 CLIP_CHANGES = "Shortened, cropped, sound removed."
 WHOLE_CHANGES = "Shortened, sound removed."
 
@@ -145,27 +149,37 @@ def shows(record: Any) -> str:
 
 
 def windowed(info: dict[str, Any]) -> bool:
-    """Whether a source is drawn as a wide window: wider than 4:5 (a fill would crop most of it away), except a
-    hand-picked one (its record states its "segment") whose upright crop enlarges at most UPRIGHT_ENLARGE_MAX."""
+    """Whether a clip is drawn whole on the ground: a hand-picked one (its record states its "segment") whenever its
+    window is not the frame's own shape; any other when it is wider than 4:5, which a fill would crop most of away."""
     w, h = info.get("width") or 0, info.get("height") or 0
-    if not (w and h and w / h > 0.8):
-        return False
-    return not info.get("segment") or max(1080 / w, 1920 / h) > UPRIGHT_ENLARGE_MAX
+    return bool(w and h and w / h > (0.57 if info.get("segment") else 0.8))
+
+
+def window_top(height: int) -> int:
+    """The first row of a picture `height` px tall at the frame's width: in the middle of the frame when it reaches the
+    corner label that way; else up toward the label, as far as its foot still carries the captions; one that fits
+    whole between the label and the captions stands there."""
+    from .safe_zones import caption_band_top, safe_box
+    _, label, _, foot = safe_box("reel")
+    middle = (1920 - height) // 2
+    if middle <= label:
+        return max(0, middle)
+    band, under = caption_band_top(), label + 53   # the label's plate ends 53 px under the box's top
+    if height <= band - under:
+        return (under + band - height) // 2
+    return max(label, min(middle, foot + WINDOW_AIR - height))
 
 
 def frame_filter(info: dict[str, Any]) -> list[str]:
-    """ffmpeg's filter arguments for a 1080x1920 frame: an upright source fills it. A wide one is shown whole at the
-    frame's width (filling cropped a 270 px strip of a 640x480 film and blew it up four times, 2026-10-28), on the
-    brand's plain INK ground, as the covers set a photo window, between the corner label and the captions."""
+    """ffmpeg's filter arguments for a 1080x1920 frame: an upright source fills it. Any other is shown whole at the
+    frame's width (filling cropped a 270 px strip of a 640x480 film and blew it up four times, 2026-10-28), its edges
+    clean on the brand's plain INK, as the upright covers set a photograph (window_top)."""
     if not windowed(info):
         return ["-vf", FILL]
     from . import brand
-    from .video_composer import _caption_band_top, recon_badge_geometry
-    height = round(1080 * info["height"] / info["width"] / 2) * 2
-    centre = (recon_badge_geometry(1080, 1920)["box"][3] + _caption_band_top(1080, 1920)) / 2
-    top = max(0, round(centre - height / 2))
+    height = min(1920, round(1080 * info["height"] / info["width"] / 2) * 2)
     ink = "0x{:02X}{:02X}{:02X}".format(*brand.INK)
-    return ["-vf", f"scale=1080:{height}:flags=lanczos,pad=1080:1920:0:{top}:color={ink},fps=30"]
+    return ["-vf", f"scale=1080:{height}:flags=lanczos,pad=1080:1920:0:{window_top(height)}:color={ink},fps=30"]
 
 
 def frame_filter_bt709(info: dict[str, Any]) -> list[str]:
@@ -345,19 +359,11 @@ def left_out_note(work_dir: Path) -> str:
     return "🎥 Clip(s) left out: " + "; ".join(f"{r['title']}: {r['why']}" for r in left) if left else ""
 
 
-def share_alike_problem(record: dict[str, Any], run_dir: Path) -> str:
-    """Why a share-alike clip may not go into this run's video, "" when it may or the clip is not share-alike: the
-    whole video is then published under CC BY-SA 4.0, so the setting must allow it and so must the terms of the
-    voice, the music and the sound effects it is mixed with (audio_provenance.share_alike_refusal)."""
-    from .audio_provenance import share_alike_refusal
-    from .credits import is_share_alike, license_allowed
-    licence = str(record.get("license") or "")
-    if not is_share_alike(licence):
-        return ""
-    if not license_allowed(licence):
-        return f"it is {licence}, and share-alike pictures are off (IMAGES_ALLOW_SHARE_ALIKE)"
-    refused = share_alike_refusal(run_dir)
-    return f"it is {licence}, so the whole video would be CC BY-SA 4.0, and {refused}" if refused else ""
+def share_alike_problem(record: dict[str, Any]) -> str:
+    """Why a CC BY-SA clip is never used, "" for any other (operator ruling, 2026-12-25; no setting allows one)."""
+    from .credits import is_share_alike
+    licence = str(record.get("license") or "") if isinstance(record, dict) else ""
+    return SHARE_ALIKE_REFUSED.format(licence=licence) if is_share_alike(licence) else ""
 
 
 def segment_problem(record: dict[str, Any], info: dict[str, Any]) -> str:
@@ -433,7 +439,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         if rights_held(cand):
             log.warning("Curated footage %s skipped: public domain without a worldwide basis.", p.name)
             continue
-        why = share_alike_problem(cand, work_dir.parent)
+        why = share_alike_problem(cand)
         if why:
             log.warning("Curated footage %s skipped: %s", p.name, why)
             left.append({"title": str(cand.get("title") or p.stem), "why": why})
@@ -531,7 +537,8 @@ def approved_seconds(topic_id: str) -> list[float]:
             record = {}
         record = record if isinstance(record, dict) else {}
         try:
-            if (record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record):
+            if ((record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record)
+                    or share_alike_problem(record)):
                 continue
             duration = probe(p)["duration"]
         except (OSError, ValueError, subprocess.SubprocessError) as e:

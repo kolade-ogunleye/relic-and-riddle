@@ -4,7 +4,7 @@
   time, never called real or film, and never claimed to be AI.
 - src/clips.py cuts the stated part and window of an original, refuses a cut, and says which check did not run.
 - A wide clip is a window on a plain ground; no clip freezes past its end; a context clip needs a line that names it.
-- A share-alike clip needs the setting and sound that may go out under CC BY-SA 4.0; the credits say what was changed.
+- A share-alike clip is never used; the credits name the makers and say what was changed.
 """
 
 import json
@@ -19,11 +19,11 @@ from PIL import Image
 from src import ai_label, archive_film, clips, config, credits, credits_page, footage, scene_planner, short_caption
 from src import video_composer as vc
 from src import video_qa
-from src.audio_provenance import share_alike_refusal
 
-SA = {"license": "CC BY-SA 4.0", "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+BY = {"license": "CC BY 4.0", "license_url": "https://creativecommons.org/licenses/by/4.0/",
       "source_url": "https://commons.wikimedia.org/wiki/File:Clip.webm", "title": "Old Temple",
       "artist": "ZDF/Terra X/Ann Example/Bo Example", "attribution_required": True, "provider": "commons"}
+SA = {**BY, "license": "CC BY-SA 4.0", "license_url": "https://creativecommons.org/licenses/by-sa/4.0/"}
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required")
 
 
@@ -37,7 +37,7 @@ def _clip(folder: Path, record: dict | None, name="footage_01.mp4") -> Path:
     return path
 
 
-def _film(path: Path, parts: str = "testsrc2=s=640x360:r=25:d=8") -> Path:
+def _film(path: Path, parts: str = "testsrc2=s=1280x720:r=25:d=8") -> Path:
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", parts, "-pix_fmt", "yuv420p",
                     str(path)], check=True)
     return path
@@ -135,10 +135,10 @@ def test_a_composed_reel_labels_the_clip_for_its_whole_time_in_its_window(tmp_pa
         photos.append(tmp_path / f"0{n}_commons.jpg")
         Image.new("RGB", (1200, 2100), (200, 190, 170)).save(photos[-1])
     (tmp_path / "credits.json").write_text(json.dumps([{"file": p.name} for p in photos]), encoding="utf-8")
-    info = {"width": 640, "height": 360, "duration": 3.0, "segment": {"seconds": 3.0}}
+    info = {"width": 800, "height": 1080, "duration": 3.0, "segment": {"seconds": 3.0}}
     clip = tmp_path / "footage" / "footage_01.mp4"
     clip.parent.mkdir()
-    footage.make_segment(_film(tmp_path / "f.mp4", "color=c=0xC8BEAA:s=640x360:r=25:d=3"), info, clip)
+    footage.make_segment(_film(tmp_path / "f.mp4", "color=c=0xC8BEAA:s=800x1080:r=25:d=3"), info, clip)
     clip.with_suffix(".json").write_text(json.dumps({"framing": "window", "seconds": 3.0}), encoding="utf-8")
     master = tmp_path / "t_master.mp4"
     words = [{"word": w, "start": 0.3 + 0.9 * i, "dur": 0.5} for i, w in enumerate("Old walls still stand.".split())]
@@ -162,29 +162,39 @@ def test_a_composed_reel_labels_the_clip_for_its_whole_time_in_its_window(tmp_pa
 
 
 # ---------------------------------------------------------------- the segment and the window
-def test_a_wide_window_when_an_upright_crop_would_enlarge_too_much():
-    part = {"segment": {"seconds": 6}}
-    assert footage.windowed({"width": 1574, "height": 1080, **part})      # 1.78 times
-    assert not footage.windowed({"width": 2560, "height": 1440, **part})  # 1.33 times
-    assert footage.windowed({"width": 2560, "height": 1440})              # an old record: whole, as before
-    assert not footage.windowed({"width": 1080, "height": 1920})
-    kind, graph = footage.frame_filter({"width": 1574, "height": 1080, **part})
-    assert kind == "-vf" and "pad=1080:1920:0:" in graph and "blur" not in graph
-    top = int(graph.split("pad=1080:1920:0:")[1].split(":")[0])
-    height = int(graph.split("scale=1080:")[1].split(":")[0])
-    assert top >= vc.recon_badge_geometry(1080, 1920)["box"][3] and top + height <= vc._caption_band_top(1080, 1920)
+@pytest.mark.parametrize("size, height, top", [
+    ((800, 1080), 1458, 231),    # as tall as a 1,080-line film goes: in the middle, the label and captions on it
+    ((864, 1080), 1350, 285),
+    ((800, 720), 972, 438),      # of 720 lines: up toward the label, its foot still under the captions
+    ((1574, 1080), 742, 364)])   # the wide fallback: whole between the label and the captions
+def test_the_window_takes_the_frame_and_carries_the_captions(size, height, top):
+    from src.safe_zones import safe_box
+    kind, graph = footage.frame_filter({"width": size[0], "height": size[1], "segment": {"seconds": 6}})
+    assert kind == "-vf" and f"scale=1080:{height}:" in graph and f"pad=1080:1920:0:{top}:" in graph
+    assert "blur" not in graph
+    label, band = vc.recon_badge_geometry(1080, 1920)["box"], vc._caption_band_top(1080, 1920)
+    if height > band - label[3]:
+        assert top + height >= safe_box("reel")[3] + footage.WINDOW_AIR   # every caption line on the picture
+    else:
+        assert top >= label[3] and top + height <= band
+    assert not top < label[3] or top < label[1]                           # the label on it or over it, never across
+
+
+def test_an_upright_window_fills_and_an_old_wide_film_stays_whole():
+    assert not footage.windowed({"width": 1216, "height": 2160, "segment": {"seconds": 6}})
+    assert not footage.windowed({"width": 1080, "height": 1920}) and footage.windowed({"width": 2560, "height": 1440})
 
 
 @needs_ffmpeg
 def test_the_stated_part_and_window_are_cut_and_the_checks_are_said(tmp_path, monkeypatch):
     film = _film(tmp_path / "film.mp4")
-    record = {"id": "x1", "match": "strong", **SA}
-    made = clips.cut(film, record, tmp_path / "out", 1.0, (100, 0, 540, 360), 4.0)
+    record = {"id": "x1", "match": "strong", **BY}
+    made = clips.cut(film, record, tmp_path / "out", 1.0, (200, 0, 800, 720), 4.0)
     rec = json.loads(made.with_suffix(".json").read_text(encoding="utf-8"))
     info = footage.probe(made)
-    assert (info["width"], info["height"]) == (540, 360) and abs(info["duration"] - 4.0) < 0.1
+    assert (info["width"], info["height"]) == (800, 720) and abs(info["duration"] - 4.0) < 0.1
     assert rec["segment"] == {"start_s": 1.0, "seconds": 4.0}
-    assert rec["window"] == {"x": 100, "y": 0, "w": 540, "h": 360}
+    assert rec["window"] == {"x": 200, "y": 0, "w": 800, "h": 720, "enlarged": 1.35}
     assert rec["shows"] == "reconstruction" and rec["checks"]["cuts"] == "passed"
     assert rec["checks"]["title, text, mark and presenter"] == "not run"
     assert "not checked: title, text, mark and presenter" in archive_film.clip_words(rec)
@@ -195,25 +205,26 @@ def test_the_stated_part_and_window_are_cut_and_the_checks_are_said(tmp_path, mo
     assert abs(footage.probe(segment)["duration"] - 4.0) < 0.1                       # whole, never the 35 % rule
 
     monkeypatch.setattr(clips, "look", lambda *a: (_ for _ in ()).throw(RuntimeError("no provider")))
-    made = clips.cut(film, record, tmp_path / "out", 1.0, (0, 0, 640, 360), 4.0, ask=True)
+    made = clips.cut(film, record, tmp_path / "out", 1.0, (0, 0, 1280, 720), 4.0, ask=True)
     rec = json.loads(made.with_suffix(".json").read_text(encoding="utf-8"))
     assert rec["checks"]["title, text, mark and presenter"].startswith("could not run")
 
 
 @needs_ffmpeg
 def test_a_cut_a_title_and_a_wrong_part_are_refused_and_leave_nothing(tmp_path, monkeypatch):
-    two = _film(tmp_path / "two.mp4", "color=c=red:s=320x180:r=25:d=4[a];"
-                                       "color=c=white:s=320x180:r=25:d=4[b];[a][b]concat")
-    record = {"id": "x1", **SA}
+    two = _film(tmp_path / "two.mp4", "color=c=red:s=1280x720:r=25:d=4[a];"
+                                       "color=c=white:s=1280x720:r=25:d=4[b];[a][b]concat")
+    record = {"id": "x1", **BY}
     with pytest.raises(clips.Refused, match="has a cut"):
-        clips.cut(two, record, tmp_path / "out", 1.0, (0, 0, 320, 180), 6.0)
+        clips.cut(two, record, tmp_path / "out", 1.0, (0, 0, 1280, 720), 6.0)
     titled = clips.Seen(text=True, mark=False, presenter=False, cut=False, note="a title")
     monkeypatch.setattr(clips, "look", lambda *a: titled)
     with pytest.raises(clips.Refused, match="shows a text"):
-        clips.cut(two, record, tmp_path / "out", 0.0, (0, 0, 320, 180), 3.0, ask=True)
-    for bad in ({"start": 5.0}, {"seconds": 2.0}, {"window": (0, 0, 640, 180)}, {"window": (1, 0, 318, 180)}):
+        clips.cut(two, record, tmp_path / "out", 0.0, (0, 0, 1280, 720), 3.0, ask=True)
+    for bad in ({"start": 5.0}, {"seconds": 2.0}, {"window": (0, 0, 1920, 720)}, {"window": (1, 0, 900, 720)},
+                {"window": (0, 0, 798, 720)}):   # 1.35 times enlarged is the most
         with pytest.raises(clips.Refused):
-            clips.cut(two, record, tmp_path / "out", bad.get("start", 0.0), bad.get("window", (0, 0, 320, 180)),
+            clips.cut(two, record, tmp_path / "out", bad.get("start", 0.0), bad.get("window", (0, 0, 1280, 720)),
                       bad.get("seconds", 3.5))
     assert not list((tmp_path / "out").glob("*"))
 
@@ -255,74 +266,66 @@ def test_the_planner_keeps_the_placement_rules(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- rights
-def _sound(run: Path, voice="elevenlabs", **bed) -> None:
-    run.mkdir(parents=True, exist_ok=True)
-    (run / "voiceover.wav.rights.json").write_text(json.dumps({"provider": voice}), encoding="utf-8")
-    (run / "ambient_bed.wav.rights.json").write_text(
-        json.dumps({"origin": "none", "sources": [], **bed}), encoding="utf-8")
-
-
-def test_sound_without_recorded_terms_refuses_a_share_alike_clip(tmp_path, monkeypatch):
-    from src import voice_licence
-    assert "no rights record" in share_alike_refusal(tmp_path)
-    _sound(tmp_path, origin="elevenlabs", sources=[{"provider": "elevenlabs"}],
-           sound_effects=[{"provider": "elevenlabs-sound-effects"}])
-    said = share_alike_refusal(tmp_path)
-    assert "the voice (elevenlabs)" in said and "the music (elevenlabs)" in said and "the sound effects" in said
-    monkeypatch.setattr(voice_licence, "SHARE_ALIKE_CLEARED", {"elevenlabs-voice-test": "terms, read on a date"})
-    _sound(tmp_path, "elevenlabs-voice-test", origin="library", sources=[{"license": "CC BY 4.0"}])
-    assert share_alike_refusal(tmp_path) == ""
-    _sound(tmp_path, "elevenlabs-voice-test", origin="library", sources=[{"license": "CC BY-NC 4.0"}])
-    assert "the music" in share_alike_refusal(tmp_path)
-
-
 @needs_ffmpeg
-def test_the_loader_takes_a_share_alike_clip_only_where_it_may(tmp_path, monkeypatch):
-    from src import voice_licence
-    folder = tmp_path / "assets" / "t" / "footage"
-    made = clips.cut(_film(tmp_path / "film.mp4"), {"id": "x1", "match": "strong", **SA}, folder, 0.0,
-                     (100, 0, 540, 360), 4.0)
-    rec = json.loads(made.with_suffix(".json").read_text(encoding="utf-8"))
+def test_a_share_alike_clip_is_never_used_and_a_cc_by_clip_is(tmp_path, monkeypatch):
+    folder, film = tmp_path / "assets" / "t" / "footage", _film(tmp_path / "film.mp4")
+    record, window = {"id": "x1", "match": "strong", **BY}, (200, 0, 800, 720)
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")
-    run = tmp_path / "output" / "run_t"
-    _sound(run)
+    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # the photos' setting changes nothing here
+    with pytest.raises(clips.Refused, match="CC BY 4.0 clip can be used"):
+        clips.cut(film, {**record, **SA}, folder, 0.0, window, 4.0)
+    made = clips.cut(film, record, folder, 0.0, window, 4.0)
+    rec = json.loads(made.with_suffix(".json").read_text(encoding="utf-8"))
+    work = tmp_path / "output" / "run_t" / "footage"
 
-    def load(allowed):
-        monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", allowed)
-        return footage.get_curated_footage("t", run / "footage")
-    assert load(False) == ([], []) and "IMAGES_ALLOW_SHARE_ALIKE" in footage.left_out_note(run / "footage")
-    assert load(True) == ([], []) and "the voice (elevenlabs)" in footage.left_out_note(run / "footage")
-    monkeypatch.setattr(voice_licence, "SHARE_ALIKE_CLEARED", {"elevenlabs": "terms, read on a date"})
-    loaded, records = load(True)
-    assert len(loaded) == 1 and footage.left_out_note(run / "footage") == ""
+    def load(**change):
+        made.with_suffix(".json").write_text(json.dumps({**rec, **change}), encoding="utf-8")
+        return footage.get_curated_footage("t", work)
+    loaded, records = load()
+    assert len(loaded) == 1 and footage.left_out_note(work) == ""
     assert records[0]["changes"] == "Shortened, cropped, sound removed." and records[0]["framing"] == "window"
     assert records[0]["shows"] == "reconstruction" and records[0]["seconds"] == pytest.approx(4.0, abs=0.1)
-    made.with_suffix(".json").write_text(json.dumps({**rec, "segment": {"start_s": 0, "seconds": 5}}), encoding="utf-8")
-    assert load(True)[0] == [] and "not the segment" in footage.left_out_note(run / "footage")
+    assert load(**SA) == ([], [])
+    said = footage.left_out_note(work)
+    assert "must itself be published under CC BY-SA 4.0" in said
+    assert "our voice, music and sound effects cannot be" in said
+    assert load(segment={"start_s": 0, "seconds": 5})[0] == [] and "not the segment" in footage.left_out_note(work)
+
+
+def test_the_film_sheet_and_the_release_refuse_a_share_alike_clip(tmp_path):
+    from src.release import share_alike_clip_check
+    cut = {"id": "x", "segment": {"start_s": 0, "seconds": 6}}
+    assert archive_film.complete({**cut, **BY}) and not archive_film.complete({**cut, **SA})
+    card = archive_film.card(tmp_path, {"id": "t", "title": "T"}, items=[(_clip(tmp_path, {}), {**cut, **SA})])
+    assert "held: it is CC BY-SA 4.0" in card and "A CC BY 4.0 clip can be used" in card and "only be dropped" in card
+    assert share_alike_clip_check({"assets": [_ledger_asset()]}) == []
+    held = share_alike_clip_check({"assets": [_ledger_asset(**SA)]})
+    assert held[0]["status"] == "needs_review" and "CC BY 4.0 clip can be used" in held[0]["detail"][0]
+    assert share_alike_clip_check({"assets": [{**SA, "path": "x/01.jpg"}]}) == []   # photos: not changed here
 
 
 def _ledger_asset(**more) -> dict:
-    return {**SA, "path": "x/footage_01.mp4", "rights_status": "verified", "changes": footage.CLIP_CHANGES, **more}
+    return {**BY, "path": "x/footage_01.mp4", "rights_status": "verified", "changes": footage.CLIP_CHANGES, **more}
 
 
 def test_the_credits_name_the_makers_and_what_was_changed():
     required = credits.required_credits({"assets": [_ledger_asset()]})
-    assert [i["kind"] for i in required] == ["share_alike", "image", "clips_adapted"]   # no photo: no photo notice
+    assert [i["kind"] for i in required] == ["image", "clips_adapted"]   # no photo: no photo notice
     text = "\n".join(i["line"] for i in required)
-    assert "CC BY-SA 4.0" in text and "ZDF/Terra X/Ann Example/Bo Example" in text and SA["source_url"] in text
+    assert "CC BY 4.0" in text and "ZDF/Terra X/Ann Example/Bo Example" in text and BY["source_url"] in text
     assert "shortened, cropped, sound removed" in text
     assert all(credits.is_credit_line(i["line"]) and credits.is_attribution_line(i["line"]) for i in required)
     assert credits.credit_reach_problems({"caption": text}, required) == []
     assert credits.credit_reach_problems({"caption": text.replace(credits.CLIPS_ADAPTED_NOTICE, "")}, required)
-    photo = {**SA, "path": "x/01.jpg", "title": "A photo"}   # a record from before: exactly what it asked for
-    assert [i["kind"] for i in credits.required_credits({"assets": [photo]})] == ["share_alike", "image", "adapted"]
+    photo = {**BY, "path": "x/01.jpg", "title": "A photo"}   # a record from before: exactly what it asked for
+    assert [i["kind"] for i in credits.required_credits({"assets": [photo]})] == ["image", "adapted"]
 
 
 def test_the_page_and_the_short_line_carry_the_clip():
     required = credits.required_credits({"assets": [_ledger_asset()]})
     entry = credits_page.photo_entry(_ledger_asset(), footage.CLIP_CHANGES)
     version = {"id": credits_page.version_id("r"), "date": "2026-12-25", "photos": [entry], "music": [],
-               "share_alike": True}
+               "share_alike": False}
     html = credits_page.page_html({"title": "T", "versions": [version]})
     assert "Film clips" in html.replace("film clips", "Film clips") and "Shortened, cropped, sound removed." in html
     page = credits_page.Page.read("a", html, "r")
@@ -332,25 +335,13 @@ def test_the_page_and_the_short_line_carry_the_clip():
     assert [i["kind"] for i in credits_page.Page.read("a", wrong, "r").missing(required)] == ["image"]
     line = short_caption.credit_of(required)
     assert not line.problem and line.optional == 0   # the makers are never "and 1 more"
-    assert line.line(0).startswith("📷 ZDF/Terra X/Ann Example/Bo Example (CC BY-SA, cropped)")
+    assert line.line(0).startswith("📷 ZDF/Terra X/Ann Example/Bo Example (CC BY, cropped)")
 
 
-def test_a_clip_without_its_maker_is_held(monkeypatch):
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)
+def test_a_clip_without_its_maker_is_held():
     nameless = _ledger_asset(artist="")
     assert short_caption.credit_of(credits.required_credits({"assets": [nameless]})).problem
     assert credits.rights_gap(nameless) == "author unknown"          # the release's asset_rights holds it
-    cut = {"id": "x", "segment": {"start_s": 0, "seconds": 6}, **SA}
+    cut = {"id": "x", "segment": {"start_s": 0, "seconds": 6}, **BY}
     assert archive_film.complete(cut) and archive_film.missing_fields({**cut, "artist": ""}) == ["artist"]
     assert archive_film.complete({k: v for k, v in {**cut, "artist": ""}.items() if k != "segment"})   # as before
-
-
-def test_the_release_holds_a_share_alike_clip_whose_sound_may_not_follow(tmp_path, monkeypatch):
-    from src import voice_licence
-    from src.release import share_alike_sound_check
-    _sound(tmp_path)
-    clip = {"assets": [_ledger_asset()]}
-    assert share_alike_sound_check(clip, tmp_path)[0]["status"] == "needs_review"
-    assert share_alike_sound_check({"assets": [_ledger_asset(license="CC BY 4.0")]}, tmp_path) == []
-    monkeypatch.setattr(voice_licence, "SHARE_ALIKE_CLEARED", {"elevenlabs": "terms, read on a date"})
-    assert share_alike_sound_check(clip, tmp_path)[0]["status"] == "pass"

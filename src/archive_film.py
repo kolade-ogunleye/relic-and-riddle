@@ -5,7 +5,7 @@ Real archive film for a topic, found where its rights are stated, held for the o
 (operator, 2026-10-28: Archive.org and Europeana as footage sources; real film over AI motion).
 
   - Internet Archive: films whose own record carries an explicit open licence (public domain mark, CC0, CC BY;
-    CC BY-SA only where IMAGES_ALLOW_SHARE_ALIKE allows it). A collection is never enough: Prelinger's rights
+    never CC BY-SA, footage.SHARE_ALIKE_REFUSED). A collection is never enough: Prelinger's rights
     page says "While some Prelinger films are in the public domain, many are not". Broadcast captures
     (tvarchive, tvnews) are never taken.
   - Europeana: video whose holder's rights statement is open and whose record links to a file, not a viewing
@@ -122,7 +122,8 @@ def archive_candidates(query: str, keywords: List[str], limit: int = 6) -> Tuple
         # ("First Spaceship On Venus", 1960, matched Tunguska on its description: 2026-10-28)
         subjects = meta.get("subject") if isinstance(meta.get("subject"), list) else [meta.get("subject") or ""]
         text = " ".join([str(meta.get("title", ""))] + [str(s) for s in subjects])
-        if collections & BROADCAST or not rights or not license_allowed(rights[0]) or not _relevant(text, keywords):
+        if (collections & BROADCAST or not rights or not license_allowed(rights[0], False)
+                or not _relevant(text, keywords)):
             continue  # confirmed from the item's own record, not the search index
         from .source_policy import blocked_source
         if blocked_source({"license": rights[0], "source_url": f"https://archive.org/details/{doc['identifier']}",
@@ -154,7 +155,7 @@ def archive_candidates(query: str, keywords: List[str], limit: int = 6) -> Tuple
 def europeana_candidates(query: str, keywords: List[str]) -> List[dict]:
     out = []
     for c in europeana_search(query, limit=6, media_type="VIDEO"):
-        if _relevant(f"{c['title']} {c['description']}", keywords):
+        if license_allowed(c.get("license", ""), False) and _relevant(f"{c['title']} {c['description']}", keywords):
             out.append({**c, "provider": "europeana", "id": "eu-" + re.sub(r"\W+", "-", c["source_url"])[-60:]})
     return out
 
@@ -332,7 +333,12 @@ def card(assets_dir: Path, topic: dict, ask=None, key: str = "", *, items=None, 
             still = "" if path.with_suffix(".jpg").is_file() else " · no still"
             year = f" · {field(r['year'], 4)}" if r.get("year") else ""
             if not complete(r):   # shown and held: its neighbours stay actionable (TG-G3 review)
+                from .footage import share_alike_problem
                 missing = ", ".join(missing_fields(r))
+                if share_alike_problem(r):
+                    lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: "
+                                 f"{field(share_alike_problem(r), 230)}; it can only be dropped")
+                    continue
                 lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: its record has no "
                              f"{field(missing, 40)}; it can only be dropped")
                 continue
@@ -489,13 +495,13 @@ def missing_fields(record: dict) -> list[str]:
 
 
 def complete(record: dict) -> bool:
-    return isinstance(record, dict) and not missing_fields(record)
+    from .footage import share_alike_problem
+    return isinstance(record, dict) and not missing_fields(record) and not share_alike_problem(record)
 
 
 def clip_words(record: dict) -> str:
-    """What the sheet says of a film beside its rights: real or a reconstruction, the part of the original, what a
-    share-alike licence means, and the checks that could not run or have not (src/clips.py)."""
-    from .credits import is_share_alike
+    """What the sheet says of a film beside its rights: real or a reconstruction, the part of the original,
+    and the checks that could not run or have not (src/clips.py)."""
     from .footage import REAL, shows
     said = ["real film" if shows(record) == REAL else "not recorded as real: labelled RECONSTRUCTION"]
     part = record.get("segment")
@@ -503,8 +509,6 @@ def clip_words(record: dict) -> str:
         said.append(f"{part['start_s']:g} to {part['start_s'] + part['seconds']:g} s of the original")
         named = " or ".join(map(str, record.get("line_names") or [])) or "nothing yet"
         said.append("shows the subject" if record.get("match") == "strong" else f"context, under a line naming {named}")
-    if is_share_alike(str(record.get("license") or "")):
-        said.append("the whole video becomes CC BY-SA 4.0")
     said += [f"not checked: {what}" for what, result in (record.get("checks") or {}).items() if result != "passed"]
     return " · ".join(said)
 

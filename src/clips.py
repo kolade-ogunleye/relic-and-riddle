@@ -4,13 +4,18 @@ src/clips.py
 Cuts one hand-picked film clip for a topic: a stated part of a file already on disk, as a stated window of its picture,
 without sound (rc92). There is no search and no download: a person picks the clip, writes its record and runs
 
-  python -m src.clips ORIGINAL RECORD.json OUT_DIR --start 18.2 --seconds 6 --window 346,0,1574,1080 [--look]
+  python -m src.clips ORIGINAL RECORD.json OUT_DIR --start 18.2 --seconds 6 --window 690,0,800,1080 [--look]
 
-RECORD.json states the rights (id, provider, title, artist, license, license_url, source_url), what the clip shows
+RECORD.json states the rights (id, provider, title, artist, license, license_url, source_url; never CC
+BY-SA), what the clip shows
 ("shows": "real" or "reconstruction"; anything else is written as a reconstruction) and where it may stand ("match":
 "strong" when it shows the subject, else "context" with "line_names", the places or times its line must name).
 OUT_DIR gets the segment, its still and the whole record, ready for assets/<topic>/footage/pending/, where the operator
 approves it on the film sheet (src/archive_film.py). footage.make_segment then frames it for the video.
+
+The window is chosen for the subject: as tall and narrow as it can be without cutting the subject, showing a channel's
+mark, or being enlarged more than ENLARGE_MAX times (800 px wide or more: 800x1080 of a 1,080-line film takes three
+quarters of the frame). A wide window is for a subject no taller one holds.
 
 A segment with a cut in it is refused; with --look (one vision call) also one with a title, text, a channel's mark or a
 presenter. A check that did not run is written in the record as "not run" and said on the film sheet.
@@ -31,7 +36,7 @@ from pydantic import BaseModel
 from .atomic_files import write_json
 from .credits import sha256_file
 from .encoding import BT709_FLAGS, X264_THREADS, to_bt709
-from .footage import REAL, RECONSTRUCTION, SEGMENT_SECONDS, probe, shows
+from .footage import ENLARGE_MAX, REAL, RECONSTRUCTION, SEGMENT_SECONDS, probe, share_alike_problem, shows
 
 SECONDS = (3.0, 12.0)      # shorter reads as a flash; longer than any line it could stand under
 CUT_SCORE = 6.0            # ffmpeg scdet: on the clips measured hard cuts score 14 and more, a title's flash 7.5 and
@@ -106,6 +111,8 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
         seconds: float = SEGMENT_SECONDS, ask: bool = False) -> Path:
     """The segment `start` to `start` + `seconds` of `original`, its `window` (x, y, width, height) only, silent, with
     its still and record beside it. Raises Refused when it may not be used; nothing is left behind then."""
+    if share_alike_problem(record):
+        raise Refused(share_alike_problem(record))
     info = probe(original)
     x, y, w, h = window
     if not SECONDS[0] <= seconds <= SECONDS[1]:
@@ -114,6 +121,9 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
         raise Refused(f"the original is {info['duration']:.1f} s long")
     if min(x, y) < 0 or min(w, h) < 2 or x + w > info["width"] or y + h > info["height"] or any(v % 2 for v in window):
         raise Refused(f"the window must lie on even pixels inside {info['width']}x{info['height']}")
+    if 1080 / w > ENLARGE_MAX:
+        raise Refused(f"a window {w} px wide is enlarged {1080 / w:.2f} times; at most {ENLARGE_MAX:g}, "
+                      f"so {-(-1080 // ENLARGE_MAX):g} px or more")
     if not str(record.get("id") or "").strip():
         raise Refused("the record needs an id")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -138,7 +148,7 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
         "match": "strong" if record.get("match") == "strong" else "context",
         "line_names": [str(n) for n in record.get("line_names") or []],
         "segment": {"start_s": round(start, 3), "seconds": round(seconds, 3)},
-        "window": {"x": x, "y": y, "w": w, "h": h},
+        "window": {"x": x, "y": y, "w": w, "h": h, "enlarged": round(1080 / w, 2)},
         "original": {"sha256": sha256_file(original), "width": info["width"], "height": info["height"],
                      "duration": round(info["duration"], 3)},
         "checks": checks, "duration": round(made["duration"], 3), "width": made["width"], "height": made["height"],

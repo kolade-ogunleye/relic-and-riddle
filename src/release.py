@@ -187,7 +187,7 @@ def write_release_report(run, dry_run=False):
                                                       script=payload.get("narration_script") if kind == "voice" else None) if audio else (
                 False, "Required audio is absent from provenance")
             add(key + "_rights", ok, evidence, review=True)
-        checks.extend(share_alike_sound_check(data, master.parent))
+        checks.extend(share_alike_clip_check(data))
         checks.append(music_content_id_check(data, master.parent, deep_dive=profile.name == "deep_dive_16x9"))
     try:
         composition = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
@@ -519,17 +519,13 @@ def ai_label_on_screen_check(master: Path) -> dict | None:
                        for u in untraced]}
 
 
-def share_alike_sound_check(data: dict, run_dir: Path) -> list[dict]:
-    """rc92: a video with a CC BY-SA film clip goes out under CC BY-SA 4.0, its sound included: held while no terms are
-    recorded that allow that for its voice, music and sound effects. [] when it shows no such clip."""
-    from .audio_provenance import share_alike_refusal
-    if not any(is_share_alike(a.get("license") or "") and Path(str(a.get("path"))).stem.startswith("footage_")
-               for a in data.get("assets") or []):
-        return []
-    refused = share_alike_refusal(run_dir)
-    return [{"name": "share_alike_sound", "status": "needs_review" if refused else "pass",
-             "detail": f"A CC BY-SA clip is used, and {refused}." if refused else
-             "The voice, the music and the sound effects may be published under CC BY-SA 4.0."}]
+def share_alike_clip_check(data: dict) -> list[dict]:
+    """rc92: a video showing a CC BY-SA film clip is held (footage.share_alike_problem). [] when it shows none."""
+    from .footage import share_alike_problem
+    found = [(str(a.get("title") or "A clip"), why) for a in data.get("assets") or []
+             if Path(str(a.get("path"))).stem.startswith("footage_") for why in [share_alike_problem(a)] if why]
+    return [{"name": "clip_licence", "status": "needs_review",
+             "detail": [f"{t}: {why}." for t, why in found]}] if found else []
 
 
 def clip_checks(master: Path) -> list[dict]:
@@ -1044,7 +1040,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
                 "ai_label_on_screen": "On-screen AI label", "reconstruction_label": "Reconstruction label",
-                "clip_length": "Clip length", "share_alike_sound": "Share-alike sound",
+                "clip_length": "Clip length", "clip_licence": "Clip licence",
                 "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",

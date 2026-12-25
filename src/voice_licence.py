@@ -48,10 +48,6 @@ ELEVENLABS_UNREAD = ("ElevenLabs' plan could not be read (the subscription call 
 # GET /v1/user/subscription `status` (trialing, active, incomplete, past_due, free, free_disabled): only a
 # subscription that is active is a paid one. A trial, an unfinished or failed payment and the free states are not.
 ELEVENLABS_PAID_STATUSES = frozenset({"active"})
-# rc92: whose sound may go out in a video published under CC BY-SA 4.0 (a share-alike clip binds the whole video, and
-# anyone may then cut the sound out and reuse it). Commercial use is not that right. A provider is added only with the
-# terms that give it and the date they were read, here and in docs/sources.md ("Share-alike clips"); none is recorded.
-SHARE_ALIKE_CLEARED: dict[str, str] = {}
 NOT_LICENSED = "voice not commercially licensed"
 GATE_OFF = "VOICE_REQUIRE_LICENSED=false: the voice licence gate is off"
 GATE_OFF_KEY = "voice-gate-off"                   # the Needs-you item a real process files at its start

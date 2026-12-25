@@ -2530,6 +2530,8 @@ class TelegramApprovalBot:
         if hasattr(self.db, 'list_telegram_cards'):
             from .telegram_layout import panel_ids
             keep.update(panel_ids(self.db))   # the clean chat's always-on panels (UI-01)
+        if clean_chat() and (line := self.layout.ring_line()):
+            keep.add(line)   # rc92: what rang and still waits
         progress = self.db.get_active_progress() if hasattr(self.db, 'get_active_progress') else None
         if (progress or {}).get('message_id'):
             keep.add(progress['message_id'])

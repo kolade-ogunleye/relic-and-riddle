@@ -25,6 +25,7 @@ MAKING = ("producing", "pending", "started")
 STOPPED = ("failed", "timed_out", "cancelled")
 
 
+STARTED_KEY = "daily-run-started"   # {"due": its time, "at": when it really started}: a run that waited starts later
 WAITS_KEY = "daily-run-waits"   # the daily run (its time) that waits for the run before it; an older release ignores it
 
 
@@ -59,6 +60,49 @@ def wait(db, due: datetime | None) -> None:
     db.set_setting(WAITS_KEY, due.isoformat() if due else "")
 
 
+def started(db, due: datetime | None, now: float) -> None:
+    """The daily run of `due` starts now: until it has a run on record, this is all that tells of it."""
+    if due:
+        db.set_setting(STARTED_KEY, json.dumps({"due": due.isoformat(), "at": now}))
+
+
+def _started_at(db, due: datetime) -> float:
+    """When the daily run of `due` really started; its own time when nothing else is on record."""
+    try:
+        start = json.loads(db.get_setting(STARTED_KEY) or "{}")
+        return float(start["at"]) if datetime.fromisoformat(start["due"]) == due else due.timestamp()
+    except (KeyError, TypeError, ValueError):
+        return due.timestamp()
+
+
+def same_day(a: datetime, b: datetime) -> bool:
+    return a.astimezone(b.tzinfo).date() == b.date()
+
+
+def job_title(due: datetime, now: float) -> str:
+    """The name in Jobs of a daily run that did not start. One of an earlier day carries its date: it is not the reason
+    why today has no video."""
+    from .local_time import show
+    today = show(due.timestamp(), "%Y-%m-%d") == show(now, "%Y-%m-%d")
+    return "Daily run" if today else f"Daily run, {show(due.timestamp(), '%d %b')}"
+
+
+def no_video(db, due: float, why: str, now: float) -> tuple[str, str]:
+    """(text, matter) of "No video today", by the day it is about. One message holds this matter: what it says of
+    another day is kept in the new words while it has not rung, or when that day is the later one."""
+    from .local_time import local, show
+    from .notifications import open_item
+    days = (local(now).date() - local(due).date()).days
+    day = "today" if days <= 0 else "yesterday" if days == 1 else f"on {show(due, '%A %d %b')}"
+    matter = show(due, "%Y-%m-%d")
+    text = f"⛔ <b>No video {day}</b>\n\n{html.escape(why)}"
+    before = open_item(db, "no-video")
+    other = str((before or {}).get("matter") or "")
+    if before and other != matter and (before.get("push_pending") or other > matter):
+        text += f"\n\n{html.escape(before['title'])}: {before['body']}"
+    return text, matter
+
+
 def start_until(db, due: datetime) -> datetime:
     """How late a daily run may start and still make its slot: the slot it was for (the first free one after a run of
     full length) or the end of its day, less a run of full length."""
@@ -74,14 +118,6 @@ def making(db, due: datetime) -> bool:
     """Whether a run of this daily run's day is being made."""
     start = due.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     return any(r["status"] in MAKING for r in runs_since(db, start))
-
-
-def missed_between(db, since: float, until: float) -> datetime | None:
-    """The last daily run that was due while the bot was off (`since` to `until`), or None."""
-    due = due_time(db, until)
-    while due and due.timestamp() > until:
-        due -= timedelta(days=1)
-    return due if due and due.timestamp() > since else None
 
 
 def began_since(db, at: float) -> bool:
@@ -100,11 +136,17 @@ def made_on(db, due: datetime) -> bool:
 
 def missed_start(db, since: float, until: float) -> datetime | None:
     """The last daily run that got lost while the bot was off (`since` to `until`), or None. Lost: it was due with the
-    bot off, or shortly before it went off, and there is neither a run begun since nor a start on record that was
-    refused (each of those has its own message), nor another video of that day, nor does it still wait for its turn."""
-    due = missed_between(db, since - PREPARING.total_seconds(), until)
-    if due is None or waiting(db) or began_since(db, due.timestamp()) or refused_since(db, due.timestamp()) \
-            or made_on(db, due):
+    bot off, or it really started shortly before the bot went off, and there is neither a run begun since nor a start on
+    record that was refused (each of those has its own message), nor another video of that day, nor does this day's run
+    still wait for its turn."""
+    due = due_time(db, until)
+    if due and due.timestamp() > until:
+        due -= timedelta(days=1)
+    if due is None:
+        return None
+    waits, at = waiting(db), _started_at(db, due)
+    if (at <= since - PREPARING.total_seconds() or (waits and same_day(waits, due)) or began_since(db, at - 0.001)
+            or refused_since(db, at - 0.001, job_title(due, until)) or made_on(db, due)):
         return None
     return due
 
@@ -122,8 +164,9 @@ def runs_since(db, day_start: float) -> list[dict[str, Any]]:
     return out
 
 
-def refused_since(db, day_start: float) -> str:
-    """Why the day's last start did not happen, as Jobs lists it, in short; "" when nothing is on record."""
+def refused_since(db, day_start: float, title: str = "Daily run") -> str:
+    """Why the day's last start did not happen, as Jobs lists it, in short; "" when nothing is on record. `title`: the
+    daily run's name there (job_title)."""
     from .operator_jobs import NOT_STARTED
     with db._conn() as conn:
         rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' ORDER BY updated_at DESC "
@@ -135,7 +178,7 @@ def refused_since(db, day_start: float) -> str:
         except (KeyError, TypeError, ValueError):
             continue
         # the daily run's own start, or one with no topic named: a Render of one topic that was refused is not the day's
-        if job.get("state") == NOT_STARTED and at >= day_start and job.get("title") in ("Daily run", "Run"):
+        if job.get("state") == NOT_STARTED and at >= day_start and job.get("title") in (title, "Run"):
             return plain_reason(str(job.get("error_detail") or ""))
     return ""
 

@@ -198,6 +198,49 @@ def test_a_busy_telegram_is_asked_again(rig, monkeypatch):
     assert rig.lines() == []
 
 
+def test_a_reminder_of_a_matter_that_was_opened_stands_too(rig):
+    """Second review, 4: "Review closes" rang and was taken away in the same tick."""
+    item = rig.ring(notes.REVIEWS_KEY, "Review waiting", "Aswan")
+    rig.bot._ring_opened(f"n:{item}")
+    rig.tick()
+    assert rig.lines() == []
+    with rig.db._conn() as conn:                                        # as ReviewPanel.remind asks for it
+        conn.execute("UPDATE notifications SET push_pending = 1, alert = '⏰ Review closes 16:40 · Aswan'")
+    rig.tick(61)
+    rig.tick(300)
+    assert rig.lines() == ["⏰ Review closes 16:40 · Aswan"]
+    rig.bot._ring_opened(f"n:{item}")
+    rig.tick()
+    assert rig.lines() == []
+
+
+@pytest.mark.parametrize("newer", [True, False])
+def test_a_delete_that_failed_once_is_tried_again_beside_the_new_line(rig, monkeypatch, newer):
+    """Second review, 5: two lines stood for up to 47 hours. Also when the line was only renewed."""
+    rig.ring()
+    error = [TelegramTransient("Telegram deleteMessage failed: timed out")]
+    _refuses(rig, monkeypatch, error)
+    if newer:
+        rig.ring("preflight", "No run could start", "")
+    else:
+        rig.tick(RING_RENEW_SECONDS)
+    assert len(rig.lines()) == 2
+    rig.tick(61)
+    assert len(rig.lines()) == 2                                        # still busy: kept on record
+    error.clear()
+    rig.tick(61)
+    assert len(rig.lines()) == 1 and ("1 more" in rig.lines()[0]) == newer
+    assert len(json.loads(rig.db.get_setting(ALERTS_KEY))) == 1
+
+
+def test_clear_leaves_the_line_while_its_matter_is_open(rig):
+    rig.ring()
+    mid = json.loads(rig.db.get_setting(RING_KEY))["id"]
+    assert mid in rig.bot.clear_protected()
+    notes.close_key(rig.db, "fail:r1")
+    assert mid not in rig.bot.clear_protected()
+
+
 def test_the_line_says_which_bot_and_fits_the_lock_screen(rig, monkeypatch):
     from src.bot_identity import DEVELOPMENT_BOT_ID
     rig.bot.bot_token = DEVELOPMENT_BOT_ID + ":x"

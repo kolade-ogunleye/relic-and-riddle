@@ -10458,11 +10458,15 @@ def say_queue_empty(bot, result: dict[str, Any]) -> None:
                           group="needs", key="queue-empty", replace=True, matter=_day_matter())
 
 
-def say_no_video(db, bot, why: str) -> None:
-    """The day has no video, and nothing else says so (rc92): rings once a day, with the way to make one."""
+def say_no_video(db, bot, why: str, due: datetime | None = None) -> None:
+    """The day (of `due`, else today) has no video, and nothing else says so (rc92): rings once a day, with the way to
+    make one."""
+    from src import today
     from src.control import make_now_buttons
-    notifications.say(bot.notify, f"⛔ <b>No video today</b>\n\n{html.escape(why)}", group="needs", key="no-video",
-                      replace=True, matter=_day_matter(), actions=make_now_buttons(db))
+    now = time.time()
+    text, matter = today.no_video(db, due.timestamp() if due else now, why, now)
+    notifications.say(bot.notify, text, group="needs", key="no-video", replace=True, matter=matter,
+                      actions=make_now_buttons(db))
 
 
 def said_by_its_run(db, since: float) -> bool:
@@ -11455,34 +11459,34 @@ def main(argv=None) -> int:
             when = getattr(daily, "next_run_time", None)
             return bool(when) and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF
 
+        def end_daily_wait(lost: datetime | None = None) -> None:
+            """The daily run no longer waits, and its line on the pinned card goes with it. `lost`: its turn never came,
+            which is listed and rings, by the day it was for."""
+            from src import today
+            today.wait(coordinator.db, None)
+            notifications.resolve(coordinator.db, "daily-skipped")
+            if lost:
+                not_started(coordinator, today.job_title(lost, time.time()),
+                            "skipped: it waited, and its turn came too late for its slot.")
+                say_no_video(coordinator.db, bot, "The daily run waited for another run to end, and its turn came too "
+                             "late for that day's slot.", lost)
+
         def start_waiting_daily() -> bool:
             """The daily run that found another run still going starts when that one ends (rc92, operator: such a day
             may not end without a new video in silence): asked at each run's end, at the start and in the 10-minute
-            reconcile, before the manual queue. Not once the day has its video; too late for its slot: that rings."""
+            reconcile, before the manual queue. Not once the day has its video; while everything is paused it waits on;
+            too late for its slot: that rings, also when it is found a day later."""
             from src import today
             from src.control import queue_wait_reason
             db = coordinator.db
             due = today.waiting(db)
-            if due is None:
+            if due is None or is_paused(db):
                 return False
-            now = datetime.now(due.tzinfo)
-            if now - due >= timedelta(days=1):   # left by a process that ended days ago
-                today.wait(db, None)
-                return False
-            if run_lock.locked() and (now <= today.start_until(db, due) or today.making(db, due)):
+            late = datetime.now(due.tzinfo) > today.start_until(db, due)
+            if run_lock.locked() and (not late or today.making(db, due)):
                 return False   # it waits on; one that is made today may still be the day's video
-            if today.made_on(db, due):   # the run it waited for made it
-                today.wait(db, None)
-                notifications.resolve(db, "daily-skipped")
-                return False
-            if now > today.start_until(db, due):
-                today.wait(db, None)
-                notifications.resolve(db, "daily-skipped")
-                if not is_paused(db):
-                    not_started(coordinator, "Daily run", "skipped: another run went on until it was too late for its "
-                                "slot.")
-                    say_no_video(db, bot, "Another run was still going when it was due, and went on until it was too "
-                                 "late for today's slot.")
+            if late or today.made_on(db, due):   # the run it waited for may have made it
+                end_daily_wait(lost=None if today.made_on(db, due) else due)
                 return False
             if queue_wait_reason(db) or daily_due_soon():
                 return False
@@ -11517,7 +11521,7 @@ def main(argv=None) -> int:
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
                 if waited:
-                    today.wait(coordinator.db, None)
+                    return   # it waits on: after Resume it starts, or rings when that is too late
                 not_started(coordinator, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
@@ -11529,12 +11533,20 @@ def main(argv=None) -> int:
             if acquired and queued and not remove_manual_run(coordinator.db, entry):
                 run_lock.release()   # started already by another drain, or cancelled meanwhile
                 return
-            if acquired and not manual:
-                if waited and today.waiting(coordinator.db) is None:
-                    run_lock.release()   # started already by another drain
-                    return
-                if today.waiting(coordinator.db):
-                    today.wait(coordinator.db, None)
+            if acquired and waited and today.waiting(coordinator.db) is None:
+                run_lock.release()   # started already by another drain
+                return
+            if not manual and not (waited and not acquired):
+                due, waits = today.due_time(coordinator.db, run_started), today.waiting(coordinator.db)
+                try:   # a wait of another day never had its turn; this day's ends with this start
+                    if waits and not waited and not (due and today.same_day(waits, due)):
+                        end_daily_wait(lost=None if today.made_on(coordinator.db, waits) else waits)
+                    elif waits and acquired:
+                        end_daily_wait()
+                    if acquired:
+                        today.started(coordinator.db, waits if waited else due, run_started)
+                except Exception as e:  # noqa: BLE001 - never in the way of the run
+                    log.warning("The daily run's start was not put on record: %s", e)
             if not acquired and (queued or waited):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:

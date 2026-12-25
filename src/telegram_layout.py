@@ -596,8 +596,11 @@ class Layout:
         if mid is None:
             return None
         notes.clear_pushes(self.db, [i["id"] for i in waiting])
+        with self._opened_lock:   # it rings again (a reminder too): what was opened before counts no more
+            rung = {str(i["id"]) for i in waiting}
+            self.db.set_setting(RING_OPENED_KEY, json.dumps({k: v for k, v in self._opened().items() if k not in rung}))
         self.db.set_setting(LAST_ALERT_KEY, str(now))
-        self._take_down(old.get("id"))   # the newer line names what the old one still stood for
+        self._drop_line(old.get("id"), now)   # the newer line names what the old one still stood for
         return mid
 
     def _ring(self) -> dict[str, Any]:
@@ -617,6 +620,10 @@ class Layout:
         return [i for i in notes.open_items(self.db) if i["id"] in ids and i["section"] == notes.NEEDS
                 and not float(i.get("parked_until") or 0) > now and not notes.replaced_by(i, snap)
                 and opened.get(str(i["id"])) != i["pushed_at"]]
+
+    def ring_line(self) -> int | None:
+        """The ring line in the chat while a matter of it is open: /clear leaves it."""
+        return self._ring().get("id") if self._ring_items(None, self.clock()) else None
 
     def _opened(self) -> dict[str, Any]:
         try:
@@ -639,7 +646,7 @@ class Layout:
         self.db.set_setting(RING_KEY, json.dumps({"id": int(mid), "at": now, "items": items}))
         # kept from the gap sweep; and a release before this one deletes it then, after a step back
         with self._lock:
-            due = self._due_alerts() + [{"id": int(mid), "until": now + RING_RENEW_SECONDS + 3600}]
+            due = self._due_alerts() + [{"id": int(mid), "until": now + RING_RENEW_SECONDS + 3600, "ring": True}]
             self.db.set_setting(ALERTS_KEY, json.dumps(due))
         return int(mid)
 
@@ -663,6 +670,15 @@ class Layout:
         self.db.set_setting(ALERTS_KEY, json.dumps([a for a in self._due_alerts() if a["id"] != int(mid)]))
         return True
 
+    def _drop_line(self, mid: int | None, now: float) -> None:
+        """Takes a ring line down; one that Telegram did not take now is tried again each minute (delete_due_alerts),
+        also after a restart."""
+        if mid and not self._take_down(mid):
+            with self._lock:
+                others = [a for a in self._due_alerts() if a["id"] != int(mid)]
+                self.db.set_setting(ALERTS_KEY, json.dumps(
+                    others + [{"id": int(mid), "until": now + RING_RETRY_SECONDS, "ring": True}]))
+
     def tend_ring(self, now: float, snap: dict | None = None) -> None:
         """Every tick: the ring line goes when none of its matters waits any more, names what is left when some do, and
         is sent again without a sound before it is too old to be deleted."""
@@ -672,16 +688,14 @@ class Layout:
         live = self._ring_items(snap, now)
         ids = [i["id"] for i in live]
         if not live:
-            if self._take_down(ring["id"]):
-                self.db.set_setting(RING_KEY, "")
-            else:
-                self.db.set_setting(RING_KEY, json.dumps({**ring, "items": [], "retry": now + RING_RETRY_SECONDS}))
+            self.db.set_setting(RING_KEY, "")
+            self._drop_line(ring["id"], now)
             return
         newest = max(live, key=lambda i: (float(i["pushed_at"] or 0), i["id"]))
         line = alert_text([newest], len(live) - 1)
         if now - float(ring.get("at") or now) >= RING_RENEW_SECONDS:
             if self._send_ring(line, ids, now, silent=True):
-                self._take_down(ring["id"])
+                self._drop_line(ring["id"], now)
             else:
                 self.db.set_setting(RING_KEY, json.dumps({**ring, "retry": now + RING_RETRY_SECONDS}))
         elif set(ids) != set(ring.get("items") or []):
@@ -754,8 +768,12 @@ class Layout:
         if not due:
             return 0
         for alert in due:
-            self.bot.delete_message(int(alert["id"]))   # "not found" is success: it is gone either way
-        self.db.set_setting(ALERTS_KEY, json.dumps([a for a in alerts if a not in due]))
+            if alert.get("ring"):
+                self._drop_line(alert["id"], now)
+            else:
+                self.bot.delete_message(int(alert["id"]))   # "not found" is success: it is gone either way
+        gone = [a for a in due if not a.get("ring")]
+        self.db.set_setting(ALERTS_KEY, json.dumps([a for a in self._due_alerts() if a not in gone]))
         return len(due)
 
 

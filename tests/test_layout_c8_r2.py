@@ -39,11 +39,10 @@ def test_an_untrusted_photograph_puts_the_stack_on_ink_below_the_band_edge_never
                                                             5, {}, "", False)
     z = lay.meta["zones"]
     assert z["mode"] == "zoned" and z["region"]["source"] == "central"
-    # the band edge is one of the two positions (or the recorded fallback), and every text row lies below it
+    # the band ends at the stack (operator ruling, 2026-12-25; or the recorded fallback), every text row below it
     gen = MultiFormatGenerator
     px = gen._px(gen.CAROUSEL_SIZE[0])
-    tops = {px(gen.SPLIT_PHOTO_H), px(gen.SPLIT_PHOTO_H) + px(gen.ZONE_STEP)}
-    assert z["band_top"] in tops or z["fallback"] == "photo_zone_shrunk"
+    assert z["band_top"] >= px(gen.SPLIT_PHOTO_H) or z["fallback"] == "photo_zone_shrunk"
     assert z["stack_top"] >= z["band_top"]
     rows = [e for e in lay.elements if e["name"] in ("heading", "body", "kicker")]
     assert rows and min(e["box"][1] for e in rows) >= z["band_top"]

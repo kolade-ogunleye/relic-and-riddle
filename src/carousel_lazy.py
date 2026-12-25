@@ -17,7 +17,8 @@ of them expired unposted (review 2026-11-05, QF-81). Now:
   run's glyph ledger (font_engine.glyph_ledger_for_thread). The result, with each slide's alt text, the vision look's
   findings, the Facebook collage notes and the glyph notes, is kept in STAGE/draw.json, bound by `digest` to the
   plan, the photos, the posters, the fields and the drawing code: a "Preview carousel" tap on the review card and the
-  slot reuse it while nothing changed, so it is drawn and paid for once.
+  slot reuse it while nothing changed, so it is drawn and paid for once. An approved run's drawing outlives a change
+  of the code alone.
 - At the slot, `render` installs an unheld drawing into carousel/ and carousel_fb/ and returns the slides to post.
   A held drawing is never installed: its slides stay in STAGE beside the record that says why, for the preview and
   the hold alert, until "Redraw" (`discard`) or a new make of the run clears them.
@@ -336,14 +337,17 @@ def _intact(stage: Path, record: dict[str, Any]) -> bool:
 
 
 def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, reuse: bool = True,
-         in_use: Any = None) -> dict[str, Any]:
+         in_use: Any = None, approved: bool = False) -> dict[str, Any]:
     """Both copies drawn into STAGE and audited (module docstring), or the drawing kept there for the same digest
     (`reuse`). Returns its record: "held" (the reason, "" when it may post), "issues", "held_by", "notes" (look,
     collage, glyphs, facebook_copy), "alts" per copy, "slides" and "photos" (the photos the slides use, with their
     SHA-256). A drawing that failed for a reason a new attempt may not meet (a photo match, an exception, an audit
     that could not run) is recorded but never reused. `in_use(path)`: why another post already showed that photo
     (content_ledger.photo_in_use), or None: such a photo is never drawn (QF-151 P1 round 4, review F1), and a kept
-    drawing that shows one is drawn again without it (record["notes"]["in_use"])."""
+    drawing that shows one is drawn again without it (record["notes"]["in_use"]). `approved`: the run is approved, so
+    an unheld drawing it was approved with stays when only the drawing code changed since (a release never redraws
+    it; operator ruling, 2026-12-25): the plan, photos, posters and cards were just checked, and a new plan removes
+    the drawing."""
     from .font_engine import LEDGER_NAME, glyph_ledger_for_thread, on_surface
     from .multi_format import CAROUSEL_PHOTOS, PhotoMatchFailed, slide_alt_text
     from .photo_fitness import loads_cleared
@@ -370,7 +374,8 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
                     + "; ".join(record["notes"]["in_use"][:2]) + ")", "cacheable": False}
     record["digest"] = digest(run_dir, payload)
     kept = load(run_dir) if reuse else None
-    if kept and kept.get("cacheable") and kept.get("digest") == record["digest"] and _intact(stage, kept) and not (
+    same = kept and (kept.get("digest") == record["digest"] or (approved and not kept.get("held")))
+    if kept and same and kept.get("cacheable") and _intact(stage, kept) and not (
             taken and any(str(ph.get("path")) in taken for ph in kept.get("photos") or [])):
         return kept
     discard(run_dir)
@@ -491,7 +496,7 @@ def install(run_dir: Path | str, record: dict[str, Any]) -> list[str]:
 def render(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, in_use: Any = None) -> list[str]:
     """The carousel for the slot it has taken: the drawing (reused when previewed and nothing changed), installed
     when nothing holds it; raises CarouselHeld (with the record) otherwise. `in_use`: as `draw`'s."""
-    record = draw(run_dir, payload, generator, auditor, in_use=in_use)
+    record = draw(run_dir, payload, generator, auditor, in_use=in_use, approved=True)   # a slot is an approved run's
     if record.get("held"):
         raise CarouselHeld(record["held"], record)
     return install(run_dir, record)

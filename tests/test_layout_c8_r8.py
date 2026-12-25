@@ -34,10 +34,11 @@ def _clears(lay):
 
 
 @pytest.mark.parametrize("archetype", ["editorial_split", "blueprint", "comparison"])
-def test_a_split_slide_keeps_its_first_band_position_when_the_stack_clears_it(tmp_path, archetype):
+def test_a_split_slides_band_ends_at_its_stack(tmp_path, archetype):
     _im, lay = _slide(tmp_path, archetype, CARD)
     z = _clears(lay)
-    assert z["band_top"] == GEN._px(1440)(GEN.SPLIT_PHOTO_H) and z["fallback"] is None
+    assert GEN._px(1440)(GEN.SPLIT_PHOTO_H) <= z["band_top"] == _text_top(lay) - GEN._px(1440)(GEN.ZONE_GAP)
+    assert z["fallback"] is None
 
 
 def test_the_figure_slide_takes_its_own_scale_ladder_under_the_first_band_position(tmp_path, monkeypatch):
@@ -52,7 +53,7 @@ def test_the_figure_slide_takes_its_own_scale_ladder_under_the_first_band_positi
     monkeypatch.setattr(GEN, "SPLIT_PHOTO_H", round((full + 20) * 3 / 4))
     _im, lay = _slide(tmp_path, "colossal_stat", STAT)
     z = _clears(lay)
-    assert z.get("stack_ladder") and z["fallback"] is None and z["band_top"] == px(GEN.SPLIT_PHOTO_H)
+    assert z.get("stack_ladder") and z["fallback"] is None and z["band_top"] >= px(GEN.SPLIT_PHOTO_H)
     assert z["stack_top"] > full
 
 

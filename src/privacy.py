@@ -816,8 +816,8 @@ def _ambiguous_cloud_verdict(img: np.ndarray, box: tuple[int, int, int, int], st
         log.warning("Ambiguous face check error (%s); the face is blurred.", type(e).__name__)
         return None
     finally:
-        from .free_llm import PAID_PRICES
-        price_in, price_out = PAID_PRICES.get(GEMINI_MODEL, PAID_PRICES["gemini-3.8-flash"])
+        from .free_llm import paid_price
+        price_in, price_out = paid_price(GEMINI_MODEL)
         cost = round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 6)
         status["cloud_calls"] = status.get("cloud_calls", 0) + 1
         status["cloud_cost_usd"] = round(status.get("cloud_cost_usd", 0.0) + cost, 6)

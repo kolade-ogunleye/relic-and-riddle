@@ -390,7 +390,7 @@ def test_all_usage_paths_write_run_id_stage_and_tts_characters_offline(tmp_path,
     # Stub paid fallback path via free_llm + gemini
     monkeypatch.setattr(gemini, "structured", lambda *a, **k: _TinySchema(answer="ok"))
     monkeypatch.setattr(gemini, "last_usage", lambda: (10000, 10000))
-    monkeypatch.setattr(free_llm, "PAID_PRICES", {"gemini-3.8-flash": (1.0, 2.0)}, raising=False)
+    monkeypatch.setattr(free_llm, "paid_price", lambda model: (1.0, 2.0))
     expected_fallback_cost = round(10000 / 1e6 * 1.0 + 10000 / 1e6 * 2.0, 6)
 
     # Stub image_gen HTTP 200

@@ -51,6 +51,20 @@ def _own(path) -> object:
         return None
 
 
+def _assessed(topic: dict, by: dict | None) -> dict:
+    """A host's own topic with the release's assessment of it (the bank's "assessments"), for what nobody assessed on
+    this host only: a region or a sensitivity set here stays."""
+    from .topic_policy import UNASSESSED, UNCLASSIFIED
+    if not isinstance(by, dict):
+        return topic
+    take = {}
+    if topic.get("region_group") in (None, "", UNCLASSIFIED):
+        take["region_group"] = by["region_group"]
+    if topic.get("sensitivity") in (None, [UNASSESSED]):   # a reason set beside the mark is yours
+        take["sensitivity"] = list(by["sensitivity"])
+    return {**topic, **take}
+
+
 def read_bank(bank) -> dict:
     """The topic bank this host uses: the shipped bank, then this host's own topics (ids it does not ship)."""
     shipped = _shipped(bank)
@@ -60,11 +74,12 @@ def read_bank(bank) -> dict:
             raise FileNotFoundError(f"No topic bank at {bank}")
         return shipped
     own = _own(bank)
+    assessed = (shipped.get("assessments") or {}).get("topics") or {}
     topics = list(shipped.get("topics") or [])
     ids = {t.get("id") for t in topics if isinstance(t, dict)}
     for topic in (own.get("topics") or []) if isinstance(own, dict) else []:
         if isinstance(topic, dict) and topic.get("id") not in ids:
-            topics.append(topic)
+            topics.append(_assessed(topic, assessed.get(topic.get("id"))))
             ids.add(topic.get("id"))
     merged = dict(shipped, topics=topics)
     if "total" in merged:

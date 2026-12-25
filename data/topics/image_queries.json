@@ -1113,5 +1113,243 @@
       {"query": "Louis IX carrying the Crown of Thorns miniature", "shot_type": "people-scale"},
       {"query": "Crown of Thorns reliquary 19th century engraving", "shot_type": "archival"}
     ]
+  },
+  "enigma_fatal_habit": {
+    "queries": ["Enigma machine", "Enigma machine rotors", "Enigma reflector", "Bletchley Park mansion", "Marian Rejewski"],
+    "keywords": ["enigma", "bletchley park", "rejewski", "turing bombe"],
+    "exclude": ["swastika", "iron maiden (band)", "concert", "sculpture", "nightclub", "yacht", "motorcycle", "roller coaster", "logo of"],
+    "commons_categories": ["Enigma machine", "Bletchley Park"],
+    "wikidata_title": "Enigma machine",
+    "qid": "Q150758",
+    "shot_queries": [
+      {"query": "Enigma machine keyboard lamps", "shot_type": "detail"},
+      {"query": "Enigma rotors close up", "shot_type": "detail"},
+      {"query": "Enigma plugboard", "shot_type": "detail"},
+      {"query": "Bletchley Park mansion exterior", "shot_type": "wide"},
+      {"query": "Bletchley Park hut interior", "shot_type": "interior"},
+      {"query": "Bombe operator US Navy cryptanalytic", "shot_type": "people-scale"},
+      {"query": "Marian Rejewski photograph", "shot_type": "archival"}
+    ]
+  },
+  "pearl_earring_not_a_pearl": {
+    "queries": ["Girl with a Pearl Earring", "Vermeer Meisje met de parel", "Vermeer Woman with a Pearl Necklace", "Mauritshuis", "Vermeer Girl with a Red Hat"],
+    "keywords": ["pearl earring", "meisje met de parel", "vermeer", "mauritshuis", "pearl necklace"],
+    "exclude": ["parody", "graffiti", "mural", "(film)", "cosplay", "street art", "replica", "banksy", "costume", "crater"],
+    "commons_categories": ["Girl with a Pearl Earring by Johannes Vermeer", "Mauritshuis"],
+    "wikidata_title": "Girl with a Pearl Earring",
+    "qid": "Q185372",
+    "languages": ["nl"],
+    "shot_queries": [
+      {"query": "Girl with a Pearl Earring detail pearl", "shot_type": "detail"},
+      {"query": "Girl with a Pearl Earring face detail", "shot_type": "detail"},
+      {"query": "Vermeer Woman with a Pearl Necklace", "shot_type": "detail"},
+      {"query": "Mauritshuis exterior The Hague", "shot_type": "wide"},
+      {"query": "Mauritshuis interior gallery", "shot_type": "interior"},
+      {"query": "Mauritshuis visitors painting", "shot_type": "people-scale"},
+      {"query": "Vermeer View of Delft", "shot_type": "archival"}
+    ]
+  },
+  "hanging_gardens_where": {
+    "queries": ["Hanging Gardens of Babylon", "Babylon ruins Iraq", "Nineveh garden relief Ashurbanipal", "Jerwan aqueduct", "Maarten van Heemskerck Babylon"],
+    "keywords": ["hanging gardens", "babylon", "nineveh", "sennacherib", "ashurbanipal", "jerwan"],
+    "exclude": ["berlin babylon", "babylon 5", "long island", "hotel", "saddam", "soldier", "us marines", "(film)", "mumbai", "haifa", "discotheque"],
+    "commons_categories": ["Hanging Gardens of Babylon", "Babylon"],
+    "wikidata_title": "Hanging Gardens of Babylon",
+    "qid": "Q41931",
+    "shot_queries": [
+      {"query": "Hanging Gardens of Babylon engraving", "shot_type": "archival"},
+      {"query": "Heemskerck walls of Babylon", "shot_type": "archival"},
+      {"query": "Babylon ruins overview", "shot_type": "wide"},
+      {"query": "Assyrian garden relief Nineveh British Museum", "shot_type": "detail"},
+      {"query": "Babylon palace vaulted building", "shot_type": "interior"},
+      {"query": "Koldewey excavation Babylon workers", "shot_type": "people-scale"}
+    ]
+  },
+  "terracotta_army_bright_weapons": {
+    "queries": ["Terracotta Army", "Terracotta Army bronze sword", "Terracotta Army crossbow trigger", "Qin dynasty bronze weapons", "Terracotta Army pit 1"],
+    "keywords": ["terracotta army", "terracotta warrior", "terra cotta warrior", "terra-cotta", "qin dynasty", "qin shi huang", "qin bronze", "bingmayong"],
+    "exclude": ["replica", "souvenir", "lantern", "costume", "theme park", "lego brick", "touring exhibition"],
+    "commons_categories": ["Terracotta Army", "Weapons of the Terracotta Army"],
+    "wikidata_title": "Terracotta Army",
+    "qid": "Q47672",
+    "languages": ["zh"],
+    "shot_queries": [
+      {"query": "Terracotta Army pit 1 overview", "shot_type": "wide"},
+      {"query": "Terracotta Army bronze arrowheads", "shot_type": "detail"},
+      {"query": "Qin bronze sword museum", "shot_type": "detail"},
+      {"query": "terracotta warrior archer hands", "shot_type": "detail"},
+      {"query": "Terracotta Army museum hall", "shot_type": "interior"},
+      {"query": "Terracotta Army archaeologists excavation", "shot_type": "people-scale"},
+      {"query": "Terracotta Army excavation 1970s photograph", "shot_type": "archival"}
+    ]
+  },
+  "forbidden_city_ice_road": {
+    "queries": ["Forbidden City", "Hall of Preserving Harmony marble carving", "Forbidden City stone ramp dragons", "Forbidden City winter snow", "Forbidden City old photograph"],
+    "keywords": ["forbidden city", "preserving harmony", "supreme harmony", "palace museum", "baohe", "taihe"],
+    "exclude": ["vietnam", "taipei", "hotel", "starbucks", "replica", "soldier", "purple forbidden city hue", "concert"],
+    "commons_categories": ["Forbidden City", "Hall of Preserving Harmony"],
+    "wikidata_title": "Forbidden City",
+    "qid": "Q80290",
+    "languages": ["zh"],
+    "shot_queries": [
+      {"query": "Forbidden City large stone carving dragons", "shot_type": "detail"},
+      {"query": "Forbidden City Hall of Supreme Harmony", "shot_type": "wide"},
+      {"query": "Forbidden City in snow", "shot_type": "wide"},
+      {"query": "Hall of Preserving Harmony interior throne", "shot_type": "interior"},
+      {"query": "Forbidden City visitors stone ramp", "shot_type": "people-scale"},
+      {"query": "Forbidden City 1900 photograph", "shot_type": "archival"}
+    ]
+  },
+  "nefertiti_unfinished_eye": {
+    "queries": ["Nefertiti Bust", "Büste der Nofretete", "Nefertiti Neues Museum", "Nefertiti Ludwig Borchardt", "Amarna Thutmose workshop"],
+    "keywords": ["nefertiti", "nofretete", "amarna", "borchardt"],
+    "exclude": ["replica", "tattoo", "graffiti", "postage stamp", "sphynx cat", "hologram", "refinery", "mosquito"],
+    "commons_categories": ["Nefertiti Bust", "Thutmose (sculptor)"],
+    "wikidata_title": "Nefertiti Bust",
+    "qid": "Q582172",
+    "languages": ["de"],
+    "shot_queries": [
+      {"query": "Nefertiti bust left eye", "shot_type": "detail"},
+      {"query": "Nefertiti bust profile", "shot_type": "detail"},
+      {"query": "Neues Museum Berlin exterior", "shot_type": "wide"},
+      {"query": "Neues Museum north dome room", "shot_type": "interior"},
+      {"query": "Nefertiti bust visitors", "shot_type": "people-scale"},
+      {"query": "Nefertiti bust 1912 excavation photograph", "shot_type": "archival"}
+    ]
+  },
+  "oviraptor_egg_thief": {
+    "queries": ["Oviraptor", "Oviraptor nest eggs fossil", "Citipati brooding nest", "Roy Chapman Andrews Gobi eggs", "Flaming Cliffs Mongolia"],
+    "keywords": ["oviraptor", "citipati", "oviraptorid", "roy chapman andrews", "flaming cliffs", "bayanzag", "dinosaur egg"],
+    "exclude": ["toy dinosaur", "jurassic", "theme park", "animatronic", "costume"],
+    "commons_categories": ["Oviraptor", "Oviraptoridae"],
+    "wikidata_title": "Oviraptor",
+    "qid": "Q131070",
+    "shot_queries": [
+      {"query": "Oviraptor skull fossil", "shot_type": "detail"},
+      {"query": "Citipati on nest fossil American Museum of Natural History", "shot_type": "detail"},
+      {"query": "dinosaur eggs nest Mongolia", "shot_type": "detail"},
+      {"query": "Flaming Cliffs Gobi Desert", "shot_type": "wide"},
+      {"query": "Oviraptor museum exhibit", "shot_type": "interior"},
+      {"query": "Roy Chapman Andrews expedition eggs 1925", "shot_type": "people-scale"},
+      {"query": "Osborn 1924 Oviraptor drawing", "shot_type": "archival"}
+    ]
+  },
+  "mary_queen_of_scots_letters": {
+    "queries": ["Mary, Queen of Scots", "Mary Stuart portrait", "Mary Queen of Scots cipher", "Sheffield Manor Lodge", "Bibliothèque nationale Richelieu reading room"],
+    "keywords": ["mary, queen of scots", "mary queen of scots", "mary stuart", "marie stuart", "walsingham", "castelnau", "bibliotheque nationale", "sheffield manor"],
+    "exclude": ["execution", "beheading", "death mask", "effigy", "tomb of", "(film)", "theatre", "warrant", "scaffold", "corpse"],
+    "commons_categories": ["Mary, Queen of Scots", "Bibliothèque nationale de France, site Richelieu"],
+    "wikidata_title": "Mary, Queen of Scots",
+    "qid": "Q131412",
+    "languages": ["fr"],
+    "shot_queries": [
+      {"query": "Mary Queen of Scots Clouet portrait", "shot_type": "people-scale"},
+      {"query": "Mary Queen of Scots handwritten letter", "shot_type": "detail"},
+      {"query": "Babington plot cipher", "shot_type": "detail"},
+      {"query": "Bibliothèque nationale de France Richelieu interior", "shot_type": "interior"},
+      {"query": "Sheffield Castle Manor Lodge ruins", "shot_type": "wide"},
+      {"query": "Francis Walsingham portrait", "shot_type": "archival"}
+    ]
+  },
+  "mona_lisa_margin_note": {
+    "queries": ["Mona Lisa", "Mona Lisa detail hands", "Leonardo da Vinci portrait", "Heidelberg University Library", "Vespucci margin note Cicero"],
+    "keywords": ["mona lisa", "gioconda", "joconde", "leonardo da vinci", "heidelberg university library", "universitatsbibliothek heidelberg", "margin scribble"],
+    "exclude": ["parody", "graffiti", "lego brick", "street art", "mustache", "l.h.o.o.q", "replica", "airport", "cosplay", "painted egg"],
+    "commons_categories": ["Mona Lisa", "Heidelberg University Library"],
+    "wikidata_title": "Mona Lisa",
+    "qid": "Q12418",
+    "languages": ["it"],
+    "shot_queries": [
+      {"query": "Mona Lisa face", "shot_type": "detail"},
+      {"query": "Mona Lisa hands", "shot_type": "detail"},
+      {"query": "Mona Lisa landscape background", "shot_type": "detail"},
+      {"query": "Vespucci note 1503 Heidelberg Cicero", "shot_type": "archival"},
+      {"query": "Louvre museum exterior", "shot_type": "wide"},
+      {"query": "Louvre Salle des États", "shot_type": "interior"},
+      {"query": "Mona Lisa crowd Louvre", "shot_type": "people-scale"}
+    ]
+  },
+  "machu_picchu_purpose": {
+    "queries": ["Machu Picchu", "Machu Picchu Temple of the Sun", "Machu Picchu Intihuatana", "Machu Picchu 1912 Hiram Bingham photograph", "Pachacuti portrait"],
+    "keywords": ["machu picchu", "machu pichu", "hiram bingham", "pachacuti", "pachacutec"],
+    "exclude": ["skull", "human remains", "hotel", "airport", "railway station", "replica", "hawaii", "senator", "llama selfie", "bus station"],
+    "commons_categories": ["Machu Picchu", "Hiram Bingham III"],
+    "wikidata_title": "Machu Picchu",
+    "qid": "Q676203",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "Machu Picchu panorama", "shot_type": "wide"},
+      {"query": "Machu Picchu terraces", "shot_type": "wide"},
+      {"query": "Machu Picchu stone wall masonry", "shot_type": "detail"},
+      {"query": "Machu Picchu Intihuatana stone", "shot_type": "detail"},
+      {"query": "Machu Picchu royal residence room", "shot_type": "interior"},
+      {"query": "Machu Picchu visitors", "shot_type": "people-scale"},
+      {"query": "Hiram Bingham 1911 Machu Picchu photograph", "shot_type": "archival"}
+    ]
+  },
+  "library_of_alexandria_end": {
+    "queries": ["Library of Alexandria", "Serapeum of Alexandria", "Alexandria Pompey's Pillar", "Great Library of Alexandria engraving", "Kom el-Dikka Alexandria"],
+    "keywords": ["library of alexandria", "serapeum", "pompey's pillar", "ancient alexandria", "kom el-dikka", "kom el dikka", "bibliotheca alexandrina"],
+    "exclude": ["saqqara", "virginia", "louisiana", "conference", "award ceremony", "logo of", "hypatia death", "science fair"],
+    "commons_categories": ["Library of Alexandria", "Serapeum of Alexandria"],
+    "wikidata_title": "Library of Alexandria",
+    "qid": "Q435",
+    "shot_queries": [
+      {"query": "Great Library of Alexandria O. Von Corven engraving", "shot_type": "archival"},
+      {"query": "Serapeum of Alexandria ruins", "shot_type": "wide"},
+      {"query": "Serapeum of Alexandria underground gallery", "shot_type": "interior"},
+      {"query": "Pompey's Pillar Alexandria base", "shot_type": "detail"},
+      {"query": "Ptolemy II library painting", "shot_type": "people-scale"},
+      {"query": "burning of the library at Alexandria woodcut", "shot_type": "archival"}
+    ]
+  },
+  "coelacanth_comes_back": {
+    "queries": ["Coelacanth", "Latimeria chalumnae", "coelacanth fossil", "Marjorie Courtenay-Latimer", "East London Museum coelacanth"],
+    "keywords": ["coelacanth", "latimeria", "courtenay-latimer", "actinistia"],
+    "exclude": ["toy dinosaur", "submarine", "postage stamp", "commemorative coin", "pokemon", "sculpture"],
+    "commons_categories": ["Latimeria", "Actinistia"],
+    "wikidata_title": "Coelacanth",
+    "qid": "Q59166",
+    "shot_queries": [
+      {"query": "Latimeria chalumnae museum specimen", "shot_type": "detail"},
+      {"query": "coelacanth fossil slab", "shot_type": "detail"},
+      {"query": "coelacanth fins close up", "shot_type": "detail"},
+      {"query": "coelacanth live underwater", "shot_type": "wide"},
+      {"query": "coelacanth museum exhibit", "shot_type": "interior"},
+      {"query": "Marjorie Courtenay-Latimer with coelacanth", "shot_type": "people-scale"},
+      {"query": "coelacanth 1938 sketch", "shot_type": "archival"}
+    ]
+  },
+  "betsy_ross_first_flag": {
+    "queries": ["Betsy Ross", "Betsy Ross House Philadelphia", "Birth of Our Nation's Flag Weisgerber", "Betsy Ross flag", "Francis Hopkinson portrait"],
+    "keywords": ["betsy ross", "birth of our nation's flag", "francis hopkinson"],
+    "exclude": ["franklin bridge", "hospital", "political rally", "protester", "capitol riot", "tattoo", "costume contest", "ship named"],
+    "commons_categories": ["Betsy Ross", "Betsy Ross House"],
+    "wikidata_title": "Betsy Ross",
+    "qid": "Q234952",
+    "shot_queries": [
+      {"query": "Betsy Ross showing flag to Washington painting", "shot_type": "archival"},
+      {"query": "Betsy Ross House exterior", "shot_type": "wide"},
+      {"query": "Betsy Ross House interior upholstery shop", "shot_type": "interior"},
+      {"query": "Betsy Ross thirteen star flag", "shot_type": "detail"},
+      {"query": "Betsy Ross sewing flag print", "shot_type": "people-scale"},
+      {"query": "Francis Hopkinson engraving", "shot_type": "archival"}
+    ]
+  },
+  "jefferson_giant_claw": {
+    "queries": ["Megalonyx", "Megalonyx jeffersonii skeleton", "Megalonyx claw", "Thomas Jefferson Peale portrait", "Monticello"],
+    "keywords": ["megalonyx", "giant ground sloth", "jefferson", "monticello"],
+    "exclude": ["jefferson city", "airplane", "starship", "jefferson memorial", "high school", "nickel", "jefferson davis", "starbucks", "theme park", "utah county"],
+    "commons_categories": ["Megalonyx", "Monticello"],
+    "wikidata_title": "Megalonyx",
+    "qid": "Q134380",
+    "shot_queries": [
+      {"query": "Megalonyx claw bones 1799 engraving", "shot_type": "detail"},
+      {"query": "Megalonyx skeleton mounted museum", "shot_type": "wide"},
+      {"query": "giant ground sloth hand claw", "shot_type": "detail"},
+      {"query": "Monticello entrance hall fossils", "shot_type": "interior"},
+      {"query": "Thomas Jefferson Rembrandt Peale portrait", "shot_type": "people-scale"},
+      {"query": "Wistar Megalonyx plate American Philosophical Society", "shot_type": "archival"}
+    ]
   }
 }

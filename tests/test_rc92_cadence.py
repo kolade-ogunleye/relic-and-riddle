@@ -38,7 +38,7 @@ def sim(tmp_path, monkeypatch):
 
 
 def _two(s, on=True):
-    s.db.set_setting(cadence.STATE, json.dumps({"two": on}))
+    s.db.set_setting(cadence.STATE, json.dumps({"two": on, "allowed": 2}))
 
 
 def _first(s, hour=7, topic="t00"):
@@ -123,6 +123,26 @@ def test_a_night_whose_picture_records_cannot_be_read_does_not_end_two_a_day(sim
     _two(sim, False)
     cadence.check(sim.db, sim._say)
     assert not cadence.two(sim.db)            # nor does it begin on what nobody could read
+
+
+def test_the_release_starts_at_one_a_day_and_two_come_only_by_your_switch(sim):
+    """Operator, 25 December: one Reel a day at first; two stay available on Slots."""
+    sim.db.set_setting(cadence.STATE, "{}")      # as installed: nobody touched the switch
+    cadence.check(sim.db, sim._say)
+    assert not cadence.two(sim.db) and not sim.said
+    text, rows = cadence.screen(sim.db)
+    assert "you allow one." in text and rows[0][0]["text"] == "✅ One a day"
+    cadence.set_allowed(sim.db, "2")
+    cadence.check(sim.db, sim._say)
+    assert cadence.two(sim.db) and "Two Reels a day" in sim.said[-1][2]
+
+
+def test_two_a_day_stored_without_your_switch_is_one_a_day_everywhere(sim):
+    """A record of an earlier build: the screen said one while two were made."""
+    sim.db.set_setting(cadence.STATE, json.dumps({"two": True}))
+    assert not cadence.two(sim.db)
+    sim.db.set_setting(cadence.STATE, json.dumps({"two": True, "allowed": 2}))
+    assert cadence.two(sim.db)
 
 
 def test_one_a_day_tapped_while_the_topics_are_counted_holds(sim, monkeypatch):

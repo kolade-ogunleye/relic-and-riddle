@@ -23,8 +23,8 @@ sim_module = importlib.import_module("simulate")   # the four weeks of rc92-cade
 
 NEW_AT = "2026-12-25"
 FOUND = 0.8   # of the topics looked for, how many reach nine usable pictures and six proven facts (an assumption)
-# Queued on production, as development's records of 21 to 24 December show: shipped topics, then the host's own (their
-# region and sensitivity were never assessed there, so they count as sensitive).
+# Queued on production, as development's records of 21 to 24 December show: shipped topics, then the host's own (with
+# the release's assessment of their region and sensitivity).
 SHIPPED = ["angkor", "lalibela", "nan_madol", "odessa_catacombs", "palenque", "unfinished_obelisk_aswan",
            "amber_room_heist"]
 HOST = {"nebra_sky_disc_star_map": "The Nebra Sky Disc", "caligula_lake_nemi_ships": "Caligula's Lake Nemi Mega-Ships",
@@ -34,24 +34,23 @@ HOST = {"nebra_sky_disc_star_map": "The Nebra Sky Disc", "caligula_lake_nemi_shi
         "longyou_caves": "The Longyou Caves", "sanxingdui_bronzes": "The Sanxingdui Bronzes"}
 
 
-def queue(assessed=False):
-    bank = json.loads((ROOT / "data/topics/topic_bank.json").read_text(encoding="utf-8"))["topics"]
+def queue():
+    shipped = json.loads((ROOT / "data/topics/topic_bank.json").read_text(encoding="utf-8"))
+    bank, assessed = shipped["topics"], shipped["assessments"]["topics"]
     new = [t for t in bank if (t.get("added") or {}).get("at") == NEW_AT]
     old = [t for t in bank if t["id"] in SHIPPED]
     host = [{"id": i, "title": title, "sub_theme": f"Host theme {n}", "hook": "Why was it built?", "location": {},
              "key_facts": ["a", "b", "c", "d", "e"], "sources": [{"url": "https://source.example/record"}],
-             "region_group": "unclassified",
-             "sensitivity": [] if assessed else ["Editorial sensitivity assessment pending"]}
+             "region_group": assessed[i]["region_group"], "sensitivity": assessed[i]["sensitivity"]}
             for n, (i, title) in enumerate(HOST.items())]
     return old + new + host   # the host's own topics come after the shipped ones, as read_bank gives them
 
 
 class Order(sim_module.Sim):
-    """Sim with this queue, prepared by the night's own shares and order. `assessed`: the host's own topics judged
-    not sensitive."""
+    """Sim with this queue, prepared by the night's own shares and order."""
 
-    def __init__(self, work, seed=1, assessed=False, **kw):
-        topics = queue(assessed)
+    def __init__(self, work, seed=1, **kw):
+        topics = queue()
         sim_module.topics = lambda n, sensitive: topics
         super().__init__(work, ready=0, **kw)
         from src import anniversaries, topic_intake as ti
@@ -106,8 +105,7 @@ class Order(sim_module.Sim):
 def main(days=60):
     logging.disable(logging.WARNING)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-        for name, kw in (("One Reel a day", {"one": True}), ("Up to two Reels a day", {}),
-                         ("Up to two a day, the host's ten topics assessed as not sensitive", {"assessed": True})):
+        for name, kw in (("One Reel a day (as released)", {"one": True}), ("Up to two Reels a day", {})):
             sim_module.START = datetime(2026, 12, 28, 0, 0, tzinfo=sim_module.ABT)
             sim = Order(Path(work) / "s", days=days, **kw).run()
             info = {t["id"]: t for t in sim.db.list_all_topics()}

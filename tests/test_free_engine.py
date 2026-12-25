@@ -108,7 +108,13 @@ def openalex(monkeypatch):
     import requests
 
     from src import free_evidence
-    state = SimpleNamespace(answers=[], asked=[], slept=[], now=1000.0)
+    from datetime import UTC, datetime, timedelta
+    state = SimpleNamespace(answers=[], asked=[], slept=[], now=datetime.now(UTC))
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return state.now
 
     def get(url, **kwargs):
         state.asked.append(url)
@@ -117,10 +123,15 @@ def openalex(monkeypatch):
 
     def sleep(seconds):
         state.slept.append(seconds)
-        state.now += seconds
+        state.now += timedelta(seconds=seconds)
     monkeypatch.setattr(requests, "get", get)
-    monkeypatch.setattr(free_evidence, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: state.now))
-    monkeypatch.setattr(free_evidence, "_openalex_held_until", 0.0)
+    state.later = lambda seconds: setattr(state, "now", state.now + timedelta(seconds=seconds))
+    monkeypatch.setattr(free_evidence, "time", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(free_evidence, "datetime", Clock)
+    monkeypatch.setattr(free_evidence, "_openalex_held_until", None)
+    monkeypatch.setattr(free_evidence, "_openalex_waited", False)
+    monkeypatch.setattr(free_evidence, "_openalex_store", None)
+    monkeypatch.setattr(free_evidence, "_openalex_reader", None)
     return state
 
 
@@ -140,9 +151,9 @@ def test_an_openalex_refusal_is_logged_and_its_wait_respected(openalex, caplog):
     with caplog.at_level("WARNING", logger="src.free_evidence"):
         assert fetch_openalex_scholarly_evidence("Antikythera mechanism") == ([], [])
     assert "OpenAlex refused a search (HTTP 429)" in caplog.text and "7200 s" in caplog.text
-    openalex.now += 7199                                              # another sheet of this process, inside the wait
+    openalex.later(7199)                                              # another sheet of this process, inside the wait
     assert fetch_openalex_scholarly_evidence("Roman concrete") == ([], []) and len(openalex.asked) == 1
-    openalex.now += 2
+    openalex.later(2)
     openalex.answers = [(200, {"results": [OPENALEX_WORK]}, {})]
     assert fetch_openalex_scholarly_evidence("Antikythera mechanism")[0] and openalex.slept == []
 
@@ -151,14 +162,50 @@ def test_openalex_refused_twice_or_without_a_wait_rests_and_another_error_is_log
     from src.free_evidence import fetch_openalex_scholarly_evidence
     openalex.answers = [(429, OPENALEX_REFUSAL, {}), (429, OPENALEX_REFUSAL, {})]
     assert fetch_openalex_scholarly_evidence("a") == ([], []) and len(openalex.asked) == 2   # never a third time
-    openalex.now += 601                                               # at least ten minutes' rest (hold_seconds)
+    openalex.later(601)                                               # at least ten minutes' rest (hold_seconds)
     openalex.answers = [(503, {}, {})]
     assert fetch_openalex_scholarly_evidence("b") == ([], []) and len(openalex.asked) == 3   # no wait named: not again
-    openalex.now += 601
+    openalex.later(601)
     openalex.answers = [(500, {}, {})]
     with caplog.at_level("WARNING", logger="src.free_evidence"):
         assert fetch_openalex_scholarly_evidence("c") == ([], [])
     assert "OpenAlex answered HTTP 500" in caplog.text
+
+
+def test_a_process_waits_for_openalex_once_however_many_sheets_it_builds(openalex):
+    """Review of rc92, finding 2: every sheet waited out its own refusal (three sheets: 321 seconds)."""
+    from src.free_evidence import fetch_openalex_scholarly_evidence
+    refusal, answer = (429, OPENALEX_REFUSAL, {}), (200, {"results": [OPENALEX_WORK]}, {})
+    openalex.answers = [refusal, answer, refusal]
+    assert fetch_openalex_scholarly_evidence("Antikythera mechanism")[0] and openalex.slept == [35]
+    assert fetch_openalex_scholarly_evidence("b") == ([], []) and openalex.slept == [35]      # refused: no second wait
+    assert fetch_openalex_scholarly_evidence("c") == ([], []) and len(openalex.asked) == 3    # held: not asked
+
+
+def test_an_openalex_hold_is_every_processs_and_never_wikimedias(openalex, monkeypatch, tmp_path):
+    """Review of rc92, finding 2: the hold was kept in the process that met it; each new process asked again."""
+    from src import asset_pipeline, commons, db, free_evidence
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "pipeline.db")
+    db.PipelineDatabase(db.DB_PATH)
+    asset_pipeline.register_holds()
+    openalex.answers = [(429, {}, {"Retry-After": "7200"})]
+    assert free_evidence.fetch_openalex_scholarly_evidence("a") == ([], []) and len(openalex.asked) == 1
+    monkeypatch.setattr(free_evidence, "_openalex_held_until", None)  # another process: only the store is shared
+    assert free_evidence.openalex_held() is not None
+    assert free_evidence.fetch_openalex_scholarly_evidence("b") == ([], []) and len(openalex.asked) == 1
+    assert commons.wikimedia_held() == [] and asset_pipeline.rate_limit_hold() is None
+    openalex.later(7201)
+    openalex.answers = [(200, {"results": [OPENALEX_WORK]}, {})]
+    assert free_evidence.fetch_openalex_scholarly_evidence("Antikythera mechanism")[0]
+
+
+def test_other_processes_leave_openalex_alone_while_one_waits(openalex):
+    from src import free_evidence
+    kept = []
+    free_evidence._openalex_store = kept.append
+    openalex.answers = [(429, OPENALEX_REFUSAL, {}), (200, {"results": []}, {})]
+    free_evidence.openalex_works(free_evidence.OPENALEX_WORKS)
+    assert len(kept) == 1 and 34 <= (openalex.now - kept[0]).total_seconds() + 34 <= 36     # its 34 s, before the sleep
 
 
 def test_interactive_calls_wait_briefly_and_never_bill_on_a_timeout(monkeypatch):

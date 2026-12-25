@@ -204,7 +204,7 @@ def test_the_met_comes_after_commons_open_licences_and_before_its_share_alike(mo
     assert who == ["commons", "commons", "met", "met"]                                     # filled: no share-alike pass
     assert len(titles) == 4 and sum("The Met" in t for t in titles) == 2
     titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=6, met=1, name="u")
-    assert len(titles) == 6 and sum("The Met" in t for t in titles) == 2                   # CC BY-SA only fills the rest
+    assert len(titles) == 6 and sum("The Met" in t for t in titles) == 2  # CC BY-SA only fills the rest
     assert [name for name, _ in asked].count("met") == 2
 
 

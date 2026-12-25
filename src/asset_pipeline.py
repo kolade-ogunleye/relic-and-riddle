@@ -84,6 +84,7 @@ FETCH_TAIL_LINES = 15     # its last lines (per-candidate skips, the summary) ar
 # tree (lander ruling R3): kept as a database setting, so the daemon, a run it starts and a restarted daemon all hold
 # it, and taken with this process's own commons hold (a Telegram Fetch is made in the daemon's process).
 RATE_LIMIT_SETTING = "wikimedia-rate-limit-until"   # UTC ISO time
+OPENALEX_HOLD_SETTING = "openalex-rate-limit-until"   # the same for OpenAlex (free_evidence)
 _held_until: datetime | None = None   # the same hold in this process, should the database refuse it
 
 
@@ -145,10 +146,10 @@ def clean_stored_hold() -> None:
         log.warning("The stored rate limit hold could not be checked: %s", e)
 
 
-def _stored_hold() -> datetime | None:
-    """The shared hold's end (capped: _capped_hold): read-only, with a short timeout (commons asks at each Wikimedia
-    request). A database that cannot be read holds nothing more than this process's own hold; that is said once per
-    process."""
+def _stored_hold(setting: str = RATE_LIMIT_SETTING) -> datetime | None:
+    """A shared hold's end (Wikimedia's, or `setting`'s; capped: _capped_hold): read-only, with a short timeout (commons
+    asks at each Wikimedia request). A database that cannot be read holds nothing more than this process's own hold;
+    that is said once per process."""
     global _hold_read_warned
     import sqlite3
 
@@ -159,8 +160,7 @@ def _stored_hold() -> datetime | None:
     try:
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=HOLD_READ_TIMEOUT)
         try:
-            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?",
-                               (RATE_LIMIT_SETTING,)).fetchone()
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?", (setting,)).fetchone()
         finally:
             conn.close()
     except sqlite3.Error as e:
@@ -205,12 +205,20 @@ def _store_hold(until: datetime) -> None:
         log.warning("The rate limit hold could not be kept: %s", e)
 
 
+def _store_openalex_hold(until: datetime) -> None:
+    """Keeps an OpenAlex hold's end for every process; the later end wins (free_evidence keeps its own on an error)."""
+    _hold_database().set_setting(OPENALEX_HOLD_SETTING, max(
+        t for t in (until, _stored_hold(OPENALEX_HOLD_SETTING)) if t is not None).isoformat())
+
+
 def register_holds() -> None:
     """rc88 fix round 2 (ruling 1): a Wikimedia 429 met anywhere in a process that imports this module (the daemon's
     Telegram Fetch, a run's beat images, Wikipedia and Wikidata reads, the fetch script) is kept for every process,
-    and each of them asks Wikimedia nothing while it lasts (commons.share_holds)."""
-    from . import commons
+    and each of them asks Wikimedia nothing while it lasts (commons.share_holds). OpenAlex's refusals are kept the same
+    way, apart from Wikimedia's (free_evidence.share_openalex_hold)."""
+    from . import commons, free_evidence
     commons.share_holds(_store_hold, _stored_hold)
+    free_evidence.share_openalex_hold(_store_openalex_hold, lambda: _stored_hold(OPENALEX_HOLD_SETTING))
 
 
 def rate_limit_hold(now=None) -> datetime | None:

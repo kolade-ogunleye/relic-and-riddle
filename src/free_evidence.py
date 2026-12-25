@@ -16,6 +16,8 @@ import html
 import logging
 import re
 import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
@@ -120,8 +122,40 @@ def _topic_words(text: str) -> set:
 
 
 OPENALEX_WORKS = "https://api.openalex.org/works"
-OPENALEX_MAX_WAIT = 90   # seconds a sheet waits out a refusal, once; a longer wait ends the question for this process
-_openalex_held_until = 0.0   # time.monotonic() before which OpenAlex is asked nothing
+OPENALEX_MAX_WAIT = 90   # seconds a process waits out a refusal, once in its life
+_openalex_held_until: datetime | None = None   # when this process's own hold on OpenAlex ends
+_openalex_waited = False   # this process has waited out its one refusal
+# One hold for every process of the host, as Wikimedia's is (commons.share_holds): asset_pipeline.register_holds gives
+# a store and a reader of the hold's end.
+_openalex_store: Callable[[datetime], None] | None = None
+_openalex_reader: Callable[[], datetime | None] | None = None
+
+
+def share_openalex_hold(store: Callable[[datetime], None], reader: Callable[[], datetime | None]) -> None:
+    global _openalex_store, _openalex_reader
+    _openalex_store, _openalex_reader = store, reader
+
+
+def openalex_held() -> datetime | None:
+    """When the hold on OpenAlex ends, this process's or one another process met; None when there is none."""
+    ends = [_openalex_held_until]
+    if _openalex_reader is not None:
+        try:
+            ends.append(_openalex_reader())
+        except Exception as e:  # noqa: BLE001 - this process's own hold still applies
+            log.warning("The shared OpenAlex hold could not be read: %s", e)
+    return max((end for end in ends if end is not None and end > datetime.now(UTC)), default=None)
+
+
+def _hold_openalex(seconds: int) -> None:
+    """OpenAlex is asked nothing for `seconds`, by any process of this host."""
+    global _openalex_held_until
+    _openalex_held_until = datetime.now(UTC) + timedelta(seconds=seconds)
+    if _openalex_store is not None:
+        try:
+            _openalex_store(_openalex_held_until)
+        except Exception as e:  # noqa: BLE001 - this process still holds it
+            log.warning("The OpenAlex hold could not be shared: %s", e)
 
 
 def _openalex_wait(r: requests.Response) -> int | None:
@@ -138,32 +172,40 @@ def _openalex_wait(r: requests.Response) -> int | None:
     return int(text) if text.isascii() and text.isdigit() and len(text) <= 9 else None
 
 
-def _openalex_works(query: str, max_works: int) -> list[dict]:
-    """The works OpenAlex answers for `query`; [] when it does not answer, which is logged. A refusal for load (429,
-    503) is asked once more after the wait it names, when that is at most OPENALEX_MAX_WAIT; otherwise, or refused
-    again, nothing is asked of it by this process until the wait is over (commons.hold_seconds: at least 10 minutes)."""
-    global _openalex_held_until
-    if time.monotonic() < _openalex_held_until:
-        log.info("OpenAlex not asked: it asked us to slow down, and its wait is not over.")
+def openalex_works(url: str) -> list[dict]:
+    """The works OpenAlex lists at `url` (OPENALEX_WORKS with a search or a filter); [] when it does not answer, which
+    is logged. Every question to OpenAlex goes through here.
+
+    A refusal for load (429, 503) holds OpenAlex for every process of this host (share_openalex_hold): for the wait it
+    names, when that is at most OPENALEX_MAX_WAIT and this process has not waited before, and it is then asked once
+    more; otherwise, or refused again, for commons.hold_seconds (its wait, at least 10 minutes, at most 24 hours).
+    Bound: a process waits once in its life, so OpenAlex can add at most 107 seconds to it in all (two answers of 8
+    seconds and a wait of 91), however many questions it has; any later refusal costs one answer and no wait."""
+    global _openalex_waited
+    if held := openalex_held():
+        log.info("OpenAlex not asked: it asked us to slow down, until %s UTC.", held.strftime("%d %b %H:%M:%S"))
         return []
-    url = f"{OPENALEX_WORKS}?search={quote(query)}&per-page={max_works}"
     headers = dict(PLAIN_HEADERS)   # no contact: OpenAlex does not require one
     r = requests.get(url, headers=headers, timeout=8)
     if r.status_code in (429, 503):
         wait = _openalex_wait(r)
-        if wait is not None and wait <= OPENALEX_MAX_WAIT:
+        if wait is not None and wait <= OPENALEX_MAX_WAIT and not _openalex_waited:
+            _openalex_waited = True
             log.info("OpenAlex refused a search (HTTP %d); asked once more after the %d s it named.", r.status_code,
                      wait)
+            _hold_openalex(wait)
             time.sleep(wait + 1)
+            if openalex_held():   # another process met a longer one meanwhile
+                return []
             r = requests.get(url, headers=headers, timeout=8)
     if r.status_code in (429, 503):
         hold = commons.hold_seconds(_openalex_wait(r) or "", "OpenAlex")
-        _openalex_held_until = time.monotonic() + hold
-        log.warning("OpenAlex refused a search (HTTP %d): no scholarly evidence for this sheet, and nothing more is "
-                    "asked of it for %d s.", r.status_code, hold)
+        _hold_openalex(hold)
+        log.warning("OpenAlex refused a search (HTTP %d): no scholarly evidence from it, and nothing more is asked of "
+                    "it for %d s.", r.status_code, hold)
         return []
     if r.status_code != 200:
-        log.warning("OpenAlex answered HTTP %d: no scholarly evidence for this sheet.", r.status_code)
+        log.warning("OpenAlex answered HTTP %d: no scholarly evidence from it.", r.status_code)
         return []
     return r.json().get("results", [])
 
@@ -178,7 +220,7 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
     wanted = _topic_words(query)
     quotes, sources = [], []
     try:
-        for w in _openalex_works(query, max_works):
+        for w in openalex_works(f"{OPENALEX_WORKS}?search={quote(query)}&per-page={max_works}"):
             title = w.get("title") or ""
             doi = w.get("doi") or ""
             abstract_inverted = w.get("abstract_inverted_index") or {}

@@ -321,7 +321,14 @@ def readiness_text(images: List[Dict[str, Any]], need: int = MIN_SCENE_IMAGES) -
         parts.append(f"{r['weak']} weak")
     if r["rights_held"]:
         parts.append(rights_held_text(r["rights_held"]))
-    return ", ".join(parts) + f": {r['usable']} of {need} usable"
+    return ", ".join(parts) + f": {needs_text(r['usable'], need)}"
+
+
+def needs_text(usable: int, need: int = MIN_SCENE_IMAGES) -> str:
+    """The one wording of the picture rule on every screen: 'has 4, needs at least 9 usable pictures'."""
+    if usable >= need:
+        return f"{usable} usable pictures, at least {need} needed"
+    return f"has {usable}, needs at least {need} usable pictures"
 
 
 def rights_held_text(held: dict[str, int]) -> str:
@@ -538,7 +545,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                                         f"{len(images)} ({usable_note})"
                                         + ("" if approved else "; held: " + "; ".join(
                                             holds + ([] if video_ready(kept)
-                                                     else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
+                                                     else [f"fewer than the at least {MIN_SCENE_IMAGES} usable pictures a video needs"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=current.get("rejected_by_review", []) + dropped)
             save_credits(topic_dir, current)

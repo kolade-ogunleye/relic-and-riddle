@@ -286,7 +286,7 @@ def test_8_a_named_render_refused_for_its_photos_is_listed_in_jobs_with_its_reas
     assert rc == 0, (tmp_path / "r.json").read_text()
     assert not db.list_recent_runs(limit=5)                       # no run row: nothing selects or books from it
     screen = _jobs_screen(db)
-    assert f"Render {topic['title']} · did not start" in screen and "8 of 9 usable" in screen
+    assert f"Render {topic['title']} · did not start" in screen and "has 8, needs at least 9 usable pictures" in screen
     assert "Nothing was made or spent" in screen
 
 

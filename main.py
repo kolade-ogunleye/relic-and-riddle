@@ -634,7 +634,7 @@ class PipelineCoordinator:
                       or (t.get("priority") or 0) > 0]
             if failed:
                 try:
-                    _notice(self, "🖼 <b>Topics skipped: not enough photos a video can use</b>\n\n"
+                    _notice(self, "🖼 <b>Topics skipped: a video needs at least 9 usable pictures</b>\n\n"
                                 + "\n".join(f"• {html.escape(t.get('title') or t['id'])}: {html.escape(why)}"
                                             for t, why in failed[:8]), section="info", key="photos-skipped")
                 except Exception as e:

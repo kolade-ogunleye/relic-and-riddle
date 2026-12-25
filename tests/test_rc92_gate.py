@@ -42,6 +42,7 @@ def world(db, tmp_path, monkeypatch):
         monkeypatch.setattr(module, "ASSETS_DIR", assets)
     monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
     monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_fetch_rate_limited", False)
     monkeypatch.setattr(commons, "_held_until", {})
     monkeypatch.setattr(ap, "_fetch", lambda *a, **k: pytest.fail("a picture search this test does not expect"))
     monkeypatch.setattr(ap, "ensure_pool", lambda topic, assets_dir=None, beats=None, refresh=False, documentary=False:
@@ -75,18 +76,18 @@ def _edit(world, tid, **fields):
 def test_eight_pictures_wait_and_nine_with_six_facts_join_by_themselves(world):
     world.facts(A)
     world.pictures(A, 8)
-    assert (world.state(A).kind, world.state(A).why) == (ti.SHORT, "8 of 9 usable pictures")
+    assert (world.state(A).kind, world.state(A).why) == (ti.SHORT, "Has 8, needs at least 9 usable pictures")
     world.pictures(A, 9)                      # nothing else is done: no button, no stored status
     assert world.state(A).ready and world.db.get_topic_by_id(A)["status"] == "queued"
 
 
 def test_five_facts_wait_and_the_reason_is_facts_not_pictures(world):
     world.pictures(A)
-    assert world.state(A).why == "Pictures ready: facts not proven yet"
+    assert world.state(A).why == "Pictures ready: needs at least 6 proven facts"
     world.facts(A, 5)
     assert world.state(A).kind == ti.FACTS
     fact_sheet.note_rebuild_refused(A, "only 5 facts")
-    assert world.state(A).failed and world.state(A).why == "Pictures ready: too few proven facts"
+    assert world.state(A).failed and world.state(A).why == "Pictures ready: research found too few, it needs at least 6 proven facts"
     world.facts(A, 6)
     assert world.state(A).ready
 
@@ -102,7 +103,7 @@ def test_an_old_sheet_and_one_under_older_rules_still_prove_the_facts(world):
     ("never", ti.UNMEASURED, "Pictures not looked for yet"),
     ("unapproved", ti.APPROVE, "Enough pictures: waiting for approval"),
     ("unchecked", ti.APPROVE, "Its pictures are not checked yet"),
-    ("rights", ti.RIGHTS, "0 of 9 usable pictures; 13 held back for rights"),
+    ("rights", ti.RIGHTS, "Has 0, needs at least 9 usable pictures; 13 held back for rights"),
     ("identity", ti.IDENTITY, "Its subject page is not confirmed"),
     ("damaged", ti.UNREADABLE, "Its picture record cannot be read")])
 def test_each_reason_is_said_in_plain_words(world, case, kind, words):
@@ -422,7 +423,7 @@ def test_queue_shows_the_two_lists_each_waiting_topic_with_its_reason(world):
     text, _ = _queue(world.db, world.assets)
     assert "📋 <b>Queue</b> · 1 ready · 2 waiting" in text and "🎯 <b>Next:</b> 2. Topic 2" in text
     assert "<b>Waiting</b> · 2" in text and "Wikipedia only" in text
-    assert "3. Topic 3\n    <i>⏳ 2 of 9 usable pictures</i>" in text
+    assert "3. Topic 3\n    <i>⏳ Has 2, needs at least 9 usable pictures</i>" in text
     assert "1. Topic 1\n    <i>⏳ Pictures not looked for yet</i>" in text
 
 
@@ -453,7 +454,7 @@ def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):
     monkeypatch.setattr(control, "_add_topic_to_bank", lambda db, title, **k: (A, "", {}))
     handle = control.make_command_handler(world.db, lambda: None, lambda **kw: "", assets_dir=world.assets)
     text, buttons = handle("add", "Topic 1")
-    assert "joins the queue once 9 usable pictures are found and its facts are proven" in text
+    assert "joins the queue with at least 9 usable pictures and at least 6 proven facts" in text
     assert "to topic queue!" not in text
     labels = [b["text"] for row in buttons for b in row]
     assert "🔎 Find its pictures now" in labels and max(map(len, labels)) <= 28

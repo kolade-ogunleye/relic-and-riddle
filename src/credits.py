@@ -2110,7 +2110,7 @@ def _approve_set(topic_dir: Path, min_images: int) -> str:
         raise ValueError(f"No fetched images for {topic_dir.name}.")
     credits = load_credits(topic_dir)
     if len(credits["images"]) < min_images:
-        raise ValueError(f"Only {len(credits['images'])} images; need {min_images}. Re-run the fetcher to refill.")
+        raise ValueError(f"Only {len(credits['images'])} images; it needs at least {min_images} usable pictures. Re-run the fetcher to refill.")
     from . import photo_pool
     photo_pool.refresh(topic_dir, credits["images"])
     diversity = photo_pool.assess(credits["images"])

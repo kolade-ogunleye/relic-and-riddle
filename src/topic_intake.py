@@ -1,5 +1,5 @@
-"""Whether a topic counts as queued (the intake gate, rc92): 9 usable, approved pictures and a fact sheet of at least 6
-proven facts. Any other topic waits, with its reason, and joins by itself once the reason is gone.
+"""Whether a topic counts as queued (the intake gate, rc92): at least 9 usable, approved pictures and a fact sheet of
+at least 6 proven facts. Any other topic waits, with its reason, and joins by itself once the reason is gone.
 
 The answer is worked out each time from the picture record and the fact sheet on this host (no network, no model); no
 status is stored, so a release before this one reads the same database and queue. Pictures are judged by
@@ -107,12 +107,14 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
     unchecked ones the run looks at first), else what they wait for."""
     from .asset_pipeline import pool_readiness
-    from .image_review import rights_held_text
+    from .image_review import needs_text, rights_held_text
     r = pool_readiness(topic_id, assets_dir)
     credits = _record(topic_id, assets_dir)
 
     def says(kind: str, why: str) -> Intake:
         return Intake(kind, r["usable"], r["need"], why)
+    needs = needs_text(r["usable"], r["need"])
+    needs = needs[0].upper() + needs[1:]
     if r["ready"] or r["pending"]:
         return replace(says(IN, ""), pending=not r["ready"])
     if r["usable"] >= r["need"]:
@@ -124,8 +126,8 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     if last_complete_search(credits) is None:
         return says(UNMEASURED, "Pictures not looked for yet")
     if r["rights_short"]:
-        return says(RIGHTS, f"{r['usable']} of {r['need']} usable pictures; {rights_held_text(r['rights_held'])}")
-    return says(SHORT, f"{r['usable']} of {r['need']} usable pictures")
+        return says(RIGHTS, f"{needs}; {rights_held_text(r['rights_held'])}")
+    return says(SHORT, needs)
 
 
 def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
@@ -149,6 +151,7 @@ def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
 
 # ------------------------------------------------------------------ facts
 
+FACTS_NEEDED = "at least 6 proven facts"   # fact_sheet.MIN_VERIFIED_FACTS, in the screens' words
 AUTHORITY, WIKIPEDIA_ONLY = "Backed by an authority", "Wikipedia only"
 
 
@@ -193,10 +196,10 @@ def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | 
                 sheet, topic, fact_sheet.MIN_VERIFIED_FACTS):
             return replace(seen, authority=authority(sheet))
         if fact_sheet.rebuild_refused_recently(topic["id"]):
-            return replace(seen, kind=FACTS, why="Pictures ready: too few proven facts", failed=True)
+            return replace(seen, kind=FACTS, why=f"Pictures ready: research found too few, it needs {FACTS_NEEDED}", failed=True)
     except Exception as e:  # noqa: BLE001 - as an unreadable sheet: its facts are not proven
         log.warning("The facts of %s could not be judged: %s", topic.get("id"), e)
-    return replace(seen, kind=FACTS, why="Pictures ready: facts not proven yet")
+    return replace(seen, kind=FACTS, why=f"Pictures ready: needs {FACTS_NEEDED}")
 
 
 # ------------------------------------------------------------------ choosing

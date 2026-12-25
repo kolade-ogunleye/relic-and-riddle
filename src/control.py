@@ -405,8 +405,8 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
 
 
 # What an added topic is told (rc92): it is not queued yet, and what makes it so
-JOINS = (f"⏳ It joins the queue once {MIN_SCENE_IMAGES} usable pictures are found and its facts are proven; a nightly "
-         "check looks for them.")
+JOINS = (f"⏳ It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
+         "nightly check looks for them.")
 
 
 def _added_buttons(topic_id: str) -> list[list[dict[str, str]]]:
@@ -479,9 +479,9 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
             if d.name in holds:
                 held.append(f"{label} · {html.escape(holds[d.name])}")
         elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
-            from .image_review import rights_held_text
+            from .image_review import needs_text, rights_held_text
             rights = rights_held_text(r["rights_held"])   # its own name: `held` is the list above (rc86 A2)
-            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {rights}" if rights else ""))
+            short.append(f"{label} · {needs_text(r['usable'])}" + (f" · {rights}" if rights else ""))
         elif n >= MIN_SCENE_IMAGES:
             review.append(label)
         else:
@@ -493,7 +493,7 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
     if review:
         lines += ["", "<b>To review</b> · <code>/photos N review</code>"] + shown_and_more(review)
     if short:
-        lines += ["", f"<b>Short of {MIN_SCENE_IMAGES} photos a video can use</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
+        lines += ["", f"<b>Short of at least {MIN_SCENE_IMAGES} usable pictures</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
     if unreadable:
         lines += ["", f"<b>Photo credits unreadable</b> · {len(unreadable)}"] + shown_and_more(unreadable)
     if documentary:
@@ -581,7 +581,7 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
         lines.append(html.escape(rights_held_text(r["rights_held"])) + ": a video may not use them. "
                      "Upload or fetch photos whose author and licence are recorded.")
     # The count the run checks, and what is short (production 2026-10-28: "2 Topic, 4 Context" failed at start).
-    lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else f"Short for a video (need {MIN_SCENE_IMAGES}): ")
+    lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else "Short for a video: ")
                  + html.escape(readiness_text(images)) + ".")
     doc = documentary_photos(topic_dir.name, images)
     if doc:   # a documentary candidate: what its 16:9 documentary needs at its target length
@@ -3574,7 +3574,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         return f"🟢 Ready to render · {r['unchecked']} photos get their check first" + doc
                     held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
                     if cr.get("reviewed") or r["rights_short"]:
-                        return (f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
+                        from .image_review import needs_text
+                        return (f"🟠 {needs_text(r['usable']).capitalize()}"
                                 + (f" · {held} held back for rights" if held else ""))
                     elif imgs:
                         return "🟡 Needs image review"
@@ -4921,7 +4922,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                      + (f" · {doc}" if doc else "")
                      for n, t, count, mark, doc in shown]
             text = ("🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
-                    + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ too few a video can use (need {MIN_SCENE_IMAGES}) {counts['⛔']}\n\n"
+                    + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ fewer than at least {MIN_SCENE_IMAGES} usable pictures {counts['⛔']}\n\n"
                     + "\n".join(lines))
             numbers = [{"text": str(n), "callback_data": f"{'imagehelp' if count is None else 'review'}:{topic_ref(t['id'])}"}
                        for n, t, count, _, _ in shown]

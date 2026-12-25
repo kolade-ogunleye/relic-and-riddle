@@ -286,7 +286,7 @@ def test_the_count_the_sheet_the_caption_credit_and_the_ledger_read_the_confirme
         return json.loads(ledger.read_text(encoding="utf-8"))["assets"][0]
 
     # held: not counted, said on the sheet, unverified at render
-    assert "0 of 9 usable" in asset_pipeline.not_ready_reason("t", assets)
+    assert "has 0, needs at least 9 usable pictures" in asset_pipeline.not_ready_reason("t", assets)
     assert "10 held back for rights (licence not confirmed at source)" in control.review_caption(folder)
     assert ledger_record()["rights_status"] == "unverified"
 
@@ -295,7 +295,7 @@ def test_the_count_the_sheet_the_caption_credit_and_the_ledger_read_the_confirme
     record = credits.load_credits(folder)
     # readiness: image_review.readiness (asset_pipeline.pool_readiness, not_ready_reason, the run's pre-check)
     assert image_review.readiness(record["images"], record["reviewed"])["usable"] == 10
-    assert "10 of 9 usable" in asset_pipeline.not_ready_reason("t", assets)
+    assert "10 usable pictures, at least 9 needed" in asset_pipeline.not_ready_reason("t", assets)
     # the photo sheet: control.review_caption (its held line is gone; its licences line counts the credits)
     caption = control.review_caption(folder)
     assert "held back for rights" not in caption and "A video can use 10 of them" in caption

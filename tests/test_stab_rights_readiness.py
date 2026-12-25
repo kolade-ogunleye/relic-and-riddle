@@ -68,7 +68,7 @@ def test_a_clean_commons_set_is_ready_and_its_text_is_unchanged(tmp_path):
     assert pipeline().pool_ready("t", tmp_path) is True
     r = image_review.readiness(images)
     assert r["rights_held"] == {} and r["usable"] == 9
-    assert image_review.readiness_text(images) == "9 topic photos, 0 context: 9 of 9 usable"
+    assert image_review.readiness_text(images) == "9 topic photos, 0 context: 9 usable pictures, at least 9 needed"
 
 
 def test_the_video_never_takes_a_photo_held_for_rights_in_a_mixed_set():
@@ -79,7 +79,7 @@ def test_the_video_never_takes_a_photo_held_for_rights_in_a_mixed_set():
     r = image_review.readiness(clean + held)
     assert r["ready"] and r["rights_held"] == {"author unknown": 4}
     assert image_review.readiness_text(clean + held).endswith(
-        "4 held back for rights (author unknown): 9 of 9 usable")
+        "4 held back for rights (author unknown): 9 usable pictures, at least 9 needed")
     context = [commons(i, vision_review={**YES, "shows_topic": "partly"}) for i in range(20, 24)]
     assert all(not rights_gap(im) for im in image_review.reserve_photos(context + [
         unknown_author(30) | {"relevance": 0, "vision_review": {**YES, "shows_topic": "partly"}}]))
@@ -126,7 +126,7 @@ def test_the_photo_screens_name_the_photos_held_back(tmp_path):
     from src import control
     save_pool(tmp_path / "t", [unknown_author(i) for i in range(1, 14)], reviewed=False)
     listing = control.images_text(tmp_path)
-    assert "0 of 9 usable · 13 held back for rights (author unknown)" in listing
+    assert "has 0, needs at least 9 usable pictures · 13 held back for rights (author unknown)" in listing
     assert "To review" not in listing   # a review cannot clear them
     caption = control.review_caption(tmp_path / "t")
     assert "13 held back for rights (author unknown): a video may not use them." in caption
@@ -158,7 +158,7 @@ def test_an_unreviewed_set_with_enough_clean_photos_still_waits_for_review_on_ev
     queue = handler("queue", "all")
     queue = queue[0] if isinstance(queue, tuple) else queue
     assert "🟡 Needs image review" in queue
-    assert "🟠 Short of usable photos (0 of 9) · 10 held back for rights" in queue
+    assert "🟠 Has 0, needs at least 9 usable pictures · 10 held back for rights" in queue
     picker, _ = handler("reviewpick", "0")
     marks = {line.split(" · ")[1]: line[0] for line in picker.splitlines() if " · " in line and "#" in line}
     assert marks == {"Ok": "⚠", "Held": "⛔"}

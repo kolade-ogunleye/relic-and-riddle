@@ -269,3 +269,19 @@ def test_a_line_whose_commons_search_is_too_busy_still_asks_the_museums(net, mon
     monkeypatch.setattr("src.museum_sources.cached_search", lambda query, *a, **k: asked.append(query) or [])
     _beat_images(tmp_path)
     assert asked == ["Pavlopetri harbour"]
+
+
+def test_with_a_limit_of_zero_the_ideas_screen_and_the_button_say_it_is_switched_off(db, monkeypatch):
+    """The review: "The $0.00 monthly cap is reached ... it opens again next month" was never going to be true."""
+    from src import control
+    from src.operator_jobs import Refusal
+    proposer = _ideas(monkeypatch)
+    monkeypatch.setattr(proposer, "BANK", db.topic_bank_file)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 0.0)
+    with pytest.raises(Refusal, match=r"switched off: the monthly limit for heavy AI tasks is \$0"):
+        proposer.propose(db)
+    text, _ = control.make_command_handler(db, lambda: None, lambda **kw: "")("cideas", "")
+    assert "Research is switched off" in text and "One press costs" not in text
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)
+    text, _ = control.make_command_handler(db, lambda: None, lambda **kw: "")("cideas", "")
+    assert "One press costs about $0.10" in text

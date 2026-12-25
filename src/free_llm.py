@@ -375,6 +375,9 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy") -> R:
     fails after it was paid for. FreeQuotaUnavailable, before anything is asked, once the cap is spent or is zero."""
     from .db import PipelineDatabase
     spent, cap = _paid_spend(task_class), _paid_cap(task_class)
+    if cap <= 0:
+        raise FreeQuotaUnavailable(f"This is switched off: the monthly limit for {task_class} AI tasks is $0 "
+                                   f"(PAID_FALLBACK_{task_class.upper()}_MONTHLY_USD). Nothing was asked.")
     if spent >= cap:
         raise FreeQuotaUnavailable(f"The ${cap:.2f} monthly cap for {task_class} AI tasks is reached (${spent:.2f} "
                                    "spent). Nothing was asked; it opens again next month.")

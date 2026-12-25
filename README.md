@@ -69,7 +69,7 @@ Posting slots (one Reel a day, alternating between 12:00 and 19:00, `REEL_POST_T
 | **Quality audit & release** | [`src/video_qa.py`](src/video_qa.py), [`src/release.py`](src/release.py) | `QualityAuditor` measures loudness, graphic/narration sync, graphic freezes, caption contrast and clearance, plus the carousel, stories, thumbnails and policy. Self-healing: scene defects a different picture fixes (graphic out of sync, looping, blank, over the captions) and the vision check's picture mismatches go back to the scene planner for up to two corrected renders (three passes). The release gate binds the audit to the master's hash. |
 | **Human approval** | [`src/telegram_bot.py`](src/telegram_bot.py), [`src/control.py`](src/control.py) | Review card with a 720p preview, covers, transcript and fact notes, with **Approve**, **Reject** and **Regenerate** buttons. Only configured approver IDs in the configured chat can act; every action is audit-logged. |
 | **Publishing & slots** | [`src/publisher.py`](src/publisher.py), [`src/post_schedule.py`](src/post_schedule.py) | Upload-Post first, then the direct Instagram Graph and Facebook Page Reels APIs. With `POST_SCHEDULING=true`, approved Reels are booked into the next free slot and posted when due, by the daemon or the bot (one process posts at a time). |
-| **Operations** | [`src/ops.py`](src/ops.py), [`src/privacy.py`](src/privacy.py), [`src/policy_watch.py`](src/policy_watch.py), [`src/maintenance.py`](src/maintenance.py) | Secret-masked console and rotating `logs/pipeline.log`, live credential probes (`health --live`), face privacy on archival imagery, heartbeat and dead-man's-switch ping, weekly Meta policy check, test-gated dependency updates. |
+| **Operations** | [`src/ops.py`](src/ops.py), [`src/policy_watch.py`](src/policy_watch.py), [`src/maintenance.py`](src/maintenance.py) | Secret-masked console and rotating `logs/pipeline.log`, live credential probes (`health --live`), heartbeat and dead-man's-switch ping, weekly Meta policy check, test-gated dependency updates. |
 
 ---
 
@@ -107,8 +107,8 @@ pip install -r requirements.txt
 
 ### 3. Optional tools
 * **Real-ESRGAN (Windows):** the portable [realesrgan-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN/releases) build in `tools/realesrgan/realesrgan-ncnn-vulkan.exe`.
-* **YuNet face detector (face blur):** opencv_zoo's `face_detection_yunet_2023mar.onnx` saved as `tools/yunet.onnx`.
-  Without it the blur falls back to the Haar cascade, logs a warning once and caches no result.
+* **YuNet face detector (the visual critic only, a check run by hand on test renders):** opencv_zoo's
+  `face_detection_yunet_2023mar.onnx` saved as `tools/yunet.onnx`. No run needs it.
 * Every file under `tools/` is listed with its source, licence, converter and sha256 in
   [`tools/MANIFEST.json`](tools/MANIFEST.json); licences are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 * **Map data (Natural Earth, public domain):** `tools/` is gitignored, so a fresh clone or a deploy from

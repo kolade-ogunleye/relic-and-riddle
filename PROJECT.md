@@ -189,7 +189,6 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/post_schedule.py` | When each kind of post goes out (POST_TIMEZONE, US Eastern by default). |
 | `src/posting_view.py` | The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on its own line |
 | `src/prevoice_lines.py` | Each narration sentence against the photos the video can show, before the paid voice (audit 2026-10-28). |
-| `src/privacy.py` | Automated human face de-identification & privacy compliance for documentary media. |
 | `src/probe.py` | /ask: answers "why did the system do X?" from the records of the run you mean. |
 | `src/process_state.py` | Read-only worker identity checks |
 | `src/prompt_fence.py` | Quoted material (web evidence, research notes, archive captions) reaches a model as data, never as instructions. |

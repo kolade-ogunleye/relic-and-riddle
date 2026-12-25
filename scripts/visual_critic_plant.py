@@ -303,7 +303,7 @@ def plant(set_dir: Path, base_report: Path, out: Path, per_class: int = 10, face
         img[y0:y1, x0:x1] = reg * 0.3 + tone * 0.7
         emit("contrast", k, e, np.clip(img, 0, 255).astype(np.uint8), rec_of(rp), f"ground of {fld['field']} blended to {tone.tolist()}")
 
-    # face_overlap: a real face under a field, the glyphs kept on top. Only a face the pipeline's model sees where
+    # face_overlap: a real face under a field, the glyphs kept on top. Only a face the critic's model sees where
     # it is pasted counts as planted (the detector's own recall is YuNet's, not the critic's): faces and sizes are
     # tried in turn until one is seen there.
     faces = _real_faces(per_class, faces_from) if faces_from else []

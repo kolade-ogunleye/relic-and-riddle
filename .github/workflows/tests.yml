@@ -137,7 +137,7 @@ jobs:
           tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP/ffmpeg" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
           echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
       - name: YuNet face model (opencv_zoo, MIT, docs/sources.md; SHA-256 verified)
-        # the pipeline's face model (tools/ is gitignored): the critic's and the privacy blur's face tests run on it
+        # the face model (tools/ is gitignored): the visual critic's face tests run on it
         # in CI instead of skipping (QF-136); pinned to an opencv_zoo commit, and the hash is checked
         run: |
           set -euo pipefail

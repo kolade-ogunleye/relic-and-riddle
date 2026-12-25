@@ -1,13 +1,10 @@
 """QF-90: THIRD_PARTY_NOTICES.md names every package production installs with the licence pip-licenses reports,
-tools/MANIFEST.json records each model's source, licence, converter and sha256, and a missing YuNet model is
-logged once and never leaves a cached blur (the copy is _partial)."""
+and tools/MANIFEST.json records each model's source, licence, converter and sha256."""
 import hashlib
 import json
-import logging
 import shutil
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -112,52 +109,9 @@ def test_the_upscaler_hash_agrees_with_the_docs_and_the_deploy_script():
     assert yunet in (ROOT / "docs" / "sources.md").read_text(encoding="utf-8")
 
 
-def test_the_notices_name_every_model_and_the_bundled_detectors():
+def test_the_notices_name_every_model_and_what_comes_with_the_host():
     text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     for f in _manifest():
         assert f"`{f['file']}`" in text
-    for needed in ("haarcascade_frontalface_alt2.xml", "Intel License Agreement", "Tesseract", "Apache-2.0",
-                   "fonts/licenses", "data/nlp/en_core_web_sm"):
+    for needed in ("Tesseract", "Apache-2.0", "fonts/licenses", "data/nlp/en_core_web_sm"):
         assert needed in text, needed
-
-
-@pytest.fixture
-def no_yunet(tmp_path, monkeypatch):
-    from src import privacy
-    monkeypatch.setattr(privacy, "MODEL_PATH", tmp_path / "missing" / "yunet.onnx")
-    monkeypatch.setattr(privacy, "_yunet_missing_said", False)
-    monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "cache")
-    return privacy
-
-
-def test_a_missing_yunet_model_is_logged_once(no_yunet, caplog):
-    with caplog.at_level(logging.WARNING, logger="src.privacy"):
-        assert no_yunet._get_yunet(64, 64) is None
-        assert no_yunet._get_yunet(128, 128) is None
-    said = [r for r in caplog.records if "YuNet face model" in r.getMessage()]
-    assert len(said) == 1 and "no result is cached" in said[0].getMessage()
-
-
-def test_a_missing_yunet_model_marks_the_answer_incomplete(no_yunet):
-    status = {}
-    no_yunet.detect_human_faces(np.full((64, 64, 3), 128, np.uint8), status=status)
-    assert status["complete"] is False
-
-
-def test_a_blur_made_without_yunet_is_not_cached(no_yunet, tmp_path, monkeypatch):
-    import cv2
-
-    class Cascade:
-        def detectMultiScale(self, gray, **kwargs):
-            return [(40, 40, 60, 60)]
-    monkeypatch.setattr(no_yunet, "_get_cascade", lambda: Cascade())
-    monkeypatch.setattr(no_yunet, "_local_verdict", lambda img, box, score: True)
-    monkeypatch.setattr(no_yunet, "FACE_PRIVACY_ENABLED", True)
-    monkeypatch.setattr(no_yunet, "is_artwork", lambda path: False)
-    monkeypatch.setattr(no_yunet, "looks_like_art", lambda path: False)
-    photo = tmp_path / "visitor.jpg"
-    cv2.imwrite(str(photo), np.full((200, 200, 3), 128, np.uint8))
-    out = no_yunet.blur_human_faces(photo)
-    assert out.name.endswith("_partial.png") and out.is_file()
-    assert no_yunet.blur_human_faces(photo) == out    # rebuilt each time: never read back as a cache
-    assert not [p for p in (tmp_path / "cache").iterdir() if not p.name.endswith("_partial.png")]

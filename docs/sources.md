@@ -141,9 +141,9 @@ https://ai.google.dev/gemini-api/docs/pricing
   Elizabeth Tower was dropped (rc85 comparators, 2026-12-20).
 
 ## Local model files (checked 2026-11-15, QF-136)
-The visual critic (src/visual_critic.py) adds no model: it reuses the pipeline's face model, and its text checks
-shape the bundled fonts (fonts/, licences in fonts/licenses) with Pillow's raqm layout.
-- YuNet face detector, `tools/yunet.onnx` (privacy blur, visual critic): opencv_zoo
+The visual critic (src/visual_critic.py) reads one face model, and its text checks shape the
+bundled fonts (fonts/, licences in fonts/licenses) with Pillow's raqm layout.
+- YuNet face detector, `tools/yunet.onnx` (visual critic): opencv_zoo
   `models/face_detection_yunet/face_detection_yunet_2023mar.onnx`
   (https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), MIT License ("Copyright (c) 2020
   Shiqi Yu", the folder's LICENSE file). sha256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`,

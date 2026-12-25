@@ -159,6 +159,17 @@ restoration. Keep only one production bot poller active.
 After a rollback from rc89 to rc88, dismiss any open item that says a run or a new version waits for Wikimedia, and
 requeue the topics Queue shows as "its last run is over": rc88 does not know a run that waited.
 
+**Faces are no longer blurred (rc91).** Photos are shown as their source published them (`docs/privacy.md`).
+
+- The settings `FACE_PRIVACY_ENABLED`, `FACE_PRIVACY_SKIN_THRESHOLD`, `FACE_VERIFY_CLOUD`,
+  `FACE_VERIFY_CLOUD_AMBIGUOUS` and `FACE_THOROUGH_CHECK` are read by nothing. Lines left in `.env` do no harm.
+- Leave `cache/privacy` where it is: runs and booked carousels made by rc90 or earlier show its copies.
+  `python -m src.retention --caches` lists what nothing uses any more.
+- A run made earlier and resumed or rendered again shows its photos unblurred, except in an AI motion clip already
+  paid for, which is used again as it is.
+- Before a rollback to rc90 or rc89 keep `tools/yunet.onnx` on the host: their release check and blur need it. They
+  blur faces again in what they make. Resuming there a run made by rc91 can buy its motion clip again (one clip).
+
 [Backup and restore](backup.md) documents encrypted snapshots, independent key
 custody and isolated drills. The managed service uses the custom OneDrive API
 folder, protected spool and separate encrypted cache. Desktop sync fallback is
@@ -424,7 +435,7 @@ it can use), which the deployer retries later instead of refusing the tag. In or
 | --- | --- | --- |
 | disk | 5 GB free on the application's volume and the temporary folder's, before anything runs (the pipeline's own pre-flight minimum) | disk exhaustion |
 | settings | `src/config.py` loaded as production loads it (the application root's `.env`, `RELIC_ENVIRONMENT=production`), every setting parsing, and the pre-flight's own offline list of settings the daemon cannot start without (`PreFlightHealthChecker.offline_missing`) plus a voice key; a failure names the setting and the code line, never a value | production's own settings |
-| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the SHA-256 of the upscaler model and of every file `tools/MANIFEST.json` marks required (`tools/yunet.onnx`, the privacy blur's face detector). Before the imports, so a missing FriBiDi is named here. And git, for the pinned tests (below) | a missing native library or file |
+| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the SHA-256 of the upscaler model and of every file `tools/MANIFEST.json` marks required (none today). Before the imports, so a missing FriBiDi is named here. And git, for the pinned tests (below) | a missing native library or file |
 | imports | every module under `src/` and `main.py` | a missing native library (FriBiDi: `src.video_composer` did not import), a setting that stops an import (`FONT_NAME`: named by the code line that refuses it) |
 | tests | the pinned tests of `scripts/release_check_tests.txt` in one serial pytest process, its temporary folder removed afterwards, without the variables the launcher sets for the daemon (`RELIC_ENVIRONMENT`, `RELIC_APP_ROOT`, the deploy and receipt paths), as the suite runs on CI: settings isolation, the real-state guard (junctions, the real database and folders), Windows locks, ACLs and DXGI, the backup, the runtime contract, the release gate | settings, file-system and identity differences |
 

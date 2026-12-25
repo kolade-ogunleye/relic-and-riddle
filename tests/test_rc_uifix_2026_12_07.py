@@ -445,7 +445,7 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
     Image.new("RGB", (20, 20), "green").save(stage / carousel_lazy.SHEET)
     Image.new("RGB", (20, 20), "green").save(stage / "carousel" / "carousel_slide_01.jpg")
 
-    def draw(run_dir, payload_, generator, auditor, in_use=None):     # the drawing's own billed call
+    def draw(run_dir, payload_, generator, auditor, in_use=None, approved=False):   # the drawing's own billed call
         with llm.task("scene_plan"):                                    # as scene_planner.plan_scenes labels it
             db.record_llm_usage("model (paid fallback)", 10, 10, 0, 0.014, task="paid-fallback:heavy")
         return {"slides": {"carousel": [{"name": "carousel_slide_01.jpg"}]}, "alts": {"carousel": ["A slide."]}}

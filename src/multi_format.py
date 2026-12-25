@@ -1603,14 +1603,15 @@ class MultiFormatGenerator:
     # block only; no pill, badge outline or box anywhere (operator, 2026-10-28: no slide chrome). Sizes are design
     # px on the 1080-wide canvas, drawn through _px.
     KEY_TOP, KEY_BOTTOM, KEY_BOTTOM_FB, KEY_GAP = 169, 1306, 1213, 18
+    KEY_BOTTOM_CREDIT = 1181    # a photo card's text foot: its photo's credit stands under it
     MARGIN = 84
     # The Facebook cover's side inset, design px: the 2:3 hero tile's centre crop starts 90 design px (120 at 1440) in
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
     # The photo band's least height: a two-line deck's kicker line. The band ends at the stack's top wherever that lies
     # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both.
-    SPLIT_PHOTO_H = 800
-    SPLIT_PHOTO_H_FB = 707
+    SPLIT_PHOTO_H = 799     # one less than the even share: rounded, 800 took a pixel, and a stat's number a step
+    SPLIT_PHOTO_H_FB = 706
 
     # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
     # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
@@ -1624,11 +1625,17 @@ class MultiFormatGenerator:
         SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
         if not facebook:
             return cls.SPLIT_PHOTO_H
-        return cls.SPLIT_PHOTO_H_FB_LADDER if archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H_FB
+        first = cls.SPLIT_PHOTO_H_FB_LADDER if archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H_FB
+        if getattr(_render_state, "foot_credit", False):
+            first -= cls.KEY_BOTTOM_FB - cls.KEY_BOTTOM_CREDIT
+        return first
 
     @classmethod
     def key_line(cls, facebook: bool) -> int:
-        """The line (design px) a copy's text stacks end on."""
+        """The line (design px) a copy's text stacks end on. A Facebook photo card draws its photo's credit under its
+        text (fb_photo_card, _render_state.foot_credit), so there it ends at KEY_BOTTOM_CREDIT."""
+        if facebook and getattr(_render_state, "foot_credit", False):
+            return cls.KEY_BOTTOM_CREDIT - cls.KEY_GAP
         return (cls.KEY_BOTTOM_FB if facebook else cls.KEY_BOTTOM) - cls.KEY_GAP
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):

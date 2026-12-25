@@ -488,6 +488,8 @@ def test_the_switched_off_cta_share_rule_is_bases_pixels(monkeypatch, tmp_path, 
     share line, drawn with the form unset, equal base's pixels (fixture rendered at a9de76b3, the stream's base) to
     the pixel, so a refactor of shared drawing code cannot shift shipped pixels unnoticed."""
     from src.multi_format import MultiFormatGenerator
+    # rc92: the text stands lower, over other rows of the photograph; on base's own line the pixels are base's
+    monkeypatch.setattr(MultiFormatGenerator, "KEY_BOTTOM", 1181)
     monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
     # layout c8 (2026-12-01, lander ruling R2): the full-bleed path's pixels (it ships for a trusted subject region
     # clear of the stack; an untrusted photo is drawn in separated zones, tests/test_layout_c8_r2.py)

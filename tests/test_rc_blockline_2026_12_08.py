@@ -13,12 +13,15 @@ from pathlib import Path
 from test_ui01e_review_panel import a_review, answers, caption, deliver, labels, make_bot, rows, tap
 from test_ui01e_review_panel import clean_chat as clean_chat   # the clean chat (autouse there)
 
+from src.story_retired import without_checks
+
 RUN52 = Path(__file__).resolve().parent / "fixtures" / "rc_blockline" / "release_report.json"
 
 
 def _report(blocking=()):
-    """Run #52's report; `blocking` names further checks turned to fail (with a finding of their own)."""
-    report = json.loads(RUN52.read_text(encoding="utf-8"))
+    """Run #52's report; `blocking` names further checks turned to fail (with a finding of their own). An earlier
+    release's: its check of the Story pictures is read no more (src/story_retired.py)."""
+    report = without_checks(json.loads(RUN52.read_text(encoding="utf-8")))
     for check in report["checks"]:
         if check["name"] in blocking:
             check["status"] = "fail"

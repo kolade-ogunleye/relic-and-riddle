@@ -45,7 +45,7 @@ def _frame(vc, tmp_path, fields, draw):
     boxes = draw(d)
     p = tmp_path / "frame.png"
     im.save(p)
-    return vc.Frame(name="frame.png", kind="still", size=(W, H), deliverable="story", image=p,
+    return vc.Frame(name="frame.png", kind="still", size=(W, H), deliverable="none", image=p,
                     expect=[{"field": n, "text": t, "truth": "recipe"} for n, t in fields],
                     elements=[{"name": n, "box": list(b)} for n, b in boxes], overlap_rule=True)
 
@@ -111,8 +111,8 @@ def test_a_records_expectation_that_disagrees_with_its_recipe_fails(tmp_path):
     Image.new("RGB", (W, H), "black").save(s / "f.png")
     (s / "f.record.json").write_text(json.dumps({
         "frame": "f.png", "kind": "still", "size": [W, H],
-        "expect": [{"field": "line1", "text": "THE DOME", "truth": "recipe"}],
-        "recipe": {"kind": "story", "slide": {"line1": "THE VAULT"}, "index": 0, "count": 3},
+        "expect": [{"field": "heading", "text": "THE DOME", "truth": "recipe"}],
+        "recipe": {"kind": "carousel", "card": {"heading": "THE VAULT"}, "index": 0, "total": 7},
         "elements": []}), encoding="utf-8")
     f = vc.discover(s)[0]
     assert [e["text"] for e in f.expect] == ["THE VAULT"]

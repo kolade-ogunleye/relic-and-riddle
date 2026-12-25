@@ -802,10 +802,6 @@
    "seconds": 63.46,
    "skipped": 0
   },
-  "tests/test_layout_c8_r10.py": {
-   "seconds": 7.92,
-   "skipped": 0
-  },
   "tests/test_layout_c8_r2.py": {
    "seconds": 16.47,
    "skipped": 0
@@ -1234,7 +1230,7 @@
    "seconds": 2.13,
    "skipped": 0
   },
-  "tests/test_qf126c_story_tasl_credit.py": {
+  "tests/test_qf126c_tasl_credit.py": {
    "seconds": 105.1,
    "skipped": 0
   },
@@ -1564,10 +1560,6 @@
   },
   "tests/test_qf79_script_inventory.py": {
    "seconds": 0.02,
-   "skipped": 0
-  },
-  "tests/test_qf80_story_poll_frame.py": {
-   "seconds": 2.38,
    "skipped": 0
   },
   "tests/test_qf81_lazy_carousels.py": {
@@ -1930,12 +1922,8 @@
    "seconds": 0.12,
    "skipped": 0
   },
-  "tests/test_story_credits_2026_10_29.py": {
+  "tests/test_photo_credits_2026_10_29.py": {
    "seconds": 13.17,
-   "skipped": 0
-  },
-  "tests/test_story_gold_2026_11_01.py": {
-   "seconds": 0.51,
    "skipped": 0
   },
   "tests/test_story_motion_colour_2026_10_29.py": {
@@ -2142,7 +2130,6 @@
  "tests": {
   "tests/test_archive_film_e2e.py::test_a_cc_by_film_needs_its_creator_named_to_pass": 15.13,
   "tests/test_archive_film_e2e.py::test_an_approved_film_is_cut_whole_passes_the_rights_check_and_is_credited": 15.16,
-  "tests/test_audit_gaps_2026_10_28.py::test_a_surgical_revision_long_only_on_a_story_slide_is_shortened_not_rewritten": 4.36,
   "tests/test_audit_gaps_2026_10_28.py::test_an_older_edit_never_replaces_a_newer_one_held": 3.56,
   "tests/test_bait_emoji_units_2026_10_29.py::test_a_number_cards_text_ends_above_the_caption_gap[one]": 18.45,
   "tests/test_bait_emoji_units_2026_10_29.py::test_a_number_cards_text_ends_above_the_caption_gap[second]": 17.31,
@@ -2158,7 +2145,6 @@
   "tests/test_brand_overhaul_2026_10_29.py::test_carousel_stacks_end_on_the_shared_line[immersive]": 2.41,
   "tests/test_brand_overhaul_2026_10_29.py::test_end_card_lines_measure_on_its_last_frame": 102.72,
   "tests/test_brand_overhaul_2026_10_29.py::test_number_card_fits_the_box_and_measures_on_the_graded_frame": 19.22,
-  "tests/test_brand_overhaul_2026_10_29.py::test_story_frame_layout_contrast_and_safe_box": 3.0,
   "tests/test_brand_overhaul_2026_10_29.py::test_timeline_four_events_one_line_labels_above_the_caption_band": 8.57,
   "tests/test_brand_system.py::test_each_runtime_token_changes_what_its_renderer_draws[band.body_gap_tall]": 2.61,
   "tests/test_brand_system.py::test_each_runtime_token_changes_what_its_renderer_draws[masthead.colour_light]": 3.43,
@@ -2475,7 +2461,6 @@
   "tests/test_carousel_chrome_2026_10_28.py::test_facebooks_grid_copy_never_says_swipe_on_a_slide": 43.78,
   "tests/test_carousel_chrome_2026_10_28.py::test_no_slide_chrome_on_either_copy": 45.94,
   "tests/test_carousel_chrome_2026_10_28.py::test_nothing_lies_under_instagrams_counter_and_every_check_passes": 32.28,
-  "tests/test_carousel_chrome_2026_10_28.py::test_story_frames_carry_no_arrow": 2.92,
   "tests/test_carousel_content_2026_10_28.py::test_a_dry_run_records_alt_text_first_comment_and_facebooks_four": 68.62,
   "tests/test_carousel_content_2026_10_28.py::test_a_run_drawn_before_the_record_reuses_the_other_copys_photos": 90.28,
   "tests/test_carousel_content_2026_10_28.py::test_a_stat_slide_shows_the_cards_own_figure_and_no_verified_badge": 30.34,
@@ -2492,7 +2477,6 @@
   "tests/test_carousel_content_2026_10_28.py::test_every_photo_that_needs_credit_is_credited_in_the_caption": 45.41,
   "tests/test_carousel_content_2026_10_28.py::test_facebook_gets_the_cover_two_content_slides_and_the_closing_slide": 89.38,
   "tests/test_carousel_content_2026_10_28.py::test_no_slide_states_a_qualifier_its_card_does_not": 112.16,
-  "tests/test_carousel_content_2026_10_28.py::test_upload_post_gets_alt_text_per_photo_for_carousels_and_none_for_stories": 87.96,
   "tests/test_carousel_facebook.py::test_facebook_copy_has_no_swipe_cue_or_counter": 11.74,
   "tests/test_carousel_facebook.py::test_instagram_copy_has_no_slide_chrome_either": 10.55,
   "tests/test_cgate_c6_2026_11_28.py::test_a_hand_over_on_a_frame_is_read_on_the_burst_the_master_shows_on_either_clock[avtb]": 3.64,
@@ -2609,7 +2593,6 @@
   "tests/test_freeze_c5_plates.py::test_a_real_ground_at_the_gate_floor_records_its_ceiling_and_never_lengthens_the_scrim": 5.5,
   "tests/test_freeze_c5_plates.py::test_text_on_a_photo_band_reads_at_seven_to_one_on_the_worst_ground": 9.08,
   "tests/test_freeze_c5_plates.py::test_the_default_roles_need_no_palette_check_and_a_weak_palette_is_refused_when_configured": 37.38,
-  "tests/test_freeze_c5_plates.py::test_the_hook_frame_draws_its_pointer_where_the_design_laid_it": 2.5,
   "tests/test_freeze_c5_plates.py::test_the_hook_grade_out_holds_the_hue_to_the_ledgers_bound_on_the_corpus_grounds": 21.83,
   "tests/test_freeze_c5_plates.py::test_the_seven_to_one_target_never_deepens_a_band_or_moves_a_label": 7.89,
   "tests/test_freeze_c6_masthead.py::test_a_cover_with_a_short_first_row_takes_the_stacked_form_at_the_same_size[False]": 2.27,
@@ -2856,7 +2839,6 @@
   "tests/test_graphics_16x9_2026_11_02.py::test_vertical_count_up_figure_is_measured_as_one_element_on_gold_rock[94-104M years ago]": 12.29,
   "tests/test_graphics_16x9_2026_11_02.py::test_vertical_section_ruler_also_reaches_300": 3.14,
   "tests/test_heading_r7.py::test_a_non_content_body_keeps_the_ladder": 2.43,
-  "tests/test_heading_r7.py::test_a_story_title_is_never_drawn_under_the_ruled_floor": 2.38,
   "tests/test_heading_r7.py::test_every_drawn_heading_is_a_form_the_engine_issued": 4.1,
   "tests/test_heading_r7.py::test_the_body_hangs_from_the_headings_last_baseline_by_one_gap": 3.51,
   "tests/test_heading_r7.py::test_the_end_screen_kicker_takes_the_one_gate[bone]": 3.34,
@@ -2885,13 +2867,9 @@
   "tests/test_lane_c_cycle4_line_rule.py::test_the_pass_changes_only_the_bursts_it_records_and_their_sentence[voynich_manuscript]": 3.01,
   "tests/test_lane_c_cycle4_line_rule.py::test_the_pass_keeps_every_word_its_order_and_its_timing[amber_room_heist]": 2.04,
   "tests/test_lane_c_cycle4_line_rule.py::test_the_record_goes_where_the_caption_records_go": 3.92,
-  "tests/test_layout_c8_r10.py::test_every_story_frame_that_draws_a_photo_carries_the_credit_its_licence_asks_for[0]": 2.2,
-  "tests/test_layout_c8_r10.py::test_every_story_frame_that_draws_a_photo_carries_the_credit_its_licence_asks_for[1]": 2.48,
-  "tests/test_layout_c8_r10.py::test_the_release_gate_holds_a_sequence_whose_photo_frame_lost_its_credit": 3.24,
   "tests/test_layout_c8_r2.py::test_a_carousel_slide_carries_its_layout_record_and_its_stack_is_clear_of_the_drawn_subject": 3.8,
   "tests/test_layout_c8_r2.py::test_a_trusted_box_clear_of_the_stack_keeps_the_full_bleed_slide": 6.44,
   "tests/test_layout_c8_r2.py::test_an_untrusted_photograph_puts_the_stack_on_ink_below_the_band_edge_never_over_the_picture[cover]": 2.25,
-  "tests/test_layout_c8_r3.py::test_a_trusted_subject_the_text_and_credit_clear_keeps_the_full_bleed_story": 3.71,
   "tests/test_layout_c8_r6.py::test_a_zoned_story_frame_over_the_budget_withholds_its_body_and_lifts_the_band_edge": 2.21,
   "tests/test_layout_c8_r6.py::test_the_wide_end_screen_draws_its_text_column_on_an_ink_zone_and_records_the_photo_zone": 183.85,
   "tests/test_layout_c8_r8.py::test_a_stack_that_cannot_clear_shrinks_the_photo_zone_the_one_ruled_fallback[colossal_stat-card2]": 6.9,
@@ -3007,15 +2985,6 @@
   "tests/test_qf115_startup_pool_count.py::test_the_dashboard_line_is_drawn_again_with_the_count[True]": 2.34,
   "tests/test_qf116_ci_ffmpeg.py::test_ffmpeg_on_path_is_the_dev_prod_release_with_what_src_uses": 3.15,
   "tests/test_qf116_ci_ffmpeg.py::test_the_lists_name_every_filter_src_uses_without_a_binary": 3.1,
-  "tests/test_qf126c_story_tasl_credit.py::test_a_booked_story_with_an_older_credit_says_why_first_and_keeps_the_whole_reason_on_details": 3.88,
-  "tests/test_qf126c_story_tasl_credit.py::test_a_frame_drawn_before_the_page_id_was_known_is_still_complete": 3.98,
-  "tests/test_qf126c_story_tasl_credit.py::test_a_frame_whose_credit_takes_more_than_its_lines_is_a_release_problem": 4.08,
-  "tests/test_qf126c_story_tasl_credit.py::test_a_photo_whose_credit_cannot_be_set_whole_is_not_used": 3.26,
-  "tests/test_qf126c_story_tasl_credit.py::test_every_credit_judged_to_fit_is_drawn_without_error_in_every_pool": 76.47,
-  "tests/test_qf126c_story_tasl_credit.py::test_the_complete_credit_sits_in_the_story_box_under_the_text_on_a_white_photo": 2.52,
-  "tests/test_qf126c_story_tasl_credit.py::test_the_development_photos_whose_short_lines_crashed_draw_their_frames": 2.77,
-  "tests/test_qf126c_story_tasl_credit.py::test_the_lookup_for_page_ids_is_made_for_the_candidates_and_recorded_for_the_run": 3.68,
-  "tests/test_qf126c_story_tasl_credit.py::test_the_source_is_the_shortest_official_address_when_the_run_knows_the_page_id": 3.97,
   "tests/test_qf127_voice_licence_gate.py::test_every_upload_of_a_masters_audio_goes_through_the_one_gate": 14.95,
   "tests/test_qf127_voice_licence_gate.py::test_the_live_probe_does_not_count_a_working_free_tier_key": 14.01,
   "tests/test_qf127_voice_licence_gate.py::test_the_live_probe_says_an_unread_plan_as_unread_not_as_an_empty_balance": 7.0,
@@ -3060,7 +3029,6 @@
   "tests/test_qf136_visual_critic.py::test_contrast_is_measured_on_the_pixels_whatever_the_record_says": 4.56,
   "tests/test_qf136_visual_critic.py::test_fields_whose_inks_cross_are_an_overlap": 63.83,
   "tests/test_qf136_visual_critic.py::test_record_text_that_is_not_the_truth_is_a_record_mismatch": 5.42,
-  "tests/test_qf136_visual_critic.py::test_text_under_the_story_interface_names_the_platforms": 5.5,
   "tests/test_qf136_visual_critic.py::test_the_gate_never_scores_writes_only_outside_the_set_and_repeats_itself": 36.07,
   "tests/test_qf136_visual_critic.py::test_the_whole_field_passes_and_its_box_comes_from_the_pixels": 5.51,
   "tests/test_qf137_photo_count_isolation.py::test_a_test_starts_with_the_count_a_new_process_has": 5.5,
@@ -3156,8 +3124,6 @@
   "tests/test_qf56_photo_merit.py::test_screening_marks_no_protected_photo_and_no_twin_of_a_refused_one[last1-changes1]": 2.06,
   "tests/test_qf56_photo_merit.py::test_unchecked_screen_processes_every_batch_without_changing_human_approval": 4.0,
   "tests/test_qf65c_illustration_stills.py::test_a_carousel_draws_its_slides_on_real_photos_only_and_never_reuses_a_match_showing_one": 8.6,
-  "tests/test_qf65c_illustration_stills.py::test_a_real_hero_still_serves_a_story_whose_scene_stills_are_all_illustrations": 2.28,
-  "tests/test_qf65c_illustration_stills.py::test_a_story_never_falls_back_to_an_illustrated_hero_or_draws_a_copy_of_one": 2.25,
   "tests/test_qf71_quiet_notifications.py::test_no_needs_you_call_site_is_sent_silent": 7.5,
   "tests/test_qf73_topic_bank.py::test_a_carousel_without_a_slot_is_one_item_under_its_bookings_key": 2.12,
   "tests/test_qf73_topic_bank.py::test_a_plain_carousel_post_anyway_displaces_is_shown_and_said_truthfully": 3.37,
@@ -3170,7 +3136,6 @@
   "tests/test_qf73b_carousel_spacing.py::test_a_spacing_item_closes_when_its_carousel_expires": 2.59,
   "tests/test_qf73b_carousel_spacing.py::test_a_spacing_item_closes_when_its_carousel_posts": 3.48,
   "tests/test_qf73b_carousel_spacing.py::test_every_needs_you_sender_carries_its_item_key_and_none_calls_alert_with_a_group": 9.8,
-  "tests/test_qf80_story_poll_frame.py::test_the_sequence_is_hook_and_reveal_with_no_poll_room": 2.15,
   "tests/test_qf81_lazy_carousels.py::test_a_carousel_drawn_at_its_slot_by_the_real_renderer_never_shows_an_ai_made_photo": 24.15,
   "tests/test_qf83_shorts_follow.py::test_a_composed_reel_ends_on_the_bridge_with_its_follow[clean loop (default)]": 36.55,
   "tests/test_qf83_shorts_follow.py::test_a_composed_reel_ends_on_the_bridge_with_its_follow[follow switched on]": 39.85,
@@ -3256,7 +3221,6 @@
   "tests/test_qf88_accessibility_gates.py::test_the_flash_count_stays_incremental[in_turn_long-frame-1.5-21]": 2.5,
   "tests/test_qf88_accessibility_gates.py::test_the_flash_count_stays_incremental[sub_band_checker_20-sub_band_checker-3.0-80]": 7.41,
   "tests/test_qf88_accessibility_gates.py::test_the_same_parts_kept_flashing_fail": 2.5,
-  "tests/test_qf94_glyph_fallback.py::test_a_story_frame_credited_to_an_author_no_face_draws_needs_review_naming_the_frame": 2.06,
   "tests/test_qf94_glyph_fallback.py::test_build_subtitles_records_a_caption_word_no_face_draws_under_captions[1920-1080]": 9.12,
   "tests/test_qf99_text_calls_send_thinking.py::test_every_gemini_or_groq_text_call_passes_an_effort_on": 15.71,
   "tests/test_quality_ceiling.py::test_multi_template_carousel_generation": 25.37,
@@ -3335,11 +3299,8 @@
   "tests/test_r3_social_2026_11_02.py::test_every_body_length_meets_the_one_line_frame_and_ends_on_the_shared_bottom_line[1]": 2.38,
   "tests/test_r3_social_2026_11_02.py::test_every_body_length_meets_the_one_line_frame_and_ends_on_the_shared_bottom_line[2]": 2.58,
   "tests/test_r3_social_2026_11_02.py::test_every_body_length_meets_the_one_line_frame_and_ends_on_the_shared_bottom_line[4]": 4.2,
-  "tests/test_r3_social_2026_11_02.py::test_every_frame_sets_its_kicker_at_one_top_y": 2.54,
   "tests/test_r3_social_2026_11_02.py::test_instagram_content_headlines_take_the_two_tone_treatment": 4.88,
   "tests/test_r3_social_2026_11_02.py::test_kickers_and_the_masthead_are_planned_with_a_margin": 2.09,
-  "tests/test_r3_social_2026_11_02.py::test_no_poll_room_is_written_now_the_poll_frame_is_cut": 2.72,
-  "tests/test_r3_social_2026_11_02.py::test_slides_and_frames_draw_the_typeset_glyphs": 2.81,
   "tests/test_r3_social_2026_11_02.py::test_the_closing_slide_puts_its_gold_on_an_ink_band_over_a_warm_photo": 7.08,
   "tests/test_r3_social_2026_11_02.py::test_the_facebook_copy_writes_its_collage_report_marked_advisory": 27.98,
   "tests/test_r3_social_2026_11_02.py::test_the_platform_contrast_flags_are_kept_per_element_in_still_layout": 18.34,
@@ -3716,7 +3677,6 @@
   "tests/test_r4_graphics_2026_11_02.py::test_wide_timeline_spans_never_collide_are_never_dropped_and_everything_is_title_safe[three_xxl]": 27.25,
   "tests/test_r4_graphics_2026_11_02.py::test_wide_timeline_spans_never_collide_are_never_dropped_and_everything_is_title_safe[two_line]": 6.27,
   "tests/test_r4_graphics_2026_11_02.py::test_wide_timeline_spans_never_collide_are_never_dropped_and_everything_is_title_safe[two_xl]": 4.68,
-  "tests/test_r4_social_2026_11_02.py::test_a_busy_ground_gets_a_deeper_scrim_and_a_flat_one_does_not": 2.48,
   "tests/test_r4_social_2026_11_02.py::test_instagrams_swipe_strip_runs_across_the_seam_and_facebook_draws_none": 38.39,
   "tests/test_r4_social_2026_11_02.py::test_redrawing_slide_two_moves_slide_ones_strip_with_it": 27.81,
   "tests/test_r4_social_2026_11_02.py::test_the_facebook_cover_keeps_its_text_inside_the_hero_tiles_crop": 3.75,
@@ -4519,12 +4479,9 @@
   "tests/test_signed_records_2026_11_03.py::test_the_long_9x16_myth_sets_at_84_px_or_more_and_the_ground_below_is_the_photo": 8.18,
   "tests/test_still_layout_2026_10_28.py::test_a_cut_off_finding_redraws_once_then_is_minor_if_it_persists": 4.7,
   "tests/test_still_layout_2026_10_28.py::test_accented_headings_and_titles_never_overlap_the_line_below_or_above": 36.02,
-  "tests/test_still_layout_2026_10_28.py::test_antikythera_story_text_and_a_long_line_stay_whole_inside_the_story_box": 4.66,
   "tests/test_still_layout_2026_10_28.py::test_carousel_badges_and_headers_never_overlap": 164.58,
   "tests/test_still_layout_2026_10_28.py::test_richat_cover_draws_its_tagline_inside_the_square_in_every_style": 4.91,
-  "tests/test_still_layout_2026_10_28.py::test_story_and_carousel_cut_offs_redraw_through_the_audit": 96.99,
   "tests/test_still_layout_2026_10_28.py::test_the_post_draw_check_catches_a_broken_layout": 2.24,
-  "tests/test_story_credits_2026_10_29.py::test_the_sequence_records_what_it_credited_and_the_report_asserts_it": 3.96,
   "tests/test_text_captions_c5b.py::test_a_misfit_never_drags_the_clip_down_and_no_burst_of_several_words_stands_at_another_size": 2.79,
   "tests/test_text_captions_c5b.py::test_captions_after_cut_snapping_hold_the_floor_or_are_recorded[amber]": 4.54,
   "tests/test_text_captions_c5b.py::test_captions_after_cut_snapping_hold_the_floor_or_are_recorded[richat]": 4.56,

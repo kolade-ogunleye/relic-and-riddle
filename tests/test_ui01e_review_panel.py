@@ -99,7 +99,8 @@ def make_bot(db, monkeypatch):
 def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, closes=None):
     """The real development run's records (tests/fixtures/ui02_review_v2) in a folder of its own, with a stand-in
     video and cover (bytes only); `passing` turns its two failed checks to pass (an approvable version). Two carousel
-    slides are its pictures; a Story picture, as an earlier release drew, is shown nowhere."""
+    slides are its pictures; a Story picture, as an earlier release drew, is shown nowhere.
+    `slides=0`: none drawn yet, as for a carousel drawn at its slot (a drawn one has no Preview carousel)."""
     from src import release
     from src.telegram_state import initialize
     initialize(db)
@@ -769,7 +770,7 @@ def test_a_carousel_drawn_at_its_slot_is_previewed_from_posts_inside_the_panel(d
     from src.notifications import plain
     bot, fake = make_bot(db, monkeypatch)
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
-    root, payload = a_review(db, tmp_path, monkeypatch, "car")
+    root, payload = a_review(db, tmp_path, monkeypatch, "car", slides=0)
     (root / carousel_lazy.PLAN).write_text("{}", encoding="utf-8")   # planned: drawn at its slot (QF-81)
     mid = deliver(bot, db, root, payload, "car")
     key = db.run_key("car")

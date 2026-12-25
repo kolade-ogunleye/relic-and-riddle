@@ -322,7 +322,7 @@ def test_s1_4_the_facebook_carousel_is_in_the_reviewed_fingerprint(chat):
     from PIL import Image
     root, _ = chat.review("rev_a")
     for folder, colour in (("carousel", "green"), ("carousel_fb", "green")):
-        (root / folder).mkdir()
+        (root / folder).mkdir(exist_ok=True)
         Image.new("RGB", (10, 10), colour).save(root / folder / "carousel_slide_01.jpg")
     mid = chat.send("rev_a")
     Image.new("RGB", (10, 10), "black").save(root / "carousel_fb" / "carousel_slide_01.jpg")   # FB's slide only

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import beat_cues, graphic_match, graphics, map_card, multi_format, scene_planner
+from src import beat_cues, graphic_match, graphics, multi_format, number_card, scene_planner
 
 TURKEY = {"label": "Derinkuyu", "country": "Turkey", "lat": 38.37, "lon": 34.73, "approximate": False}
 
@@ -141,6 +141,38 @@ def test_no_other_beat_takes_the_map_by_a_word_it_shares(monkeypatch):
     at, _ = _map_on(monkeypatch, {"label": "Damascus Old City", "country": "Syria"}, "What gave the old blades their famous "
                     "pattern for so long? Tiny bands refined the structure of Damascus steel, layer by layer in the forge.")
     assert at is None
+
+
+# ----------------------------------------------------------------------- 6. a figure that misses narrowly is still shown
+def test_a_card_is_read_as_it_is_drawn_and_its_line_shortened_before_it_is_dropped():
+    words = said("By one estimate the city extends to a depth of about 280 feet, far below", step=0.35)
+    beat = beat_cues.Beat.cut(words, 0.0, 6.2)
+    plan = beat_cues.plan("numbers", [{"value": "About 280 ft (85 m)", "label": "Estimated depth"}], beat)
+    assert plan.holds and not plan.brief                       # the bracket and "Estimated" are not on the card
+    long = [{"value": "About 280 ft", "label": "Depth of the lowest hall at the foot of the great northern shaft"}]
+    plan = beat_cues.plan("numbers", long, beat)
+    assert plan.holds and plan.brief
+
+
+@pytest.mark.parametrize(("label", "line"), [
+    ("Openwork stupas on the three round terraces", "Openwork stupas"), ("Survival rate, by one estimate", None),
+    ("Amber in the room (by one estimate)", "Amber, by one estimate"), ("Weight", None)])
+def test_a_shorter_line_keeps_its_subject_and_its_estimate(label, line):
+    st = number_card.shortened(number_card.statement_of("Over 13,000 lb", label))
+    assert (st and st.line) == line
+
+
+def test_the_review_card_names_a_lead_figure_no_graphic_shows(tmp_path, monkeypatch):
+    words = said("The city goes down to a depth of 280 feet. Nobody has seen its lowest hall since then at all")
+    payload = {"stat_cards": [{"value": "280 ft", "label": "Depth"}]}
+    photo, clip = tmp_path / "a.jpg", tmp_path / "graphic_numbers.mp4"
+    graphics.draw_for_beats([photo, photo], [4.4, 3.2], 7.6, words, payload, {}, tmp_path)
+    assert "280 FT (Depth)" in payload["scene_plan_note"]
+    monkeypatch.setattr(graphics, "make_all", lambda *a, **k: [clip])
+    monkeypatch.setattr("src.lineage.record_derivation", lambda *a, **k: None)
+    shown = {"stat_cards": payload["stat_cards"]}
+    graphics.draw_for_beats([clip, photo], [6.0, 1.6], 7.6, words, shown, {}, tmp_path)
+    assert "scene_plan_note" not in shown
 
 
 # --------------------------------------------------------------------------- 9. a stored poster and the code that drew it

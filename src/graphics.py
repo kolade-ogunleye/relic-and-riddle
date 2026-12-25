@@ -16995,7 +16995,8 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         rec = graphic_timing.read(clip)
         beat = beat_cues.Beat.cut(words, start, seconds, second=index == 1)
         plan = beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec)
-        row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "seconds": round(seconds, 3), "drawn": None}
+        row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "start": round(start, 3),
+                               "seconds": round(seconds, 3), "drawn": None}
         rows.append(row)
         held = plan if plan.holds else None
         if held is None:
@@ -17025,11 +17026,31 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         scenes[index] = got[0]
         row.update({"drawn": got[0].name, "speed": speed,
                     "cues": beat_cues.landings(plan, graphic_timing.read(got[0])) if held else []})
+    lead = "" if unread else _lead_figure_left_out(rows, words, payload, topic)
+    if lead:
+        payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), lead]))
     if unread:       # an approved storyboard's own choice: kept, and said on the review card
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), *(
             f"⚠️ Graphic: the approved storyboard's {what} graphic stays on beat {k}, but {why}."
             for k, what, why in unread)]))
     return scenes, rows
+
+
+def _lead_figure_left_out(rows: Sequence[Mapping[str, Any]], words: Sequence[Mapping[str, Any]],
+                          payload: Mapping[str, Any], topic: Mapping[str, Any]) -> str:
+    """The review card's line when no graphic shows the episode's lead figure (its first number card), else ""."""
+    from .number_card import statement_of
+    cards = bound_to_facts(dict(payload), topic).get("stat_cards") or []
+    if not cards:
+        return ""
+    value, label = str(cards[0].get("value") or ""), str(cards[0].get("label") or "")
+    whole = beat_cues.Beat.cut(words, 0.0, 1e6)
+    at = beat_cues.said_at(value, whole, label)
+    if at is None or any(r["clip"].startswith(("graphic_numbers", "graphic_scale", "graphic_section")) and not r.get("why")
+                         and r["start"] <= at < r["start"] + r["seconds"] for r in rows):
+        return ""
+    st = statement_of(value, label)
+    return f"⚠️ Graphic: {st.text} ({st.line}) is said at {at:.0f} s but no graphic shows it: a photo stands there."
 
 
 def beat_spec(name: str, payload: Mapping[str, Any], topic: Mapping[str, Any]) -> Any:

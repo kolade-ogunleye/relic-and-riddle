@@ -131,6 +131,21 @@ def statement_of(value: str, label: str) -> Statement:
     return Statement(hedge, lo.upper(), to, hi.upper(), unit.upper(), line[:1].upper() + line[1:])
 
 
+_TAIL = re.compile(r",|\s(?:containing|with|within|in|on|at|from|during|for|across|among|inside|near|before|after)\s",
+                   re.IGNORECASE)
+
+
+def shortened(st: Statement) -> Statement | None:
+    """The statement with its line cut at its first later phrase ("Openwork stupas on the terraces" -> "Openwork
+    stupas"), what makes it an estimate kept; None where there is nothing to cut."""
+    said = re.search(r", (?:estimated|by one estimate)$", st.line)
+    body = st.line[:said.start()] if said else st.line
+    m = _TAIL.search(body)
+    if m is None or not m.start():
+        return None
+    return replace(st, line=body[:m.start()] + (said.group() if said else ""))
+
+
 def people_of(st: Statement) -> tuple[int, int] | None:
     """(figures, how many people each stands for) for a single count of people, exact with nothing left over; else
     None. The most figures up to PEOPLE_MARKS, each a power of ten."""
@@ -291,7 +306,9 @@ def _photo(photo: Path | None, width: int, height: int) -> Image.Image:
 def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, height: int) -> Path | None:
     """The clip for the beat it is on (beat_cues.current), or its designed six seconds: `card` {"value", "label"}, its
     value already in the narration's units."""
-    st = statement_of(str(card.get("value") or ""), str(card.get("label") or ""))
+    st, plan = statement_of(str(card.get("value") or ""), str(card.get("label") or "")), beat_cues.current()
+    if plan is not None and plan.brief:
+        st = shortened(st) or st
     x0, top, x1, bottom = g.get_text_box(width, height)
     room = x1 - x0
     rows, tall, px = set_statement(st, room)
@@ -302,7 +319,6 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
     first = tall + (cap_height(f_line) + max(42.0, 0.26 * cap_height(rows[0][-1].font)) if lines else 0.0)
     total = first + step * (len(lines) - 1) + (f_line.size * 0.24 if lines else 0.0)
 
-    plan = beat_cues.current()
     start = plan.starts[0] if plan is not None else 0.2
     begin, land = g.entrance_span(start, g.FIGURE_SETTLE)
     crowd, key = people_of(st), ""

@@ -1683,10 +1683,11 @@ def unconfirmed_at_source(rec: Any) -> bool:
     return isinstance(rec, dict) and rec.get("provider") == "openverse" and not rec.get("license_verified_at")
 
 
-def _evidence_gap(rec: dict[str, Any]) -> str:
-    """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it)."""
+def _evidence_gap(rec: dict[str, Any], share_alike: bool = False) -> str:
+    """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it). `share_alike`: as it was
+    while share-alike photos were used."""
     licence = str(rec.get("license", "") or "")
-    if retired_licence(rec):
+    if not share_alike and retired_licence(rec):
         return SHARE_ALIKE_GAP
     if not license_allowed(licence, allow_share_alike=True):
         return "licence not accepted"
@@ -1705,13 +1706,13 @@ def _evidence_gap(rec: dict[str, Any]) -> str:
     return "no licence link"
 
 
-def rights_gap(rec: dict[str, Any]) -> str:
+def rights_gap(rec: dict[str, Any], share_alike: bool = False) -> str:
     """Why this photo's rights will not verify at render ("" when they will): the one rule the render's
     rights_status (describe in generate_provenance_ledger) and photo readiness share, so a set counted ready can
     pass the release's rights check (production 2026-12-18: 13 CC BY photos by "Unknown" made a video that could
     never be approved). The licence's evidence (rights_evidence_ok), and for a CC BY licence the title and a named
-    author it must credit."""
-    gap = _evidence_gap(rec)
+    author it must credit. `share_alike`: _evidence_gap's."""
+    gap = _evidence_gap(rec, share_alike)
     if gap or not str(rec.get("license", "")).strip().lower().startswith("cc by"):
         return gap
     # the name its credit prints (author_name): never "Unknown". A source that names someone the artist field's

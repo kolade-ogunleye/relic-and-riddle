@@ -263,11 +263,11 @@ def search_rests() -> datetime | None:
 
 
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary: bool = False,
-           max_downloads: int | None = None) -> bool:
+           max_downloads: int | None = None, keep_approval: bool = False) -> bool:
     """Run the photo search. False only when it was not made: another writer held the pool (POOL_BUSY_EXIT), or a
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
     request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
-    `max_downloads` caps the pictures it downloads."""
+    `max_downloads` caps the pictures it downloads. `keep_approval`: fetch_topic's."""
     global _held_until, _downloads_made, _fetch_rate_limited, _search_rests_until
     from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT, SEARCH_RESTS_LINE
     _downloads_made, _fetch_rate_limited = 0, False
@@ -285,6 +285,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         cmd += ["--target-images", str(target)]
     if max_downloads is not None:
         cmd += ["--max-downloads", str(max(0, max_downloads))]
+    if keep_approval:
+        cmd += ["--keep-approval"]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
     try:
@@ -368,8 +370,9 @@ def searched_empty_recently(credits: dict, now=None) -> bool:
     if type(added) is not int or added != 0 or fetched is None:
         return False
     if _choosing.get() and (ended := _fetched_at(credits, "pool_search_complete_at")) is not None:
-        from .topic_intake import SEARCH_AGAIN_DAYS
-        if timedelta(0) <= (now or datetime.now(UTC)) - ended < timedelta(days=SEARCH_AGAIN_DAYS):
+        from .topic_intake import SEARCH_AGAIN_DAYS, rule_search_due
+        rested = (now or datetime.now(UTC)) - ended
+        if timedelta(0) <= rested < timedelta(days=SEARCH_AGAIN_DAYS) and not rule_search_due(credits):
             return True   # rc92: this month's search ran to its end, and the last one added nothing
     return timedelta(0) <= (now or datetime.now(UTC)) - fetched < timedelta(hours=config.PHOTO_POOL_RETRY_HOURS)
 
@@ -573,7 +576,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     within the refresh period is not searched again for more beats or for quotas (that search found what there is),
     so the run-start cost is at most one bounded refill per refresh period. A pool still short after a search within
     the period gets one search per call, not PHOTO_POOL_FETCH_PASSES, and none within PHOTO_POOL_RETRY_HOURS of a
-    search that added nothing (searched_empty_recently). A human decision is never refetched.
+    search that added nothing (searched_empty_recently). A human decision is never refetched, except by the nightly
+    pass where only the share-alike rule left the set you approved short (`yours` below).
 
     doc-adaptive: the nightly refresh of the night's documentary candidate (`documentary`, documentary_refresh_pick:
     one a night) also aims at the usable photos its documentary needs at DOC_TARGET_MINUTES
@@ -591,6 +595,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         required_photos,
         review_pool,
         screen_unchecked,
+        short_by_rule,
         usable_photos,
     )
     from .topic_intake import SEARCH_COMPLETE, last_complete_search
@@ -639,7 +644,11 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         credits = _load_pool(folder)
         if settled():
             return True
-    if credits.get("reviewed_by") == "operator":
+    # rc92: a set you approved that only the share-alike rule left short is searched by the nightly pass. Your approval
+    # and your photos stay as they are; a found photo is added and looked at, and used only when that look accepts it.
+    yours = refresh and credits.get("reviewed") is True and credits.get("reviewed_by") == "operator" \
+        and short_by_rule(credits.get("images", []))
+    if credits.get("reviewed_by") == "operator" and not yours:
         log.info("Photo pool for %s: %s.", tid, not_ready_reason(tid, assets_dir))
         return pool_ready(tid, assets_dir)  # the operator held, rejected or approved it; that decision stands
     # Extra passes only when no search is recorded within the refresh period; a pool searched in the period gets
@@ -672,6 +681,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             # run start for a pool that is ready; with it, how many photos it added.
             # the documentary's mode: at most the night's remaining downloads
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
+            if yours:
+                mode["keep_approval"] = True
             searched = last_complete_search(credits)
             fetched = _fetch(tid, assets_dir, target if held >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
@@ -696,9 +707,13 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             if doc_gap:
                 doc_made = doc_made or recorded
         # Only photos without a verdict are sent (image_review.review_pool): a pass that added none asks no model.
-        summary = review_pool(topic, folder)
-        log.info("Photo pool for %s: %s (%s kept; %s).", tid, summary["status"], summary["kept"],
-                 not_ready_reason(tid, assets_dir))
+        if yours:
+            log.info("Photo pool for %s, approved by you: %d new photo(s) looked at; %s.", tid,
+                     screen_unchecked(topic, folder), not_ready_reason(tid, assets_dir))
+        else:
+            summary = review_pool(topic, folder)
+            log.info("Photo pool for %s: %s (%s kept; %s).", tid, summary["status"], summary["kept"],
+                     not_ready_reason(tid, assets_dir))
         credits = _load_pool(folder)
         images = credits.get("images", [])
         if doc_due:   # the documentary's extra passes look for its photos only, never for the Reel's shot quotas

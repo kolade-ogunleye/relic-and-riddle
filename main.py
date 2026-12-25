@@ -11828,6 +11828,7 @@ def main(argv=None) -> int:
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
+                topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
                 topic_intake.look_for_pictures([t for t in ranked if t["id"] in intake and not intake[t["id"]].ready])
             except QueueEmpty as e:

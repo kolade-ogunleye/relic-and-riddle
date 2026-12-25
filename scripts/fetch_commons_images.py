@@ -107,12 +107,13 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
 def _note_complete(topic: dict, assets_dir: Path | None) -> None:
     """rc92: the search ran to its end, kept in the set's record (topic_intake.last_complete_search), so a topic still
     short of pictures is not looked for again for a month. fetch_topic calls it only for a search nothing cut short."""
-    from src.topic_intake import SEARCH_COMPLETE
+    from src.topic_intake import OPEN_ONLY, SEARCH_COMPLETE
     folder = (assets_dir or ASSETS_DIR) / topic["id"]
     try:
         with pool_lock(folder, wait=30):
             credits = load_credits(folder, include_missing=True)
             credits[SEARCH_COMPLETE] = datetime.now(UTC).isoformat()
+            credits[OPEN_ONLY] = True
             save_credits(folder, credits)
     except PoolBusy:
         print(f"  {topic['id']}: the photo set was busy; its search is not marked complete")
@@ -130,7 +131,8 @@ def no_answer(error: Exception, url: str) -> bool:
 
 
 def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, max_downloads: int | None = None) -> int:
+                assets_dir: Optional[Path] = None, max_downloads: int | None = None,
+                keep_approval: bool = False) -> int:
     """Openly licensed images first (public domain, CC0, CC BY). CC BY-SA, when allowed, only fills what is
     still missing afterwards: a video that uses one must itself be released under CC BY-SA, so most
     videos should not need one. Returns the topic's image count.
@@ -148,7 +150,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
     per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log).
     `max_downloads` (--max-downloads; rc88, the documentary's nightly intake): at most that many pictures downloaded in
-    all, said on commons.DOWNLOADS_LINE."""
+    all, said on commons.DOWNLOADS_LINE. `keep_approval` (--keep-approval; the nightly search for a set you approved):
+    found pictures are only added, not looked at yet; the approval and every picture the set has stay as they are."""
     from src import commons
     from src.museum_sources import fetch_session
     commons.begin_run()
@@ -156,6 +159,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     mode: dict = {"cuts": cuts}
     if max_downloads is not None:
         mode["downloads"] = {"left": max_downloads, "made": 0}
+    if keep_approval:
+        mode["keep_approval"] = True
     museums = None
     try:
         with fetch_session(topic["id"]) as museums:
@@ -183,7 +188,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
 
 
 def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, downloads: dict | None = None, cuts: list | None = None) -> int:
+                assets_dir: Optional[Path] = None, downloads: dict | None = None, cuts: list | None = None,
+                keep_approval: bool = False) -> int:
     from src.operator_jobs import checkpoint
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
@@ -193,11 +199,11 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
     with pool_lock(topic_dir, wait=120):
         return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads,
-                                  [] if cuts is None else cuts)
+                                  [] if cuts is None else cuts, keep_approval)
 
 
 def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
-                       checkpoint, downloads: dict | None, cuts: list) -> int:
+                       checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
 
@@ -209,7 +215,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         raise TypeError("essential_images must map exact source titles to reasons")
     if any(not isinstance(reason, str) or not reason.strip() for reason in essential_titles.values()):
         raise ValueError("Every essential image needs an explicit reason")
-    for record in images:
+    for record in images if not keep_approval else []:
         if record.get("title") in essential_titles:
             from src.image_presentation import designate, full_image
             path = topic_dir / record["file"]
@@ -307,10 +313,11 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             # As refresh() does: no hashes, recorded, so assess() reports "lack verified perceptual hashes".
             cand["hash_error"] = type(exc).__name__
         cand["shot_class"] = photo_pool.provisional_shot_class(cand)
-        duplicate = photo_pool.duplicate_of(cand, images)
+        placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
+        duplicate = photo_pool.duplicate_of(cand, placed)
         cand_author = photo_pool.known_author(cand)
-        author_count = sum(photo_pool.known_author(c) == cand_author for c in images) if cand_author else 0
-        class_count = sum(photo_pool.shot_class(c) == cand["shot_class"] for c in images)
+        author_count = sum(photo_pool.known_author(c) == cand_author for c in placed) if cand_author else 0
+        class_count = sum(photo_pool.shot_class(c) == cand["shot_class"] for c in placed)
         reason = ("near duplicate" if duplicate else
                   "author quota" if photo_pool.author_quota_applies(target_images) and cand_author
                   and author_count >= max(1, int(target_images * 0.35)) else
@@ -363,7 +370,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 continue
             cand["file"] = dest.name
             images.append(cand)
-            credits["reviewed"] = False
+            credits["reviewed"] = keep_approval and credits.get("reviewed") is True
             save_credits(topic_dir, credits)
             have.add(cand["title"])
             added += 1
@@ -411,7 +418,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                         continue
                     cand["file"] = dest.name
                     images.append(cand)
-                    credits["reviewed"] = False
+                    credits["reviewed"] = keep_approval and credits.get("reviewed") is True
                     save_credits(topic_dir, credits)
                     have.add(cand["title"])
                     added += 1
@@ -434,11 +441,12 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                     ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
         admit(ranked_lists)
 
-    if added:
-        credits["reviewed"] = False  # new images always need a fresh look
-    selected, reserve = photo_pool.deduplicated(images)  # new photos met the quotas as they were fetched
-    images[:] = selected
-    credits.setdefault("diversity_reserve", []).extend(reserve)
+    if not keep_approval:
+        if added:
+            credits["reviewed"] = False  # new images always need a fresh look
+        selected, reserve = photo_pool.deduplicated(images)  # new photos met the quotas as they were fetched
+        images[:] = selected
+        credits.setdefault("diversity_reserve", []).extend(reserve)
     credits["pool_diversity"] = photo_pool.assess(images)
     images.sort(key=lambda c: c["file"])
     save_credits(topic_dir, credits)
@@ -468,6 +476,8 @@ def main() -> int:
     parser.add_argument("--target-images", type=int, default=TARGET_IMAGES, help="Target image count (default: 8)")
     parser.add_argument("--max-downloads", type=int, default=None,
                         help="At most this many pictures downloaded (the documentary's nightly cap)")
+    parser.add_argument("--keep-approval", action="store_true",
+                        help="Only add pictures: the set's approval and its pictures stay as they are")
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Write here instead of assets/ (e.g. a fresh set to compare before swapping in)")
     args = parser.parse_args()
@@ -491,8 +501,11 @@ def main() -> int:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")
             continue
         try:
-            reconfirm_held(t, args.out_dir)
             mode = {} if args.max_downloads is None else {"max_downloads": args.max_downloads}
+            if args.keep_approval:
+                mode["keep_approval"] = True
+            else:
+                reconfirm_held(t, args.out_dir)
             if fetch_topic(t, spec, False, target_images=args.target_images,
                            assets_dir=args.out_dir, **mode) < MIN_SCENE_IMAGES:
                 short.append(t["id"])

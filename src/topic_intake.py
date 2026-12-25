@@ -69,6 +69,16 @@ def _when(value: object) -> datetime | None:
 SEARCH_COMPLETE = "pool_search_complete_at"   # in a set's credits.json: when a search last ran to its end ("": never)
 
 
+OPEN_ONLY = "pool_search_open_only"   # in it too: a search ran to its end since share-alike photos are no longer used
+
+
+def rule_search_due(credits: dict[str, Any]) -> bool:
+    """Whether the set is short only because share-alike photos are no longer used, and was not looked for since: the
+    month's rest does not hold it back, as the search before the rule counted them."""
+    from .image_review import short_by_rule
+    return not credits.get(OPEN_ONLY) and short_by_rule(credits.get("images") or [])
+
+
 LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)   # before this project's first search: "searched, no one knows when"
 
 
@@ -265,7 +275,10 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
     """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary
     within 30 days, then never looked for, then the longest ago (an attempt cut short counts as one, so a topic whose
     search never ends does not take every night's place). A topic left short by a complete search waits
-    SEARCH_AGAIN_DAYS; one whose subject page is not confirmed, or whose set you decided on, waits for you."""
+    SEARCH_AGAIN_DAYS, except once for the share-alike rule (rule_search_due); one whose subject page is not confirmed,
+    or whose set you decided on, waits for you. A set you approved that is short only by that rule is looked for as
+    the others are (what you approved is not touched: asset_pipeline._ensure_pool)."""
+    from .image_review import short_by_rule
     from .anniversaries import today, upcoming
     now = now or datetime.now(UTC)
     day = today()
@@ -279,14 +292,51 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
         except Exception as e:  # noqa: BLE001 - its record changed since it was judged; the next night reads it again
             log.warning("The picture record of %s cannot be read: %s", t["id"], e)
             continue
-        if credits.get("reviewed_by") == "operator":
+        if credits.get("reviewed_by") == "operator" and not (
+                credits.get("reviewed") is True and short_by_rule(credits["images"])):
             continue
         done = last_complete_search(credits)
-        if done is not None and now - done < timedelta(days=SEARCH_AGAIN_DAYS):
+        if done is not None and now - done < timedelta(days=SEARCH_AGAIN_DAYS) and not rule_search_due(credits):
             continue
         rows.append(((-(t.get("priority") or 0), not upcoming(t, day, lead=(0, ANNIVERSARY_DAYS)), done is not None,
                       _never(_when(credits.get("pool_fetched_at")))), t))
     return [t for _, t in sorted(rows, key=lambda row: row[0])]
+
+
+RULE_TOLD = "share-alike-topics-told"   # when the one notice about the topics the rule emptied was sent
+
+
+def say_rule(db: Any, notify: Any, topics: Sequence[dict[str, Any]], assets_dir: Path | None = None) -> list[str]:
+    """Once after the install, quietly: which topics were ready and wait now because share-alike photos are no longer
+    used. Returns their ids. Not sent: it is tried again the next night."""
+    import html
+
+    from . import notifications
+    from .image_review import short_by_rule, usable_photos
+    if db.get_setting(RULE_TOLD):
+        return []
+    dropped = []
+    for t in topics:
+        try:
+            credits = _record(t["id"], assets_dir)
+            if credits.get("reviewed") is True and short_by_rule(credits["images"]):
+                dropped.append((t, len(usable_photos(credits["images"]))))
+        except Exception as e:  # noqa: BLE001 - one damaged record never stops the notice
+            log.warning("The picture record of %s cannot be read: %s", t["id"], e)
+    if dropped:
+        from .config import MIN_SCENE_IMAGES
+        n = len(dropped)
+        sent = notifications.say(
+            notify, "🖼 <b>Fewer usable pictures</b>\n\nNew videos no longer use share-alike (CC BY-SA) photos. "
+            + (f"{n} topics that were ready now wait" if n > 1 else "1 topic that was ready now waits")
+            + f" (at least {MIN_SCENE_IMAGES} are needed):\n"
+            + "\n".join(f"• {html.escape(str(t.get('title') or t['id']))}: has {have}" for t, have in dropped)
+            + "\n\nThe nightly check looks for other pictures. What you approved stays as it is.",
+            section="info", key="share-alike-topics", actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+        if sent is False:
+            return []
+    db.set_setting(RULE_TOLD, datetime.now(UTC).isoformat())
+    return [t["id"] for t, _ in dropped]
 
 
 def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None,
@@ -295,7 +345,8 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, another
     two each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics; none starts
     while Wikimedia asks for a pause, while its search is too busy, or when it could not end before the
-    daily run. A set you decided on is left to you. One topic that fails is logged and the night goes on.
+    daily run. A set you decided on is left to you (but see due_for_search). One topic that fails is logged and the
+    night goes on.
     Returns the ids of the topics worked on."""
     from . import asset_pipeline as ap
     from . import config

@@ -300,6 +300,13 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
             "rights_short": bool(held) and usable + unchecked < need}
 
 
+def short_by_rule(images: list[dict[str, Any]], need: int = MIN_SCENE_IMAGES) -> bool:
+    """Whether the set has fewer usable photos than a video needs only since share-alike ones are no longer used."""
+    from .credits import rights_gap
+    before = [im for im in images if not rights_gap(im, share_alike=True)]
+    return len(usable_photos(images)) < need <= len(_by_tier(before, CONTEXT_SHOTS_MAX))
+
+
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:
     """True when a video can be made from these photos as they are (the rule get_scene_sequence enforces)."""
     return readiness(images, reviewed)["ready"]

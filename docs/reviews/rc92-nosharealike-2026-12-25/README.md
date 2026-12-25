@@ -13,6 +13,10 @@ under CC BY-SA 4.0.
 - Fetch takes none and does not count those a set has: a set of 13 share-alike photos answered "already has 13 images".
 - An episode that has such a picture, with its rights verified in its `provenance.json`, keeps it: bookings and approved
   posts go out as they are, and its Re-render has the same photos to choose from. Regenerate is a new run, so it has none.
+- A set that only this rule left short is looked for at the next nightly check, without the month's rest; after one search
+  that ran to its end it rests like the others. This holds for a set you approved too: found pictures are looked at and
+  added, and your approval and your pictures stay as they are.
+- The first nightly check after the install names, once and quietly, the topics that were ready and wait now.
 - An upload is no exception: neither way of uploading takes one, and says which licences we take. The button of a card an
   older release sent answers in the same words.
 

@@ -529,6 +529,37 @@ def test_a_readiness_answer_of_the_wrong_shape_is_an_unreadable_set(world, monke
     assert ti.state(world.db.get_topic_by_id(A)).kind == ti.UNREADABLE
 
 
+@pytest.mark.parametrize("stuck", ["yours", "model down", "model raises"])
+def test_stuck_sets_never_use_up_the_nights_searches(world, monkeypatch, stuck):
+    """Review M2: four sets whose review could change nothing took all four places, night after night; one review that
+    raised ended the night."""
+    searched, topics, looked = _night(world, monkeypatch), _topics(9), []
+    for t in topics[:4]:
+        world.pictures(t["id"], 12, reviewed=False, unchecked=12, **({"by": "operator"} if stuck == "yours" else {}))
+
+    def verdicts(topic, *a, **k):
+        looked.append(topic["id"])
+        if stuck == "model raises":
+            raise RuntimeError("nonsense")
+    monkeypatch.setattr("src.image_review._verdicts", verdicts)
+    ti.look_for_pictures(topics, now=NOW)
+    assert list(dict.fromkeys(searched)) == ["t4", "t5", "t6", "t7"]
+    ti.look_for_pictures(topics, now=NOW + timedelta(days=1))
+    assert sorted(set(looked)) == ([] if stuck == "yours" else ["t0", "t1", "t2", "t3"])   # they take turns
+
+
+def test_one_search_that_fails_never_ends_the_night(world, monkeypatch):
+    _night(world, monkeypatch)
+    searched = []
+
+    def ensure(topic, *a, **k):
+        searched.append(topic["id"])
+        raise KeyError("x")
+    monkeypatch.setattr(ap, "ensure_pool", ensure)
+    ti.look_for_pictures(_topics(6))
+    assert len(searched) == 4
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

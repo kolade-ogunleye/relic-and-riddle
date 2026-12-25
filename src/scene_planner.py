@@ -1015,7 +1015,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # A same-kind photo under a named subject would need an on-screen "COMPARABLE EXAMPLE" label, which the
             # composer does not draw: not used for a named subject (2026-11-02, illustration panel).
             if skip and not _lower_rung(k, line, out, pool, durations, crop_regions, work_dir,
-                                        named=visual_of[k] == NAMED_SUBJECT):
+                                        named=visual_of[k] == NAMED_SUBJECT, skip=skip):
                 skip = set()   # rc92 review 3: nothing below the failed rung; it is drawn on again, never left bare
             related = (related_shot(line, spare_all, cache)
                        if visual_of[k] != NAMED_SUBJECT and SAME_KIND not in skip else None)
@@ -2092,16 +2092,17 @@ def _place_kept(kept: dict[str, dict[str, Any]], beats: list[dict[str, Any]], ou
 
 
 def _lower_rung(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
-                crop_regions: dict[str, list], work_dir: Path | None, named: bool) -> bool:
-    """Whether a tier below the crop and the same-kind photo could fill beat k (0-based) now, judged with no call:
+                crop_regions: dict[str, list], work_dir: Path | None, named: bool, skip: set) -> bool:
+    """Whether a tier other than the failed ones (`skip`) could fill beat k (0-based) now, judged with no call:
     archive film or the map (_cascade_fill), or, for a line that names no particular thing, one of our graphics
     within the caps. A demotion applies only then (rc92 review 3)."""
     from . import picture_coverage as pc
     trial_regions = {k2: list(v) for k2, v in crop_regions.items()}
-    if _cascade_fill(k, line, list(out), pool, durations, trial_regions, work_dir, "",
-                     only=(pc.ARCHIVE_FILM, pc.MAP)) is not None:
+    lower = tuple(t for t in (pc.ARCHIVE_FILM, pc.MAP) if t not in skip)
+    if lower and _cascade_fill(k, line, list(out), pool, durations, trial_regions, work_dir, "",
+                               only=lower) is not None:
         return True
-    if named:
+    if named or pc.GRAPHIC in skip:
         return False
     in_use = {picture_id(p) for p in out}
     for g in pool:

@@ -408,3 +408,30 @@ def test_replay_of_the_colossi_beat_7_rounds_converges(tmp_path, monkeypatch):
     assert [r[2]["flagged"] for r in rounds] == [False, False, False]
     assert calls.count("crop:06_commons.jpg") == 1 and calls.count("crop:12_commons.jpg") == 1   # round 1 only
     assert _crops(run) == ["07_commons.jpg"]
+
+
+# ------------------------------------------------------------------ second review (179e6fc7)
+def _graphic(tmp_path, monkeypatch, carries=None):
+    g = tmp_path / "graphic_scale.mp4"
+    g.write_bytes(b"clip")
+    Image.new("RGB", (48, 48)).save(g.with_suffix(".jpg"))
+    monkeypatch.setattr(scene_planner.graphic_match, "judgeable", lambda g: True)
+    monkeypatch.setattr(scene_planner.graphic_match, "score", lambda g, line: 0.0)
+    if carries is not None:
+        monkeypatch.setattr(scene_planner.graphic_match, "carries", carries, raising=False)
+    return g
+
+
+def test_a_line_flagged_twice_on_the_graphic_is_not_moved_to_that_same_graphic(tmp_path, monkeypatch):
+    """The failed rung is not a rung below it: with no crop, film or map possible, the graphic stays (today's)."""
+    calls: list = []
+    _looks(monkeypatch, calls)
+    monkeypatch.setattr(config, "DETAIL_CROP_MIN_WIDTH", 99999)
+    pool, plan = _plan(tmp_path)
+    g = _graphic(tmp_path, monkeypatch)
+    beats = _beats()
+    out, _ = scene_planner.fit_to_lines(beats, list(plan), [*pool, g], "Colossi of Memnon", work_dir=tmp_path / "run")
+    assert out[2] == g
+    again, _ = scene_planner.fit_to_lines(beats, list(plan), [*pool, g], "Colossi of Memnon",
+                                          work_dir=tmp_path / "run", demoted={BEAT7: {pc.GRAPHIC}})
+    assert again[2] == g

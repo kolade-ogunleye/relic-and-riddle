@@ -33,6 +33,9 @@ REVIEW_TIME = timedelta(hours=2)   # kept for your review, after the longest a r
 BOOKING_TIME = timedelta(minutes=10)   # from the end of the Undo time to the booking, with room
 RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days, from at least this many episodes
 
+# What is left must hold this many episodes for each day still to come, and two more: the second one itself, and a dear one
+A_DAY, MORE = 1.2, 2
+
 STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2, "two", "ready", "at", "said"}
 SECOND = "second_episode"          # the day's second episode: {"day", "topic", "slot", "at"}, or {"day", "why"}
 _OPEN = ("producing", "pending_approval", "approved", "regenerate")
@@ -279,17 +282,19 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
         total = f"SELECT COALESCE({cost}, 0) FROM {table} WHERE {where} AND "
         each = _query(db, total + "created_at >= ?", (*args, since))[0][0] / episodes
         spent = _query(db, total + "substr(created_at, 1, 7) = ?", (*args, month))[0][0]
-        if each and spent + each * (left + 1) > cap:
-            return (f"{name}: ${spent:.2f} of ${cap:.2f} is spent this month, and the first episodes of the {left} "
-                    f"days left need about ${each * left:.2f}")
+        need = each * (A_DAY * left + MORE)
+        if each and spent + need > cap:
+            return (f"{name}: ${spent:.2f} of ${cap:.2f} is spent this month, and ${need:.2f} is kept for the first "
+                    f"episodes of the {left} days left")
     if voice:
         each = _query(db, "SELECT COALESCE(SUM(units), 0) FROM media_usage WHERE provider LIKE 'elevenlabs%' AND "
                           "created_at >= ?", (since,))[0][0] / episodes
         days = max(0, math.ceil((float(voice.get("resets") or 0) - now.timestamp()) / 86400))
         free = int(voice.get("limit") or 0) - int(voice.get("used") or 0)
-        if each and free < each * (days + 1):
-            return (f"the voice plan: {max(0, free):,} credits are left, and the first episodes of the {days} days "
-                    f"until it resets need about {each * days:,.0f}")
+        need = each * (A_DAY * days + MORE)
+        if each and free < need:
+            return (f"the voice plan: {max(0, free):,} credits are left, and {need:,.0f} are kept for the first "
+                    f"episodes of the {days} days until it resets")
     return ""
 
 

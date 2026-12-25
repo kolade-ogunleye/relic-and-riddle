@@ -351,16 +351,16 @@ def _record(s, n=4):
     ("OPENAI_MONTHLY_BUDGET_USD", "llm_usage", {"task": "openai-fallback:heavy"}, "OpenAI cap"),
     ("MEDIA_MONTHLY_BUDGET_USD", "media_usage", {}, "motion cap")])
 def test_no_second_episode_when_a_cap_would_stop_the_first_ones_to_come(sim, monkeypatch, setting, table, row, words):
-    """On 4 January, 27 days are left and an episode costs $1: 28 are needed, for the second and those 27."""
+    """On 4 January, 27 days are left and an episode costs $1: 1.2 for each of them and 2 more, $34.40."""
     _two(sim)
     _first(sim)
     with sim.db._conn() as conn:
         conn.execute("DELETE FROM approvals")
     _record(sim)
     _spent(sim, table, 1, 4.0, **row)         # four episodes: $1 each, $4 spent this month
-    monkeypatch.setattr(config, setting, 32.0)
+    monkeypatch.setattr(config, setting, 38.41)
     assert cadence.plan_second(sim.db, sim._say, sim.quota)
-    monkeypatch.setattr(config, setting, 31.99)
+    monkeypatch.setattr(config, setting, 38.39)
     assert cadence.plan_second(sim.db, sim._say, sim.quota) is None
     assert len(sim.said) == 1 and words in sim.said[0][2] and "The first one of each day goes on" in sim.said[0][2]
     monkeypatch.setattr(config, setting, 20.0)
@@ -370,7 +370,7 @@ def test_no_second_episode_when_a_cap_would_stop_the_first_ones_to_come(sim, mon
 
 
 def test_what_gemini_cost_before_its_price_doubles_counts_double_after(sim, monkeypatch):
-    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 30.0)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 36.0)
     for day, fits in ((datetime(2026, 12, 4, 12, tzinfo=UTC), True), (datetime(2027, 1, 4, 12, tzinfo=UTC), False)):
         Clock.at = day
         with sim.db._conn() as conn:
@@ -378,7 +378,7 @@ def test_what_gemini_cost_before_its_price_doubles_counts_double_after(sim, monk
             conn.execute("DELETE FROM runs")
             conn.execute("DELETE FROM llm_usage")
         _record(sim)
-        _spent(sim, "llm_usage", 5, 4.0, task="paid-fallback:heavy")   # last month: $1 an episode, 28 to come
+        _spent(sim, "llm_usage", 5, 4.0, task="paid-fallback:heavy")   # last month: $1 an episode
         assert (cadence._too_dear(sim.db, lambda: False, Clock.at) == "") is fits
 
 
@@ -390,9 +390,9 @@ def test_the_voice_plan_is_counted_and_an_unreadable_one_is_asked_again(sim):
     _record(sim)
     _spent(sim, "media_usage", 1, 0, provider="elevenlabs", units=2800)
     _spent(sim, "media_usage", 1, 0, provider="elevenlabs-music", units=6000)   # 2,200 credits an episode
-    plan = {"used": 0, "limit": 2200 * 11, "resets": (Clock.at + timedelta(days=10)).timestamp()}
+    plan = {"used": 0, "limit": 2200 * 14, "resets": (Clock.at + timedelta(days=10)).timestamp()}
     assert cadence.plan_second(sim.db, sim._say, lambda: None) is None and not sim.said
-    assert cadence.plan_second(sim.db, sim._say, lambda: plan)                  # ten first ones and this one
+    assert cadence.plan_second(sim.db, sim._say, lambda: plan)                  # 1.2 for each of ten days, and 2
     assert cadence.plan_second(sim.db, sim._say, lambda: {**plan, "used": 1}) is None
     assert "voice plan" in sim.said[0][2]
 

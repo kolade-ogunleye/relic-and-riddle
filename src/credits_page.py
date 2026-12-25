@@ -569,7 +569,7 @@ def token_report() -> str:
         return f"The pages cannot be published: {e}."
     left = (ends.date() - datetime.now(UTC).date()).days if ends else None
     return (f"The token can read the branch {config.CREDITS_PAGE_GIT_BRANCH} and may write to the repository. "
-            + ("GitHub gave no date on which it ends." if left is None else
+            + ("GitHub gave no date on which it ends." if ends is None or left is None else
                                f"It ends on {ends.date().isoformat()}, in {left} days."
                                + (" Make a new one now." if left <= TOKEN_WARN_DAYS else "")))
 

@@ -337,11 +337,11 @@ def _signed_as(d: figures.Figure, evidence: list[figures.Figure]) -> list[figure
             and figures._eras_ok(d, s)]
 
 
-_HEDGE_WORD = re.compile(r"\b(?:est|estimated|estimates?|approx|approximately|about|around|roughly|nearly|almost|circa|"
-                         r"some|over|under|up to|more than|less than|at least|at most|"
-                         r"perhaps|possibly|probably|likely|maybe|"
-                         r"as (?:early|late|much|many) as)\b|"
-                         r"[<>~≈]", re.IGNORECASE)
+# a value that states its own doubt or bound: every hedge the figure parser knows, and the few it does not
+_HEDGE_WORD = re.compile(r"\b(?:" + "|".join(sorted({re.escape(h) for h in figures.HEDGES if h[-1].isalpha()} | {
+    "est", "estimates?", "approx", "no more than", "no fewer than", "no less than", "perhaps", "possibly", "probably",
+    "likely", "maybe", "or so", "or more", "or less", r"as (?:early|late) as"}, key=len, reverse=True))
+    + r")\b|[<>~\u2248\u2265\u2264]|\d\+", re.IGNORECASE)
 
 
 def _hedges(drawn: str, evidence: list[list[figures.Figure]]) -> list[str]:

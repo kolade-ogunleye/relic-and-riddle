@@ -3,6 +3,7 @@ providers' terms do not let us offer. The post, the credits page and the short l
 alone; what was approved with the earlier sentence is recognised and posts as it was, and a review that still waits with
 it is sent again."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -86,6 +87,30 @@ def test_the_gate_asks_for_the_new_sentence_and_keeps_what_was_approved(stone, m
     card = {publishable.APPROVED_COPY: {"reel.caption": earlier}}
     assert _gate(stone, monkeypatch, earlier, **card)["status"] == "pass"
     assert _gate(stone, monkeypatch, "No sentence.", status="scheduled")["status"] == "fail"
+
+
+def test_a_post_approved_before_rc92_is_not_held_for_its_clips_licence(stone, monkeypatch):
+    """Review P3, on a record as rc89 left it: a CC BY-SA film clip, and a master without "scene_frames"."""
+    from src import release
+    db, run_dir, payload = stone
+    ledger = run_dir / "provenance.json"
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    data["assets"].append({"path": str(run_dir / "footage" / "footage_01.mp4"), "title": "Old Temple",
+                           "license": "CC BY-SA 4.0", "artist": "Ann Lee", "provider": "archive.org",
+                           "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+                           "source_url": "https://archive.org/details/x", "rights_status": "verified"})
+    ledger.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(release, "verify_provenance_integrity", lambda ledger: True)
+    monkeypatch.setattr(release, "provenance_problems", lambda ledger: {"problems": [], "missing_intermediates": 0})
+    run = db.get_run("run_stone")
+    record = Path(run["master_video_path"]).with_suffix(".composition.json")
+
+    def held(status, **composition):
+        record.write_text(json.dumps({"scenes": [], **composition}), encoding="utf-8")
+        report = release.write_release_report({**run, "status": status})
+        return "clip_licence" in [c["name"] for c in report["checks"]]
+    assert not any(held(status) for status in ("approved", "scheduled", "published"))
+    assert held("pending_approval") and held("scheduled", scene_frames=[])               # waiting, or made by rc92
 
 
 def _sent_before(stone, monkeypatch):

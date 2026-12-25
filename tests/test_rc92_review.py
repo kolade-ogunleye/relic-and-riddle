@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import beat_cues, graphic_match, graphics, multi_format, number_card, scene_planner
+from src import beat_cues, figure_gate, graphic_match, graphics, multi_format, number_card, scene_planner
 
 TURKEY = {"label": "Derinkuyu", "country": "Turkey", "lat": 38.37, "lon": 34.73, "approximate": False}
 
@@ -228,6 +228,34 @@ def test_a_graphic_whose_beat_draw_fails_is_drawn_whole_as_designed(tmp_path, mo
     scenes, rows = graphics.draw_for_beats([tmp_path / "graphic_numbers.mp4"], [6.0], 6.0, words,
                                            {"stat_cards": [{"value": "280 ft", "label": "Depth"}]}, {}, tmp_path)
     assert len(asked) == 2 and asked[1] is None and scenes[0].parent.name == "retimed" and rows[0]["why"]
+
+
+# ------------------------------------------------------------------- 8. an uncertain figure is never drawn as a sure one
+@pytest.mark.parametrize(("line", "value", "drawn"), [
+    ("It rises to perhaps 144 feet.", "144 ft", "About 144 ft"),
+    ("It may be 144 feet tall.", "144 ft", "About 144 ft"),
+    ("It is said to be 144 feet tall.", "144 ft", "About 144 ft"),
+    ("They came as early as 500 BC.", "500 BC", "As early as 500 BC"),
+    ("In May 144 feet of wall fell.", "144 ft", "144 ft"),
+    ("Perhaps it was a tomb. It is 144 feet tall.", "144 ft", "144 ft"),
+    ("Perhaps 144 feet at first; today it is 144 feet tall.", "144 ft", "144 ft"),
+])
+def test_an_uncertain_word_reaches_the_card(line, value, drawn):
+    evidence = figure_gate.stated_beside_graphics({"narration_script": line})
+    assert figure_gate.bind_hedge(value, evidence) == drawn
+
+
+def test_a_disputed_facts_figure_is_never_bare():
+    fact = {"statement": "It is 144 feet tall.", "hedge": "historians dispute whether it was 144 feet", "disputed": True}
+    evidence = figure_gate.stated_beside_graphics({"narration_script": "Look up.", "fact_sheet": {"facts": [fact]}})
+    assert figure_gate.bind_hedge("144 ft", evidence) == "About 144 ft"
+
+
+@pytest.mark.parametrize("line", ["It was probably begun in AD 780.", "People settled as early as AD 780.",
+                                  "Perhaps in AD 780 it began."])
+def test_an_uncertain_date_is_circa(line):
+    drawn = graphics.bound_to_facts({"narration_script": line, "timeline": [{"year": 780, "label": "Begun"}]}, {})
+    assert drawn["timeline"][0]["approximate"]
 
 
 # --------------------------------------------------------------------------- 9. a stored poster and the code that drew it

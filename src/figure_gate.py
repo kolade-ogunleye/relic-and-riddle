@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -300,8 +301,34 @@ def stated_beside_graphics(payload: Mapping[str, Any]) -> list[list[figures.Figu
     """What signs a graphic's figure, each on its own: the narration it is drawn under, and the fact sheet (a disputed
     fact by its hedge alone). Never the graphics' own fields, nor a checker's restatement of a claim."""
     said = {k: payload[k] for k in ("narration_script", "acts") if payload.get(k)}
-    sheet = {"fact_sheet": payload["fact_sheet"]} if isinstance(payload.get("fact_sheet"), Mapping) else {}
-    return [figures.signed_figures(evidence_texts(part)) for part in (said, sheet) if part]
+    sheet = payload.get("fact_sheet")
+    facts = [f for f in sheet.get("facts") or [] if isinstance(f, Mapping)] if isinstance(sheet, Mapping) else []
+    by_fact = [s for fact in facts for t in evidence_texts({"fact_sheet": {"facts": [fact]}})
+               for s in _hedge_read(t, bool(fact.get("disputed")))]
+    return [e for e in ([s for t in evidence_texts(said) for s in _hedge_read(t)], by_fact) if e]
+
+
+_UNSURE = re.compile(r"\b(?:perhaps|possibly|probably|presumably|maybe|likely|reportedly|supposedly|allegedly|reputedly|"
+                     r"(?-i:may)(?=\s+[a-z])|might|could|(?:said|thought|believed|claimed|reported|supposed) to)\b",
+                     re.IGNORECASE)
+_AS_EARLY = re.compile(r"\bas (early|late) as\s+(?:(?:the|AD|CE|A\.D\.)\s+)?$", re.IGNORECASE)
+UNSURE_WORDS = 8       # how far before a figure its uncertain word may stand in the same clause
+
+
+def _hedge_read(text: str, disputed: bool = False) -> list[figures.Figure]:
+    """The figures of a text, with the hedges the figure parser does not know: "perhaps 144 feet" and a disputed fact's
+    bare figure are approximate, "as early as 500 BC" keeps its words."""
+    out = []
+    for f in figures.parse(text):
+        if not f.hedge:
+            clause = re.split(r"[.;:!?]\s", text[:f.start])[-1]
+            early = _AS_EARLY.search(clause)
+            if early:
+                f = replace(f, hedge=f"AS {early.group(1).upper()} AS")
+            elif disputed or _UNSURE.search(" ".join(clause.split()[-UNSURE_WORDS:]) + " x"):
+                f = replace(f, hedge="ABOUT")
+        out.append(f)
+    return out
 
 
 def _signed_as(d: figures.Figure, evidence: list[figures.Figure]) -> list[figures.Figure]:
@@ -311,6 +338,7 @@ def _signed_as(d: figures.Figure, evidence: list[figures.Figure]) -> list[figure
 
 _HEDGE_WORD = re.compile(r"\b(?:est|estimated|estimates?|approx|approximately|about|around|roughly|nearly|almost|circa|"
                          r"some|over|under|up to|more than|less than|at least|at most|"
+                         r"perhaps|possibly|probably|likely|maybe|"
                          r"as (?:early|late|much|many) as)\b|"
                          r"[<>~≈]", re.IGNORECASE)
 
@@ -336,8 +364,10 @@ def bind_hedge(value: str, evidence: list[list[figures.Figure]]) -> str | None:
     hedge = "" if _HEDGE_WORD.search(value) else next(iter(_hedges(value, evidence)), "")
     if not hedge:
         return value
-    own = figures.hedge_direction(hedge) or hedge.upper() in ("NEARLY", "ALMOST")      # "nearly" is not "about"
+    own = figures.hedge_direction(hedge) or hedge.upper() in ("NEARLY", "ALMOST", "AS EARLY AS", "AS LATE AS")
     bound = f"{hedge.capitalize() if own else 'About'} {value}"
+    if hedge.startswith("AS "):           # a hedge the parser below does not read: it is the signed one, in its words
+        return bound
     return None if any("hedge" in f for source in evidence for f in figure_faults(bound, source)) else bound
 
 

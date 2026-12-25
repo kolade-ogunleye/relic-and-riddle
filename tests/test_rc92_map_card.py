@@ -130,20 +130,31 @@ def test_the_words_prefer_the_sea_then_the_country_whole_and_never_an_edge():
     land, home = MASK.copy(), MASK.copy()
     land[:, 60:] = home[60:180, 60:] = True                       # the sea at the left, the country among neighbours
     same = {1.8: (land, home)}
-    sea, _ = map_card.lies_on(_at(100, 700), (land, home), same, 8)
-    inside, wide = map_card.lies_on(_at(620, 800), (land, home), same, 8)
-    neighbour, _ = map_card.lies_on(_at(620, 100), (land, home), same, 8)
-    coast, _ = map_card.lies_on(_at(330, 800), (land, home), same, 8)
-    touch, _ = map_card.lies_on(_at(170, 800), (land, home), same, 8)
-    assert sea < inside < touch < coast < neighbour and wide == 1.8
+    def at(title, opening=same):
+        return map_card.lies_on(title, (land, home), opening, 8)
+    sea, inside, neighbour = at(_at(100, 700)), at(_at(620, 800)), at(_at(620, 100))
+    coast, touch = at(_at(330, 800)), at(_at(170, 800))
+    assert sea[0] < inside[0] < touch[0] < coast[0] < neighbour[0] and inside[1:] == (True, 1.8) and not sea[1]
     late = {1.25: (land, home), 1.8: (land, MASK)}                # still small on the widest opening's first frame
-    assert map_card.lies_on(_at(620, 800), (land, home), late, 8) == (inside, 1.25)
-    assert map_card.lies_on(_at(620, 800), (land, home), {1.8: (land, MASK)}, 8)[1] == 0.0
+    assert at(_at(620, 800), late) == (inside[0], True, 1.25)
+    assert not at(_at(620, 800), {1.8: (land, MASK)})[1]
+
+
+def test_no_land_passes_under_words_at_sea_while_the_view_closes_in():
+    """Rome: Sicily stood under "Pantheon" on the first frames, and the light was taken down for the whole clip."""
+    land = MASK.copy()
+    land[:, 80:] = True
+    island = land.copy()
+    island[80:120, 10:50] = True
+    openings = {1.12: (land, land), 1.5: (island, island)}
+    assert map_card.lies_on(_at(100, 700), (land, land), openings, 8)[2] == 1.12
+    assert map_card.lies_on(_at(100, 1300), (land, land), openings, 8)[2] == 1.5
 
 
 def _bank():
     from pathlib import Path
-    bank = json.loads((Path(__file__).resolve().parent.parent / "data" / "topics" / "topic_bank.json").read_text("utf-8"))
+    data = Path(__file__).resolve().parent.parent / "data"
+    bank = json.loads((data / "topics" / "topic_bank.json").read_text("utf-8"))
     return [t for t in (bank.get("topics", bank) if isinstance(bank, dict) else bank) if t.get("location")]
 
 

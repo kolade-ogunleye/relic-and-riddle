@@ -57,6 +57,7 @@ AREA_IN = (0.35, 0.9)
 HOME_LIT = 0.50         # the lit country's fill, this far from the map's own tone to the brand's gold
 SHADE = (0.0, 0.62)     # the light taken down behind the words: none on a dark sea, and at its deepest
 SHADE_LUMA = 60.0       # the luma (of 255) the shade brings the brightest ground behind the words to
+SMALL_RING = 24         # px: a ring of border smaller than this is not drawn (Baikonur's lease: a stray circle)
 THIN_PX = 9             # px: a light line narrower than this is a border or a coast's edge, taken out behind the words
 SHADE_SOFT = 62         # px: how softly the light falls back past them; no edge, no box
 SHADE_REACH = 22        # px the shade reaches past the words, then as much again to nothing
@@ -67,6 +68,7 @@ SEA_OFF = 70            # px more than its own air the sea's name keeps over and
 ON_NEIGHBOUR, ON_HOME, IN_HOME = 140.0, 60.0, 2.0     # IN_HOME: wholly inside it from the first frame, in ink
 ON_A_COAST = 160.0       # and for words half on land and half off it, on an island's or a border's edge
 TOUCHES = 14.0          # and for the least touch of a coast or a border
+PASSING = 0.03          # of the words' box: land the opening may bring under words that stand at sea
 INSIDE = 0.993          # of the words' box in the lit country (its lakes are not)
 LAKE_LUMA = 95.0        # of 255: darker than any shadow of the lit country's relief
 CALM_ENOUGH = 6.0       # a place this calm is taken at the largest type; else smaller type is tried for a better one
@@ -108,7 +110,8 @@ class View:
     name: str
     title: Title
     pin: tuple[float, float]
-    inside: float = 0.0     # the words stand inside the lit country, dark on its gold, from an opening this wide
+    inside: bool = False    # the words stand inside the lit country, dark on its gold
+    wider: float = 1.0      # how much wider the first frame shows the view
 
 
 def place_lines(place: Mapping[str, Any], home: Any, contested: bool) -> tuple[str, str]:
@@ -335,21 +338,23 @@ def pin_x(ground: Any | None, span: float, width: int) -> float:
 
 
 def lies_on(title: Title, rest: tuple[Any, Any], opening: Mapping[float, tuple[Any, Any]], down: int
-            ) -> tuple[float, float]:
-    """(what the words' box covers, as calm_place counts unrest; the widest opening of `opening` from whose first frame
-    to the last it is wholly inside the lit country, 0.0 for none): a neighbour's land and a part of the country most,
-    any touch of an edge more, the sea not at all. `rest` and each opening: the masks of land and home on that view, at
-    1/`down`."""
+            ) -> tuple[float, bool, float]:
+    """(what the words' box covers, as calm_place counts unrest; whether it is wholly inside the lit country from the
+    first frame to the last; the widest opening of `opening` that brings no more land under it than it rests on, else
+    the closest): a neighbour's land and a part of the country most, any touch of an edge more, the sea not at all.
+    `rest` and each opening: the masks of land and home on that view, at 1/`down`."""
     x0, y0, x1, y1 = (int(v / down) for v in title.box)
     x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), x1 + 2, y1 + 2        # a little air: no island touches a letter
     part = (slice(y0, y1 + 1), slice(x0, x1 + 1))
     if float(rest[1][part].mean()) >= INSIDE:
         wide = max((w for w, masks in opening.items() if float(masks[1][part].mean()) >= INSIDE), default=0.0)
         if wide:
-            return IN_HOME, wide
+            return IN_HOME, True, wide
     lit, ground = float(rest[1][part].mean()), float(rest[0][part].mean())
     edge = max(lit * (1 - lit), ground * (1 - ground))      # a quarter at half and half
-    return (ground - lit) * ON_NEIGHBOUR + lit * ON_HOME + edge * ON_A_COAST + (TOUCHES if edge > 0.001 else 0.0), 0.0
+    cost = (ground - lit) * ON_NEIGHBOUR + lit * ON_HOME + edge * ON_A_COAST + (TOUCHES if edge > 0.001 else 0.0)
+    clear = [w for w, masks in opening.items() if float(masks[0][part].mean()) <= ground + PASSING]
+    return cost, False, max(clear, default=min(opening))
 
 
 def row_boxes(title: Title) -> list[tuple[float, float, float, float]]:
@@ -404,7 +409,8 @@ class Ground:
         try:
             lit = mix(cast("tuple[int, int, int]", brand.HOME_TINT), cast("tuple[int, int, int]", brand.GOLD), HOME_LIT)
             base = g.relief_base(lat, lon, bw, bh, kx, max(0.2, math.cos(math.radians(lat))), home, self.project, rest,
-                                 transient=[], skip=every, polar=self.project, home_fill=lit,
+                                 transient=[], skip=every, polar=self.project, home_fill=lit, defer_loops=[],
+                                 defer_px2=(SMALL_RING * self.per) ** 2,
                                  border_px=2)
         finally:
             g._RELIEF_CTX.reset(token)
@@ -520,7 +526,7 @@ class Framing:
     (lies_on), the least of it `cost`."""
     span: float
     views: list[list[View]]
-    stands: list[list[tuple[float, float]]]
+    stands: list[list[tuple[float, bool, float]]]
     cost: float
 
 
@@ -536,7 +542,7 @@ def framing(sizes: Sequence[tuple[list[str], Any, list[str], Any]], near: Any, l
     masks = {p: (seen_from(p, 1.0), {w: seen_from(p, camera(0.0, w)) for w in wides})
              for p in dict.fromkeys(v.pin for tried in tries for v in tried)}
     stands = [[lies_on(v.title, *masks[v.pin], 8) for v in tried] for tried in tries]
-    return Framing(span, tries, stands, min(cost for row in stands for cost, _in in row))
+    return Framing(span, tries, stands, min(one[0] for row in stands for one in row))
 
 
 def neighbours(rest: Image.Image, view: Any, home: Any, taken: Sequence[Any], pin: tuple[float, float], width: int,
@@ -667,22 +673,22 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     ends = camera((g.clip_frames() - 1) / VIDEO_FPS, OPEN_COUNTRY)
     lit_views = {p: [ground.frame(s, p) for s in (camera(0.0, OPEN_COUNTRY), 1.0, ends)] for p in pins
                  if any(inside and v.pin == p for tried, stands in zip(tries, costs, strict=True)
-                        for v, (_c, inside) in zip(tried, stands, strict=True))}
+                        for v, (_c, inside, _w) in zip(tried, stands, strict=True))}
     chosen: tuple[float, View] | None = None
     for tried, plain in zip(tries, costs, strict=True):
-        stands = [(ON_HOME, 0.0) if inside and any(
-                      lake_under(lit_views[v.pin], row) for row in row_boxes(v.title)) else (cost, inside)
-                  for v, (cost, inside) in zip(tried, plain, strict=True)]
+        stands = [(ON_HOME, False, wide) if inside and any(
+                      lake_under(lit_views[v.pin], row) for row in row_boxes(v.title)) else (cost, inside, wide)
+                  for v, (cost, inside, wide) in zip(tried, plain, strict=True)]
         at, unrest = calmest(strips, [(v.title.box[0], v.title.box[1] + down[v.pin], v.title.box[2],
                                        v.title.box[3] + down[v.pin]) for v in tried],
-                             [cost for cost, _in in stands])
+                             [one[0] for one in stands])
         if chosen is None or unrest[at] < chosen[0] * 0.7:
-            chosen = (unrest[at], replace(tried[at], inside=stands[at][1]))
+            chosen = (unrest[at], replace(tried[at], inside=stands[at][1], wider=stands[at][2]))
         if chosen[0] <= CALM_ENOUGH:
             break
     assert chosen is not None
     unrest_at, taken = chosen
-    title, pin, ink, wider = taken.title, taken.pin, taken.inside > 0, taken.inside or wides[-1]
+    title, pin, ink, wider = taken.title, taken.pin, taken.inside, taken.wider
     log.info("Map: the words %s (unrest %s), the view %.2f degrees across.", taken.name, unrest_at, span)
 
     view = ground.view(pin)

@@ -245,7 +245,8 @@ def _same_dimension(label: str, beat: Beat) -> bool:
     plain = [re.sub(r"[^a-z]", "", w.lower()) for w in [*beat.before, *(w for w, _t in beat.words)]]
     said = {_DIMENSIONS[w] for w in plain if w in _DIMENSIONS and w not in _ADJECTIVES}
     for number in numbers(beat.words, beat.after):
-        said |= {_DIMENSIONS[w] for w in (re.sub(r"[^a-z]", "", t.lower()) for t in number.then[:3]) if w in _ADJECTIVES}
+        then = [re.sub(r"[^a-z]", "", t.lower()) for t in number.then[:3]]
+        said |= {_DIMENSIONS[w] for w in then if w in _ADJECTIVES}
     return not said or bool(own & said)
 
 

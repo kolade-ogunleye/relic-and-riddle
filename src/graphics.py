@@ -17018,8 +17018,8 @@ def lies(fact: Any, narration: str = "") -> str:
 
 def _as_named(subject: str, narration: str) -> str:
     """The subject as the narration writes it, with its article ("the unfinished obelisk", "Hadrian's Wall"), or ""."""
-    m = re.search(r"\b(?:(the)\s+)?(" + re.escape(re.sub(r"^the\s+", "", subject.strip(), flags=re.IGNORECASE)) + r")\b",
-                  narration or "", re.IGNORECASE) if subject.strip() else None
+    bare = re.sub(r"^the\s+", "", subject.strip(), flags=re.IGNORECASE)
+    m = re.search(rf"\b(?:(the)\s+)?({re.escape(bare)})\b", narration or "", re.IGNORECASE) if bare else None
     return "" if m is None else ("the " if m[1] else "") + m[2]
 
 
@@ -17141,8 +17141,9 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
                     "cues": beat_cues.landings(plan, graphic_timing.read(got[0])) if held else []})
         if name == "numbers":        # which figures it says, for the review card's own words about them
             cards = bound_to_facts(payload, topic).get("stat_cards") or []
-            row["figures"] = [n.value for k in (held.items if held and held.items is not None else range(len(cards[:1])))
-                              for n in beat_cues.numbers([(w, 0.0) for w in str(cards[k]["value"]).split()])]
+            on = held.items if held and held.items is not None else range(len(cards[:1]))
+            row["figures"] = [n.value for k in on for n in beat_cues.numbers(
+                [(w, 0.0) for w in str(cards[k]["value"]).split()])]
     kind = lies(payload.get("scale_fact"), str(payload.get("narration_script") or ""))
     if kind:
         size = payload["scale_fact"]
@@ -17151,7 +17152,8 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
             f"📏 Graphic: {float(size['value']):,.10g} {size.get('unit') or 'ft'} is a {kind}, so it "
             "is not set beside a standing landmark (a storyboard's scale graphic too). "
             + ("Its number card is shown." if shown else "No graphic shows it: a photo stands there."))]))
-    lead = "" if unread else _lead_figure_left_out(rows, words, payload, topic, skip=payload["scale_fact"] if kind else None)
+    lead = "" if unread else _lead_figure_left_out(rows, words, payload, topic,
+                                                   skip=payload["scale_fact"] if kind else None)
     if lead:
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), lead]))
     if unread:       # an approved storyboard's own choice: kept, and said on the review card

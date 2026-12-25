@@ -342,7 +342,8 @@ def test_the_review_card_says_what_became_of_the_length(tmp_path):
     ("Hadrian's Wall gate", "Hadrian's Wall gate is about 120 feet long.", "Length of Hadrian's Wall gate"),
     ("suez canal lock", "Ships wait at the Suez Canal lock, about 120 feet long.", "Length of the Suez Canal lock"),
     ("The Wall", "The Wall runs about 120 feet along the ridge.", "Length of the Wall"),
-    ("Unfinished obelisk", "Here the unfinished obelisk lies, about 120 feet of it.", "Length of the unfinished obelisk"),
+    ("Unfinished obelisk", "Here the unfinished obelisk lies, about 120 feet of it.",
+     "Length of the unfinished obelisk"),
     ("Granite block", "It lies there, about 120 feet of stone.", "Long")])
 def test_the_length_cards_words_are_the_narrations(subject, line, label):
     fact = {**OBELISK, "value": 120, "subject": subject}
@@ -357,7 +358,8 @@ def test_the_length_cards_words_are_the_narrations(subject, line, label):
 def test_a_measure_along_the_ground_is_known_whatever_it_was_filed_as(subject, line, kind):
     fact = {**OBELISK, "dimension": "height", "subject": subject}
     assert graphics.lies(fact, line) == kind
-    assert (graphics.bound_to_facts({"narration_script": line, "scale_fact": fact}, {}).get("scale_fact") is None) == bool(kind)
+    drawn = graphics.bound_to_facts({"narration_script": line, "scale_fact": fact}, {})
+    assert (drawn.get("scale_fact") is None) == bool(kind)
 
 
 def test_the_review_cards_two_lines_never_contradict_each_other(tmp_path, monkeypatch):

@@ -88,10 +88,11 @@ class Statement:
 
 
 # what may stand between a hedge and its digits and belongs to the figure: a currency, a sign, an era
-_SIGN = re.compile(r"(?:(?:US|C|A)?\$|[\u00a3\u20ac\u00a5\u20b9]|\bA\.?D\.?|\bCE|\bBCE?|[+\-\u2212\u2013\u00b1])\s*$", re.IGNORECASE)
-_KNOWN = _ESTIMATE | {"approximate", "nearly", "almost", "over", "under", "more", "less", "fewer", "than", "at", "least",
-                      "most", "up", "to", "as", "early", "late", "many", "much", "no", "just", "well", "perhaps",
-                      "probably", "possibly", "likely", "maybe", "only", "exactly", "between", "from", "by", ">", "<",
+_SIGN = re.compile(r"(?:(?:US|C|A)?\$|[\u00a3\u20ac\u00a5\u20b9]|\bA\.?D\.?|\bCE|\bBCE?|"
+                   r"[+\-\u2212\u2013\u00b1])\s*$", re.IGNORECASE)
+_KNOWN = _ESTIMATE | {"approximate", "nearly", "almost", "over", "under", "more", "less", "fewer", "than", "at",
+                      "least", "most", "up", "to", "as", "early", "late", "many", "much", "no", "just", "well",
+                      "perhaps", "probably", "possibly", "likely", "maybe", "only", "exactly", "between", "from", "by", ">", "<",
                       "~", "\u2248", "\u2265", "\u2264"}
 
 

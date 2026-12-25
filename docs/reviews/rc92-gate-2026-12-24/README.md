@@ -101,3 +101,15 @@ reader is unknown: publishers and some official sites refuse one, and the page i
 - A fault in the gate keeps production's own order. Stuck sets take no search's place. A failed read neither closes nor
   rings the warning. After a run that looked, the reasons are those that hold then. A page is read for a minute at most.
 - Too few facts rests a topic for a week, not two months: a page may not have answered that night.
+- Commons' search answering "too busy" is a search cut short: no rest for the topic, the night's searches stop, and a run
+  that meets it goes on to the topics that need no search.
+
+The reviewer's 14-day simulation, run again on the merged code (35 synthetic queues, the same as the base's):
+
+| | Base | Gate |
+|---|---|---|
+| Episodes made | 102 | 103 |
+| Runs started without pictures | 20 | 0 |
+| Picture searches, night + run start | 716 + 840 | 367 + 635 |
+| Messages in Needs you | 240 | 4 |
+| Queues where the gate falls behind on an empty day | | 0 |

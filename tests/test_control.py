@@ -153,7 +153,7 @@ def test_drop_below_minimum_then_approve_refused(db, tmp_path):
     d = _image_set(tmp_path, n=9)
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     h("drop", f"03_kailasa_temple @{review_digest(d)} 1")
-    with pytest.raises(ValueError, match="need 9"):
+    with pytest.raises(ValueError, match="needs at least 9 usable pictures"):
         h("imgok", "03_kailasa_temple@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d))
 
 

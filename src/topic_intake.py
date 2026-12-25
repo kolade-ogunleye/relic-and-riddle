@@ -123,10 +123,12 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
         return says(IDENTITY, "Its subject page is not confirmed: set it in Pictures")
     if not r["rights_short"] and r["usable"] + r["unchecked_usable"] >= r["need"]:
         return says(APPROVE, "Its pictures are not checked yet")
-    if last_complete_search(credits) is None:
-        return says(UNMEASURED, "Pictures not looked for yet")
     if r["rights_short"]:
-        return says(RIGHTS, f"{needs}; {rights_held_text(r['rights_held'])}")
+        needs += "; " + rights_held_text(r["rights_held"])
+    if last_complete_search(credits) is None:   # it may hold pictures all the same: an upload, a search cut short
+        return says(UNMEASURED, needs if credits["images"] else "Pictures not looked for yet")
+    if r["rights_short"]:
+        return says(RIGHTS, needs)
     return says(SHORT, needs)
 
 

@@ -128,6 +128,13 @@ def test_each_reason_is_said_in_plain_words(world, case, kind, words):
     assert seen.kind == kind and seen.why.startswith(words) and not seen.ready
 
 
+def test_a_set_with_pictures_is_never_said_to_be_without(world):
+    """An upload, or a search cut short: "Pictures not looked for yet" stood beside ten pictures held for rights."""
+    world.pictures(A, 4)
+    _edit(world, A, **{ti.SEARCH_COMPLETE: ""})
+    assert (world.state(A).kind, world.state(A).why) == (ti.UNMEASURED, "Has 4, needs at least 9 usable pictures")
+
+
 def test_the_authority_label_is_shown_and_never_required(world):
     world.pictures(A)
     world.facts(A)

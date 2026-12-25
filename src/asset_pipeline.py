@@ -247,7 +247,17 @@ def _reported_hold(out: str) -> datetime | None:
 
 
 _downloads_made = 0   # the pictures the last _fetch's search downloaded (its commons.DOWNLOADS_LINE), for the cap
-_fetch_rate_limited = False   # the last _fetch ended with RATE_LIMITED_EXIT
+_fetch_rate_limited = False   # the last _fetch ended with RATE_LIMITED_EXIT, or met a search that was too busy
+_search_rests_until: datetime | None = None   # rc92: Commons' search told a fetch it was too busy (commons.busy_error)
+
+
+def search_rests() -> datetime | None:
+    """When Commons' search, too busy at its last question, may be asked again, or None: what a fetch subprocess
+    reported and what this process met itself. Shorter than a 429's hold, and only for searches."""
+    from .commons import search_rest_seconds
+    now = datetime.now(UTC)
+    ends = [t for t in (_search_rests_until, now + timedelta(seconds=search_rest_seconds())) if t is not None and t > now]
+    return max(ends) if ends else None
 
 
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary: bool = False,
@@ -256,12 +266,16 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
     request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
     `max_downloads` caps the pictures it downloads."""
-    global _held_until, _downloads_made, _fetch_rate_limited
-    from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT
+    global _held_until, _downloads_made, _fetch_rate_limited, _search_rests_until
+    from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT, SEARCH_RESTS_LINE
     _downloads_made, _fetch_rate_limited = 0, False
     if held := rate_limit_hold():
         log.info("Photo search for %s not made: a host asked us to slow down (HTTP 429); held until %s UTC.", tid,
                  held.strftime("%d %b %H:%M"))
+        return False
+    if rests := search_rests():
+        log.info("Photo search for %s not made: Commons' search is too busy; left alone until %s UTC.", tid,
+                 rests.strftime("%H:%M"))
         return False
     cmd = [sys.executable, str(BASE_DIR / "scripts" / "fetch_commons_images.py"), "--topic-id", tid,
            "--out-dir", str(assets_dir)]
@@ -286,6 +300,9 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
             log.info("%s", line.strip())
         elif line.strip().startswith(DOWNLOADS_LINE) and line.strip()[len(DOWNLOADS_LINE):].isdigit():
             _downloads_made = int(line.strip()[len(DOWNLOADS_LINE):])
+        elif line.strip().startswith(SEARCH_RESTS_LINE) and line.strip()[len(SEARCH_RESTS_LINE):].isdigit():
+            _search_rests_until = datetime.now(UTC) + timedelta(seconds=int(line.strip()[len(SEARCH_RESTS_LINE):]))
+            _fetch_rate_limited = True   # cut short: a search that added nothing is not an empty one
     if done.returncode:
         meaning = {FETCH_SHORT_EXIT: " (short of images)", POOL_BUSY_EXIT: " (the photo set was busy)",
                    RATE_LIMITED_EXIT: " (rate limited: no photo search is made until the hold ends)"}
@@ -690,6 +707,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             return True
         if rate_limit_hold():
             log.info("Wikimedia asked us to slow down (HTTP 429); stopping the refill of %s.", tid)
+            doc_cut = doc_cut or doc_due
+            break
+        if search_rests():
+            log.info("Commons' search is too busy; stopping the refill of %s.", tid)
             doc_cut = doc_cut or doc_due
             break
         if not added:

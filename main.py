@@ -606,7 +606,7 @@ class PipelineCoordinator:
         else:
             # The first topic in production order whose photo pool is approved, or can be made so now
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
-            from src.asset_pipeline import choosing, first_ready
+            from src.asset_pipeline import choosing, first_ready, search_rests
             skipped = []
             # rc92: the topics in the queue (src/topic_intake) before those that wait. Every topic stays in it, the
             # most hopeful first, so with none in the queue the run looks for pictures now, as it did before the gate.
@@ -645,7 +645,8 @@ class PipelineCoordinator:
                 left = {k: s for k, s in intake.items() if k not in {t["id"] for t, _ in unusable}}
                 raise QueueEmpty((held_ready_reason(held_out, skipped=unusable, waiting=topic_intake.why_none(left)) or
                                   "No queued topic has an approved photo pool; see `python main.py assets review`.")
-                                 + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else ""))
+                                 + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else "")
+                                 + (" Commons' picture search was too busy just now." if search_rests() else ""))
             if topic["id"] in waits:   # every topic with photos ready needs research
                 return self._waits_for_research(hold)
         tid = topic["id"]

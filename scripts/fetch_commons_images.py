@@ -477,7 +477,8 @@ def main() -> int:
     from src import commons
     short, busy = [], []
     for t in topics:
-        if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is searched
+        if commons.wikimedia_held() or commons.search_rest_seconds():   # rc88: after Wikimedia's 429 (here or shared),
+            # or while its search is too busy (rc92), no further topic is searched
             break
         spec = specs.get(t["id"])
         if not spec:
@@ -503,6 +504,8 @@ def main() -> int:
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
+    if rest := commons.search_rest_seconds():   # rc92: the process that asked leaves the search alone as long
+        print(f"{commons.SEARCH_RESTS_LINE}{rest}")
     if held := commons.wikimedia_held():   # rc88: Wikimedia's 429 stops the search; nothing more is asked
         print(f"Stopped: rate limited by {', '.join(held)} (HTTP 429); nothing more was asked of it.")
         ends = commons.wikimedia_hold_ends()

@@ -43,12 +43,15 @@ def world(db, tmp_path, monkeypatch):
     monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
     monkeypatch.setattr(ap, "_held_until", None)
     monkeypatch.setattr(ap, "_fetch_rate_limited", False)
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    monkeypatch.setattr(commons, "_search_rests_until", {})
     monkeypatch.setattr(commons, "_held_until", {})
+    w_fetch = ap._fetch
     monkeypatch.setattr(ap, "_fetch", lambda *a, **k: pytest.fail("a picture search this test does not expect"))
     monkeypatch.setattr(ap, "ensure_pool", lambda topic, assets_dir=None, beats=None, refresh=False, documentary=False:
                         ap._ensure_pool(topic, assets_dir, beats, refresh, documentary))   # conftest stands in for it
     monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
-    w = SimpleNamespace(db=db, assets=assets, sheets=sheets, monkeypatch=monkeypatch, tmp=tmp_path)
+    w = SimpleNamespace(db=db, assets=assets, sheets=sheets, monkeypatch=monkeypatch, tmp=tmp_path, fetch=w_fetch)
     w.pictures = lambda tid, n=9, **k: _photo_set(assets / tid, n, **k)
     w.facts = lambda tid, n=6, **k: _sheet(sheets, tid, n, **k)
     w.state = lambda tid: ti.state(db.get_topic_by_id(tid))
@@ -683,6 +686,55 @@ def test_too_few_facts_rests_a_week_and_off_the_subject_two_months(world, monkey
         path.write_text(json.dumps(mark), encoding="utf-8")
         assert fact_sheet.rebuild_refused_recently(A) is not again
         path.unlink()
+
+
+def _too_busy(world, monkeypatch, asked):
+    """The real _fetch over a fetch script whose Commons search is too busy (25 December 2026: HTTP 200, no pictures)."""
+    monkeypatch.setattr(ap, "_fetch", world.fetch)
+
+    def script(cmd, **k):
+        asked.append(cmd[cmd.index("--topic-id") + 1])
+        return SimpleNamespace(returncode=ap.FETCH_SHORT_EXIT, stderr="",
+                               stdout=f"Commons request failed\n{commons.SEARCH_RESTS_LINE}600\n")
+    monkeypatch.setattr(ap.subprocess, "run", script)
+
+
+def test_a_search_that_was_too_busy_is_never_a_complete_one(world, monkeypatch):
+    def busy(*a, **k):
+        raise requests.RequestException("Wikimedia's search is too busy; try again later.")
+    with pytest.raises(requests.RequestException):
+        _fetch_pictures(world, monkeypatch, ValueError("x"), search=busy)
+    assert not load_credits(world.assets / "t0").get(ti.SEARCH_COMPLETE)
+    _night(world, monkeypatch)
+    _too_busy(world, monkeypatch, [])
+    ti.look_for_pictures(_topics(1))
+    credits = load_credits(world.assets / "t0")
+    assert ti.pictures("t0").kind == ti.UNMEASURED and "pool_fetch_added" not in credits   # no rest, of a month or a day
+    assert ti.due_for_search(_topics(1)) == _topics(1)
+
+
+def test_a_search_that_is_too_busy_ends_the_nights_searches_and_not_its_places(world, monkeypatch):
+    _night(world, monkeypatch)
+    asked = []
+    _too_busy(world, monkeypatch, asked)
+    assert ti.look_for_pictures(_topics(9)) == ["t0"] and asked == ["t0"]
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) - timedelta(seconds=1))
+    ti.look_for_pictures(_topics(9))
+    assert len(asked) == 2                                              # its rest over, it is asked again
+
+
+def test_a_run_that_meets_a_too_busy_search_still_makes_its_day(world, monkeypatch):
+    world.db.bump_topic(A)                                              # first, and without pictures
+    world.pictures(B)
+    world.facts(B)
+    made, asked = [], []
+    coordinator = _run(world, monkeypatch, made)
+    _too_busy(world, monkeypatch, asked)
+    coordinator.run_cycle(None, dry_run=True)
+    assert made == [B] and asked == [A]
+    with pytest.raises(QueueEmpty, match="picture search was too busy just now"):
+        coordinator.run_cycle(None, dry_run=True)
+    assert asked == [A]                                                 # and no topic after it asks the resting search
 
 
 # ------------------------------------------------------------------------------------------------ declared sources

@@ -9,6 +9,7 @@ Shared by scripts/fetch_commons_images.py (topic image sets) and src/beat_images
 import html
 import io
 import logging
+import math
 import re
 import threading
 import time
@@ -95,6 +96,14 @@ def maxlag_error(resp: requests.Response) -> dict | None:
 
 SEARCH_BUSY_REST = 600   # a search that stayed too busy is left alone this long: a run has some forty searches to make
 _search_rests_until: dict[str, float] = {}   # host -> time.monotonic(), for this process; other requests go on
+
+
+SEARCH_RESTS_LINE = "Commons search too busy, seconds to rest: "   # the fetch script's word to the process it serves
+
+
+def search_rest_seconds() -> int:
+    """How much longer this process leaves Commons' search alone (0: it may be asked)."""
+    return max(0, math.ceil(_search_rests_until.get("commons.wikimedia.org", 0) - time.monotonic()))
 
 
 def _searches(params: dict | None) -> bool:

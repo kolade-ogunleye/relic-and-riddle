@@ -22,6 +22,11 @@ KIND = "story"                  # an earlier release's booking and content ledge
 REASON = "Stories are no longer posted"                 # on the booking, and read as it is by an earlier release
 OPEN = ("pending", "waiting", "blocked")
 CHECKS = ("story_credits", "story_frames")               # the release checks of the Story pictures
+# The checks that judge the whole episode: their rows about a Story picture hold nothing, every other row stands
+SHARED_CHECKS = ("visual_checks", "drawn_figures", "signed_figures_agree")
+_SETTLED = "Its findings were all about the Story pictures, which are no longer posted."
+_STORY_FAULT = re.compile(r"^stories/story_[\w-]+\.(?:jpe?g|png)\b")   # figure_gate names the picture first
+_STORY_VALUE = re.compile(r"\(story_slides\[\d+\]")                  # one side of a disagreement is a Story line
 UNANSWERED = "the upload was interrupted before its answer came"
 
 # A line of the Story block rc90's Edit text sent ("story 1 line 1: ..."): in a caption sent back from such a message
@@ -44,11 +49,42 @@ def about_story(row: Any) -> bool:
             or row.get("type") == "text_contrast" and str(row.get("issue") or "").startswith("stories/"))
 
 
+def _story_row(check: str, row: Any) -> bool:
+    """Whether one row of a shared check is certainly about a Story picture. A row that does not say so stands, a
+    list's own "and 3 more" included: what it leaves out is not known."""
+    if check == "visual_checks":
+        return about_story(row)
+    return isinstance(row, str) and bool((_STORY_FAULT if check == "drawn_figures" else _STORY_VALUE).search(row))
+
+
+def _settled(check: Any) -> Any:
+    """A shared check without its rows about the Story pictures: it passes when no other finding is left. The check as
+    it is when it has none."""
+    if not isinstance(check, dict) or check.get("name") not in SHARED_CHECKS:
+        return check
+    out = dict(check)
+    for key in ("detail", "notes"):
+        rows = check.get(key)
+        if isinstance(rows, list):
+            out[key] = [r for r in rows if not _story_row(check["name"], r)]
+    if out == check:
+        return check
+    if not out.get("notes"):
+        out.pop("notes", None)
+    if check.get("detail") and not out["detail"]:   # only the notes the gate kept apart are left, or nothing
+        notes = out.pop("notes", None)
+        out.pop("minor", None)
+        out.update({"status": "pass", "detail": notes or _SETTLED}, **({"minor": True} if notes else {}))
+    return out
+
+
 def without_checks(report: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A release report an earlier release saved, without its checks of the Story pictures; any other as it is."""
+    """A release report an earlier release saved, without its checks of the Story pictures and without their rows in
+    the checks of the whole episode; any other as it is. The gate itself runs again on the files before anything is
+    approved or posted (release.require_release)."""
     checks = (report or {}).get("checks") or []
-    kept = [c for c in checks if not (isinstance(c, dict) and c.get("name") in CHECKS)]
-    if not report or len(kept) == len(checks):
+    kept = [_settled(c) for c in checks if not (isinstance(c, dict) and c.get("name") in CHECKS)]
+    if not report or kept == checks:
         return report
     statuses = {c.get("status") for c in kept}
     verdict = "fail" if "fail" in statuses else "needs_review" if "needs_review" in statuses else "pass"

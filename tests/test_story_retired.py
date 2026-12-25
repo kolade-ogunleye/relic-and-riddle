@@ -74,6 +74,61 @@ def test_an_earlier_release_report_is_read_without_its_story_checks():
     assert story_retired.without_checks(plain) is plain
 
 
+STORY_ROW = {"type": "story_text_too_small", "severity": "major", "card": "story_01_hook.jpg", "issue": "30 px"}
+OTHER_ROW = {"type": "video_check", "severity": "major", "issue": "Image shows a beach", "where": "beat 2"}
+NOTE = {"type": "temporal_desync", "severity": "minor", "issue": "late by 2 s"}
+
+
+@pytest.mark.parametrize("name, rows, left", [
+    ("visual_checks", [STORY_ROW], []), ("visual_checks", [STORY_ROW, OTHER_ROW], [OTHER_ROW]),
+    ("visual_checks", [OTHER_ROW], [OTHER_ROW]),
+    ("drawn_figures", ["stories/story_02_reveal.jpg (figure): '280 FT' is not signed"], []),
+    ("drawn_figures", ["stories/story_02_reveal.jpg (figure): x", "carousel/carousel_slide_02.jpg (stat): y"],
+     ["carousel/carousel_slide_02.jpg (stat): y"]),
+    # what a cut list leaves out is not known, and a word is no proof
+    ("drawn_figures", ["stories/story_02_reveal.jpg: drawn, but no layout record", "and 3 more"], ["and 3 more"]),
+    ("drawn_figures", ["graphics/graphic_story_map.mp4 (figure): 'stories/story_1.jpg'"],
+     ["graphics/graphic_story_map.mp4 (figure): 'stories/story_1.jpg'"]),
+    ("signed_figures_agree", ["'9,600 BCE' (carousel_slides[1].body) and '9500 BCE' (story_slides[1].body)"], []),
+    ("signed_figures_agree", ["'9,600 BCE' (carousel_slides[1].body) and '9500 BCE' (stat_cards[0].value)"],
+     ["'9,600 BCE' (carousel_slides[1].body) and '9500 BCE' (stat_cards[0].value)"])])
+def test_a_shared_check_is_held_only_by_what_is_not_about_a_story(name, rows, left):
+    from src.release import blocking_checks
+    report = {"status": "fail", "checks": [{"name": "facts", "status": "pass"},
+                                           {"name": name, "status": "fail", "detail": rows}]}
+    out = story_retired.without_checks(report)
+    assert [c["name"] for c in blocking_checks(out)] == ([name] if left else [])
+    assert out["status"] == ("fail" if left else "pass")
+    if left:
+        assert out["checks"][1]["detail"] == left
+    assert report["checks"][1]["detail"] == rows                       # the saved report is not touched
+
+
+def test_the_minor_notes_beside_a_story_finding_are_kept():
+    report = {"status": "fail", "checks": [{"name": "visual_checks", "status": "fail", "detail": [STORY_ROW],
+                                            "notes": [NOTE]}]}
+    (check,) = story_retired.without_checks(report)["checks"]
+    assert check == {"name": "visual_checks", "status": "pass", "detail": [NOTE], "minor": True}
+
+
+def test_a_waiting_review_held_by_a_story_finding_alone_can_be_approved(db, tmp_path, monkeypatch):
+    from src import config
+    from tests.test_ui01e_review_panel import a_review, caption, deliver, labels, make_bot
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "old")
+    path = root / "release_report.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    row = next(c for c in report["checks"] if c["name"] == "visual_checks")
+    row.update(status="fail", detail=[STORY_ROW])
+    report["status"] = "fail"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    from src import release
+    release._ui01e_reports[str(root)] = report
+    mid = deliver(bot, db, root, payload, "old")
+    assert labels(fake, mid)[0] == ["Approve & post"] and "30 px" not in caption(fake, mid)
+
+
 # ------------------------------------------------------------------ the bookings still open at the upgrade
 def _booked(db, tmp_path, status, run_id="old", kind="story"):
     topic = db.list_all_topics()[0]["id"]

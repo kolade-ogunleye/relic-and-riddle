@@ -435,7 +435,7 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
     from src.control import make_command_handler
     from src.run_cost import format_run_cost_line
     bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "run_car_cost")
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_car_cost", slides=0)
     (root / carousel_lazy.PLAN).write_text("{}", encoding="utf-8")   # planned: drawn at its slot (QF-81)
     mid = deliver(bot, db, root, payload, "run_car_cost")
     key = db.run_key("run_car_cost")

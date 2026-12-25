@@ -459,7 +459,7 @@ def _a_carousel_review(db, tmp_path, monkeypatch, slides=2):
     from src.control import make_command_handler
     bot, fake = review_bot(db, monkeypatch)
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
-    root, payload = a_review(db, tmp_path, monkeypatch, "car")
+    root, payload = a_review(db, tmp_path, monkeypatch, "car", slides=0)
     (root / carousel_lazy.PLAN).write_text("{}", encoding="utf-8")   # planned: drawn at its slot (QF-81)
     mid = deliver(bot, db, root, payload, "car")
     stage = root / carousel_lazy.STAGE

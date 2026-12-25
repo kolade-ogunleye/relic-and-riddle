@@ -115,39 +115,6 @@ def test_a_held_window_keeps_the_region_whole_in_its_keep_box_and_covers_the_zon
     assert s == 0.6 and tx <= 0 and tx + s * 2000 >= 1080 and ty <= 0 and ty + s * 1500 >= 600
 
 
-def test_the_carousel_photo_zone_centres_its_region_below_the_masthead_and_the_debate_takes_its_ladder(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    p = tmp_path / "p.jpg"
-    Image.fromarray((np.random.default_rng(4).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(p)
-    _im, lay = MultiFormatGenerator()._render_carousel_slide("immersive", p, p, CARD, 1, 5, {}, "", False)
-    z, rec = lay.meta["zones"], lay.meta["layout_record"]
-    assert z["mode"] == "zoned" and z["fallback"] is None
-    sb, foot = rec["subject_box"], z["band_top"]
-    assert sb is not None and sb[3] <= foot                                      # the region in the photo zone
-    assert abs((sb[1] + sb[3]) / 2 - foot / 2) < foot * 0.25                     # centred in it, not cut at its foot
-
-
-# ---------------------------------------------------------------- round 5: F3 by an enumerated construction set
-def test_the_carousel_photo_zone_takes_the_picture_size_that_shows_more_of_its_subject(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    p = tmp_path / "p.jpg"
-    Image.fromarray((np.random.default_rng(4).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(p)
-    _im, lay = MultiFormatGenerator()._render_carousel_slide("immersive", p, p, CARD, 1, 5, {}, "", False)
-    w = next(x for x in lay.meta["windows"] if x.get("constructions"))
-    tried = w["constructions"]
-    assert {t["construction"] for t in tried} == {"zone", "full"}
-    picked = [t for t in tried if t.get("picked")]
-    # restated 2026-12-03 (captype c8 M2-a, lander ruling on review m1 S2-1): the subject region's visible fraction
-    # ranks first, then its area in the clear rows (it was the area alone). Restated 2026-12-03 (captype c8 M2-c): the
-    # visible fraction ranks in a 2-point tie band, the area decides among the tied
-    assert len(picked) == 1
-    top = max(t["visible"] for t in tried)
-    tied = [t for t in tried if top - t["visible"] <= 0.02 + 1e-4]
-    assert picked[0]["construction"] == max(tied, key=lambda t: (t["subject_px"], -tried.index(t)))["construction"]
-
-
 def test_each_photograph_of_a_two_photo_split_is_held_in_its_own_window_clear_of_the_fade(tmp_path):
     from src.multi_format import MultiFormatGenerator
     sr.clear_cache()

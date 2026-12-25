@@ -2460,7 +2460,10 @@ class MultiFormatGenerator:
     ZONE_MIN = 420           # design px: the shortest photo zone the fallback may leave
     ZONE_STEP = 135          # design px: the band's second position, this far under the first (two band tops, CD3)
     HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
-    VISIBLE_TIE = 0.02       # captype c8 M2-c: photo-zone constructions within 2 points of the best visible fraction tie
+    ZONE_LOSS = 0.15         # of a photograph's height: at most this runs under the fade on the full-width form
+    FOOT_TRIM = 0.10         # of its height: the most the whole form gives up, at its foot (never at its top)
+    ZONE_AIR = 24            # design px of ink between a whole photograph and the stack's first band row
+    ZONE_SIDE = 40           # design px of ink beside a whole photograph, at least
     # Layout c8 round 8 (lander ruling on round 7, Gol Gumbaz 1793278143 s02): the archetypes whose stack lies outside
     # the content slides' shared kicker and heading lines, so it takes its own scale ladder down to clear the band
     # edge before the zone is shrunk (the closing question, and the figure slide's bottom-aligned figure lockup).
@@ -2562,6 +2565,51 @@ class MultiFormatGenerator:
         finally:
             _render_state.key_floor = None
 
+    def _zone_photo(self, photo: Path, zone, k_top: int, px):
+        """(Subject, (scale, x, y), clean picture, form) of one photograph in its photo zone (canvas px), or None for a
+        photograph presented whole or unreadable. A trusted subject box is held whole at the largest scale that holds
+        it (subject_region.held_window). Without one nothing says where the subject is but that its top is what a crop
+        may not take (zone_window)."""
+        from . import subject_region as sr
+        from PIL import ImageOps
+        keep = (0, k_top, zone[2], max(k_top + 1, zone[3] - px(self.HELD_FADE)))
+        held = sr.held_subject(photo, zone, keep)
+        if held is None:
+            return None
+        subj, st, clean = held
+        if sr.trusted(subj.rec):
+            return subj, st, clean, "subject"
+        from .cover_design import plain_top
+        plain = (plain_top(clean), plain_top(ImageOps.flip(clean)))
+        form, st = self.zone_window(clean.size, plain, zone, k_top, px)
+        W, H = clean.size
+        s_, tx, ty = st
+        out = zone if form == "full_width" else (
+            max(0, round(tx)), max(k_top if zone[1] else 0, round(ty)), min(zone[2], round(tx + s_ * W)),
+            min(zone[3] - px(self.ZONE_AIR), round(ty + s_ * H)))
+        return sr.Subject(subj.rec, out, sr.held_crop((W, H), out, *st), subj.rbox), st, clean, form
+
+    @classmethod
+    def zone_window(cls, size: tuple[int, int], plain: tuple[float, float], zone, k_top: int, px):
+        """(form, (scale, x, y)) of a photograph of `size` with no subject box. "full_width": the full width of the
+        zone from its first row, fading out over its foot, when the photograph's top stands clear and at most
+        ZONE_LOSS of its height (or its plain foot) runs under the fade. Else "whole": the photograph on the ink from
+        `k_top` down, as large as it goes, less FOOT_TRIM of its foot at most; what is plain at its top and foot
+        (`plain`, cover_design.plain_top) may run out of the zone's clear rows."""
+        W, H = size
+        zx0, zy0, zx1, zy1 = zone
+        cw = zx1 - zx0
+        t, foot = plain
+        s = cw / W
+        ty = min(zy0, k_top - t * s * H)
+        seen = (zy1 - px(cls.HELD_FADE) / 2 - ty) / (s * H)
+        if ty + t * s * H >= k_top - px(24) and ty + s * H >= zy1 and seen >= 1 - max(cls.ZONE_LOSS, foot):
+            return "full_width", (s, zx0, ty)
+        b = 1 - max(cls.FOOT_TRIM, foot)
+        end = zy1 - px(cls.ZONE_AIR)
+        s = min((end - k_top) / ((b - t) * H), (cw - 2 * px(cls.ZONE_SIDE)) / W)
+        return "whole", (s, zx0 + (cw - s * W) / 2, (k_top + end - (t + b) * s * H) / 2)
+
     def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None, ph: int | None = None) -> Image.Image:
         """Photo over ink: the photo (or two, stacked) across the top, fading into the ink panel the text sits on.
         Cycle 0 round 7 (panel F8, F9): the fade is the band-edge token's (scrim -> band_edge.feather: its length
@@ -2574,60 +2622,32 @@ class MultiFormatGenerator:
             ph = px(self.SPLIT_PHOTO_H)
         im = Image.new("RGB", (cw, chh), brand.INK2)
         if photo2 is None:
-            # layout c8 (R2, by construction): the photograph is drawn down to its view's foot only and fades out
-            # above it; the stack below stands on INK, never on the picture. Review F3 (round 4): the photo zone is
-            # SUBJECT-CENTRED (subject_region.held_window at the zone's own picture size, as drawn before): the
-            # photograph's subject region is centred between the masthead's band and the fade and held there as far
-            # as the picture's edges allow (the top-aligned crop had cut the Richat Eye out of the zone).
             from . import subject_region as _sr
-            # the picture starts under the masthead's box (the mark always stands on the ink: a known ground by
-            # construction, never over the photograph's subject or a foreign object at its top)
+            # layout c8 (R2, by construction): the stack below stands on INK, never on the picture; the picture starts
+            # under the masthead's box (the mark always stands on the ink). The operator's principle for the photo
+            # (2026-12-25: the whole subject visible where feasible, nearly filling the space, small margins): the
+            # crop centred on the median subject had cut the top of 87 of the 119 labelled subjects (the Colossi's
+            # heads), so the photograph keeps its top (zone_window: full width where little of its foot is lost,
+            # else whole). docs/reviews/rc92-covers-2026-12-25/.
             mbox = getattr(_render_state, "masthead_box", None)
             p_top = min(int(mbox[3]), ph // 3) if mbox else 0
-            k_top = p_top + (px(24) if mbox else 0)
-            # layout c8 round 5 (F3 by an enumerated construction set): two picture sizes, scored on the subject
-            # region left in the zone's clear rows (keep): "zone" (the zone's own covering size, r4) and "full" (the
-            # full-bleed slide's covering size, as the base drew it: a large subject keeps its size and runs on under
-            # the band's fade). Captype c8 M2-a (lander ruling on review m1 S2-1, subject visibility above one
-            # system): ranked by the region's VISIBLE FRACTION first (held_visible: its share left in keep), then by
-            # its clipped area; a crop that loses visible subject never wins on area (Gol Gumbaz IG s02 at foot 811:
-            # "full" filled keep with 24.8 % of the region against "zone"'s 93.7 %). Captype c8 M2-c (lander ruling
-            # on the M2 hand-back): the visible fraction ranks in a TIE BAND, not as a strict key. Every construction
-            # within VISIBLE_TIE of the best one's visible fraction is tied on visibility, and among the tied the int6
-            # rule decides (the larger clipped area; equal area keeps "zone"). A strict key had flipped 38 of 50
-            # windows on differences of a point or less. Recorded.
-            keep = (0, k_top, cw, max(k_top + 1, ph - px(self.HELD_FADE)))
-            tried, cands, held = [], [], None
-            for name, cover in (("zone", (cw, ph + px(150) - p_top)), ("full", (cw, chh))):
-                h_ = _sr.held_subject(photo, (0, p_top, cw, ph), keep, cover_to=cover)
-                if h_ is None:
-                    continue
-                sb = h_[0].box
-                area = 0.0 if sb is None else (max(0.0, min(sb[2], keep[2]) - max(sb[0], keep[0]))
-                                               * max(0.0, min(sb[3], keep[3]) - max(sb[1], keep[1])))
-                seen = _sr.held_visible(h_, keep)
-                tried.append({"construction": name, "subject_px": int(area), "visible": round(seen, 4)})
-                cands.append((h_, seen, int(area)))
-            if cands:
-                top = max(c[1] for c in cands)
-                pick = None
-                for k, (h_, seen, area) in enumerate(cands):
-                    if top - seen <= self.VISIBLE_TIE + 1e-9 and (pick is None or area > cands[pick][2]):
-                        pick = k
-                held = cands[pick][0]
-                tried[pick]["picked"] = True
+            k_top = p_top + px(24) if mbox else px(self.FB_SQUARE_TOP)
+            held = self._zone_photo(photo, (0, p_top, cw, ph), k_top, px)
             if held is None:
                 im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
             else:
-                subj, st, clean = held
-                _sr.held_paste(im, clean, (0, p_top, cw, ph), st)
+                subj, st, clean, form = held
+                _sr.held_paste(im, clean, subj.out_box, st)
                 _render_state.held_subject = subj
                 rec_w = getattr(_render_state, "window_rec", None)
                 if rec_w is not None:     # the slide's window record (freeze cycle 5), the held window's own form
                     rec_w.append({"photo": Path(photo).name, "size": [cw, ph], "held": [round(v, 4) for v in st],
-                                  "constructions": tried,
+                                  "construction": form, "out_box": [round(v) for v in subj.out_box],
                                   "crop": [round(v, 4) for v in subj.crop],
                                   "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
+                if form == "whole":
+                    _render_state.drawn_view = ph
+                    return im                   # its own clean edge on the ink: nothing to fade
         else:
             # Two whole photographs with an ink gutter (2026-11-02 design review); the lower one runs on under the
             # band's fade as the single photo does, so the fade has room without eating its picture.

@@ -1,6 +1,6 @@
 # The intake gate: a topic is queued only when it can be made (2026-12-24)
 
-A topic is in the queue with 9 usable, approved pictures (`asset_pipeline.pool_readiness`, unchanged) and a fact sheet
+A topic is in the queue with at least 9 usable, approved pictures (`asset_pipeline.pool_readiness`, unchanged) and a fact sheet
 of at least 6 proven facts, whatever the sheet's age. Every other topic waits, with its reason, and joins by itself.
 The answer is worked out each time (`src/topic_intake.py`); no status, table or setting is added.
 
@@ -25,7 +25,8 @@ Production sample (8 November, counts only; its database was reset since): 9 of 
 booked by then, so about 5 were left. **Expect 0 to 5 ready topics and the early warning on the first day**, not 14.
 
 **Can the daily episode stop because of the gate? No.** The run tries exactly the topics it tried before, in this order:
-bumped, in the queue, pictures ready with facts to research, waiting for approval, never searched, short, held. A test
+bumped, in the queue, pictures ready with facts to research, waiting for approval, never searched, short, held (facts whose research failed: before
+any picture search). A test
 checks over 50 random queues that no topic is dropped, and another that the last topic of the list is still reached.
 
 ## Limits for a night (constants, no setting)
@@ -34,9 +35,8 @@ checks over 50 random queues that no topic is dropped, and another that the last
   24 minutes in one pass, so four take about ten. A topic has 1 to 10 curated searches (median 3), two requests
   each, and a full set is 20 pictures, with the existing one-second pause.
 - 1 more fact sheet. The free quota falls through to the billed key.
-- Ideas stay at 3 a week (`TOPIC_NIGHTLY_PROPOSALS`, `TOPIC_RESEARCH_RUNS_PER_WEEK`). Four topics a night is 28 a week, so
-  ideas never outrun the searches. The search now really runs each week, because only ready topics count against 14.
-- A topic left short by a complete search rests 30 days. A search cut by a pause, a timeout or no network is not
+- 2 sets with unchecked pictures are shown to the model, apart from the four searches; another two the next night.
+- A topic left short by a complete search rests 30 days, at run start too once a search added nothing. A search cut by a pause, a timeout or no network is not
   complete, so the topic is tried another night.
 
 ## Queue page, development's queue
@@ -59,7 +59,7 @@ After:
     📋 Queue · 1 ready · 18 waiting · page 1 of 4
 
     🎯 Next: 27. The Red Snake: The Great Wall of Gorgan [🚀 Priority #1]
-        ⏳ 2 of 9 usable pictures
+        ⏳ Has 2, needs at least 9 usable pictures
 
     In the queue · 1
       42. Ancient Persian Yakhchāls: Desert Refrigerators Powered by the Night Sky [🚀 Priority]
@@ -67,13 +67,13 @@ After:
 
     Waiting · 18
       7. Camp Century: The Nuclear City Under the Ice
-        ⏳ 0 of 9 usable pictures
+        ⏳ Has 0, needs at least 9 usable pictures
       32. Great Zimbabwe
         ⏳ Pictures not looked for yet
       33. Lalibela
         ⏳ Enough pictures: waiting for approval
 
-What needs you, at three ready topics or fewer: "The queue is running empty. Only 1 topic is ready to be made (1 held:
+What needs you, from three ready topics down until six are ready: "The queue is running empty. Only 1 topic is ready to be made (1 held:
 Queue says why). One episode is made a day. Queue says what each waiting topic needs." No waiting topic has a message.
 
 ## Upgrade and rollback
@@ -86,3 +86,18 @@ open "Photo sets not ready" item closes on the first check; after a rollback the
 
 No live search, model call or bot was used. Production's queue today was not read. How often the declared pages answer a
 reader is unknown: publishers and some official sites refuse one, and the page is then left out as before.
+
+## After the review (2026-12-25)
+
+- A declared page gives only the sentences that name the subject. A guide page had brought in other sights and a parking
+  price as tier 1 facts. **The same fault, older, is still in three readers**: the pages a Wikipedia article cites and the
+  article itself (any sentence with a number), and scholarly abstracts (the first three sentences of a paper that shares
+  one word with the topic, at tier 1). In the stored sheets 12 of 54 facts from cited pages do not name the subject; those
+  read by hand were about it ("the complex", "the shaft"). Changing them would change every sheet, so it is left to its own
+  decision.
+- No idea search runs by itself, and the four settings that timed it are gone. The Ideas button's calls are in `llm_usage`
+  and stop at the monthly cap for heavy tasks. One press is two or three calls: about $0.05 to $0.10 (an estimate from
+  the listed prices, not measured), about double from 1 January 2027.
+- A fault in the gate keeps production's own order. Stuck sets take no search's place. A failed read neither closes nor
+  rings the warning. After a run that looked, the reasons are those that hold then. A page is read for a minute at most.
+- Too few facts rests a topic for a week, not two months: a page may not have answered that night.

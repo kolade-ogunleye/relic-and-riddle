@@ -283,3 +283,38 @@ def test_a_refused_picture_download_then_category_search_still_reaches_the_met(m
     images = json.loads((tmp_path / "h" / "credits.json").read_text(encoding="utf-8"))["images"]
     assert len(images) == 4 and all(i["provider"] == "met" for i in images)
     assert sent == ["upload.wikimedia.org"]                           # one request met the 429; none after it
+
+
+def _http_error(code):
+    answer = requests.Response()
+    answer.status_code = code
+    return requests.HTTPError(str(code), response=answer)
+
+
+@pytest.mark.parametrize("error, url, unanswered", [
+    (requests.ConnectionError("no route"), "https://upload.wikimedia.org/a.jpg", True),
+    (commons.RateLimited("HTTP 429"), "https://upload.wikimedia.org/a.jpg", True),
+    (_http_error(503), "https://upload.wikimedia.org/a.jpg", True),
+    (_http_error(404), "https://upload.wikimedia.org/a.jpg", False),
+    (ValueError("too small"), "https://upload.wikimedia.org/a.jpg", False),
+    (requests.ConnectionError("down"), "https://images.metmuseum.org/a.jpg", False)])
+def test_a_picture_no_answer_came_for_is_told_from_one_that_was_refused(error, url, unanswered):
+    assert fetch.no_answer(error, url) is unanswered
+
+
+def test_a_search_cut_short_says_so_and_a_whole_one_does_not(monkeypatch, tmp_path, capsys):
+    _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=1, target=9)
+    assert "cut short" not in capsys.readouterr().out                 # short of pictures, but every search was made
+
+    def download(url, dest, **kwargs):
+        raise requests.ConnectionError("no route")
+    pages = [page("Zhang Heng seismoscope", 3000, 2500)]
+    pages[0]["imageinfo"][0]["url"] = "https://upload.wikimedia.org/a.jpg"
+    monkeypatch.setattr(fetch, "search", lambda q, **k: pages)
+    monkeypatch.setattr(fetch, "download_jpeg", download)
+    spec = {"queries": ["Zhang Heng"], "keywords": ["zhang heng"], "exclude": ["boatman"]}
+    fetch.fetch_topic({"id": "cut", "title": "Zhang Heng"}, spec, False, target_images=9, assets_dir=tmp_path)
+    assert "cut: the search was cut short (a picture was not answered for)" in capsys.readouterr().out
+    fetch.fetch_topic({"id": "cap", "title": "Zhang Heng"}, spec, False, target_images=9, assets_dir=tmp_path,
+                      max_downloads=1)
+    assert "the download cap was reached" in capsys.readouterr().out

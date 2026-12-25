@@ -20,6 +20,7 @@ import argparse
 from typing import Optional
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -103,6 +104,17 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
     return outcome
 
 
+def no_answer(error: Exception, url: str) -> bool:
+    """Whether a Wikimedia picture was not had because no answer came for it (no network, a timeout, a 429 or 5xx), so a
+    later search may have it. A file that is missing, too small or unreadable was answered; a museum's never counts (one
+    can be down for months)."""
+    from src import commons
+    if not isinstance(error, requests.RequestException) or not commons.is_wikimedia(urlparse(url).hostname or ""):
+        return False
+    code = getattr(error.response, "status_code", None)
+    return code is None or code == 429 or code >= 500
+
+
 def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
                 assets_dir: Optional[Path] = None, max_downloads: int | None = None) -> int:
     """Openly licensed images first (public domain, CC0, CC BY). CC BY-SA, when allowed, only fills what is
@@ -114,6 +126,10 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     once a fetch (rc92), in the first pass, so a set that is busy at the second has had it. A Commons request that
     fails does not cost the set The Met's pictures either: they are asked for and saved, and then the error is raised.
 
+    Whether the search was whole: `cuts` (below) says in words how it was cut short: a picture no answer came for, the
+    download cap reached, a pass the busy set refused. Empty, and no error raised: every search was made, The Met's
+    included when Commons left the set short. A cut search is said in the output.
+
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
     per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log).
@@ -122,7 +138,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     from src import commons
     from src.museum_sources import fetch_session
     commons.begin_run()
-    mode = {}
+    cuts: list[str] = []
+    mode: dict = {"cuts": cuts}
     if max_downloads is not None:
         mode["downloads"] = {"left": max_downloads, "made": 0}
     museums = None
@@ -133,7 +150,12 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
                 try:
                     count = _fetch_pass(topic, spec, True, target_images, assets_dir, **mode)
                 except PoolBusy:   # the first pass searched: a made search, never one the busy pool stopped
+                    cuts.append("the photo set was busy")
                     print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
+        if "downloads" in mode and mode["downloads"]["made"] >= mode["downloads"]["left"]:
+            cuts.append("the download cap was reached")
+        if cuts:
+            print(f"  {topic['id']}: the search was cut short ({'; '.join(dict.fromkeys(cuts))})")
     finally:
         if museums and museums.counts:
             print(f"  {museums.summary()}")
@@ -143,7 +165,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
 
 
 def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, downloads: dict | None = None) -> int:
+                assets_dir: Optional[Path] = None, downloads: dict | None = None, cuts: list | None = None) -> int:
     from src.operator_jobs import checkpoint
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
@@ -152,11 +174,12 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
     # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
     with pool_lock(topic_dir, wait=120):
-        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads)
+        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads,
+                                  [] if cuts is None else cuts)
 
 
 def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
-                       checkpoint, downloads: dict | None = None) -> int:
+                       checkpoint, downloads: dict | None, cuts: list) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
     essential_titles = spec.get("essential_images") or {}
@@ -310,6 +333,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 if not diverse_candidate(cand, dest):
                     continue
             except Exception as e:
+                if no_answer(e, cand["download_url"]):
+                    cuts.append("a picture was not answered for")
                 print(f"    skip {cand['title']}: {e}")
                 continue
             cand["file"] = dest.name
@@ -356,7 +381,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                         dest = fetch_picture(cand, dest)
                         if not diverse_candidate(cand, dest):
                             continue
-                    except Exception:
+                    except Exception as e:
+                        if no_answer(e, cand["download_url"]):
+                            cuts.append("a picture was not answered for")
                         continue
                     cand["file"] = dest.name
                     images.append(cand)

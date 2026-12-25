@@ -45,7 +45,7 @@ def _bare_dashboard_edits(fake, dash):
 
 def _startup_home(db, tmp_path, monkeypatch):
     """The dev bot's start (main.py, bot mode): the startup card drawn as the dashboard, the renderer ticking; a review
-    delivered and timed out (its Needs-you item offers Resend for review), then a new review delivered (21:12)."""
+    that could not be recorded (its Needs-you item offers to open it again), then a new review delivered (21:12)."""
     from src.control import startup_dashboard_card
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
@@ -54,13 +54,12 @@ def _startup_home(db, tmp_path, monkeypatch):
     bot.layout.tick(force=True)
     timed_out = a_review(db, tmp_path, monkeypatch, "run_richat")
     deliver(bot, db, *timed_out, "run_richat", open_=False)
-    assert db.mark_review_stale("run_richat")
-    bot.timeout_notice("run_richat")                       # its item: Resend for review · Details
+    bot._review_undelivered("run_richat", "its video cannot be read")   # its item offers to open it again
     bot.layout.tick(force=True)
     deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_nazca"), "run_nazca", open_=False)
     bot.layout.tick(force=True)
     dash = bot._current_panel(dash)
-    assert "🎬 Reviews (2)" in [b["text"] for row in _rows(fake, dash) for b in row]
+    assert "🎬 Open the newest (2)" in [b["text"] for row in _rows(fake, dash) for b in row]
     return bot, fake, dash, timed_out
 
 
@@ -75,7 +74,7 @@ def _resend_from_its_item(bot, db, review):
         assert command == "resend"
         bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, db.resolve_run(args))
         return "📨 Sending it for review again…"
-    [item] = [i for i in notes.open_items(db) if i["dedupe_key"] == "fail:run_richat"]
+    [item] = [i for i in notes.open_items(db) if i["dedupe_key"] == "undelivered:run_richat"]
     [action] = [a for a in item["actions"] if a["callback_data"].startswith("resend:")]
     pin = slot_message(db, "notifications")
     press(bot, f"n:{item['id']}", pin, handler, 30)                              # its item page
@@ -96,7 +95,7 @@ def test_a_resend_from_its_item_leaves_the_dashboard_its_buttons(db, tmp_path, m
     assert (db.get_approval("run_richat") or {}).get("decision") == "pending"   # resent: it waits again
     assert _bare_dashboard_edits(fake, dash) == []
     assert _callbacks(fake, bot._current_panel(dash)) == before
-    assert "creviews:" in before and len(before) >= 5
+    assert any(c.startswith("rvshow:") for c in before) and len(before) >= 5
 
 
 def test_control_a_one_shot_tap_on_a_card_still_disables_its_buttons(db, tmp_path, monkeypatch):
@@ -176,7 +175,8 @@ def test_guard_a_tombstone_of_an_old_dashboard_copy_stays_bare(db, tmp_path, mon
     [(method, data)] = [(m, d) for m, d in sent if m.startswith("editMessage") and int(d["message_id"]) == dash]
     assert method == "editMessageText" and data["text"] == STUCK_TEXT and _keyboard(data) == []
     assert _rows(fake, dash) == []
-    assert "creviews:" in _callbacks(fake, bot._current_panel(dash))        # the live copy keeps its buttons
+    # the live copy keeps its buttons
+    assert any(c.startswith("rvshow:") for c in _callbacks(fake, bot._current_panel(dash)))
 
 
 def test_guard_a_caption_after_a_photo_never_gets_an_earlier_screens_buttons(db, tmp_path, monkeypatch):
@@ -194,18 +194,6 @@ def test_guard_a_caption_after_a_photo_never_gets_an_earlier_screens_buttons(db,
     [(method, data)] = [(m, d) for m, d in sent if m.startswith("editMessage")]
     assert method == "editMessageCaption"
     assert "promote:" not in json.dumps(_keyboard(data) or [])
-
-
-def test_a_photo_screens_reply_keeps_a_way_home(db, tmp_path, monkeypatch):
-    """Round 2 (d): an imgok reply drawn in a photo screen carries ← and 🏠 (nav), never no buttons (mkeep and cov
-    have branches of their own before it)."""
-    bot, fake, dash, (root, _) = _startup_home(db, tmp_path, monkeypatch)
-    from src.telegram_ui import HOME
-    bot.edit_message_media(dash, root / "thumbnail_cover.jpg", "A cover", [[HOME]])
-    fake.calls.clear()
-    press(bot, "imgok:01_topic", dash, lambda c, a: "✅ Pictures approved.", 60)
-    [(method, data)] = [(m, d) for m, d in fake.calls if m == "editMessageCaption" and d["message_id"] == dash]
-    assert any(b["callback_data"] == "cdash:" for row in _keyboard(data) for b in row)
 
 
 def test_guard_control_other_messages_and_screens_without_buttons_are_drawn_as_asked(db, tmp_path, monkeypatch):
@@ -228,7 +216,7 @@ def test_every_automatic_redraw_of_home_carries_its_buttons(db, tmp_path, monkey
     import time
     bot, fake, dash, _ = _startup_home(db, tmp_path, monkeypatch)
     fake.calls.clear()
-    deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_third"), "run_third")
+    deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_third"), "run_third", open_=False)
     bot.layout.tick(force=True)                                             # D-13: Reviews (3)
     db.update_approval_decision("run_third", "rejected")
     db.update_run("run_third", "rejected")
@@ -241,21 +229,6 @@ def test_every_automatic_redraw_of_home_carries_its_buttons(db, tmp_path, monkey
     db.set_setting(bot.DASHBOARD_ASK_KEY, json.dumps({"text": None, "buttons": None, "at": time.time()}))
     bot.layout.tick(force=True)                                             # asked by another process
     edits = [(m, d) for m, d in fake.calls if m.startswith("editMessage") and d.get("message_id") == dash]
-    assert len(edits) >= 3, [m for m, _ in fake.calls]
+    assert edits, [m for m, _ in fake.calls]
     assert _bare_dashboard_edits(fake, dash) == []
-    assert "creviews:" in _callbacks(fake, dash)
-
-
-def test_the_review_panels_input_notice_in_the_dashboard_keeps_a_way_home(db, tmp_path, monkeypatch):
-    """The other path that drew the dashboard with no buttons at all (review_panel._sync_input: "/ask is no longer
-    waiting for your text…", show_dashboard(text, None)): it now carries 🏠 Dashboard."""
-    bot, fake, dash, _ = _startup_home(db, tmp_path, monkeypatch)
-    view = {"run": "run_nazca", "revision": 1, "face": "card", "prompt": "edit"}
-    view["input"] = {**view, "user": "7"}
-    view["input_until"] = bot.review.clock() + 600
-    bot._awaiting = ("ask", bot.review.clock() + 600)
-    fake.calls.clear()
-    bot.review._sync_input(view)
-    assert "no longer waiting for your text" in fake.messages[dash]["text"]
-    assert _bare_dashboard_edits(fake, dash) == []
-    assert _callbacks(fake, dash) == ["cdash:"]
+    assert any(c.startswith("rvshow:") for c in _callbacks(fake, dash))

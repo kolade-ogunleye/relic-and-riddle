@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from src import accounts, control
-from src.credits import load_credits, save_credits
+from src.credits import save_credits
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_state import decode, encode, put, review_fingerprint
 from tests.conftest import bind_passing_review_evidence
@@ -58,22 +58,6 @@ def test_copy_verification_racing_decision_does_not_commit(db, tmp_path):
     assert db.get_run("review")["script_payload"]["caption"] == "Original"
 
 
-def test_preview_failure_never_offers_approval(db, tmp_path, monkeypatch):
-    bot, calls = offline_bot(db, monkeypatch)
-    root = ready_review(db, tmp_path)
-    api = bot._api
-
-    def refuse_media(method, **kw):
-        if method in {"sendVideo", "sendMediaGroup", "sendPhoto"}:
-            raise RuntimeError("upload failed")
-        return api(method, **kw)
-
-    monkeypatch.setattr(bot, "_api", refuse_media)
-    assert bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", {}, "review") is None
-    assert db.get_approval("review")["telegram_message_id"] is None
-    assert not any("approve:" in str(kw) for _, kw in calls)
-
-
 def test_restart_does_not_replay_run_and_bad_update_does_not_abort_batch(db, monkeypatch):
     updates = [{"update_id": 1, "message": "malformed"}, {"update_id": 2, "message": {
         "message_id": 44, "date": int(time.time()), "text": "/render", "from": {"id": 555}, "chat": {"id": 555}}}]
@@ -100,26 +84,6 @@ def test_topic_paths_and_numeric_missing_assets_fail_closed(db, tmp_path):
     save_credits(unrelated, {"images": []})
     with pytest.raises(ValueError):
         control._resolve_topic_dir("1", assets, db)
-
-
-def test_changed_image_snapshot_is_not_approved(db, tmp_path, monkeypatch):
-    topic = db.list_all_topics()[0]["id"]
-    directory = tmp_path / topic
-    directory.mkdir()
-    images = []
-    for i in range(control.MIN_SCENE_IMAGES):
-        Image.new("RGB", (20, 20)).save(directory / f"{i}.jpg")
-        images.append({"file": f"{i}.jpg", "license": "PD", "title": str(i)})
-    save_credits(directory, {"images": images, "reviewed": False})
-    shown = []
-    monkeypatch.setattr(control, "review_caption", lambda *args, **kw: "Review")
-    handler = control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
-                                           send_photo=lambda *args: shown.append(args) or True)
-    handler("review", topic)
-    target = shown[-1][2][0][0]["callback_data"].partition(":")[2]
-    Image.new("RGB", (20, 20), "red").save(directory / "0.jpg")
-    assert "changed" in handler("imgok", target)[0]
-    assert not load_credits(directory)["reviewed"]
 
 
 def test_queue_and_progress_stale_actions_are_fenced(db, monkeypatch):
@@ -192,32 +156,6 @@ def test_dry_run_progress_is_explicit(db, monkeypatch):
     assert "API costs" in bot.progress_mode("test")
     db.set_setting("run_mode:test", "live")
     assert "Live production" in bot.progress_mode("test")
-
-
-def test_approval_is_handled_while_slow_navigation_runs(db, tmp_path, monkeypatch):
-    # F12: one lightweight consumer. A slow panel runs beside the poller, so an Approve tap in the same batch is
-    # decided before the slow work finishes. By order, not by the clock: the panel's work cannot finish until the
-    # poll has returned and the decision has been read, so a poller that waits for it comes back with it finished.
-    bot, _ = offline_bot(db, monkeypatch)
-    ready_review(db, tmp_path)
-    updates = [{"update_id": 1, "callback_query": {"id": "a", "data": "cstat:", "from": {"id": 555},
-                                                   "message": {"message_id": 50, "chat": {"id": 555}}}},
-               {"update_id": 2, "callback_query": click()}]
-    monkeypatch.setattr(bot, "_api", lambda method, **kw: updates if method == "getUpdates" else {"message_id": 300})
-    import threading
-    checked, finished = threading.Event(), threading.Event()
-
-    def slow(command, args):
-        checked.wait(60)        # only a blocked poller uses this up
-        finished.set()
-        return "status"
-    bot.poll_once(slow)
-    try:
-        assert not finished.is_set()
-        assert db.get_approval("review")["decision"] == "approved"
-    finally:
-        checked.set()
-    bot.drain()
 
 
 def test_failed_job_keeps_a_masked_reason_and_history_is_bounded(db):
@@ -343,7 +281,7 @@ def test_a_job_returns_to_the_exact_screen_its_button_was_on(db, monkeypatch):
 
 
 @pytest.mark.parametrize("callback, expected", [
-    ("cideas:", "← Ideas"), ("imagepick:8", "← Photo sets"), ("cdash:", None),
+    ("cideas:", "← Ideas"), ("cimages:all", "← Pictures"), ("cdash:", None),
     ("uadd:123::0", None), ("cpropose:", None), (None, None),   # actions are never replayed as "back"
 ])
 def test_back_buttons_only_reopen_read_only_screens(callback, expected):
@@ -404,8 +342,8 @@ def test_a_regeneration_says_so_on_its_progress_and_review_cards(db, monkeypatch
     bot, _ = offline_bot(db, monkeypatch)
     db.set_setting("regenerating:run_n", "Music / sound: quieter bed")
     assert "Regeneration · your feedback: <b>Music / sound: quieter bed</b>" in bot.progress_mode("run_n")
-    text = bot.format_card_text({"title": "T", "_regeneration_note": "Music / sound"}, "run_n")
-    assert "Regenerated · your feedback: Music / sound" in text
+    text = card_text({"title": "T", "_regeneration_note": "Music / sound"}, "run_n")
+    assert "You asked for: Music / sound" in text
 
 
 def test_after_an_installed_release_the_chat_is_cleared_and_the_notice_leads_the_dashboard(db, monkeypatch, tmp_path):

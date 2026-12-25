@@ -192,8 +192,10 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/photo_quality.py` | Byte-bound technical measurements |
 | `src/photo_queries.py` | Structured shot searches anchored to an explicitly selected Wikidata item. |
 | `src/photo_subject.py` | Where is a photograph's subject? A derived subject box, kept as data beside the photograph (design-freeze cycle 6, SUBJECT stream). |
+| `src/picture_card.py` | A topic's pictures in the navigator: on and off by tapping, questions one at a time (rc93). |
 | `src/picture_coverage.py` | Every narrated line has a planned, honest visual (2026-11-02). |
 | `src/picture_qa.py` | Objective picture checks on a delivered master, for the release gate (QF-10). |
+| `src/picture_set.py` | A topic's pictures and the state of each: used, off, a question, not usable (rc93). |
 | `src/platform_copy.py` | Each platform's own caption for one post, derived from the reviewed one; identical texts across platforms are not sent (release, 2026-12-05). |
 | `src/plate_form.py` | The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block"). |
 | `src/policy_watch.py` | Weekly watch for Meta policy changes that affect this channel. |
@@ -216,8 +218,10 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |
 | `src/resume_points.py` | When a failed run is worth making again in place, and what that keeps (operator, 2026-10-25: "establish when it is worth it to be able to re-render and not ...) |
 | `src/retention.py` | What may be freed from disk, and the supported clean-up command (QF-110, with QF-100's prepared-image caches). |
+| `src/review_card.py` | What a review says: the blocks of its card, its verdict and what fixes it (rc93). |
 | `src/review_evidence.py` | Validates the release gate and posting copy for Telegram review cards and decisions. |
-| `src/review_panel.py` | The clean chat's review panel (UI-01e, design docs/design/telegram-clean-chat-2026-11-11.md §6.5, §6.5.1, §6.6) |
+| `src/review_order.py` | Which review is number 1, and which closes first (rc93). |
+| `src/review_panel.py` | The open review in the navigator: its card, its video with the decisions, their taps and states (rc93, docs/reviews/rc93-review-2026-12). |
 | `src/run_cost.py` | Per-run context propagation, stage cost accounting and monthly ledger reconciliation. |
 | `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
 | `src/scene_planner.py` | Matches pictures to what is being said. |

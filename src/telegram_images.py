@@ -1,4 +1,5 @@
 """Topic-specific image ingestion; rights and human review remain mandatory."""
+import functools
 import hashlib
 import io
 import json
@@ -11,7 +12,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageOps
 
 from .credits import (PHOTO_SIDECARS, SHARE_ALIKE_REFUSED, PoolBusy, license_allowed, load_credits, names_share_alike,
-                      pool_lock, save_credits, sheet_order, write_contact_sheet)
+                      pool_lock, save_credits, set_rows, write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
 
@@ -266,11 +267,19 @@ def held_licences_text(outcome) -> str:
     return f"{text}; {held} more stay{'s' if held == 1 else ''} held back: {why}" if held else text + "."
 
 
-def review_digest(directory, shown=None):
-    """Bind the topic and ordered tile identities to the file bytes, effective rights and storyboard."""
+@functools.lru_cache(maxsize=4096)
+def file_digest(path: str, size: int, changed: int) -> str:
+    """A picture's SHA-256, read once while its size and time stay: for drawing a page, never for a decision."""
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def review_digest(directory, shown=None, drawing=False):
+    """Bind the topic and ordered tile identities to the file bytes, effective rights and storyboard. `drawing`: the
+    pictures' digests may be the ones of an earlier drawing (a decision reads every byte)."""
     directory = Path(directory).resolve()
     if shown is None:
-        shown = sheet_order(directory, load_credits(directory)["images"])
+        shown = set_rows(directory, load_credits(directory))
     manifest = [directory.name, shown]
     from . import host_state
     records = {"credits.json", "storyboard.json"}
@@ -285,6 +294,10 @@ def review_digest(directory, shown=None):
                 raise ValueError("Image set contains a path outside its topic folder")
             # the rights and storyboard records as this host has them (QF-111: data/host/'s copy when it has one)
             source = host_state.current(path) if name in records else path
+            if drawing and name not in records:
+                stat = source.stat()
+                manifest.append((name, file_digest(str(source), stat.st_size, stat.st_mtime_ns)))
+                continue
             with source.open("rb") as stream:
                 manifest.append((name, hashlib.file_digest(stream, "sha256").hexdigest()))
     return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:32]

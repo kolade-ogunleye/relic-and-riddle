@@ -280,7 +280,7 @@ def test_the_review_card_says_the_label_is_on_and_why(tmp_path, setting_off, mon
     record = publishable.card_record(dict(PAYLOAD), types.SimpleNamespace(), run_dir=run, master=master, cover=cover)
     assert record["ai_label"]["on"] is True
     card = card_text(dict(PAYLOAD, narration_script="n", _publish_copy=record), "run_x")
-    assert "AI label on (Instagram, Facebook, YouTube): AI motion clip (motion_01.mp4, kling)" in card
+    assert "AI label on (Instagram, Facebook, YouTube): AI motion clip (AI motion clip 1, kling)" in card
     shutil.rmtree(run / "motion")
     master.with_suffix(".composition.json").write_text(
         json.dumps({"scenes": {str(run / "parallax" / "scene_01.mp4"): "x"}}), encoding="utf-8")

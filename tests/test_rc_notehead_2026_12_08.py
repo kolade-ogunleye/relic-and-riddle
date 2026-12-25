@@ -105,17 +105,15 @@ def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
     assert notes.plain(item["body"]).startswith("Decide by ")
 
 
-def test_a_timed_out_reviews_heading_names_its_place_and_run_and_its_body_never_repeats_it(db, monkeypatch):
-    """③ ⏰ Review timed out · "The Giant Saharan Bullseye Visible… and a body that started with the title again."""
+def test_a_closed_reviews_line_names_its_place_and_run_and_its_words_never_repeat_it(db, monkeypatch):
     bot, _ = make_bot(db, monkeypatch)
     db.update_run("run_richat_49", "timeout")
     bot.timeout_notice("run_richat_49")
-    heading = heading_of(db, "fail:run_richat_49")
-    assert heading == f"⏰ Review timed out · Richat Structure · run {db.run_key('run_richat_49')}"
-    assert fits(heading)
-    body = notes.plain(notes.open_item(db, "fail:run_richat_49")["body"])
-    assert body.startswith("No decision came within the review window, so nothing was posted.")
-    assert "Bullseye" not in body and "Richat" not in body and "Review timed out" not in body
+    item = next(i for i in notes.recent(db, 20) if i["dedupe_key"] == "review-closed:run_richat_49")
+    heading = notes.plain(notes._heading(item, db.run_key))
+    assert heading == "🕘 Review closed, not decided · Richat Structure" and fits(heading)
+    body = notes.plain(item["body"])
+    assert "Older reviews" in body and "Bullseye" not in body and "Richat" not in body
 
 
 def test_the_piri_reis_item_reads_in_plain_words(db, monkeypatch):
@@ -230,11 +228,6 @@ CONDITIONS = [
      "cond:reviews", "🎬 Reviews for you · 2"),
     ("did it post? (an upload of unknown outcome)", lambda db: db.update_run("run_nazca_52", "publish_unknown"),
      "cond:unconfirmed:run_nazca_52", "⚠️ Did it post? · Nazca Lines · run {run_nazca_52}"),
-    ("review timed out (the condition)", lambda db: db.update_run("run_nazca_53", "timeout"),
-     "cond:timed-out", "⏰ Review timed out · Nazca Lines · run {run_nazca_53}"),
-    ("reviews timed out (two)", lambda db: (db.update_run("run_nazca_53", "timeout"),
-                                             db.update_run("run_richat_49", "timeout")),
-     "cond:timed-out", "⏰ 2 reviews timed out"),
 ]
 
 
@@ -356,7 +349,7 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
     # whole where the heading names it, and the deadline never cut
     said = re.fullmatch(rf"🎬 (.+) · review(?: · run {key})? · {closes}", shown)
     assert said and name.startswith(said.group(1)) and fits(shown), shown
-    assert notes.open_item(db, "cond:reviews")["alert"] == f"Review ready · {name} · run {key}"
+    assert notes.open_item(db, "cond:reviews")["alert"] == f"Review ready · {db.run_name_within(run, 23)}"
     if topic == "piri_reis_1513_map":
         # rc86 fix round 1, A8 (ruling): the run number gives way first, then words from the end. It read
         # "Piri Reis Map · review · run N · closes 23:40": the name was cut to keep the run.
@@ -472,21 +465,6 @@ def test_f4_items_stored_before_read_in_the_new_form_without_a_rewrite(db):
     assert float(item["updated_at"]) == pytest.approx(now) and not item["push_pending"]
     assert "⛔ Not started · Piri Reis Map of 1513" in headings(db)
     assert all("…" not in h and fits(h) for h in headings(db))
-
-
-def test_r3_two_timed_out_reviews_name_no_topic_and_are_not_said_again(long_db, monkeypatch):
-    """R2-2: one timed-out review, then two, through the real sync: the count kept the first run, so it read
-    "2 reviews timed out · Claw of Archimedes" and was posted again on every sync."""
-    db, late = long_db, ["run_claw_of_archimedes"]
-    monkeypatch.setattr(db, "timed_out_reviews", lambda: [{"run_id": r} for r in late])
-    notice_conditions.sync(db)
-    assert heading_of(db, "cond:timed-out") == f"⏰ Review timed out · Claw of Archimedes · run {db.run_key(late[0])}"
-    late.append("run_dyatlov")
-    notice_conditions.sync(db)
-    item = notes.open_item(db, "cond:timed-out")
-    assert heading_of(db, "cond:timed-out") == "⏰ 2 reviews timed out" and not item["run_id"]
-    assert notice_conditions.sync(db, time.time() + 20)["updated"] == 0
-    assert notes.open_item(db, "cond:timed-out")["updated_at"] == item["updated_at"]
 
 
 def test_r3_a_subject_only_names_its_run_when_it_is_exactly_its_label(db):

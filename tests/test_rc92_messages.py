@@ -32,7 +32,7 @@ CARRIERS = {("src/telegram_bot.py", "notify"), ("src/telegram_bot.py", "_post_no
             ("src/review_panel.py", "_drop_undo"), ("src/worker_deadline.py", "missed_slot_notice"),
             ("src/telegram_bot.py", "_upload_reply")}
 # Only sent with the clean chat off (the earlier chat): no item, so no kind
-EARLIER_CHAT = {("src/telegram_bot.py", "finalize"), ("src/telegram_bot.py", "timeout_notice"),
+EARLIER_CHAT = {("src/telegram_bot.py", "finalize"),
                 ("src/telegram_bot.py", "wait_for_decision"), ("src/telegram_bot.py", "_send_or_update"),
                 ("main.py", "_report_interrupted"), ("main.py", "monitor_worker"), ("main.py", "proposal_notice")}
 
@@ -355,10 +355,6 @@ def test_the_first_line_never_pushes_a_text_past_telegrams_limit(db, monkeypatch
     bot._api("sendMessage", data={"chat_id": "7", "text": "x" * 4000, "parse_mode": "HTML"})
     assert notes.tg_len(telegram.sent[0][1]["caption"]) <= 1024
     assert notes.tg_len(telegram.sent[1][1]["text"]) <= 4096 and telegram.sent[1][1]["text"].count("x") > 3990
-    from src.bot_identity import first_line
-    from src.review_panel import CAPTION_LIMIT
-    longest = max(notes.tg_len(first_line(t, p)) for t in (LIVE, TEST) for p in (True, False))
-    assert CAPTION_LIMIT + longest + 2 <= 1024   # a review's page is never cut for it
 
 
 def test_a_plain_text_over_the_limit_goes_in_two(db, monkeypatch):

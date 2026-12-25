@@ -4,7 +4,6 @@ What the bot says was posted, booked, running or staged must be what the databas
 Taps go through the bot's own dispatch (TelegramApprovalBot._process_update into the real command handler) where a
 tap exists; each test asserts what is persisted and what Telegram was asked to show."""
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +13,7 @@ from src import config, control, notifications
 from tests import test_daemon_wiring as wiring
 from tests import test_tg_g2_posting_consent as g2
 from tests.test_tg_g2_posting_consent import _failed_reel, _said, _yes
-from tests.test_ui02_receipt_and_v2_card import _final, _publishing_coordinator, v2_review
+from tests.test_ui02_receipt_and_v2_card import _final, _publishing_coordinator
 
 daemon_env = wiring.daemon_env   # the daemon's stand-ins (scheduler, bot, coordinator), used by name below
 chat, live = g2.chat, g2.live   # G2's fixtures (the G1 review chat, its posting actions), used by name below
@@ -29,24 +28,15 @@ def _callback(data, mid=700):
 @pytest.mark.parametrize("mode", ["dry_run", "live"])
 def test_qf198_an_approval_with_no_undo_states_the_runs_frozen_mode(db, tmp_path, monkeypatch, mode):
     """A dry run approved with Undo off said "release check and publishing under way"."""
+    from tests.test_rc92_safe_approval import APPROVE, UNDO, Chat, caption
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0)
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch, "v2dry")
-    db.set_setting("run_mode:v2dry", mode)
-    from src import publishable
-    run = db.get_run("v2dry")
-    root = Path(run["master_video_path"]).parent   # the card's record of what Approve does, in that mode
-    posted = publishable.card_record(run["script_payload"], db, root, topic_id=run["topic_id"],
-                                     posting="dry_run" if mode == "dry_run" else "now")
-    publishable.save_record(db, "v2dry", posted, release=json.loads((root / "release_report.json").read_text()))
-    handle = control.make_command_handler(db, lambda: None, lambda: "")
-    bot._process_update(_callback(f"approve:{key}"), handle)
-    bot.drain()
-    caption = next(kw["data"]["caption"] for m, kw in calls if m == "editMessageCaption")
-    assert db.get_approval("v2dry")["decision"] == "approved"
-    if mode == "dry_run":
-        assert caption == "✅ Approved by Op · dry run: nothing will be posted"
-    else:
-        assert caption == "✅ Approved by Op · release check and publishing under way"
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    db.set_setting("run_mode:one", mode)
+    c = Chat(db, tmp_path, monkeypatch, "one")
+    c.after(4).tap(APPROVE)
+    said = caption(c.fake, c.mid)
+    assert c.decision("one") == "approved" and [UNDO] not in c.codes()
+    assert ("Dry run: nothing is posted" in said) is (mode == "dry_run"), said
 
 
 def test_r6_2_a_failed_short_is_upload_posts_word_on_the_receipt_and_the_card(db, tmp_path, monkeypatch):
@@ -637,7 +627,7 @@ def test_qf194_r2_a_crash_with_nothing_cleared_or_uploading_makes_no_posting_cla
 def test_qf194_r2_a_timed_out_review_reason_offers_reviews(db, monkeypatch):
     from src import notice_conditions
     monkeypatch.setattr(notice_conditions, "_selector_refusal",
-                        lambda db_: "Every topic left waits for a timed-out review: open it again or reject it (Reviews).")
+                        lambda db_: "Every topic left has a video under Older reviews (Reviews).")
     item = _empty_item(db)
     assert [a["callback_data"] for a in item["actions"]] == ["creviews:", "qrefresh:"]
 

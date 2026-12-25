@@ -8,6 +8,7 @@ QF-77 (rescoped 2026-12-01): provider and ops watchdogs. Every HTTP call is a st
 3. (gone in rc92: keys taken from .env while the daemon runs; only two removed photo sources had such a key);
 4. the narrator provider-change flag: a publication from before `voice_provider` is never "unknown -> provider".
 """
+import re
 import types
 
 import pytest
@@ -400,7 +401,7 @@ def test_the_live_card_shows_the_change_line_whatever_the_voice_line(db, tmp_pat
     from tests.test_qf127_voice_licence_gate import FLAG, old_master
     payload = old_master(db, tmp_path, monkeypatch, voice)
     payload["voice_provider_review"] = CHANGE
-    card = card_text(payload, "r1")
+    card = card_text(payload, "r1", run_dir=tmp_path / "r1")
     assert review_card.plain_text(CHANGE_LINE) in card and card.count("Listen before approving") == 1
     assert (FLAG in card.lower()) is (voice["provider"] == "azure")
 
@@ -417,6 +418,6 @@ def test_the_review_panel_keeps_the_change_line_beside_the_overclaim(db, tmp_pat
         return root, payload
     monkeypatch.setattr(panel, "a_review", with_change)
     text, _, _ = panel_review(db, tmp_path, monkeypatch, None)   # the real run: an Azure take saved as licensed
-    notes = text.split("Notes to check", 1)[1].split("• ")
+    notes = re.split(r"Notes · \d+", text, maxsplit=1)[1].split("• ")
     assert "Voice not commercially licensed" in text
     assert notes[2].startswith("⚠️ Listen before approving: the narrator changed from Azure Speech to ElevenLabs.")

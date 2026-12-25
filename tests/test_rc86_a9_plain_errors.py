@@ -69,7 +69,7 @@ def _plain(wire, panel):
 @pytest.mark.parametrize(("typed", "words"), [
     ("/photos 9999 review", "🤔 Unknown topic number"),
     ("/photos review 0", "🤔 Unknown topic number"),
-    ("/photos review ~deadbeefdeadbeef", "🤔 No unique fetched image set; open /photos"),
+    ("/photos review ~deadbeefdeadbeef", "🤔 Unknown topic; use its number or ID from /queue"),
     ("/photos fetch 9999", "🤔 Unknown topic number"),
     ("/photos fetch -1", "🤔 Unknown topic; use its number or ID from /queue"),
     ("/footage 9999 find", "🤔 Unknown topic number"),
@@ -88,7 +88,7 @@ def test_a_job_button_for_a_topic_or_set_that_is_gone_starts_no_job(db, tmp_path
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _tap(bot, handle, panel, data)
     text, rows = _plain(wire, panel)
-    assert text.startswith("🤔 That is no longer here.\n") and rows == HOME
+    assert text.startswith("🤔 That is no longer here.\n") and rows[-1][-1] == "🏠 Dashboard"
     assert _jobs(db) == 0
 
 
@@ -99,7 +99,8 @@ def test_a_screen_for_an_unknown_or_empty_reference_says_it_is_no_longer_here(db
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _tap(bot, handle, panel, data)
     text, rows = _plain(wire, panel)
-    assert text.startswith("🤔 That is no longer here.\n") and rows == HOME   # base: "Could not open…" + Try again
+    assert text.startswith("🤔 That is no longer here.\n")   # base: "Could not open…"
+    assert rows[-1][-1] == "🏠 Dashboard"
 
 
 @pytest.mark.parametrize(("typed", "words"), [
@@ -136,7 +137,7 @@ def test_an_exception_or_a_failed_requests_address_never_reaches_the_screen(db, 
 
     def broken(db_, *a, **k):
         return [].append(1).nothing                                    # an AttributeError inside a screen
-    monkeypatch.setattr(control, "images_text", broken)
+    monkeypatch.setattr(control, "picture_list", broken)
     _type(bot, handle, "/photos", 5001)
     text, rows = _shown(wire, panel)
     assert "object has no attribute" not in _everything_said(wire) and "/images" not in _everything_said(wire)

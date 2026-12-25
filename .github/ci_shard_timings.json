@@ -1382,10 +1382,6 @@
    "seconds": 0.27,
    "skipped": 0
   },
-  "tests/test_qf42_caption_room.py": {
-   "seconds": 0.04,
-   "skipped": 0
-  },
   "tests/test_qf42_credit_lines.py": {
    "seconds": 0.42,
    "skipped": 0
@@ -1948,10 +1944,6 @@
   },
   "tests/test_telegram_and_ops.py": {
    "seconds": 0.59,
-   "skipped": 0
-  },
-  "tests/test_telegram_cards_v2.py": {
-   "seconds": 0.41,
    "skipped": 0
   },
   "tests/test_telegram_operator_fixes.py": {

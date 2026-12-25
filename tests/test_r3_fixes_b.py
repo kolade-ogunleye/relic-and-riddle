@@ -700,12 +700,9 @@ def test_i2_own_photographs_are_counted_by_their_file_not_their_shared_title(tmp
 
 
 def test_i2_the_facts_line_says_photos_in_the_video():
-    import inspect
-
-    from src import review_panel
-    source = inspect.getsource(review_panel)
-    assert 'facts.append(f"{photos} photo{\'s\' if photos != 1 else \'\'} in the video")' in source
-    assert 'facts.append(f"{pictures} picture' not in source
+    from tests.telegram_stand_in import card_text
+    assert "1 photo in the video" in card_text({"title": "T"}, record={"photos": 1})
+    assert "12 photos in the video" in card_text({"title": "T"}, record={"photos": 12})
 
 
 # ------------------------------------------------------------------------------------------------ i3 voice credit

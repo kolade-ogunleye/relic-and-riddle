@@ -257,6 +257,8 @@ def test_a_detector_plugs_in_and_every_crop_honours_it(tmp_path):
 # a new crop site fails here until it is routed through photo_hygiene.without_caption_strip (the hero-window rule)
 # or declared with its reason.
 CROP_SITES = {
+    # a tile of the pictures page in the bot, where every picture is only recognised; never drawn into a post
+    "picture_card:PictureCard._draw_tile": "bot page",
     "typography:cover_crop": "crops the hero window's clean region (without_caption_strip)",
     "then_now:frame_pair": "its sources come from then_now._load_clean (without_caption_strip)",
     "then_now:frame_pair._fitted": ("SYS-A-3: the subject mask (_load_clean_subject, of the same cleaned source) "

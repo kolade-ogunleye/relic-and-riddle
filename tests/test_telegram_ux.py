@@ -84,7 +84,7 @@ def test_the_status_hub_opens_its_records_and_the_pictures_hub_its_sets(db, tmp_
     callbacks = {b["callback_data"] for row in rows for b in row}
     assert {"canalytics:", "caccounts:", "calerts:", "caudit:", "cimprove:", "cdigest:", "jobs:"} <= callbacks
     text, rows = h("cimages", "")
-    assert text.startswith("🖼 <b>Pictures</b>") and {"imagepick:0", "ccov:", "cfootage:"} <= {b["callback_data"] for row in rows for b in row}
+    assert text.startswith("🖼 <b>Pictures</b>") and {"cimages:all", "ccov:", "cfootage:"} <= {b["callback_data"] for row in rows for b in row}
     text, _ = h("calerts", "")
     assert isinstance(text, str)          # its own (text, buttons), never a pair wrapped in a pair (2026-10-25)
 

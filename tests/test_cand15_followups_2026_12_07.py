@@ -241,7 +241,10 @@ def test_d12_an_unrecorded_file_and_more_issues_are_said_and_counted(tmp_path):
 def _reviews_button(fake, bot, dash):
     from test_ui01e_review_panel import rows
     mid = bot._current_panel(dash)
-    return [b["text"] for row in rows(fake, mid) for b in row if b["callback_data"] == "creviews:"]
+    import re
+    found = [re.search(r"\(\d+\)$", b["text"]) for row in rows(fake, mid) for b in row
+             if b["callback_data"].startswith(("creviews:", "rvshow:"))]
+    return ["🎬 Reviews" + (f" {n[0]}" if n else "") for n in found]   # rc93: with some waiting it opens the newest
 
 
 def test_d13_the_dashboard_counts_a_review_that_arrives_or_leaves(db, tmp_path, monkeypatch):
@@ -259,13 +262,13 @@ def test_d13_the_dashboard_counts_a_review_that_arrives_or_leaves(db, tmp_path, 
     a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)     # delivered by another process
     bot.layout.tick(force=True)
     assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
-    assert db.mark_review_stale("run_two")                                 # timed out: still waiting
+    assert db.mark_review_stale("run_two")                                 # closed undecided: under Older reviews
     bot.layout.tick(force=True)
-    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (1)"]
     db.update_approval_decision("run_one", "rejected")                     # decided: it leaves
     db.update_run("run_one", "rejected")
     bot.layout.tick(force=True)
-    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (1)"]
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews"]
 
 
 def test_d13_control_a_screen_the_operator_opened_is_left_alone(db, tmp_path, monkeypatch):
@@ -321,15 +324,14 @@ def _statements(monkeypatch):
 
 
 def test_review1_the_count_is_the_lists_count_in_every_state_and_reads_no_script(db, tmp_path, monkeypatch):
-    """Finding 1: control.reviews_waiting_count is len(pending) + len(timed_out) of reviews_waiting (D-03's one
-    count) for a pending, a stale, a recent and an old timed-out and a decided review; one connection, no script."""
+    """Finding 1: control.reviews_waiting_count is the length of reviews_waiting (D-03's one count) for a pending, a
+    stale, a recent and an old timed-out and a decided review; one connection, no script."""
     from test_ui01b_dashboard_in_place import a_pending_review
 
     from src import control
 
     def both():
-        pending, timed_out = control.reviews_waiting(db)
-        return len(pending) + len(timed_out)
+        return len(control.reviews_waiting(db))
     assert control.reviews_waiting_count(db) == both() == 0
     for run_id in ("r_pending", "r_stale", "r_timeout", "r_old", "r_decided"):
         a_pending_review(db, tmp_path, run_id)
@@ -343,10 +345,10 @@ def test_review1_the_count_is_the_lists_count_in_every_state_and_reads_no_script
     db.update_approval_decision("r_decided", "rejected")
     db.update_run("r_decided", "rejected")
     seen = _statements(monkeypatch)
-    assert control.reviews_waiting_count(db) == 3
+    assert control.reviews_waiting_count(db) == 1
     counted = [s for s in seen if s.lstrip().upper().startswith("SELECT")]
     assert len(counted) == 1 and "script_payload" not in counted[0], seen
-    assert both() == 3
+    assert both() == 1
 
 
 def test_review1_home_is_checked_every_few_seconds_not_every_tick(db, tmp_path, monkeypatch):

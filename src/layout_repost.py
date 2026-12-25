@@ -10,7 +10,8 @@ the layout is posted again, in order, before then, and nothing else stays in the
   recorded in its row's "next" field before the following one is sent. Then every row is swapped to its new copy in
   one transaction, the old copies are deleted in one call and the gap sweep runs. The notifications copy is pinned
   again (its "pinned" service line is deleted when its update arrives). An open review is left first, except one
-  whose Undo runs: its card is posted again as it is, without its video. A tap on an old copy is mapped to the new one (the alias table, kept in the database).
+  whose Undo runs: its card is posted again as it is, without its video. A tap on an old copy is mapped to the new
+  one (the alias table, kept in the database).
 - **Interrupted**: a process that dies mid-rebuild leaves "next" fields; the next renderer deletes those copies and
   starts again, so no duplicate survives.
 - **When**: at the first idle moment after the oldest panel is LAYOUT_REPOST_IDLE_HOURS (30) old (no tap or message

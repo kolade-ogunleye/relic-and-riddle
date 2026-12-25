@@ -235,6 +235,6 @@ def test_the_pointers_trail_a_non_empty_reviews_list(db, tmp_path, monkeypatch):
     assert lines[0].startswith("🎬 <b>Reviews waiting</b> · 1")
     assert "⛔ 1 blocked at the release gate · their Details say why" in lines
     assert "1 finished dry run · in 📚 History" in lines
-    assert _callbacks(buttons) == [f"resend:{db.run_key('run_wait')}", f"chist:{db.run_key('run_g')}",
+    assert _callbacks(buttons) == [f"rvshow:{db.run_key('run_wait')}", f"chist:{db.run_key('run_g')}",
                                    f"chist:{db.run_key('run_new')}", "chistory:", HOME["callback_data"]]
     assert not [cb for cb in _callbacks(buttons) if cb.split(":")[0] in ("approve", "promote", "postnow", "simpub")]

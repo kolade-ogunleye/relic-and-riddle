@@ -76,39 +76,33 @@ def test_qf181_dashboard_identifies_the_heartbeat_without_losing_navigation(db, 
                                  b'{"images":[{"file":"photo.jpg","vision_review":"unchecked"}]}',
                                  b'{"images":[{"file":"photo.jpg","vision_review":"shows_topic"}]}',
                                  b'{"images":[],"reviewed":"false"}'])
-def test_qf182_one_bad_photo_set_preserves_the_hub_picker_and_other_topic(db, tmp_path, bad):
+def test_qf182_one_bad_photo_set_preserves_the_list_and_every_other_topic(db, tmp_path, monkeypatch, bad):
     damaged, healthy = db.list_all_topics()[:2]
     for topic, data in ((damaged, bad), (healthy, b'[{"file":"photo.jpg"}]')):
         directory = tmp_path / topic["id"]
         directory.mkdir()
         (directory / "photo.jpg").write_bytes(b"present")
         (directory / "credits.json").write_bytes(data)
-    handle = _handler(db, tmp_path)
-    text, buttons = handle("cimages", "")
-    assert "1 short" in text and "Photo credits unreadable" in text and damaged["title"] in text
-    _, picker = _tap(handle, next(c for c in _callbacks(buttons) if c.startswith("imagepick:")))
-    choices = _callbacks(picker)
-    for topic in (damaged, healthy):
-        choice = f"imagehelp:{topic_ref(topic['id'])}"
+    text, buttons = _handler(db, tmp_path)("cimages", "")
+    assert "Topic 1 · its record cannot be read" in text and "Topic 2 · ⛔ 0 of 9" in text
+    choices = _callbacks(buttons)
+    monkeypatch.setattr("src.config.ASSETS_DIR", tmp_path)
+    from tests.test_ui01e_review_panel import make_bot
+    bot, fake = make_bot(db, monkeypatch)
+    for topic, said in ((damaged, "cannot be read"), (healthy, "A video needs 9")):
+        choice = f"v2.pics:{topic_ref(topic['id'])}"
         assert choice in choices
-        detail, rows = _tap(handle, choice)
-        assert topic["title"] in detail
-        actions = _callbacks(rows)
-        if topic == healthy:
-            assert f"review:{topic_ref(topic['id'])}" in actions
-        else:
-            assert "Photo credits unreadable" in detail and "imagepick:0" in actions
-            assert not any(c.startswith(("review:", "fetchimages:", "upload:")) for c in actions)
-    review, rows = handle("reviewpick", "0")
-    assert healthy["title"] in review and "Photo credits unreadable" in review
-    assert f"imagehelp:{topic_ref(damaged['id'])}" in _callbacks(rows)
+        bot.pictures.tap({"id": choice, "data": choice})
+        shown = json.dumps(fake.messages[int(db.get_setting("telegram_dashboard_id"))], ensure_ascii=False)
+        assert topic["title"] in shown and said.lower() in shown.lower()
+        assert topic == healthy or not any(c in shown for c in ("v2.use:", "fetchimages:", "upload:"))
     assert (tmp_path / damaged["id"] / "credits.json").read_bytes() == bad
 
 
 @pytest.mark.parametrize("key", ["03_topic", "1"])
 def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db, tmp_path, monkeypatch, key):
     """Rewritten per the TG-G4 review S2-4: every step goes through the bot's dispatch (the picker and detail taps,
-    the Upload tap, the wizard's final typed reply, the receipt's Review, the contact sheet's Approve, the Fetch tap),
+    the Upload tap, the wizard's final typed reply, the topic's page, its Use these, the Fetch tap),
     both sets' ledgers are asserted, and the producing state changes between the lookup made before the image lock
     and the one made inside it."""
     from contextlib import contextmanager
@@ -116,7 +110,7 @@ def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db
     from scripts import fetch_commons_images
     from src import image_review, telegram_images, topic_store
     from tests.test_operator_jobs_upload import image_bytes
-    from tests.test_tg_g4_fix import PHOTOS, _bot, _keyboard, _pool, _tap, _type
+    from tests.test_tg_g4_fix import PHOTOS, _bot, _jpeg, _keyboard, _pool, _tap, _type
 
     first, _, topic = db.list_all_topics()
     with db._conn() as conn:
@@ -132,13 +126,16 @@ def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db
     bot, wire, wizard, handle = _bot(db, monkeypatch, assets, tmp_path)
     wire.messages[42] = {"text": "Pictures"}
 
+    monkeypatch.setattr("src.config.ASSETS_DIR", assets)
+    db.set_setting("telegram_dashboard_id", "42")
     _tap(bot, handle, 42, "imagepick:0")
-    choice = f"imagehelp:{topic_ref(key)}"
+    choice = f"v2.pics:{topic_ref(key)}"
     assert choice in _keyboard(wire, 42)
     _tap(bot, handle, 42, choice)
-    assert topic["title"] in wire.messages[42]["text"] and "No photos yet" in wire.messages[42]["text"]
+    page = wire.messages[42]["rich_message"]
+    assert topic["title"] in page and "No pictures yet" in page
     actions = _keyboard(wire, 42)
-    assert not any(c.startswith("review:") for c in actions) and not (assets / key).exists()
+    assert not any(c.startswith("v2.use:") for c in actions) and not (assets / key).exists()
     fetch_tap = next(c for c in actions if c.startswith("fetchimages:"))
 
     def upload(final_lock=None):
@@ -170,10 +167,11 @@ def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db
         directory = assets_dir / key
         directory.mkdir(exist_ok=True)
         for n in range(PHOTOS):
-            (directory / f"first_{n}.jpg").write_bytes(image_bytes())
+            (directory / f"first_{n}.jpg").write_bytes(_jpeg(20 * n + 20))
         record = load_credits(directory)
-        record["images"] += [{"file": f"first_{n}.jpg", "vision_review": {"shows_topic": "yes", "usable": True,
-                                                                          "safe": True, "reason": "fixture"}}
+        record["images"] += [{"file": f"first_{n}.jpg", "license": "CC0", "title": f"Photo {n}",
+                              "source_url": f"https://example.org/{n}", "vision_review": {
+                                  "shows_topic": "yes", "usable": True, "safe": True, "reason": "fixture"}}
                              for n in range(PHOTOS)]
         save_credits(directory, record)
         return PHOTOS
@@ -182,12 +180,11 @@ def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db
     monkeypatch.setattr(image_review, "screen_unchecked", lambda *args: None)
     _tap(bot, handle, 42, fetch_tap)
     assert f"{PHOTOS} eligible photos" in wire.messages[42]["text"] and topic["title"] in wire.messages[42]["text"]
-    assert f"review:{topic_ref(key)}" in _keyboard(wire, 42)
+    assert choice in _keyboard(wire, 42)
     upload()
-    review = next(c for c in _keyboard(wire, 42) if c.startswith("review:"))
-    assert review == f"review:{topic_ref(key)}"
-    _tap(bot, handle, 42, review)
-    approve = next(c for c in _keyboard(wire, 42) if c.startswith("imgok:"))
+    assert choice in _keyboard(wire, 42)
+    _tap(bot, handle, 42, choice)
+    approve = next(c for c in _keyboard(wire, 42) if c.startswith("v2.use:"))
     _tap(bot, handle, 42, approve)
 
     shown = load_credits(assets / key)

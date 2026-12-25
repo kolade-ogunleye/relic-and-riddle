@@ -15,10 +15,13 @@ import json
 from pathlib import Path
 
 import pytest
-from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 
+# card_composition takes record_graphic when it is first imported: here, before a test replaces it, or every later test
+# of the same process draws cards without a lineage record (CI 2026-12-25: test_qf25_cards_composed after this file)
+from src import card_composition as card_composition
 from src import graphics, lineage, refusal
 from src.graphics import LayoutError
+from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 
 
 @pytest.fixture(autouse=True)

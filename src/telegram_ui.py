@@ -15,7 +15,7 @@ HOME = {"text": "🏠 Dashboard", "callback_data": HOME_CB}
 BUTTON_LIMIT = 28  # characters a button shows whole on a phone; longer labels are set at a word boundary
 
 # callback prefix -> (emoji, name, parent callback). The parent is where ← goes. A screen with a topic or run
-# in its callback (imagehelp:<topic>, cpost:<run>) names the parent screen; the button carries no argument.
+# in its callback (v2.pics:<topic>, cpost:<run>) names the parent screen; the button carries no argument.
 SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cdash": ("🏛️", "Dashboard", None),
     "cprog": ("⏳", "Progress", HOME_CB),
@@ -25,7 +25,9 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cdisc": ("🏛", "UNESCO marvels", "cideas:"), "discoverpanel": ("🏛", "UNESCO marvels", "cideas:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
-    "v2.older": ("🕘", "Older reviews", "creviews:"), "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
+    # rc92
+    "v2.older": ("🕘", "Older reviews", "creviews:"),
+    "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),
     "newversionask": ("♻️", "New version", "cposts:"),
     # Posting actions that ask first, each stating what it does (QF-159, QF-167)
@@ -33,11 +35,9 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "retrypostask": ("🔁", "Retry", "cposts:"), "rebookask": ("📱", "Book again", "cposts:"),
     "carspaceask": ("📤", "Post anyway", "cposts:"), "carredrawask": ("🎨", "Redraw carousel", "cposts:"),
     "npqueueask": ("↩️", "Back to queue", "cposts:"),
-    "cimages": ("🖼", "Pictures", HOME_CB), "imagepick": ("🖼", "Photo sets", "cimages:"),
-    "imagehelp": ("🖼", "Topic pictures", "imagepick:0"), "review": ("🖼", "Photo set", "imagepick:0"),
-    "restore": ("🖼", "Dropped photos", "imagepick:0"),
-    "photosubject": ("📖", "Subject page", "imagepick:0"),   # /photos N subject: sets it (rc87)
-    "reviewpick": ("🖼", "Photo sets", "cimages:"), "upload": ("📎", "Upload", "cimages:"),
+    "cimages": ("🖼", "Pictures", HOME_CB), "v2.pics": ("🖼", "Its pictures", "cimages:"),
+    "photosubject": ("📖", "Subject page", "cimages:"),   # /photos N subject: sets it (rc87)
+    "upload": ("📎", "Upload", "cimages:"),
     "ccov": ("🎨", "Covers", "cimages:"), "covers": ("🎨", "Covers", "cimages:"),
     "cmusic": ("🎵", "Music", HOME_CB), "musicmenu": ("🎵", "Music", HOME_CB), "mfmenu": ("🎵", "Find music", "cmusic:"),
     "mreview": ("🎵", "Music review", "cmusic:"), "mlibrary": ("🎵", "Music library", "cmusic:"),
@@ -100,7 +100,7 @@ NOTE_PAGES = {"np", "rvp", "rvshow", "rvx", "v2.off", "v2.wake", "page"}   # tap
 # the callback that replays it, which starts the panel's ← trail as the Dashboard does.
 TYPED_SCREENS = {
     "queue": "qrefresh", "progress": "cprog", "status": "cstat", "reviews": "creviews", "history": "chistory",
-    "posts": "cposts", "photos": "cimages", "images": "cimages", "image": "imagehelp", "music": "cmusic",
+    "posts": "cposts", "photos": "cimages", "images": "cimages", "image": "v2.pics", "music": "cmusic",
     "covers": "ccov", "ideas": "cideas", "proposals": "cprop", "discover": "cdisc", "alerts": "calerts",
     "audit": "caudit", "activity": "caudit", "analytics": "canalytics", "chart": "cachart", "improve": "cimprove",
     "digest": "cdigest", "accounts": "caccounts", "help": "chelp",
@@ -120,7 +120,8 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     # the queue, the pause
     "qbump", "qdrop", "qrender", "qdoc", "qretry", "requeue", "cpause", "cresume",
     # photos, film, music, covers
-    "imgok", "imgcancel", "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
+    "v2.pic", "v2.ask", "v2.say", "v2.use",
+    "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
     "photoundo", "mdel", "mnext", "mcancel", "cov", "covlock", "uploadcancel", "uploadlic", "uploadnew", "uploadown",
     # ideas and marvels, improvement proposals
     "propose", "cpropose", "ptadd", "ptskip", "uadd", "uskip", "tadd", "tskip", "impok", "impno", "imprev"}
@@ -130,7 +131,7 @@ SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
 # contact-sheet job, open an edit or upload flow, confirm a cancel), so ← never repeats them.
 NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
-                  "edit", "upload", "review", "restore", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
+                  "edit", "upload", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset"}
@@ -142,7 +143,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 # (tests/test_r5_item_openers_partition.py): ✏️ Edit text (fbtedit) closed the Facebook text draft's item while the post
 # was still a draft, and nothing reopened it; 🖼 Review the set and Review waiting closed their job result's item as
 # the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
-OPENS_ONLY = {"runstop", "edit", "upload", "review", "restore", "pickbump", "pickdrop", "mreview", "mfmenu", "mnext",
+OPENS_ONLY = {"runstop", "edit", "upload", "pickbump", "pickdrop", "mreview", "mfmenu", "mnext",
               "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
 # cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
@@ -152,12 +153,10 @@ ASKS_WHEN_TAPPED = {"jobcancel"}
 
 def opens_only(callback: str | None) -> bool:
     """Whether a callback only opens a screen, a question or a look-up (OPENS_ONLY), read with its arguments where the
-    same key both opens and acts: Undo removal (mreview:undo <token>) and a numbered restore (restore:<set> @<rev> <n>)
-    act; a Post the YouTube Short without its confirmation's token (ytshort:<run>) only asks Post Short now? first."""
+    same key both opens and acts: Undo removal (mreview:undo <token>) acts; a Post the YouTube Short without its
+    confirmation's token (ytshort:<run>) only asks Post Short now? first."""
     key, _, args = (callback or "").partition(":")
     if key == "mreview" and args.startswith("undo "):
-        return False
-    if key == "restore" and "@" in args:
         return False
     if key == "ytshort" and ":" not in args:
         return True

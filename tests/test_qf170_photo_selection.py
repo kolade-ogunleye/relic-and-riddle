@@ -12,6 +12,7 @@ from src import credits
 from src.control import make_command_handler
 from src.publication_lock import publication_lock
 from src.telegram_bot import TelegramApprovalBot
+from src.telegram_images import review_digest
 
 
 @pytest.fixture
@@ -39,10 +40,9 @@ def pictures(db, tmp_path):
 
 
 def _sheet(pictures, verb="drop"):
-    _, handler, sent = pictures
-    handler("photos", "1 review")
-    return next(b["copy_text"]["text"] for row in sent[-1][2] for b in row
-                if "copy_text" in b and f" {verb} " in b["copy_text"]["text"])
+    """The typed command for the set as it stands now."""
+    directory, _, _ = pictures
+    return f"/photos 1 {verb} @{review_digest(directory)} "
 
 
 def _send(handler, copied, numbers):
@@ -67,14 +67,12 @@ def test_drop_replay_then_undo_after_restart_restores_the_original_photo(db, pic
     file = directory / "tile-2.png"
     image = file.read_bytes()
     command = _sheet(pictures)
-    original_sheet = (directory / credits.CONTACT_SHEET).read_bytes()
     _send(handler, command, "2")
     reply = _send(handler, command, "2")
     after = credits.load_credits(directory)
     assert after["images"] == original["images"][:1] + original["images"][2:]
     assert not file.exists() and (directory / "tile-3.png").is_file()
     assert not after["reviewed"] and reply[0].startswith("These photos changed. Open the current set.")
-    assert (directory / credits.CONTACT_SHEET).read_bytes() != original_sheet
     buttons = [b for row in reply[1] for b in row]
     undo = _undo(reply)
     assert sum(b["callback_data"] == "cdash:" for b in buttons) == 1
@@ -84,7 +82,6 @@ def test_drop_replay_then_undo_after_restart_restores_the_original_photo(db, pic
     assert "Restored 1 photo" in _tap(restarted, undo)[0]
     restored = credits.load_credits(directory)
     assert file.read_bytes() == image
-    assert (directory / credits.CONTACT_SHEET).read_bytes() == original_sheet
     assert restored["images"] == original["images"] and restored["reviewed"]
     assert restored["rejected_by_review"] == original["rejected_by_review"]
     _tap(restarted, undo)
@@ -119,10 +116,9 @@ def test_unversioned_command_routes_to_current_sheet_without_changing_the_set(pi
     directory, handler, _ = pictures
     _sheet(pictures)
     original = credits.load_credits(directory)
-    reply = handler("photos", "1 drop 2")
+    text, rows = handler("photos", "1 drop 2")   # its page was not seen: it is shown first (test_rc93_pictures)
     assert credits.load_credits(directory) == original
-    button = next(b for row in reply[1] for b in row if b["text"] == "Open current set")
-    assert _tap(handler, button) == ""
+    assert "v2.pics:01_topic" in [b.get("callback_data") for row in rows for b in row]
 
 
 def test_keep_and_unkeep_stay_with_the_pictured_tiles_when_the_sheet_reorders(pictures):
@@ -135,7 +131,7 @@ def test_keep_and_unkeep_stay_with_the_pictured_tiles_when_the_sheet_reorders(pi
     assert marked() == ["tile-2.png", "tile-4.png"]
     unkeep = _sheet(pictures, "keep").replace(" keep ", " unkeep ")
     for _ in range(2):
-        _send(handler, unkeep, "1")
+        _send(handler, unkeep, "2")                                  # a keep moves no number
     assert marked() == ["tile-4.png"]
 
 

@@ -310,36 +310,6 @@ def _strings(node):
                 yield from _strings(v)
 
 
-def test_v2_rich_card_failure_delivers_the_live_card_and_keeps_the_video(db, tmp_path, monkeypatch):
-    """B2: the fallback card refused (review media not recorded) and the video was deleted: no review at all."""
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    bot, calls = offline_bot(db, monkeypatch, fail={"sendRichMessage"})
-    root, payload, _ = fixture_run(db, tmp_path, monkeypatch)
-    mid = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, root.name)
-    methods = [m for m, _ in calls]
-    assert mid and "deleteMessage" not in methods
-    video = next(i for i, (m, _) in enumerate(calls) if m == "sendVideo")
-    card = next(i for i, (m, kw) in enumerate(calls) if m == "sendMessage" and "Master review" in kw["data"].get("text", ""))
-    assert video < card
-    assert db.get_approval(root.name)["telegram_message_id"] == mid        # the live card decides
-    stripped = [json.loads(kw["data"]["reply_markup"]) for m, kw in calls if m == "editMessageReplyMarkup"]
-    assert {"inline_keyboard": []} in stripped                              # the video keeps no decision buttons
-
-
-def test_v2_delivery_saves_what_approve_posts(db, tmp_path, monkeypatch):
-    from src import publishable
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    bot, calls = offline_bot(db, monkeypatch)
-    root, payload, _ = fixture_run(db, tmp_path, monkeypatch)
-    mid = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, root.name)
-    assert mid and "sendRichMessage" in [m for m, _ in calls]
-    assert publishable.load_record(db, root.name)["copy"]["reel.caption"]
-    notice = next(kw["data"]["text"] for m, kw in calls if m == "sendMessage" and "Review waiting" in kw["data"].get("text", ""))
-    # rc-notehead: the short name and run, never the hook title cut with an ellipsis
-    assert notice == f"🎬 Review waiting · {db.run_name(root.name)} · run {db.run_key(root.name)}"
-    assert "…" not in notice
-
-
 # ---------------------------------------------------------------------------------------------- V2 state machine
 def v2_review(db, tmp_path, monkeypatch, run_id="v2u"):
     """A V2 review pair delivered as video 700 (the card store and the approval as _send_review_pair_v2 leaves them)."""
@@ -378,12 +348,6 @@ def _age_decision(db, run_id, minutes):
     with db._conn() as conn:
         conn.execute("UPDATE approvals SET decision_timestamp=? WHERE run_id=?", (at, run_id))
     return datetime.fromisoformat(at).timestamp()
-
-
-def test_v2_buttons_are_sentence_case():
-    from src.telegram_bot import _v2_review_keyboard
-    labels = [b["text"] for row in _v2_review_keyboard("k", False, 0)["inline_keyboard"] for b in row]
-    assert labels[0] == "🚀 Approve & post"
 
 
 def test_the_wait_follows_the_time_an_undo_gave_back(db, tmp_path, monkeypatch):

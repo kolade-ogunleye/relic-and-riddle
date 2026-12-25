@@ -380,22 +380,12 @@ def _photo_set(tmp_path, n=14):
 def test_the_photo_screens_show_a_candidates_documentary_photos(tmp_path, monkeypatch, db, proven_facts):
     from src import control, credits
     monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
-    folder = _photo_set(tmp_path)
+    _photo_set(tmp_path)
     monkeypatch.setattr(dl, "photo_target", lambda tid: None)
-    plain_caption, plain_list = control.review_caption(folder), control.images_text(tmp_path, db=db)
-    assert "ocumentary" not in plain_caption and "ocumentary" not in plain_list
-    monkeypatch.setattr(dl, "photo_target", lambda tid: 61 if tid == "01_topic" else None)
-    caption = control.review_caption(folder)
-    assert "Documentary: 14 of 61 photos, what its 16:9 documentary needs at its target length." in caption
-    assert caption.replace("\nDocumentary: 14 of 61 photos, what its 16:9 documentary needs at its target length.",
-                           "") == plain_caption                    # the Reel's lines are as they were
-    listing = control.images_text(tmp_path, db=db)
-    assert listing.startswith(plain_list)                              # the Reel's sections as they were
-    assert listing[len(plain_list):] == ("\n\n<b>For a documentary</b> · photos its target length needs\n"
-                                         "  • #1 · Topic 1 · documentary: 14 of 61 photos")
     handler = control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
-    text, _ = handler("reviewpick", "0")
-    assert "Topic 1 · 14 images · documentary: 14 of 61 photos" in text
+    assert "ocumentary" not in handler("cimages", "all")[0]
+    monkeypatch.setattr(dl, "photo_target", lambda tid: 61 if tid == "01_topic" else None)
+    assert "documentary: 14 of 61 photos" in handler("cimages", "all")[0]
     queue = handler("queue", "")
     assert "🟢 Ready to render · documentary: 14 of 61 photos" in queue
     monkeypatch.setattr(dl, "photo_target", lambda tid: None)

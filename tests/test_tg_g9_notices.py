@@ -146,18 +146,18 @@ def test_qf188_a_failed_read_of_a_per_run_condition_keeps_every_item_under_its_p
     assert notes().get(db, late["id"])["state"] == "open"
 
 
-def test_qf188_a_newly_available_show_reviews_button_is_refreshed_without_ringing(db, tmp_path):
-    from src.telegram_layout import put_slot
+def test_qf188_a_changed_button_is_refreshed_without_ringing(db, tmp_path):
     a_pending_review(db, tmp_path, "rvA", expires=1_900_000_000.0)
     conditions().sync(db, now=1_000.0)
     [item] = open_by_key(db, "cond:reviews")
-    assert item["actions"] == [{"text": "🎬 Reviews", "callback_data": "creviews:"}]
+    assert item["actions"] == [{"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key('rvA')}"}]
     notes().clear_pushes(db, [i["id"] for i in notes().pending_pushes(db)])
-    put_slot(db, "review", 4242)                  # the review panel is now in the chat
+    with db._conn() as conn:                      # as an earlier release wrote it
+        conn.execute("UPDATE notifications SET actions = ? WHERE id = ?",
+                     ('[{"text": "🎬 Reviews", "callback_data": "creviews:"}]', item["id"]))
     counts = conditions().sync(db, now=2_000.0)
     [after] = open_by_key(db, "cond:reviews")
-    assert after["id"] == item["id"] and counts["updated"] >= 1
-    assert after["actions"] == [{"text": "🎬 Show reviews", "callback_data": "rvshow:"}]
+    assert after["id"] == item["id"] and counts["updated"] >= 1 and after["actions"] == item["actions"]
     assert item["id"] not in [i["id"] for i in notes().pending_pushes(db)]   # a button change alone never rings
     assert after["updated_at"] == item["updated_at"]   # nor moves the item up the list
 

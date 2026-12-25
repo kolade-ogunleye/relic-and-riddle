@@ -8,9 +8,6 @@ STALE_PRODUCTION_HOURS left its topic "in_production" where get_next_topic picke
 """
 
 import json
-import os
-import subprocess
-import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -62,20 +59,20 @@ def test_the_settled_timeout_changes_neither_run_nor_topic(db):
     assert db.get_topic_by_id(topic)["status"] == "queued" and db.get_approval("rv")["decision"] == "pending"
 
 
-def test_a_stale_reviews_topic_is_held_for_as_long_as_it_waits_never_made_again(db):
+def test_a_closed_reviews_topic_is_held_while_it_stands_under_older_reviews(db):
     topics = [t["id"] for t in db.list_all_topics()]
     _review(db, topic=topics[0])
     _wait_out(db)
-    with db._conn() as conn:   # stale for 8 days: past the old TIMEOUT_HOLD_DAYS, when the base made it again
+    with db._conn() as conn:   # closed six days ago: it can still be opened again
         conn.execute("UPDATE settings SET value = ? WHERE key = ?",
-                     ((datetime.now(UTC) - timedelta(days=8)).isoformat(), "review-stale:rv"))
+                     ((datetime.now(UTC) - timedelta(days=6)).isoformat(), "review-stale:rv"))
         conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = 'rv'",
-                     ((datetime.now(UTC) - timedelta(days=8)).isoformat(),))
+                     ((datetime.now(UTC) - timedelta(days=6)).isoformat(),))
     for _ in topics[1:]:
         picked = db.get_next_topic()
         assert picked["id"] != topics[0]
         db.record_topic_status(picked["id"], "published")
-    with pytest.raises(main.QueueEmpty, match="timed-out review"):   # what is left waits for the stale review
+    with pytest.raises(main.QueueEmpty, match="under Older reviews"):
         db.get_next_topic()
 
 
@@ -114,21 +111,6 @@ def test_the_sweep_marks_an_old_review_stale_keeping_it_pending(db, monkeypatch)
     assert bot.cleanup_stale_approvals() == 1
     assert db.get_approval("rv")["decision"] == "pending" and db.review_stale("rv")
     assert db.get_run("rv")["status"] == "pending_approval"
-
-
-def test_every_review_window_is_at_least_twelve_hours(tmp_path, monkeypatch):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RELIC_")}
-    env.update(RELIC_APP_ROOT=str(tmp_path), APPROVAL_TIMEOUT_SECONDS="3600", PYTHONDONTWRITEBYTECODE="1")
-    out = subprocess.run([sys.executable, "-c", "from src import config; print(config.APPROVAL_TIMEOUT_SECONDS)"],
-                         cwd=ROOT, env=env, capture_output=True, text=True, check=True).stdout.split()[-1]
-    assert int(out) == 12 * 3600
-    assert config.APPROVAL_TIMEOUT_SECONDS >= 12 * 3600
-    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    now = datetime.now(UTC)
-    monkeypatch.setattr(main, "POST_SCHEDULING", True)
-    monkeypatch.setattr(c, "_booked_reel_days", lambda: set(), raising=False)
-    monkeypatch.setattr(main.post_schedule, "next_reel_slot", lambda n, b: now + timedelta(hours=2))
-    assert c._approval_window() >= 12 * 3600       # the base closed it 20 minutes before a slot 2 hours away
 
 
 def _gate(db):
@@ -191,17 +173,6 @@ def test_a_wait_resumed_after_a_restart_ends_when_the_card_closes_not_a_fresh_wi
     assert time.monotonic() - started < 15                 # at the card's close (1 s), not a fresh 30 s window
     assert db.review_stale("rv") and notices == ["rv"]      # stale with its Resend notice at the card's expiry
     assert db.get_approval("rv")["decision"] == "pending"
-
-
-def test_a_resumed_wait_keeps_the_cards_reminder_time(db, monkeypatch):
-    sent = []
-    bot = TelegramApprovalBot(db=db, bot_token="", chat_id="")
-    monkeypatch.setattr(bot, "notify", lambda text, *a, **k: sent.append(text) or True)
-    monkeypatch.setattr(bot, "timeout_notice", lambda run_id: None)
-    _card(db, delivered_ago=120, closes_in=1.0)            # its reminder (60 s after delivery) came before the restart
-    bot.wait_for_decision("rv", timeout_seconds=3000, poll_interval=0.05, reminder_after=60,
-                          hand_off_at=time.time() + 3600)   # bounded on any code: the card closes in 1 s
-    assert not [s for s in sent if "Still waiting" in s]   # not said a second time by the resumed wait
 
 
 def _worker(db, monkeypatch, now=None):

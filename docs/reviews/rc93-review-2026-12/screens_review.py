@@ -55,7 +55,7 @@ from src import publishable, release  # noqa: E402
 
 real_record = publishable.card_record
 publishable.card_record = lambda *a, **k: {**real_record(*a, **{**k, "posting": "slot"}), "slot": slot.isoformat(),
-                                           "closes": (slot - timedelta(hours=8)).isoformat()}
+                                           "closes": (slot - timedelta(minutes=30)).isoformat()}
 reports = {}
 real_report = release.write_release_report
 

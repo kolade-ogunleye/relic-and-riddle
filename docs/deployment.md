@@ -111,7 +111,7 @@ production voices with ElevenLabs itself. Rules:
 - Sending a review made before the upgrade again (Resend, Edit text, or the clean
   chat's first-start move of the waiting reviews) re-encodes its review video once
   (it has no proxy record yet). This runs in the background while the bot stays
-  usable; a failure says so, with Resend for review.
+  usable; a failure says so, with Open it again.
 
 - **YouTube Shorts, private first (rc90; `SHORTS_PRIVATE_FIRST`, off by default).** YouTube limits how many videos
   Upload-Post's customers upload together each day. The limit resets at midnight Pacific Time (08:00 UTC in winter,
@@ -206,7 +206,7 @@ After a rollback from rc91 to rc89, Story images are back for the episodes rc89 
 cancelled stay cancelled by themselves, but **Book again** or **Retry Reel** on such an episode books its Stories
 again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booking**) when they should not go out. An
 episode rc91 made has no Story pictures and posts without them; its **Re-render** stops at the Story step on rc89, so
-use **Regenerate** there.
+use **New version** there.
 
 **Before a rollback from rc92 to rc91 or earlier (film clips).** Those releases call every film clip real film and draw no
 word on it, so a clip that is not recorded as real is kept from them:
@@ -216,7 +216,7 @@ word on it, so a clip that is not recorded as real is kept from them:
 - A hand-cut clip still waiting on a film sheet can only be dropped there. Leave it: it is offered again after the upgrade.
 - A film the search found on rc92 and that nobody decided looks as it always did there. Decide it before the rollback, or
   leave its sheet alone.
-- A finished Reel keeps its word: it is part of the video. Do not **Re-render** or **Regenerate** such an episode there: the
+- A finished Reel keeps its word: it is part of the video. Do not **Re-render** or order a **New version** of such an episode there: the
   new version is made without the clip.
 - Clips approved before rc92 are used there as before, without a word. If one of them is a reconstruction, move its files
   out of `assets/<topic>/footage` first.

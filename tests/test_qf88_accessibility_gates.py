@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 
 from src import brand, colour_vision, config, picture_qa, release
 from src.encoding import BT709_FLAGS
+from tests.telegram_stand_in import card_text
 from tests.test_qf10_picture_gate import compose_record, gate, old_report, pre_qf01
 from tests.test_r3_graphics_2026_11_02 import fake_geo  # noqa: F401  (fixture)
 from tests.test_r4_graphics_2026_11_02 import _render_fast
@@ -186,9 +187,9 @@ def test_the_narrations_pace_is_noted_on_the_card_never_blocking():
     (check,) = release._reading_rate_checks({"reading_rate": rate})
     assert check["status"] == "pass" and check["minor"] and check["note"]
     assert "4 of 30" in check["detail"] and "0:12.3" in check["detail"]
-    from src.telegram_bot import TelegramApprovalBot
     blocked = {"checks": [{"name": "picture_black", "status": "fail", "detail": "black"}, check]}
-    assert "caption_rate (note, not blocking)" in TelegramApprovalBot.release_lines(blocked)
+    said = card_text({"title": "T"}, "r1", blocked)
+    assert "4 of 30" in said.split("Small findings", 1)[1] and "4 of 30" not in said.split("Small findings", 1)[0]
     (bad,) = release._reading_rate_checks({"reading_rate": {**rate, "timing_defects": [rate["worst"]]}})
     assert bad["status"] == "fail"
     assert release._reading_rate_checks({}) == []          # a master rendered before QF-88: nothing claimed
@@ -677,7 +678,6 @@ def test_a_count_only_a_motion_test_could_settle_is_held_for_the_operator(tmp_pa
     # carries a contact sheet from the master's own frames, and no live post or auto-approval goes through until the
     # operator clears it for these bytes.
     from main import PipelineCoordinator
-    from src.telegram_bot import TelegramApprovalBot
     master = clip(tmp_path / "held_master.mp4", coarse_then_fine_reversal)
     report, checks = gate(master)
     flash = checks["picture_flash"]
@@ -692,9 +692,9 @@ def test_a_count_only_a_motion_test_could_settle_is_held_for_the_operator(tmp_pa
     assert "picture_flash" in {c["name"] for c in release.blocking_checks(report, dry_run=False)}
     assert "picture_flash" not in {c["name"] for c in release.blocking_checks(report, dry_run=True)}
     assert any(p.startswith("picture_flash: Possible flash") for p in release.release_problems(report))
-    card = TelegramApprovalBot.release_lines({**report, "dry_run": False,
-                                              "checks": [c for c in report["checks"] if c["name"] == "picture_flash"]})
-    assert "held: possible flash; needs your look" in card and "blocked" not in card
+    card = card_text({"title": "T"}, "r1", {**report, "dry_run": False,
+                                            "checks": [c for c in report["checks"] if c["name"] == "picture_flash"]})
+    assert "It may flash: look, then clear it on the computer" in card and "Cannot be approved yet" in card
     alerts = []
 
     class Stub:
@@ -780,16 +780,15 @@ def _reversing_until(k):
 def test_a_failing_flash_beside_a_held_stretch_stays_a_fail_and_cannot_be_cleared(tmp_path, name, frame, seconds):
     # Review 1, round 6, blocking 1: a fail with a held stretch outside it became a whole-check hold, and
     # `review clear-flash` then passed the hazard. A failing interval keeps the check a fail; only a pure hold is held.
-    from src.telegram_bot import TelegramApprovalBot
     master = clip(tmp_path / f"{name}_master.mp4", frame, seconds=seconds)
     report, checks = gate(master)
     flash = checks["picture_flash"]
     assert flash["status"] == "fail" and flash["intervals"], flash
     assert not flash.get("hold") and not flash.get("held") and not release.held_flash(report)
     assert "picture_flash" in {c["name"] for c in release.blocking_checks(report, dry_run=True)}
-    card = TelegramApprovalBot.release_lines({**report, "dry_run": False,
-                                              "checks": [c for c in report["checks"] if c["name"] == "picture_flash"]})
-    assert "blocked" in card and "held: possible flash" not in card
+    card = card_text({"title": "T"}, "r1", {**report, "dry_run": False,
+                                            "checks": [c for c in report["checks"] if c["name"] == "picture_flash"]})
+    assert "Blocks it" in card and "clear it on the computer" not in card
     with pytest.raises(ValueError, match="cannot be cleared"):
         release.clear_flash_hold(tmp_path, report, by="test")
     assert release.flash_failure(report)

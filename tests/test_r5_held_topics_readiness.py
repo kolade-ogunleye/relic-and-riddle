@@ -6,6 +6,7 @@ provider outage stopped its run, an editorial hold, or sensitive spacing), and t
 labels read only the photo set. Every hold the ranking uses is one reading now (db.topic_holds): Queue labels the
 topic with its reason, and the offer line, the Dashboard's queue line and Pictures say the ready-but-held sets are
 held, so a label and the offer line never contradict each other."""
+import html
 import json
 
 import pytest
@@ -56,7 +57,7 @@ def _spacing(db):
     db.update_run("r_s", "published")   # another sensitive topic out today: no clear day for 02_topic
 
 
-HOLDS = {"timed-out review": (_timed_out, "Held: its review timed out"),
+HOLDS = {"timed-out review": (_timed_out, "Held: its review closed undecided"),
          "undecided review": (_undecided, "Held: its review waits for your decision"),
          "outage": (_outage, "Waits for 🔁 Try again on its stopped run"),
          "editorial hold": (_on_hold, "On hold: Photo searches pending"),
@@ -90,8 +91,8 @@ def test_a_held_topic_shows_its_hold_never_ready_to_render_and_the_offer_line_ag
     assert "No topic has its photos ready to render" not in text and "1 with photos ready is held" in text
     assert "1 ready · 2 waiting (1 held: Queue says why)" in text
 
-    pictures = control.images_text(assets, db=db)
-    assert "<b>Approved but held</b> · 1" in pictures and f"#2 · Topic 2 · 12 photos · {words}" in pictures
+    pictures = control.picture_list(db, assets, "all")[0]
+    assert "<b>2</b>. Topic 2 · ✅ 12 in use" in pictures and words in html.unescape(pictures)
     assert db.topic_holds()[HELD].startswith(words)           # the one reading the three screens share
 
 
@@ -122,14 +123,15 @@ def test_an_unheld_ready_topic_keeps_its_label_and_its_offer(db, assets):
     fixes_b._photo_set(assets / HELD, 12)
     q_text, q_buttons = fixes_b._queue(db, assets)
     assert _queue_label(q_text, "Topic 2") .startswith("🟢 Ready to render") and fixes_b._render_buttons(q_buttons)
-    assert "Approved but held" not in control.images_text(assets, db=db)
+    assert "Held" not in control.picture_list(db, assets, "all")[0]
 
 
 def test_a_held_topic_without_a_ready_set_says_both(db, assets):
     _timed_out(db)
     q_text, _ = fixes_b._queue(db, assets)
     label = _queue_label(q_text, "Topic 2")
-    assert label.startswith("⏸ Held: its review timed out") and label.endswith("⏳ Pictures not looked for yet</i>")
+    assert label.startswith("⏸ Held: its review closed undecided")
+    assert label.endswith("⏳ Pictures not looked for yet</i>")
     assert "No topic has its photos ready to render" in q_text   # nothing is ready, held or not
 
 

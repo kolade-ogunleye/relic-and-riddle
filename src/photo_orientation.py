@@ -53,8 +53,8 @@ def sheet_name(topic_dir: Path, item: Dict[str, Any]) -> str:
     naming the file sent the operator to photo 7 (2026-10-27)."""
     title = str(item.get("title") or "").removeprefix("File:").rsplit(".", 1)[0]
     try:
-        from .credits import sheet_order
-        shown = [i.get("file") for i in sheet_order(topic_dir, _items(topic_dir))]
+        from .credits import load_credits, set_rows
+        shown = [i.get("file") for i in set_rows(topic_dir, load_credits(topic_dir))]
         number = f"photo {shown.index(item['file']) + 1}"
     except Exception:
         number = "a photo"

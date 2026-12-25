@@ -495,17 +495,6 @@ def test_the_compact_line_is_a_credit_line_everywhere_a_credit_line_is_read(tmp_
     assert any("link" in p for p in credit_line_problems(line.replace("the rolling stone door.jpg”", "see t.ly/x”", 1)))
 
 
-def test_the_review_card_lists_a_compact_line_whole_or_shortened_with_every_author(tmp_path):
-    from src.telegram_bot import _credit_card_line
-    payload, _ = _credit(tmp_path, _many(9), {"caption": BODY, "title": "t"})
-    line = next(ln for ln in payload["caption"].splitlines() if ln.startswith("📷"))
-    assert _credit_card_line(line, 0) == line
-    forms = [_credit_card_line(line, form) for form in (1, 2, 3)]
-    assert all("http" not in f and f.startswith("📷 CC BY 4.0 · ") for f in forms), forms
-    assert all(name in f for f in forms for name in ("Ann Lee", "Sam Roe", "Kit Poe"))
-    assert len(forms[0]) > len(forms[1]) > len(forms[2]) and forms[2].endswith("Kit Poe (×3)")
-
-
 def test_a_run_with_an_illustration_counts_its_disclosure_when_the_form_is_chosen(tmp_path):
     """The caption is posted with the illustration disclosure after it: credits that fit only without it are written
     in the form that fits with it."""

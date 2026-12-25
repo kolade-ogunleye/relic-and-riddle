@@ -679,5 +679,5 @@ def test_f4_a_wait_on_an_undelivered_review_ends_without_reminder_or_timeout(db,
     said = []
     monkeypatch.setattr(bot, "timeout_notice", lambda run_id: said.append("timeout"))
     monkeypatch.setattr(bot.review, "remind", lambda *a, **k: said.append("remind"))
-    assert bot.wait_for_decision("rv", timeout_seconds=0.2, poll_interval=0.01, reminder_after=0) == tb.UNDELIVERED
+    assert bot.wait_for_decision("rv", timeout_seconds=0.2, poll_interval=0.01) == tb.UNDELIVERED
     assert said == [] and not db.review_stale("rv") and notes.has_open(db, "undelivered:rv")

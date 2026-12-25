@@ -93,7 +93,9 @@ def test_activity_and_notices_say_their_zone(db):
 # carries one label at the end. Its close is labelled when there is no slot to carry it.
 # rc92: the approved card's Undo time gets its label from the caller (review_panel._undo_ends: `zone`).
 LABEL_ONCE_PER_LINE = ('"%a %H:%M" if slot_said else "%a %H:%M %Z"',
-                       '("%H:%M" if today else "%a %H:%M") + zone')
+                       '("%H:%M" if today else "%a %H:%M") + zone',
+                       # "Closes first: 3 · Aswan · Sat 06:49": the operator's own words; the review says it with ABT
+                       "show(first.closes, '%a %H:%M')")
 
 
 def test_no_operator_clock_time_is_formatted_without_its_zone():

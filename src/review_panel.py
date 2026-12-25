@@ -3,20 +3,20 @@ src/review_panel.py
 ===================
 The review in the navigator (rc93, step 4 of the bot remodel; docs/reviews/rc93-review-2026-12/README.md).
 
-- **Opened on request.** No review lies in the chat by itself: it is opened from the pinned card, Home, Reviews, the ring
-  line or Next. An open review is two messages: the navigator, which shows all it is made of as one card (review_card),
-  and under it the video, which carries the verdict and the buttons (a phone opens at the bottom: the video, the verdict
-  and Approve are what it shows). Leaving it, by any way, takes the video out of the chat. A video that Telegram did not
-  take leaves the verdict and the buttons on the card itself, without Approve.
+- **Opened on request.** No review lies in the chat by itself: it is opened from the pinned card, Home, Reviews, the
+  ring line or Next. An open review is two messages: the navigator, which shows all it is made of as one card
+  (review_card), and under it the video, which carries the verdict and the buttons (a phone opens at the bottom: the
+  video, the verdict and Approve are what it shows). Leaving it, by any way, takes the video out of the chat. A video
+  that Telegram did not take leaves the verdict and the buttons on the card itself, without Approve.
 - **Its pages** (Edit text, the reasons for a new version or a rejection, your own words, a note) are drawn where the
   buttons are.
-- **Decisions.** Approve is one tap, on a button that names the episode. The card stays on that episode: a label that does
-  nothing stands where Approve stood, Undo is on the card until 15 minutes before the post, and the next review opens
-  only with Next. Approve counts only on a card that has stood still for APPROVE_STILL_SECONDS, and only with the number
-  the bot gives out now (APPROVE_NUMBER): a tap from before a restart, or from a gap in which the bot heard nothing from
-  Telegram, carries an older one. Telegram gives a tap no time of its own: the bot knows when it arrived, never when it
-  was made. A message of the bot's own that must go out while an Approve is on the screen turns it into "Show Approve
-  again" first (sleep), so nothing moves under the finger.
+- **Decisions.** Approve is one tap, on a button that names the episode. The card stays on that episode: a label that
+  does nothing stands where Approve stood, Undo is on the card until 15 minutes before the post, and the next review
+  opens only with Next. Approve counts only on a card that has stood still for APPROVE_STILL_SECONDS, and only with
+  the number the bot gives out now (APPROVE_NUMBER): a tap from before a restart, or from a gap in which the bot heard
+  nothing from Telegram, carries an older one. Telegram gives a tap no time of its own: the bot knows when it arrived,
+  never when it was made. A message of the bot's own that must go out while an Approve is on the screen turns it into
+  "Show Approve again" first (sleep), so nothing moves under the finger.
 - **The bot itself never takes away a card whose Undo runs** (rest): after 15 minutes without a tap, a restart or the
   daily re-post only its video goes.
 - **Uploads.** Each video and picture is sent once, silently, when nobody is active in the chat, and removed at once;
@@ -28,11 +28,12 @@ files as they were when the video was shown, the release gate and the posting co
 Every value shown comes from the run's own records: its script payload, its release gate report, the copy Approve
 posts (publishable.card_record, the QF-43 record the envelope must match) and the files under its folder.
 
-Lock order: Layout._rebuild_lock -> the bot's _dashboard_lock -> Layout._lock -> ReviewPanel._lock -> the message's lock.
-Each entry that a tap, a typed word or the renderer's round calls takes the first four in that order (_serial); sleep()
-takes only the last two, so a sender holding Layout._lock can call it. While they are held nothing calls a command
-handler or kicks the layout: those calls wait until the locks are released.
+Lock order: Layout._rebuild_lock -> the bot's _dashboard_lock -> Layout._lock -> ReviewPanel._lock -> the message's
+lock. Each entry that a tap, a typed word or the renderer's round calls takes the first four in that order (_serial);
+sleep() takes only the last two, so a sender holding Layout._lock can call it. While they are held nothing calls a
+command handler or kicks the layout: those calls wait until the locks are released.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -56,48 +57,67 @@ from .review_evidence import ReviewEvidence
 
 log = logging.getLogger(__name__)
 
-REMINDED = "review-reminded:"        # setting, for each run: the delivery whose closing was rung
-CLOSING = "v2-review-closing"       # setting: the line that says a review closes, and the button that opens that review
-OPEN = "v2-review"                  # setting: the open review (which run, its messages, its page)
-STATE = "review-panel"              # telegram_state namespace: each delivered review's record (files, file ids)
-HANDLES = "review-media-handle"     # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
-NOTE = "review-note:"               # setting: words typed at a reason page, kept with the run until it is decided
-OLD_SLOT = "layout:review"          # the review message of rc89 to rc92 (a telegram_cards row)
+REMINDED = "review-reminded:"  # setting, for each run: the delivery whose closing was rung
+CLOSING = "v2-review-closing"  # setting: the line that says a review closes, and the button that opens that review
+OPEN = "v2-review"  # setting: the open review (which run, its messages, its page)
+STATE = "review-panel"  # telegram_state namespace: each delivered review's record (files, file ids)
+HANDLES = "review-media-handle"  # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
+NOTE = "review-note:"  # setting: words typed at a reason page, kept with the run until it is decided
+OLD_SLOT = "layout:review"  # the review message of rc89 to rc92 (a telegram_cards row)
 OLD_REDRAW = "review-panel-redraw"  # while a review waits this says "draw": never read here; a release before this one,
 #                                     after a step back, sends its own review message then
-REDRAW_KEY = "v2-review-redraw"     # set by a process that is not the renderer: the renderer draws the open review
-SLEEP_KEY = "v2-review-sleep"       # ... or puts its Approve to sleep, because that process is about to send
+REDRAW_KEY = "v2-review-redraw"  # set by a process that is not the renderer: the renderer draws the open review
+SLEEP_KEY = "v2-review-sleep"  # ... or puts its Approve to sleep, because that process is about to send
 CAPTION_HEAD = "📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message."
-REASON_SECONDS = 300                # the reason page goes back to the review after this
-REJECT_NOTE_SECONDS = 120           # a note after a rejection's reason can be typed this long
-INPUT_SECONDS = 600                 # Edit text and In my words wait this long
-INPUT = "rvin"                      # the review's name in the bot's one armed input (awaiting_reply)
-FULL_CAPTION_KEY = "review-full-caption"   # the message Edit text's 📄 Full caption sent
+REASON_SECONDS = 300  # the reason page goes back to the review after this
+REJECT_NOTE_SECONDS = 120  # a note after a rejection's reason can be typed this long
+INPUT_SECONDS = 600  # Edit text and In my words wait this long
+INPUT = "rvin"  # the review's name in the bot's one armed input (awaiting_reply)
+FULL_CAPTION_KEY = "review-full-caption"  # the message Edit text's 📄 Full caption sent
 EDIT_FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
 EDIT_BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
 APPROVE, UNDO, LABEL, WAKE, AGAIN = "v2.ok", "v2.undo", "v2.off", "v2.wake", "v2.again"
-REVIEW_ACTIONS = {APPROVE, UNDO, LABEL, WAKE, AGAIN, "rvp", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
-                  "rvshow", "rvua", "rvx", "rvf"}
+REVIEW_ACTIONS = {
+    APPROVE,
+    UNDO,
+    LABEL,
+    WAKE,
+    AGAIN,
+    "rvp",
+    "rvr",
+    "rvg",
+    "rvk",
+    "rvs",
+    "rvn",
+    "rvd",
+    "rvu",
+    "rve",
+    "rvc",
+    "rvshow",
+    "rvua",
+    "rvx",
+    "rvf",
+}
 OPENERS = {"rvshow", "rvp", AGAIN}
 DECISION_CONTROLS = {APPROVE, UNDO, WAKE, "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
-COPY_LIMIT = 256                    # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
-APPROVE_STILL_SECONDS = 3.0         # Approve counts on a card that has stood still this long
-OTHER_STILL_SECONDS = 1.0           # ... and an Undo, or a reason that decides, this long (the end of a double tap)
-APPROVE_NUMBER = "review-approve-number"   # setting: the number an Approve must carry to count (renumber)
-CHAT_MOVED = "review-chat-moved"    # setting: when a process of the bot last sent or deleted a message
-BOOKING_SECONDS = 600               # how long "its time is being booked" is said after the Undo window
-VIDEO_KEPT_SECONDS = 1200           # the video is on record to be deleted this far ahead, moved on while it is open
-QUIET_SECONDS = 120                 # nothing is uploaded this soon after a tap or a word of the operator's
-UPLOAD_AGAIN_SECONDS = 600          # an upload that failed is tried again after this, or when the review is opened
-PREVIEW_SECONDS = 20 * 60           # a carousel preview still being drawn after this is given up
-NOTE_SHOWN = 160                    # a kept note's words on a page (the whole note is stored)
-NOT_YET_MOVED = ("☝️ Not approved yet: the screen had just changed when you tapped. "
-                 "Tap Approve again if you meant it.")
-NOT_YET_AWAY = ("☝️ Not approved yet: the bot was away between drawing this button and your tap. "
-                "Tap Approve again if you meant it.")
+COPY_LIMIT = 256  # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
+APPROVE_STILL_SECONDS = 3.0  # Approve counts on a card that has stood still this long
+OTHER_STILL_SECONDS = 1.0  # ... and an Undo, or a reason that decides, this long (the end of a double tap)
+APPROVE_NUMBER = "review-approve-number"  # setting: the number an Approve must carry to count (renumber)
+CHAT_MOVED = "review-chat-moved"  # setting: when a process of the bot last sent or deleted a message
+BOOKING_SECONDS = 600  # how long "its time is being booked" is said after the Undo window
+VIDEO_KEPT_SECONDS = 1200  # the video is on record to be deleted this far ahead, moved on while it is open
+QUIET_SECONDS = 120  # nothing is uploaded this soon after a tap or a word of the operator's
+UPLOAD_AGAIN_SECONDS = 600  # an upload that failed is tried again after this, or when the review is opened
+PREVIEW_SECONDS = 20 * 60  # a carousel preview still being drawn after this is given up
+NOTE_SHOWN = 160  # a kept note's words on a page (the whole note is stored)
+NOT_YET_MOVED = "☝️ Not approved yet: the screen had just changed when you tapped. Tap Approve again if you meant it."
+NOT_YET_AWAY = (
+    "☝️ Not approved yet: the bot was away between drawing this button and your tap. Tap Approve again if you meant it."
+)
 JUST_MOVED = "Nothing was done: the card had just changed. Tap it again if you meant it."
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
-REASON_VERBS = {"rej": "Reject", "reg": "New version"}   # a reason page's stamp -> the button that opens it again
+REASON_VERBS = {"rej": "Reject", "reg": "New version"}  # a reason page's stamp -> the button that opens it again
 SAID = {"approved": "✅ Approved", "rejected": "❌ Rejected", "regenerate": "🔄 New version ordered"}
 PROMPTS = {"edit", "reject", "regen", "limit", "words", "noted", "got"}
 
@@ -107,8 +127,13 @@ def enabled() -> bool:
 
 
 def has_delivery_manifest(record: dict[str, Any] | None) -> bool:
-    return bool(isinstance(record, dict) and record.get("revision") is not None and record.get("fingerprint")
-                and record.get("files") and record.get("video_hash"))
+    return bool(
+        isinstance(record, dict)
+        and record.get("revision") is not None
+        and record.get("fingerprint")
+        and record.get("files")
+        and record.get("video_hash")
+    )
 
 
 def _control_revision(view: dict[str, Any]) -> str:
@@ -123,8 +148,10 @@ def _control_revision(view: dict[str, Any]) -> str:
 
 def reason_labels() -> dict[str, str]:
     """improve.REASONS as the reason page shows them, Pictures first: "Other" is "In my words", which asks for your
-    words (operator ruling, 2026-11-11). The codes are unchanged, so the ledger and the new version read them as before."""
+    words (operator ruling, 2026-11-11). The codes are unchanged, so the ledger and the new version read them as
+    before."""
     from .improve import REASONS
+
     return {"pictures": REASONS["pictures"], **REASONS, "other": "In my words"}
 
 
@@ -135,6 +162,7 @@ def _e(value: Any) -> str:
 def cut(text: Any, room: int) -> str:
     """A plain text within `room` characters: whole when it fits, else cut at a word with an ellipsis."""
     from .notifications import clip
+
     text = str(text if text is not None else "")
     return text if len(text) <= room else clip(text, room)
 
@@ -144,6 +172,7 @@ def side_by_side(images: list[Path], out: Path, height: int = 720) -> Path | Non
     """One picture of an illustration beside its reference(s), as the review albums showed them in turn."""
     try:
         from PIL import Image
+
         opened = []
         for p in images:
             with Image.open(p) as im:
@@ -156,7 +185,7 @@ def side_by_side(images: list[Path], out: Path, height: int = 720) -> Path | Non
         for im in opened:
             canvas.paste(im, (x, 0))
             x += im.width + gap
-        if canvas.width > 2560:   # a photo Telegram shows whole: width at most 2,560
+        if canvas.width > 2560:  # a photo Telegram shows whole: width at most 2,560
             canvas = canvas.resize((2560, max(1, round(height * 2560 / canvas.width))))
         out.parent.mkdir(parents=True, exist_ok=True)
         canvas.save(out, "JPEG", quality=85)
@@ -189,10 +218,15 @@ def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
         art = Path(str(g.get("path") or "")) if g.get("path") else run_dir / str(g.get("to") or "")
         if not art.is_file():
             continue
-        refs = [r for r in g.get("references") or [] if isinstance(r, dict) and Path(str(r.get("path") or "")).is_file()]
+        refs = [
+            r for r in g.get("references") or [] if isinstance(r, dict) and Path(str(r.get("path") or "")).is_file()
+        ]
         beat = str(g.get("beat"))
-        pair = side_by_side([art] + [Path(str(r["path"])) for r in refs], run_dir / "review_pairs" / f"beat_{beat}.jpg") \
-            if refs else None
+        pair = (
+            side_by_side([art] + [Path(str(r["path"])) for r in refs], run_dir / "review_pairs" / f"beat_{beat}.jpg")
+            if refs
+            else None
+        )
         line = f"“{_e(str(g.get('line') or '')[:400])}”"
         if refs:
             said = "; ".join(f"{_e(str(r.get('title') or '')[:160])} ({_e(r.get('licence') or '?')})" for r in refs)
@@ -203,10 +237,19 @@ def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
             out.append({"path": str(pair), "caption": caption})
         else:
             out.append({"path": str(art), "caption": caption})
-            out += [{"path": str(r["path"]), "caption": f"Beat {_e(beat)} · reference: {_e(str(r.get('title') or '')[:160])} "
-                                                        f"({_e(r.get('licence') or '?')})"} for r in refs]
+            out += [
+                {
+                    "path": str(r["path"]),
+                    "caption": f"Beat {_e(beat)} · reference: {_e(str(r.get('title') or '')[:160])} "
+                    f"({_e(r.get('licence') or '?')})",
+                }
+                for r in refs
+            ]
     slides = sorted((run_dir / "carousel").glob("carousel_slide_*.jpg"))
-    out += [{"path": str(p), "caption": f"Carousel slide {n} of {len(slides)} · posted on approval"} for n, p in enumerate(slides, 1)]
+    out += [
+        {"path": str(p), "caption": f"Carousel slide {n} of {len(slides)} · posted on approval"}
+        for n, p in enumerate(slides, 1)
+    ]
     return out
 
 
@@ -229,8 +272,10 @@ def video_photos(run_dir: Path) -> int | None:
             return source
         if a.get("own_work") or source.lower().startswith("own work"):
             return "own:" + str(a.get("sha256") or a.get("file") or a.get("title"))
-        return None   # a drawn map or timeline
+        return None  # a drawn map or timeline
+
     return len({photo(a) for a in assets if isinstance(a, dict) and a.get("origin") == "source_media"} - {None})
+
 
 def frames_of(run_dir: Path) -> list[dict[str, Any]]:
     """Pictures of the finished video, in order: the ones its own check looked at, at most review_card.FRAMES of them,
@@ -245,9 +290,10 @@ def frames_of(run_dir: Path) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------ the review
 def _serial(fn):
     """One entry at a time, with the locks in their order (module docstring); what must run without them runs after."""
+
     @functools.wraps(fn)
     def run(self, *args, **kwargs):
-        if self._lock._is_owned():   # nested: already in order
+        if self._lock._is_owned():  # nested: already in order
             return fn(self, *args, **kwargs)
         layout = self.bot.layout
         with layout._rebuild_lock, self.bot._dashboard_lock, layout._lock, self._lock:
@@ -263,6 +309,7 @@ def _serial(fn):
             except Exception as e:  # noqa: BLE001 - a deferred redraw never breaks the tap that asked for it
                 log.warning("Review follow-up failed: %s", e)
         return result
+
     return run
 
 
@@ -271,12 +318,17 @@ def _text_to_edit(posted: Any, payload: dict[str, Any]) -> str:
     lines, which the pipeline writes: both forms of the post are made from it, so a cut form is never sent back as the
     caption. "" while there are none: the posted caption is then offered as before."""
     from .credits import without_credit_lines
-    return without_credit_lines(str(payload.get("caption") or "")) if isinstance(posted, dict) and posted.get(
-        "short_copy") else ""
+
+    return (
+        without_credit_lines(str(payload.get("caption") or ""))
+        if isinstance(posted, dict) and posted.get("short_copy")
+        else ""
+    )
 
 
-SHORT_EDIT_NOTE = ("This is the whole caption. The short captions are cut from it, and the credits are written again "
-                   "by themselves.\n")
+SHORT_EDIT_NOTE = (
+    "This is the whole caption. The short captions are cut from it, and the credits are written again by themselves.\n"
+)
 
 
 class ReviewPanel:
@@ -291,10 +343,10 @@ class ReviewPanel:
         self._holding = False
         self._deferred: list = []
         self._wrote = False
-        self._uploads = threading.Lock()     # one upload at a time
+        self._uploads = threading.Lock()  # one upload at a time
         self._uploading = False
-        self._tried: dict[str, float] = {}   # run -> when its files were last sent ahead
-        self._mine = threading.local()       # this thread is drawing the review itself (TelegramApprovalBot._api)
+        self._tried: dict[str, float] = {}  # run -> when its files were last sent ahead
+        self._mine = threading.local()  # this thread is drawing the review itself (TelegramApprovalBot._api)
 
     def _later(self, call) -> None:
         """Runs `call` once the locks are released (now, when they are not held)."""
@@ -319,6 +371,7 @@ class ReviewPanel:
         """Only the renderer draws: this process when it holds the lease, or takes it because nobody holds it (a command
         line run alone)."""
         from .telegram_layout import holder
+
         other = holder(self.db, self.clock())
         layout = self.bot.layout
         return other == layout.owner or (other is None and layout.take())
@@ -338,9 +391,12 @@ class ReviewPanel:
     # ---------------------------------------------------------- what is on record
     def record(self, run_id: str) -> dict[str, Any] | None:
         from .telegram_state import get_record
+
         value = get_record(self.db, STATE, run_id)
-        if isinstance(value, dict) and value.get("pictures"):   # an earlier release listed its Story pictures too
-            value["pictures"] = [p for p in value["pictures"] if Path(str(p.get("path") or "")).parent.name != "stories"]
+        if isinstance(value, dict) and value.get("pictures"):  # an earlier release listed its Story pictures too
+            value["pictures"] = [
+                p for p in value["pictures"] if Path(str(p.get("path") or "")).parent.name != "stories"
+            ]
         return value
 
     def view(self) -> dict[str, Any]:
@@ -376,10 +432,14 @@ class ReviewPanel:
         """A tap under the video on a button that is not the review's (Home, Queue, its posts) is a tap on the
         navigator above it: that page is drawn there."""
         message = cq.get("message") or {}
-        if (str(cq.get("data", "")).partition(":")[0] not in REVIEW_ACTIONS and message.get("message_id")
-                and message["message_id"] == self.video_message()):
+        if (
+            str(cq.get("data", "")).partition(":")[0] not in REVIEW_ACTIONS
+            and message.get("message_id")
+            and message["message_id"] == self.video_message()
+        ):
             cq["message"] = {k: v for k, v in message.items() if k not in ("video", "caption")} | {
-                "message_id": self.message()}
+                "message_id": self.message()
+            }
 
     def _save(self, view: dict[str, Any], *, conn=None) -> None:
         value = json.dumps(view)
@@ -387,13 +447,19 @@ class ReviewPanel:
             self.db.set_setting(OPEN, value)
             self._sync_input(view)
         else:
-            conn.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO "
-                         "UPDATE SET value=excluded.value, updated_at=excluded.updated_at", (OPEN, value))
+            conn.execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO "
+                "UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (OPEN, value),
+            )
 
     def waiting(self) -> list[str]:
         """The reviews that can be decided now, the newest first (review_order)."""
-        return [w.run_id for w in review_order.reviews(self.db)
-                if (self.db.get_run(w.run_id) or {}).get("status") == "pending_approval"]
+        return [
+            w.run_id
+            for w in review_order.reviews(self.db)
+            if (self.db.get_run(w.run_id) or {}).get("status") == "pending_approval"
+        ]
 
     def decided(self, view: dict[str, Any]) -> str | None:
         """The decision this view shows: the one on record for its run, whoever took it. None while it waits."""
@@ -428,26 +494,35 @@ class ReviewPanel:
         if decision == "rejected":
             waits = (self.db.get_run(run_id) or {}).get("status") == "pending_approval"
             return ["undo", int(until), None] if until and now < until and waits else ["over", None, None]
-        booked = next((p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"), None)
+        booked = next(
+            (p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"), None
+        )
         due = str(booked["due_at"]) if booked else None
         status = (self.db.get_run(run_id) or {}).get("status")
         # A part of it is being posted, went out, may have or is held: neither taken back nor waiting for its Undo
-        begun = not booked and (status in ("published", "publishing", "publish_unknown")
-                                or bool(self.db.list_scheduled_posts(("posting", "published", "unknown", "blocked"),
-                                                                     run_id=run_id)))
+        begun = not booked and (
+            status in ("published", "publishing", "publish_unknown")
+            or bool(self.db.list_scheduled_posts(("posting", "published", "unknown", "blocked"), run_id=run_id))
+        )
         if view.get("back") == run_id and not booked and not begun:
             return ["back", None, None]
         if until and now < until and not begun:
             return ["undo", int(until), due]
-        if (not booked and not begun and until and now < until + BOOKING_SECONDS
-                and publishable.shown_record(self.db, run_id).get("posting") == "slot"
-                and status in ("pending_approval", "approved")):
+        if (
+            not booked
+            and not begun
+            and until
+            and now < until + BOOKING_SECONDS
+            and publishable.shown_record(self.db, run_id).get("posting") == "slot"
+            and status in ("pending_approval", "approved")
+        ):
             return ["booking", None, None]
         return ["out" if status == "published" else "over", None, due]
 
     def _undo_ends(self, until: float, zone: str = " %Z") -> str:
         """When an Undo ends: the time, with its day unless that is today."""
         from .local_time import local, show
+
         today = local(until).date() == local(self.clock()).date()
         return show(until, ("%H:%M" if today else "%a %H:%M") + zone)
 
@@ -455,21 +530,36 @@ class ReviewPanel:
         """A decided card's own words: what was decided, on which episode; when and where it goes out; its Undo. `held`:
         why it will not go out all the same."""
         from .local_time import show
+
         run_id, decision = view["run"], self.decided(view)
         state, until, due = self._stands(view)
         name = self.db.run_name_within(run_id, 24)
         said = self._reason_said(run_id)
         if decision == "regenerate":
-            return [f"🔄 New version ordered · {name}", *([said] if said else []),
-                    "Its progress card shows it, and you can stop it there."]
+            return [
+                f"🔄 New version ordered · {name}",
+                *([said] if said else []),
+                "Its progress card shows it, and you can stop it there.",
+            ]
         if decision == "rejected":
-            return [f"❌ Rejected · {name}", *([said] if said else []), "Nothing goes out. "
-                    + (f"Undo until {self._undo_ends(until)}; then the topic is set aside." if state == "undo" else
-                       "The topic is set aside.")]
+            return [
+                f"❌ Rejected · {name}",
+                *([said] if said else []),
+                "Nothing goes out. "
+                + (
+                    f"Undo until {self._undo_ends(until)}; then the topic is set aside."
+                    if state == "undo"
+                    else "The topic is set aside."
+                ),
+            ]
         if state == "back":
-            more = self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)   # a Facebook post stays booked
-            return [f"↩️ Taken back · {name}", "Its Reel does not go out. Posting shows what is still booked."
-                    if more else "Nothing goes out. Posting has the next steps."]
+            more = self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)  # a Facebook post stays booked
+            return [
+                f"↩️ Taken back · {name}",
+                "Its Reel does not go out. Posting shows what is still booked."
+                if more
+                else "Nothing goes out. Posting has the next steps.",
+            ]
         when, where = due or posted.get("slot"), where_it_goes(posted, brief=bool(view.get("video")))
         to = f": {where}." if where else "."
         if state == "out":
@@ -478,7 +568,7 @@ class ReviewPanel:
             goes = "Dry run: nothing is posted."
         elif held:
             goes = held
-        elif state == "over" and not due:   # being posted, refused, held or moved: Posting knows, this card does not
+        elif state == "over" and not due:  # being posted, refused, held or moved: Posting knows, this card does not
             goes = "Posting shows where it stands."
         elif when:
             goes = f"Goes out {show(when, '%a %d %b %H:%M %Z')}" + to
@@ -512,6 +602,7 @@ class ReviewPanel:
         from .bot_identity import first_line
         from .control import runs_are_dry
         from .run_cost import format_run_cost_line
+
         run = self.db.get_run(run_id) or {}
         payload = run.get("script_payload") or {}
         evidence = ReviewEvidence.load(self.db, run_id, run)
@@ -519,29 +610,39 @@ class ReviewPanel:
         number = next((w.number for w in order if w.run_id == run_id), None)
         refused: list[str] = []
         from . import edit_refusal
+
         if claims := edit_refusal.load(run, (self.db.get_approval(run_id) or {}).get("revision")):
             refused = edit_refusal.blocks(claims)
         master = run.get("master_video_path")
         posted = evidence.posted if isinstance(evidence.posted, dict) else {}
         return review_card.Review(
-            run_id=run_id, key=self.db.run_key(run_id), name=self.db.run_name(run_id),
+            run_id=run_id,
+            key=self.db.run_key(run_id),
+            name=self.db.run_name(run_id),
             short=self.db.run_name_within(run_id, 24),
-            title=str(payload.get("title") or self.db.run_label(run_id)), payload=payload, evidence=evidence,
-            record=self.record(run_id) or {}, run_dir=Path(master).parent if master else None,
+            title=str(payload.get("title") or self.db.run_label(run_id)),
+            payload=payload,
+            evidence=evidence,
+            record=self.record(run_id) or {},
+            run_dir=Path(master).parent if master else None,
             live=posted.get("posting") != "dry_run",
             who=review_card.plain_text(first_line(self.bot.bot_token, not runs_are_dry(self.db))),
             place=f"review {number} of {len(order)}" if number and len(order) > 1 else "",
-            first="" if (soonest := review_order.soonest(order)) and soonest.run_id == run_id else
-            review_order.closes_first(self.db, order),
-            cost=format_run_cost_line(self.db, run_id), refused=refused,
-            note=str(self.db.get_setting("regenerating:" + run_id) or ""))
+            first=""
+            if (soonest := review_order.soonest(order)) and soonest.run_id == run_id
+            else review_order.closes_first(self.db, order),
+            cost=format_run_cost_line(self.db, run_id),
+            refused=refused,
+            note=str(self.db.get_setting("regenerating:" + run_id) or ""),
+        )
 
     def page(self, view: dict[str, Any]) -> tuple[list[dict[str, Any]], list, str, list]:
         """(the card's blocks and buttons, the video's words and buttons) of the page in view. The buttons are on one of
         the two. `view` is told whether they offer an Approve."""
         from .asset_names import naming_for, topic_dir_of
+
         run = self.db.get_run(view.get("run")) or {}
-        with naming_for(topic_dir_of(run.get("topic_id"))):   # its photos by their sheet numbers
+        with naming_for(topic_dir_of(run.get("topic_id"))):  # its photos by their sheet numbers
             r = self.review(view["run"])
             if view.get("face") in PROMPTS:
                 own, rows = self._prompt(view, r)
@@ -550,6 +651,7 @@ class ReviewPanel:
                 own, whole, rows = self._main(view, r)
             if view.get("video"):
                 from .bot_identity import tag
+
                 v = None if self.decided(view) else self._verdict(view, r)
                 blocks = review_card.card(r, v, under=True)
                 caption = review_card.as_caption(review_card.named(r, tag(self.bot.bot_token)), own)
@@ -567,127 +669,221 @@ class ReviewPanel:
         return review_card.read(blocks) + ("\n" + review_card.plain_text(caption) if caption else "")
 
     def _verdict(self, view: dict[str, Any], r: review_card.Review) -> review_card.Verdict:
-        v = review_card.verdict(r, seen=bool(view.get("seen")), late=self.late(r.run_id),
-                                undo=float(config.REVIEW_UNDO_MINUTES) > 0)
+        v = review_card.verdict(
+            r, seen=bool(view.get("seen")), late=self.late(r.run_id), undo=float(config.REVIEW_UNDO_MINUTES) > 0
+        )
         revision = (self.db.get_approval(r.run_id) or {}).get("revision")
         if v.head != review_card.BLOCKED and not v.ok:
-            return v   # its time is over
+            return v  # its time is over
         if not has_delivery_manifest(r.record) or r.record.get("revision") != revision or view.get("resend"):
             return review_card.Verdict(
-                False, review_card.BLOCKED, ["Why: its video and its text on record do not belong together any more.",
-                                             "What fixes it: open it again (no cost)."],
+                False,
+                review_card.BLOCKED,
+                [
+                    "Why: its video and its text on record do not belong together any more.",
+                    "What fixes it: open it again (no cost).",
+                ],
                 "Why: its records do not belong together.",
-                {"text": "🎬 Open it again", "style": "primary", "callback_data": f"resend:{r.key}"})
+                {"text": "🎬 Open it again", "style": "primary", "callback_data": f"resend:{r.key}"},
+            )
         return v
 
     def _main(self, view: dict[str, Any], r: review_card.Review):
         """The review's own page: (what stands with the buttons, the whole card with it, the buttons)."""
         from .telegram_ui import HOME
+
         key, notice = r.key, str(view.get("notice") or "")
         view["approve"] = False
         waiting = self.waiting()
         at = waiting.index(r.run_id) if r.run_id in waiting else -1
-        after = waiting[at + 1:] + waiting[:max(at, 0)]   # Next goes round, by the numbers
-        last = [{"text": f"Next: {self.db.run_name_within(after[0], 20)} ▶",
-                 "callback_data": f"rvshow:{self.db.run_key(after[0])}"} if after else
-                {"text": "📜 All reviews", "callback_data": "creviews:"}, HOME]
+        after = waiting[at + 1 :] + waiting[: max(at, 0)]  # Next goes round, by the numbers
+        last = [
+            {
+                "text": f"Next: {self.db.run_name_within(after[0], 20)} ▶",
+                "callback_data": f"rvshow:{self.db.run_key(after[0])}",
+            }
+            if after
+            else {"text": "📜 All reviews", "callback_data": "creviews:"},
+            HOME,
+        ]
 
         def dead(words: str) -> dict[str, Any]:
             return {"text": words, "callback_data": f"{LABEL}:{key}"}
+
         decision = self.decided(view)
         if decision:
             from .voice_licence import gate_on
-            held = "It will not go out: its voice is not commercially licensed." \
-                if decision == "approved" and gate_on() and review_card.voice_flag(r) else ""
+
+            held = (
+                "It will not go out: its voice is not commercially licensed."
+                if decision == "approved" and gate_on() and review_card.voice_flag(r)
+                else ""
+            )
             state, until, _ = self._stands(view)
-            first = ({"text": f"↩️ Undo · until {self._undo_ends(until, '')}", "style": "primary",
-                      "callback_data": f"{UNDO}:{key}"} if state == "undo" else
-                     {"text": "⏳ Progress", "callback_data": "cprog:"} if state == "made" else
-                     dead({"booking": "⏳ Booking its time", "back": "Undone"}.get(state, "Undo time is over")))
-            rows = [[first], [{"text": "🗓 Its posts", "callback_data": f"cpost:{key}"} if decision == "approved" else
-                              {"text": "📋 Queue", "callback_data": "qrefresh:"}],
-                    [dead("↩️ Taken back" if state == "back" else SAID[decision])], last]
+            first = (
+                {
+                    "text": f"↩️ Undo · until {self._undo_ends(until, '')}",
+                    "style": "primary",
+                    "callback_data": f"{UNDO}:{key}",
+                }
+                if state == "undo"
+                else {"text": "⏳ Progress", "callback_data": "cprog:"}
+                if state == "made"
+                else dead({"booking": "⏳ Booking its time", "back": "Undone"}.get(state, "Undo time is over"))
+            )
+            rows = [
+                [first],
+                [
+                    {"text": "🗓 Its posts", "callback_data": f"cpost:{key}"}
+                    if decision == "approved"
+                    else {"text": "📋 Queue", "callback_data": "qrefresh:"}
+                ],
+                [dead("↩️ Taken back" if state == "back" else SAID[decision])],
+                last,
+            ]
             lead = self._decided_lines(view, r.posted, held)
-            return (review_card.decision(r, None, lead, notice), [] if view.get("video") else
-                    review_card.card(r, lead=lead, notice=notice), rows)
+            return (
+                review_card.decision(r, None, lead, notice),
+                [] if view.get("video") else review_card.card(r, lead=lead, notice=notice),
+                rows,
+            )
         v = self._verdict(view, r)
         if view.get("preview"):
-            r.record["carousel"] = {"note": "⏳ Drawing both copies and checking them as its slot would. You can keep "
-                                            "using the bot."}
+            r.record["carousel"] = {
+                "note": "⏳ Drawing both copies and checking them as its slot would. You can keep using the bot."
+            }
         own = review_card.brief(r, v, notice)
         whole = [] if view.get("video") else review_card.card(r, v, notice=notice)
         if self.late(r.run_id):
-            return own, whole, [[v.fix], [{"text": "📋 Queue", "callback_data": "qrefresh:"}],
-                            [dead("🕘 Closed")], last]
+            return (
+                own,
+                whole,
+                [[v.fix], [{"text": "📋 Queue", "callback_data": "qrefresh:"}], [dead("🕘 Closed")], last],
+            )
         top = [{"text": "✏️ Edit text", "callback_data": f"rve:{key}"}]
         if r.posted.get("carousel_at_slot") and not r.posted.get("carousel_held") and not view.get("preview"):
-            top.append({"text": "🖼 Preview carousel", "callback_data": f"rvx:{key}"})   # drawn on demand (QF-81)
+            top.append({"text": "🖼 Preview carousel", "callback_data": f"rvx:{key}"})  # drawn on demand (QF-81)
         if v.ok and view.get("asleep"):
             decide = {"text": "👁 Show Approve again", "callback_data": f"{WAKE}:{key}"}
         elif v.ok:
             view["approve"] = True
-            decide = {"text": self._approve_label(r), "style": "success" if r.live else "primary",
-                      "callback_data": f"{APPROVE}:{key}:{view.get('number') or self.number()}"}
+            decide = {
+                "text": self._approve_label(r),
+                "style": "success" if r.live else "primary",
+                "callback_data": f"{APPROVE}:{key}:{view.get('number') or self.number()}",
+            }
         else:
             decide = v.fix
-        return own, whole, [top, [{"text": "🔄 New version", "callback_data": f"rvg:{key}"},
-                              {"text": "❌ Reject", "style": "danger", "callback_data": f"rvr:{key}"}], [decide], last]
+        return (
+            own,
+            whole,
+            [
+                top,
+                [
+                    {"text": "🔄 New version", "callback_data": f"rvg:{key}"},
+                    {"text": "❌ Reject", "style": "danger", "callback_data": f"rvr:{key}"},
+                ],
+                [decide],
+                last,
+            ],
+        )
 
     def _approve_label(self, r: review_card.Review) -> str:
-        named = lambda run_id: functools.partial(self.db.run_name_within, run_id)  # noqa: E731
+        def named(run_id: str):
+            return functools.partial(self.db.run_name_within, run_id)
+
         return approve_label(named(r.run_id), r.key, [named(o) for o in self.waiting() if o != r.run_id], r.live)
 
     def _prompt(self, view: dict[str, Any], r: review_card.Review):
         """The pages that ask: Edit text, a reason, your words, a note. (what stands with the buttons, the buttons)"""
         from .telegram_ui import HOME
+
         face, key, view["approve"] = view["face"], r.key, False
         notice = [para(bold(str(view["notice"])))] if view.get("notice") else []
         regen = view.get("decision") == "regenerate"
         back = {"text": "← Keep it as it is", "callback_data": f"rvk:{key}"}
         cancel = [{"text": "← Back to the review", "callback_data": f"rvc:{key}"}, HOME]
         from .local_time import show
-        until = f"⌛ Waiting for your text until {show(float(view.get('input_until') or 0), '%H:%M %Z')}." \
-            if view.get("input_until") else ""
+
+        until = (
+            f"⌛ Waiting for your text until {show(float(view.get('input_until') or 0), '%H:%M %Z')}."
+            if view.get("input_until")
+            else ""
+        )
         if face in ("reject", "regen"):
             return self._reasons(view, r, notice, back)
         if face == "limit":
             from .control import NO_MORE_VERSIONS, no_more_versions_words
+
             words = review_card.plain_text(no_more_versions_words(self._verdict(view, r).ok))
-            return ([para(bold(f"🔄 {NO_MORE_VERSIONS}")), para(words)],
-                    [[{**back, "text": "← Back to the review"}, HOME]])
+            return (
+                [para(bold(f"🔄 {NO_MORE_VERSIONS}")), para(words)],
+                [[{**back, "text": "← Back to the review"}, HOME]],
+            )
         if face == "noted":
             said = reason_labels().get(view.get("reason") or "", "")
-            ask = ("Add a note for the new version: type it now, or tap Done. It starts then." if regen
-                   else "Add a note for the improvement log: type it now, or tap Done.")
+            ask = (
+                "Add a note for the new version: type it now, or tap Done. It starts then."
+                if regen
+                else "Add a note for the improvement log: type it now, or tap Done."
+            )
             if view.get("kept"):
                 ask = f"📝 Note kept: “{view['kept']}”\nAdd to it: type now, or tap Done."
             row = [{"text": "Done", "style": "primary", "callback_data": f"rvd:{key}"}]
             if not regen and float(config.REVIEW_UNDO_MINUTES) > 0:
                 row.append({"text": "↩️ Undo", "callback_data": f"rvu:{key}"})
-            return ([para(bold(f"{SAID['regenerate' if regen else 'rejected']} · {said}")), para(ask)] + notice,
-                    [row, [HOME]])
+            return (
+                [para(bold(f"{SAID['regenerate' if regen else 'rejected']} · {said}")), para(ask)] + notice,
+                [row, [HOME]],
+            )
         if face == "words":
-            return ([para(bold("✍️ In your words")),
-                               para("Type what to change below and send it. That starts the new version." if regen else
-                                    "Type what was wrong below and send it. That rejects it."), para(until)] + notice,
-                    [cancel])
+            return (
+                [
+                    para(bold("✍️ In your words")),
+                    para(
+                        "Type what to change below and send it. That starts the new version."
+                        if regen
+                        else "Type what was wrong below and send it. That rejects it."
+                    ),
+                    para(until),
+                ]
+                + notice,
+                [cancel],
+            )
         if face == "got":
-            return ([para(bold("✅ Got it")), quote(str(view.get("said") or "")),
-                               para("⏳ The facts are checked again. You can keep using the bot.")],
-                    [[{**cancel[0], "callback_data": f"rvshow:{key}"}, HOME]])
+            return (
+                [
+                    para(bold("✅ Got it")),
+                    quote(str(view.get("said") or "")),
+                    para("⏳ The facts are checked again. You can keep using the bot."),
+                ],
+                [[{**cancel[0], "callback_data": f"rvshow:{key}"}, HOME]],
+            )
         current = self._caption(r)
         # QF-175: a copy button holds COPY_LIMIT characters, so it is offered only for a caption it holds whole; a
         # longer one is sent by itself, where one tap copies it.
         whole = bool(current) and review_card._units(current) <= COPY_LIMIT
-        blocks = [para(bold("✏️ Edit the post text")),
-                            para("Send the new caption as a message. It replaces the Reel caption on Instagram and "
-                                 "Facebook. The facts are checked again before anything changes.")]
+        blocks = [
+            para(bold("✏️ Edit the post text")),
+            para(
+                "Send the new caption as a message. It replaces the Reel caption on Instagram and "
+                "Facebook. The facts are checked again before anything changes."
+            ),
+        ]
         if _text_to_edit(r.posted, r.payload):
             blocks.append(para(SHORT_EDIT_NOTE.strip()))
         if current:
-            blocks += [para(bold(f"Now · {review_card._units(current)} characters")), *review_card.caption_parts(current)]
-        offer = ([[{"text": "Copy these words", "copy_text": {"text": current}}]] if whole else
-                 [[{"text": "📄 Send it to copy", "callback_data": f"rvf:{key}"}]] if current else [])
+            blocks += [
+                para(bold(f"Now · {review_card._units(current)} characters")),
+                *review_card.caption_parts(current),
+            ]
+        offer = (
+            [[{"text": "Copy these words", "copy_text": {"text": current}}]]
+            if whole
+            else [[{"text": "📄 Send it to copy", "callback_data": f"rvf:{key}"}]]
+            if current
+            else []
+        )
         return blocks + [para(until)] + notice, offer + [cancel]
 
     @staticmethod
@@ -697,22 +893,30 @@ class ReviewPanel:
 
     def _reasons(self, view, r, notice, back):
         from .telegram_ui import HOME
+
         regen, key = view["face"] == "regen", r.key
         if regen:
             from .telegram_bot import typical_run_seconds
+
             typical = typical_run_seconds()
             takes = f" It takes about {max(1, round(typical / 60))} minutes." if typical else ""
-            said = [para(bold("🔄 What should change?")), para(
-                f"Pick one and a new version starts.{takes} You can stop it on the progress card.")]
+            said = [
+                para(bold("🔄 What should change?")),
+                para(f"Pick one and a new version starts.{takes} You can stop it on the progress card."),
+            ]
         else:
-            said = [para(bold("❌ What was wrong?")), para(
-                "Pick one and it is rejected. Nothing is posted, and the topic is set aside (the queue's “Can be "
-                "restored” list brings it back). Undo stands on the card.")]
+            said = [
+                para(bold("❌ What was wrong?")),
+                para(
+                    "Pick one and it is rejected. Nothing is posted, and the topic is set aside (the queue's “Can be "
+                    "restored” list brings it back). Undo stands on the card."
+                ),
+            ]
         said.append(para("To add a note, type it first."))
         if note := self._kept_note(view):
             said.append(para(f"📝 Note kept: “{cut(note, NOTE_SHOWN)}”"))
         chips = [{"text": label, "callback_data": f"rvs:{key}:{code}"} for code, label in reason_labels().items()]
-        rows = [chips[i:i + 2] for i in range(0, len(chips), 2)]
+        rows = [chips[i : i + 2] for i in range(0, len(chips), 2)]
         if regen:
             rows.append([{"text": "Same again, no reason", "callback_data": f"rvn:{key}"}])
         return said + notice, rows + [[back, HOME]]
@@ -721,6 +925,7 @@ class ReviewPanel:
     def _handle_of(self, handle: str | None, digest: str | None) -> bool:
         """True when this Telegram file handle was returned for an upload of exactly these bytes."""
         from .telegram_state import get
+
         if not handle or not digest:
             return False
         try:
@@ -730,31 +935,47 @@ class ReviewPanel:
 
     @staticmethod
     def _files(record: dict[str, Any]) -> list[dict[str, Any]]:
-        """The pictures a review shows: covers, pictures of the video, drawn pictures and slides, the preview's pages."""
-        return ((record.get("covers") or []) + (record.get("frames") or []) + (record.get("pictures") or [])
-                + ((record.get("carousel") or {}).get("pages") or []))
+        """The pictures a review shows: covers, pictures of the video, drawn pictures and slides, the preview's
+        pages."""
+        return (
+            (record.get("covers") or [])
+            + (record.get("frames") or [])
+            + (record.get("pictures") or [])
+            + ((record.get("carousel") or {}).get("pages") or [])
+        )
 
     def _missing(self, record: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
         """(whether its video, the pictures) Telegram does not have yet."""
-        video = not (self._handle_of(record.get("video_id"), record.get("video_hash"))
-                     and (not record.get("cover") or self._handle_of(record.get("cover_id"), record.get("cover_hash"))))
+        video = not (
+            self._handle_of(record.get("video_id"), record.get("video_hash"))
+            and (not record.get("cover") or self._handle_of(record.get("cover_id"), record.get("cover_hash")))
+        )
         return video, [p for p in self._files(record) if not self._handle_of(p.get("id"), p.get("sha256"))]
 
     def _call(self, method: str, data: dict[str, Any], files: dict[str, tuple[Path, str]] | None = None) -> Any:
         from contextlib import ExitStack
 
         from .telegram_state import reviewed_upload
+
         with ExitStack() as stack, self.drawing():
-            handles = {name: stack.enter_context(reviewed_upload(path, digest))
-                       for name, (path, digest) in (files or {}).items()}
+            handles = {
+                name: stack.enter_context(reviewed_upload(path, digest))
+                for name, (path, digest) in (files or {}).items()
+            }
             from .telegram_bot import _MASKER
+
             data = {k: _MASKER.mask(v) if k in ("caption", "rich_message") else v for k, v in data.items()}
-            return self.bot._api(method, timeout=300 if files else 30, data={"chat_id": self.bot.chat_id, **data},
-                                 **({"files": handles} if handles else {}))
+            return self.bot._api(
+                method,
+                timeout=300 if files else 30,
+                data={"chat_id": self.bot.chat_id, **data},
+                **({"files": handles} if handles else {}),
+            )
 
     def _learn(self, run_id: str, ids: dict[str, str], pairs: list[tuple[str, str]]) -> None:
         """What Telegram called the uploaded files: `ids` by their digest, into the review's record as it is now."""
         from .telegram_state import get_record, put
+
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             for handle, digest in pairs:
@@ -771,28 +992,42 @@ class ReviewPanel:
     def _known_as_other(self, handle: str | None, digest: str) -> bool:
         """A handle Telegram returns that is on record for other bytes is not the file meant."""
         from .telegram_state import get
+
         try:
             known = get(self.db, HANDLES, handle) if handle else None
         except ValueError:
             known = None
         return known is not None and known != digest
 
-    def _upload_pictures(self, run_id: str, wanted: list[dict[str, Any]], sent: list[int]) -> None:
+    def _upload_pictures(self, run_id: str, wanted: list[dict[str, Any]], sent: list[int]) -> dict[str, str]:
         """Each picture once, in albums of at most ten; `sent` takes the messages to remove. One that cannot be sent is
-        left without a number, and the card counts it."""
-        todo = list({p["sha256"]: p for p in wanted if p.get("sha256") and Path(str(p.get("path") or "")).is_file()}
-                    .values())
+        left without a number, and the card counts it. Returns Telegram's numbers by the pictures' digests."""
+        found: dict[str, str] = {}
+        todo = list(
+            {p["sha256"]: p for p in wanted if p.get("sha256") and Path(str(p.get("path") or "")).is_file()}.values()
+        )
         for start in range(0, len(todo), 10):
-            batch = todo[start:start + 10]
+            batch = todo[start : start + 10]
             try:
                 if len(batch) == 1:
-                    results = [self._call("sendPhoto", {"disable_notification": "true"},
-                                          {"photo": (Path(batch[0]["path"]), batch[0]["sha256"])})]
+                    results = [
+                        self._call(
+                            "sendPhoto",
+                            {"disable_notification": "true"},
+                            {"photo": (Path(batch[0]["path"]), batch[0]["sha256"])},
+                        )
+                    ]
                 else:
-                    results = self._call("sendMediaGroup", {
-                        "disable_notification": "true",
-                        "media": json.dumps([{"type": "photo", "media": f"attach://p{n}"} for n in range(len(batch))])},
-                        {f"p{n}": (Path(p["path"]), p["sha256"]) for n, p in enumerate(batch)})
+                    results = self._call(
+                        "sendMediaGroup",
+                        {
+                            "disable_notification": "true",
+                            "media": json.dumps(
+                                [{"type": "photo", "media": f"attach://p{n}"} for n in range(len(batch))]
+                            ),
+                        },
+                        {f"p{n}": (Path(p["path"]), p["sha256"]) for n, p in enumerate(batch)},
+                    )
             except Exception as e:  # noqa: BLE001 - said on the card; tried again when the review is opened next
                 log.warning("Pictures of %s could not be sent: %s", run_id, e)
                 continue
@@ -809,20 +1044,33 @@ class ReviewPanel:
                     ids[item["sha256"]] = best["file_id"]
                     pairs += [(h, item["sha256"]) for h in (best["file_id"], best.get("file_unique_id")) if h]
             self._learn(run_id, ids, pairs)
+            found |= ids
+        return found
 
     def _send_video(self, run_id: str, caption: str = "", rows: list | None = None) -> int | None:
-        """The review's video as a message, with its words and buttons: from Telegram's own number for it, else uploaded.
-        None when it was not accepted, or when the files are no longer those of the review."""
+        """The review's video as a message, with its words and buttons: from Telegram's own number for it, else
+        uploaded. None when it was not accepted, or when the files are no longer those of the review."""
         from .telegram_state import review_matches
+
         record = self.record(run_id) or {}
         if not review_matches(self.db, run_id, record.get("fingerprint"), record.get("files")):
             log.warning("The files of %s changed since its review was recorded: its video is not shown.", run_id)
             return None
         upload, _ = self._missing(record)
-        data: dict[str, Any] = {"disable_notification": "true", "supports_streaming": "true",
-                                **({"caption": caption, "parse_mode": "HTML", "reply_markup": json.dumps(
-                                    {"inline_keyboard": rows or []}, ensure_ascii=False)} if caption else {}),
-                                **{k: v for k, v in (record.get("width_height") or {}).items() if k in ("width", "height")}}
+        data: dict[str, Any] = {
+            "disable_notification": "true",
+            "supports_streaming": "true",
+            **(
+                {
+                    "caption": caption,
+                    "parse_mode": "HTML",
+                    "reply_markup": json.dumps({"inline_keyboard": rows or []}, ensure_ascii=False),
+                }
+                if caption
+                else {}
+            ),
+            **{k: v for k, v in (record.get("width_height") or {}).items() if k in ("width", "height")},
+        }
         files: dict[str, tuple[Path, str]] = {}
         if upload:
             files["video"] = (Path(record["video"]), record["video_hash"])
@@ -858,8 +1106,8 @@ class ReviewPanel:
         return mid
 
     def prepare(self, run_id: str) -> None:
-        """Everything the review shows is with Telegram afterwards, and nothing of it stays in the chat. Holds none of the
-        review's locks: an upload can take a minute."""
+        """Everything the review shows is with Telegram afterwards, and nothing of it stays in the chat. Holds none of
+        the review's locks: an upload can take a minute."""
         with self._uploads:
             record = self.record(run_id)
             if not has_delivery_manifest(record):
@@ -901,6 +1149,7 @@ class ReviewPanel:
                         log.warning("The files of %s were not sent ahead: %s", run_id, e)
                     finally:
                         self._uploading = False
+
                 self._start(work)
                 return True
         return False
@@ -910,11 +1159,21 @@ class ReviewPanel:
         threading.Thread(target=work, name="review-upload", daemon=True).start()
 
     # ---------------------------------------------------------- delivery
-    def deliver(self, run_id: str, video_path: Path, thumbnail_path: Path, payload: dict[str, Any],
-                release: dict[str, Any] | None, *, revision: int, delivery) -> bool:
+    def deliver(
+        self,
+        run_id: str,
+        video_path: Path,
+        thumbnail_path: Path,
+        payload: dict[str, Any],
+        release: dict[str, Any] | None,
+        *,
+        revision: int,
+        delivery,
+    ) -> bool:
         """The review is on record, ready to be opened: what Approve posts, its files with their digests, and the gate's
         result. Nothing is sent, but an open card of it is drawn again. False when it no longer waits."""
         from .telegram_state import put
+
         run = self.db.get_run(run_id) or {}
         root = video_path.resolve().parent
         assets = delivery.assets
@@ -925,20 +1184,28 @@ class ReviewPanel:
             decider = getattr(self.bot, "approve_posting", None)
             mode = self.db.get_setting("run_mode:" + run_id)
             posting = decider(run_id) if callable(decider) else ("dry_run" if mode == "dry_run" else "now")
-            posted = publishable.card_record(payload, self.db, run_dir=video_path.parent,
-                                             window_seconds=sizer() if callable(sizer) else None,
-                                             topic_id=run.get("topic_id") or "", posting=posting,
-                                             # the media Approve posts decide the AI label (QF-65a)
-                                             master=run.get("master_video_path") or None,
-                                             cover=run.get("thumbnail_cover_path") or None,
-                                             run_id=run_id)   # QF-73: its own run never spaces it
+            posted = publishable.card_record(
+                payload,
+                self.db,
+                run_dir=video_path.parent,
+                window_seconds=sizer() if callable(sizer) else None,
+                topic_id=run.get("topic_id") or "",
+                posting=posting,
+                # the media Approve posts decide the AI label (QF-65a)
+                master=run.get("master_video_path") or None,
+                cover=run.get("thumbnail_cover_path") or None,
+                run_id=run_id,
+            )  # QF-73: its own run never spaces it
         except Exception as e:  # noqa: BLE001 - shown on the card; with no copy recorded the envelope refuses to post
             log.warning("Could not work out what Approve posts for %s: %s", run_id, e)
             posted = {"error": f"{type(e).__name__}: {e}"}
         old = self.record(run_id) or {}
         known = {p.get("sha256"): p.get("id") for p in self._files(old) if p.get("sha256")}
-        listed = {"pictures": pictures_of(payload, root), "covers": covers_of(payload, root, thumbnail_path),
-                  "frames": frames_of(root)}
+        listed = {
+            "pictures": pictures_of(payload, root),
+            "covers": covers_of(payload, root, thumbnail_path),
+            "frames": frames_of(root),
+        }
         for picture in [p for items in listed.values() for p in items]:
             path = Path(picture["path"])
             relative = path.resolve().relative_to(root).as_posix() if path.resolve().is_relative_to(root) else None
@@ -946,16 +1213,25 @@ class ReviewPanel:
             picture.update(sha256=digest, id=known.get(digest))
         same = video_hash == old.get("video_hash")
         record = {
-            "revision": revision, "files": delivery.files, "assets": assets,
-            "video": str(video_path), "video_hash": video_hash, "video_id": old.get("video_id") if same else None,
-            "cover": str(thumbnail_path), "cover_hash": cover_hash,
+            "revision": revision,
+            "files": delivery.files,
+            "assets": assets,
+            "video": str(video_path),
+            "video_hash": video_hash,
+            "video_id": old.get("video_id") if same else None,
+            "cover": str(thumbnail_path),
+            "cover_hash": cover_hash,
             "cover_id": old.get("cover_id") if same and cover_hash == old.get("cover_hash") else None,
-            **listed, "photos": video_photos(root), "fingerprint": delivery.fingerprint,
-            "width_height": _dims(video_path)}
+            **listed,
+            "photos": video_photos(root),
+            "fingerprint": delivery.fingerprint,
+            "width_height": _dims(video_path),
+        }
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            pending = conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
-                                   (run_id, revision)).fetchone()
+            pending = conn.execute(
+                "SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'", (run_id, revision)
+            ).fetchone()
             if not pending:
                 return False
             publishable.save_record(self.db, run_id, posted, release=release, conn=conn)
@@ -993,7 +1269,8 @@ class ReviewPanel:
 
     # ---------------------------------------------------------- opening and leaving
     def open(self, run_id: str) -> bool:
-        """Shows this review: the navigator with all it is made of, and its video with the decision. True when it is up."""
+        """Shows this review: the navigator with all it is made of, and its video with the decision. True when it is
+        up."""
         if not self._may_draw():
             return False
         self.prepare(run_id)
@@ -1004,7 +1281,7 @@ class ReviewPanel:
         self._take_ring_down(run_id)
         view = {"run": run_id, "opened": self.clock()}
         if self.video_message():
-            return self.draw(view)   # another review in the same two messages (Next): nothing moves
+            return self.draw(view)  # another review in the same two messages (Next): nothing moves
         return self._pair(view)
 
     def _take_ring_down(self, run_id: str) -> None:
@@ -1020,12 +1297,19 @@ class ReviewPanel:
     def _pair(self, view: dict[str, Any]) -> bool:
         """The card and its video as two new messages, the last of the chat; the navigator's old copy goes."""
         from .telegram_state import review_matches
+
         run_id = view["run"]
         old, before, record = self._navigator(), self.view(), self.record(run_id) or {}
         proven = review_matches(self.db, run_id, record.get("fingerprint"), record.get("files"))
-        view.update(video=-1 if proven else None, video_hash=record.get("video_hash") if proven else None,
-                    seen=record.get("fingerprint") if proven else None, revision=record.get("revision"),
-                    number=self.number(), process=self._process(), resend=None if proven else True)
+        view.update(
+            video=-1 if proven else None,
+            video_hash=record.get("video_hash") if proven else None,
+            seen=record.get("fingerprint") if proven else None,
+            revision=record.get("revision"),
+            number=self.number(),
+            process=self._process(),
+            resend=None if proven else True,
+        )
         view["stands"] = self._stands(view) if self.decided(view) else None
         blocks, rows, caption, keys = self.page(view)
         card = self._send_card(blocks, rows)
@@ -1036,7 +1320,7 @@ class ReviewPanel:
             view["video"] = self._send_video(run_id, caption, keys)
             if view["video"]:
                 self._keep_video(view["video"])
-            else:   # the card carries the verdict and the buttons itself, and says why there is no Approve
+            else:  # the card carries the verdict and the buttons itself, and says why there is no Approve
                 view.update(seen=None, video_hash=None)
                 blocks, rows, _, _ = self.page(view)
                 view["card"] = _digest(blocks, rows)
@@ -1056,8 +1340,10 @@ class ReviewPanel:
 
     @staticmethod
     def _card_data(blocks, rows) -> dict[str, Any]:
-        return {"rich_message": json.dumps({"blocks": blocks, "skip_entity_detection": True}, ensure_ascii=False),
-                "reply_markup": json.dumps({"inline_keyboard": rows}, ensure_ascii=False)}
+        return {
+            "rich_message": json.dumps({"blocks": blocks, "skip_entity_detection": True}, ensure_ascii=False),
+            "reply_markup": json.dumps({"inline_keyboard": rows}, ensure_ascii=False),
+        }
 
     @staticmethod
     def _without_pictures(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1084,6 +1370,7 @@ class ReviewPanel:
     def _take_navigator(self, old: int | None, new: int, rows) -> None:
         """The new card is the navigator: a tap on the old copy still finds it (as TelegramApprovalBot.come_down)."""
         from .layout_repost import ALIAS_LIMIT, ALIASES_KEY, aliases, chat_scope, seen
+
         self.db.set_setting("telegram_dashboard_id", str(new))
         self.db.set_setting("layout-dashboard-sent", json.dumps(self.clock()))
         if old:
@@ -1091,7 +1378,7 @@ class ReviewPanel:
             self.db.set_setting(ALIASES_KEY, json.dumps({str(k): v for k, v in kept}))
         self.bot.adopt_copies({"dashboard": new}, {"dashboard": old})
         self._screen(new, rows)
-        with self.bot._panel_lock:   # a job that began on another page no longer draws its result here
+        with self.bot._panel_lock:  # a job that began on another page no longer draws its result here
             self.bot._panel_revisions[new] = self.bot._panel_revisions.get(new, 0) + 1
         seen(self.db, new, chat_scope(self.bot))
 
@@ -1107,19 +1394,26 @@ class ReviewPanel:
         """Telegram shows this page: it may decide, when its video was shown with the files on record. `moved`: it was
         drawn just now (Approve's wait begins); not when an edit was refused and the page is as it was."""
         from .telegram_state import get, put
+
         run_id, mid, record = view["run"], self._board_of(view), self.record(view["run"]) or {}
         view["drawing"] = None
         if moved:
             view["shown_at"] = self.clock()
-        proven = bool(view.get("seen") and view["seen"] == record.get("fingerprint")
-                      and view.get("revision") is not None and view["revision"] == record.get("revision"))
+        proven = bool(
+            view.get("seen")
+            and view["seen"] == record.get("fingerprint")
+            and view.get("revision") is not None
+            and view["revision"] == record.get("revision")
+        )
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._unbind(view, conn)
             if proven:
                 key = f"{run_id}:{mid}"
-                if (get(self.db, "review-card", key, conn=conn) != record["fingerprint"]
-                        or get(self.db, "review-files", key, conn=conn) != record["files"]):
+                if (
+                    get(self.db, "review-card", key, conn=conn) != record["fingerprint"]
+                    or get(self.db, "review-files", key, conn=conn) != record["files"]
+                ):
                     put(self.db, "review-card", key, record["fingerprint"], files=record["files"], conn=conn)
                 self.db.bind_review_message(run_id, view["revision"], mid, conn=conn)
             for shown in dict.fromkeys((mid, view["mid"])):
@@ -1130,8 +1424,10 @@ class ReviewPanel:
     @staticmethod
     def _unbind(view: dict[str, Any], conn) -> None:
         """No review is decided on these messages until one is acknowledged on them."""
-        conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id IN (?,?) "
-                     "AND decision='pending'", (view.get("mid"), view.get("video")))
+        conn.execute(
+            "UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id IN (?,?) AND decision='pending'",
+            (view.get("mid"), view.get("video")),
+        )
 
     def left(self, mid: Any) -> bool:
         """The navigator shows something else now (called where the bot's draws leave for Telegram, holding that
@@ -1141,8 +1437,9 @@ class ReviewPanel:
             return False
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            gone = conn.execute("DELETE FROM settings WHERE key=? AND json_extract(value,'$.mid')=?",
-                                (OPEN, mid)).rowcount
+            gone = conn.execute(
+                "DELETE FROM settings WHERE key=? AND json_extract(value,'$.mid')=?", (OPEN, mid)
+            ).rowcount
             self._unbind(view, conn)
         if not gone:
             return False
@@ -1167,10 +1464,11 @@ class ReviewPanel:
             with self.db._conn() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 self._unbind(view, conn)
-                self._save({**view, "video": None, "seen": None, "video_hash": None, "face": None, "input": None},
-                           conn=conn)
+                self._save(
+                    {**view, "video": None, "seen": None, "video_hash": None, "face": None, "input": None}, conn=conn
+                )
             self._disarm()
-            if stays and not self.draw():   # its Undo is on the card before the video goes; else both stay as they are
+            if stays and not self.draw():  # its Undo is on the card before the video goes; else both stay as they are
                 self._save(view)
                 return True
             with self.drawing():
@@ -1178,7 +1476,8 @@ class ReviewPanel:
         return stays
 
     def close(self) -> None:
-        """The operator asked for the cards anew, or they are posted again: the review is left, and the navigator is Home."""
+        """The operator asked for the cards anew, or they are posted again: the review is left, and the navigator is
+        Home."""
         mid = self.message()
         if mid and self.left(mid):
             self.bot.__dict__.setdefault("_content", {}).pop(mid, None)
@@ -1191,8 +1490,8 @@ class ReviewPanel:
         return bool(self.message() and (view.get("process") == self._process() or self._undo_runs(view)))
 
     def copy_card(self) -> int | None:
-        """The open card sent again as it is (the daily re-post of the cards), without its video; the caller makes the copy
-        the navigator, then tells moved()."""
+        """The open card sent again as it is (the daily re-post of the cards), without its video; the caller makes the
+        copy the navigator, then tells moved()."""
         blocks, rows, _, _ = self.page(self.view())
         mid = self._send_card(blocks, rows)
         if mid:
@@ -1235,14 +1534,16 @@ class ReviewPanel:
             return
         mid = card.get("message_id")
         note = (card.get("payload") or {}).get("note") or {}
-        if note.get("text") and note.get("run"):   # typed at its reason step, not used yet
+        if note.get("text") and note.get("run"):  # typed at its reason step, not used yet
             self.db.set_setting(NOTE + note["run"], json.dumps(note))
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM telegram_cards WHERE card_id=?", (OLD_SLOT,))
             conn.execute("DELETE FROM telegram_transport WHERE namespace='review-edit-journal'")
-            conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id=? "
-                         "AND decision='pending'", (mid,))
+            conn.execute(
+                "UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id=? AND decision='pending'",
+                (mid,),
+            )
         self._disarm()
         if (card.get("payload") or {}).get("face") == "got":
             self._say_edit_cut_off(card["payload"])
@@ -1252,21 +1553,31 @@ class ReviewPanel:
             self.bot._strip_buttons(int(mid))
 
     def _say_edit_cut_off(self, view: dict[str, Any]) -> None:
-        """The bot stopped while the facts of an edit were checked: said on the pinned card, never "checking" for good."""
+        """The bot stopped while the facts of an edit were checked: said on the pinned card, never "checking" for
+        good."""
         from . import notifications as notes
+
         run_id = view["run"]
         saved = (self.db.get_approval(run_id) or {}).get("revision") != view.get("revision")
         typed = _e(cut(view.get("typed") or view.get("said") or "", 1500))
-        notes.say(self.bot.notify, "⌛ <b>" + ("Your edit was saved" if saved else "Not done: send it again")
-                  + f"</b> · {_e(self.db.run_name(run_id))}\n\n"
-                  + ("The bot stopped before the review was made again. Open the review, then tap Open it again."
-                     if saved else f"The bot stopped while it checked this text, so nothing was changed:\n<i>{typed}</i>"),
-                  group="info", key="typed-while-off")
+        notes.say(
+            self.bot.notify,
+            "⌛ <b>"
+            + ("Your edit was saved" if saved else "Not done: send it again")
+            + f"</b> · {_e(self.db.run_name(run_id))}\n\n"
+            + (
+                "The bot stopped before the review was made again. Open the review, then tap Open it again."
+                if saved
+                else f"The bot stopped while it checked this text, so nothing was changed:\n<i>{typed}</i>"
+            ),
+            group="info",
+            key="typed-while-off",
+        )
 
     # ---------------------------------------------------------- drawing in place
     def draw(self, view: dict[str, Any] | None = None) -> bool:
-        """The open review's page, drawn in its two messages. False: Telegram did not take it, and the card shows what it
-        showed. Nothing on the screen decides anything while an edit is on its way."""
+        """The open review's page, drawn in its two messages. False: Telegram did not take it, and the card shows what
+        it showed. Nothing on the screen decides anything while an edit is on its way."""
         previous, mid = self.view(), self.message()
         if not mid:
             return False
@@ -1282,53 +1593,70 @@ class ReviewPanel:
         view["stands"] = self._stands(view) if self.decided(view) else None
         with self.bot._message_lock(mid):
             if self.view().get("mid") != mid:
-                return False   # another page was drawn meanwhile
+                return False  # another page was drawn meanwhile
             changes = _control_revision(previous) != _control_revision(view) or previous.get("run") != run_id
             if changes:
                 self._suspend(previous)
-            other = (record.get("video_hash") != view.get("video_hash") or view.get("seen") != record.get("fingerprint")
-                     or previous.get("run") != run_id) and not self.decided(view)
+            other = (
+                record.get("video_hash") != view.get("video_hash")
+                or view.get("seen") != record.get("fingerprint")
+                or previous.get("run") != run_id
+            ) and not self.decided(view)
             if previous.get("drawing") or (other and (not view.get("video") or not self._proves(view, record))):
-                return self._pair(view)   # after an edit that was cut off, nobody knows which video the message shows
+                return self._pair(view)  # after an edit that was cut off, nobody knows which video the message shows
             blocks, rows, caption, keys = self.page(view)
             now, outcome = _digest(blocks, rows), "shown"
-            if now != previous.get("card") or not view.get("video"):   # the card changes only with what it is made of
-                outcome = self._edit(mid, "editMessageText", self._card_data(blocks, rows),
-                                     self._card_data(self._without_pictures(blocks), rows))
+            if now != previous.get("card") or not view.get("video"):  # the card changes only with what it is made of
+                outcome = self._edit(
+                    mid,
+                    "editMessageText",
+                    self._card_data(blocks, rows),
+                    self._card_data(self._without_pictures(blocks), rows),
+                )
                 view["card"] = now
             if outcome == "shown" and view.get("video"):
                 outcome = self._edit(view["video"], *self._video_data(previous, view, record, caption, keys))
-                if outcome != "shown" and now != previous.get("card"):   # the card is ahead of the video: drawn again next
+                # the card is ahead of the video: drawn again next
+                if outcome != "shown" and now != previous.get("card"):
                     previous["card"] = None
             if outcome == "shown":
                 self._screen(mid, rows)
                 self._ack(view)
                 return True
-            if outcome in ("gone", "unknown"):   # what the chat shows is not known: two new messages take its place
+            if outcome in ("gone", "unknown"):  # what the chat shows is not known: two new messages take its place
                 return self._pair(view)
-            if changes or previous.get("card") is None:   # refused: it still shows what it showed
+            if changes or previous.get("card") is None:  # refused: it still shows what it showed
                 self._ack(previous, moved=False)
             return False
 
     def _proves(self, view: dict[str, Any], record: dict[str, Any]) -> bool:
-        """The video of this record can be shown in the same message, from Telegram's own number for it, and its files are
-        those on record."""
+        """The video of this record can be shown in the same message, from Telegram's own number for it, and its files
+        are those on record."""
         from .telegram_state import review_matches
-        if self._missing(record)[0] or not review_matches(self.db, view["run"], record.get("fingerprint"),
-                                                          record.get("files")):
+
+        if self._missing(record)[0] or not review_matches(
+            self.db, view["run"], record.get("fingerprint"), record.get("files")
+        ):
             return False
         view.update(video_hash=record["video_hash"], seen=record["fingerprint"])
         return True
 
-    def _video_data(self, previous: dict[str, Any], view: dict[str, Any], record: dict[str, Any], caption: str,
-                    keys: list) -> tuple[str, dict[str, Any]]:
+    def _video_data(
+        self, previous: dict[str, Any], view: dict[str, Any], record: dict[str, Any], caption: str, keys: list
+    ) -> tuple[str, dict[str, Any]]:
         """The edit of the message with the video: another video with its words and buttons in one, or only those."""
         markup = json.dumps({"inline_keyboard": keys}, ensure_ascii=False)
         if previous.get("video_hash") == view.get("video_hash"):
             return "editMessageCaption", {"caption": caption, "parse_mode": "HTML", "reply_markup": markup}
-        media = {"type": "video", "media": record["video_id"], "supports_streaming": True, "caption": caption,
-                 "parse_mode": "HTML", **(record.get("width_height") or {}),
-                 **({"cover": record["cover_id"]} if record.get("cover_id") else {})}
+        media = {
+            "type": "video",
+            "media": record["video_id"],
+            "supports_streaming": True,
+            "caption": caption,
+            "parse_mode": "HTML",
+            **(record.get("width_height") or {}),
+            **({"cover": record["cover_id"]} if record.get("cover_id") else {}),
+        }
         return "editMessageMedia", {"media": json.dumps(media, ensure_ascii=False), "reply_markup": markup}
 
     def _suspend(self, view: dict[str, Any]) -> None:
@@ -1340,14 +1668,17 @@ class ReviewPanel:
             self._unbind(view, conn)
 
     def _edit(self, mid: int, method: str, data: dict[str, Any], plainer: dict[str, Any] | None = None) -> str:
-        """"shown", "refused" (definitely not), "unknown" (it may have been taken), or "gone". `plainer`: what is tried when
-        Telegram refuses the content itself."""
+        """ "shown", "refused" (definitely not), "unknown" (it may have been taken), or "gone". `plainer`: what is
+        tried when Telegram refuses the content itself."""
         from .telegram_bot import TelegramEditUncertain, TelegramRateLimited
+
         waited = False
         while True:
             try:
                 result = self._call(method, {"message_id": mid, **data})
-                known = isinstance(result, dict) and (result.get("message_id") == mid or result.get("message_not_modified"))
+                known = isinstance(result, dict) and (
+                    result.get("message_id") == mid or result.get("message_not_modified")
+                )
                 return "shown" if known else "unknown"
             except TelegramRateLimited as e:
                 if waited or e.retry_after > 5:
@@ -1372,8 +1703,8 @@ class ReviewPanel:
 
     @_serial
     def renumber(self) -> None:
-        """The number changed (TelegramApprovalBot._heard_from_telegram): the Approve on the screen is drawn again with the
-        one that counts now."""
+        """The number changed (TelegramApprovalBot._heard_from_telegram): the Approve on the screen is drawn again
+        with the one that counts now."""
         view = self.view()
         if self.approve_shown(view) and view.get("number") != self.number():
             self.draw(view)
@@ -1383,7 +1714,7 @@ class ReviewPanel:
         move it under the finger. Safe for a thread that holds the layout's lock."""
         if self.is_drawing() or not self.approve_shown():
             return False
-        if not self._may_draw():   # another process draws: asked, and given a moment
+        if not self._may_draw():  # another process draws: asked, and given a moment
             self.db.set_setting(SLEEP_KEY, "1")
             end = time.monotonic() + 3.0
             while self.approve_shown() and time.monotonic() < end:
@@ -1397,54 +1728,81 @@ class ReviewPanel:
         """How long the card had stood still when a tap arrived, in seconds: since its last acknowledged drawing and
         since a process of the bot last moved the chat (TelegramApprovalBot._chat_moved). Below 0: it changed after. A
         time still to come was written before the computer's clock was set back: it says nothing."""
-        moved = (float(view.get("shown_at") or 0), float(getattr(self.bot, "_chat_moved_at", 0.0)),
-                 float(self.db.get_setting(CHAT_MOVED) or 0))
+        moved = (
+            float(view.get("shown_at") or 0),
+            float(getattr(self.bot, "_chat_moved_at", 0.0)),
+            float(self.db.get_setting(CHAT_MOVED) or 0),
+        )
         return received - max((at for at in moved if at <= self.clock()), default=0.0)
 
-    def _approve(self, view: dict[str, Any], mid: Any, run_id: str | None, number: str, stamp: str | None, by: str,
-                 received: float) -> tuple[str, str | None]:
+    def _approve(
+        self,
+        view: dict[str, Any],
+        mid: Any,
+        run_id: str | None,
+        number: str,
+        stamp: str | None,
+        by: str,
+        received: float,
+    ) -> tuple[str, str | None]:
         """A tap on Approve: (the toast, "approved" when it decided). One tap decides, with no question; it is held
         back only when it cannot be told from a tap that was meant for something else."""
         if not run_id:
             return "That review is not known. Nothing was approved.", None
         name = self.db.run_name(run_id)
-        if (self.db.get_approval(run_id) or {}).get("decision") == "approved":   # a second tap, another device, a late tap
+        # a second tap, another device, a late tap
+        if (self.db.get_approval(run_id) or {}).get("decision") == "approved":
             return f"Already approved: {name}. Nothing changed.", None
         if run_id not in self.waiting():
             return f"{name} no longer waits for you. Nothing was approved.", None
-        if not self.board() or mid != self.board() or run_id != view.get("run") or not stamp \
-                or stamp != _control_revision(view):
+        if (
+            not self.board()
+            or mid != self.board()
+            or run_id != view.get("run")
+            or not stamp
+            or stamp != _control_revision(view)
+        ):
             return CHANGED_REVIEW, None
-        if view.get("drawing"):   # its last drawing was cut off: what the screen shows is not known until it is drawn again
+        # its last drawing was cut off: what the screen shows is not known until it is drawn again
+        if view.get("drawing"):
             self.draw(view)
             return NOT_YET_MOVED, None
         if view.get("asleep"):
             return NOT_YET_MOVED.replace("Tap Approve again", "Tap Show Approve again"), None
-        set_back = float(view.get("shown_at") or 0) > self.clock()   # the clock was: the wait is begun anew
-        why = (NOT_YET_AWAY if number != self.number() else
-               NOT_YET_MOVED if set_back or self._still(view, received) < APPROVE_STILL_SECONDS else "")
+        set_back = float(view.get("shown_at") or 0) > self.clock()  # the clock was: the wait is begun anew
+        why = (
+            NOT_YET_AWAY
+            if number != self.number()
+            else NOT_YET_MOVED
+            if set_back or self._still(view, received) < APPROVE_STILL_SECONDS
+            else ""
+        )
         if why:
             # Said on the card too; not drawn again when it says so already with the number that counts: a quick second
             # tap would start the wait again each time
             if view.get("notice") != why or view.get("number") != self.number() or set_back:
                 if not self.draw({**view, "notice": why}) and why == NOT_YET_AWAY and self.message():
-                    # Its Approve keeps the old number while Telegram refuses the edit, so no tap on it can count: two new
-                    # messages take its place
+                    # Its Approve keeps the old number while Telegram refuses the edit, so no tap on it can count: two
+                    # new messages take its place
                     self._pair({"run": run_id, "opened": self.clock(), "notice": why})
             return why, None
         if not self._decide(view, int(mid), "approved", by):
             return self._refused_decision(view), None
         until, drawn = self.undo_until(run_id), False
-        try:   # decided: whatever fails from here on, the answer says so
+        try:  # decided: whatever fails from here on, the answer says so
             self._after_decision(run_id, "approved")
-            drawn = self.draw(self.view())   # as _decide saved it
+            drawn = self.draw(self.view())  # as _decide saved it
         except Exception as e:  # noqa: BLE001 - the renderer's round draws it again (tick)
             log.warning("The approved card of %s could not be drawn: %s", run_id, e)
-        return (f"Approved: {name}." + (f" Undo until {self._undo_ends(until)}." if until else "")
-                + ("" if drawn else " The card is not redrawn yet; Undo is also in the notifications.")), "approved"
+        return (
+            f"Approved: {name}."
+            + (f" Undo until {self._undo_ends(until)}." if until else "")
+            + ("" if drawn else " The card is not redrawn yet; Undo is also in the notifications.")
+        ), "approved"
 
-    def _undo_decided(self, view: dict[str, Any], run_id: str | None, stamp: str | None, received: float,
-                      command_handler) -> Any:
+    def _undo_decided(
+        self, view: dict[str, Any], run_id: str | None, stamp: str | None, received: float, command_handler
+    ) -> Any:
         """Undo on the decided card, with _undo_item's rules. It counts whatever its number is (it is the safe
         direction), but not as the second half of a double tap."""
         approval = (self.db.get_approval(run_id) or {}) if run_id else {}
@@ -1459,6 +1817,9 @@ class ReviewPanel:
     def _arm(self, view: dict[str, Any], user: str, seconds: float) -> None:
         view["input"] = {"run": view["run"], "face": view["face"], "prompt": view.get("prompt"), "user": user}
         view["input_until"] = self.clock() + seconds
+        waiting = self.bot._awaiting
+        if waiting and waiting[0] != INPUT and float(waiting[1]) > self.clock():  # said on the page that takes over
+            view["notice"] = f"/{waiting[0]} is no longer waiting for your text: this page asks for it now."
 
     def _sync_input(self, view: dict[str, Any]) -> None:
         """Only a page on the screen that asks for words takes the next message."""
@@ -1466,17 +1827,17 @@ class ReviewPanel:
         if not prompt:
             self._disarm()
             return
-        deadline = view["input_until"]
-        waiting = self.bot._awaiting
-        if waiting and waiting[0] != INPUT and float(waiting[1]) > self.clock():
-            view["notice"] = f"/{waiting[0]} is no longer waiting for your text: this page asks for it now."
-        self.bot._awaiting = (INPUT, deadline)
+        self.bot._awaiting = (INPUT, view["input_until"])
 
     def _input_prompt(self, view: dict[str, Any], user: str | None = None) -> dict[str, Any] | None:
         prompt = view.get("input")
-        if (isinstance(prompt, dict) and prompt.get("user") and (user is None or prompt["user"] == user)
-                and self.clock() < float(view.get("input_until") or 0)
-                and all(prompt.get(k) == view.get(k) for k in ("run", "face", "prompt"))):
+        if (
+            isinstance(prompt, dict)
+            and prompt.get("user")
+            and (user is None or prompt["user"] == user)
+            and self.clock() < float(view.get("input_until") or 0)
+            and all(prompt.get(k) == view.get(k) for k in ("run", "face", "prompt"))
+        ):
             return prompt
         return None
 
@@ -1511,10 +1872,11 @@ class ReviewPanel:
         copied instead of its text brought "LIVE BOT · …" and its heading into the caption (rc92)."""
         from .bot_identity import without_first_line
         from .notifications import plain
+
         for heading in plain(CAPTION_HEAD).split("\n"):
             text = without_first_line(text).lstrip()
             if text.startswith(heading):
-                text = text[len(heading):].lstrip()
+                text = text[len(heading) :].lstrip()
         return text
 
     @_serial
@@ -1530,38 +1892,49 @@ class ReviewPanel:
         if reply:
             sent = self.db.get_setting(FULL_CAPTION_KEY)
             other = self.bot._run_named(reply.get("caption")) not in (None, str(self.db.run_key(run_id)))
-            if other or reply.get("message_id") not in {message_id, view.get("mid"),
-                                                        int(sent) if sent and sent.isdigit() else None}:
+            if other or reply.get("message_id") not in {
+                message_id,
+                view.get("mid"),
+                int(sent) if sent and sent.isdigit() else None,
+            }:
                 if not other and not reply.get("rich_message") and not reply.get("video"):
-                    return False   # an answer to something else of the bot's
-                self.bot.keep_words()   # rc92: words this review does not take stay in the chat
+                    return False  # an answer to something else of the bot's
+                self.bot.keep_words()  # rc92: words this review does not take stay in the chat
                 self.say("That reply was for an earlier review. Send your text on the page that asks now.")
                 return True
         approval = self.db.get_approval(run_id) or {}
         self._disarm()
         expected = view.get("decision") if purpose == "noted" else "pending"
-        if not message_id or approval.get("revision") != revision or approval.get("decision") != expected or (
-                purpose != "noted" and approval.get("telegram_message_id") != message_id):
+        if (
+            not message_id
+            or approval.get("revision") != revision
+            or approval.get("decision") != expected
+            or (purpose != "noted" and approval.get("telegram_message_id") != message_id)
+        ):
             self.bot.keep_words()
             view.update(face=None, input=None, notice=CHANGED_REVIEW)
             self.draw(view)
             return True
         from .improve import record_reason
+
         if purpose == "edit":
-            mid = self.bot.keep_words()   # it leaves once the check has passed; a refused text is not typed again
-            if command_handler is None:   # nothing here can apply it: said, never consumed in silence
-                view.update(face=None, input=None, notice="Edit text works while the bot is running; your text was not applied.")
+            mid = self.bot.keep_words()  # it leaves once the check has passed; a refused text is not typed again
+            if command_handler is None:  # nothing here can apply it: said, never consumed in silence
+                view.update(
+                    face=None, input=None, notice="Edit text works while the bot is running; your text was not applied."
+                )
                 self.draw(view)
                 return True
             view.update(face="got", said=cut(text, 300), typed=text, input=None, notice=None)
             self.draw(view)
             self._drop_edit_text()
 
-            def check() -> None:   # the fact check of the new text can take a while: not under the locks
+            def check() -> None:  # the fact check of the new text can take a while: not under the locks
                 answer = self._edited(command_handler, f"{self.db.run_key(run_id)}@{revision} {text}")
                 if str(answer or "").startswith("✅"):
                     self.bot.drop_words(mid)
                 self._edit_result(run_id, revision, answer)
+
             self._later(lambda: self._edit_beside(run_id, revision, check))
             return True
         if purpose == "words":
@@ -1578,10 +1951,14 @@ class ReviewPanel:
             self._after_decision(run_id, decision, "other")
             self.draw({**self.view(), "face": None, "input": None, "notice": None})
             return True
-        feedback = json.loads(self.db.get_setting(f"decision_reason:{run_id}") or "{}")   # "noted"
-        record_reason(self.db, run_id, feedback.get("reason") or view.get("reason") or "other",
-                      feedback.get("decision") or view.get("decision") or "",
-                      "\n".join(t for t in (feedback.get("text") if view.get("kept") else "", text) if t))
+        feedback = json.loads(self.db.get_setting(f"decision_reason:{run_id}") or "{}")  # "noted"
+        record_reason(
+            self.db,
+            run_id,
+            feedback.get("reason") or view.get("reason") or "other",
+            feedback.get("decision") or view.get("decision") or "",
+            "\n".join(t for t in (feedback.get("text") if view.get("kept") else "", text) if t),
+        )
         self.draw({**view, "face": None, "input": None, "notice": None, "kept": None})
         return True
 
@@ -1589,9 +1966,10 @@ class ReviewPanel:
     def _edited(command_handler, args: str) -> str:
         """The edit's answer. Whatever stops it is an answer too, so the page gets its buttons back (rc90 F2)."""
         from .operator_jobs import JobCancelled, refusal_of
+
         try:
             reply = command_handler("edittext", args)
-        except JobCancelled:   # Cancel job: _edit_beside says it
+        except JobCancelled:  # Cancel job: _edit_beside says it
             raise
         except Exception as e:  # noqa: BLE001 - said in plain words; the details are the log's
             log.exception("An edit from the review did not finish")
@@ -1610,17 +1988,26 @@ class ReviewPanel:
             answered.append(True)
 
         def complete(job, _result):
-            if not answered:   # cancelled in Jobs, or stopped
-                self._edit_result(run_id, revision, "❌ Not changed: the edit was cancelled."
-                                  if job.get("state") == "cancelled" else EDIT_FAILED)
+            if not answered:  # cancelled in Jobs, or stopped
+                self._edit_result(
+                    run_id,
+                    revision,
+                    "❌ Not changed: the edit was cancelled." if job.get("state") == "cancelled" else EDIT_FAILED,
+                )
             return True
+
         try:
             self.bot.jobs.submit(self.bot._background(), "Editing text", work, complete, resource=f"edittext:{key}")
         except ValueError as e:
             log.info("The edit of %s was not started: %s", run_id, e)
             busy = any(job.get("resource") == f"edittext:{key}" for job, _event in list(self.bot.jobs.active.values()))
-            self._edit_result(run_id, revision, EDIT_BUSY if busy else
-                              "❌ Not changed: too many jobs are waiting. Send it again when one has finished.")
+            self._edit_result(
+                run_id,
+                revision,
+                EDIT_BUSY
+                if busy
+                else "❌ Not changed: too many jobs are waiting. Send it again when one has finished.",
+            )
 
     @_serial
     def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
@@ -1628,6 +2015,7 @@ class ReviewPanel:
         above the buttons, and its refused claims stand under Posts. The operator may have gone on meanwhile, or closed
         the review: said there too, never lost."""
         from .notifications import clip, plain
+
         view, said = self.view(), plain(reply or "").split("\n• ", 1)[0]
         if self.message() and view.get("run") == run_id and view.get("face") == "got":
             view.update(face=None, typed=None, notice=clip(said, 300) or None)
@@ -1638,8 +2026,15 @@ class ReviewPanel:
                 self.say(words)
             else:
                 from . import notifications as notes
-                self._later(lambda: notes.say(self.bot.notify, f"⌛ <b>Not done: send it again</b>\n\n{_e(words)}",
-                                              group="info", key="typed-while-off"))
+
+                self._later(
+                    lambda: notes.say(
+                        self.bot.notify,
+                        f"⌛ <b>Not done: send it again</b>\n\n{_e(words)}",
+                        group="info",
+                        key="typed-while-off",
+                    )
+                )
 
     def _send_full_caption(self, view: dict[str, Any], run_id: str) -> str:
         """The current caption sent whole, once a prompt, as a message of its own (a code block: one tap copies it all)
@@ -1654,18 +2049,26 @@ class ReviewPanel:
         until = float(view.get("input_until") or self.clock() + INPUT_SECONDS)
         bot = self.bot
 
-        def send() -> None:   # outside the locks: the layout keeps it until the prompt closes
+        def send() -> None:  # outside the locks: the layout keeps it until the prompt closes
             try:
-                result = bot._api("sendMessage", data={
-                    "chat_id": bot.chat_id, "text": f"{CAPTION_HEAD}\n<pre>{_e(current)}</pre>", "parse_mode": "HTML",
-                    "disable_web_page_preview": "true", "disable_notification": "true"})
+                result = bot._api(
+                    "sendMessage",
+                    data={
+                        "chat_id": bot.chat_id,
+                        "text": f"{CAPTION_HEAD}\n<pre>{_e(current)}</pre>",
+                        "parse_mode": "HTML",
+                        "disable_web_page_preview": "true",
+                        "disable_notification": "true",
+                    },
+                )
             except Exception as e:  # noqa: BLE001 - the tap was answered; the prompt still waits
                 log.warning("Could not send the text to edit: %s", e)
                 return
             mid = result.get("message_id") if isinstance(result, dict) else None
             if mid:
                 bot.layout.keep_until(int(mid), until)
-                self.db.set_setting(FULL_CAPTION_KEY, str(int(mid)))   # Cancel or the saved text takes it away
+                self.db.set_setting(FULL_CAPTION_KEY, str(int(mid)))  # Cancel or the saved text takes it away
+
         view["full_sent"] = view.get("prompt")
         self._save(view)
         self._later(send)
@@ -1686,7 +2089,11 @@ class ReviewPanel:
             note = json.loads(self.db.get_setting(NOTE + str(view.get("run"))) or "{}")
         except ValueError:
             return ""
-        return str(note.get("text") or "") if isinstance(note, dict) and note.get("revision") == view.get("revision") else ""
+        return (
+            str(note.get("text") or "")
+            if isinstance(note, dict) and note.get("revision") == view.get("revision")
+            else ""
+        )
 
     def _drop_note(self, run_id: str) -> None:
         self.db.set_setting(NOTE + run_id, "")
@@ -1697,14 +2104,28 @@ class ReviewPanel:
         saved with the reason picked. Returns True when it was taken. Typing gives the page its five minutes again; a
         second message is added to the first."""
         view, message_id = self.view(), self.message()
-        if (not message_id or view.get("face") not in ("reject", "regen") or view.get("revision") is None
-                or self.clock() >= float(view.get("face_until") or 0)):
+        if (
+            not message_id
+            or view.get("face") not in ("reject", "regen")
+            or view.get("revision") is None
+            or self.clock() >= float(view.get("face_until") or 0)
+        ):
             return False
-        if reply is not None and self.bot._current_panel(reply.get("message_id")) not in (message_id, view.get("video")):
+        if reply is not None and self.bot._current_panel(reply.get("message_id")) not in (
+            message_id,
+            view.get("video"),
+        ):
             return False
-        self.db.set_setting(NOTE + view["run"], json.dumps({
-            "run": view["run"], "revision": view["revision"],
-            "text": "\n".join(t for t in (self._kept_note(view), text.strip()) if t)}))
+        self.db.set_setting(
+            NOTE + view["run"],
+            json.dumps(
+                {
+                    "run": view["run"],
+                    "revision": view["revision"],
+                    "text": "\n".join(t for t in (self._kept_note(view), text.strip()) if t),
+                }
+            ),
+        )
         view["face_until"] = self.clock() + REASON_SECONDS
         self.draw(view)
         return True
@@ -1713,22 +2134,37 @@ class ReviewPanel:
         """A new version of a video that has had every one it may have is refused before anything is decided: the card
         says so, the review stays open and nothing is queued. Returns the toast, or None when one can be made."""
         from .control import NO_MORE_VERSIONS, regeneration_limit_reached
+
         if wanted != "regenerate" or not regeneration_limit_reached(self.db, run_id):
             return None
         self._disarm()
-        view.update(face="limit", prompt=secrets.token_urlsafe(6), face_until=self.clock() + REASON_SECONDS, input=None,
-                    notice=None, opened=self.clock())
+        view.update(
+            face="limit",
+            prompt=secrets.token_urlsafe(6),
+            face_until=self.clock() + REASON_SECONDS,
+            input=None,
+            notice=None,
+            opened=self.clock(),
+        )
         self.draw(view)
         return NO_MORE_VERSIONS
 
     def _timed_out(self, view: dict[str, Any], action: str, run_id: str | None, message_id, stamp) -> str | None:
         """The button ("Reject" / "New version") that opens again the reason page this tap answers, when the tap is late
         for that page and for no other cause. None for anything else (a changed review says so itself)."""
-        if (action not in {"rvs", "rvn", "rvk"} or not stamp or message_id != self.board()
-                or run_id != view.get("run") or stamp.count(".") != 2):
+        if (
+            action not in {"rvs", "rvn", "rvk"}
+            or not stamp
+            or message_id != self.board()
+            or run_id != view.get("run")
+            or stamp.count(".") != 2
+        ):
             return None
-        late = (self.clock() >= float(view.get("face_until") or 0) if stamp == _control_revision(view)
-                else not view.get("face") and stamp == view.get("timed_out"))
+        late = (
+            self.clock() >= float(view.get("face_until") or 0)
+            if stamp == _control_revision(view)
+            else not view.get("face") and stamp == view.get("timed_out")
+        )
         return REASON_VERBS.get(stamp.split(".")[1]) if late else None
 
     # ---------------------------------------------------------- decisions
@@ -1737,20 +2173,30 @@ class ReviewPanel:
 
     def _decide(self, view: dict[str, Any], mid: int, decision: str, by: str) -> bool:
         from .telegram_state import card_matches
+
         run_id = view["run"]
         if not mid or not card_matches(self.db, run_id, mid):
             return False
-        # Another process can change the page while the video is being hashed: the acknowledged view is compared again in
-        # the transaction that decides, with the page's own deadline.
+        # Another process can change the page while the video is being hashed: the acknowledged view is compared again
+        # in the transaction that decides, with the page's own deadline.
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT value FROM settings WHERE key=?", (OPEN,)).fetchone()
             shown = json.loads(row[0]) if row and row[0] else {}
-            if (self._board_of(shown) != mid or shown.get("run") != run_id or shown.get("drawing")
-                    or _control_revision(shown) != _control_revision(view)):
+            if (
+                self._board_of(shown) != mid
+                or shown.get("run") != run_id
+                or shown.get("drawing")
+                or _control_revision(shown) != _control_revision(view)
+            ):
                 return False
-            until = (shown.get("input_until") if shown.get("face") == "words" else
-                     shown.get("face_until") if shown.get("face") in {"reject", "regen"} else None)
+            until = (
+                shown.get("input_until")
+                if shown.get("face") == "words"
+                else shown.get("face_until")
+                if shown.get("face") in {"reject", "regen"}
+                else None
+            )
             if until is not None and self.clock() >= until:
                 return False
             if decision == "approved":
@@ -1761,8 +2207,10 @@ class ReviewPanel:
             if decided:
                 # In the same transaction the card is this decision's: an edit Telegram refuses, a crash or a restart
                 # leaves it decided, and the renderer's round draws it (tick)
-                self._save({**shown, "back": None, "notice": None, "asleep": None, "stands": None,
-                            "opened": self.clock()}, conn=conn)
+                self._save(
+                    {**shown, "back": None, "notice": None, "asleep": None, "stands": None, "opened": self.clock()},
+                    conn=conn,
+                )
         if decided:
             self._drop_note(run_id)
         return decided
@@ -1770,8 +2218,8 @@ class ReviewPanel:
     REFUSED = "Not decided: this copy is not verified or changed, or the review has closed. Open it again."
 
     def _refused_decision(self, view: dict[str, Any]) -> str:
-        """A decision the review refused: the toast, and the card with the way on. The view is read again first: one that
-        changed meanwhile is kept as it is now."""
+        """A decision the review refused: the toast, and the card with the way on. The view is read again first: one
+        that changed meanwhile is kept as it is now."""
         current = self.view()
         if current.get("run") == view.get("run") and current.get("revision") == view.get("revision"):
             current.update(notice=self.REFUSED, resend=True, face=None, input=None)
@@ -1787,6 +2235,7 @@ class ReviewPanel:
         from datetime import datetime
 
         from .telegram_bot import undo_until
+
         lead = float(config.REVIEW_APPROVE_UNDO_LEAD_MINUTES) * 60
         approval = self.db.get_approval(run_id) or {}
         if approval.get("decision") == "approved":
@@ -1806,27 +2255,63 @@ class ReviewPanel:
         from . import notifications as notes
         from . import publishable
         from .local_time import show
+
         label = self.db.run_label(run_id)
         key = self.db.run_key(run_id)
         until = self.undo_until(run_id)
-        undo = [{"text": "Undo approval" if decision == "approved" else "Undo", "callback_data": f"rvua:{key}"}] \
-            if until and until > self.clock() and decision in ("approved", "rejected") else []
+        undo = (
+            [{"text": "Undo approval" if decision == "approved" else "Undo", "callback_data": f"rvua:{key}"}]
+            if until and until > self.clock() and decision in ("approved", "rejected")
+            else []
+        )
         then = f"Undo until {show(until, '%H:%M %Z')}." if undo else ""
         if decision == "approved":
             posted = publishable.shown_record(self.db, run_id)
             body = "\n".join(x for x in (self._posting_line(posted), then) if x)
-            notes.post(self.db, notes.INFO, f"posted:{run_id}", "Approved", body, emoji="✅", subject=label,
-                       actions=undo, run=run_id, replace=True)
+            notes.post(
+                self.db,
+                notes.INFO,
+                f"posted:{run_id}",
+                "Approved",
+                body,
+                emoji="✅",
+                subject=label,
+                actions=undo,
+                run=run_id,
+                replace=True,
+            )
         elif decision == "rejected":
             said = reason_labels().get(reason or "", "")
-            body = ("Nothing was posted." + (f" Reason: {said}." if said else "")
-                    + (f"\n{then} Then the topic is set aside." if then else " The topic is set aside."))
-            notes.post(self.db, notes.INFO, f"rejected:{run_id}", "Rejected", body, emoji="❌", subject=label,
-                       actions=undo, run=run_id, replace=True)
+            body = (
+                "Nothing was posted."
+                + (f" Reason: {said}." if said else "")
+                + (f"\n{then} Then the topic is set aside." if then else " The topic is set aside.")
+            )
+            notes.post(
+                self.db,
+                notes.INFO,
+                f"rejected:{run_id}",
+                "Rejected",
+                body,
+                emoji="❌",
+                subject=label,
+                actions=undo,
+                run=run_id,
+                replace=True,
+            )
         elif decision == "regenerate":
             said = reason_labels().get(reason or "", "")
-            notes.post(self.db, notes.INFO, f"regen:{run_id}", "New version", (f"Your note: {said}. " if said else "")
-                       + "Its progress panel follows.", emoji="🔄", subject=label, run=run_id, replace=True)
+            notes.post(
+                self.db,
+                notes.INFO,
+                f"regen:{run_id}",
+                "New version",
+                (f"Your note: {said}. " if said else "") + "Its progress panel follows.",
+                emoji="🔄",
+                subject=label,
+                run=run_id,
+                replace=True,
+            )
         self._kick()
 
     @staticmethod
@@ -1835,6 +2320,7 @@ class ReviewPanel:
         from datetime import datetime
 
         from . import post_schedule
+
         if not posted or posted.get("error"):
             return ""
         if posted.get("slot"):
@@ -1855,6 +2341,7 @@ class ReviewPanel:
         from . import notifications as notes
         from . import post_schedule
         from .local_time import show
+
         booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]
         if not booked:
             return
@@ -1864,30 +2351,53 @@ class ReviewPanel:
             return
         until = self.undo_until(run_id)
         undo = until and until > self.clock()
-        notes.post(self.db, notes.INFO, f"posted:{run_id}", "Approved", f"Posts {when}."
-                   + (f"\nUndo until {show(until, '%H:%M %Z')}." if undo else ""), emoji="✅",
-                   subject=self.db.run_label(run_id), run=run_id, replace=True, ring=False,
-                   actions=[{"text": "Undo approval", "callback_data": f"rvua:{self.db.run_key(run_id)}"}] if undo else [])
+        notes.post(
+            self.db,
+            notes.INFO,
+            f"posted:{run_id}",
+            "Approved",
+            f"Posts {when}." + (f"\nUndo until {show(until, '%H:%M %Z')}." if undo else ""),
+            emoji="✅",
+            subject=self.db.run_label(run_id),
+            run=run_id,
+            replace=True,
+            ring=False,
+            actions=[{"text": "Undo approval", "callback_data": f"rvua:{self.db.run_key(run_id)}"}] if undo else [],
+        )
         self._kick()
-        self.redraw_decided(run_id)   # its card: the booked time, and Undo until near it
+        self.redraw_decided(run_id)  # its card: the booked time, and Undo until near it
 
     def remind(self, run_id: str, closes: float) -> None:
-        """An hour before it closes undecided: the reviews item rings once more, "⏰ Review closes 16:40 · Petra". Once for
-        a delivery, whichever process asks and however often."""
+        """An hour before it closes undecided: the reviews item rings once more, "⏰ Review closes 16:40 · Petra". Once
+        for a delivery, whichever process asks and however often."""
         revision = str((self.db.get_approval(run_id) or {}).get("revision"))
         if self.db.get_setting(REMINDED + run_id) == revision:
             return
         self.db.set_setting(REMINDED + run_id, revision)
         from . import notice_conditions
         from .local_time import show
+
         notice_conditions.sync(self.db)
         line = f"⏰ Review closes {show(closes, '%H:%M %Z')} · "
         line += self.db.run_name_within(run_id, 38 - len(line))
         with self.db._conn() as conn:
-            conn.execute("UPDATE notifications SET push_pending = 1, alert = ? WHERE dedupe_key = ? AND state = 'open'",
-                         (line, notice_conditions.PREFIX + "reviews"))   # the alert keeps its ⏰ (design §9)
-        self.db.set_setting(CLOSING, json.dumps({"line": line, "button": {
-            "text": "🎬 Open the review", "callback_data": f"rvshow:{self.db.run_key(run_id)}"}}))   # not the newest: this one
+            conn.execute(
+                "UPDATE notifications SET push_pending = 1, alert = ? WHERE dedupe_key = ? AND state = 'open'",
+                (line, notice_conditions.PREFIX + "reviews"),
+            )  # the alert keeps its ⏰ (design §9)
+        self.db.set_setting(
+            CLOSING,
+            json.dumps(
+                {
+                    "line": line,
+                    "button": {
+                        # not the newest: this one
+                        "text": "🎬 Open the review",
+                        "callback_data": f"rvshow:{self.db.run_key(run_id)}",
+                    },
+                }
+            ),
+        )
         self._kick()
 
     def claimed(self, run_id: str) -> None:
@@ -1912,8 +2422,10 @@ class ReviewPanel:
     def follows_closely(self) -> bool:
         """Whether the open review waits for words or shows a question, or its clock runs: looked at each second."""
         view = self.view()
-        return bool(view and (view.get("face") or view.get("drawing") or view.get("preview")
-                              or view.get("number") != self.number()))
+        return bool(
+            view
+            and (view.get("face") or view.get("drawing") or view.get("preview") or view.get("number") != self.number())
+        )
 
     @_serial
     def _draw_decided(self, run_id: str) -> None:
@@ -1923,19 +2435,39 @@ class ReviewPanel:
 
     def _drop_undo(self, run_id: str) -> None:
         from . import notifications as notes
+
         for prefix in ("posted:", "rejected:"):
             with self.db._conn() as conn:
-                row = conn.execute("SELECT * FROM notifications WHERE dedupe_key = ? AND state = 'open' ORDER BY id DESC LIMIT 1",
-                                   (prefix + run_id,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM notifications WHERE dedupe_key = ? AND state = 'open' ORDER BY id DESC LIMIT 1",
+                    (prefix + run_id,),
+                ).fetchone()
             if not row:
                 continue
             item = dict(row)
-            actions = [a for a in json.loads(item.get("actions") or "[]") if not str(a.get("callback_data", "")).startswith("rvua:")]
-            body = re.sub(r"\n?Undo until [^.]*\.( Then the topic is set aside\.)?", lambda m: " The topic is set aside." if m.group(1) else "",
-                          item.get("body") or "").strip()
-            notes.post(self.db, item["section"], item["dedupe_key"], item["title"], body, emoji=item.get("emoji") or "",
-                       subject=item.get("subject") or "", actions=actions, run=run_id, replace=True, ring=False,
-                       keep_time=True)   # UI-01g: losing its Undo is not news; its time stays the decision's
+            actions = [
+                a for a in json.loads(item.get("actions") or "[]")
+                if not str(a.get("callback_data", "")).startswith("rvua:")
+            ]
+            body = re.sub(
+                r"\n?Undo until [^.]*\.( Then the topic is set aside\.)?",
+                lambda m: " The topic is set aside." if m.group(1) else "",
+                item.get("body") or "",
+            ).strip()
+            notes.post(
+                self.db,
+                item["section"],
+                item["dedupe_key"],
+                item["title"],
+                body,
+                emoji=item.get("emoji") or "",
+                subject=item.get("subject") or "",
+                actions=actions,
+                run=run_id,
+                replace=True,
+                ring=False,
+                keep_time=True,
+            )  # UI-01g: losing its Undo is not news; its time stays the decision's
         self._kick()
 
     @_serial
@@ -1953,21 +2485,27 @@ class ReviewPanel:
         if not self.waiting() and self.db.get_setting(OLD_REDRAW):
             self.db.set_setting(OLD_REDRAW, "")
         from . import notifications as notes
+
         for item in notes.open_items(self.db):
             key = str(item.get("dedupe_key") or "")
-            if key.startswith(("posted:", "rejected:")) and any(str(a.get("callback_data", "")).startswith("rvua:")
-                                                                for a in item.get("actions") or []):
+            if key.startswith(("posted:", "rejected:")) and any(
+                str(a.get("callback_data", "")).startswith("rvua:") for a in item.get("actions") or []
+            ):
                 until = self.undo_until(key.partition(":")[2])
                 if not until or now >= until:
                     self._drop_undo(key.partition(":")[2])
 
     def _follow(self, view: dict[str, Any], now: float) -> None:
-        face, changed = view.get("face"), bool(view.get("drawing"))   # an edit that was cut off is drawn again
+        face, changed = view.get("face"), bool(view.get("drawing"))  # an edit that was cut off is drawn again
         if face in ("reject", "regen", "limit") and now >= float(view.get("face_until") or 0):
-            if face != "limit":   # its buttons then answer "timed out", not "changed"
+            if face != "limit":  # its buttons then answer "timed out", not "changed"
                 verb = REASON_VERBS[face[:3]]
-                view.update(timed_out=_control_revision(view), notice=(
-                    f"That page timed out. Tap {verb} again: your note is kept." if self._kept_note(view) else None))
+                view.update(
+                    timed_out=_control_revision(view),
+                    notice=(
+                        f"That page timed out. Tap {verb} again: your note is kept." if self._kept_note(view) else None
+                    ),
+                )
             view["face"], changed = None, True
         if view.get("input") and now >= float(view.get("input_until") or 0):
             if face in ("edit", "words"):
@@ -1975,11 +2513,12 @@ class ReviewPanel:
             view.update(face=None, input=None)
             changed = True
         if view.get("preview") and now - float(view["preview"]) >= PREVIEW_SECONDS:
-            view.update(preview=None, notice="The carousel preview was not drawn in time. Tap 🖼 Preview carousel to try "
-                                             "again.")
+            view.update(
+                preview=None, notice="The carousel preview was not drawn in time. Tap 🖼 Preview carousel to try again."
+            )
             changed = True
         if self.decided(view):
-            if view.get("face") in PROMPTS - {"noted"}:   # decided elsewhere meanwhile
+            if view.get("face") in PROMPTS - {"noted"}:  # decided elsewhere meanwhile
                 view.update(face=None, input=None)
                 changed = True
             changed = changed or (not view.get("face") and self._stands(view) != view.get("stands"))
@@ -2002,10 +2541,12 @@ class ReviewPanel:
         run_id = self.db.resolve_run(rest) if rest else waiting[0] if waiting else None
         cq_id = cq.get("id", "")
         if not run_id or not (run_id in waiting or self.late(run_id)):
-            self.bot._answer_callback(cq_id, "That review no longer waits for you. Nothing was opened." if rest else
-                                      "No review waits for you.")
+            self.bot._answer_callback(
+                cq_id,
+                "That review no longer waits for you. Nothing was opened." if rest else "No review waits for you.",
+            )
             return None
-        if any(self._missing(self.record(run_id) or {})):   # its files go up first: said at once
+        if any(self._missing(self.record(run_id) or {})):  # its files go up first: said at once
             self.bot._answer_callback(cq_id, "Opening the review…")
         try:
             opened = self.open(run_id)
@@ -2013,7 +2554,9 @@ class ReviewPanel:
             log.warning("The review of %s could not be opened: %s", run_id, e)
             opened = False
         self.bot._item_outcome(opened, "" if opened else "the review was not opened; try again")
-        self.bot._answer_callback(cq_id, "" if opened else "The review was not opened: Telegram did not take it. Try again.")
+        self.bot._answer_callback(
+            cq_id, "" if opened else "The review was not opened: Telegram did not take it. Try again."
+        )
         if action == AGAIN and opened and self.late(run_id):
             self._bring_back(run_id, command_handler)
         return None
@@ -2052,40 +2595,52 @@ class ReviewPanel:
         self._wrote = False
         try:
             if action == LABEL:
-                answer = "This is only a label." + (" Undo stands above it while it can be undone."
-                                                    if self.decided(view) in ("approved", "rejected") else "")
+                answer = "This is only a label." + (
+                    " Undo stands above it while it can be undone."
+                    if self.decided(view) in ("approved", "rejected")
+                    else ""
+                )
             elif action == APPROVE:
                 answer, decision = self._approve(view, message_id, run_id, arg, stamp, by, received)
             elif action == UNDO:
                 answer = self._undo_decided(view, run_id, stamp, received, command_handler)
             elif action == "rvua":
                 answer = self._undo_item(run_id, command_handler)
-            elif (stamp is not None and run_id == view.get("run") and self.decided(view) and view.get("face") != "noted"):
+            elif stamp is not None and run_id == view.get("run") and self.decided(view) and view.get("face") != "noted":
                 # a late tap on the card as it was before the decision: Reject, New version, Edit text
                 answer = f"{self._already(run_id)}: {self.db.run_name(run_id)}. Nothing changed."
             elif verb := self._timed_out(view, action, run_id, message_id, stamp):
-                answer = ("That page timed out; the review is as it was." if action == "rvk" else
-                          f"That page timed out, so nothing was done. Tap {verb} again."
-                          + (" Your note is kept." if self._kept_note(view) else ""))
-                if view.get("face") in ("reject", "regen"):   # the renderer's round has not restored it yet
+                answer = (
+                    "That page timed out; the review is as it was."
+                    if action == "rvk"
+                    else f"That page timed out, so nothing was done. Tap {verb} again."
+                    + (" Your note is kept." if self._kept_note(view) else "")
+                )
+                if view.get("face") in ("reject", "regen"):  # the renderer's round has not restored it yet
                     self.draw({**view, "timed_out": _control_revision(view), "face": None, "notice": None})
-            elif (not self.board() or message_id != self.board() or run_id != view.get("run")
-                  or (stamp is not None and (not stamp or stamp != _control_revision(view)))
-                  or (action in {"rvs", "rvn", "rvk"} and self.clock() >= float(view.get("face_until") or 0))):
+            elif (
+                not self.board()
+                or message_id != self.board()
+                or run_id != view.get("run")
+                or (stamp is not None and (not stamp or stamp != _control_revision(view)))
+                or (action in {"rvs", "rvn", "rvk"} and self.clock() >= float(view.get("face_until") or 0))
+            ):
                 answer = CHANGED_REVIEW
             elif action in {"rvs", "rvn", "rvu", "rvd"} and (
-                    self._still(view, received) < OTHER_STILL_SECONDS or view.get("drawing")):
-                answer = JUST_MOVED   # a double tap on what stood there before
+                self._still(view, received) < OTHER_STILL_SECONDS or view.get("drawing")
+            ):
+                answer = JUST_MOVED  # a double tap on what stood there before
             else:
                 view["opened"] = self.clock()
-                answer, decision = self._act(action, arg, view, run_id, message_id, by, str(sender.get("id", "")),
-                                             command_handler)
+                answer, decision = self._act(
+                    action, arg, view, run_id, message_id, by, str(sender.get("id", "")), command_handler
+                )
         except self._ApprovalHeld as held:
             answer = f"Not approved. {held}"
         except Exception as e:  # noqa: BLE001 - a tap always gets its answer
             log.warning("Review tap %s failed: %s", action, e)
             answer = "That did not finish. Look at the card before you tap again."
-        if callable(answer):   # Posting's cancel: it runs once the locks are released
+        if callable(answer):  # Posting's cancel: it runs once the locks are released
             finish = answer
 
             def cancel_then_answer() -> None:
@@ -2095,37 +2650,57 @@ class ReviewPanel:
                     log.warning("Undo of a booking failed: %s", e)
                     said = "The Undo did not finish. Posting shows whether it is still booked."
                 bot._answer_callback(cq.get("id", ""), said)
+
             self._later(cancel_then_answer)
         else:
             bot._answer_callback(cq.get("id", ""), answer)
         if self._wrote:
-            self._later(self._redraw_notes)   # the item it wrote is drawn now
+            self._later(self._redraw_notes)  # the item it wrote is drawn now
         return decision
 
     def _already(self, run_id: str) -> str:
         return {"approved": "Already approved", "rejected": "Already rejected"}.get(
-            (self.db.get_approval(run_id) or {}).get("decision") or "", "A new version is already ordered")
+            (self.db.get_approval(run_id) or {}).get("decision") or "", "A new version is already ordered"
+        )
 
-    def _act(self, action: str, arg: str, view: dict[str, Any], run_id: str, message_id: int, by: str, user: str,
-             command_handler) -> tuple[Any, str | None]:
+    def _act(
+        self,
+        action: str,
+        arg: str,
+        view: dict[str, Any],
+        run_id: str,
+        message_id: int,
+        by: str,
+        user: str,
+        command_handler,
+    ) -> tuple[Any, str | None]:
         """What a tap on the page in view does: (the toast, the decision it took)."""
         from .improve import note_done
+
         if action == WAKE:
             self.draw({**view, "asleep": None, "notice": None})
             return "", None
         if action == "rvx":
             self.draw({**view, "preview": self.clock(), "notice": None})
-            self._later(lambda: self._start_preview(run_id, command_handler))   # outside the locks
+            self._later(lambda: self._start_preview(run_id, command_handler))  # outside the locks
             return "Drawing the carousel preview", None
         if action in ("rvr", "rvg"):
             if self.late(run_id):
                 return "This review is closed. Tap Open again first. Nothing was done.", None
             if action == "rvg" and (refused := self._no_more_versions(view, run_id)):
                 return refused, None
-            view.update(face="reject" if action == "rvr" else "regen", face_until=self.clock() + REASON_SECONDS,
-                        prompt=secrets.token_urlsafe(6), input=None, notice=None)
-            return (("Pick a reason" if action == "rvr" else "Pick what to change") if self.draw(view) else
-                    "Could not open that page. Try again."), None
+            view.update(
+                face="reject" if action == "rvr" else "regen",
+                face_until=self.clock() + REASON_SECONDS,
+                prompt=secrets.token_urlsafe(6),
+                input=None,
+                notice=None,
+            )
+            return (
+                ("Pick a reason" if action == "rvr" else "Pick what to change")
+                if self.draw(view)
+                else "Could not open that page. Try again."
+            ), None
         if action == "rvk":
             said = "Kept. Your note was dropped." if self._kept_note(view) else "Kept"
             self._drop_note(run_id)
@@ -2135,7 +2710,7 @@ class ReviewPanel:
             return self._reason_picked(action, arg, view, run_id, message_id, by, user)
         if action == "rvd":
             regen = view.get("decision") == "regenerate"
-            note_done(self.db, run_id, view.get("decision") or "regenerate")   # starts the new version
+            note_done(self.db, run_id, view.get("decision") or "regenerate")  # starts the new version
             self.draw({**view, "face": None, "input": None, "notice": None})
             return ("Starting the new version" if regen else "Done"), None
         if action == "rvu":
@@ -2154,17 +2729,19 @@ class ReviewPanel:
             return "Nothing was changed", None
         return "Nothing was done.", None
 
-    def _reason_picked(self, action: str, code: str, view: dict[str, Any], run_id: str, message_id: int, by: str,
-                       user: str) -> tuple[str, str | None]:
+    def _reason_picked(
+        self, action: str, code: str, view: dict[str, Any], run_id: str, message_id: int, by: str, user: str
+    ) -> tuple[str, str | None]:
         from .improve import note_done, record_reason
+
         regen = view.get("face") == "regen"
         wanted = "regenerate" if regen else "rejected"
-        note = self._kept_note(view)   # typed at this page, saved with the reason
+        note = self._kept_note(view)  # typed at this page, saved with the reason
         if view.get("face") not in ("reject", "regen") or (action == "rvn" and not regen):
             return "Nothing was done. Tap Reject or New version first.", None
         if action == "rvs" and code not in reason_labels():
             return "That reason is no longer offered. Nothing was done; pick another.", None
-        if refused := self._no_more_versions(view, run_id, wanted):   # a page drawn before the limit
+        if refused := self._no_more_versions(view, run_id, wanted):  # a page drawn before the limit
             return refused, None
         if action == "rvs" and code == "other" and not note:
             view.update(face="words", decision=wanted, notice=None)
@@ -2176,7 +2753,7 @@ class ReviewPanel:
             if note:
                 record_reason(self.db, run_id, "other", "regenerate", note)
             else:
-                note_done(self.db, run_id)   # no note is coming, so the new version does not wait for one
+                note_done(self.db, run_id)  # no note is coming, so the new version does not wait for one
             self._after_decision(run_id, "regenerate", "other" if note else None)
             self.draw({**self.view(), "face": None})
             return "New version started" + (" (your note is kept)" if note else ""), wanted
@@ -2185,10 +2762,11 @@ class ReviewPanel:
         record_reason(self.db, run_id, code, wanted, note, note_asked=regen)
         self._after_decision(run_id, wanted, code)
         after = {**self.view(), "decision": wanted, "reason": code}
-        if code == "other":   # the kept note is the operator's words: nothing more to ask
+        if code == "other":  # the kept note is the operator's words: nothing more to ask
             self.draw({**after, "face": None})
         else:
             from .telegram_bot import REGEN_DETAIL_SECONDS
+
             after.update(face="noted", kept=cut(note, NOTE_SHOWN) or None)
             self._arm(after, user, REGEN_DETAIL_SECONDS if regen else REJECT_NOTE_SECONDS)
             self.draw(after)
@@ -2203,8 +2781,9 @@ class ReviewPanel:
         come back through _preview_done. One at a time for a review."""
         pages_of = getattr(command_handler, "carousel_pages", None)
         if not callable(pages_of):
-            self._preview_done(run_id, {"pages": [], "note": "The carousel preview works while the bot or daemon is "
-                                                              "running."})
+            self._preview_done(
+                run_id, {"pages": [], "note": "The carousel preview works while the bot or daemon is running."}
+            )
             return
         key = self.db.run_key(run_id)
 
@@ -2213,38 +2792,56 @@ class ReviewPanel:
                 self._preview_done(run_id, result)
             else:
                 from .operator_jobs import said as job_said
-                why = ("It was cancelled." if job.get("state") == "cancelled" else "It could not be drawn"
-                       + (f": {_e(job_said(job).rstrip('.'))}." if job_said(job) else "."))
+
+                why = (
+                    "It was cancelled."
+                    if job.get("state") == "cancelled"
+                    else "It could not be drawn" + (f": {_e(job_said(job).rstrip('.'))}." if job_said(job) else ".")
+                )
                 self._preview_done(run_id, {"pages": [], "note": f"⚠️ {why} Tap 🖼 Preview carousel to try again."})
             return True
+
         try:
-            self.bot.jobs.submit(self.bot._background(), "Carousel preview", lambda: pages_of(key), complete,
-                                 resource=f"rvx:{key}")
+            self.bot.jobs.submit(
+                self.bot._background(), "Carousel preview", lambda: pages_of(key), complete, resource=f"rvx:{key}"
+            )
         except ValueError as e:
             if any(job.get("resource") == f"rvx:{key}" for job, _event in list(self.bot.jobs.active.values())):
-                log.info("The carousel preview of %s is already being drawn.", run_id)   # a second tap
+                log.info("The carousel preview of %s is already being drawn.", run_id)  # a second tap
                 return
             log.info("The carousel preview of %s was not started: %s", run_id, e)
-            self._preview_done(run_id, {"pages": [], "note": "⚠️ It was not drawn: the job queue is full. Wait for "
-                                        "a job to finish or cancel one in /jobs, then tap 🖼 Preview carousel again."})
+            self._preview_done(
+                run_id,
+                {
+                    "pages": [],
+                    "note": "⚠️ It was not drawn: the job queue is full. Wait for "
+                    "a job to finish or cancel one in /jobs, then tap 🖼 Preview carousel again.",
+                },
+            )
 
     def _process(self) -> str:
         """This process, as the renderer lease names it."""
         from .telegram_layout import PROCESS_IDENTITY
+
         return PROCESS_IDENTITY
 
     def _preview_done(self, run_id: str, result: dict[str, Any]) -> None:
         """The drawing's pages are kept with the review's record (a page already uploaded keeps its file id while
         its file is unchanged) and shown on the card while it is open."""
         from .telegram_state import put
+
         record = self.record(run_id)
         if record is None:
             return
         known = {p.get("sha256"): p.get("id") for p in self._files(record) if p.get("sha256")}
-        pages = [{"path": p["path"], "caption": p.get("caption") or "", "sha256": sha256_file(Path(p["path"]))}
-                 for p in result.get("pages") or []]
-        record["carousel"] = {"pages": [{**p, "id": known.get(p["sha256"])} for p in pages],
-                              "note": str(result.get("note") or "")}
+        pages = [
+            {"path": p["path"], "caption": p.get("caption") or "", "sha256": sha256_file(Path(p["path"]))}
+            for p in result.get("pages") or []
+        ]
+        record["carousel"] = {
+            "pages": [{**p, "id": known.get(p["sha256"])} for p in pages],
+            "note": str(result.get("note") or ""),
+        }
         put(self.db, STATE, run_id, record)
         if self.view().get("run") == run_id:
             self.prepare(run_id)
@@ -2275,17 +2872,29 @@ class ReviewPanel:
         from .local_time import show
         from .telegram_bot import undo_minutes
         from .telegram_state import get, put
+
         if not run_id:
             return "That review is not known. Nothing was undone."
         approval = self.db.get_approval(run_id) or {}
         decision = approval.get("decision")
         from .post_schedule import review_seconds
+
         window = review_seconds(datetime.now(UTC))
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            reopened = decision in ("approved", "rejected") and undo_minutes() > 0 and self.db.undo_review_decision(
-                run_id, decision, approval.get("telegram_message_id"), undo_minutes() * 60, window,
-                revision=approval["revision"], conn=conn)
+            reopened = (
+                decision in ("approved", "rejected")
+                and undo_minutes() > 0
+                and self.db.undo_review_decision(
+                    run_id,
+                    decision,
+                    approval.get("telegram_message_id"),
+                    undo_minutes() * 60,
+                    window,
+                    revision=approval["revision"],
+                    conn=conn,
+                )
+            )
             if reopened:
                 conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE run_id=?", (run_id,))
                 record = get(self.db, STATE, run_id, {}, conn=conn)
@@ -2299,8 +2908,11 @@ class ReviewPanel:
                 self.draw({"run": run_id, "opened": self.clock()})
             closes = (self.db.get_approval(run_id) or {}).get("expires_at")
             self._kick()
-            return (("Rejection" if decision == "rejected" else "Approval") + " undone. The review is open"
-                    + (f" until {show(float(closes), '%H:%M %Z')}." if closes else " again."))
+            return (
+                ("Rejection" if decision == "rejected" else "Approval")
+                + " undone. The review is open"
+                + (f" until {show(float(closes), '%H:%M %Z')}." if closes else " again.")
+            )
         if decision == "approved":
             booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]
             until = self.undo_until(run_id)
@@ -2313,6 +2925,7 @@ class ReviewPanel:
                     # A cancel refused because the Reel began to post (QF-69) keeps the item: it is not undone.
                     # Decided by the cancel's own answer, not the run's state read afterwards.
                     from .posting_view import NOT_CANCELLED
+
                     if NOT_CANCELLED not in str(reply):
                         notes.close_key(self.db, f"posted:{run_id}", notes.HANDLED)
                         self._taken_back(run_id)
@@ -2321,12 +2934,14 @@ class ReviewPanel:
                     self._redraw_notes()
                     # its first words: Posting's page follows them
                     return notes.clip(notes.plain(str(reply or "Booking cancelled.").split("\n\n", 1)[0]), 190)
+
                 return cancel
             if booked and until and self.clock() >= until:
                 self._drop_undo(run_id)
                 self.redraw_decided(run_id)
-                return ("Too late to undo: it goes out in less than 15 minutes. Nothing was undone; "
-                        "Posting can cancel it.")
+                return (
+                    "Too late to undo: it goes out in less than 15 minutes. Nothing was undone; Posting can cancel it."
+                )
         self._drop_undo(run_id)
         return self.bot._undo_refusal(run_id, decision or "approved", True)
 
@@ -2337,6 +2952,7 @@ def approve_label(name, key: str, others: list, live: bool = True) -> str:
     words, and two that would read the same carry the run's number. `name`, `others`: each a call that gives the name
     within a room (db.run_name_within)."""
     from .telegram_ui import BUTTON_LIMIT
+
     for lead in ("Approve & post · ", "Approve · ") if live else ("Approve (test) · ", "Test · "):
         room = BUTTON_LIMIT - len(lead)
         said = name(room)
@@ -2362,8 +2978,9 @@ def where_it_goes(posted: dict[str, Any], brief: bool = False) -> str:
         parts.append("Short" if brief else "Short on YouTube")
     if "tiktok" in platforms:
         parts.append("TikTok")
-    if not posted.get("carousel_held") and (posted.get("carousel_at_slot")
-                                            or any(name.startswith("carousel.") for name in copy)):
+    if not posted.get("carousel_held") and (
+        posted.get("carousel_at_slot") or any(name.startswith("carousel.") for name in copy)
+    ):
         parts.append("carousel" if brief else "a carousel")
     return ", ".join(parts)
 
@@ -2374,6 +2991,7 @@ def _digest(*parts: Any) -> str:
 
 def _dims(path: Path) -> dict[str, int]:
     from .telegram_bot import _video_dimensions
+
     try:
         return dict(_video_dimensions(path) or {})
     except Exception:  # noqa: BLE001 - Telegram works the size out itself

@@ -158,7 +158,7 @@ def test_r6_the_fetch_result_tells_the_operator_only_when_there_were_held_photos
                     "them.\nLicence confirmed at the source for 2 photos that were held back for rights; 1 more "
                     "stays held back: the source did not confirm its licence.")
     assert "commons" not in text and "curid" not in text and "1003" not in text   # no file name, no id
-    assert [b["callback_data"].partition(":")[0] for row in buttons for b in row][:2] == ["review", "imagehelp"]
+    assert [b["callback_data"].partition(":")[0] for row in buttons for b in row] == ["v2.pics", "cdash"]
     # a set that held none: the result as it always was
     save_set(searches / "02_topic", [{**held(1), "provider": "commons"}])
     text, _ = handler("fetchimages", "2")
@@ -287,7 +287,7 @@ def test_the_count_the_sheet_the_caption_credit_and_the_ledger_read_the_confirme
 
     # held: not counted, said on the sheet, unverified at render
     assert "has 0, needs at least 9 usable pictures" in asset_pipeline.not_ready_reason("t", assets)
-    assert "10 held back for rights (licence not confirmed at source)" in control.review_caption(folder)
+    assert "10 held back for rights (licence not confirmed at source)" in control.picture_line(folder, {"id": "t"})[1]
     assert ledger_record()["rights_status"] == "unverified"
 
     Commons(monkeypatch, [page(n, artist=f"Photographer {n}") for n in range(1, 11)])
@@ -296,10 +296,8 @@ def test_the_count_the_sheet_the_caption_credit_and_the_ledger_read_the_confirme
     # readiness: image_review.readiness (asset_pipeline.pool_readiness, not_ready_reason, the run's pre-check)
     assert image_review.readiness(record["images"], record["reviewed"])["usable"] == 10
     assert "10 usable pictures, at least 9 needed" in asset_pipeline.not_ready_reason("t", assets)
-    # the photo sheet: control.review_caption (its held line is gone; its licences line counts the credits)
-    caption = control.review_caption(folder)
-    assert "held back for rights" not in caption and "A video can use 10 of them" in caption
-    assert "licences: 0 need no credit, 10 credited in the caption" in caption
+    # the pictures' line: control.picture_line (its held words are gone)
+    assert control.picture_line(folder, {"id": "t"})[1] == "look through 10"
     # the caption credit: credits.caption_credit_line names the source's author and licence
     line = credits.caption_credit_line(record)
     assert "Photographer 1 (CC BY-SA 4.0)" in line and "Uploader 1" not in line

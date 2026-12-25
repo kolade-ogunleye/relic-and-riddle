@@ -279,7 +279,7 @@ def test_nine_freed_scenes_with_one_reason_are_one_short_finding_with_the_advice
     head = ("On-screen AI label: the moving shots at beats 1, 2, 3 and 6 more (each: its file is gone and its records "
             "cannot confirm it) cannot be checked for AI: this video was made before the label existed. ")
     for surface, advice in ((hold_advice.BOOKED, "A new version labels it."),
-                            (hold_advice.REVIEW, "Regenerate makes a new version that labels it."),
+                            (hold_advice.REVIEW, "A new version labels it."),
                             (hold_advice.FAILED, "A new render labels it.")):
         (line,) = release.plain_block_reasons(report, surface=surface)
         assert line == head + advice and len(line) <= 300, (len(line), line)   # 2214 chars before; a notice: 300
@@ -301,7 +301,7 @@ def test_an_old_masters_ai_motion_clip_is_held_in_plain_words_on_each_surface(tm
             "made before the label existed. ")
     assert release.plain_block_reasons(report, surface=hold_advice.BOOKED) == [said + "A new version labels it."]
     assert release.plain_block_reasons(report, surface=hold_advice.REVIEW) == [
-        said + "Regenerate makes a new version that labels it."]
+        said + "A new version labels it."]
     assert release.plain_block_reasons(report, surface=hold_advice.FAILED) == [said + "A new render labels it."]
     assert "motion_0" not in str(release.plain_block_reasons(report))
 
@@ -440,7 +440,7 @@ def test_several_unlabelled_clips_are_one_finding_and_the_advice_is_never_cut(tm
                            "beat 6 has no AI-GENERATED label: its captions draw none; the moving shots at beats 7 and 8"
                            " (each: its file is gone and the run kept no record of its files) cannot be checked for "
                            "AI. ")
-    assert line.endswith("Regenerate makes a new version that labels it.") and "more)" not in line
+    assert line.endswith("A new version labels it.") and "more)" not in line
 
 
 def test_a_master_composed_before_rc87_passes_with_no_ai_scene_or_a_labelled_illustration(tmp_path):

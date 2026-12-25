@@ -47,7 +47,8 @@ def test_only_the_operator_who_armed_this_revision_can_supply_its_caption(db, tm
     bot._process_update({"message": {"message_id": 908, "from": {"id": 8}, "chat": {"id": 100},
                                      "text": "This belongs to someone else"}}, handler)
     assert seen == []
-    if not bot.review.armed("7"):                      # what they typed was answered on the screen: the page is opened again
+    # what they typed was answered on the screen: the page is opened again
+    if not bot.review.armed("7"):
         bot.review.open("first")
         mid = bot.review.board()
         tap(bot, callback_for(wire, mid, "Edit text"), mid, "again")

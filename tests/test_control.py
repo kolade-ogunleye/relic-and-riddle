@@ -75,16 +75,6 @@ def test_poll_routes_commands_from_approver_only(db, monkeypatch):
     assert not is_paused(db)
 
 
-def test_poll_applies_approval_click_for_any_pending_run(db, monkeypatch, delivered_review):
-    db.create_run("r7", "01_topic")
-    delivered_review("r7", 3)
-    click = {"id": "q", "data": "reject:r7", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 3}}
-    bot, _ = _bot(db, monkeypatch, [{"update_id": 9, "callback_query": click}])
-    bot.poll_once(None)
-    bot.drain()
-    assert db.get_approval("r7")["decision"] == "rejected"
-
-
 def test_command_errors_are_reported_not_raised(db, monkeypatch):
     bot, sent = _bot(db, monkeypatch, [{"update_id": 1, "message": {"text": "/queue next", "from": {"id": 555}, "chat": {"id": 555}}}])
     shown = []
@@ -128,36 +118,20 @@ def _image_set(tmp_path, name="03_kailasa_temple", n=6, reviewed=False):
     return d
 
 
-def test_images_review_drop_approve_flow(db, tmp_path):
+def test_pictures_are_dropped_by_the_numbers_of_the_set_named(db, tmp_path):
     from src.credits import load_credits
     d = _image_set(tmp_path, n=10)
     _image_set(tmp_path, "baltic_sea_anomaly", n=2)
     sent = []
     h = make_command_handler(db, lambda: None, lambda: "", send_photo=lambda p, cap, btns: sent.append((p.name, cap, btns)) or True,
                              assets_dir=tmp_path)
-    listing = h("images", "")
-    assert "1 to review" in listing and "1 short" in listing and "Unlisted set · <code>03_kailasa_temple</code> · 10 photos" in listing
-
-    assert h("review", "03_kailasa_temple") == ""
-    name, caption, buttons = sent[-1]
-    assert name == "contact_sheet.jpg" or name.endswith(".jpg")
-    assert "A video can use" in caption and "add the tile numbers" in caption
-    assert buttons[0][0]["callback_data"].startswith("imgok:03_kailasa_temple@")
+    listing, _ = h("images", "")
+    assert "Topics that need you, soonest first" in listing
     assert not (d / "storyboard.json").exists()  # no keyword-picked pre-script storyboard (2026-10-25)
 
     assert "Removed 1 photo. 9 remain." in h("drop", f"03_kailasa_temple @{review_digest(d)} 2")[0]
     assert len(load_credits(d)["images"]) == 9
-    text, back = h("imgok", "03_kailasa_temple@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d))
-    assert "Approved 9 images" in text and back[0][0]["callback_data"] == "imagehelp:03_kailasa_temple"
-    assert load_credits(d)["reviewed"] is True
-
-
-def test_drop_below_minimum_then_approve_refused(db, tmp_path):
-    d = _image_set(tmp_path, n=9)
-    h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
-    h("drop", f"03_kailasa_temple @{review_digest(d)} 1")
-    with pytest.raises(ValueError, match="needs at least 9 usable pictures"):
-        h("imgok", "03_kailasa_temple@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d))
+    assert sent == []                                    # no numbered sheet: the pictures' page has its own tests (rc93)
 
 
 def test_unknown_topic_and_bad_drop_usage(db, tmp_path):
@@ -165,16 +139,7 @@ def test_unknown_topic_and_bad_drop_usage(db, tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     with pytest.raises(ValueError, match="Unknown topic number"):
         h("review", "99")
-    assert "Open the numbered sheet" in h("drop", "3 two")[0]
-
-
-def test_approve_button_routes_through_poller(db, monkeypatch, tmp_path):
-    click = {"id": "q", "data": "imgok:03_kailasa_temple", "from": {"id": 555}, "message": {"chat": {"id": 555}}}
-    bot, sent = _bot(db, monkeypatch, [{"update_id": 5, "callback_query": click}])
-    calls = []
-    bot.poll_once(lambda c, a: calls.append((c, a)) or "done")
-    bot.drain()
-    assert calls == [("imgok", "03_kailasa_temple")] and sent == ["done"]
+    assert "tap under one" in h("drop", "03_kailasa_temple two")[0]
 
 
 def test_quota_lines_warn_when_low():
@@ -305,16 +270,11 @@ def test_dual_resolution_serial_and_slug(tmp_path, monkeypatch):
                              assets_dir=assets_dir)
 
     # 1. /images labels topics with serial rank and slug
-    img_list = h('images', '')
-    assert '#1 · Gobekli Tepe Enclosure D · 6 photos' in img_list and '<code>gobekli' not in img_list
+    img_list, _ = h('images', '')
+    assert '<b>1</b>. Gobekli Tepe Enclosure D · ⛔ 0 of 9' in img_list and '<code>gobekli' not in img_list
 
-    # 2. /review by serial number '1' and by slug 'gobekli_tepe_enclosure_d'
-    assert h('review', '1') == ''
-    approval = sent[-1][2][0][0]['callback_data']
-    assert approval.startswith('imgok:') and len(approval.encode()) <= 64
-
-    assert h('review', 'gobekli_tepe_enclosure_d') == ''
-    assert sent[-1][2][0][0]['callback_data'] == approval
+    # 2. /photos by serial number '1' and by slug 'gobekli_tepe_enclosure_d'
+    assert h('review', '1') == h('review', 'gobekli_tepe_enclosure_d') and sent == []
 
     # 3. /drop by serial number '1' and by slug
     assert 'Removed 1 photo. 5 remain.' in h('drop', f'1 @{review_digest(d1)} 2')[0]
@@ -378,49 +338,11 @@ def test_review_cancel_and_swap_visual_reorder(tmp_path):
                              send_photo=lambda p, cap, btns: sent.append((p.name, cap, btns)) or True,
                              assets_dir=assets_dir)
 
-    # 1. /review offers Approve, the way back to this topic's images, and another topic
-    res = h('review', '1')
-    assert res == ''
-    (approve, back), (drop, keep), (others,), (home,) = sent[-1][2]
-    assert approve['text'] == '✅ Approve' and approve['callback_data'].startswith('imgok:derinkuyu@')
-    assert back['text'] == '← Topic pictures' and back['callback_data'].startswith('imgcancel:derinkuyu@')
-    revision = review_digest(d1)
-    assert drop['copy_text']['text'] == f'/photos derinkuyu drop @{revision} '
-    assert keep['copy_text']['text'] == f'/photos derinkuyu keep @{revision} '
-    assert others['callback_data'] == 'reviewpick:0' and home['callback_data'] == 'cdash:'
-
-    # 2. imgcancel callback leaves topic unreviewed
-    cancel_res, back = h('imgcancel', 't:derinkuyu')   # the explicit bank-ID form is still read (TG-G4 S1-1)
-    assert 'Photo set review closed' in cancel_res and back[0][0]['callback_data'] == 'imagehelp:derinkuyu'
-    assert load_credits(d1)['reviewed'] is False
-
     # 3. /swap 1 2 4 swaps beats 2 and 4 in both storyboard and credits
     swap_res = h('swap', '1 2 4')                                                  # removed 2026-10-25
     assert 'Unknown command' in str(swap_res) and json.loads(sb_file.read_text(encoding='utf-8'))[1]['file'] == '01_commons.jpg'
 
     assert len(load_credits(d1)['images']) == 5                                      # nothing dropped or reordered
-
-
-def test_stale_approval_click_rejected_and_buttons_stripped(db, monkeypatch, delivered_review):
-    db.create_run("r8", "01_topic")
-    delivered_review("r8", 10)
-    click1 = {"id": "q1", "data": "reject:r8", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 10}}
-    bot, sent = _bot(db, monkeypatch, [{"update_id": 1, "callback_query": click1}])
-    bot.poll_once(None)
-    bot.drain()
-    assert db.get_approval("r8")["decision"] == "rejected"
-
-    # Second click on the same run (stale click)
-    click2 = {"id": "q2", "data": "approve:r8", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 10}}
-    bot2, sent2 = _bot(db, monkeypatch, [{"update_id": 2, "callback_query": click2}])
-    bot2.poll_once(None)
-    bot2.drain()
-    if bot2._workers is not None:
-        bot2._workers.shutdown(wait=True)
-        bot2._workers = None
-    # Decision must remain rejected; should not flip to approved
-    assert db.get_approval("r8")["decision"] == "rejected"
-    assert not sent2  # stale taps use a toast, never another stale notification
 
 
 def test_cleanup_stale_approvals_sweeps_timed_out(db, monkeypatch):
@@ -439,42 +361,7 @@ def test_cleanup_stale_approvals_sweeps_timed_out(db, monkeypatch):
     cleaned = bot.cleanup_stale_approvals(max_age_hours=12)
     assert cleaned == 1
     assert db.get_approval("r9")["decision"] == "pending"
-    assert any(e[0] == "editMessageReplyMarkup" for e in edited)
-
-
-def test_music_mnext_and_duplicate_imgok(tmp_path):
-    import json
-
-    from PIL import Image
-
-    from src.control import make_command_handler
-    from src.credits import save_credits
-    from src.db import PipelineDatabase
-
-    bank_file = tmp_path / "topic_bank.json"
-    bank_file.write_text(json.dumps({"topics": [{"id": "t1", "title": "Topic 1"}]}), encoding="utf-8")
-    db = PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank_file)
-
-    assets_dir = tmp_path / "assets"
-    d1 = assets_dir / "t1"
-    d1.mkdir(parents=True)
-    files = []
-    for i in range(9):
-        import numpy as np
-        Image.fromarray(np.random.default_rng(i + 530).integers(0, 256, (50, 50, 3), dtype=np.uint8)).save(d1 / f"{i:02d}.jpg")
-        files.append({"file": f"{i:02d}.jpg", "title": f"Img {i}", "license": "PD",
-                      "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3]})
-    save_credits(d1, {"reviewed": False, "images": files})
-
-    h = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets_dir)
-
-    # First approve
-    appr1 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
-    assert "✅" in appr1[0]
-
-    # Second approve click should report already approved
-    appr2 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
-    assert "was already approved" in appr2[0]
+    assert db.review_stale("r9")
 
 
 def test_mcancel_navigation_and_umoredone_cleanup(db, monkeypatch):
@@ -522,18 +409,12 @@ def test_extended_deletion_and_inplace_transform(db, monkeypatch):
     bot.drain()
     assert 81 in deleted_ids
 
-    # 2. Music removal keeps its panel; storyboard cancellation returns to the topic's image menu
+    # 2. Music removal keeps its panel
     click_mdel = {"id": "q2", "data": "mdel:track1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 82}}
     monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 2, "callback_query": click_mdel}] if m == "getUpdates" else {})
     bot.poll_once(lambda a, t: "removed")
     bot.drain()
     assert 82 not in deleted_ids and 82 in edited_text
-
-    click_imgcancel = {"id": "q3", "data": "imgcancel:t1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 83}}
-    monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 3, "callback_query": click_imgcancel}] if m == "getUpdates" else {})
-    bot.poll_once(lambda a, t: ("cancelled", [[{"text": "← Topic images", "callback_data": "imagehelp:t1"}]]))
-    bot.drain()
-    assert 83 not in deleted_ids and 83 in edited_text
 
     # 3. uadd transforms in-place via edit_message_text
     click_uadd = {"id": "q4", "data": "uadd:wonder1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 84}}
@@ -542,33 +423,6 @@ def test_extended_deletion_and_inplace_transform(db, monkeypatch):
     bot.drain()
     assert 84 in edited_text
     assert "Wonder Queued" in edited_text[84]
-
-    # 4. imgok and mkeep transform in-place via edit_message_any
-    click_imgok = {"id": "q5", "data": "imgok:t1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 85, "photo": [{"file_id": "p1"}]}}
-    monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 5, "callback_query": click_imgok}] if m == "getUpdates" else {})
-    bot.poll_once(lambda a, t: "Storyboard Approved & Locked")
-    bot.drain()
-    assert 85 in edited_any
-    assert "Storyboard Approved & Locked" in edited_any[85]
-
-
-def test_cancel_pipeline_review(db, monkeypatch, delivered_review):
-    db.create_run("r99", "01_topic")
-    delivered_review("r99", 99)
-
-    edited_cards = {}
-    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
-    monkeypatch.setattr(bot, "edit_message_text", lambda mid, txt: edited_cards.update({mid: txt}) or True)
-
-    # Click cancel on pipeline review
-    click_cancel = {"id": "qc", "data": "cancel:r99", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 99, "text": "Run r99 Review"}}
-    monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 1, "callback_query": click_cancel}] if m == "getUpdates" else {})
-    bot.poll_once(None)
-    bot.drain()
-
-    assert db.get_approval("r99")["decision"] == "cancelled"
-    assert 99 in edited_cards
-    assert "<b>Cancelled</b>" in edited_cards[99]
 
 
 def test_bump_and_drop_topic_db(db):
@@ -674,8 +528,8 @@ def test_a_locked_cover_resends_the_review_card(db, tmp_path, monkeypatch, daemo
     assert db.get_approval(run_dir.name)["revision"] == before + 1          # the old card is invalid either way
     if daemon:
         assert sent == [run_dir.name]
-        assert reply == ("✅ Cover locked: <b>Variant B (Discovery Intrigue)</b>. The review card is being sent again "
-                         "with it, below.")
+        assert reply == ("✅ Cover locked: <b>Variant B (Discovery Intrigue)</b>. The review shows it when you "
+                         "open it next.")
     else:
         # names no button the reply does not carry (TG G1 round 3d)
         assert sent == [] and "cannot be approved until the review is sent again" in reply
@@ -927,8 +781,7 @@ def test_autocomplete_commands_empty_args_interactive_templates(db):
 
     # 2. /drop with empty args opens the picker for a bound command
     res_drop = h("drop", "")
-    assert "Remove photos" in res_drop[0]
-    assert "Open the numbered sheet" in res_drop[0] and res_drop[1][0][0]["callback_data"] == "imagepick:0"
+    assert "tap under one" in res_drop[0] and res_drop[1][0][0]["callback_data"] == "cimages:"
 
     # 3. /swap with empty args provides tap-to-copy template
     res_swap = h("swap", "")
@@ -946,11 +799,7 @@ def test_autocomplete_commands_empty_args_interactive_templates(db):
 
     # 6. /review with empty args does NOT run an arbitrary topic; offers selection or template
     res_review = h("review", "")
-    assert res_review == "" or "STORYBOARD REVIEW" in res_review or "Storyboard review" in res_review
-    if res_review == "":
-        assert len(sent) > 0
-        r_txt, r_btns = sent[-1]
-        assert "Photo sets" in r_txt and r_btns[-1][0]["callback_data"] == "cdash:"
+    assert "🖼 <b>Pictures</b>" in res_review[0] and res_review[1][-1][0]["callback_data"] == "cdash:"
 
 
 def test_safe_html_truncate_and_tag_balancing():

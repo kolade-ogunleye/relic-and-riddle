@@ -89,14 +89,13 @@ def test_the_mark_is_for_these_bytes_only(tmp_path, monkeypatch):
 
 
 def test_the_card_shows_the_note_when_another_check_blocks(tmp_path):
-    from src.telegram_bot import TelegramApprovalBot
+    from tests.telegram_stand_in import card_text
     master = pre_qf01(tmp_path / "m.mp4", "black")
     compose_record(master)
     old_report(master)
     report, _ = gate(master)
-    card = TelegramApprovalBot.release_lines(report)
-    assert "blocked" in card and "picture_black" in card
-    assert "picture_colour (note, not blocking): Made before the colour fix" in card
+    card = card_text({"title": "T"}, release=report)
+    assert "Blocks it" in card and "Made before the colour fix" in card
 
 
 def _narration(path, seconds=2.5):

@@ -421,11 +421,11 @@ def test_the_sync_keeps_editorial_fields_and_the_operators_state(sensitive_db):
 
 
 def test_both_review_cards_show_the_sensitivity_chip(sensitive_db):
-    from src import telegram_bot, topic_proposer
+    from src import review_card, topic_proposer
     note = topic_proposer.origin_note(sensitive_db.get_topic_by_id("0"))
     assert "⚠️ Sensitive topic · Human remains" in note
     assert "Sensitive" not in topic_proposer.origin_note(sensitive_db.get_topic_by_id("2"))
-    assert "topic_origin_note" in telegram_bot.V2_NOTE_KEYS   # the V2 card lists the same note as the live card
+    assert "topic_origin_note" in review_card.NOTE_KEYS       # and the review's card lists it
 
 
 # ------------------------------------------------------------------ carousels (review 3)
@@ -1297,9 +1297,10 @@ def test_the_review_panel_shows_the_sensitivity_chip_and_the_waiting_line(sensit
     db.update_run("r1", "publish_unknown")   # sensitive topic 1's upload: its outcome not known yet
     mid = ui01e.deliver(bot, db, root, payload, "sens")
     summary = plain(ui01e.caption(fake, mid))
-    assert "Sensitive topic · Human remains" in summary
+    assert "Sensitive topic · Human remains" in ui01e.card(bot)
     posted = publishable.load_record(db, "sens")
-    assert posted.get("scheduling_hold") and "Waiting:" in summary and "posted as soon as you approve" not in summary
+    assert posted.get("scheduling_hold") and "Waits for a time:" in summary
+    assert "posted as soon as you approve" not in summary
     live = publishable.card_record(payload, db, run_dir=root, topic_id="0", posting=posted["posting"],
                                    master=root / "master.mp4", cover=root / "thumbnail_cover.jpg", run_id="sens")
     assert posted["scheduling_hold"] == live["scheduling_hold"]

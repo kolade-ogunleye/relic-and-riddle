@@ -101,9 +101,15 @@ def press(b, words):
 
 def approve(b, name):
     on_screen(b, name)
-    if any(words in x["text"] for row in b.chat.rows(shown(b)) for x in row for words in ("Open it again", "Resend for")):
+    if any(words in x["text"] for row in b.chat.rows(shown(b)) for x in row for words in ("Open it again", "Resend for", "Open Posts")):
         # its posts are written by another release: its own fix, which makes the record again (main.request_approval)
         again.append(name)
+        run = b.db.get_run(name)
+        # as main._recredited writes the credits again: the fixture has no ledger to write them from, so the one line that
+        # rc92 no longer posts is taken out here
+        payload = {k: "\n".join(x for x in v.split("\n") if "This video is licensed CC BY-SA" not in x) if isinstance(v, str)
+                   else v for k, v in run["script_payload"].items()}
+        b.db.update_run(name, "pending_approval", script_payload=payload)
         run = b.db.get_run(name)
         assert b.bot.send_approval_request(run["master_video_path"], run["thumbnail_cover_path"], run["script_payload"], name)
         on_screen(b, name)

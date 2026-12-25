@@ -84,7 +84,7 @@ def test_the_set_aside_list_is_named_as_the_queue_screen_names_it(db, tmp_path, 
     tap(bot, f"rvr:{db.run_key('rej')}", mid)
     face = caption(fake, mid)
     assert "❌ What was wrong?" in face
-    assert "(restore it from the queue's “Can be restored” list)" in face and "Restorable" not in face
+    assert "“Can be restored” list brings it back" in face and "Restorable" not in face
 
 
 # ------------------------------------------------------------------ (c) the limit item's kind word

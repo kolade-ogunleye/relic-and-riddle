@@ -375,7 +375,7 @@ def test_p03_no_topic_ready_and_skipped_run_items_close_once_a_topic_can_be_pick
     with db._conn() as conn:
         conn.execute("UPDATE topics SET status = 'published'")
     main.say_queue_empty(bot, {"detail": "Every queued topic has been published."})
-    main.say_queue_empty(bot, {"detail": "Every topic left waits for a timed-out review."})
+    main.say_queue_empty(bot, {"detail": "Every topic left has a video under Older reviews (Reviews)."})
     notice_conditions.sync(db)
     assert open_item(db, "queue-empty") and open_item(db, "run-skipped")   # control: nothing can be picked
     with db._conn() as conn:

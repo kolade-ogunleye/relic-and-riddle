@@ -10,8 +10,8 @@ import pytest
 from src import config, control
 from src.credits import load_credits
 from src.db import PipelineDatabase
-from src.telegram_images import numbered_topic, review_digest, topic_callback, topic_ref
-from tests.test_tg_g4_fix import PHOTOS, _bot, _jpeg, _keyboard, _pool, _tap, _type
+from src.telegram_images import numbered_topic, topic_callback, topic_ref
+from tests.test_tg_g4_fix import PHOTOS, _bot, _jpeg, _keyboard, _pool, _tap
 
 BANK = Path(__file__).resolve().parents[1] / "data" / "topics" / "topic_bank.json"
 SYNTHETIC = "a" * 30 + "_" + "b" * 33   # 64 characters: longer than any bank ID
@@ -75,10 +75,15 @@ def _tap_now(bot, handle, wire, data):
     return _keyboard(wire, _panel(wire))
 
 
+def _ref(data):
+    """The topic a button names: before the "@" of a set, and before the ":" of a page or a picture (rc93's codes)."""
+    ref = data.partition(":")[2].split("@")[0].split(" ")[0]
+    return ref.partition(":")[0] if data.startswith("v2.") else ref
+
+
 def _resolves(db, data, topic_id):
     """The topic a button's reference names, as the handlers read it (numbered_topic: token, "t:" or ID)."""
-    ref = data.partition(":")[2].split("@")[0].split(" ")[0]
-    _, topic = numbered_topic(db.list_all_topics(), ref)
+    _, topic = numbered_topic(db.list_all_topics(), _ref(data))
     return topic and topic["id"] == topic_id
 
 
@@ -94,17 +99,19 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
     wire.messages[42] = {"text": "panel"}
     ref = topic_ref(topic_id)
 
-    assert f"review:{ref}" in _tap_now(bot, handle, wire, f"imagehelp:{ref}")   # the topic's Pictures card
-    sheet = _tap_now(bot, handle, wire, f"review:{ref}")   # its contact sheet: Approve, back, copied commands
-    assert any(c.startswith("imgok:") for c in sheet) and any(c.startswith("imgcancel:") for c in sheet)
-    revision = review_digest(folder)
-    _type(bot, handle, f"/photos {ref} drop @{revision} 2")   # the sheet's copied Drop command
+    monkeypatch.setattr(config, "ASSETS_DIR", assets)
+    db.set_setting("telegram_dashboard_id", "42")
+    page = _tap_now(bot, handle, wire, f"imagehelp:{ref}")   # an earlier release's button: the topic's pictures
+    assert any(c.startswith(f"v2.use:{ref}@") for c in page)
+    blocks = json.loads(wire.messages[_panel(wire)]["rich_message"])["blocks"]
+    switches = [b["callback_data"] for block in blocks for b in block.get("buttons") or []]
+    assert len(switches) == 8 and all(c.startswith(f"v2.pic:{ref}:") for c in switches)
+    seen += switches
+    _tap_now(bot, handle, wire, switches[1])
     assert len(load_credits(folder)["images"]) == PHOTOS - 1
-    undo = next(c for c in _tap_now(bot, handle, wire, f"review:{ref}") if c.startswith("phundo:"))
-    _tap_now(bot, handle, wire, undo)                      # the sheet's Undo restores this topic's photo
+    page = _tap_now(bot, handle, wire, switches[1])          # the same button puts it back
     assert len(load_credits(folder)["images"]) == PHOTOS
-    approve = next(c for c in _tap_now(bot, handle, wire, f"review:{ref}") if c.startswith("imgok:"))
-    _tap_now(bot, handle, wire, approve)
+    _tap_now(bot, handle, wire, next(c for c in page if c.startswith("v2.use:")))
     assert load_credits(folder)["reviewed"] is True        # the set shown, never another row
 
     with db._conn() as conn:                               # the queue's Render, Bump and Drop name it
@@ -163,9 +170,9 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
              topic_callback("footundo", topic_id, "@" + UNDO_TOKEN)]
 
     assert seen and all(1 <= len(c.encode()) <= LIMIT for c in seen), [c for c in seen if len(c.encode()) > LIMIT]
-    mine = [c for c in seen if c.partition(":")[2].split("@")[0].split(" ")[0] == ref]
-    assert {c.split(":")[0] for c in mine} >= {"imagehelp", "review", "imgok", "imgcancel", "phundo", "qdrop",
-                                               "requeue", "filmundo", "footundo"}
+    mine = [c for c in seen if _ref(c) == ref]
+    assert {c.split(":")[0] for c in mine} >= {"v2.pics", "v2.pic", "v2.use", "qdrop", "requeue", "filmundo",
+                                               "footundo"}
     assert all(_resolves(db, c, topic_id) for c in mine)
 
 

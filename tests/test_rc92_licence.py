@@ -124,7 +124,7 @@ def _sent_before(stone, monkeypatch):
     put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
     with monkeypatch.context() as before:
         before.setattr("src.release.approved_before_posting", lambda run: True)
-        _send(db, monkeypatch, earlier)
+        _send(db, before, earlier)
     return db, run_dir, earlier
 
 
@@ -226,7 +226,7 @@ def test_a_waiting_review_with_the_earlier_sentence_is_held_until_it_is_sent_aga
     from tests.test_qf43_publishable_card import _send
     db, _, _ = _sent_before(stone, monkeypatch)
     held = ReviewEvidence.load(db, "run_stone").posted
-    assert held[publishable.MADE_BEFORE_RELEASE] is True and "Resend this review" in held["error"]
+    assert held[publishable.MADE_BEFORE_RELEASE] is True and "Open it again" in held["error"]
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     coordinator.db = db
     monkeypatch.setattr("src.credits.short_link_lookup", lambda: None)

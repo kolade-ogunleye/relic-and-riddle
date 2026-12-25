@@ -125,11 +125,8 @@ def test_the_render_time_rights_decision_is_unchanged(monkeypatch, share_alike, 
 def test_the_photo_screens_name_the_photos_held_back(tmp_path):
     from src import control
     save_pool(tmp_path / "t", [unknown_author(i) for i in range(1, 14)], reviewed=False)
-    listing = control.images_text(tmp_path)
-    assert "has 0, needs at least 9 usable pictures · 13 held back for rights (author unknown)" in listing
-    assert "To review" not in listing   # a review cannot clear them
-    caption = control.review_caption(tmp_path / "t")
-    assert "13 held back for rights (author unknown): a video may not use them." in caption
+    need, said = control.picture_line(tmp_path / "t", {"id": "t"})
+    assert said == "⛔ 0 of 9, 13 held back for rights (author unknown)" and need == 2   # a look cannot clear them
 
 
 # ---------------------------------------------------------------- review of f050d99b
@@ -150,18 +147,14 @@ def test_an_unreviewed_set_with_enough_clean_photos_still_waits_for_review_on_ev
     save_pool(assets / "ok", [commons(i) for i in range(1, 11)] + [unknown_author(11)], reviewed=False)
     save_pool(assets / "held", [unknown_author(i) for i in range(1, 11)], reviewed=False)
     db = _topics(tmp_path, ["ok", "held"])
-    listing = control.images_text(assets, db)
-    review_part, _, short_part = listing.partition("Short of")
-    assert "Ok" in review_part and "Ok" not in short_part
-    assert "Held" in short_part and "10 held back for rights (author unknown)" in short_part
+    lines = control.picture_list(db, assets, "all")[0].split("\n")
+    assert any(line.startswith("<b>1</b>. Ok · look through 11") for line in lines)
+    assert any("Held · ⛔ 0 of 9, 10 held back for rights (author unknown)" in line for line in lines)
     handler = control.make_command_handler(db, lambda: None, lambda extra=None: "", assets_dir=assets)
     queue = handler("queue", "all")
     queue = queue[0] if isinstance(queue, tuple) else queue
     assert "⏳ Enough pictures: waiting for approval" in queue
     assert "⏳ Has 0, needs at least 9 usable pictures; 10 held back for rights" in queue
-    picker, _ = handler("reviewpick", "0")
-    marks = {line.split(" · ")[1]: line[0] for line in picker.splitlines() if " · " in line and "#" in line}
-    assert marks == {"Ok": "⚠", "Held": "⛔"}
 
 
 def test_the_fetch_target_counts_only_unchecked_photos_whose_rights_verify(tmp_path, monkeypatch):

@@ -30,7 +30,8 @@ import time
 from collections.abc import Sequence
 from typing import Any, Self
 
-from .db import OUTAGE_HOLD_PREFIX, RUN_OUTAGE_PREFIX as OUTAGE_PREFIX
+from .db import OUTAGE_HOLD_PREFIX
+from .db import RUN_OUTAGE_PREFIX as OUTAGE_PREFIX
 
 log = logging.getLogger(__name__)
 NEEDS, INFO = "needs", "info"
@@ -2398,7 +2399,9 @@ PANEL_OPENERS = {"rvshow"}   # actions that open a panel of their own (they keep
 
 def opens_a_screen(callback: str) -> bool:
     """Whether an action opens a dashboard screen or a panel (the item page stays open) rather than acting."""
+    from .picture_card import today
     from .telegram_ui import opens_only, replayable
+    callback = today(str(callback))   # a picture button an earlier release left on an item
     return replayable(callback) or str(callback).partition(":")[0] in PANEL_OPENERS or opens_only(str(callback))
 
 

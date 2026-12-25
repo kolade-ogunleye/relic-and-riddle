@@ -9,7 +9,6 @@ import json
 import pytest
 
 from src import control, notifications
-from src.telegram_images import topic_ref
 from tests.test_tg_g4_fix import SyncPool, _pool
 from tests.test_ui01b_dashboard_in_place import clean_chat as clean_chat
 from tests.test_ui01b_dashboard_in_place import make_bot
@@ -36,8 +35,6 @@ def _rows(db):
 
 
 @pytest.mark.parametrize(("data", "words"), [
-    ("imgok:{none}", "This topic has no fetched images; open /photos to fetch or upload"),      # no set
-    ("imgok:~deadbeefdeadbeefdead:deadbeef", "No unique fetched image set; open /photos"),      # a set that is gone
     ("photoundo:nosuchtopic:deadbeef", "Use a topic number or ID from /photos"),
 ])
 def test_a_refused_photo_action_answers_on_the_navigator_and_files_no_item(db, tmp_path, monkeypatch, data, words):
@@ -51,15 +48,6 @@ def test_a_refused_photo_action_answers_on_the_navigator_and_files_no_item(db, t
     assert _rows(db) == before                                          # base: 1 new row, "That did not work"
     assert not [i for i in notifications.open_items(db) if "did not work" in (i["title"] + i["body"])]
     assert not any("did not work" in str(d.get("text") or "") for _, d in wire.calls)
-
-
-def test_a_stale_tap_on_a_set_that_exists_still_offers_the_current_set(db, tmp_path, monkeypatch):
-    """The answer the refused ones now sit beside (itself unchanged by this row), on the same navigator."""
-    bot, wire, handle, panel, has_set, none = _rig(db, monkeypatch, tmp_path)
-    _tap(bot, handle, panel, f"imgok:{none}")
-    assert wire.messages[panel]["text"].startswith("🤔 That is no longer here.")    # base: "the photo sheet"
-    _tap(bot, handle, panel, f"imgok:{topic_ref(has_set)}@deadbeef")
-    assert wire.messages[panel]["text"].startswith("Images changed since this review. Open its photo set again")
 
 
 def test_keep_and_drop_are_typed_and_no_button_runs_them(db, tmp_path, monkeypatch):

@@ -169,7 +169,8 @@ def gate_off_note(dry: bool | None = None) -> str:
 
 def recovery(on_card: bool = False, resend: bool = True) -> str:
     """How the operator gets a master voiced again, by the buttons' own names: the review card's Regenerate with
-    its reason "Music / sound" (improve.REASONS), which keeps the script; from the blocked notice, its Open it again button first. A real run re-voices it only while the gate is on, so with it off that comes first.
+    its reason "Music / sound" (improve.REASONS), which keeps the script; from the blocked notice, its Open it again
+    button first. A real run re-voices it only while the gate is on, so with it off that comes first.
     `resend`: whether the surface offers Open it again (UI-01h: a reply on Posting does not, so it names no
     button)."""
     from .improve import REASONS

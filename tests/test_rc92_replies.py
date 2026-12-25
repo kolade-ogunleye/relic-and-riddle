@@ -58,7 +58,8 @@ def rig(db, monkeypatch, tmp_path):
 
 def _navigator(rig):
     mid = int(rig.db.get_setting("telegram_dashboard_id"))
-    return mid, rig.fake.messages[mid]["text"]
+    shown = rig.fake.messages[mid]
+    return mid, shown.get("text") or shown["rich_message"]
 
 
 def _last_in_the_chat(rig):
@@ -72,14 +73,14 @@ def _last_in_the_chat(rig):
     ("/jobs", "Jobs"),
     ("what is this", "I can't use that, so nothing was done")])
 def test_the_answer_stands_under_what_was_typed_and_only_there(rig, typed, answer):
-    before = len(rig.fake.messages)
-    assert _navigator(rig)[0] < rig.review                     # the review stands below it: the answer was out of sight
+    assert _navigator(rig)[0] < rig.review                     # the review's video stands below it
     number = rig.say(typed)
     mid, text = _navigator(rig)
     assert answer in text and mid > number > rig.review and mid == _last_in_the_chat(rig)
     shown = [t for m, t in ((m, str(d.get("text") or d.get("caption") or "")) for m, d in rig.fake.messages.items())
              if m not in rig.fake.deleted and answer in t]
-    assert len(shown) == 1 and len(rig.fake.messages) == before + 1   # no second answer elsewhere
+    assert len(shown) == 1 and [m for m in rig.fake.messages if m > number] == [mid]   # no second answer elsewhere
+    assert rig.review in rig.fake.deleted                      # and no video is left over it
 
 
 def test_a_refused_command_stays_to_be_sent_again(rig):
@@ -146,8 +147,7 @@ def test_a_tap_on_the_old_copy_still_finds_the_navigator(rig):
     assert old in rig.fake.deleted and rig.bot._current_panel(old) == new
     from src.layout_repost import aliases
     assert aliases(rig.db)[old] == new                         # after a restart too
-    assert rig.review in panel_ids(rig.db)                     # the review was not touched
-    assert rig.review not in rig.fake.deleted
+    assert rig.review not in panel_ids(rig.db) and rig.review in rig.fake.deleted   # the review was left: its video too
 
 
 def test_a_tap_on_the_review_moves_nothing(rig):
@@ -162,13 +162,19 @@ def test_a_command_is_a_command_while_the_review_waits_for_words(rig):
     assert rig.bot.review.waiting_input("7")
     rig.say("/queue")
     assert ("qrefresh", "") in rig.ran or ("queue", "") in rig.ran
-    assert "The review was waiting for your words. Nothing was sent to it. It still waits." in _navigator(rig)[1]
-    assert "You sent /queue. Nothing was sent here; it still waits for your words." in caption(rig.fake, rig.review)
-    assert rig.bot.review.waiting_input("7") and rig.db.get_approval("r1")["decision"] == "pending"
+    said = "The review was waiting for your words. Nothing was sent to it. Open the review again to send them."
+    assert said in _navigator(rig)[1]
+    assert not rig.bot.review.waiting_input("7") and rig.db.get_approval("r1")["decision"] == "pending"
     rig.say("/status")                                         # said for each command, not left on every later page
-    rig.db.set_setting("awaiting_reply", "")
     rig.say("/queue")
     assert "waiting for your words" not in _navigator(rig)[1]
+
+
+def test_edit_text_takes_the_next_words_from_a_question_and_says_so(rig):
+    rig.bot._awaiting = ("ask", rig.bot.review.clock() + 600)
+    tap(rig.bot, f"rve:{rig.key}", rig.review)
+    assert rig.bot._awaiting[0] == "rvin"
+    assert "/ask is no longer waiting for your text: this page asks for it now." in caption(rig.fake, rig.review)
 
 
 def test_a_command_is_a_command_while_a_question_waits(rig):
@@ -183,7 +189,7 @@ def test_a_text_the_bot_cannot_use_stays_in_the_chat(rig):
     number = rig.say("the map label covers the pin, and I typed a lot about it")
     assert number not in rig.fake.deleted and rig.bot.words_left() == [number]
     assert "Your words stay here" in _navigator(rig)[1]
-    rig.bot.layout.repost.sweep(force=True, below=number + 50, depth=200)
+    rig.bot.layout.repost.sweep(force=True, below=rig.fake.next_id + 1, depth=200)
     assert number not in rig.fake.deleted                      # the sweep of the gaps leaves it
     unknown = rig.say("/requeu 27")
     assert unknown not in rig.fake.deleted
@@ -272,8 +278,12 @@ def test_a_render_that_is_refused_later_is_answered_where_it_was_asked(rig):
     started = time.time()
     rig.bot._dashboard_touched = started - 60
     words = "⛔ <b>Not started</b> · Red Snake\n\nIts pictures are not ready: 2 of 9 can be used."
-    rig.bot.answer_asked(words, [[{"text": "🖼 Its pictures", "callback_data": "imagehelp:3"}]], started)
     rig.bot.layout.take()
+    rig.bot.answer_asked(words, [[]], started)
+    assert not rig.bot.draw_asked_dashboard()                  # a review is open: nothing is drawn over it
+    rig.say("/queue")                                          # left
+    rig.bot._dashboard_touched = started - 60
+    rig.bot.answer_asked(words, [[{"text": "🖼 Its pictures", "callback_data": "v2.pics:3"}]], started)
     assert rig.bot.draw_asked_dashboard() and "Its pictures are not ready" in _navigator(rig)[1]
     rig.bot.show_dashboard("📊 <b>Status</b>", [[]])
     rig.bot._dashboard_touched = started + 60                  # they opened another page meanwhile

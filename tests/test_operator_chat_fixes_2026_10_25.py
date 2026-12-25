@@ -37,7 +37,7 @@ def test_reviews_are_numbered_paged_and_none_is_left_out(db):
     text, buttons = h("creviews", "")
     assert "· 6 · page 1 of 2" in text and "\n1. " in text and "\n5. " in text and "\n6. " not in text
     assert [b["text"] for b in buttons[0]] == ["1", "2", "3", "4", "5"]
-    assert all(b["callback_data"].startswith("resend:") for b in buttons[0])
+    assert all(b["callback_data"].startswith("rvshow:") for b in buttons[0])
     assert {"text": "▶", "callback_data": "creviews:1"} in buttons[1]
     text, buttons = h("creviews", "1")
     assert "\n6. " in text and buttons[0][0]["text"] == "6"

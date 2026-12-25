@@ -42,7 +42,8 @@ def test_only_a_review_shown_again_can_bind_changed_files(db, tmp_path, monkeypa
     assert tap(bot, action, mid) is None and not approve_of(chat, bot.review.board())
 
     chat.says.update(sendVideo="down", editMessageMedia="down", editMessageCaption="down", editMessageText="down",
-                     sendRichMessage="down")                             # recorded anew, but not shown: nothing is bound
+                     # recorded anew, but not shown: nothing is bound
+                     sendRichMessage="down")
     deliver(bot, db, root, payload, "shown")
     assert tap(bot, action, mid) is None and db.get_approval("shown")["decision"] == "pending"
     chat.says.clear()

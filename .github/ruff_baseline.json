@@ -328,14 +328,14 @@
    "B007": 1,
    "B905": 1,
    "E402": 5,
-   "E501": 146,
+   "E501": 135,
    "E731": 3,
    "E741": 1,
    "F401": 1,
-   "UP006": 100,
+   "UP006": 99,
    "UP017": 14,
    "UP035": 4,
-   "UP045": 43
+   "UP045": 40
   },
   "src/cover_design.py": {
    "B007": 1,
@@ -588,7 +588,7 @@
    "UP045": 4
   },
   "src/notice_conditions.py": {
-   "E501": 6
+   "E501": 5
   },
   "src/notifications.py": {
    "E501": 13
@@ -727,9 +727,6 @@
   "src/retention.py": {
    "E501": 3
   },
-  "src/review_panel.py": {
-   "E501": 16
-  },
   "src/safe_zones.py": {
    "E501": 2,
    "UP006": 10,
@@ -818,16 +815,16 @@
   },
   "src/telegram_bot.py": {
    "B033": 1,
-   "B905": 4,
+   "B905": 1,
    "E401": 1,
    "E402": 3,
-   "E501": 144,
+   "E501": 107,
    "E731": 1,
    "F401": 1,
-   "UP006": 72,
-   "UP017": 7,
+   "UP006": 42,
+   "UP017": 5,
    "UP035": 4,
-   "UP045": 62
+   "UP045": 48
   },
   "src/telegram_commands.py": {
    "E501": 4
@@ -991,8 +988,7 @@
    "UP017": 1
   },
   "tests/test_audio_engine_v3.py": {
-   "B007": 1,
-   "F401": 3
+   "B007": 1
   },
   "tests/test_audit_gaps_2026_10_28.py": {
    "E501": 11
@@ -1064,7 +1060,6 @@
   "tests/test_caption_emphasis.py": {
    "E501": 2,
    "E741": 4,
-   "F401": 1,
    "W293": 1
   },
   "tests/test_caption_names_2026_11_04.py": {
@@ -1107,9 +1102,6 @@
    "E402": 1,
    "E501": 1
   },
-  "tests/test_captype_c8_round2_2026_12_01.py": {
-   "F401": 1
-  },
   "tests/test_captype_c8_tokens_2026_12_01.py": {
    "B007": 1
   },
@@ -1147,7 +1139,7 @@
    "UP017": 1
   },
   "tests/test_chat_tidiness.py": {
-   "E501": 2
+   "E501": 1
   },
   "tests/test_commons_credit_2026_10_28.py": {
    "E501": 2
@@ -1157,8 +1149,7 @@
    "E731": 1
   },
   "tests/test_control.py": {
-   "E501": 36,
-   "F401": 1,
+   "E501": 27,
    "UP017": 1
   },
   "tests/test_copy_edit_2026_10_29.py": {
@@ -1314,9 +1305,8 @@
   },
   "tests/test_freeze_cards_2026_11_04.py": {
    "B905": 7,
-   "E402": 4,
+   "E402": 3,
    "E501": 15,
-   "F401": 2,
    "W291": 2
   },
   "tests/test_freeze_int4_ledger_callers.py": {
@@ -1374,8 +1364,7 @@
    "B905": 2
   },
   "tests/test_freeze_sys_3.py": {
-   "E501": 7,
-   "F401": 1
+   "E501": 7
   },
   "tests/test_freeze_sys_c4.py": {
    "B905": 1
@@ -1390,7 +1379,6 @@
   },
   "tests/test_gap_engine.py": {
    "E501": 7,
-   "F401": 4,
    "W293": 31
   },
   "tests/test_geo_data_files_2026_11_03.py": {
@@ -1437,7 +1425,7 @@
    "E501": 1
   },
   "tests/test_illustration_fidelity_2026_11_02.py": {
-   "E501": 10,
+   "E501": 8,
    "E741": 5
   },
   "tests/test_illustration_followups_2026_11_02.py": {
@@ -1491,8 +1479,7 @@
    "E402": 1
   },
   "tests/test_layout_c8_r3.py": {
-   "E501": 1,
-   "F401": 1
+   "E501": 1
   },
   "tests/test_layout_c8_r7.py": {
    "B007": 1
@@ -1537,9 +1524,6 @@
    "F401": 2,
    "F811": 1
   },
-  "tests/test_maps16_round6a_2026_12_02.py": {
-   "F401": 1
-  },
   "tests/test_maps16_round6b2_2026_12_02.py": {
    "E501": 1,
    "F401": 1
@@ -1547,9 +1531,6 @@
   "tests/test_maps16_round7a_2026_12_02.py": {
    "F401": 2,
    "F811": 1
-  },
-  "tests/test_margin_encroachment_fix_2026_10_30.py": {
-   "F401": 2
   },
   "tests/test_measure_r7.py": {
    "E501": 1
@@ -1573,8 +1554,7 @@
    "E501": 1
   },
   "tests/test_onedrive_backup.py": {
-   "E501": 2,
-   "F401": 1
+   "E501": 2
   },
   "tests/test_operator_batch_2026_11_03.py": {
    "E731": 1
@@ -1605,11 +1585,9 @@
    "E501": 7
   },
   "tests/test_paid_asset_reuse.py": {
-   "E401": 1,
    "E501": 12,
    "E701": 2,
-   "E702": 7,
-   "F401": 2
+   "E702": 7
   },
   "tests/test_panel_digest.py": {
    "E501": 1,
@@ -1628,16 +1606,14 @@
    "E501": 4
   },
   "tests/test_picture_checks_2026_10_29.py": {
-   "E501": 3,
-   "F401": 1
+   "E501": 3
   },
   "tests/test_picture_coverage_2026_11_02.py": {
    "E501": 3,
    "F401": 1
   },
   "tests/test_picture_side_and_graphic_edits_2026_10_29.py": {
-   "E501": 3,
-   "F401": 1
+   "E501": 3
   },
   "tests/test_pictures_every_line_2026_10_29.py": {
    "E501": 10
@@ -1656,7 +1632,6 @@
   },
   "tests/test_post_candidate.py": {
    "E501": 6,
-   "F401": 1,
    "UP017": 1
   },
   "tests/test_post_schedule.py": {
@@ -1688,8 +1663,7 @@
    "E702": 2
   },
   "tests/test_qa_graphics_2026_10_27.py": {
-   "E501": 3,
-   "F401": 1
+   "E501": 3
   },
   "tests/test_qf01_colour_matrix.py": {
    "B905": 2
@@ -1737,7 +1711,7 @@
    "E501": 10
   },
   "tests/test_qf127_voice_licence_gate.py": {
-   "E501": 30
+   "E501": 27
   },
   "tests/test_qf135_ci_shards.py": {
    "B905": 1,
@@ -1843,7 +1817,7 @@
    "E501": 3
   },
   "tests/test_qf43_publishable_card.py": {
-   "E501": 7
+   "E501": 3
   },
   "tests/test_qf44_ssrf_guard.py": {
    "E501": 4
@@ -1898,7 +1872,7 @@
    "E501": 1
   },
   "tests/test_qf71_quiet_notifications.py": {
-   "E501": 2
+   "E501": 1
   },
   "tests/test_qf72_backup_freshness.py": {
    "E501": 3
@@ -1964,8 +1938,7 @@
   },
   "tests/test_r3_captions_2026_11_02.py": {
    "B905": 2,
-   "E501": 2,
-   "F401": 1
+   "E501": 2
   },
   "tests/test_r3_covers_2026_11_02.py": {
    "E501": 2
@@ -1979,7 +1952,7 @@
    "B905": 2,
    "E501": 8,
    "E731": 3,
-   "F401": 2
+   "F401": 1
   },
   "tests/test_r3_social_2026_11_02.py": {
    "E501": 5
@@ -1988,8 +1961,7 @@
    "B905": 1
   },
   "tests/test_r4_captions_2026_11_02.py": {
-   "E501": 6,
-   "F401": 1
+   "E501": 6
   },
   "tests/test_r4_covers_2026_11_02.py": {
    "E501": 3
@@ -2010,23 +1982,20 @@
    "E501": 9
   },
   "tests/test_regenerate_reason_2026_10_28.py": {
-   "E501": 6,
-   "F401": 1
+   "E501": 6
   },
   "tests/test_regeneration_effects.py": {
    "E501": 6
   },
   "tests/test_release_blocked_review.py": {
-   "E501": 3,
-   "F841": 2
+   "E501": 2
   },
   "tests/test_release_gate.py": {
    "E501": 4,
    "UP017": 1
   },
   "tests/test_release_gate_hook_graphic_2026_10_29.py": {
-   "B905": 1,
-   "E501": 1
+   "B905": 1
   },
   "tests/test_repeat_and_hedge_edits_2026_10_28.py": {
    "E501": 9
@@ -2040,8 +2009,7 @@
   },
   "tests/test_resume_points.py": {
    "E501": 4,
-   "E702": 2,
-   "F401": 1
+   "E702": 2
   },
   "tests/test_review_fixes_2026_10_25.py": {
    "E501": 7
@@ -2051,13 +2019,13 @@
    "E501": 3
   },
   "tests/test_review_once_map_labels_2026_10_29.py": {
-   "E501": 2,
+   "E501": 1,
    "E741": 1,
    "F401": 1
   },
   "tests/test_review_package.py": {
    "E501": 10,
-   "UP017": 2
+   "UP017": 1
   },
   "tests/test_review_rounds_2026_10_28.py": {
    "E501": 7
@@ -2118,7 +2086,7 @@
    "E501": 9
   },
   "tests/test_runtime_fixes_2026_10_25.py": {
-   "E501": 4,
+   "E501": 3,
    "UP017": 1
   },
   "tests/test_runtime_fixes_2026_10_25b.py": {
@@ -2136,10 +2104,10 @@
   },
   "tests/test_scene_planning.py": {
    "B905": 1,
-   "E501": 4
+   "E501": 3
   },
   "tests/test_screen_fixes_2026_10_25.py": {
-   "E501": 5,
+   "E501": 4,
    "UP017": 2
   },
   "tests/test_script_guardrail.py": {
@@ -2156,7 +2124,7 @@
    "E501": 4
   },
   "tests/test_self_audit.py": {
-   "E501": 12
+   "E501": 10
   },
   "tests/test_service_runtime.py": {
    "E501": 2,
@@ -2168,12 +2136,10 @@
   },
   "tests/test_shot_pool_2026_10_28.py": {
    "E501": 6,
-   "E731": 1,
-   "F401": 1
+   "E731": 1
   },
   "tests/test_signed_records_2026_11_03.py": {
    "E501": 6,
-   "F401": 2,
    "F841": 2
   },
   "tests/test_sound_plan.py": {
@@ -2182,16 +2148,14 @@
   },
   "tests/test_still_layout_2026_10_28.py": {
    "E501": 16,
-   "E702": 1,
-   "F401": 2
+   "E702": 1
   },
   "tests/test_still_vision.py": {
    "E501": 5
   },
   "tests/test_story_motion_colour_2026_10_29.py": {
    "B023": 2,
-   "E501": 15,
-   "F401": 1
+   "E501": 15
   },
   "tests/test_subject_safe_windows_c6.py": {
    "E501": 1
@@ -2208,27 +2172,20 @@
    "E702": 2,
    "UP017": 2
   },
-  "tests/test_telegram_cards_v2.py": {
-   "E501": 3,
-   "F401": 6,
-   "F841": 1,
-   "UP017": 1
-  },
   "tests/test_telegram_operator_fixes.py": {
    "E501": 11,
    "F841": 1,
    "UP017": 1
   },
   "tests/test_telegram_presentation.py": {
-   "E501": 9
+   "E501": 7
   },
   "tests/test_telegram_release_safety.py": {
-   "E501": 11,
+   "E501": 9,
    "UP017": 1
   },
   "tests/test_telegram_ux.py": {
-   "E501": 4,
-   "F401": 1
+   "E501": 4
   },
   "tests/test_text_body_c5b.py": {
    "E501": 1,
@@ -2294,54 +2251,44 @@
    "E501": 1,
    "F401": 1
   },
-  "tests/test_ui01e_review_panel.py": {
-   "E501": 10
-  },
   "tests/test_ui01f_repost.py": {
    "B905": 2,
    "E501": 6
   },
   "tests/test_ui01g_panel_followups.py": {
-   "E501": 10
+   "E501": 9
   },
   "tests/test_ui01h_hold_advice.py": {
    "B905": 1,
    "E501": 6
   },
   "tests/test_ui02_receipt_and_v2_card.py": {
-   "E501": 18
+   "E501": 9
   },
   "tests/test_ui_consistency.py": {
-   "E501": 5,
+   "E501": 3,
    "E741": 2,
-   "F401": 2,
    "UP017": 1
   },
   "tests/test_ui_overhaul.py": {
-   "E501": 2,
-   "F401": 1
+   "E501": 2
   },
   "tests/test_unesco_and_upgrades.py": {
    "E501": 4,
    "W293": 1
   },
-  "tests/test_upscale.py": {
-   "F401": 1
-  },
   "tests/test_verdicts_and_rights.py": {
    "E501": 2
   },
   "tests/test_visual_gate_2026_10_28.py": {
-   "E501": 14,
-   "F401": 1
+   "E501": 14
   },
   "tests/test_voice_config.py": {
    "E501": 1
   },
   "tests/test_voice_refit.py": {
    "B023": 2,
-   "E501": 2,
-   "F401": 1
+   "E501": 2
   },
   "tests/test_youtube_thumbnail_2026_11_01.py": {
    "E501": 1

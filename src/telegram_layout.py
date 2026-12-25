@@ -754,7 +754,8 @@ class Layout:
             return
         action, _, rest = data.partition(":")
         first = rest.partition(":")[0]
-        reviews = action.startswith(("rv", "v2.")) or action in ("creviews", "reviewpick", "approve")
+        from .review_panel import REVIEW_ACTIONS
+        reviews = action in REVIEW_ACTIONS or action.startswith("rv") or action in ("creviews", "v2.older", "approve")
 
         def about(item: dict[str, Any]) -> bool:
             if action == "n":

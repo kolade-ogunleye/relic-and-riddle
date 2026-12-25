@@ -440,8 +440,10 @@ def sync(db, now: float | None = None) -> dict[str, int]:
             "SELECT dedupe_key FROM notifications WHERE state = 'open' AND dedupe_key LIKE 'fail:%'")]
     for key in fails:
         run = db.get_run(key.partition(":")[2]) if key.partition(":")[2] else None
-        if run and run.get("status") not in STOPPED + ("publish_unknown",):   # QF-187: an unanswered upload keeps its question
-            counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # "Review timed out" of an earlier release too
+        # QF-187: an unanswered upload keeps its question
+        if run and run.get("status") not in STOPPED + ("publish_unknown",):
+            # "Review timed out" of an earlier release too
+            counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)
     try:
         counts["resolved"] += resolve_events(db)
     except Exception as err:  # noqa: BLE001 - an event item left open is dismissed by hand, as before

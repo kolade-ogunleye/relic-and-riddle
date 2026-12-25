@@ -75,7 +75,7 @@ def test_a_resent_review_is_not_swept_by_its_first_delivery_time(db):
     assert bot.cleanup_stale_approvals() == 0
     with db._conn() as conn:
         conn.execute("UPDATE approvals SET created_at=? WHERE run_id='run_s'", (old,))
-    assert bot.cleanup_stale_approvals() == 1 and "No decision" in notices[-1]   # and it says so, with Resend
+    assert bot.cleanup_stale_approvals() == 1 and "Older reviews" in notices[-1]   # and it says where it stands
 
 
 def test_an_approve_is_acted_on_once_however_many_waits_see_it(db, tmp_path):
@@ -168,31 +168,6 @@ def test_an_interrupted_approve_with_nothing_booked_is_acted_on(db, tmp_path):
     me = _coordinator(db, SimpleNamespace(wait_for_decision=lambda run_id, seconds, **kw: "approved"))
     main.PipelineCoordinator._decide_review(me, "run_int", lambda d: acted.append(d) or {})
     assert acted == ["approved"]
-
-
-def test_every_reminder_a_wait_sent_is_removed(db):
-    from src.telegram_bot import TelegramApprovalBot
-    topic = db.list_all_topics()[0]["id"]
-    db.create_run("run_rem", topic)
-    db.record_approval("run_rem", topic, 13)
-    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
-    sent, deleted, polls = [], [], [0]
-    bot.notify = lambda text, **kw: sent.append(text) or (500 + len(sent))
-    bot._delete_soon = lambda mid: deleted.append(mid)
-    bot.background_polling = True
-    real = db.get_approval
-
-    def approval(run_id):
-        polls[0] += 1
-        if polls[0] == 3:
-            db.record_approval("run_rem", topic, 14)                # brought down again: a second reminder follows
-        if polls[0] == 6:
-            db.update_approval_decision("run_rem", "approved", decided_by="test")
-        return real(run_id)
-    db.get_approval = approval
-    assert bot.wait_for_decision("run_rem", 600, poll_interval=0, reminder_after=0) == "approved"
-    reminders = [500 + i + 1 for i, t in enumerate(sent) if t.startswith("⏰")]
-    assert len(reminders) == 2 and set(reminders) <= set(deleted)
 
 
 def test_an_approve_the_release_gate_refuses_is_settled_not_retried(db, tmp_path):

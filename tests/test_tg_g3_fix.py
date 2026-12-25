@@ -9,9 +9,10 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from src import credits, image_review
+from src import config, credits, image_review
 from src.control import make_command_handler
 from src.telegram_bot import TelegramApprovalBot
+from src.telegram_images import review_digest
 from tests import test_qf172_music_removal as qf172
 
 
@@ -20,13 +21,16 @@ class Chat:
 
     def __init__(self, db, monkeypatch):
         self.bot = TelegramApprovalBot(db=db, bot_token="fixture", chat_id="11", approver_ids={"11"})
-        self.cards = []
+        self.cards, self.answers = [], []
         self.update = 0
 
         def post(url, **kwargs):
             data = kwargs.get("data") or kwargs.get("json") or {}
             message_id = data.get("message_id") or len(self.cards) + 100
-            text = data.get("text") or data.get("caption")
+            text = data.get("text") or data.get("caption") or data.get("rich_message")
+            if url.endswith("answerCallbackQuery"):
+                self.answers.append(data.get("text") or "")
+                text = None
             if "media" in data:
                 media = json.loads(data["media"]) if isinstance(data["media"], str) else data["media"]
                 text = media.get("caption")
@@ -75,7 +79,8 @@ def button(card, label):
 
 # ---------------------------------------------------------------------------------------------------- photos
 @pytest.fixture
-def pictures(db, tmp_path):
+def pictures(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
     directory = tmp_path / "01_topic"
     directory.mkdir()
     rows = []
@@ -83,7 +88,8 @@ def pictures(db, tmp_path):
         name = f"tile-{i + 1}.png"
         Image.new("RGB", (48, 36), (i * 24, 30, 90)).save(directory / name)
         rows.append({"file": name, "title": f"Tile {i + 1}", "license": "CC BY 4.0",
-                     "source_url": f"https://example.org/photo/{i}", "artist": "Archive"})
+                     "source_url": f"https://example.org/photo/{i}", "artist": "Archive",
+                     "license_url": "https://creativecommons.org/licenses/by/4.0/"})
     credits.save_credits(directory, {"reviewed": False, "images": rows})
     sent = []
 
@@ -96,10 +102,8 @@ def pictures(db, tmp_path):
 
 
 def _copied(pictures, verb="drop"):
-    _, handler, sent = pictures
-    handler("photos", "1 review")
-    return next(b["copy_text"]["text"] for row in sent[-1][2] for b in row
-                if "copy_text" in b and f" {verb} " in b["copy_text"]["text"])
+    """The typed command for the set as it stands now."""
+    return f"/photos 1 {verb} @{review_digest(pictures[0])} "
 
 
 def _verdict(n):
@@ -110,7 +114,7 @@ def _verdict(n):
 def test_background_screening_during_a_telegram_drop_keeps_the_drop_and_its_undo(pictures, db, monkeypatch):
     """S1: a screening that loaded the set before the operator's Drop saved the dropped row back over it, and the
     Drop's Undo then said it was unavailable."""
-    directory, handler, sent = pictures
+    directory, handler, _ = pictures
     chat = Chat(db, monkeypatch)
     command = _copied(pictures) + "2"
     dropped = directory / "tile-2.png"
@@ -130,9 +134,7 @@ def test_background_screening_during_a_telegram_drop_keeps_the_drop_and_its_undo
     assert all(r["vision_review"]["shows_topic"] == "yes" for r in record["images"])
     assert not dropped.exists()
 
-    chat.type(handler, "/photos 1 review")   # Undo stays reachable from the reopened set's sheet too
     undo = button(receipts[0], "Undo drop")["callback_data"]
-    assert [b["callback_data"] for row in sent[-1][2] for b in row if b["text"] == "Undo drop"] == [undo]
     restored = chat.tap(handler, undo)
     assert "Restored 1 photo" in restored[0]
     assert dropped.read_bytes() == image
@@ -186,19 +188,18 @@ def test_a_stale_drop_is_refused_when_one_sidecar_changes_in_place(pictures, db,
 def test_pictures_offers_fetch_and_upload_for_a_topic_without_a_photo_set(db, tmp_path, monkeypatch):
     """S2: a registered topic with no credit ledger opened Pictures to an error; Fetch and Upload were behind it."""
     from src import telegram_images
-    # a curated search exists: Fetch can run (without one, the card offers Upload only: TG-G4 review S2-2)
+    # a curated search exists: Fetch can run (without one, the page offers Upload only: TG-G4 review S2-2)
     monkeypatch.setattr(telegram_images, "_image_queries", lambda: {"02_topic": {"queries": ["q"]}})
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
     handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     chat = Chat(db, monkeypatch)
-    card = chat.tap(handler, "imagehelp:02_topic")
-    assert "Topic 2" in card[0] and "no fetched images" not in card[0]
-    callbacks = [b.get("callback_data", "") for row in card[1] for b in row]
-    assert any(c.startswith("fetchimages:02_topic") for c in callbacks)
-    assert "upload:02_topic" in callbacks
-    assert not any(c.startswith("review:") for c in callbacks)   # nothing to review yet
-    assert sum(c == "cdash:" for c in callbacks) == 1
-    typed = chat.type(handler, "/photos 2")
-    assert "Topic 2" in typed[0] and any(b.get("callback_data") == "upload:02_topic" for row in typed[1] for b in row)
+    for data in ("v2.pics:02_topic", "imagehelp:02_topic"):         # an earlier release's button opens the same page
+        card = chat.tap(handler, data)
+        assert "Topic 2" in card[0] and "No pictures yet" in card[0]
+        callbacks = [b.get("callback_data", "") for row in card[1] for b in row]
+        assert any(c.startswith("fetchimages:02_topic") for c in callbacks) and "upload:02_topic" in callbacks
+        assert not any(c.startswith("v2.use:") for c in callbacks)   # nothing to use yet
+        assert callbacks.count("cdash:") == 1
 
 
 # ---------------------------------------------------------------------------------------------------- footage
@@ -435,10 +436,9 @@ def _offline_row(directory):
     return row
 
 
-def _sheet_button(pictures, label):
-    _, handler, sent = pictures
-    handler("photos", "1 review")
-    return next(b for row in sent[-1][2] for b in row if b["text"] == label)
+def _use(pictures):
+    """The button "Use these pictures" as the topic's page draws it for the set as it stands now."""
+    return f"v2.use:01_topic@{review_digest(pictures[0])}"
 
 
 def test_approve_and_a_background_fetch_keep_an_offline_photos_credit(pictures, db, monkeypatch):
@@ -448,8 +448,8 @@ def test_approve_and_a_background_fetch_keep_an_offline_photos_credit(pictures, 
     directory, handler, _ = pictures
     row = _offline_row(directory)
     chat = Chat(db, monkeypatch)
-    approved = chat.tap(handler, _sheet_button(pictures, "✅ Approve")["callback_data"])
-    assert "Approved" in approved[0]
+    chat.tap(handler, _use(pictures))
+    assert chat.answers[-1].startswith("In use: 9 pictures")
     assert row in credits.load_credits(directory, include_missing=True)["images"]
     fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, 9, directory.parent)
     assert row in credits.load_credits(directory, include_missing=True)["images"]
@@ -476,7 +476,8 @@ def test_a_drop_tapped_during_a_background_fetch_is_refused_not_saved_over(pictu
     fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, 9, directory.parent)
     record = [r["file"] for r in credits.load_credits(directory, include_missing=True)["images"]]
     assert sorted(record) == sorted(p.name for p in directory.glob("tile-*.png"))   # every row has its file
-    assert "photo fetch or check for this topic is running" in replies[0][0] and "open the set again" in replies[0][0]
+    assert "photo fetch or check for this topic is running" in replies[0][0]
+    assert "open its pictures again" in replies[0][0]
     assert (directory / "tile-2.png").is_file()
     monkeypatch.setattr(photo_pool, "refresh", refresh)
     assert "Removed 1 photo" in chat.type(handler, _copied(pictures) + "2")[0]   # after the fetch, it applies
@@ -502,21 +503,14 @@ def test_undoing_two_drops_oldest_first_restores_the_original_order(pictures, db
     assert [r["file"] for r in credits.load_credits(directory)["images"]] == original
 
 
-def test_one_unreadable_photo_does_not_block_its_sheet(pictures, db, monkeypatch):
-    """A truncated file raised while the sheet was drawn, and no sheet was sent: the other photos could not be
-    reviewed. The sheet is sent with that tile named, and the tile can be dropped."""
-    directory, handler, sent = pictures
+def test_one_unreadable_photo_does_not_block_its_page(pictures, db, monkeypatch):
+    """A truncated file: the page still opens, says which picture cannot be shown, and it can be dropped."""
+    directory, handler, _ = pictures
     chat = Chat(db, monkeypatch)
     (directory / "tile-5.png").write_bytes((directory / "tile-5.png").read_bytes()[:40])   # truncated
-    before = len(sent)
-    chat.type(handler, "/photos 1 review")
-    assert len(sent) == before + 1                     # the sheet went out, naming the bad tile
-    # named as /photos names it, never by its file (r5 item 6: a file's number is not its sheet number)
-    assert f"Cannot be opened: photo {_tile_number(pictures, 'tile-5.png')}, " in sent[-1][1]
-    assert "tile-5.png" not in sent[-1][1]
-    with Image.open(directory / credits.CONTACT_SHEET) as drawn:
-        assert drawn.size[0] > 0
     number = _tile_number(pictures, "tile-5.png")
+    card = chat.tap(handler, "v2.pics:01_topic")
+    assert f" {number} · " in card[0] and "tile-5.png" not in card[0]
     assert "Removed 1 photo" in chat.type(handler, _copied(pictures) + number)[0]
     assert not (directory / "tile-5.png").exists()
     assert len(credits.load_credits(directory)["images"]) == 8
@@ -710,28 +704,28 @@ def test_approve_never_approves_photos_a_fetch_added_while_the_tap_waited(pictur
     wait was approved unseen."""
     directory, handler, _ = pictures
     chat = Chat(db, monkeypatch)
-    approve = _sheet_button(pictures, "✅ Approve")["callback_data"]
+    approve = _use(pictures)
     proc = _hold(directory, tmp_path, 2.0, add_after=0.5)    # adds a photo at 0.5 s, releases at 2 s
-    reply = chat.tap(handler, approve)
+    card = chat.tap(handler, approve)
     proc.wait()
     data = credits.load_credits(directory, include_missing=True)
-    assert "Images changed since this review" in reply[0] and not data.get("reviewed")
+    assert "nothing was approved" in chat.answers[-1] and not data.get("reviewed")
     assert "fetched-new.png" in [r["file"] for r in data["images"]]
-    assert any(b["text"] == "← Topic pictures" for row in reply[1] for b in row)
+    assert any(b["text"] == "← Pictures" for row in card[1] for b in row)
 
 
 def test_a_busy_approve_says_so_and_keeps_its_way_back(pictures, db, monkeypatch, tmp_path):
     """R7: a busy Approve lost "← Topic pictures"; R4: it says what happens, not "try again shortly"."""
     directory, handler, _ = pictures
     chat = Chat(db, monkeypatch)
-    approve = _sheet_button(pictures, "✅ Approve")["callback_data"]
+    approve = _use(pictures)
     proc = _hold(directory, tmp_path, 60)
     try:
-        reply = chat.tap(handler, approve)
+        card = chat.tap(handler, approve)
     finally:
         _release(proc)
-    assert "Nothing was approved" in reply[0] and "try again" not in reply[0].lower()
-    assert any(b["text"] == "← Topic pictures" for row in reply[1] for b in row)
+    assert "Nothing was" in chat.answers[-1] and "try again" not in chat.answers[-1].lower()
+    assert any(b["text"] == "← Pictures" for row in card[1] for b in row)
     assert not credits.load_credits(directory).get("reviewed")
 
 
@@ -805,7 +799,7 @@ def test_an_undo_kept_inside_its_window_is_honoured_after_the_window(pictures, d
 
 
 def test_busy_drop_and_keep_say_what_happens(pictures, db, monkeypatch, tmp_path):
-    """R4: a copied Drop or Keep is stale once the fetch adds photos: the refusal says to copy a new command."""
+    """R4: a copied Drop or Keep is stale once the fetch adds photos: the refusal says to open the pictures again."""
     directory, handler, _ = pictures
     chat = Chat(db, monkeypatch)
     drop, keep = _copied(pictures) + "2", _copied(pictures, "keep") + "3"
@@ -815,9 +809,9 @@ def test_busy_drop_and_keep_say_what_happens(pictures, db, monkeypatch, tmp_path
     finally:
         _release(proc)
     for reply in replies:
-        assert "Nothing was changed" in reply[0] and "copy a new command" in reply[0]
+        assert "Nothing was changed" in reply[0] and "open its pictures again" in reply[0]
         assert "try again" not in reply[0].lower()
-        assert any(b["text"] == "Open current set" for row in reply[1] for b in row)
+        assert any(b["text"] == "🖼 Its pictures" for row in reply[1] for b in row)
     assert (directory / "tile-2.png").is_file()
     assert not any(r.get("operator_keep") for r in credits.load_credits(directory)["images"])
 
@@ -905,14 +899,9 @@ def test_the_photo_undo_button_fits_telegram_at_the_longest_topic_reference(tmp_
         rows.append({"file": f"tile-{i + 1}.png", "title": f"Tile {i + 1}", "license": "CC BY 4.0",
                      "source_url": f"https://example.org/l/{i}", "artist": "Archive"})
     credits.save_credits(directory, {"reviewed": False, "images": rows})
-    sent = []
-    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets,
-                                   send_photo=lambda path, caption, buttons, **k: sent.append(buttons) or True)
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets)
     chat = Chat(db, monkeypatch)
-    chat.type(handler, "/photos 1 review")
-    drop = next(b["copy_text"]["text"] for row in sent[-1] for b in row
-                if "copy_text" in b and " drop " in b["copy_text"]["text"])
-    receipt = chat.type(handler, drop + "2")
+    receipt = chat.type(handler, f"/photos 1 drop @{review_digest(directory)} 2")
     undo = button(receipt, "Undo drop")["callback_data"]
     assert len(undo.split(":", 1)[1].split("@")[0]) == 21 and len(undo.encode()) < 64
     assert "Restored 1 photo" in chat.tap(handler, undo)[0]
@@ -998,12 +987,6 @@ def _kept_photo_undo(pictures, db, monkeypatch, tmp_path, handler=None):
     return chat, undo
 
 
-def _sheet_undo_buttons(pictures):
-    _, handler, sent = pictures
-    handler("photos", "1 review")
-    return [b["text"] for row in sent[-1][2] for b in row if "Undo" in b["text"]]
-
-
 def test_a_kept_photo_undo_runs_after_a_restart_and_says_so(pictures, db, monkeypatch, tmp_path):
     """K1: the kept Undo's waiter lived only in the bot process. After a restart nothing ran it and nothing said so,
     though its receipt promised "you are told here when it is done"."""
@@ -1017,7 +1000,7 @@ def test_a_kept_photo_undo_runs_after_a_restart_and_says_so(pictures, db, monkey
     _wait_for(said)
     assert said, "the kept Undo was never run after the restart"
     assert "Restored 1 photo" in said[0][0]
-    assert any(b.get("text") == "Open current set" for row in said[0][1] for b in row)
+    assert any(b.get("text") == "🖼 Its pictures" for row in said[0][1] for b in row)
     assert (directory / "tile-2.png").is_file()
     assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
     assert not list(directory.glob(".photo-drop-*"))
@@ -1031,7 +1014,6 @@ def test_a_kept_photo_undo_expires_a_day_after_its_window(pictures, db, monkeypa
     chat, undo = _kept_photo_undo(pictures, db, monkeypatch, tmp_path)
     back()
     _later(monkeypatch, 5 * 24 * 3600)
-    assert not _sheet_undo_buttons(pictures)        # the stale button is gone from the reopened sheet
     said = []
     handler = _restart(db, tmp_path, said)
     _wait_for(said)
@@ -1090,7 +1072,6 @@ def test_a_kept_undo_refused_for_good_leaves_no_dead_button_or_leftovers(picture
     else:
         assert "dropped photo are preserved" in said[0] and list(directory.glob(".photo-drop-*.zip"))
         _later(monkeypatch, 11 * 60)                                # the receipt lapses with its normal window
-    assert not _sheet_undo_buttons(pictures)
     assert "Restored" not in chat.tap(handler, undo)[0]
     assert Image.open(directory / "tile-2.png").getpixel((0, 0)) == (1, 255, 1)   # the new photo is untouched
 
@@ -1273,7 +1254,7 @@ def test_a_photo_undo_tapped_while_the_topic_is_producing_is_kept_until_the_run_
     reply = chat.tap(handler, undo)                     # inside its window, while the run makes the video
     back()
     assert "your Undo is kept; you'll be told here when it runs" in reply[0]
-    assert any(b.get("text") == "Open current set" for row in reply[1] for b in row)
+    assert any(b.get("text") == "🖼 Its pictures" for row in reply[1] for b in row)
     _later(monkeypatch, 11 * 60)                        # the run outlasts the Undo window
     if waiter == "after a restart":
         said = []
@@ -1283,7 +1264,7 @@ def test_a_photo_undo_tapped_while_the_topic_is_producing_is_kept_until_the_run_
     _run_ends(db)
     _wait_for(said, seconds=30)
     assert said and "Restored 1 photo" in said[0][0]
-    assert any(b.get("text") == "Open current set" for row in said[0][1] for b in row)
+    assert any(b.get("text") == "🖼 Its pictures" for row in said[0][1] for b in row)
     assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
     assert (directory / "tile-2.png").is_file() and not list(directory.glob(".photo-drop-*"))
 

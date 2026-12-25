@@ -246,7 +246,7 @@ def test_the_typed_forms_reach_the_subject_command():
     assert normalise_command("photos", "subject 4 Las Médulas") == ("photosubject", "4 Las Médulas")
     assert "/photos 4 subject Page title" in help_text("Pictures and media")
     from src.telegram_ui import NOT_REPLAYABLE, SCREENS
-    assert SCREENS["photosubject"][2] == "imagepick:0" and "photosubject" in NOT_REPLAYABLE
+    assert SCREENS["photosubject"][2] == "cimages:" and "photosubject" in NOT_REPLAYABLE
     from src.telegram_bot import SLOW_COMMANDS
     assert "photosubject" in SLOW_COMMANDS   # it asks Wikidata: a job, never the bot's own thread
 
@@ -272,17 +272,15 @@ def _text(reply):
 
 def test_the_operator_sets_the_page_and_the_card_shows_it(host_topic):
     queries, handler = host_topic
-    card, buttons = handler("photos", "1")
-    assert "📖 Subject page: The Rust-Proof Iron Pillar of Delhi" in card   # the wrong page, plain to see
-    copy = [b["copy_text"]["text"] for row in buttons for b in row if "copy_text" in b]
-    assert copy == ["/photos 01_topic subject "]
+    from src.telegram_images import subject_line
+    assert subject_line("01_topic", 1) == ("📖 Subject page: The Rust-Proof Iron Pillar of Delhi", True)   # on its page
     reply = _text(handler("photos", "1 subject Iron pillar of Delhi"))
     assert "Subject page set" in reply and "Iron pillar of Delhi" in reply
     spec = json.loads(queries.read_text(encoding="utf-8"))["01_topic"]
     assert spec["wikidata_title"] == "Iron pillar of Delhi" and spec["queries"] == ["Iron pillar of Delhi"]
     assert spec["shot_queries"][0]["query"] == "Iron pillar of Delhi overview"   # the plan drawn again
     assert spec["keywords"] == ["pillar of delhi", "qutb"]   # never "iron" or "pillar" alone (keyword_core: no "iron")
-    assert "📖 Subject page: Iron pillar of Delhi" in _text(handler("photos", "1"))
+    assert subject_line("01_topic", 1)[0] == "📖 Subject page: Iron pillar of Delhi"
 
 
 @pytest.mark.parametrize("page", ["Iron Pillar of Delhi's rust", "Mercury"])

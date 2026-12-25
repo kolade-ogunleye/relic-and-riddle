@@ -1957,7 +1957,7 @@ def pool_record(path) -> Any:
 # What a refused edit says (TG-G3 review R4): what is happening, that nothing changed and what to do next. A copied
 # Drop or Keep is stale once the fetch adds photos, so it never says "try again".
 POOL_BUSY = ("A photo fetch or check for this topic is running (it can take a few minutes). Nothing was changed. "
-             "When it finishes the sheet is renumbered: open the set again and copy a new command.")
+             "When it finishes, its numbers may be others: open its pictures again first.")
 POOL_BUSY_APPROVE = ("A photo fetch or check for this topic is running (it can take a few minutes). Nothing was "
                      "approved. When it finishes, open the set again: it may hold new photos to look at first.")
 KEPT_UNDO_HOURS = 24   # a kept Undo (photo, film, clip) is honoured up to its window plus this, then expires
@@ -2086,9 +2086,10 @@ def sheet_order(topic_dir: Path, images: List[Dict[str, Any]],
     return sorted(present, key=place) or images
 
 
-def set_rows(topic_dir: Path, data: Dict[str, Any], ordered: bool = True) -> List[Dict[str, Any]]:
-    """The set's pictures and those switched off, each in its place: what the numbers of a topic's page, of /photos N and
-    of a check's words ("photo 3, …") all count (picture_set). `ordered` False: as they are stored, not by number."""
+def set_rows(topic_dir: Path, data: dict[str, Any], ordered: bool = True) -> list[dict[str, Any]]:
+    """The set's pictures and those switched off, each in its place: what the numbers of a topic's page, of /photos N
+    and of a check's words ("photo 3, …") all count (picture_set). `ordered` False: as they
+    are stored, not by number."""
     rows = list(_present_images(topic_dir, data.get("images") or []))
     inside = {r["file"] for r in rows}
     off = [r for r in data.get("rejected_by_review") or [] if isinstance(r, dict) and r.get("operator_off") is True
@@ -2528,7 +2529,7 @@ def _keep_images(topic_dir: Path, numbers: list[int], revision: str, keep: bool)
 
 # ---------------------------------------------------------------- restore what the automatic review dropped
 # Stability release, row A3 (2026-12-18): a photo the vision review dropped was never fetched again and had no way
-# back (only an operator Drop has an Undo). /photos N restore lists them; the chosen ones return as kept by you.
+# back. They stand at the end of the topic's page, where one tap switches one on (picture_set).
 def review_dropped(topic_dir: Path) -> list[dict[str, Any]]:
     """The rows the automatic review dropped (not an operator Drop) whose file is on this host and not in the set,
     in stored order, each once: the numbering of the dropped photos' sheet."""
@@ -2547,44 +2548,6 @@ def review_dropped(topic_dir: Path) -> list[dict[str, Any]]:
         taken.add(name)
         out.append(row)
     return out
-
-
-def dropped_revision(topic_dir: Path, rows: list[dict[str, Any]]) -> str:
-    """The dropped photos' sheet as shown: its rows and their file bytes (a restore names this, as Keep its sheet's)."""
-    manifest = [Path(topic_dir).name, [(row, sha256_file(Path(topic_dir) / row["file"])) for row in rows]]
-    return hashlib.sha256(json.dumps(manifest, sort_keys=True, default=str).encode()).hexdigest()[:32]
-
-
-def restore_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
-    """Put photos the automatic review dropped back into the set, chosen by their number on the dropped photos'
-    sheet `revision`, as kept by you: the review never drops a kept photo. The approval is left as it is."""
-    with pool_lock(topic_dir):
-        rows = review_dropped(topic_dir)
-        if not revision or revision != dropped_revision(topic_dir, rows):
-            raise StalePhotoSelection(STALE_PHOTOS)
-        if not numbers or any(not 1 <= n <= len(rows) for n in numbers):
-            raise ValueError(f"Numbers must be between 1 and {len(rows)}.")
-        chosen = {rows[n - 1]["file"] for n in numbers}
-        held = [f"{dropped_name(n, rows[n - 1])} ({rights_gap(rows[n - 1])})"
-                for n in sorted(set(numbers)) if rights_gap(rows[n - 1])]
-        credits = load_credits(topic_dir, include_missing=True)
-        back = {}
-        for row in credits.get("rejected_by_review") or []:
-            if isinstance(row, dict) and row.get("file") in chosen and not row.get("operator_drop"):
-                back.setdefault(row["file"], {**row, "operator_keep": True})
-        credits["rejected_by_review"] = [row for row in credits.get("rejected_by_review") or []
-                                         if not (isinstance(row, dict) and row.get("file") in back
-                                                 and not row.get("operator_drop"))]
-        credits["images"] += list(back.values())
-        credits["photo_edit"] = revision
-        save_credits(topic_dir, credits)
-        from .image_review import readiness_text
-        images = _present_images(topic_dir, credits["images"])
-        count = len(back)
-        return (f"Restored {count} photo{'s' if count != 1 else ''} to the set, kept by you. "
-                + (f"Held back for rights, so a video may not use {'it' if len(held) == 1 else 'them'}: "
-                   + "; ".join(held) + ". " if held else "")
-                + readiness_text(images) + "." + _refresh_photo_sheet(topic_dir, images))
 
 
 def dropped_name(number: int, row: dict[str, Any]) -> str:

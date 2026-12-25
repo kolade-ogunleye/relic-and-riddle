@@ -180,9 +180,8 @@ def test_an_operator_approval_says_when_the_video_cannot_use_the_set(tmp_path):
 
 
 def test_the_screens_count_as_the_video_counts(db, tmp_path):
-    from src.control import make_command_handler, review_caption
-    _pool(tmp_path / "t1", ["topic", "topic", "context", "context", "context", "context"], reviewed=True)
-    caption = review_caption(tmp_path / "t1")
-    assert "short for a video" in caption and "has 4, needs at least 9 usable pictures" in caption
-    listing = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)("images", "")
-    assert "0 approved" in listing and "has 4, needs at least 9 usable pictures" in listing
+    from src.control import make_command_handler
+    topic = db.list_all_topics()[0]["id"]
+    _pool(tmp_path / topic, ["topic", "topic", "context", "context", "context", "context"], reviewed=True)
+    listing, _ = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)("images", "")
+    assert "<b>1</b>. Topic 1 · ⛔ 4 of 9" in listing

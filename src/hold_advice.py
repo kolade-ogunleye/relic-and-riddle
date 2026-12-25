@@ -24,22 +24,24 @@ FAILED = "failed"   # a run the release gate failed or blocked: its item, its De
 SURFACES = (REVIEW, BOOKED, FAILED)
 
 # ---------------------------------------------------------------- the canonical advice, as the producers write it
+# Word for word as every release has written it: a report stored by an earlier one is read with it too ("Regenerate" is
+# the button New version of today).
 # src/credits.py, credit_reach_problems: a credit that fits once the credits are written again (QF-126b) ...
 FIT_LINKS = " (re-send or any Edit)"
 FIT_WRITE = ("While it waits for review, re-send the review or save any Edit to write them; a post already approved "
              "or booked needs a new version, which is written with them.")
 # ... credits that do not fit the text (QF-126) ...
-SHORTEN = "Shorten the text so they fit (Edit, for a caption), or a New version with fewer photos that need a credit."
-SHORTEN_LIMIT = ("Shorten it (Edit, for a caption) or a New version with fewer photos that need a credit: a credit is "
+SHORTEN = "Shorten the text so they fit (Edit, for a caption), or Regenerate with fewer photos that need a credit."
+SHORTEN_LIMIT = ("Shorten it (Edit, for a caption) or Regenerate with fewer photos that need a credit: a credit is "
                  "never shortened or left out.")
 # ... and, in incomplete_credit, an author the source names that the credit does not print.
-AUTHOR_REGENERATE = ", or a New version without this photo"
+AUTHOR_REGENERATE = ", or Regenerate without this photo"
 # src/release.py: a credit line with a link, address, handle or hashtag (QF-42) ...
-CREDIT_LINES = "Edit the text or order a New version: either rewrites the credit lines."
+CREDIT_LINES = "Edit the text or Regenerate: either rewrites the credit lines."
 # ... and captions shown faster than they are read (QF-88).
 CAPTION_RATE = "Re-render: the caption timing must hold them longer."
 # ... and word timings no voice could speak (rc-wordtiming): a render keeps the voiceover, so it is voiced again (U-27).
-REVOICE = "New version with the reason Voice: the voiceover is made again."
+REVOICE = "Regenerate with the reason Voice: the voiceover is made again."
 
 # src/picture_qa.py, src/audio_qa.py and src/release.py: the picture, sound and colour holds whose remedy is a new
 # render (QF-10, QF-11, QF-88; UI-01h round 2). The found facts and the diagnosis before them are kept word for word.
@@ -96,7 +98,7 @@ PHRASES: dict[str, dict[str, str]] = {
                 "or left out.",
     },
     AUTHOR_REGENERATE: {
-        REVIEW: AUTHOR_REGENERATE,
+        REVIEW: ", or a New version without this photo",
         BOOKED: ", or leave this photo out of a new version",
         FAILED: ", or leave this photo out of a new render",
     },
@@ -111,7 +113,7 @@ PHRASES: dict[str, dict[str, str]] = {
         FAILED: "A new render must hold them longer.",
     },
     REVOICE: {
-        REVIEW: REVOICE,
+        REVIEW: "New version with the reason Voice: the voiceover is made again.",
         BOOKED: "A new version must be voiced again (reason Voice).",
         FAILED: "It must be voiced again (reason Voice).",
     },
@@ -126,7 +128,7 @@ PHRASES: dict[str, dict[str, str]] = {
     DROPOUT: _render_phrases("check the voice and the music there in a new render"),
     GRAPHIC_COLOURS: _render_phrases(": a new render needs an accent clear of them"),
     RERENDER: _render_phrases("A new render is needed"),
-    AI_LABEL_RERENDER: {REVIEW: "New version makes one that labels it.", BOOKED: "A new version labels it.",
+    AI_LABEL_RERENDER: {REVIEW: "A new version labels it.", BOOKED: "A new version labels it.",
                         FAILED: "A new render labels it."},
 }
 

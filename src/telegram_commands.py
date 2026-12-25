@@ -22,9 +22,9 @@ GROUPS = {
         ("ideas", "Topic ideas · research · waiting · unesco"),
     ],
     "Pictures and media": [
-        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 upload · 4 restore · 4 subject Page title · "
-                   "[Use the sheet to keep or drop photos. Restore puts back photos the automatic review dropped. "
-                   "Subject names the topic's English Wikipedia page, which its photos are checked against.]"),
+        ("photos", "A topic's pictures · 4 · 4 fetch · 4 upload · 4 drop 8 9 · 4 keep 8 9 · 4 subject Page title · "
+                   "[Tap under a picture to switch it on or off. The numbers are those of its page. "
+                   "Subject names the topic's English Wikipedia page, which its pictures are checked against.]"),
         ("covers", "Preview a video's cover and profile-grid tile · 4"),
         ("music", "Documentary music · find · review · library"),
         ("footage", "Archive film and your clips · 4 · 4 find · [Open the topic’s film sheet to check the source and licence, "

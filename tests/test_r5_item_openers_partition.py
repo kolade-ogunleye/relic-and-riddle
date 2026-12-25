@@ -29,8 +29,8 @@ def clean_chat(monkeypatch):
 # The buttons that act: tapping one decides, records or starts something, so its item closes once it is done (or
 # says why not). Named one by one: a key in neither set fails test_every_item_button_opens_or_acts.
 ACTS = {
-    # the review card's decisions and their reasons, and the Undo of one
-    "approve", "reject", "regen", "rejres", "keepit", "cancel", "rsn", "undoappr", "undorej", "whytext",
+    # a reason on an earlier release's card
+    "rsn", "whytext",
     # posting: post, book, retry, cancel and move a booking, the platform fixes, a new version
     "pubok", "pubno", "simpub", "promote", "postnow", "resend", "rerender", "newversion", "rebook", "fbcaptions",
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
@@ -40,7 +40,7 @@ ACTS = {
     # jobs: Yes, cancel and Keep running answer Cancel job's question
     "jobok", "jobkeep",
     # photos, film, music, covers: a decision on the set or a search that stores what it finds
-    "imgok", "imgcancel", "phundo", "fetchimages", "filmfind", "filmundo", "mfetch", "mkeep", "mdel", "cov", "covlock",
+    "phundo", "fetchimages", "filmfind", "filmundo", "mfetch", "mkeep", "mdel", "cov", "covlock",
     "uploadcancel", "uploadlic", "uploadnew", "uploadown",
     # rc87: /photos N subject sets the page a topic's photos are checked against (typed; never an item's button)
     "photosubject",
@@ -52,7 +52,7 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "pickbump", "pickdrop", "postreal", "restore", "review", "runstop", "shfind", "upload"]
+           "pickbump", "pickdrop", "postreal", "runstop", "shfind", "upload"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
@@ -67,7 +67,7 @@ def _item_buttons() -> set[str]:
         for pattern in _PATTERNS:
             keys |= set(re.findall(pattern, text))
     tb = telegram_bot
-    keys |= (set(tb.ACTIONS) | tb.PANEL_ACTIONS | tb.ONE_SHOT | tb.SAY_THEIR_OUTCOME | tb.DONE_ON_DELIVERY
+    keys |= (tb.PANEL_ACTIONS | tb.ONE_SHOT | tb.SAY_THEIR_OUTCOME | tb.DONE_ON_DELIVERY
              | tb.CLOSE_THEIR_ITEM | tb.PROPOSAL_DECISIONS | tb.JOB_TAPS | tb.DELETE_FIRST | tb.EDIT_IN_PLACE
              | tb.NUDGE_REPLIES | telegram_ui.NOT_REPLAYABLE)
     return {k for k in keys if not telegram_ui.replayable(f"{k}:x") and k not in telegram_ui.PANEL_KINDS}
@@ -75,9 +75,8 @@ def _item_buttons() -> set[str]:
 
 def test_the_scan_finds_the_buttons_it_is_meant_to_sort():
     found = _item_buttons()
-    assert {"fbtedit", "fbtask", "fbpask", "shfind", "review", "mreview", "jobcancel", "postreal", "approve",
-            "unqueue"} <= found
-    assert not {"cposts", "cpost", "chist", "imagehelp", "n", "rvshow"} & found   # screens and panel controls
+    assert {"fbtedit", "fbtask", "fbpask", "shfind", "mreview", "jobcancel", "postreal", "unqueue"} <= found
+    assert not {"cposts", "cpost", "chist", "n", "rvshow"} & found   # screens and panel controls
 
 
 def test_every_item_button_opens_or_acts():
@@ -104,7 +103,6 @@ def test_an_action_runs_as_an_items_action(callback):
 
 @pytest.mark.parametrize("callback, opens", [
     ("mreview:", True), ("mreview:undo 7f3a", False),               # Review waiting opens; Undo removal acts
-    ("restore:k1", True), ("restore:k1 @r2 3 5", False),            # Dropped by review opens; a numbered restore acts
     ("ytshort:k1", True), ("ytshort:k1:t0k3n", False),              # bare: asks Post Short now? first; confirmed: posts
 ])
 def test_a_key_that_both_opens_and_acts_is_read_with_its_arguments(callback, opens):
@@ -190,12 +188,11 @@ def test_a_job_results_review_buttons_leave_its_item_open(db, monkeypatch):
     monkeypatch.setattr(bot, "update_navigation_target", lambda *a, **k: False)   # the screen was left meanwhile
     bot.start_operator_job("Fetching images", lambda: None, "fetchimages:k1", navigation=(60, False, 0))
     result = ("🖼 <b>Photos fetched</b>\n12 eligible photos for <b>Petra</b>; review them before a video uses them.",
-              [[{"text": "🖼 Review the set", "callback_data": "review:k1"}],
-               [{"text": "← Topic pictures", "callback_data": "imagehelp:k1"}],
+              [[{"text": "🖼 See its pictures", "callback_data": "v2.pics:k1"}],
                [{"text": "Review waiting", "callback_data": "mreview:"}]])
     captured["complete"]({"id": "j9", "state": "completed"}, result)
     item = next(i for i in notifications.open_items(db) if i["dedupe_key"] == "job:j9")
-    for prefix in ("review:", "mreview:"):
+    for prefix in ("mreview:",):
         _tap_action(bot, item, prefix, lambda a, r: ("🖼 <b>Review</b>", [[{"text": "Keep", "callback_data": "jobs:"}]]))
         assert notifications.get(db, item["id"])["state"] == notifications.OPEN, prefix
 

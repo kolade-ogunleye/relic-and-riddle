@@ -121,7 +121,8 @@ def test_the_rebuild_never_calls_show_dashboard_and_only_the_renderer_rebuilds(d
 
 
 def test_a_rebuild_beside_a_dashboard_tap_and_a_review_page_turn_never_deadlocks(db, tmp_path, monkeypatch):
-    """rc93: thread C opens the waiting review. Round 2's lock order (telegram_layout: _rebuild_lock -> _dashboard_lock -> Layout._lock -> the review panel's
+    """rc93: thread C opens the waiting review. Round 2's lock order (telegram_layout: _rebuild_lock ->
+    _dashboard_lock -> Layout._lock -> the review panel's
     lock), with real threads: thread A re-posts the layout and is held inside the send of the dashboard's copy;
     thread B draws the dashboard (a tap) and thread C turns the review panel's page meanwhile. All three finish,
     one copy per panel stays, and the tap and the page turn land on the new copies, not on the old ones."""

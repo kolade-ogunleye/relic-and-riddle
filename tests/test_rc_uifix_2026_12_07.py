@@ -92,8 +92,7 @@ def back_labels(fake, mid):
     ("/help", "chelp:Topics", None),             # seen: /help → Topics said "← Reviews"; a Help page replaces Help
     ("/music", "mlibrary:", "← Music"),          # seen: /music → Approved tracks said "← Jobs"
     ("/status", "canalytics:", "← Status"),      # seen: /status → Audience said "← Music library"
-    ("/photos", "imagepick:", "← Pictures"),     # seen: /photos → Photo sets said "← Slots"
-], ids=["posts", "help", "music", "status", "photos"])
+], ids=["posts", "help", "music", "status"])
 def test_d04_a_typed_command_starts_the_back_trail_so_the_next_screen_goes_back_to_it(db, monkeypatch, typed_text,
                                                                                       tapped, came_back_to):
     from src.telegram_ui import SCREENS
@@ -167,9 +166,9 @@ def test_d06_covers_profile_grid_tile_opens_on_the_first_tap(
 def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_and_the_layout_order_holds(
         db, tmp_path, monkeypatch):
     """"message to edit not found" on the dashboard's picture (cleared from the chat meanwhile): the tile is sent fresh
-    as the panel, never "Could not open Covers". With a progress and a review panel below the dashboard, the fresh
-    picture is never left under them (S-2): they are posted again below it, in the layout's order (notifications,
-    dashboard, progress, review), and their old copies go."""
+    as the panel, never "Could not open Covers". With a progress panel below the dashboard, the fresh
+    picture is never left under it (S-2): it is posted again below, in the layout's order (notifications, dashboard,
+    progress), and its old copy goes."""
     from PIL import Image
 
     from src.control import make_command_handler
@@ -208,11 +207,11 @@ def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_and_the_la
     assert not any("Could not open" in json.dumps(d, ensure_ascii=False) for _, d in fake.calls)
     after = layout()
     assert after[0] == before[0]                                          # the pinned panel stays
-    assert after == sorted(after), after                                  # notifications, dashboard, progress, review
-    assert after[1] == fresh and after[2] != before[2] and after[3] != before[3]
+    assert after == sorted(after), after                                  # notifications, dashboard, progress
+    assert after[1] == fresh and after[2] != before[2]
     gone = set(fake.deleted) | {int(m) for meth, d in fake.calls if meth == "deleteMessages"
                                 for m in json.loads(d["message_ids"])}
-    assert {before[2], before[3]} <= gone                                 # the old copies above it went
+    assert before[2] in gone                                              # the old copy above it went
 
 
 # ------------------------------------------------------------------------------------------------ D-01
@@ -327,7 +326,7 @@ def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, t
 
 
 # ------------------------------------------------------------------------------------------------ D-03
-def test_d03_status_and_the_dashboard_count_a_timed_out_review_the_same_way(db, tmp_path, monkeypatch):
+def test_d03_status_and_the_dashboard_count_the_same_reviews(db, tmp_path, monkeypatch):
     """Seen: Status "Waiting for your review: 0" while the dashboard said "Reviews (1)" for a timed-out review. Both
     count with control.reviews_waiting now: the tapped Status says 1 and names it, as the dashboard's button does."""
     from test_ui01b_dashboard_in_place import a_pending_review
@@ -340,16 +339,16 @@ def test_d03_status_and_the_dashboard_count_a_timed_out_review_the_same_way(db, 
     a_pending_review(db, tmp_path, "run_lapsed", expires=1_900_000_000.0)
     assert db.mark_review_stale("run_lapsed")                              # its window passed: timed out
     dash = bot.show_dashboard()                                             # the real dashboard
-    reviews = [b["text"] for row in rows(fake, dash) for b in row if b["callback_data"] == "creviews:"]
-    assert reviews == ["🎬 Reviews (2)"]
+    reviews = [b["text"] for row in rows(fake, dash) for b in row if b["callback_data"].startswith("rvshow:")]
+    assert reviews == ["🎬 Open the review (1)"]
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
     press(bot, "cstat:", dash, handler, 40)
     status = fake.messages[bot._current_panel(dash)]["text"]
-    assert "• Waiting for your review: 2" in status
+    assert "• Waiting for your review: 1" in status
     named = {run: html.escape(db.run_label(run)) for run in ("run_waits", "run_lapsed")}
-    assert f"◦ {named['run_waits']}\n" in status and f"◦ {named['run_lapsed']} · timed out" in status
-    pending, timed_out = control.reviews_waiting(db)                        # the one helper both count with
-    assert [p["run_id"] for p in pending] == ["run_waits"] and [r["run_id"] for r in timed_out] == ["run_lapsed"]
+    assert f"◦ {named['run_waits']}\n" in status and f"◦ {named['run_lapsed']}" not in status
+    assert [p["run_id"] for p in control.reviews_waiting(db)] == ["run_waits"]   # the one list both count with
+    assert [r["run_id"] for r in db.timed_out_reviews()] == ["run_lapsed"]       # rc93: under Older reviews
 
 
 # ------------------------------------------------------------------------------------------------ D-05

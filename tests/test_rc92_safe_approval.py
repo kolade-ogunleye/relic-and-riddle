@@ -94,6 +94,25 @@ def chat(db, tmp_path, monkeypatch):
     return lambda *runs, **kw: Chat(db, tmp_path, monkeypatch, *runs, **kw)
 
 
+def test_the_next_tap_is_answered_while_a_slow_page_still_opens(chat):
+    """F12: one light consumer. By order, not the clock: the page's work cannot finish until the poll has returned."""
+    import threading
+    c = chat("one")
+    checked, finished = threading.Event(), threading.Event()
+
+    def slow(command, args):
+        checked.wait(60)
+        finished.set()
+        return "status"
+    c.handler = slow
+    try:
+        poll(c, "cstat:", f"{LABEL}:1")
+        assert not finished.is_set() and "This is only a label." in answers(c.fake)
+    finally:
+        checked.set()
+    c.bot.drain()
+
+
 def book(db, run_id, minutes):
     due = datetime.now(UTC) + timedelta(minutes=minutes)
     db.update_run(run_id, "scheduled")
@@ -262,9 +281,13 @@ def test_the_bots_own_requests_report_what_moved(db, monkeypatch):
     assert time.time() - bot._chat_moved_at < 5
 
 
-def a_worker(db, monkeypatch, answer=None):
+def a_worker(db, monkeypatch, answer=None, chat=False):
     """The bot of a run's own process: its own object on the same database, its requests through the real _api."""
+    chats = telegram_bot._post
+
     def post(url, **kw):
+        if chat:
+            return chats(url, **kw)   # beside the bot, in its chat
         if answer is not None:
             return answer(url)
         return type("R", (), {"ok": True, "status_code": 200, "headers": {"content-type": "application/json"},
@@ -275,18 +298,21 @@ def a_worker(db, monkeypatch, answer=None):
 
 def test_what_a_runs_own_process_sends_or_deletes_starts_the_wait_again_and_its_redraws_do_not(chat, db, monkeypatch):
     c = chat("one")
-    worker = a_worker(db, monkeypatch)
-    for act, held in ((lambda: worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"}), True),
-                      (lambda: worker.delete_message(10 ** 6), True),
-                      (lambda: worker._api("editMessageText", data={"message_id": 10 ** 6, "text": "Step 2"}), False)):
-        act()
-        c.ahead = time.time() - c.start + 1                               # a second after it
-        still = c.bot.review._still({}, c.now())
-        assert (still < 3) is held
-        db.set_setting(review_panel.CHAT_MOVED, "0")
-    worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"})
-    c.ahead = time.time() - c.start + 1
-    assert c.tap(APPROVE) == review_panel.NOT_YET_MOVED and c.decision("one") == "pending"
+    worker = a_worker(db, monkeypatch, chat=True)
+    drawn = c.data(APPROVE)
+    sent = worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"})["message_id"]
+    c.ahead = time.time() - c.start + 1                                   # a second after it
+    assert c.bot.review._still({}, c.now()) < 3
+    assert APPROVE not in {code for row in c.codes() for code in row}     # rc93: Approve left before it arrived
+    assert "Not approved" in c.tap(drawn) and c.decision("one") == "pending"
+    db.set_setting(review_panel.CHAT_MOVED, "0")
+    worker._api("editMessageText", data={"chat_id": "100", "message_id": sent, "text": "Step 2"})
+    assert db.get_setting(review_panel.CHAT_MOVED) == "0"
+    worker.delete_message(sent)
+    assert float(db.get_setting(review_panel.CHAT_MOVED)) > c.start
+    c.ahead = time.time() - c.start + 4
+    c.tap(review_panel.WAKE)
+    assert "Not approved" in c.after(1).tap(APPROVE) and c.decision("one") == "pending"
     c.after(4).tap(APPROVE)
     assert c.decision("one") == "approved"
 
@@ -687,8 +713,10 @@ def test_every_button_drawn_is_known_and_no_typed_command_is_a_button():
 
 
 def test_every_rc89_button_is_known_or_old_and_every_new_code_starts_with_v2():
+    from src.picture_card import today
     assert len(RC89) > 150
-    assert {b for b in RC89 if old_button(b + ":1")} == telegram_bot.OLD_REVIEW   # they open their review
+    assert {b for b in RC89 if old_button(b + ":1")} == telegram_bot.OLD_REVIEW | {
+        b for b in RC89 if today(b + ":1") != b + ":1"}   # they open their review, or their pictures
     assert {b for b in telegram_ui.BUTTONS - RC89 if not b.startswith("v2.")} == set()
     from src.telegram_commands import normalise_command
     assert not [b for b in telegram_ui.BUTTONS - RC89 if not normalise_command(b, "1")[0].startswith("v2.")]

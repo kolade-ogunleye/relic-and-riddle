@@ -195,7 +195,7 @@ def test_images_slash_command_has_topic_actions(db, tmp_path):
     h = control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_message=lambda *a: True)
     text, buttons = h("images", "")
     actions = [b["callback_data"] for row in buttons for b in row]
-    assert "imagepick:0" in actions and "cdash:" in actions
+    assert "cimages:all" in actions and "cdash:" in actions
 
 
 def test_swipe_reply_preserves_run_from_buttons(db, monkeypatch):

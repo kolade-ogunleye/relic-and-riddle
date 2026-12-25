@@ -90,11 +90,8 @@ def test_other_waits_for_the_words_and_they_decide_the_script_is_revised(db, tmp
     fb = _coordinator(db, bot)._await_reason(run_id)
     assert fb["reason"] == "other" and "voiceover" in fb["text"] and 20 <= clock.now < 30   # ended when the words came
     assert main.revises_script(fb)                         # so _produce_and_publish revises, not keeps, the script
-    # The tapped chip said it would wait; the decided card then says what the new version redoes.
-    assert any("waits for your words" in t for t in _texts(calls))
-    plan = [t for t in _texts(calls) if "New version starting" in t][-1]
-    assert "Redoes the <b>script</b>" in plan and "Repeated phrases" in plan and f"[run {key}]" in plan
-    assert "✅ Reason:" in plan                            # still a reason card: a reply adds details
+    assert any("waits for your words" in t for t in _texts(calls))   # the tapped reason said so
+    assert "Redoes the <b>script</b>" in main.regeneration_plan(fb)
 
 
 def test_other_without_words_waits_only_the_bounded_time_then_keeps_the_script(db, tmp_path, monkeypatch):
@@ -107,7 +104,7 @@ def test_other_without_words_waits_only_the_bounded_time_then_keeps_the_script(d
     fb = _coordinator(db, bot)._await_reason(run_id)
     assert fb["reason"] == "other" and not fb.get("text")
     assert 6 + 10 <= clock.now <= REGEN_DETAIL_SECONDS + 9          # bounded, counted from the Regenerate tap
-    plan = [t for t in _texts(calls) if "New version starting" in t][-1]
+    plan = main.regeneration_plan(fb)
     assert "Keeps the <b>script word for word</b>" in plan and "needs them to say so" in plan
 
 
@@ -120,7 +117,7 @@ def test_a_specific_reason_does_not_wait_for_words(db, tmp_path, monkeypatch):
     fb = _coordinator(db, bot)._await_reason(run_id)
     assert fb["reason"] == "pictures" and clock.now == 3
     assert not any("waits for your words" in t for t in _texts(calls))
-    assert "Redoes the <b>pictures</b>" in [t for t in _texts(calls) if "New version starting" in t][-1]
+    assert "Redoes the <b>pictures</b>" in main.regeneration_plan(fb)
 
 
 def test_a_regeneration_started_long_after_the_tap_waits_only_briefly(db):
@@ -193,4 +190,4 @@ def test_the_blocked_card_lists_the_blocking_check_first(db):
     report = json.loads(FIXTURE.read_text(encoding="utf-8"))
     card = card_text({"title": "Trepanation", "narration_script": "Words. " * 200,
                                                  "caption": "c " * 400}, "run_trep_1", release=report)
-    assert card.index("Blocks it") < card.index("To look at, not blocking") and "accession" in card
+    assert card.index("Blocks it") < card.index("checks passed") and "accession" in card

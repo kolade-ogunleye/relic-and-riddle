@@ -22,7 +22,7 @@ def test_a_tap_that_starts_work_is_not_replayed_after_an_outage(db):
     db.set_setting(bot.LAST_POLL_KEY, f"{time.time() - 2 * 86400:.0f}")      # down for two days
     assert bot._offline_gap()
     assert bot._stale_tap("qrender:4") and bot._stale_tap("fetchimages:x") and bot._stale_tap("postnow:3")
-    assert not bot._stale_tap("approve:4") and not bot._stale_tap("cstat:") and not bot._stale_tap("chistory:1")
+    assert not bot._stale_tap("v2.ok:4:1:0:0") and not bot._stale_tap("cstat:") and not bot._stale_tap("chistory:1")
     assert not bot._offline_gap()                                               # it has polled since
 
 

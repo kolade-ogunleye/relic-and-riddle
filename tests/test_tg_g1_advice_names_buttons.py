@@ -34,7 +34,8 @@ def advice_names_its_buttons(text: str, buttons) -> None:
                                                                                      else [row])).lower()
     for action, pattern in ACTIONS.items():
         if re.search(pattern, words):
-            shown = labels + (" | open it again" if "open the review" in labels else "")   # it stands on the review it opens
+            # it stands on the review it opens
+            shown = labels + (" | open it again" if "open the review" in labels else "")
             assert re.search(pattern, shown) or action in shown, (
                 f"{action!r} is advised but not on the screen\n  words: {words[:300]}\n  buttons: {labels}")
 
@@ -229,7 +230,7 @@ def test_a_refused_reviews_resend_never_shows_on_the_next_review(chat):
 
 @pytest.mark.parametrize("clean", [True, False], ids=["clean-chat", "earlier-chat"])
 def test_the_timeout_notice_and_the_reviews_list_agree(chat, monkeypatch, clean):
-    """A timed-out review is decided after a resend, on the card it brings back: every surface says that."""
+    """A review that closed undecided can be opened again under Older reviews: every surface says so."""
     from src import notice_conditions
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", clean, raising=False)
     chat.review("rev_a")
@@ -242,11 +243,14 @@ def test_the_timeout_notice_and_the_reviews_list_agree(chat, monkeypatch, clean)
     chat.bot.notify = lambda text, **kw: said.append(text) or 1
     chat.bot.timeout_notice("rev_a")
     listed, rows = control.make_command_handler(chat.db, lambda: None, lambda: "")("creviews", "")
-    conditions = [c["body"] for c in notice_conditions.current(chat.db) if "timed out" in c.get("title", "").lower()]
-    for text in said + [listed] + conditions:
+    assert any(b["callback_data"].startswith("v2.older") for row in rows for b in row)
+    _, rows = control.older_reviews(chat.db)
+    assert not [c for c in notice_conditions.current(chat.db) if "timed out" in c.get("title", "").lower()]
+    for text in said + [listed]:
         words = re.sub(r"<[^>]+>", "", text).lower()
-        assert "open it again" in words and "reject it later" not in words and "or reject it" not in words, text
-    assert any(b["callback_data"].startswith(("resend:", "rvshow:")) for row in rows for b in row)   # the list resends it
+        assert ("older reviews" in words) is (text in said), text
+        assert "reject it later" not in words and "or reject it" not in words, text
+    assert any(b["callback_data"].startswith("v2.again:") for row in rows for b in row)   # its one button
 
 
 @pytest.mark.parametrize("booked", [True, False])

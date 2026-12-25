@@ -104,11 +104,11 @@ def counter_finished(timeout=30):
 # ------------------------------------------------------------------ the dashboard loses its Needs-you block
 def test_the_dashboard_keeps_production_and_drops_needs_you(db, tmp_path):
     from src.control import dashboard_text_and_buttons
-    a_pending_review(db, tmp_path)
+    run = a_pending_review(db, tmp_path)
     text, buttons = dashboard_text_and_buttons(db, "Thu 09:00", assets_dir=tmp_path)
     assert "Needs you" not in text and "Nothing needs you" not in text and "Last review" not in text
     assert "<b>Production</b>" in text and "<b>This month</b>" in text and "<b>Last 7 days</b>" in text
-    assert buttons[0] == [{"text": "🎬 Reviews (1)", "callback_data": "creviews:"}]   # still the way in
+    assert buttons[0] == [{"text": "🎬 Open the review (1)", "callback_data": f"rvshow:{db.run_key(run)}"}]
     flat = [b["text"] for row in buttons for b in row]
     assert not any(t.startswith(("🧭 Proposals", "🚀 Post for real", "🔁 ", "📰 Weekly")) for t in flat)
 
@@ -128,7 +128,7 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     assert counts["added"] >= 1
     [item] = open_by_key(db, "cond:reviews")
     assert item["section"] == "needs" and item["title"] == "Review ready" and item["emoji"] == "🎬"
-    assert item["actions"] == [{"text": "🎬 Reviews", "callback_data": "creviews:"}]
+    assert item["actions"] == [{"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key(run)}"}]
     # its short name and run head it (rc-notehead); the long label is said nowhere (D-01)
     assert item["body"].startswith("Decide by ") and item["subject"] == db.run_name(run) and item["run_id"] == run
     assert db.run_label(run) not in item["body"]
@@ -136,7 +136,7 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     # no Dismiss on a condition: it resolves itself
     notes().set_view(db, 1, item["id"], 1)
     _, rows = notes().render(db)
-    assert [b["text"] for b in rows[0]] == ["🎬 Reviews"]   # its action only: no Dismiss, and no Later (H2)
+    assert [b["text"] for b in rows[0]] == ["🎬 Open the review"]   # its action only: no Dismiss, and no Later (H2)
     with db._conn() as conn:
         conn.execute("UPDATE approvals SET decision = 'approved' WHERE run_id = ?", (run,))
     conditions().sync(db)

@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RACED = [
     "tests/test_ui01b_dashboard_in_place.py::test_the_weekly_digest_arrives_silently",
     "tests/test_ui01b_dashboard_in_place.py::test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again",
-    "tests/test_ui01e_review_panel.py::test_the_thirty_minute_reminder_alert_starts_with_its_alarm_clock",
+    "tests/test_rc93_review_close.py::test_it_rings_once_an_hour_before_whatever_restarts",
 ]
 
 HELD_COUNTER = '''

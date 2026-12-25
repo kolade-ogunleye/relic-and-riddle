@@ -38,11 +38,11 @@ def _buttons(fake, dash):
 def test_back_from_a_panel_opened_screen_never_redraws_a_screen_the_dashboard_was_not_showing(db, monkeypatch):
     """Audit flow Z8: a topic's pictures, then a fetch (a job's card over them), then a screen from the panel."""
     bot, fake, dash, item, tap = _rig(db, monkeypatch)
-    for screen in ("cimages:", "imagehelp:x"):
+    for screen in ("cimages:", "ccov:x"):
         tap(screen, dash, back.handler)
     tap("fetchimages:x", dash, back.handler)                          # a job owns the navigator: no step of the path
     mid = bot._current_panel(dash)
-    assert bot._panel_trail[mid][-1] == "imagehelp:x" and bot._panel_screen[mid] == "fetchimages:x"
+    assert bot._panel_trail[mid][-1] == "ccov:x" and bot._panel_screen[mid] == "fetchimages:x"
     tap(f"n:{item['id']}:{notifications.action_ref({'callback_data': 'chist:r'})}", PANEL, back.handler)
     assert fake.messages[dash]["text"] == "<b>screen chist:r</b>"
     assert ("← Notification", f"n:{item['id']}") in _buttons(fake, dash)      # the intent of rc84 item 2, kept

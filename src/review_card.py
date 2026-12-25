@@ -1,14 +1,13 @@
-"""
-src/review_card.py
-==================
-What a review shows, as one card (rc93, step 4 of the bot remodel): the blocks of a Telegram rich message, in the
-operator's order: LIVE or TEST, title, verdict, what is said, cover and pictures, facts and checks, posts, cost, and the
-verdict once more just above the buttons (a phone opens a long card at its bottom: phone test of 25 December).
+""" src/review_card.py ================== What a review shows, as one card (rc93, step 4 of the bot remodel): the
+blocks of a Telegram rich message, in the operator's order: LIVE or TEST, title, verdict, what is said, cover and
+pictures, facts and checks, posts, cost, and the verdict once more just above the buttons (a phone opens a long card
+at its bottom: phone test of 25 December).
 
 Nothing is shortened to fit: a rich message holds 32,768 characters, 500 blocks and 50 pictures, and a review of a Reel
 has about 6,000. Every value comes from the run's own records: its script payload, its release gate report, the copy
 Approve posts (publishable.card_record) and the files under its folder. This module only builds; review_panel sends.
 """
+
 from __future__ import annotations
 
 import html
@@ -22,22 +21,49 @@ from . import publishable
 from .hold_advice import REVIEW
 from .review_evidence import ReviewEvidence
 
-LIMIT, BLOCKS, MEDIA = 32_000, 480, 50   # Telegram: 32,768 characters, 500 blocks, 50 pictures
-FRAMES = 10                              # pictures of the finished video: one every few seconds
-SENSITIVE_CHIP = "Sensitive topic · "    # topic_policy.sensitivity_note's chip (QF-73), in the topic's origin note
+LIMIT, BLOCKS, MEDIA = 32_000, 480, 50  # Telegram: 32,768 characters, 500 blocks, 50 pictures
+FRAMES = 10  # pictures of the finished video: one every few seconds
+SENSITIVE_CHIP = "Sensitive topic · "  # topic_policy.sensitivity_note's chip (QF-73), in the topic's origin note
 
-# Where a blocking check's finding is, for what fixes it: in the rendered picture or sound, which a new version replaces,
-# or in the post's words, which Edit text changes. A check in neither says its own remedy in its finding (hold_advice).
-RENDER_CHECKS = {"visual_checks", "sync_drift", "loudness", "true_peak", "dimensions", "channels", "sample_rate",
-                 "graphic_colour_vision", "caption_rate", "caption_fades"}
+# Where a blocking check's finding is, for what fixes it: in the rendered picture or sound, which a new version
+# replaces, or in the post's words, which Edit text changes. A check in neither says its own remedy in its finding
+# (hold_advice).
+RENDER_CHECKS = {
+    "visual_checks",
+    "sync_drift",
+    "loudness",
+    "true_peak",
+    "dimensions",
+    "channels",
+    "sample_rate",
+    "graphic_colour_vision",
+    "caption_rate",
+    "caption_fades",
+}
 RENDER_PREFIXES = ("picture_", "audio_")
 TEXT_CHECKS = {"caption_length"}
 # A measurement check that fails is the checker failing, not a fault found in the video
 MEASUREMENT_CHECKS = {"media_measurement", "picture_measurement", "audio_measurement"}
-NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "copy_check_note", "subject_note",
-             "hook_signal_note", "payoff_note", "hedge_note", "picture_lines_note", "voice_note", "models_note",
-             "music_note", "motion_note", "graphics_note", "thumbnail_note", "reconstruction_note", "footage_note",
-             "source_note")
+NOTE_KEYS = (
+    "scene_plan_note",
+    "topic_origin_note",
+    "fact_sheet_note",
+    "copy_check_note",
+    "subject_note",
+    "hook_signal_note",
+    "payoff_note",
+    "hedge_note",
+    "picture_lines_note",
+    "voice_note",
+    "models_note",
+    "music_note",
+    "motion_note",
+    "graphics_note",
+    "thumbnail_note",
+    "reconstruction_note",
+    "footage_note",
+    "source_note",
+)
 
 
 # ------------------------------------------------------------------ the parts of a rich message
@@ -138,14 +164,15 @@ def fit(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 yield from leaves(b["blocks"])
             elif b.get("type") == "paragraph":
                 yield b
+
     while size(blocks)[0] > LIMIT:
         longest = max(leaves(blocks), key=lambda b: len(words(b["text"])))
         text, over = words(longest["text"]), size(blocks)[0] - LIMIT
         if len(text) < 200:
             break
-        longest["text"] = text[:max(100, len(text) - over - 200)].rsplit(" ", 1)[0] + CUT
+        longest["text"] = text[: max(100, len(text) - over - 200)].rsplit(" ", 1)[0] + CUT
     chars, count, media = size(blocks)
-    if chars > LIMIT or count > BLOCKS or media > MEDIA:   # too many, not too long: from the middle, the ends stay
+    if chars > LIMIT or count > BLOCKS or media > MEDIA:  # too many, not too long: from the middle, the ends stay
         keep = max(10, BLOCKS // 3)
         blocks = [b for n, b in enumerate(blocks) if n < keep or n >= len(blocks) - keep]
         while size(blocks)[2] > MEDIA:
@@ -158,6 +185,7 @@ def fit(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 @dataclass
 class Review:
     """One review as it is on record now."""
+
     run_id: str
     key: str
     name: str
@@ -168,12 +196,12 @@ class Review:
     run_dir: Path | None
     live: bool = False
     who: str = ""
-    short: str = ""                      # its name in a few words ("Derinkuyu")
-    place: str = ""                      # "review 1 of 2": its number, the newest is 1 (review_order)
-    first: str = ""                      # another one's time is over first: which, and when
+    short: str = ""  # its name in a few words ("Derinkuyu")
+    place: str = ""  # "review 1 of 2": its number, the newest is 1 (review_order)
+    first: str = ""  # another one's time is over first: which, and when
     cost: str = ""
-    refused: list[str] = field(default_factory=list)   # what the fact check refused in the last Edit text
-    note: str = ""                       # what was asked for, on a new version
+    refused: list[str] = field(default_factory=list)  # what the fact check refused in the last Edit text
+    note: str = ""  # what was asked for, on a new version
 
     @property
     def posted(self) -> dict[str, Any]:
@@ -185,13 +213,33 @@ class Review:
 
     def top(self) -> list[dict[str, Any]]:
         """The first lines of every page of the review: which bot, which video."""
-        return [*([para(bold(self.who))] if self.who else []), head(self.title, 3),
-                para(" · ".join(x for x in (f"Run #{self.key}", self.name, self.place) if x))]
+        return [
+            *([para(bold(self.who))] if self.who else []),
+            head(self.title, 3),
+            para(" · ".join(x for x in (f"Run #{self.key}", self.name, self.place) if x)),
+        ]
+
+
+def _by_name(r: Review, value: Any) -> Any:
+    """These words with every picture and file as the operator knows it ("photo 3, …", "carousel slide 1"), never by its
+    file name or a folder of this computer. Not for what is posted: that stands word for word."""
+    from .asset_names import naming_for, operator_text, topic_dir_of
+
+    def told(x: Any) -> Any:
+        if isinstance(x, list):
+            return [told(i) for i in x]
+        if isinstance(x, dict):
+            return {k: told(v) if k in ("text", "summary", "blocks") else v for k, v in x.items()}
+        return operator_text(x) if isinstance(x, str) else x
+
+    with naming_for(topic_dir_of(r.payload.get("topic_id"))):
+        return told(value() if callable(value) else value)
 
 
 def check_notes(checks) -> list[str]:
     """Each check's problems as the review reads them, "Plain name: problem" (hold_advice.REVIEW's advice)."""
     from .release import check_problems, plain_check
+
     return [f"{plain_check(c['name'])}: {p}" for c in checks for p in check_problems(c, surface=REVIEW)]
 
 
@@ -218,7 +266,10 @@ def fixes(stop: list[dict[str, Any]]) -> list[str]:
 
     def named(test) -> str:
         return ", ".join(dict.fromkeys(plain_check(c.get("name")) for c in stop if test(c)))
+
     out = []
+    if any(c.get("name") == "picture_flash" and c.get("hold") and not c.get("intervals") for c in stop):
+        out.append("It may flash: look, then clear it on the computer (review clear-flash) or order a new version.")
     if said := named(_in(MEASUREMENT_CHECKS)):
         out.append(f"{said}: the check could not measure the video. A new version runs it again.")
     if said := named(_render):
@@ -233,12 +284,13 @@ def fixes(stop: list[dict[str, Any]]) -> list[str]:
 class Verdict:
     """Whether the review can be approved: `head` stands at the top and again above the buttons, `more` under it at the
     top, `short` with it above the buttons; `fix` is what stands in Approve's place when it cannot."""
+
     ok: bool
     head: str
     more: list[str] = field(default_factory=list)
     short: str = ""
     fix: dict[str, Any] | None = None
-    brief: list[str] = field(default_factory=list)   # the same in a line each, for the words under the video
+    brief: list[str] = field(default_factory=list)  # the same in a line each, for the words under the video
 
 
 BLOCKED = "⛔ Cannot be approved yet"
@@ -246,72 +298,127 @@ BLOCKED = "⛔ Cannot be approved yet"
 
 def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> Verdict:
     """`seen`: its video stands above the card. `late`: its time is over. `undo`: an approval can be taken back."""
+    found: list[Verdict] = []
+
+    def words() -> list[Any]:
+        v = _verdict(r, seen=seen, late=late, undo=undo)
+        found.append(v)
+        return [v.more, v.short, v.brief]
+
+    more, short, brief = _by_name(r, words)
+    v = found[0]
+    v.more, v.short, v.brief = more, short, brief
+    return v
+
+
+def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     from .voice_licence import gate_on
+
     ev, posted, stop = r.evidence, r.posted, r.evidence.blockers
     again = {"text": "🎬 Open it again", "style": "primary", "callback_data": f"resend:{r.key}"}
     if late:
-        return Verdict(False, "🕘 This review is closed. Nothing was posted.",
-                       ["Open it again and you can decide."],
-                       fix={**again, "text": "🎬 Open again", "callback_data": f"v2.again:{r.key}"})
+        return Verdict(
+            False,
+            "🕘 This review is closed. Nothing was posted.",
+            ["Open it again and you can decide."],
+            fix={**again, "text": "🎬 Open again", "callback_data": f"v2.again:{r.key}"},
+        )
     if posted.get("error"):
-        fix = ("“Open it again” writes the posts as this release does (no cost)."
-               if posted.get(publishable.MADE_BEFORE_RELEASE) else "open it again (no cost).")
-        return Verdict(False, BLOCKED, [f"Why: {ev.hold}.", plain_text(posted["error"]), f"What fixes it: {fix}"],
-                       f"Why: {ev.hold}.", again)
+        fix = (
+            "“Open it again” writes the posts as this release does (no cost)."
+            if posted.get(publishable.MADE_BEFORE_RELEASE)
+            else "open it again (no cost)."
+        )
+        return Verdict(
+            False,
+            BLOCKED,
+            [f"Why: {ev.hold}.", plain_text(posted["error"]), f"What fixes it: {fix}"],
+            f"Why: {ev.hold}.",
+            again,
+        )
     if ev.report is None:
-        return Verdict(False, BLOCKED, ["Why: the checks did not finish, so nobody knows if it is safe to post.",
-                                        "What fixes it: run them again (no cost)."], "Why: the checks did not finish.",
-                       {**again, "text": "🔍 Run the checks again"})
+        return Verdict(
+            False,
+            BLOCKED,
+            [
+                "Why: the checks did not finish, so nobody knows if it is safe to post.",
+                "What fixes it: run them again (no cost).",
+            ],
+            "Why: the checks did not finish.",
+            {**again, "text": "🔍 Run the checks again"},
+        )
     if stop:
         text_only = all(_in(TEXT_CHECKS)(c) for c in stop)
-        fix = ({"text": "✏️ Shorten the caption", "callback_data": f"rve:{r.key}"} if text_only else
-               {"text": "🔄 Choose a new version", "callback_data": f"rvg:{r.key}"})
+        fix = (
+            {"text": "✏️ Shorten the caption", "callback_data": f"rve:{r.key}"}
+            if text_only
+            else {"text": "🔄 Choose a new version", "callback_data": f"rvg:{r.key}"}
+        )
         more = [f"Why: {check_notes(stop[:1])[0]}" if len(stop) == 1 else f"Why: {ev.blocker_names}."]
         more += [f"What fixes it: {f}" for f in fixes(stop)] or [
-            "What fixes it: what the check says, or a new version."]
+            "What fixes it: what the check says, or a new version."
+        ]
         return Verdict(False, BLOCKED, more, more[0], {**fix, "style": "primary"})
     if not seen:
-        return Verdict(False, BLOCKED, ["Why: its video could not be shown, so you have not seen it.",
-                                        "What fixes it: send it again (no cost)."], "Why: its video could not be shown.",
-                       {"text": "🎞 Send the video again", "style": "primary", "callback_data": f"rvshow:{r.key}"})
+        return Verdict(
+            False,
+            BLOCKED,
+            ["Why: its video could not be shown, so you have not seen it.", "What fixes it: send it again (no cost)."],
+            "Why: its video could not be shown.",
+            {"text": "🎞 Send the video again", "style": "primary", "callback_data": f"rvshow:{r.key}"},
+        )
     open_checks = [c for c in r.checks if c.get("status") != "pass"]
     flag = voice_flag(r)
     more = [when_line(r)]
-    if flag:   # QF-127: with the gate on a post is stopped; with it off a real one would go out
-        more.append("⚠️ Its voice is not commercially licensed: "
-                    + ("Approve will not post it." if gate_on() else "the licence gate is off."))
+    held = bool(flag) and gate_on()  # QF-127: with the gate on a post is stopped; with it off a real one would go out
+    if flag and not held:
+        more.append("⚠️ Its voice is not commercially licensed: the licence gate is off.")
     if not undo and r.live and posted.get("posting") == "now" and not posted.get("slot"):
-        more.append("⚡ Approve posts at once: there is no Undo.")   # QF-167: said before the tap
-    said = f"{len(open_checks)} thing{'s' if len(open_checks) != 1 else ''} to look at" if open_checks else \
-        "nothing blocks it"
-    return Verdict(True, f"✅ Can be approved · {said}", [m for m in more if m], "\n".join(m for m in more if m),
-                   brief=[*when_brief(r), *more[1:]])
+        more.append("⚡ Approve posts at once: there is no Undo.")  # QF-167: said before the tap
+    said = (
+        f"{len(open_checks)} thing{'s' if len(open_checks) != 1 else ''} to look at"
+        if open_checks
+        else "nothing blocks it"
+    )
+    return Verdict(
+        True,
+        "⚠️ Voice not commercially licensed · Approve will not post it" if held else f"✅ Can be approved · {said}",
+        [m for m in more if m],
+        "\n".join(m for m in more if m),
+        brief=[*when_brief(r), *more[1:]],
+    )
 
 
 def when_brief(r: Review) -> list[str]:
     """when_line in a line each: "Goes out Fri 25 Dec 18:00 ABT · Reel, Short, carousel", "Decide by 10:00 ABT"."""
     from .review_panel import where_it_goes
+
     posted = r.posted
     if posted.get("posting") == "dry_run" or posted.get("scheduling_hold") or posted.get("booking_note"):
         return when_line(r).split("\n")
     slot, where = moment(posted.get("slot")), where_it_goes(posted, brief=True)
     until = moment(posted.get("closes"), brief=True)
-    return [(f"Goes out {slot}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
-            *([f"Decide by {until}"] if until else [])]
+    return [
+        (f"Goes out {slot}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
+        *([f"Decide by {until}"] if until else []),
+    ]
 
 
 def when_line(r: Review) -> str:
     """When and where it goes out once approved, and until when it can be decided: in the operator's own time."""
     from .review_panel import where_it_goes
+
     posted = r.posted
     if posted.get("posting") == "dry_run":
         first = "Approving posts nothing: this run is a test."
-    elif posted.get("scheduling_hold"):   # QF-73: Approve cannot post it yet
+    elif posted.get("scheduling_hold"):  # QF-73: Approve cannot post it yet
         first = f"Waits for a time: {posted['scheduling_hold']}"
     else:
         slot, where = moment(posted.get("slot")), where_it_goes(posted)
         why = f" ({posted['slot_reason']})" if slot and posted.get("slot_reason") else ""
-        first = (f"Goes out {slot}{why}" if slot else "Goes out as soon as you approve") + (f": {where}." if where else ".")
+        first = (f"Goes out {slot}{why}" if slot else "Goes out as soon as you approve") + (
+            f": {where}." if where else "."
+        )
     until = moment(posted.get("closes"))
     note = f"⚠️ {posted['booking_note']}" if posted.get("booking_note") else ""
     return "\n".join(x for x in (first, f"Decide by {until}." if until else "", note) if x)
@@ -322,6 +429,7 @@ def moment(value: Any, brief: bool = False) -> str:
     from datetime import datetime
 
     from .local_time import local, show
+
     try:
         at = datetime.fromisoformat(str(value))
         return show(at, "%H:%M %Z" if brief and local(at).date() == local().date() else "%a %d %b %H:%M %Z")
@@ -333,7 +441,7 @@ def _said(v: Verdict, more: list[str]) -> dict[str, Any]:
     return para(bold(v.head), *(["\n" + "\n".join(more)] if more else []))
 
 
-CAPTION_ROOM = 1024 - 40   # a video's text, less the line that says LIVE or TEST
+CAPTION_ROOM = 1024 - 40  # a video's text, less the line that says LIVE or TEST
 
 
 def markup(text: Any) -> str:
@@ -347,8 +455,9 @@ def markup(text: Any) -> str:
 
 
 def as_caption(first: str, blocks: list[dict[str, Any]]) -> str:
-    """A page as a video's words, a line under the other with no empty ones, so the video itself stays in sight. One that is
-    too long has its longest part cut at a word, and says where the whole of it stands. A folded block is only above."""
+    """A page as a video's words, a line under the other with no empty ones, so the video itself stays in sight. One
+    that is too long has its longest part cut at a word, and says where the whole of it stands. A folded block is only
+    above."""
     parts = [["plain", first]]
     for b in blocks:
         if b["type"] == "blockquote":
@@ -359,15 +468,18 @@ def as_caption(first: str, blocks: list[dict[str, Any]]) -> str:
     while over > 0:
         n = max(range(1, len(parts)), key=lambda i: (parts[i][0] == "quote", _units(words(parts[i][1]))))
         kind, text = parts[n][0], words(parts[n][1])
-        kept = text[:max(40, len(text) - over - 30)].rsplit(" ", 1)[0] + "… (whole in the card above)"
+        kept = text[: max(40, len(text) - over - 30)].rsplit(" ", 1)[0] + "… (whole in the card above)"
         if len(kept) >= len(text):
             break
         parts[n] = [kind, kept]
         over = sum(_units(words(t)) + 1 for _, t in parts) - CAPTION_ROOM
     out = ""
-    for kind, text in parts:   # a quote stands apart by itself: a line break beside it would be an empty line
-        out += f"<blockquote>{markup(text)}</blockquote>" if kind == "quote" else \
-            ("\n" if out and not out.endswith("</blockquote>") else "") + markup(text)
+    for kind, text in parts:  # a quote stands apart by itself: a line break beside it would be an empty line
+        out += (
+            f"<blockquote>{markup(text)}</blockquote>"
+            if kind == "quote"
+            else ("\n" if out and not out.endswith("</blockquote>") else "") + markup(text)
+        )
     return out
 
 
@@ -383,6 +495,7 @@ def pictures(r: Review) -> list[dict[str, Any]]:
         shown = [i for i in items if i.get("id")]
         missing += len(items) - len(shown)
         return shown
+
     covers = ready(r.record.get("covers") or [])
     if covers:
         out += [head("Cover"), photos([c["id"] for c in covers], "collage")]
@@ -421,6 +534,7 @@ def _slide(picture: dict[str, Any]) -> bool:
 def voice_flag(r: Review) -> str:
     from .telegram_bot import _run_json
     from .voice_licence import overclaim_flag
+
     return overclaim_flag(_run_json(r.run_dir, "voice.json"), short=True)
 
 
@@ -431,33 +545,48 @@ def notes(r: Review) -> list[str]:
     from .provider_watch import voice_change_line
     from .story_retired import about_story
     from .telegram_bot import (
-        _second_check_line, design_card_notes, figure_hedge_lines, glyph_notes, layout_hold_lines,
+        _second_check_line,
+        design_card_notes,
+        figure_hedge_lines,
+        glyph_notes,
+        layout_hold_lines,
     )
     from .video_qa import REEL_GRAPHIC
+
     p, flag = r.payload, voice_flag(r)
     out = [flag, plain_text(voice_change_line(p.get("voice_provider_review")))]
     kept = [plain_text(p[k]) for k in NOTE_KEYS if p.get(k) and not (flag and k == "voice_note")]
     out += [n for n in kept if SENSITIVE_CHIP in n] + [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])
-    out += [f"✂️ Removed after the fact check blocked it: “{s}”"
-            + (f" ({where[n]})" if n < len(where) and where[n] and where[n] != "narration" else "")
-            for n, s in enumerate(p.get("trimmed_sentences") or [])]
+    out += [
+        f"✂️ Removed after the fact check blocked it: “{s}”"
+        + (f" ({where[n]})" if n < len(where) and where[n] and where[n] != "narration" else "")
+        for n, s in enumerate(p.get("trimmed_sentences") or [])
+    ]
     out += [f"🩹 Rewritten after the fact check blocked it: “{s}”" for s in p.get("repaired_claims") or []]
-    if held := layout_hold_lines(p.get("layout_holds")):   # each with its rule: for the repairer, in the run's record
-        out.append(f"✋ {len(held)} label{'s' if len(held) != 1 else ''} or figure{'s' if len(held) != 1 else ''} left off "
-                   "the graphics, because they would not read or are not proven. The run's record lists them.")
+    if held := layout_hold_lines(p.get("layout_holds")):  # each with its rule: for the repairer, in the run's record
+        out.append(
+            f"✋ {len(held)} label{'s' if len(held) != 1 else ''} or figure{'s' if len(held) != 1 else ''} left off "
+            "the graphics, because they would not read or are not proven. The run's record lists them."
+        )
     out += [f"〰 Drawn with the signed hedge: {x}" for x in figure_hedge_lines(p.get("figure_hedges"))]
     out += [f"✋ Held, no real photo to draw on: {x}" for x in layout_hold_lines(p.get("photo_holds"))]
     found = p.get("beat_image_lines") or [
         f"line {c.get('beat', '?')}: {str(c.get('looked') or c.get('title', '')).removeprefix('File:')}"
-        for c in p.get("beat_image_credits") or [] if isinstance(c, dict)]
+        for c in p.get("beat_image_credits") or []
+        if isinstance(c, dict)
+    ]
     if p.get("beat_image_note"):
         note = plain_text(p["beat_image_note"])
         out.append(note.partition(":")[0] + ": " + "; ".join(found) if found else note)
     out += [plain_text(x).lstrip("· ") for x in str(p.get("qa_summary") or "").splitlines()]
     for issue in (p.get("self_healing") or {}).get("issues") or []:
-        if (isinstance(issue, dict) and str(issue.get("severity", "")).lower() == "info" and issue.get("issue")
-                and not about_story(issue)):
+        if (
+            isinstance(issue, dict)
+            and str(issue.get("severity", "")).lower() == "info"
+            and issue.get("issue")
+            and not about_story(issue)
+        ):
             on = str(issue.get("card") or issue.get("type") or "")
             out.append(f"👀 {'' if on == REEL_GRAPHIC or not on else on + ': '}{issue['issue']}")
     if r.run_dir is not None and r.run_dir.is_dir():
@@ -469,31 +598,48 @@ def notes(r: Review) -> list[str]:
 def integrity(r: Review) -> str:
     """How many claims the fact check read, and how many it disputes or hedges."""
     from .models import GOOD_VERDICTS
+
     audits, sure = r.payload.get("fact_audits") or [], r.payload.get("consensus_confidence")
     if not audits or sure is None:
         return "⚠️ Facts: no fact check is on record."
     odd = sum(a.get("verdict") not in GOOD_VERDICTS for a in audits)
-    return ("⚠️ " if odd else "") + f"Facts: {len(audits)} claims checked, " + (
-        f"{odd} disputed or hedged" if odd else "all in order") + f" ({sure}%)"
+    return (
+        ("⚠️ " if odd else "")
+        + f"Facts: {len(audits)} claims checked, "
+        + (f"{odd} disputed or hedged" if odd else "all in order")
+        + f" ({sure}%)"
+    )
 
 
 def checks(r: Review) -> list[dict[str, Any]]:
     """The gate's own words: what blocks first, then what is open, then the smaller findings and what passed; the run's
     other notes and its sources after them."""
     from .release import check_problems, plain_check
+
     stop, out = r.evidence.blockers, [head("Facts and checks")]
     if not r.checks:
         out.append(para("⚠️ Not finished: this version has no result of its checks."))
     if stop:
-        out.append(para(bold(f"⛔ Blocks it · {len(stop)} check{'s' if len(stop) != 1 else ''}"),
-                        "".join(f"\n• {n}" for n in check_notes(stop))))
+        out.append(
+            para(
+                bold(f"⛔ Blocks it · {len(stop)} check{'s' if len(stop) != 1 else ''}"),
+                "".join(f"\n• {n}" for n in check_notes(stop)),
+            )
+        )
     rest = [c for c in r.checks if c.get("status") != "pass" and not any(c is s for s in stop)]
     if rest:
         out.append(para(bold("⚠️ To look at, not blocking"), "".join(f"\n• {n}" for n in check_notes(rest))))
     minor = [f"{plain_check(c['name'])}: {p}" for c in r.checks for p in check_problems(c, "notes", surface=REVIEW)]
+    # what a passing check still says: a master made before a rule, a measure near its limit (QF-10b, QF-88)
+    minor += [
+        n for c in r.checks if c.get("status") == "pass" and (c.get("grandfathered") or c.get("note"))
+        for n in check_notes([c])
+    ]
     if minor:
         out.append(para(bold("Small findings"), "".join(f"\n• {n}" for n in minor)))
-    facts = [f"✅ {sum(c.get('status') == 'pass' for c in r.checks)} of {len(r.checks)} checks passed"] if r.checks else []
+    facts = (
+        [f"✅ {sum(c.get('status') == 'pass' for c in r.checks)} of {len(r.checks)} checks passed"] if r.checks else []
+    )
     if r.record.get("photos"):
         facts.append(f"{r.record['photos']} photo{'s' if r.record['photos'] != 1 else ''} in the video")
     rights = [c for c in r.checks if "rights" in str(c.get("name"))]
@@ -514,13 +660,14 @@ def posts(r: Review) -> list[dict[str, Any]]:
     """What Approve posts, word for word on each platform (publishable.card_record), and what the last Edit text could
     not change."""
     from .telegram_bot import _ai_label_line, _also_posted, short_caption_lines
-    posted, out = r.posted, []   # the hashtags stand in the captions
+
+    posted, out = r.posted, []  # the hashtags stand in the captions
     for claim in r.refused:
         out += lines(claim)
     if posted.get("error"):
         return [head("Posts"), *out, para(f"⚠️ {plain_text(posted['error'])}")]
     copy = posted.get("copy") or {}
-    shorts = short_caption_lines(posted)   # rc91: posted while the credits page stands; else what follows
+    shorts = short_caption_lines(posted)  # rc91: posted while the credits page stands; else what follows
     main = str(copy.get("reel.caption") or r.payload.get("caption") or "")
     out.append(head("Posts"))
     for said in shorts:
@@ -528,9 +675,12 @@ def posts(r: Review) -> list[dict[str, Any]]:
         out += [para(bold(label)), *caption_parts(whole)] if whole else [para(said)]
     if shorts:
         out.append(para(bold("With the full credits")))
-    for label, value in (("Title", copy.get("reel.title")), (f"Caption · {_units(main)} characters", main),
-                         ("First comment", copy.get("reel.first_comment")),
-                         ("Carousel caption", copy.get("carousel.instagram") if posted.get("carousel_own") else "")):
+    for label, value in (
+        ("Title", copy.get("reel.title")),
+        (f"Caption · {_units(main)} characters", main),
+        ("First comment", copy.get("reel.first_comment")),
+        ("Carousel caption", copy.get("carousel.instagram") if posted.get("carousel_own") else ""),
+    ):
         if value:
             out += [para(bold(label)), *caption_parts(str(value))]
     if also := _also_posted(posted, copy, short_captions=False):
@@ -538,12 +688,13 @@ def posts(r: Review) -> list[dict[str, Any]]:
     poll = r.payload.get("poll") or {}
     if poll.get("question") and len(poll.get("options") or []) >= 2:
         out.append(para(f"📊 Poll: {poll['question']} (A: {poll['options'][0]} / B: {poll['options'][1]})"))
-    return out + lines(_ai_label_line(posted))
+    return out + _by_name(r, lambda: lines(_ai_label_line(posted)))
 
 
 def caption_parts(text: str) -> list[dict[str, Any]]:
     """A caption as it is posted: its words open, its long block of credits folded to one line."""
     from .credits import split_attribution
+
     own, credits = split_attribution(text)
     if len(credits) < 2:
         return [quote(text)]
@@ -554,25 +705,28 @@ def _units(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-BRIEF = 84   # a finding under the video is cut to about two lines; the card above has it whole
+BRIEF = 84  # a finding under the video is cut to about two lines; the card above has it whole
 
 
 def brief(r: Review, v: Verdict, notice: str = "") -> list[dict[str, Any]]:
-    """What stands under the video: the verdict, and in a line each when it goes out and until when it can be decided, or
-    why it cannot be approved and what fixes it (the words of the button in Approve's place)."""
+    """What stands under the video: the verdict, and in a line each when it goes out and until when it can be decided,
+    or why it cannot be approved and what fixes it (the words of the button in Approve's place)."""
     rest = v.brief
     if not v.ok:
         from .notifications import clip
-        rest = [clip(v.more[0], BRIEF), f"Fix: {v.fix['text'].partition(' ')[2].lower()} (more above)"]
+
+        fix = (v.fix or {}).get("text", "").partition(" ")[2].lower()
+        rest = [clip(v.more[0], BRIEF), *([f"Fix: {fix} (more above)"] if fix else [])]
     return [para(bold(v.head), *("\n" + x for x in rest))] + ([para(bold(notice))] if notice else [])
 
 
 def decision(r: Review, v: Verdict | None, lead: list[str] | None = None, notice: str = "") -> list[dict[str, Any]]:
     """What stands with the buttons: whether it can be approved, when it goes out, which episode this decides. `lead`: a
     decided review's own lines instead. `notice`: what the last tap or text did."""
+    out = []
     if lead:
         out = [para(bold(lead[0]), "".join("\n" + x for x in lead[1:]))]
-    else:
+    elif v:
         out = [para(bold(v.head), *(["\n" + v.short] if v.short else []))]
     return out + ([para(bold(notice))] if notice else [])
 
@@ -582,8 +736,9 @@ def named(r: Review, tag: str) -> str:
     return " · ".join(x for x in (tag, r.short, f"run #{r.key}", r.place) if x)
 
 
-def card(r: Review, v: Verdict | None = None, *, lead: list[str] | None = None, notice: str = "",
-         under: bool = False) -> list[dict[str, Any]]:
+def card(
+    r: Review, v: Verdict | None = None, *, lead: list[str] | None = None, notice: str = "", under: bool = False
+) -> list[dict[str, Any]]:
     """The whole review. With its video under it (`under`) the decision stands there, and the card has the verdict only
     when it is more than fits there. Alone it has the verdict at the top and, with the buttons, once more at the end."""
     length, narration = measured_length(r.evidence.report), str(r.payload.get("narration_script") or "").strip()
@@ -600,10 +755,14 @@ def card(r: Review, v: Verdict | None = None, *, lead: list[str] | None = None, 
         out.append(para("🔄 ", bold("You asked for: "), r.note))
     out += [head(" · ".join(["What is said", *facts, f"{count} words"]))]
     out.append(quote(narration) if narration else para("The run records no narration."))
-    out += pictures(r) + checks(r) + posts(r)
+    out += pictures(r) + _by_name(r, lambda: checks(r)) + posts(r)
     from .telegram_bot import origin_label
-    made = [f"Written by {origin_label(str(r.payload['origin']), r.payload.get('llm_models'))}"] \
-        if r.payload.get("origin") else []
+
+    made = (
+        [f"Written by {origin_label(str(r.payload['origin']), r.payload.get('llm_models'))}"]
+        if r.payload.get("origin")
+        else []
+    )
     cost = plain_text(r.cost)
     if cost or made:
         out += [head("Cost"), para("\n".join([*([cost] if cost else []), *made]))]

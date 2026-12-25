@@ -61,24 +61,8 @@ def test_dashboard_leads_with_what_needs_you(db):
     text, buttons = dashboard_text_and_buttons(db)
     assert text.index("Needs you") < text.index("Schedule")
     assert "1 review waiting" in text and "no instagram or facebook account" in text
-    assert buttons[0][0]["callback_data"] == "creviews:"
+    assert buttons[0][0]["callback_data"].startswith("rvshow:")
     assert "COCKPIT" not in text and "Zero-Trust" not in text
-
-
-def test_review_window_ends_before_the_slot_and_the_next_daily_run(monkeypatch):
-    from datetime import timedelta
-
-    import main
-    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    now = datetime.now(timezone.utc)
-    monkeypatch.setattr(main, "POST_SCHEDULING", True)
-    monkeypatch.setattr(c, "_booked_reel_days", lambda: set(), raising=False)
-    monkeypatch.setattr(main.post_schedule, "next_reel_slot", lambda n, b: now + timedelta(hours=5))
-    w = c._approval_window()
-    assert 12 * 3600 <= w <= 24 * 3600
-    monkeypatch.setattr(main, "POST_SCHEDULING", False)
-    from src.config import APPROVAL_TIMEOUT_SECONDS
-    assert c._approval_window() == APPROVAL_TIMEOUT_SECONDS
 
 
 def _review_with_copy(db):

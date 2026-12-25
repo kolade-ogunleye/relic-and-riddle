@@ -452,8 +452,8 @@ def old_master(db, tmp_path, monkeypatch, voice):
 
 def test_the_review_card_flags_a_master_voiced_by_azure(db, tmp_path, monkeypatch):
     payload = old_master(db, tmp_path, monkeypatch, {"provider": "azure", "licensed": True})
-    card = card_text(payload, "r1")
-    assert FLAG in card.lower()
+    card = card_text(payload, "r1", run_dir=tmp_path / "r1")
+    assert FLAG in card.lower() or FLAG in card
     assert "Commercially Licensed" not in card            # the saved note's claim is not repeated beside the flag
 
 
@@ -462,14 +462,14 @@ def test_the_review_card_flags_a_master_voiced_by_azure(db, tmp_path, monkeypatc
                                    {"provider": "azure", "tier": "s0", "licensed": True}])
 def test_the_review_card_does_not_flag_a_licensed_master(db, tmp_path, monkeypatch, voice):
     payload = old_master(db, tmp_path, monkeypatch, voice)
-    card = card_text(payload, "r1")
+    card = card_text(payload, "r1", run_dir=tmp_path / "r1")
     assert FLAG not in card and "Commercially Licensed" in card
 
 
 def test_a_test_voice_that_never_claimed_a_licence_keeps_its_own_note(db, tmp_path, monkeypatch):
     payload = old_master(db, tmp_path, monkeypatch, {"provider": "edge-tts", "licensed": False})
     payload["voice_note"] = "🎙️ Voice: Edge-Tts (🟡 Unlicensed (Review / Test Only))"
-    card = card_text(payload, "r1")
+    card = card_text(payload, "r1", run_dir=tmp_path / "r1")
     assert FLAG not in card and "Unlicensed (Review / Test Only)" in card
 
 
@@ -488,22 +488,21 @@ def panel_review(db, tmp_path, monkeypatch, voice):
     if voice is not None:
         (root / "voice.json").write_text(json.dumps(voice), encoding="utf-8")
     mid = panel.deliver(bot, db, root, payload, "rv1")
-    return panel.caption(fake, mid), panel.labels(fake, mid), payload
+    return panel.caption(fake, mid) + "\n" + panel.card(bot), panel.labels(fake, mid), payload
 
 
 def test_the_review_panel_leads_with_the_flag_on_a_real_azure_master(db, tmp_path, monkeypatch):
     text, buttons, payload = panel_review(db, tmp_path, monkeypatch, None)
     assert "Commercially Licensed" in payload["voice_note"]          # what the run saved when it was made
-    assert "Voice not commercially licensed</b> · Approve will not post it" in text
-    assert "Ready to approve" not in text and "Commercially Licensed" not in text
-    notes = text.split("Notes to check", 1)[1]
-    assert notes.split("• ", 2)[1].startswith("⚠️ Voice: " + FLAG)   # the first note, never among "…and N more"
-    assert buttons[0][0].startswith("Approve · ")                     # a dry-run review still decides as before
+    assert "Voice not commercially licensed · Approve will not post it" in text
+    assert "Can be approved" not in text and "Commercially Licensed" not in text
+    assert "⚠️ Voice: " + FLAG in text                               # and among the notes, whole
+    assert any(b.startswith("Approve & post") for row in buttons for b in row)   # a dry-run review still decides
 
 
 def test_the_review_panel_does_not_flag_a_licensed_master(db, tmp_path, monkeypatch):
     text, _, _ = panel_review(db, tmp_path, monkeypatch, {"provider": "elevenlabs", "tier": "creator", "licensed": True})
-    assert "Ready to approve" in text and FLAG not in text.lower() and "Commercially Licensed" in text
+    assert "Can be approved" in text and FLAG not in text.lower() and "Commercially Licensed" in text
 
 
 # ================================================================ round 2 (review 1)
@@ -943,9 +942,9 @@ def test_the_recovery_names_buttons_that_exist():
     recovery = getattr(voice_licence, "recovery", lambda on_card=False: "")
     for text in (recovery(), recovery(on_card=True)):
         assert "New version › Music / sound" in text and "the script is kept" in text and "real run" in text
-    assert "Resend review card" in recovery()
+    assert "Open it again" in recovery()
     assert '"text": "🔄 New version", "callback_data": f"rvg:' in (root / "src" / "review_panel.py").read_text(encoding="utf-8")
-    assert '"📨 Resend review card", "callback_data": f"resend:' in (root / "main.py").read_text(encoding="utf-8")
+    assert '"🎬 Open it again", "callback_data": f"resend:' in (root / "main.py").read_text(encoding="utf-8")
     assert "sound" not in improve.SCRIPT_REASONS            # that reason keeps the script
 
 
@@ -971,7 +970,7 @@ def test_the_blocked_notice_names_the_recovery(db, tmp_path, monkeypatch):
     uploader.publish_short.assert_not_called()
     text, item = sent[0]
     assert "Tap Open it again; then, on a real run, New version › Music / sound" in text
-    assert "📨 Resend review card" in [b["text"] for b in item["buttons"]]
+    assert "🎬 Open it again" in [b["text"] for b in item["buttons"]]
 
 
 def test_the_flag_names_the_recovery_and_what_approve_does(monkeypatch):
@@ -1356,21 +1355,6 @@ def test_the_api_tier_ids_of_scale_and_business_are_licensed(monkeypatch, db, tm
     assert "tier ids" in voice_licence.__doc__ and tier.strip().lower() in voice_licence.__doc__
 
 
-# ---------------------------------------------------------------- the review panel's rights mark under the flag
-
-def test_the_review_panel_does_not_tick_rights_under_the_voice_flag(db, tmp_path, monkeypatch):
-    """Review 2, note 3: a release report saved before the row still passes the voice's rights; the facts line read
-    "rights ✅" one line under "Voice not commercially licensed"."""
-    flagged, _, _ = panel_review(db, tmp_path, monkeypatch, None)             # the real Azure master, saved as licensed
-    assert "Voice not commercially licensed</b>" in flagged
-    assert "rights ⚠️" in flagged and "rights ✅" not in flagged
-
-
-def test_the_review_panel_keeps_the_rights_tick_for_a_licensed_master(db, tmp_path, monkeypatch):
-    text, _, _ = panel_review(db, tmp_path, monkeypatch, {"provider": "elevenlabs", "tier": "creator", "licensed": True})
-    assert "rights ✅" in text and "rights ⚠️" not in text
-
-
 @pytest.mark.parametrize("gate", [True, False])
 def test_the_review_panel_shows_the_voice_flag_and_the_sensitivity_chip_together(tmp_path, monkeypatch, gate):
     """Review 2, blocking 3 (CI run 43681536645): the flag, first among the notes and some 250 characters long (360
@@ -1378,7 +1362,6 @@ def test_the_review_panel_shows_the_voice_flag_and_the_sensitivity_chip_together
     more". A sensitive topic whose master was voiced by Azure shows both, whole, with the gate on and off."""
     from src import telegram_bot, topic_proposer
     from src.db import PipelineDatabase
-    from src.notifications import plain
     from tests import test_ui01e_review_panel as panel
     bank = tmp_path / "topics.json"
     bank.write_text(json.dumps({"total": 2, "topics": [
@@ -1395,17 +1378,13 @@ def test_the_review_panel_shows_the_voice_flag_and_the_sensitivity_chip_together
     assert payload["topic_id"] == "0" and json.loads((root / "voice.json").read_text(encoding="utf-8"))["provider"] == "azure"
     payload["topic_origin_note"] = topic_proposer.origin_note(db.get_topic_by_id("0"))
     db.update_run("sens", "pending_approval", script_payload=payload)
-    caption = panel.caption(fake, panel.deliver(bot, db, root, payload, "sens"))
-    summary = plain(caption)
-    assert "Sensitive topic · Human remains" in summary                    # QF-73's chip, whole
-    flag = ("⚠️ Voice: voice not commercially licensed (Azure Speech, tier not recorded: no commercial licence "
-            "recorded). " + ("On a real run, " if gate else "Set VOICE_REQUIRE_LICENSED=true and restart; then, on a real run, ")
-            + "New version › Music / sound re-voices it.")
-    assert flag in summary                                                 # the flag, whole
-    notes = summary.split("Notes to check", 1)[1].split("• ")
-    assert notes[1].strip() == flag and "Sensitive topic · Human remains" in notes[2]   # before any note that may be cut
-    assert "Voice not commercially licensed · " + ("Approve will not post it" if gate else "the licence gate is off") in summary
-    assert len(summary) <= 1024
+    under = panel.caption(fake, panel.deliver(bot, db, root, payload, "sens"))
+    card = panel.card(bot)
+    assert "Sensitive topic · Human remains" in card                       # QF-73's chip, whole
+    assert ("⚠️ Voice: voice not commercially licensed (Azure Speech, tier not recorded: no commercial licence "
+            "recorded). " + ("On a real run, " if gate else "Set VOICE_REQUIRE_LICENSED=true and restart; then, on a "
+                             "real run, ") + "New version › Music / sound re-voices it.") in card
+    assert ("Voice not commercially licensed · Approve will not post it" if gate else "the licence gate is off") in under
 
 
 def test_the_panels_short_flag_names_a_reason_that_exists_and_the_cards_keep_the_whole_sentence(monkeypatch):

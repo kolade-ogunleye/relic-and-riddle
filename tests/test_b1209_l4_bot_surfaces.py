@@ -260,29 +260,6 @@ def test_a_job_queued_behind_busy_workers_says_how_many_it_waits_behind(db, monk
     assert "Waiting behind" not in [t for t in drawn if t.startswith("⏳ <b>Job 2</b>")][-1]
 
 
-# ------------------------------------------------------------------ 6. a second review sheet names the one it replaces
-def test_a_second_review_sheet_names_the_pending_sheet_it_replaces(db, tmp_path):
-    from src.control import make_command_handler
-    from src.credits import load_credits, save_credits
-    from tests.test_control import _image_set
-    _image_set(tmp_path, "stone_city", n=10)
-    other = _image_set(tmp_path, "other_city", n=10)
-    sent = []
-    h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
-                             send_photo=lambda p, cap, btns: sent.append(cap) or True)
-    assert h("review", "stone_city") == ""
-    assert "Shown in place of" not in sent[-1]
-    h("review", "other_city")
-    assert ("↪ Shown in place of #1 · The Stone City, whose sheet still waits for your review: 🖼 Other topics "
-            "opens it again.") in sent[-1]
-    h("review", "other_city")   # the same sheet again: nothing is replaced
-    assert "Shown in place of" not in sent[-1]
-    credits = load_credits(other)
-    save_credits(other, {**credits, "reviewed": True})   # an approved set leaves nothing waiting
-    h("review", "stone_city")
-    assert "Shown in place of" not in sent[-1]
-
-
 # ------------------------------------------------------------------ 7. Queue's Bump/Drop only on topics in line
 def test_queue_bump_and_drop_during_a_render_skip_a_held_topic(db, monkeypatch):
     from src.control import make_command_handler

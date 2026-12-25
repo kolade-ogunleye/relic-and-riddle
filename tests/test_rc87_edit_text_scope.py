@@ -15,7 +15,6 @@ import pytest
 
 import main
 from src import edit_refusal, fact_evidence, fact_sheet, free_llm, trace_check
-from src.review_evidence import ReviewEvidence
 from tests.conftest import stamp_as_checked
 
 OPENING = "High above the valley, workers levelled a whole mountaintop."
@@ -181,18 +180,16 @@ def test_three_refused_claims_are_all_shown_whole_and_kept_with_the_run(review, 
     assert kept["revision"] == db.get_approval("review")["revision"] and kept["fields"] == ["caption"]
     assert db.get_run("review")["script_payload"]["caption"] == payload["caption"]   # nothing changed
 
-    # the review's Posts page lists every one, for this revision only
-    from src.review_panel import ReviewPanel
-    from tests.test_telegram_release_safety import offline_bot
-    bot, _ = offline_bot(db, monkeypatch)
-    pages = ReviewPanel(bot)._text_pages("pst", 1, 1, "Run #1", payload, ReviewEvidence(None, {}, []),
-                                         {"run": "review"})
-    shown = "\n".join(pages)
-    assert "Edit not applied</b> · 3 claims refused" in shown and shown.count("• “") == 3
+    # the review's card lists every one, for this revision only
+    from tests.telegram_stand_in import card_text
+
+    def shown():
+        run = db.get_run("review")
+        found = edit_refusal.load(run, db.get_approval("review")["revision"])
+        return card_text(run["script_payload"], refused=edit_refusal.blocks(found) if found else [])
+    assert "3 claims refused" in shown() and shown().count("• “") == 3
     db.commit_review_copy("review", kept["revision"], payload)          # a later edit: a new revision
-    pages = ReviewPanel(bot)._text_pages("pst", 1, 1, "Run #1", payload, ReviewEvidence(None, {}, []),
-                                         {"run": "review"})
-    assert "Edit not applied" not in "\n".join(pages)
+    assert "claims refused" not in shown()
 
 
 def test_a_long_list_is_counted_past_the_message_room_never_cut_mid_claim():
@@ -212,6 +209,7 @@ def test_the_panel_notice_is_the_refusal_s_line_not_its_list_cut_at_300(db, monk
     view = {"run": "r", "revision": 0, "face": "got"}
     drawn = []
     monkeypatch.setattr(panel, "view", lambda: view)
+    monkeypatch.setattr(panel, "message", lambda: 1)
     monkeypatch.setattr(panel, "draw", lambda view: drawn.append(dict(view)))
     found = [{"claim": LONG, "where": "caption", "why": "untraced"}] * 3
     ReviewPanel._edit_result.__wrapped__(panel, "r", 0, edit_refusal.reply("caption", found))

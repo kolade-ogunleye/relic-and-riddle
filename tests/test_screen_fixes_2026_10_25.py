@@ -3,6 +3,7 @@ Bump picker, Covers paged, Posting numbered with each post on its own line, 🗓
 Post now and Cancel, typed /posts by episode number, plain words where ids and raw statuses were."""
 import sys
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -125,8 +126,10 @@ def test_an_episode_says_what_went_wrong_in_words(db, tmp_path):
 def test_pictures_and_the_photo_sheet_name_the_topic_not_its_folder(tmp_path):
     (tmp_path / "some_topic_id").mkdir()
     (tmp_path / "some_topic_id" / "credits.json").write_text('{"images": [], "reviewed": false}', encoding="utf-8")
-    caption = control.review_caption(tmp_path / "some_topic_id", title="The Real Title")
-    assert caption.startswith("🖼 <b>The Real Title</b>") and "some_topic_id" not in caption.split("\n")[0]
+    db = SimpleNamespace(list_all_topics=lambda: [{"id": "some_topic_id", "serial": 1, "title": "The Real Title",
+                                                   "status": "queued"}])
+    text, _ = control.picture_list(db, tmp_path, "all")
+    assert "Real Title" in text and "some_topic_id" not in text
 
 
 def test_the_digest_uses_words_not_internal_labels(db):

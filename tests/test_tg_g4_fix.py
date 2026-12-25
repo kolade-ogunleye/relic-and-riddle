@@ -110,6 +110,8 @@ def test_s1_1_upload_review_and_approve_reach_the_topic_shown_never_row_one(db, 
     row_one_before = (assets / first["id"] / "credits.json").read_bytes()
     bot, wire, wizard, handle = _bot(db, monkeypatch, assets, tmp_path)
     wire.messages[42] = {"text": "Topic 3"}
+    monkeypatch.setattr(config, "ASSETS_DIR", assets)
+    db.set_setting("telegram_dashboard_id", "42")
 
     _tap(bot, handle, 42, "upload:t:1")
     state = wizard.load("100", "7")
@@ -119,11 +121,11 @@ def test_s1_1_upload_review_and_approve_reach_the_topic_shown_never_row_one(db, 
         wizard.answer("100", "7", answer)
     _type(bot, handle, "Fixture author")   # the final wizard reply, through the bot's message dispatch
     assert len(load_credits(assets / "1")["images"]) == PHOTOS + 1
-    review = next(c for c in _keyboard(wire, 42) if c.startswith("review:"))
+    page = next(c for c in _keyboard(wire, 42) if c.startswith("v2.pics:"))
 
-    _tap(bot, handle, 42, review)           # the receipt's Review opens the contact sheet in the panel
-    approve = next(c for c in _keyboard(wire, 42) if c.startswith("imgok:"))
-    assert "Topic 3" in json.loads(wire.messages[42]["media"])["caption"]
+    _tap(bot, handle, 42, page)             # the receipt's button opens the topic's pictures in the panel
+    approve = next(c for c in _keyboard(wire, 42) if c.startswith("v2.use:"))
+    assert "Topic 3" in wire.messages[42]["rich_message"]
     _tap(bot, handle, 42, approve)
 
     assert load_credits(assets / "1")["reviewed"] is True
@@ -131,17 +133,19 @@ def test_s1_1_upload_review_and_approve_reach_the_topic_shown_never_row_one(db, 
     assert load_credits(assets / first["id"])["reviewed"] is False
 
 
-def test_s1_1_a_sheet_from_before_stable_ids_needs_a_fresh_sheet(db, tmp_path, monkeypatch):
+def test_s1_1_a_sheet_from_before_stable_ids_approves_nothing(db, tmp_path, monkeypatch):
     from src.telegram_images import review_digest
     first = _renumbered(db)
     assets = tmp_path / "assets"
+    monkeypatch.setattr(config, "ASSETS_DIR", assets)
     for folder in (assets / first["id"], assets / "1"):
         _pool(folder)
     before = {name: (assets / name / "credits.json").read_bytes() for name in (first["id"], "1")}
     bot, wire, _, handle = _bot(db, monkeypatch, assets, tmp_path)
     wire.messages[42] = {"text": "old sheet"}
+    db.set_setting("telegram_dashboard_id", "42")
     _tap(bot, handle, 42, f"imgok:1@{review_digest(assets / '1')}")   # an old sheet's Approve for the bank ID "1"
-    assert "nothing was approved" in wire.messages[42]["text"]   # "1" typed is row 1, whose own digest differs
+    assert "Nothing was approved" in wire.messages[42]["rich_message"]
     assert {name: (assets / name / "credits.json").read_bytes() for name in before} == before
 
 
@@ -208,7 +212,7 @@ def test_s1_2_a_malformed_review_flag_is_not_read_as_cleared(db, tmp_path, monke
     wire.messages[42] = {"text": "dashboard"}
     _tap(bot, handle, 42, "cimages:")
     hub = wire.messages[42]["text"]
-    assert "1 approved" in hub and "Photo credits unreadable" in hub and damaged["title"] in hub
+    assert "Topic 1 · its record cannot be read" in hub and "Topic 2" not in hub   # the healthy one needs nothing
     assert topic_intake.pictures(damaged["id"], assets).kind == topic_intake.UNREADABLE
     assert topic_intake.pictures(healthy["id"], assets).ready
     # Selection passes over the damaged set and still reaches its healthy sibling.
@@ -417,16 +421,18 @@ def test_s2_1_a_maximum_year_reel_does_not_overflow_the_carousel_forecast(db, tm
 def test_s2_2_a_topic_without_a_curated_search_shows_the_hold_and_upload(db, tmp_path, monkeypatch):
     from src import topic_store
     topic = db.list_all_topics()[0]
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
+    bot, wire, _, handle = _bot(db, monkeypatch, tmp_path, tmp_path)
+    wire.messages[42] = {"text": "Pictures"}
+    db.set_setting("telegram_dashboard_id", "42")
     monkeypatch.setattr(topic_store, "read_queries", lambda path: {})
-    text, rows = control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)(
-        "imagehelp", f"t:{topic['id']}")
-    actions = [b["callback_data"] for row in rows for b in row if "callback_data" in b]
-    assert "No curated photo search" in text and f"upload:{topic_ref(topic['id'])}" in actions
-    assert not any(a.startswith("fetchimages:") for a in actions)
+    _tap(bot, handle, 42, f"v2.pics:{topic_ref(topic['id'])}")
+    actions = _keyboard(wire, 42)
+    assert "No curated photo search" in wire.messages[42]["rich_message"]
+    assert f"upload:{topic_ref(topic['id'])}" in actions and not any(a.startswith("fetchimages:") for a in actions)
     monkeypatch.setattr(topic_store, "read_queries", lambda path: {topic["id"]: {"queries": ["q"]}})
-    text, rows = control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)(
-        "imagehelp", f"t:{topic['id']}")
-    assert f"fetchimages:{topic_ref(topic['id'])}" in [b.get("callback_data") for row in rows for b in row]
+    _tap(bot, handle, 42, f"v2.pics:{topic_ref(topic['id'])}")
+    assert f"fetchimages:{topic_ref(topic['id'])}" in _keyboard(wire, 42)
 
 
 def test_s2_2_typed_and_tapped_fetch_are_one_job(db, tmp_path, monkeypatch):
@@ -476,7 +482,7 @@ def test_s3_a_rendering_bug_is_not_reported_as_damaged_photo_data(db, tmp_path, 
 
     def broken(*args, **kwargs):
         raise KeyError("a bug, not damaged data")
-    monkeypatch.setattr(control, "review_caption", broken)
+    monkeypatch.setattr(control, "picture_line", broken)
     with pytest.raises(KeyError):
-        control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)("imagehelp", f"t:{topic['id']}")
+        control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)("cimages", "")
     assert Path(tmp_path / topic["id"] / "credits.json").is_file()

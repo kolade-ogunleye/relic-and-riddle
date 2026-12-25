@@ -424,7 +424,7 @@ def test_only_posted_platforms_are_compared(monkeypatch):
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
     held = publishable.post_problems(copy, meta)
     assert held and all("TikTok" not in p and "YouTube" not in p for p in held)
-    assert "✏️ Edit text" in held[0]                                       # named on the card's own screen
+    assert "Tap Edit text" in held[0]                                       # named on the card's own screen
     assert "Make a new version" in publishable.post_problems(copy, meta, screen="booking")[0]
 
 
@@ -505,16 +505,10 @@ def test_legacy_comparison_ignores_trailing_whitespace():
     assert not publishable._approved("Same text.", "Other text.")
 
 
-@pytest.mark.parametrize("clean, v2, edit, redo", [
-    (False, False, "✏️ Edit text", "♻️ Regenerate"),
-    (False, True, "✏️ Edit text", "♻️ Redo with a note"),
-    (True, True, "Edit text", "Regenerate"),
-])
-def test_hold_wording_names_the_buttons_the_review_shows(monkeypatch, clean, v2, edit, redo):
-    """H3: the live card, the V2 card and the clean chat's panel label their buttons differently."""
+def test_hold_wording_names_the_buttons_the_review_shows(monkeypatch):
+    """H3: the words of a hold are the labels of the review's own buttons."""
     from src import config
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", clean)
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", v2)
+    edit, redo = "Edit text", "New version"
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)   # the Short's first comment is compared only while it posts
     assert publishable.review_button_names() == (edit, redo)
     meta = {"title": "", "caption": "One line only.", "hashtags": [], "first_comment": "One line only."}

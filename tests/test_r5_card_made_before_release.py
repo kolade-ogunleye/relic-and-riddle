@@ -13,9 +13,9 @@ import pytest
 from src import control, notice_conditions, publishable, review_evidence
 from tests import test_ui01e_review_panel as panel
 
-MADE_BEFORE = "Made before this release · resend it for review to post it"
+MADE_BEFORE = "Made before this release · open it again to post it"
 EDIT_HOLD = "Posting held · post text needs attention"
-NOTE = "made before this release: resend it for review to post it"   # Status, Reviews, the panel item
+NOTE = "made before this release: open it again to post it"   # Status, Reviews, the panel item
 
 
 def _release(monkeypatch, label):
@@ -125,7 +125,6 @@ def test_a_timed_out_card_an_earlier_release_wrote_says_resend_makes_it_again(db
     from datetime import UTC, datetime
     bot, fake, root, mid = _card(db, tmp_path, monkeypatch)
     db.set_setting("review-stale:" + root.name, datetime.now(UTC).isoformat())   # its window passed (QF-70)
-    item = next(i for i in notice_conditions._timed_out(db) if i["key"].endswith("timed-out"))
-    assert "made before this release" in item["body"]
-    assert item["actions"] == [{"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key(root.name)}"}]
-    assert "timed out · " + NOTE in control.status_text(db, None)
+    assert NOTE not in control.status_text(db, None)              # it waits no more: it stands under Older reviews
+    _, rows = control.older_reviews(db)
+    assert rows[0][0]["callback_data"] == f"v2.again:{db.run_key(root.name)}"   # and is made again when it is opened

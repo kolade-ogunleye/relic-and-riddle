@@ -26,11 +26,11 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 import requests
 
-from .asset_names import names_topic_of, operator_text
+from .asset_names import operator_text
 from .local_time import show as show_time
 from .telegram_images import topic_ref as photo_topic_ref
 from . import config
-from .review_evidence import ReviewEvidence, read_gate, valid_gate
+from .review_evidence import read_gate, valid_gate
 from .config import (
     TELEGRAM_APPROVER_IDS,
     TELEGRAM_BOT_TOKEN,
@@ -90,17 +90,17 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "restore", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+PANEL_ACTIONS = {"ccar", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
                  "impinfo"}   # a proposal's card opens in the panel it was tapped in, never as a message (2026-12-19)
 # An improvement proposal's decisions: in the clean chat a toast and the Improvements list in place (2026-12-19),
 # as an item's action answers, so no receipt is left in the chat.
 PROPOSAL_DECISIONS = {"impok", "impno", "imprev"}
 # A photo set's own actions (its sheet's buttons): refused for a set that is gone, their way on is Pictures.
-PHOTO_SET_ACTIONS = {"imgok", "keep", "drop", "unkeep", "photoundo", "phundo"}
+PHOTO_SET_ACTIONS = {"keep", "drop", "unkeep", "photoundo", "phundo"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
-ONE_SHOT = {"uadd", "tadd", "imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
+ONE_SHOT = {"uadd", "tadd", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
             "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
             "newversion", "carredraw", "carspace", "carexpire", "shlive", "shnot", "shundo"}
 # Of those, the ones that upload the YouTube Short once their confirmation (<run>:<token>) is taken: Post Short now and
@@ -155,7 +155,6 @@ JOB_PARENTS = {
     "tadd": ("← Topic ideas", "cideas:"),
     "fetchimages": ("← Pictures", "cimages:"),
     "photosubject": ("← Pictures", "cimages:"),
-    "imagepick": ("← Pictures", "cimages:"),
     "mfetch": ("← Music", "cmusic:"),
     "uadd": ("← UNESCO marvels", "cdisc:"),
 }
@@ -184,8 +183,8 @@ def job_parent(resource: str) -> Optional[Dict[str, str]]:
 # Names for screens a job can be started from, so its back button says where it goes.
 # The names come from telegram_ui.SCREENS, the one table of screen names (these said "Full status", "Images",
 # "Audit" and "Storyboards" after the screens were renamed: review, 2026-10-25).
-SCREEN_NAMES = {"cideas", "cdisc", "cprop", "cimages", "imagepick", "cmusic", "mfmenu", "mlibrary", "creviews",
-                "covers", "ccov", "qrefresh", "cstat", "caudit", "cimprove", "reviewpick"}
+SCREEN_NAMES = {"cideas", "cdisc", "cprop", "cimages", "cmusic", "mfmenu", "mlibrary", "creviews",
+                "covers", "ccov", "qrefresh", "cstat", "caudit", "cimprove"}
 
 
 def screen_button(callback: Optional[str]) -> Optional[Dict[str, str]]:
@@ -1552,6 +1551,8 @@ class TelegramApprovalBot:
             asked = {}
         if asked.get("since") and float(getattr(self, "_dashboard_touched", 0) or 0) > float(asked["since"]):
             return False   # rc92: they have moved on; the pinned card says it
+        if self.review.holds():
+            return False   # rc93: a review is open, and nothing is drawn over it; the pinned card says it
         self.show_dashboard(asked.get("text"), asked.get("buttons"))
         return True
 
@@ -3054,6 +3055,14 @@ class TelegramApprovalBot:
             from .review_panel import ReviewPanel
             self._review = ReviewPanel(self)
         return self._review
+
+    @property
+    def pictures(self):
+        """The page of a topic's pictures (picture_card.PictureCard), made on first use."""
+        if getattr(self, "_pictures", None) is None:
+            from .picture_card import PictureCard
+            self._pictures = PictureCard(self)
+        return self._pictures
 
     @property
     def layout(self):
@@ -5239,7 +5248,7 @@ class TelegramApprovalBot:
             # Takes a Render's topic and options like a launcher does; never starts a run (QF-173 review F1)
             handler = make_command_handler(
                 self.db, lambda: None, lambda *a, **k: Outcome(self.STANDALONE_RUN, done=False),
-                send_photo=self.send_photo,
+                send_photo=self.send_photo, pictures=self.pictures.open,
                 send_audio=self.send_audio,
                 send_message=lambda text, buttons=None: self.notify(text, buttons=buttons, record_alert=False,
                                                                     group="studio"),
@@ -5493,7 +5502,8 @@ class TelegramApprovalBot:
                 if self._refuse_stranger(update):   # rc86 fix round 1, R3: before anything is answered or read
                     continue
                 if cq:
-                    cq["data"] = decode(self.db, cq.get("data", ""))
+                    from . import picture_card
+                    cq["data"] = picture_card.today(decode(self.db, cq.get("data", "")))
                     cq["_received"] = received
                     self.review.as_navigator(cq)
                     if old_button(cq["data"]):   # before any lookup or typed wait: it does nothing (rc92)
@@ -5541,6 +5551,13 @@ class TelegramApprovalBot:
                         self.review.tap(cq, command_handler)
                     else:
                         handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.review.tap(tap, command_handler))
+                    continue
+                if cq and action in picture_card.ACTIONS:   # a topic's pictures: switched, asked and taken in place
+                    self._audit_tap(cq)
+                    if review_wait:
+                        self.pictures.tap(cq)
+                    else:
+                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.pictures.tap(tap))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
                     self._audit_tap(cq)   # rc84 item 5: written as the navigator's taps are
@@ -5620,11 +5637,15 @@ class TelegramApprovalBot:
         if cq:
             user_id = str(cq.get('from', {}).get('id', ''))
             chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
-            data_str = cq.get('data', '')
+            from . import picture_card
+            cq['data'] = data_str = picture_card.today(cq.get('data', ''))   # also a button of a card in the chat
             action, _, target = data_str.partition(':')
             if self._answer_old_button(cq):   # never handed on as a typed command (rc92); no data at all is one too
                 return
             self._audit_tap(cq)
+            if action in picture_card.ACTIONS:
+                self.pictures.tap(cq)
+                return
             self._lead = None   # what a typed command's page had to say is not said on a page opened by a tap
             from .review_panel import REVIEW_ACTIONS
             if action in REVIEW_ACTIONS:
@@ -5690,7 +5711,7 @@ class TelegramApprovalBot:
                             state = wizard.answer(chat_id, user_id, target.partition(':')[2], expected_id=target.partition(':')[0], expected_stage='licence')
                         if state.get('stage') == 'complete':
                             ref = photo_topic_ref(state['topic'])
-                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{ref}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{ref}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(msg_id, 'Picture saved. Look at the pictures before a video uses it.', [[{'text': '🖼 See its pictures', 'callback_data': f"v2.pics:{ref}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     self._answer_callback(cq['id'], 'Updated')
@@ -5912,14 +5933,14 @@ class TelegramApprovalBot:
                                                   f"{REGEN_DETAIL_SECONDS} s from Regenerate) before it decides "
                                                   "what to keep. [run ", 1)
                         self.edit_message_text(msg_id, reply, buttons=[[DONE_BUTTON]])
-                    elif reply and action in ('imgok', 'mkeep', 'cov') and msg_id:
+                    elif reply and action in ('mkeep', 'cov') and msg_id:
                         from .telegram_ui import nav   # a media screen keeps a way home (rc-dashfix round 2)
                         self.edit_message_any(msg_id, reply, is_media=is_media,
                                               buttons=nav(self.back_for(msg_id, f"{action}:{target}")))
                     elif action in DELETE_FIRST:
                         pass
                     elif reply:
-                        from .telegram_ui import nav, parent_of
+                        from .telegram_ui import nav
                         if msg_id and action in PANEL_ACTIONS:
                             self.show_navigation_panel(msg_id, reply, is_media=is_media, buttons=nav(self.back_for(msg_id, f"{action}:{target}")))
                         elif _ITEM_ACTION.get() is not None:   # an item's action: its answer in the dashboard
@@ -6034,7 +6055,7 @@ class TelegramApprovalBot:
                     if msg.get('message_id'):
                         self._delete_soon(msg['message_id'])
                     if state['stage'] == 'complete':
-                        self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
+                        self.show_navigation_panel(state['message_id'], 'Picture saved. Look at the pictures before a video uses it.', [[{'text': '🖼 See its pictures', 'callback_data': f"v2.pics:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
                     else:
                         self.show_upload(state)
                 except ValueError as exc:
@@ -6055,7 +6076,7 @@ class TelegramApprovalBot:
                 ref, rights = parse_caption(image_caption.partition(' ')[2])
                 content = self.download_image(image_item)
                 topic_id = add_image(self.db, config.ASSETS_DIR, ref, rights, content, msg.get('from', {}).get('id'))
-                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:{photo_topic_ref(topic_id)}'}], [DONE_BUTTON]], record_alert=False, group="studio")
+                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': '🖼 Its pictures', 'callback_data': f'v2.pics:{photo_topic_ref(topic_id)}'}], [DONE_BUTTON]], record_alert=False, group="studio")
             except Exception as exc:
                 message = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
                 self._upload_reply(msg, f'⚠️ Image upload failed: {html.escape(message)}', buttons=[[DONE_BUTTON]], record_alert=False, group="studio")

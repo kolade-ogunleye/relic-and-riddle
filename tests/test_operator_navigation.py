@@ -53,22 +53,11 @@ def test_image_topics_list_full_titles_and_number_buttons(db, monkeypatch):
     long_title = "The Extraordinarily Long Title of a Monument That Never Fits a Button"
     topics = [{"id": f"t{i}", "title": long_title if i == 0 else f"Topic {i}"} for i in range(10)]
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
-    text, buttons = make_command_handler(db, lambda: None, lambda: "")("imagepick", "0")
-    assert long_title in text and "page 1 of 2" in text
+    text, buttons = make_command_handler(db, lambda: None, lambda: "")("cimages", "all")
+    assert "<b>1</b>. Monument That Never Fits a…" in text and "page 1 of 2" in text   # one line a topic
     assert [b["text"] for b in buttons[0]] == ["1", "2", "3", "4"]
     nav = [b for row in buttons for b in row if b["text"] in {"▶", "⏭"}]
-    assert {b["callback_data"] for b in nav} == {"imagepick:8"}
-
-
-def test_storyboard_decisions_return_to_the_topic(db, tmp_path, monkeypatch):
-    topic = tmp_path / "t1"
-    topic.mkdir()
-    (topic / "credits.json").write_text(json.dumps({"reviewed": False, "images": []}))
-    h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
-    text, buttons = h("imgcancel", "t1@digest")
-    assert "closed" in text and buttons[0][0]["callback_data"] == "imagehelp:t1"
-    text, buttons = h("imgok", "t1@stale")
-    assert "changed" in text and buttons[-1][0]["callback_data"] == "cdash:"
+    assert {b["callback_data"] for b in nav} == {"cimages:all 1"}
 
 
 def test_covers_from_a_review_card_open_in_the_panel_not_over_the_card(db):

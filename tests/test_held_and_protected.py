@@ -39,7 +39,7 @@ def test_after_the_hold_the_topic_returns_to_the_queue(db):
 def test_a_queue_held_only_by_timeouts_says_so_not_that_everything_was_published(db):
     for n, t in enumerate(db.list_all_topics()):
         _timed_out(db, f"run_{n}", t["id"])
-    with pytest.raises(QueueEmpty, match="timed-out review"):
+    with pytest.raises(QueueEmpty, match="under Older reviews"):
         db.ranked_topics()
 
 
@@ -47,10 +47,11 @@ def test_the_dashboard_and_reviews_offer_the_timed_out_review(db):
     topic = db.ranked_topics()[0]["id"]
     _timed_out(db, "run_t", topic)
     text, buttons = control.dashboard_text_and_buttons(db)
-    assert "1 review timed out" in text
-    assert any(b["callback_data"] == "creviews:" and "(1)" in b["text"] for row in buttons for b in row)
-    reviews, rows = control.make_command_handler(db, lambda: None, lambda: "")("creviews", "")
-    assert "Timed out" in reviews and any(b["callback_data"].startswith("resend:") for row in rows for b in row)
+    assert "waiting</b>" not in text and any(b["callback_data"] == "creviews:" for row in buttons for b in row)
+    handler = control.make_command_handler(db, lambda: None, lambda: "")
+    assert any(b["callback_data"] == "v2.older:" for row in handler("creviews", "")[1] for b in row)
+    older, rows = handler("v2.older", "")
+    assert "Older reviews" in older and any(b["callback_data"].startswith("v2.again:") for row in rows for b in row)
 
 
 def test_clear_keeps_a_recent_reason_card_only(db, monkeypatch):

@@ -1,8 +1,10 @@
 """One chat as Telegram keeps it, for the tests and for the pictures under docs/reviews: message numbers, deletions, the
 media numbers that outlive their message, and what a test makes it refuse or lose. Nothing here reaches the network.
 
-`Chat.post` stands where the bot's HTTP request goes (telegram_bot._post), so everything between the bot and Telegram runs
-as it does in production. `Chat.__call__` stands for TelegramApprovalBot._api itself, for tests of what is above it."""
+`Chat.post` stands where the bot's HTTP request goes (telegram_bot._post), so everything between the bot and Telegram
+runs as it does in production. `Chat.__call__` stands for TelegramApprovalBot._api itself, for tests of what is above
+it."""
+
 import json
 from types import SimpleNamespace
 
@@ -17,12 +19,13 @@ class Chat:
     def __init__(self, first=100, owner=100):
         self.next_id, self.owner = first, owner
         self.calls, self.messages, self.deleted, self.uploads, self.files = [], {}, set(), [], {}
-        self.says = {}    # method -> what the next requests of it get: (code, words), "lost" (done, but no answer), or
+        self.says = {}  # method -> what the next requests of it get: (code, words), "lost" (done, but no answer), or
         #                   "down" (not done, no answer); a list is taken one by one, anything else stays
 
     # ---- the two ways in
     def post(self, url, timeout=30, **k):
         import requests
+
         method = url.rsplit("/", 1)[1]
         try:
             result, code, body = self._answer(method, k), 200, None
@@ -34,12 +37,13 @@ class Chat:
                 body["parameters"] = {"retry_after": int(said.rsplit(" ", 1)[-1])}
         except ConnectionError as e:
             raise requests.ConnectionError(str(e)) from None
-        return SimpleNamespace(ok=code == 200, status_code=code, headers={"content-type": "application/json"},
-                               json=lambda: body)
+        return SimpleNamespace(
+            ok=code == 200, status_code=code, headers={"content-type": "application/json"}, json=lambda: body
+        )
 
     def __call__(self, method, timeout=30, **k):
         try:
-            return self._answer(method, k, raw=True)   # above the bot's own encoding of long button codes
+            return self._answer(method, k, raw=True)  # above the bot's own encoding of long button codes
         except Refused as e:
             raise RuntimeError(f"Telegram {method} failed: HTTP {e.args[0]} {e.args[1]}") from None
 
@@ -82,8 +86,16 @@ class Chat:
                 self._gone(int(mid))
             return True
         if method == "sendMediaGroup":
-            return [self._keep(method, {"photo": numbers.get(m["media"].removeprefix("attach://"), m["media"]),
-                                        "caption": m.get("caption", "")}) for m in json.loads(data["media"])]
+            return [
+                self._keep(
+                    method,
+                    {
+                        "photo": numbers.get(m["media"].removeprefix("attach://"), m["media"]),
+                        "caption": m.get("caption", ""),
+                    },
+                )
+                for m in json.loads(data["media"])
+            ]
         if method.startswith("send") and method != "sendChatAction":
             self._check(method, data)
             return self._keep(method, {**data, **numbers})
@@ -113,6 +125,7 @@ class Chat:
 
         def units(text):
             return len(html.unescape(re.sub(r"<[^>]+>", "", str(text or ""))).encode("utf-16-le")) // 2
+
         if units(data.get("text")) > 4096 or units(data.get("caption")) > 1024:
             raise Refused(400, "Bad Request: message is too long")
         if data.get("rich_message"):
@@ -172,20 +185,41 @@ def _words(text):
     return _words(text.get("text", "")) if isinstance(text, dict) else str(text)
 
 
-def card_text(payload, run_id="r1", release=None, *_, run_dir=None, **__):
+def card_text(payload, run_id="r1", release=None, *_, run_dir=None, refused=(), record=None, **__):
     """The words of a review's card for this script payload (review_card), a line for each block: what tests of a run's
     own notes, checks and posts read. `_publish_copy`: what Approve posts, else the payload's own texts."""
     from src import review_card
     from src.release import blocking_checks
     from src.review_evidence import ReviewEvidence
-    posted = payload.get("_publish_copy") or {"copy": {
-        k: payload[v] for k, v in (("reel.title", "title"), ("reel.caption", "caption"), ("reel.first_comment", "first_comment"),
-                                   ("carousel.instagram", "carousel_caption")) if payload.get(v)},
-        "carousel_own": bool(payload.get("carousel_caption"))}
+
+    posted = payload.get("_publish_copy") or {
+        "copy": {
+            k: payload[v]
+            for k, v in (
+                ("reel.title", "title"),
+                ("reel.caption", "caption"),
+                ("reel.first_comment", "first_comment"),
+                ("carousel.instagram", "carousel_caption"),
+            )
+            if payload.get(v)
+        },
+        "carousel_own": bool(payload.get("carousel_caption")),
+    }
     stop = blocking_checks(release, dry_run=False) if release else []
-    r = review_card.Review(run_id=run_id, key="1", name="Its name", title=str(payload.get("title") or ""), payload=payload,
-                           evidence=ReviewEvidence(release, posted, stop), record={}, run_dir=run_dir, short="Its name",
-                           note=str(payload.get("_regeneration_note") or ""), cost=str(payload.get("_run_cost_line") or ""))
+    r = review_card.Review(
+        run_id=run_id,
+        key="1",
+        name="Its name",
+        title=str(payload.get("title") or ""),
+        payload=payload,
+        evidence=ReviewEvidence(release, posted, stop),
+        record=record or {},
+        refused=list(refused),
+        run_dir=run_dir,
+        short="Its name",
+        note=str(payload.get("_regeneration_note") or ""),
+        cost=str(payload.get("_run_cost_line") or ""),
+    )
     return review_card.read(review_card.card(r, review_card.verdict(r, seen=True)))
 
 
@@ -195,6 +229,7 @@ def record_review(db, monkeypatch, run_id, payload, coordinator=None):
     from pathlib import Path
 
     from src import config, telegram_bot
+
     chat = Chat(owner=555)
     monkeypatch.setattr(telegram_bot, "_post", chat.post)
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
@@ -206,7 +241,8 @@ def record_review(db, monkeypatch, run_id, payload, coordinator=None):
     db.update_run(run_id, "pending_approval", script_payload=payload)
     run = db.get_run(run_id)
     master = Path(run["master_video_path"])
-    assert bot.send_approval_request(master, Path(run.get("thumbnail_cover_path") or master.parent / "thumbnail_cover.jpg"),
-                                     payload, run_id)
+    assert bot.send_approval_request(
+        master, Path(run.get("thumbnail_cover_path") or master.parent / "thumbnail_cover.jpg"), payload, run_id
+    )
     assert bot.review.open(run_id)
     return bot.review.words()

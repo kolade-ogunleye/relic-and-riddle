@@ -78,10 +78,11 @@ def short_title(title: str) -> str:
 
 
 def name_within(name: str, room: int, place: str = "") -> str:
-    """A short title in `room` characters, still naming the thing: whole when it fits, else its place when the title holds
-    it ("Singing Colossi of Memnon": "Colossi of Memnon"), else what stands after "of" ("Underground City of Derinkuyu":
-    "Derinkuyu") or before it when a year does ("Piri Reis Map of 1513"), else without a first word of measure or
-    colour ("4th-Century Lycurgus Cup", "Unsolved Voynich Manuscript"). Only when none fits is it cut, at a word."""
+    """A short title in `room` characters, still naming the thing: whole when it fits, else its place when the title
+    holds it ("Singing Colossi of Memnon": "Colossi of Memnon"), else what stands after "of" ("Underground City of
+    Derinkuyu": "Derinkuyu") or before it when a year does ("Piri Reis Map of 1513"), else without a first word of
+    measure or colour ("4th-Century Lycurgus Cup", "Unsolved Voynich Manuscript"). Only when none fits is it cut, at a
+    word."""
     name = " ".join(str(name or "").split())
     head, of, tail = name.partition(" of ")
     tail = re.sub(r"^(the|a|an) ", "", tail, flags=re.IGNORECASE)
@@ -146,7 +147,8 @@ _PENDING_REVIEWS = ("FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id WH
 _TIMED_OUT_REVIEWS = (
     "SELECT r.run_id, r.topic_id, s.value AS updated_at FROM runs r JOIN approvals a ON a.run_id = r.run_id "
     "JOIN settings s ON s.key = ? || r.run_id WHERE r.status = 'pending_approval' AND a.decision = 'pending' "
-    "AND s.value >= ? UNION ALL SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ?")
+    "AND s.value >= ? UNION ALL "
+    "SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ?")
 
 
 def _timed_out_params() -> tuple[str, str, str]:
@@ -577,7 +579,8 @@ class PipelineDatabase:
                 raise QueueEmpty("Every topic left waits for 🔁 Try again on a run a provider outage stopped "
                                  "(its item in Notifications).")
             if kinds:  # not empty: what is left waits for a decision on a timed-out (stale) review
-                raise QueueEmpty("Every topic left has a video under Older reviews (Reviews): open it again, or wait until its week is over.")
+                raise QueueEmpty("Every topic left has a video under Older reviews (Reviews): open it again, or wait "
+                                 "until its week is over.")
             if set_aside:
                 raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "
                                  "rejected or short of sources) can be restored from Queue.")
@@ -1668,17 +1671,18 @@ class PipelineDatabase:
             rows = conn.execute(_TIMED_OUT_REVIEWS + " ORDER BY updated_at DESC", _timed_out_params()).fetchall()
         return [dict(r) for r in rows]
 
-    def waiting_reviews(self) -> List[tuple]:
-        """(run, when it closes) of every review waiting, the newest first by when it first came: an approval's row stays
-        the same when its review is made again (review_order numbers them)."""
+    def waiting_reviews(self) -> list[tuple]:
+        """(run, when it closes) of every review waiting, the newest first by when it first came: an approval's row
+        stays the same when its review is made again (review_order numbers them)."""
         with self._conn() as conn:
             rows = conn.execute(f"SELECT a.run_id, a.expires_at {_PENDING_REVIEWS} ORDER BY a.rowid DESC",
                                 (REVIEW_STALE_PREFIX,)).fetchall()
         return [(r["run_id"], r["expires_at"]) for r in rows]
 
     def count_reviews_waiting(self) -> int:
-        """How many reviews wait for a decision (waiting_reviews, counted without reading one): the renderer's D-13 check
-        asks it every few seconds while home is shown. One that closed undecided is not among them: Older reviews."""
+        """How many reviews wait for a decision (waiting_reviews, counted without reading one): the renderer's D-13
+        check asks it every few seconds while home is shown. One that closed undecided is not among them: Older
+        reviews."""
         with self._conn() as conn:
             row = conn.execute(f"SELECT COUNT(*) {_PENDING_REVIEWS}", (REVIEW_STALE_PREFIX,)).fetchone()
         return int(row[0] or 0)

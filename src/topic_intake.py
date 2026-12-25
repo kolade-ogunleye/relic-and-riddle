@@ -83,17 +83,23 @@ def _record(topic_id: str, assets_dir: Path | None) -> dict[str, Any]:
 
 
 def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
+    """_pictures, or UNREADABLE when anything in it fails: one topic's damaged record never stops the choice of
+    another."""
+    try:
+        return _pictures(topic_id, assets_dir)
+    except Exception as e:  # noqa: BLE001 - as said above
+        from .config import MIN_SCENE_IMAGES
+        log.warning("The picture record of %s cannot be read: %s", topic_id, e)
+        return Intake(UNREADABLE, 0, MIN_SCENE_IMAGES, "Its picture record cannot be read")
+
+
+def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
     unchecked ones the run looks at first), else what they wait for."""
     from .asset_pipeline import pool_readiness
-    from .config import MIN_SCENE_IMAGES
     from .image_review import rights_held_text
-    try:
-        r = pool_readiness(topic_id, assets_dir)
-        credits = _record(topic_id, assets_dir)
-    except Exception as e:  # noqa: BLE001 - one topic's damaged record never stops the choice of another
-        log.warning("The picture record of %s cannot be read: %s", topic_id, e)
-        return Intake(UNREADABLE, 0, MIN_SCENE_IMAGES, "Its picture record cannot be read")
+    r = pool_readiness(topic_id, assets_dir)
+    credits = _record(topic_id, assets_dir)
 
     def says(kind: str, why: str) -> Intake:
         return Intake(kind, r["usable"], r["need"], why)
@@ -204,6 +210,18 @@ def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> lis
 
 def states(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None) -> dict[str, Intake]:
     return {t["id"]: state(t, assets_dir) for t in topics}
+
+
+def choose(topics: Sequence[dict[str, Any]],
+           assets_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Intake]]:
+    """(the topics in_order, their states). A fault of the gate never costs the day: it is logged, and production's own
+    order comes back with no states."""
+    try:
+        known = states(topics, assets_dir)
+        return in_order(topics, known), known
+    except Exception as e:  # noqa: BLE001 - as said above
+        log.exception("The intake gate failed (%s); production's own order is kept.", e)
+        return list(topics), {}
 
 
 def why_none(states_: dict[str, Intake]) -> str:

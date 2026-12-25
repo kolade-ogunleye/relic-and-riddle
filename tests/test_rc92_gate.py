@@ -505,6 +505,30 @@ def test_one_press_of_ideas_is_recorded_and_stands_inside_the_monthly_cap(world,
     assert len(asked) == 2                                                   # nothing was asked
 
 
+def test_a_fault_of_the_gate_never_costs_the_day(world, monkeypatch):
+    """Review M1: an error in it ended the run, the nightly sheets and the next pick; production's order is kept."""
+    world.pictures(B)
+    world.facts(B)
+    world.db.bump_topic(B)
+    first = [t["id"] for t in world.db.ranked_topics()]
+
+    def broken(*a, **k):
+        raise TypeError("a fault in the gate")
+    monkeypatch.setattr(ti, "states", broken)
+    monkeypatch.setattr("src.visual_engine.VisualEngine.get_scene_sequence", lambda self, t: ["x"])
+    assert [t["id"] for t in main.prebuild_candidates(world.db, 3, waiting=1)] == first
+    from src.topic_engine import TopicEngine
+    assert TopicEngine(world.db).get_next_topic()["id"] == B
+    made = []
+    _run(world, monkeypatch, made).run_cycle(None, dry_run=True)
+    assert made == [B]
+
+
+def test_a_readiness_answer_of_the_wrong_shape_is_an_unreadable_set(world, monkeypatch):
+    monkeypatch.setattr(ap, "pool_readiness", lambda *a, **k: {"ready": False})
+    assert ti.state(world.db.get_topic_by_id(A)).kind == ti.UNREADABLE
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

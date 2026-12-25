@@ -614,8 +614,7 @@ class PipelineCoordinator:
             if waiting and not ranked:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             from src import topic_intake
-            intake = topic_intake.states(ranked)
-            ranked = topic_intake.in_order(ranked, intake)
+            ranked, intake = topic_intake.choose(ranked)
             waits: set = set()
             if hold:   # those that can be made without research first, each order kept
                 waits = {t["id"] for t in ranked if needs_research(t, deep=deep_only)}
@@ -625,7 +624,8 @@ class PipelineCoordinator:
             topic = first_ready(ranked, skipped=skipped)
             # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28).
             # rc92: only of a topic that was in the queue or that you bumped; what a waiting one needs is on Queue
-            failed = [(t, why) for t, why in skipped if intake[t["id"]].ready or (t.get("priority") or 0) > 0]
+            failed = [(t, why) for t, why in skipped if t["id"] not in intake or intake[t["id"]].ready
+                      or (t.get("priority") or 0) > 0]
             if failed:
                 try:
                     _notice(self, "🖼 <b>Topics skipped: not enough photos a video can use</b>\n\n"
@@ -10424,8 +10424,7 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         ranked = db.ranked_topics()
     except QueueEmpty:
         return []
-    intake = topic_intake.states(ranked)
-    ordered = topic_intake.in_order(ranked, intake)
+    ordered, intake = topic_intake.choose(ranked)
     for t in ordered:
         if t["status"] not in ("queued", "failed"):
             continue
@@ -10437,7 +10436,7 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         if len(out) >= n:
             break
     taken = {t["id"] for t in out}
-    unproven = [t for t in ordered if intake[t["id"]].kind == topic_intake.FACTS and not intake[t["id"]].failed
+    unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
                 and t["id"] not in taken]
     return out + unproven[:waiting]
 
@@ -11695,13 +11694,13 @@ def main(argv=None) -> int:
                 log.warning("Nightly disk room check failed: %s", e)
             try:  # photo pools for the next topics too, so a run never waits on review; ready sets are topped up here
                 ranked = coordinator.db.ranked_topics()
-                intake = topic_intake.states(ranked)
-                upcoming = [t for t in topic_intake.in_order(ranked, intake) if intake[t["id"]].ready][:3]
+                ordered, intake = topic_intake.choose(ranked)
+                upcoming = [t for t in ordered if t["id"] not in intake or intake[t["id"]].ready][:3]
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
-                topic_intake.look_for_pictures([t for t in ranked if not intake[t["id"]].ready])
+                topic_intake.look_for_pictures([t for t in ranked if t["id"] in intake and not intake[t["id"]].ready])
             except QueueEmpty as e:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:

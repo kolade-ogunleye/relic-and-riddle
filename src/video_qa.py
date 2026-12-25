@@ -46,7 +46,8 @@ few pale specks or tiny outlined shapes on the sea off a coast (the Azores, Made
 islands, not stray marks, glitches or artefacts. Still report any mark on a map that is not land, for example a
 letter fragment, a cut-off word, a line crossing a name, or a bar, tick or line standing without its words.
 A beat may also say how its picture was made. These treatments are intended and are not defects in themselves:
-archive film shown whole, fitted over a blurred, darkened copy of itself (the soft bands around it are the design);
+a film clip shown whole, as a window on a plain dark ground (the dark bands above and below it are the design); a clip
+marked as a reconstruction, with the word RECONSTRUCTION in its corner (it is not real film, and says so on purpose);
 a slow camera move or AI motion on a still photo; an old photo's own grain, tint or soft focus.
 They never excuse a real defect: still report a picture that does not match or contradicts the narration, an
 upside-down or mirrored picture, a placard, label or printed text in the picture, captions cut off or overlapping,

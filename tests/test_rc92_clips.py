@@ -511,3 +511,10 @@ def test_a_damaged_segment_does_not_break_the_film_sheet(tmp_path, damage):
     card = archive_film.card(tmp_path, {"id": "t", "title": "T"}, items=[
         (_clip(tmp_path, {}), {"id": "x", **BY, **damage}), (_clip(tmp_path, {}, "b.mp4"), {"id": "y", **BY, "title": "B"})])
     assert "1. <b>Old Temple" in card and "2. <b>B" in card
+
+
+def test_the_video_check_is_told_how_clips_are_drawn_now():
+    """Review L3. Before: its instructions still described the blurred copy behind a wide film."""
+    said = " ".join(video_qa.SYSTEM.split())
+    assert "blurred, darkened copy" not in said and "a window on a plain dark ground" in said
+    assert "RECONSTRUCTION in its corner" in said

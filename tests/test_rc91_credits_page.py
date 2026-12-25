@@ -232,8 +232,8 @@ def test_the_last_name_goes_before_the_sentence_and_hook_plus_question_comes_las
     credit = _credit(SIX)
     assert credit.line(0, PAGE) == f"📷 6 photographers (CC BY, cropped). Credits: {PAGE}"
     seen = []
-    for n in range(0, 90, 3):   # a sentence that grows
-        text = _fit(TIGHT.replace("were utilized", "were utilized" + " x" * n), credit).texts["reel.facebook_caption"]
+    for n in range(30):   # a sentence that grows
+        text = _fit(TIGHT.replace("were utilized", "were utilized" + " too" * n), credit).texts["reel.facebook_caption"]
         seen.append(("Across Peru" in text, "📷 6 photographers (" in text))
         assert _said(text).endswith("stone blade? 🏺")
     assert list(dict.fromkeys(seen)) == [(True, False), (True, True), (False, False)]

@@ -89,8 +89,6 @@ def _normalize_id(tid: str) -> str:
     return parts[1] if len(parts) > 1 and parts[0].isdigit() else tid
 
 
-@serialized
-@llm_task("topic_proposals")
 def _billed(ask):
     """A Gemini call of the idea search: on the billed key, so inside the monthly cap for heavy tasks and in llm_usage
     (free_llm.billed; before 2026-12-25 neither held). A spent cap is a refusal in its own words."""
@@ -102,6 +100,8 @@ def _billed(ask):
         raise Refusal(str(e)) from e
 
 
+@serialized
+@llm_task("topic_proposals")
 def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
     from .operator_jobs import Refusal, checkpoint
     checkpoint()

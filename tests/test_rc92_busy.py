@@ -210,3 +210,40 @@ def test_nothing_else_waits_for_it(busy_run, world):  # noqa: F811
 
 
 # ------------------------------------------------------------------------------------------------ the idea search
+
+
+def _ideas(monkeypatch, tasks=None):
+    from src import free_llm, gemini, topic_proposer
+    from src.llm import current_task
+    monkeypatch.setattr(gemini, "available", lambda: True)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 0.0)
+    monkeypatch.setattr(topic_proposer, "_bank", lambda: {"topics": []})
+    monkeypatch.setattr(gemini, "research", lambda *a, **k: (tasks if tasks is not None else []).append(
+        current_task()) or ("notes", []))
+    monkeypatch.setattr(gemini, "structured", lambda *a, **k: SimpleNamespace(topics=[]))
+    return topic_proposer
+
+
+def test_an_idea_skipped_while_the_search_writes_stays_skipped(db, tmp_path, monkeypatch):
+    """The review: propose() had lost its lock and its task label to _billed, so a Skip in its write was undone."""
+    import threading
+    tasks: list[str] = []
+    proposer = _ideas(monkeypatch, tasks)
+    monkeypatch.setattr(proposer, "BANK", db.topic_bank_file)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
+    db.set_setting(proposer.PENDING_KEY, json.dumps({"old": {"title": "Old idea", "slug": "old"}}))
+    read, reads, skips = proposer.pending, [], []
+
+    def pending(d):
+        out = read(d)
+        reads.append(1)
+        if len(reads) == 2:   # between the search's read of the waiting ideas and its write of them
+            skips.append(threading.Thread(target=lambda: proposer.skip(d, "old")))
+            skips[0].start()
+            skips[0].join(2)
+        return out
+    monkeypatch.setattr(proposer, "pending", pending)
+    proposer.propose(db)
+    skips[0].join(30)
+    assert read(db) == {} and tasks == ["topic_proposals"]

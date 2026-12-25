@@ -201,16 +201,16 @@ _RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTI
 
 def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
     """The topics as the next episode is chosen from them, production's order kept inside each group: those you
-    bumped; those in the queue; those whose pictures are ready and whose facts the run can research; then the waiting
-    ones, the most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
+    bumped; those in the queue; those whose pictures are ready and whose facts the run can research (one whose research
+    failed after them: it costs one research, the topics below cost a picture search each); then the waiting ones, the most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
     the queue the run looks for pictures as it did before the gate."""
-    def group(t: dict[str, Any]) -> int:
+    def group(t: dict[str, Any]) -> float:
         s = states.get(t["id"])
         if (t.get("priority") or 0) > 0:
             return 0
         if s is None:   # not known: as a topic never looked at
             return _RANK[UNMEASURED]
-        return 8 if s.failed else _RANK[s.kind]
+        return 2.5 if s.failed else _RANK[s.kind]
     return sorted(topics, key=group)
 
 

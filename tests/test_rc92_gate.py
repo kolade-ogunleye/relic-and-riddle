@@ -627,6 +627,15 @@ def test_duplicates_and_weak_pictures_never_make_the_nine(world):
     assert (seen.kind, seen.have) == (ti.SHORT, 8)
 
 
+def test_a_topic_whose_research_failed_is_tried_before_any_picture_search(world, monkeypatch):
+    """Review L4: it came last, after a search for every waiting topic."""
+    world.pictures(C)
+    fact_sheet.note_rebuild_refused(C, "5 facts")
+    made, searched = [], []
+    _run(world, monkeypatch, made, searched).run_cycle(None, dry_run=True)
+    assert made == [C] and searched == []
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

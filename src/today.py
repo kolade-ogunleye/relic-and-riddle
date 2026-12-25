@@ -146,7 +146,7 @@ def missed_start(db, since: float, until: float) -> datetime | None:
         return None
     waits, at = waiting(db), _started_at(db, due)
     if (at <= since - PREPARING.total_seconds() or (waits and same_day(waits, due)) or began_since(db, at - 0.001)
-            or refused_since(db, at - 0.001, job_title(due, until)) or made_on(db, due)):
+            or refused_since(db, at - 0.001, due) or made_on(db, due)):
         return None
     return due
 
@@ -164,9 +164,9 @@ def runs_since(db, day_start: float) -> list[dict[str, Any]]:
     return out
 
 
-def refused_since(db, day_start: float, title: str = "Daily run") -> str:
-    """Why the day's last start did not happen, as Jobs lists it, in short; "" when nothing is on record. `title`: the
-    daily run's name there (job_title)."""
+def refused_since(db, day_start: float, due: datetime | None = None) -> str:
+    """Why the day's last start did not happen, as Jobs lists it, in short; "" when nothing is on record. `due`: that
+    daily run's own refusal, listed on its day or, by its date, later (job_title)."""
     from .operator_jobs import NOT_STARTED
     with db._conn() as conn:
         rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' ORDER BY updated_at DESC "
@@ -178,7 +178,9 @@ def refused_since(db, day_start: float, title: str = "Daily run") -> str:
         except (KeyError, TypeError, ValueError):
             continue
         # the daily run's own start, or one with no topic named: a Render of one topic that was refused is not the day's
-        if job.get("state") == NOT_STARTED and at >= day_start and job.get("title") in (title, "Run"):
+        title = job.get("title")
+        its_own = title == "Daily run" if due is None else title == job_title(due, at)
+        if job.get("state") == NOT_STARTED and at >= day_start and (its_own or title == "Run"):
             return plain_reason(str(job.get("error_detail") or ""))
     return ""
 

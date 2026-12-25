@@ -543,6 +543,10 @@ def test_power_lost_after_the_start_and_before_the_run_is_on_record_rings(layout
     items = _back(layout, nine + before, nine + before + 30)     # also when the bot was back within a minute
     assert items["no-video"]["push_pending"] and "while the video was being prepared" in items["no-video"]["body"]
     notes.close_key(layout.db, "no-video", notes.DISMISSED)
+    with layout.db._conn() as conn:   # Jobs writes the real time; the bot's clock here is a made-up day's
+        (key, value), = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'operator_job:%'").fetchall()
+    listed = datetime.fromtimestamp(nine + before + 30, UTC).isoformat()
+    layout.db.set_setting(key, json.dumps({**json.loads(value), "updated_at": listed}))
     assert "no-video" not in _back(layout, nine + before + 60, nine + before + 1200)   # on record now: said once
 
 

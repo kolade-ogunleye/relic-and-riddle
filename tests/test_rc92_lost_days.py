@@ -169,6 +169,22 @@ def test_a_wait_found_a_day_later_speaks_of_its_own_day(day):
     assert today.missed_start(day.db, NOW.timestamp() - 1200, NOW.timestamp())   # nor does it hide today's lost start
 
 
+def test_a_refusal_of_yesterday_is_not_told_again_after_midnight(day, monkeypatch):
+    """Refused at its time, listed that day as "Daily run"; the bot was then off until the next morning."""
+    import json
+    from src.operator_jobs import record_not_started
+    due = NOW - timedelta(hours=30)
+    monkeypatch.setattr("src.today.due_time", lambda db_, now: due)
+    key = "operator_job:" + record_not_started(day.db, "Daily run", "skipped: production is paused.")
+
+    def lost(listed):
+        job = {**json.loads(day.db.get_setting(key)), "updated_at": listed.isoformat()}
+        day.db.set_setting(key, json.dumps(job))
+        return today.missed_start(day.db, due.timestamp() + 3600, NOW.timestamp())
+    assert lost(due + timedelta(seconds=5)) is None
+    assert lost(NOW) == due                                   # today's own refusal says nothing of that day
+
+
 def test_yesterdays_wait_does_not_hide_todays_lost_start(day):
     today.wait(day.db, NOW - timedelta(days=1))
     assert today.missed_start(day.db, NOW.timestamp() - 1200, NOW.timestamp())

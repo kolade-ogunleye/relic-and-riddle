@@ -415,6 +415,35 @@ def test_a_run_judges_its_clips_again_on_the_beats_it_composes(db, monkeypatch, 
     assert (clip_file in composed) is stays and bool(payload["footage_credits"]) is stays
 
 
+def test_a_clips_changed_record_is_a_new_render(db, monkeypatch, tmp_path, curated_payload):
+    """rc92 delta review F3, at the production call. Before: a clip recorded as real after a render (or the other way)
+    left the render's inputs as they were, and the earlier master was taken again with the wrong word."""
+    import json
+
+    from src.checkpoints import Checkpoints
+    asked = []
+    real = Checkpoints.reusable
+    monkeypatch.setattr(Checkpoints, "reusable", lambda self, stage, inputs: (
+        asked.append(json.dumps(inputs, sort_keys=True, default=str)) if stage == "master" else None)
+        or real(self, stage, inputs))
+    clip_file = tmp_path / "work" / "footage_01.mp4"
+    clip_file.parent.mkdir(parents=True)
+    clip_file.write_bytes(b"0")
+    record = {"title": "Old Temple", "license": "CC BY 4.0", "artist": "Ann Example", "provider": "commons",
+              "license_url": "https://creativecommons.org/licenses/by/4.0/", "source_url": "https://x.org/a",
+              "seconds": 6.0}
+    changes = ({}, {}, {"shows": "real"}, {"license": "CC BY 3.0", "license_url":
+                                           "https://creativecommons.org/licenses/by/3.0/"}, {"artist": "Bo Example"})
+    from src import footage
+    for change in changes:
+        clip_file.with_suffix(".json").write_text(json.dumps({**record, **change}), encoding="utf-8")
+        asked.append(json.dumps(footage.render_facts([clip_file, tmp_path / "s.jpg"])))
+    assert asked[0] == asked[1] and len(set(asked)) == 4
+    asked.clear()
+    _make_run(db, monkeypatch, tmp_path, curated_payload, clip={**record, "file": str(clip_file)}, composed=[])
+    assert '"film_clips": [{"artist": "Bo Example", "clip": "footage_01.mp4"' in asked[0]
+
+
 def test_a_finished_run_seals_the_posters_its_graphics_drew_after_the_plan(db, monkeypatch, tmp_path, curated_payload):
     """Review follow-up: the seal at the production call (removing it from main fails this, not a source pin)."""
     import json

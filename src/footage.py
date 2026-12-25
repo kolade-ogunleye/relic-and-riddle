@@ -449,6 +449,14 @@ def clip_record(path: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def render_facts(scenes: list[Any]) -> list[dict[str, Any]]:
+    """What a render depends on of its film clips' records, beside their bytes: whether each is real (its word on
+    screen), its licence and its maker. A changed record is then a new render, never an earlier master taken again."""
+    return [{"clip": Path(p).name, "shows": shows(record),
+             **{k: record.get(k) for k in ("license", "license_url", "artist")}}
+            for p in scenes if Path(p).stem.startswith("footage_") for record in [clip_record(p)]]
+
+
 def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List[Dict[str, Any]]]:
     """Ingests human-curated video clips dropped into assets/<topic_id>/footage/."""
     if not topic_id:

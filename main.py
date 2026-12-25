@@ -5919,6 +5919,7 @@ class PipelineCoordinator:
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),
                              "media": file_inputs([*render_scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
+                             "film_clips": footage.render_facts(render_scenes),   # rc92: its record draws its word
                              "durations": render_durations, "emphasis": payload.get("emphasis_words"), "end_card": card_key,
                              "loop_follow_overlay": follow_requested(),   # QF-83 (clean loop 2026-11-28): drawn into the master
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master

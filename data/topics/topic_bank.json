@@ -1,5 +1,5 @@
 {
-  "total": 69,
+  "total": 84,
   "topics": [
     {
       "id": "derinkuyu_underground_city",
@@ -3484,6 +3484,797 @@
         "via": "fact-checked list approved by the operator",
         "at": "2026-12-25"
       }
+    },
+    {
+      "id": "chastity_belt_myth",
+      "title": "The Medieval Chastity Belt",
+      "sub_theme": "History's False Memory",
+      "hook": "Did knights really lock their wives in chastity belts?",
+      "location": {
+        "name": "Göttingen State and University Library",
+        "city": "Göttingen",
+        "region": "Lower Saxony",
+        "country": "Germany"
+      },
+      "key_facts": [
+        "No good evidence shows that knights ever locked their wives in such belts.",
+        "The first known drawing of one is in a book about war machines of 1405, by Konrad Kyeser.",
+        "It is so rough that its artist had probably never seen such a belt.",
+        "Pictures of them in the 1500s were satire, says the scholar Albrecht Classen, who wrote a book on the myth.",
+        "The belt in the British Museum is a fake.",
+        "A medical museum in Budapest has shown such belts as fakes, made to fit a later idea of the Middle Ages."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#MythBusting",
+        "#MedievalMyths",
+        "#MuseumMystery",
+        "#HistoryFacts"
+      ],
+      "sources": [
+        {
+          "title": "Smithsonian Magazine: medieval chastity belts are a myth",
+          "url": "https://www.smithsonianmag.com/smart-news/medieval-chastity-belts-are-myth-180956341/"
+        },
+        {
+          "title": "Kaleidoscope, Journal of History of Culture, Science and Medicine (2010): the chastity belt in museums",
+          "url": "https://real.mtak.hu/244436/1/cikkek_VaRGABenedek.pdf"
+        },
+        {
+          "title": "Atlas Obscura: the myth of the chastity belt",
+          "url": "https://www.atlasobscura.com/articles/everything-youve-heard-about-chastity-belts-is-a-lie"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "enigma_fatal_habit",
+      "title": "The Enigma's Fatal Habit",
+      "sub_theme": "Secret Codes",
+      "hook": "How did one odd habit of the Enigma machine help codebreakers?",
+      "location": {
+        "name": "Bletchley Park",
+        "city": "Milton Keynes",
+        "region": "Buckinghamshire",
+        "country": "United Kingdom"
+      },
+      "key_facts": [
+        "The Enigma could never turn a letter into itself: an A was never written as an A.",
+        "The cause was its reflector, a part that swapped letters in pairs and sent them back through the wheels.",
+        "Codebreakers guessed a phrase and slid it along the coded text.",
+        "Wherever a letter met itself, the guess was in the wrong place and could be thrown out.",
+        "Polish mathematicians used the weakness first, and then Bletchley Park.",
+        "Three wheels alone gave 17,576 starting positions."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#Enigma",
+        "#Codebreakers",
+        "#BletchleyPark",
+        "#Cryptography"
+      ],
+      "sources": [
+        {
+          "title": "The National Museum of Computing: the principle of the Enigma",
+          "url": "https://www.tnmoc.org/notes-from-the-museum/2018/11/19/the-principle-of-the-enigma"
+        },
+        {
+          "title": "Stanford University: breaking the Enigma, step by step",
+          "url": "https://cs54n.stanford.edu/handouts/19-Cryptography.pdf"
+        },
+        {
+          "title": "The National Museum of Computing: the Bombe",
+          "url": "https://www.tnmoc.org/bombe"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "pearl_earring_not_a_pearl",
+      "title": "Girl with a Pearl Earring",
+      "sub_theme": "Painting Puzzle",
+      "hook": "Is the pearl in Girl with a Pearl Earring really a pearl?",
+      "location": {
+        "name": "Mauritshuis",
+        "city": "The Hague",
+        "region": "South Holland",
+        "country": "Netherlands"
+      },
+      "key_facts": [
+        "The pearl is an illusion: a few touches of white paint, with no hook to hang it from her ear.",
+        "A real pearl of that size would have been enormously expensive, says the art historian Pieter Roelofs.",
+        "He thinks that it was probably an imitation made of glass.",
+        "The Mauritshuis calls the picture a tronie: an imaginary figure, not a portrait.",
+        "Scientists found in 2018 that Vermeer had painted her in front of a green curtain, which has faded.",
+        "They also found tiny eyelashes that the eye can no longer see."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Vermeer",
+        "#GirlWithAPearlEarring",
+        "#ArtHistory",
+        "#PaintingSecrets"
+      ],
+      "sources": [
+        {
+          "title": "Mauritshuis: closer to Vermeer and the Girl",
+          "url": "https://mauritshuis.nl/en/press-releases/closer-to-vermeer-and-the-girl"
+        },
+        {
+          "title": "Mauritshuis: Girl with a Pearl Earring",
+          "url": "https://www.mauritshuis.nl/en/our-collection/artworks/670-girl-with-a-pearl-earring"
+        },
+        {
+          "title": "Smithsonian Magazine: did Vermeer's Girl really have a pearl earring?",
+          "url": "https://www.smithsonianmag.com/smart-news/did-vermeers-girl-really-have-a-pearl-earring-180981638/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "hanging_gardens_where",
+      "title": "The Hanging Gardens",
+      "sub_theme": "Lost Wonder",
+      "hook": "Were the Hanging Gardens in Babylon, in Nineveh or nowhere at all?",
+      "location": {
+        "name": "Babylon",
+        "city": "",
+        "region": "Babil Governorate",
+        "country": "Iraq"
+      },
+      "key_facts": [
+        "No trace of the gardens has been found in the ruins of Babylon or in its many clay tablets.",
+        "What we know comes from five later writers, who often contradict each other.",
+        "The Oxford scholar Stephanie Dalley places them in Nineveh, some 300 miles to the north.",
+        "Carved reliefs from Nineveh show a terraced garden with trees and canals.",
+        "King Sennacherib wrote around 700 BC of screws of bronze that watered his garden there.",
+        "Her idea is not proven, and some scholars have taken the whole story for a tale."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Architecture & Interior Design",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#HangingGardens",
+        "#Babylon",
+        "#SevenWonders",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "Archaeology Magazine: secrets of the Hanging Garden",
+          "url": "https://archaeology.org/issues/online/collection/hanging-garden/secrets-of-the-seven-wonders-hanging-garden/"
+        },
+        {
+          "title": "Journal Iraq (Cambridge): the Hanging Gardens of Nineveh",
+          "url": "https://www.cambridge.org/core/journals/iraq/article/hanging-gardens-of-nineveh/86051A98285BE231D9C153F691FD8F2E"
+        },
+        {
+          "title": "Oxford University Press blog: the mystery of the Hanging Garden",
+          "url": "https://blog.oup.com/2013/06/mystery-hanging-garden-babylon/"
+        }
+      ],
+      "region_group": "West Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "terracotta_army_bright_weapons",
+      "title": "The Terracotta Army's Bright Weapons",
+      "sub_theme": "Ancient Metal",
+      "hook": "What kept the Terracotta Army's weapons bright for over 2,000 years?",
+      "location": {
+        "name": "Mausoleum of the First Qin Emperor",
+        "city": "Xi'an",
+        "region": "Shaanxi",
+        "country": "China"
+      },
+      "key_facts": [
+        "The soil probably did it: it is fine-grained and alkaline, which slows the decay of metal.",
+        "For four decades many believed that the weapons had been plated with chrome.",
+        "A study of 2019 found that the chrome had come from lacquer on wood and bamboo parts beside the metal.",
+        "Coating metal in that way was patented only in the early 20th century.",
+        "The warriors carried real bronze weapons: swords, lances, crossbows and as many as 40,000 arrowheads."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#TerracottaArmy",
+        "#AncientChina",
+        "#MythBusting",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "UCL News: the preservation of the Terracotta Army weapons",
+          "url": "https://www.ucl.ac.uk/news/2019/apr/scientists-shed-light-preservation-mystery-terracotta-army-weapons"
+        },
+        {
+          "title": "National Geographic: the chrome theory debunked",
+          "url": "https://www.nationalgeographic.com/culture/article/ancient-terracotta-warrior-chrome-weapon-theory-debunked"
+        }
+      ],
+      "region_group": "East Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "forbidden_city_ice_road",
+      "title": "The Ice Road to the Forbidden City",
+      "sub_theme": "Ancient Transport",
+      "hook": "How did workers drag a stone of over 100 tons to Beijing?",
+      "location": {
+        "name": "Forbidden City",
+        "city": "Beijing",
+        "region": "Beijing",
+        "country": "China"
+      },
+      "key_facts": [
+        "They pulled it on a sledge over a road of ice, in the middle of winter.",
+        "An old record says that a stone of 123 tons came some 70 kilometres to Beijing in 28 days in 1557.",
+        "Wells were dug every half mile along the way, and the water was poured on the ice.",
+        "On wet ice about 50 men could do what took some 1,500 on bare ground, engineers calculated in 2013.",
+        "The wheeled carts of that time could not carry more than about 86 tons.",
+        "The largest carved stone in the palace is about 55 feet long."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Architecture & Interior Design"
+      ],
+      "hashtags": [
+        "#ForbiddenCity",
+        "#Beijing",
+        "#AncientEngineering",
+        "#AncientChina"
+      ],
+      "sources": [
+        {
+          "title": "Archaeology Magazine: ice roads used to build the Forbidden City",
+          "url": "https://archaeology.org/news/2013/11/05/131105-beijing-forbidden-city-ice-roads-2"
+        },
+        {
+          "title": "National Geographic: Beijing's Forbidden City built on ice roads",
+          "url": "https://www.nationalgeographic.com/science/article/131104-china-ice-road-forbidden-city-culture-science"
+        },
+        {
+          "title": "Princeton Engineering: a stone carving moved on ice",
+          "url": "https://engineering.princeton.edu/news/2013/11/21/cool-move-300-ton-chinese-stone-carving-likely-transported-ice"
+        }
+      ],
+      "region_group": "East Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "nefertiti_unfinished_eye",
+      "title": "Nefertiti's Unfinished Eye",
+      "sub_theme": "Royal Portrait",
+      "hook": "Why does Nefertiti's famous bust have only one finished eye?",
+      "location": {
+        "name": "Neues Museum",
+        "city": "Berlin",
+        "region": "Berlin",
+        "country": "Germany"
+      },
+      "key_facts": [
+        "The bust was probably a sculptor's model, so the second eye did not need to be made.",
+        "The museum in Berlin is certain that the left eye was never filled: there is no trace of glue in it.",
+        "The right eye is made of rock crystal over black wax.",
+        "Its finder, Ludwig Borchardt, first had his men search for the lost eye in 1912.",
+        "The bust is about 3,300 years old and stands 49 centimetres high.",
+        "It is made of limestone under a layer of painted plaster."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Nefertiti",
+        "#AncientEgypt",
+        "#MuseumMystery",
+        "#Berlin"
+      ],
+      "sources": [
+        {
+          "title": "Egyptian Museum, Berlin: the bust of Nefertiti",
+          "url": "https://www.smb.museum/en/museums-institutions/aegyptisches-museum-und-papyrussammlung/collection-research/bust-of-nefertiti/the-bust/"
+        },
+        {
+          "title": "Biblical Archaeology Society: the bust of Nefertiti",
+          "url": "https://library.biblicalarchaeology.org/images/bsao010401700ljpg/"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "oviraptor_egg_thief",
+      "title": "Oviraptor, the Wrongly Accused",
+      "sub_theme": "Fossil Mistake",
+      "hook": "Did the dinosaur called egg thief really steal eggs?",
+      "location": {
+        "name": "Gobi Desert",
+        "city": "",
+        "region": "Gobi Desert",
+        "country": "Mongolia"
+      },
+      "key_facts": [
+        "No: it was most likely a parent on its own nest.",
+        "The first one was found in 1923 on top of a nest of eggs in the Gobi Desert.",
+        "Henry Fairfield Osborn supposed that it had died while it robbed another dinosaur's eggs, and named it so.",
+        "In 1993 an egg of the same kind was found with a tiny Oviraptor inside.",
+        "Others were later found sitting on their nests, as birds do."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Oviraptor",
+        "#Dinosaurs",
+        "#Fossils",
+        "#GobiDesert"
+      ],
+      "sources": [
+        {
+          "title": "Arizona State University, Embryo Project: Oviraptor",
+          "url": "https://embryo.asu.edu/pages/oviraptor-philoceratops-dinosaurs"
+        },
+        {
+          "title": "Smithsonian Magazine: a baby dinosaur mystery",
+          "url": "https://www.smithsonianmag.com/science-nature/baby-dinosaur-mystery-4610005/"
+        }
+      ],
+      "region_group": "Central Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "mary_queen_of_scots_letters",
+      "title": "Mary, Queen of Scots' Lost Letters",
+      "sub_theme": "Secret Letters",
+      "hook": "How did Mary, Queen of Scots' secret letters stay lost until 2023?",
+      "location": {
+        "name": "Bibliothèque nationale de France",
+        "city": "Paris",
+        "region": "Île-de-France",
+        "country": "France"
+      },
+      "key_facts": [
+        "The French national library kept them in a folder about Italy in the 1520s and 1530s.",
+        "Nobody could read who wrote them: they were in a secret code of small signs.",
+        "George Lasry, Norbert Biermann and Satoshi Tomokiyo broke the code with a computer and much work by hand.",
+        "The words \"my son\" and \"captivity\" gave the writer away.",
+        "There are 57 letters, written between 1578 and 1584, while Mary was a prisoner in England.",
+        "Copies of seven of them in the British archives proved that they were hers."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#MaryQueenOfScots",
+        "#Codebreakers",
+        "#SecretLetters",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: how sleuths decoded the letters",
+          "url": "https://www.nationalgeographic.com/history/article/mary-queen-of-scots-encrypted-letters-france"
+        },
+        {
+          "title": "Archaeology Magazine: the lost letters found and decoded",
+          "url": "https://archaeology.org/news/2023/02/13/230214-mary-cipher-letters/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "mona_lisa_margin_note",
+      "title": "The Mona Lisa's Name",
+      "sub_theme": "Painting Puzzle",
+      "hook": "What did a note of 1503 reveal about the Mona Lisa?",
+      "location": {
+        "name": "Louvre",
+        "city": "Paris",
+        "region": "Île-de-France",
+        "country": "France"
+      },
+      "key_facts": [
+        "It says that Leonardo was then painting Lisa del Giocondo, the wife of a Florentine merchant.",
+        "Agostino Vespucci, a Florentine official, wrote it in October 1503 in the margin of a book by Cicero.",
+        "The book had been printed in 1477 and is in the university library of Heidelberg.",
+        "Until then the name rested on a book by Giorgio Vasari, written almost 50 years after the painting.",
+        "Heidelberg University says that the note removes all doubt.",
+        "King Francis I of France bought the painting from Leonardo in 1518, the Louvre says."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#MonaLisa",
+        "#LeonardoDaVinci",
+        "#ArtHistory",
+        "#Louvre"
+      ],
+      "sources": [
+        {
+          "title": "Heidelberg University: the Mona Lisa's identity",
+          "url": "https://uni-heidelberg.de/press/news/press552e.html"
+        },
+        {
+          "title": "Louvre: from the Mona Lisa to the Wedding Feast at Cana",
+          "url": "https://www.louvre.fr/en/explore/the-palace/from-the-mona-lisa-to-the-wedding-feast-at-cana"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "machu_picchu_purpose",
+      "title": "What Machu Picchu Was For",
+      "sub_theme": "Mountain City",
+      "hook": "Was Machu Picchu a lost city, a fortress or a royal retreat?",
+      "location": {
+        "name": "Machu Picchu",
+        "city": "",
+        "region": "Cusco",
+        "country": "Peru"
+      },
+      "key_facts": [
+        "Most researchers think it was a royal estate, built for the Inca ruler Pachacuti.",
+        "It was no stronghold, and not the last city of the Incas that Hiram Bingham took it for in 1911.",
+        "That city, Vilcabamba, was identified in 1964 at another place.",
+        "Dates published in 2021 show that people lived at Machu Picchu from about 1420, some 20 years earlier than thought.",
+        "It has about 200 buildings and stands 2,430 metres above the sea.",
+        "Its exact role is not settled: UNESCO also calls it a religious and astronomical centre."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Architecture & Interior Design",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#MachuPicchu",
+        "#Inca",
+        "#Peru",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: Machu Picchu",
+          "url": "https://www.nationalgeographic.com/history/article/machu-picchu"
+        },
+        {
+          "title": "Yale News: Machu Picchu older than expected",
+          "url": "https://news.yale.edu/2021/08/04/machu-picchu-older-expected-study-reveals"
+        },
+        {
+          "title": "UNESCO: Historic Sanctuary of Machu Picchu",
+          "url": "https://whc.unesco.org/en/list/274/"
+        }
+      ],
+      "region_group": "South America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "library_of_alexandria_end",
+      "title": "The End of the Library of Alexandria",
+      "sub_theme": "Vanished Library",
+      "hook": "Did one great fire really destroy the Library of Alexandria?",
+      "location": {
+        "name": "Alexandria",
+        "city": "Alexandria",
+        "region": "Alexandria Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "No: it faded away over centuries, through neglect, lost money and several smaller fires.",
+        "Julius Caesar was at war in Alexandria in 48 BC, but he may not really be to blame.",
+        "Scholars had already been driven out by a king around 145 BC.",
+        "The city was besieged again in the late third century AD.",
+        "A second library stood in the temple called the Serapeum, which was torn down in 391.",
+        "In its great days every book found on a ship in the harbour was taken to the library to be copied."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#LibraryOfAlexandria",
+        "#AncientEgypt",
+        "#MythBusting",
+        "#AncientHistory"
+      ],
+      "sources": [
+        {
+          "title": "HISTORY: what happened to the Library of Alexandria",
+          "url": "https://www.history.com/articles/library-of-alexandria-destroyed"
+        },
+        {
+          "title": "National Geographic: who burned the Library of Alexandria?",
+          "url": "https://www.nationalgeographic.com/history/article/who-burned-library-of-alexandria-egypt"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "coelacanth_comes_back",
+      "title": "The Fish That Came Back",
+      "sub_theme": "Living Fossil",
+      "hook": "How did a fish from the dinosaurs' time turn up in 1938?",
+      "location": {
+        "name": "East London",
+        "city": "East London",
+        "region": "Eastern Cape",
+        "country": "South Africa"
+      },
+      "key_facts": [
+        "The coelacanth had never died out: it lived on in places where few fossils form.",
+        "Until then scientists knew it only from fossils and thought that it had died out with the dinosaurs.",
+        "Marjorie Courtenay-Latimer, a museum curator, saw one in a fisherman's catch on 22 December 1938.",
+        "It was 1.5 metres long, with blue scales and strange, fleshy fins.",
+        "It hides in caves by day and hunts at night.",
+        "A second one was found only in 1952, near the Comoro Islands, some 2,000 kilometres away."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Coelacanth",
+        "#LivingFossil",
+        "#SouthAfrica",
+        "#OceanMystery"
+      ],
+      "sources": [
+        {
+          "title": "Natural History Museum, London: coelacanths",
+          "url": "https://www.nhm.ac.uk/discover/coelacanths-the-fish-that-outdid-the-loch-ness-monster.html"
+        },
+        {
+          "title": "Australian Museum: the coelacanth",
+          "url": "https://australian.museum/learn/animals/fishes/coelacanth-latimeria-chalumnae-smith-1939/"
+        }
+      ],
+      "region_group": "Sub-Saharan Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "betsy_ross_first_flag",
+      "title": "Betsy Ross and the First Flag",
+      "sub_theme": "National Legend",
+      "hook": "Did Betsy Ross really sew the first American flag?",
+      "location": {
+        "name": "Betsy Ross House",
+        "city": "Philadelphia",
+        "region": "Pennsylvania",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Nobody can prove it: no evidence from her own time says so.",
+        "The story became known only in 1870, when her grandson William Canby told it in a speech.",
+        "She was a real flag maker, who sewed flags for Pennsylvania's navy.",
+        "The better documented designer is Francis Hopkinson, a signer of the Declaration of Independence.",
+        "George Washington bought a bed from Betsy and John Ross in 1774, so he did know them.",
+        "Congress adopted the Stars and Stripes on 14 June 1777."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#BetsyRoss",
+        "#AmericanHistory",
+        "#MythBusting",
+        "#Philadelphia"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: Betsy Ross likely didn't sew the first flag",
+          "url": "https://www.nationalgeographic.com/history/article/betsy-ross-likely-didnt-sew-the-first-us-flag"
+        },
+        {
+          "title": "WHYY: no proof Betsy Ross designed Old Glory",
+          "url": "https://whyy.org/segments/despite-new-evidence-no-proof-betsy-ross-designed-old-glory"
+        },
+        {
+          "title": "American Battlefield Trust: a short history of the flag",
+          "url": "https://www.battlefields.org/learn/articles/short-history-united-states-flag"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "jefferson_giant_claw",
+      "title": "Jefferson's Giant Claw",
+      "sub_theme": "Fossil Mistake",
+      "hook": "What clawed beast did Thomas Jefferson think still roamed the West?",
+      "location": {
+        "name": "Monticello",
+        "city": "Charlottesville",
+        "region": "Virginia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "It was a giant ground sloth, long extinct, a plant eater as big as a bear.",
+        "Jefferson first took the huge claws for those of a hunter larger than a lion.",
+        "He thought that such animals might still live in unexplored parts of North America.",
+        "He presented the bones to the American Philosophical Society on 10 March 1797.",
+        "That same day he added a note that compared the animal with a giant sloth from Argentina.",
+        "Lewis and Clark came back in 1806 without having seen one, and the sloth now bears his name."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#ThomasJefferson",
+        "#Megalonyx",
+        "#Fossils",
+        "#AmericanHistory"
+      ],
+      "sources": [
+        {
+          "title": "Ohio State University, Orton Geological Museum: the giant ground sloth",
+          "url": "https://ortonmuseum.osu.edu/learning/history-jeff-giant-ground-sloth"
+        },
+        {
+          "title": "North Dakota Geological Survey: Megalonyx jeffersonii",
+          "url": "https://www.dmr.nd.gov/dmr/sites/www/files/documents/paleontology/pdfs/prehistoric-life-map/Megalonyx-jeffersonii.pdf"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
     }
-  ]
+  ],
+  "assessments": {
+    "note": "Region and sensitivity of topics a host added itself and nobody assessed (topic_store.read_bank).",
+    "topics": {
+      "nebra_sky_disc_star_map": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A looted object; no grave and no death"
+      },
+      "caligula_lake_nemi_ships": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "Roman ships; their loss in the war of 1944 is one neutral sentence"
+      },
+      "chand_baori_inverted_stepwell": {
+        "region_group": "South Asia",
+        "sensitivity": [],
+        "why": "A stepwell; the temple in use beside it is left out"
+      },
+      "gate_of_pluto_hierapolis": {
+        "region_group": "West Asia",
+        "sensitivity": [
+          "Animals killed in sacrifice"
+        ],
+        "why": "Its gas killed the animals brought for sacrifice"
+      },
+      "rust_proof_iron_pillar_of_delhi": {
+        "region_group": "South Asia",
+        "sensitivity": [],
+        "why": "About rust and iron; the dispute over the mosque around it is left out"
+      },
+      "baiae_sunken_roman_resort": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A sunken Roman resort"
+      },
+      "tunnel_of_eupalinos": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A water tunnel"
+      },
+      "monte_testaccio": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A hill of broken pots"
+      },
+      "longyou_caves": {
+        "region_group": "East Asia",
+        "sensitivity": [],
+        "why": "Caves of unknown purpose; no remains known"
+      },
+      "sanxingdui_bronzes": {
+        "region_group": "East Asia",
+        "sensitivity": [],
+        "why": "From offering pits in which no human remains were found"
+      }
+    }
+  }
 }

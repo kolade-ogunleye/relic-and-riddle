@@ -110,8 +110,8 @@ class Sim:
         self.topic_intake = topic_intake
         self.said, self.reels, self.carousels, self.runs, self.expired = [], {}, {}, [], []
         self.quota, self.stale = (lambda: False), dbs.REVIEW_STALE_PREFIX
-        if one and cadence:   # the switch at one a day
-            cadence.set_allowed(self.db, "1")
+        if cadence:   # the switch: one a day as installed, two when you allow it
+            cadence.set_allowed(self.db, "1" if one else "2")
         self.restart()
 
     def restart(self):

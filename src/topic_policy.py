@@ -178,6 +178,12 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
         if count > len(topics) * config.TOPIC_REGION_MAX_SHARE:
             problems.append(f"{region}: {count} of {len(topics)} topics exceeds "
                             f"{config.TOPIC_REGION_MAX_SHARE:.0%} of the bank")
+    for tid, by in ((bank.get("assessments") or {}).get("topics") or {}).items():
+        if tid in seen:
+            problems.append(f"{tid}: an assessment is for a host's own topic, this one ships with its own")
+        if not (isinstance(by, dict) and str(by.get("region_group") or "").strip() and str(by.get("why") or "").strip()
+                and isinstance(by.get("sensitivity"), list) and UNASSESSED not in by["sensitivity"]):
+            problems.append(f"{tid}: an assessment names a region, the reasons for care ([] for none) and why")
     if not topics or bank.get("total") != len(topics):
         problems.append("topic total is missing or inconsistent")
     return problems

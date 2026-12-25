@@ -132,12 +132,13 @@ def notify_models(db, bot, http: Any = requests) -> list[str]:
             # every problem that still lasts, the new ones marked: the clean chat replaces the open notice in place
             # (same key), so a notice of the new ones alone would hide one still unfixed (QF-77 review S3-1)
             fresh = {id(f) for f in new}
-            text = ("⚠️ <b>Gemini model check needs attention</b>\n"
+            text = ("⛔ <b>A writing model does not work</b>\n"
                     + "\n".join(("• 🆕 " if id(f) in fresh else "• ") + html.escape(_model_line(f))
                                 for f in bad.values())
-                    + "\nSet the model to a current id (docs/runbooks/gemini-models.md). Nothing was changed.")
+                    + "\nPut a current model or key in the settings (docs/runbooks/gemini-models.md).")
             from . import notifications
-            if not notifications.say(bot.notify, text, group="needs", key="gemini-models"):
+            if not notifications.say(bot.notify, text, group="needs", key="gemini-models",
+                                     matter="\n".join(sorted(bad))):
                 return []   # not delivered: said again at the next check
         if keep != said:
             db.set_setting(MODEL_NOTICE_KEY, json.dumps(sorted(keep)))

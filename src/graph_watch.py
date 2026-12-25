@@ -181,11 +181,12 @@ def notify_due(db, bot, *, today: date | None = None) -> list[str]:
                 db.set_setting(NOTICE_KEY, json.dumps(dict(sorted(keep.items()))))
             return []
         lines = [_line(f) for _, f in new]
-        text = ("⏳ <b>Meta Graph dates need attention</b>\n" + "\n".join("• " + html.escape(x) for x in lines)
-                + "\nRenew the token, or move META_GRAPH_VERSION to a supported version (" + html.escape(CHANGELOG)
-                + "). Posting is not held by this notice.")
+        text = ("⛔ <b>The Facebook sign-in ends soon</b>\n" + "\n".join("• " + html.escape(x) for x in lines)
+                + "\nWithout a new one, nothing goes out there after that day. Renew the token, or move "
+                  "META_GRAPH_VERSION on (" + html.escape(CHANGELOG) + ").")
         from . import notifications
-        if not notifications.say(bot.notify, text, group="needs", key="graph-dates"):
+        if not notifications.say(bot.notify, text, group="needs", key="graph-dates",
+                                 matter="\n".join(sorted(sig for sig, _ in due))):
             return []
         db.set_setting(NOTICE_KEY, json.dumps(dict(sorted(keep.items()))))
         return lines

@@ -482,7 +482,6 @@ def panel_review(db, tmp_path, monkeypatch, voice):
     from tests import test_ui01e_review_panel as panel
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     monkeypatch.setattr(config, "VOICE_REQUIRE_LICENSED", True)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0, raising=False)
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})
@@ -874,7 +873,7 @@ def test_a_real_service_says_at_its_start_that_the_gate_is_off_as_one_needs_you_
     items = needs_items(db)
     assert [i["dedupe_key"] for i in items] == ["voice-gate-off"]
     item = items[0]
-    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "Voice licence gate is off"
+    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "Voice licence is not checked"
     assert len(item["title"]) <= notifications.TITLE_LIMIT
     assert "VOICE_REQUIRE_LICENSED=false" in item["body"] and "Set VOICE_REQUIRE_LICENSED=true" in item["body"]
     actions = json.loads(item["actions_json"]) if isinstance(item.get("actions_json"), str) else item.get("actions")
@@ -1390,7 +1389,7 @@ def test_the_review_panel_shows_the_voice_flag_and_the_sensitivity_chip_together
          "sources": [{"url": "https://source.example/record"}], "region_group": "sample",
          "sensitivity": ["Human remains"] if i == 0 else []} for i in range(2)]}), encoding="utf-8")
     db = PipelineDatabase(tmp_path / "sample.db", bank)
-    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("PUSH_ALERT_SECONDS", 8.0), ("REVIEW_UNDO_MINUTES", 10.0),
+    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("REVIEW_UNDO_MINUTES", 10.0),
                         ("REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0), ("VOICE_REQUIRE_LICENSED", gate)):
         monkeypatch.setattr(config, name, value, raising=False)
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})

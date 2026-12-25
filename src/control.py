@@ -25,7 +25,7 @@ from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UN
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config, topic_intake
+from . import anniversaries, config, today, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -158,12 +158,11 @@ def deployer_notice(db: PipelineDatabase) -> Optional[str]:
     except Exception:
         pass
     if text.startswith("Installing "):
-        phase, notice = "installing", (f"⏸ <b>Installing release {tag}.</b> The bot is quiet for about five minutes "
-                                       "while the release is checked out and tested; it reports when it is back.")
+        phase, notice = "installing", (f"⏸ <b>Version {tag} is being installed</b>\n\nThe bot is quiet for about five "
+                                       "minutes.")
     elif re.match(r"^\S+ is ready", text):
-        phase, notice = "ready", (f"📦 <b>Release {tag} is ready to install.</b> It installs when nothing is running or "
-                                  "waiting for a decision; the bot is then quiet for about five minutes and reports "
-                                  "when it is back on the release.")
+        phase, notice = "ready", (f"📦 <b>Version {tag} is ready</b>\n\nIt is installed when nothing runs or waits for "
+                                  "your decision; the bot is then quiet for about five minutes.")
     else:
         return None
     key = f"{tag}:{phase}"
@@ -711,6 +710,32 @@ def quota_lines(voice_quota: Optional[dict]) -> List[str]:
     return lines
 
 
+AGENT_MINUTES, AGENT_MOST = 60, 240   # how long an agent's session counts when its end is not sent
+
+
+def agent_session(db: PipelineDatabase, args: str) -> str:
+    """/activity agent on [minutes] and /activity agent off (rc92): an agent testing through the operator's own account
+    marks its session, so Activity counts its taps apart (db.record_audit_event writes them as "agent"). It ends by
+    itself, so a session left open never takes the operator's own taps for long."""
+    from .db import AGENT_SESSION
+    word, _, rest = args.strip().lower().partition(" ")
+    if word == "off":
+        db.set_setting(AGENT_SESSION, "")
+        return "🤖 The agent's session has ended. Taps count as yours again."
+    minutes = min(AGENT_MOST, max(1, int(rest))) if rest.strip().isdigit() else AGENT_MINUTES
+    until = clock.time() + minutes * 60
+    db.set_setting(AGENT_SESSION, f"{until:.0f}")
+    return (f"🤖 An agent's session until {html.escape(show_time(until, '%H:%M %Z'))}. Every tap and command counts as "
+            "the agent's until then.\nEnd it with <code>/activity agent off</code>.")
+
+
+def agent_line(db: PipelineDatabase) -> str:
+    """While an agent's session runs: until when. "" otherwise."""
+    until = db.agent_until() if hasattr(db, "agent_until") else None
+    ends = html.escape(show_time(until, "%H:%M %Z")) if until else ""
+    return f"🤖 An agent tests here until {ends}; its taps count apart" if until else ""
+
+
 AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "regen": "Regenerate",
                "cancel": "Cancel review", "rsn": "Reason", "cprog": "Refresh progress", "qrender": "Render",
                "qretry": "Try again",
@@ -1002,6 +1027,8 @@ def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
     log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
     text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
     try:
+        from .notifications import resolve
+        resolve(db, "batch-failed")   # "The batch goes on" is no longer true (rc92)
         if notify is not None:
             notify(text, group="runs", section="info", key=BATCH_ENDED_KEY, replace=True)
         else:
@@ -1487,6 +1514,18 @@ def held_ready(db: PipelineDatabase, topics: list[dict[str, Any]], holds: dict[s
     return n
 
 
+def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
+    """What "No video today" offers: the topic a run can start on now (render_offer), and the Queue."""
+    try:
+        offer = render_offer(db)[0] or {}
+        number = next((i for i, t in enumerate(db.list_all_topics(), 1) if t["id"] == offer.get("id")), 0)
+    except Exception as e:  # noqa: BLE001 - said without the button
+        log.debug("No topic to offer: %s", e)
+        offer, number = {}, 0
+    return ([{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
+            if number else []) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+
+
 def no_offer_words(held: int) -> str:
     """Why there is no one-tap Render: no topic production can pick has a ready photo set; with `held` ready ones
     held (an undecided or timed-out review, an outage, an editorial hold or sensitive spacing), that they are."""
@@ -1543,10 +1582,47 @@ def reviews_waiting_count(db: PipelineDatabase) -> int:
     return len(pending) + len(timed_out)
 
 
+# The message rules (message_table) whose open message is something wrong; 1 to 3 wait for a decision, 9 is today's line
+WRONG_RULES = frozenset({4, 5, 6, 7, 8, 10, 11, 12, 18})
+WRONG_SHOWN = 6
+
+
+def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
+    """What is wrong now, one line each (HTML), the most urgent first (rc92: it stands first on Status): paused or no
+    video today, then what the pages below say of sign-ins, services, the voice licence and backups, then the open
+    messages about a fault. Empty: all in order."""
+    from . import accounts, backup_health, message_table, provider_status
+    from . import notifications as notes
+    out = [today.not_in_order(db, now)]
+    out += ["⚠️ " + html.escape(p) for p in accounts.cached(db).get("problems") or []]
+    out += provider_status.dashboard_lines() + voice_gate_lines(db) + [backup_health.dashboard_line() or ""]
+    said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "backups")
+    if config.TELEGRAM_CLEAN_CHAT:
+        for item in notes.shown_items(db):
+            kind = message_table.find(item["dedupe_key"])
+            wrong = (kind.rule in WRONG_RULES and (item["section"] == notes.NEEDS or kind.where == message_table.WAITS)
+                     if kind else item["section"] == notes.NEEDS)
+            if wrong and item["dedupe_key"] not in said:
+                about = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
+                out.append(f"{html.escape(item.get('emoji') or '⚠️')} <b>{html.escape(item['title'])}</b>{about}")
+        if notes.checks(db) == "failed":
+            out.append("⚠️ Some checks could not run, so something may be missing here")
+    return [x for x in out if x]
+
+
 def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
     e = html.escape
     state, upcoming = schedule_state(db, next_run)
-    lines = ["📊 <b>Status</b>", state, "", "<b>Production</b>", f"• Next run: {e(upcoming)}"]
+    wrong = wrong_lines(db)
+    lines = ["📊 <b>Status</b>"]
+    if wrong:
+        need = "thing needs" if len(wrong) == 1 else "things need"
+        lines += [f"<b>{len(wrong)} {need} a look</b>", *wrong[:WRONG_SHOWN]]
+        lines += [f"<i>…and {len(wrong) - WRONG_SHOWN} more on the pinned card</i>"] if len(wrong) > WRONG_SHOWN else []
+    else:
+        lines.append("✅ All in order")
+    lines += [x for x in (today.line(db) if not today.not_in_order(db) else "", agent_line(db)) if x]
+    lines += ["", state, "", "<b>Production</b>", f"• Next run: {e(upcoming)}"]
     try:
         nxt = next_topic(db)
         if nxt:
@@ -2945,18 +3021,19 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + (f"\n<blockquote expandable>{e(reason)}</blockquote>" if reason else ""))
 
     from . import config
-    from .bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID, bot_id
-    environment = {DEVELOPMENT_BOT_ID: "DEV", PRODUCTION_BOT_ID: "PRODUCTION"}.get(bot_id(config.TELEGRAM_BOT_TOKEN),
-                                                                                  "IDENTITY UNVERIFIED")
+    from .bot_identity import tag
     try:
         from .release_info import release_label
         release = release_label()
     except Exception:  # the dashboard never fails over a version label
         release = None
-    if release:
-        environment += f" ({e(release)})"
-    mode = run_mode_label(db)  # whether this process's runs post (QF-47)
-    lines = [f"{DASHBOARD_HEADING} · {environment}" + (f" · <b>{mode}</b>" if mode else ""), ""]
+    # rc92: which bot this is, and whether it posts, is every card's first line (bot_identity.first_line); a bot of
+    # neither identity says so here, with its run mode
+    known = bool(tag(config.TELEGRAM_BOT_TOKEN))
+    mode = "" if known else run_mode_label(db)
+    lines = [" · ".join([DASHBOARD_HEADING] + ([] if known else ["IDENTITY UNVERIFIED"])
+                        + ([e(release)] if release else []) + ([f"<b>{mode}</b>"] if mode else [])), ""]
+    lines += [x for x in (today.line(db), agent_line(db)) if x] + [""]
     # The clean chat (UI-01b): what needs you is the pinned notifications panel's (its condition items); the
     # dashboard keeps the state of production, so the two never repeat each other. The decided review's receipt
     # is an info item and 📜 History.
@@ -3054,9 +3131,11 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     sections += [] if waiting_reviews else [reviews_btn]
     sections += [{"text": counted("🗓 Posting", len({p["run_id"] for p in booked})), "callback_data": "cposts:"},
                  {"text": "🖼 Pictures", "callback_data": "cimages:"}, {"text": "🎵 Music", "callback_data": "cmusic:"},
-                 {"text": "📊 Status", "callback_data": "cstat:"}, {"text": "❓ Help", "callback_data": "chelp:Everyday"},
-                 {"text": "▶️ Resume" if paused else "⏸ Pause", "callback_data": "cresume:" if paused else "cpause:"}]
+                 {"text": "📊 Status", "callback_data": "cstat:"}]
     buttons += [sections[i:i + 2] for i in range(0, len(sections), 2)]
+    # rc92: Pause beside Help, never alone in a row
+    buttons.append([{"text": "▶️ Resume" if paused else "⏸ Pause", "callback_data": "cresume:" if paused else "cpause:"},
+                    {"text": "❓ Help", "callback_data": "chelp:Everyday"}])
     return "\n".join(lines), buttons
 
 
@@ -3424,9 +3503,10 @@ def carousel_preview_pages(db: PipelineDatabase, ref: str, preview: Callable[[st
     return {"pages": pages, "note": verdict + (nl * 2 + html.escape(found) if found else "")}
 
 
-NOTICES_SHOWN = 15   # items listed on 📊 Status › 🗒️ Notices
-NOTICE_STATES = {"open": "in the panel", "handled": "handled", "dismissed": "dismissed", "dropped": "dropped from the panel",
-                 "resolved": "dealt with", "expired": "left the panel by its time"}
+NOTICES_SHOWN = 10   # lines a page of 📊 Status › 🗒️ What happened, each with its number
+NOTICE_STATES = {"open": "on the pinned card", "handled": "dealt with", "dismissed": "dismissed",
+                 "dropped": "dropped from the pinned card", "resolved": "dealt with",
+                 "expired": "left the pinned card by its time"}
 
 
 def _service_seen(db) -> None:
@@ -3443,10 +3523,11 @@ def _service_seen(db) -> None:
 
 
 def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]:
-    """📊 Status › 🗒️ Notices (UI-01): every item of the last 90 days, newest first, dismissed ones included,
-    with Restore for the ones the panel no longer shows. `/alerts clear` is Dismiss all info (Undo for 30 s)."""
+    """📊 Status › 🗒️ What happened (rc92; Notices before): every message of the last 90 days, newest first, the silent
+    ones that were on no card included; a number opens one whole ("i<id>"), "p<n>" another page. `/alerts clear` is
+    Dismiss all info (Undo for 30 s)."""
     from . import notifications as notes
-    from .telegram_ui import button, title, with_nav
+    from .telegram_ui import title, with_nav
     word, _, rest = (args or "").strip().partition(" ")
     note = ""
     if word.lower() == "clear":
@@ -3459,21 +3540,49 @@ def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]
                 notes.SUPERSEDED: "A newer notice of the same kind replaced this one: it stays here as history.",
                 notes.ALREADY_OPEN: "It is already in the panel.",
                 }.get(notes.restore(db, int(rest)), "That item can't be restored: it has gone or was dealt with.")
-    items = notes.recent(db, limit=NOTICES_SHOWN)
-    lines = []
-    for item in items:
-        state = NOTICE_STATES.get(item["state"], item["state"])
+    elif word[:1] == "i" and word[1:].isdigit():
+        item = notes.get(db, int(word[1:]))
+        if item:
+            return _what_happened(db, item)
+        note = "That line has gone: it was older than 90 days."
+    page = int(word[1:]) if word[:1] == "p" and word[1:].isdigit() else 1
+    total = notes.recent_count(db)
+    last = max(1, -(-total // NOTICES_SHOWN))
+    page = min(max(1, page), last)
+    items = notes.recent(db, limit=NOTICES_SHOWN, offset=(page - 1) * NOTICES_SHOWN)
+    lines, day = [], ""
+    for n, item in enumerate(items, 1):
+        on = show_time(item["updated_at"], "%a %d %b")
+        if on != day:
+            lines.append(("\n" if lines else "") + f"<b>{html.escape(on)}</b>")
+            day = on
         subject = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
         count = f" ×{item['count']}" if int(item.get("count") or 1) > 1 else ""
-        lines.append(f"{html.escape(item.get('emoji') or '•')} <b>{html.escape(item['title'])}</b>{subject}{count}\n"
-                     f"<i>{show_time(item['updated_at'], '%a %d %b %H:%M %Z')} · {state}</i>")
-    summary = (f"The last {notes.RETAIN_DAYS} days, newest first: what the pinned panel showed, dismissed items "
-               "included." if items else f"Nothing in the last {notes.RETAIN_DAYS} days.")
-    text = "\n\n".join(x for x in (title("🗒️", "Notices", summary), note, "\n\n".join(lines)) if x)
-    rows = [[button(f"↩️ Restore: {item['title']}", f"cnotices:restore {item['id']}")]
-            for item in items if item["state"] in (notes.DISMISSED, notes.DROPPED, notes.EXPIRED)
-            and not notes.superseded(db, item["id"])][:5]   # QF-200: a replaced notice is history, without Restore
-    return text, with_nav(rows, "cstat:")
+        lines.append(f"{n}. {show_time(item['updated_at'], '%H:%M %Z')} {html.escape(item.get('emoji') or '•')} "
+                     f"{html.escape(item['title'])}{subject}{count}")
+    summary = (f"Kept for {notes.RETAIN_DAYS} days, newest first" + (f" · page {page} of {last}" if last > 1 else "")
+               if items else f"Nothing in the last {notes.RETAIN_DAYS} days.")
+    text = "\n\n".join(x for x in (title("🗒️", "What happened", summary), note, "\n".join(lines)) if x)
+    rows = [[{"text": str(n), "callback_data": f"cnotices:i{i['id']}"} for n, i in list(enumerate(items, 1))[k:k + 5]]
+            for k in range(0, len(items), 5)]
+    turn = notes.arrows(page, last, lambda p: f"cnotices:p{p}")
+    return text, with_nav(rows + ([turn] if turn else []), "cstat:")
+
+
+def _what_happened(db, item: dict[str, Any]) -> tuple[str, list[list[dict[str, str]]]]:
+    """One line of What happened, whole: what it said, when, and where it stands; Restore while it can go back."""
+    from . import notifications as notes
+    from .telegram_ui import nav
+    quiet = notes.noted_only(item)   # it never was on the card: nothing to put back
+    state = "no need to act" if quiet else NOTICE_STATES.get(item["state"], item["state"])
+    subject = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
+    text = (f"{html.escape(item.get('emoji') or '•')} <b>{html.escape(item['title'])}</b>{subject}\n"
+            f"<i>{show_time(item['updated_at'], '%a %d %b %H:%M %Z')} · {state}</i>"
+            + (f"\n\n{item['body']}" if item.get("body") else ""))
+    back = (not quiet and item["state"] in (notes.DISMISSED, notes.DROPPED, notes.EXPIRED)
+            and not notes.superseded(db, item["id"]))   # QF-200: a replaced notice is history, without Restore
+    return text, ([[{"text": "↩️ Restore", "callback_data": f"cnotices:restore {item['id']}"}]] if back else []) + nav(
+        "cnotices:")
 
 
 def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[str]],
@@ -4445,6 +4554,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     return (f"{locked} for <code>{html.escape(r_name)}</code>. Its review card no longer matches it, so it cannot "
                             "be approved until the review is sent again.")
             return "Cover was not changed: the requested variant is missing or invalid."
+        if command == "audit" and args.split()[:1] == ["agent"]:
+            from .telegram_ui import nav
+            return agent_session(db, args.partition(" ")[2]), nav("caudit:")
         if command == "audit":
             limit = 10
             if args.strip().isdigit():
@@ -4460,6 +4572,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 uid = str(l.get("user_id") or "").strip()
                 if not actor or actor in ("-", "_", "none", "unknown"):
                     actor = f"op:{uid[-4:]}" if uid else "operator"
+                elif actor == "agent":   # rc92: an agent's marked session
+                    actor = "🤖 agent"
                 elif not actor.startswith("@") and not actor.startswith("op:"):
                     actor = f"@{actor}"
 
@@ -4684,9 +4798,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("cstat", "status"):
             # The health of the whole, and the doors to its records (the 2026-10-25 overhaul): audience,
             # accounts, alerts, activity, improvements, the digest and the jobs all live here.
-            return status_text(db, next_run(), voice_quota()), [
+            offer = None if is_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
+            number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
+            # rc92: the way out stands beside the fault
+            way_out = ([{"text": "▶️ Resume", "callback_data": "cresume:"}] if is_paused(db) else
+                       [{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
+                       if offer and number and not db.get_active_progress() else [])
+            return status_text(db, next_run(), voice_quota()), ([way_out] if way_out else []) + [
                 [{"text": "📈 Audience", "callback_data": "canalytics:"}, {"text": "🔗 Accounts", "callback_data": "caccounts:"}],
-                [{"text": "🗒️ Notices", "callback_data": "cnotices:"} if config.TELEGRAM_CLEAN_CHAT
+                [{"text": "🗒️ What happened", "callback_data": "cnotices:"} if config.TELEGRAM_CLEAN_CHAT
                  else {"text": "🔔 Alerts", "callback_data": "calerts:"}, {"text": "🛡 Activity", "callback_data": "caudit:"}],
                 [{"text": "🧭 Improvements", "callback_data": "cimprove:"}, {"text": "📰 Digest", "callback_data": "cdigest:"}],
                 [{"text": "🧰 Jobs", "callback_data": "jobs:"}], [HOME]]
@@ -5597,13 +5717,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # The whole caption, rights included: the short form saved a clip the release gate then held
             # (review, 2026-10-25). The copy button fills it in, ready for the URLs.
             form = f"/footage {example} | source: URL | licence: CC BY 4.0 | licence_url: URL | author: Name"
-            return ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
+            page = ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
                     f"Send the video file to this chat (up to 20 MB) with this caption, the topic first{named}:\n"
                     f"<code>{html.escape(form)}</code>\n\n"
                     "Add <code>| shows: real</code> when it films the real thing; without it the clip is shown "
                     "with the word RECONSTRUCTION.\n\n"
                     "<i>Without its source, licence, licence URL and author it is not used. Links "
-                    "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",
+                    "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>")
+            if args.strip():   # a caption typed without its video: it stays in the chat, to be copied (rc92)
+                from .notifications import Outcome
+                page = Outcome("⚠️ <b>No video came with that, so nothing was saved.</b>\n\n" + page, done=False)
+            return (page,
                     [[{"text": "📎 Copy the caption", "copy_text": {"text": form}}], [HOME]])
         if command == "queue":
             ref = args.strip().lower()

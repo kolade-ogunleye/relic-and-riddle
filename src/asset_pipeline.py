@@ -492,8 +492,9 @@ def documentary_space_notice(db, notify, path: Path | None = None) -> str | None
     log.warning("No documentary photo search tonight: %s.", short)
     if not db.get_setting(DOC_SPACE_NOTICE):
         db.set_setting(DOC_SPACE_NOTICE, _now().isoformat())
-        notify(f"⚠️ <b>Disk nearly full</b>\n\nThe documentary's nightly photo search is paused: "
-               f"{html.escape(short)}. Reels are not affected. It resumes once there is room.",
+        notify("💽 <b>The disk is nearly full</b>\n\n"
+               f"{html.escape(short)}. Make room. Until then no pictures are looked for at night for long videos; "
+               "Reels go on.",
                group="needs", key=DOC_SPACE_NOTICE)
     return short
 

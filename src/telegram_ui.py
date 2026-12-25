@@ -61,7 +61,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "ccar": ("🖼", "Carousel preview", "creviews:"),
     # The clean chat (UI-01): the pinned notifications panel (not a dashboard screen: no parent, no 🏠) and its
     # 90-day record under Status.
-    "cnote": ("🔔", "Notifications", None), "cnotices": ("🗒️", "Notices", "cstat:"),
+    "cnote": ("🔔", "Notifications", None), "cnotices": ("🗒️", "What happened", "cstat:"),
     # The one review panel (UI-01e): not a dashboard screen either (no parent, no 🏠: D1).
     "crev": ("🎬", "Review", None),
     # QF-151: a Facebook text post's card (from its Needs-you item or Posting), its Approve & post confirmation, its
@@ -92,6 +92,7 @@ PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                "rvf",   # QF-175: Edit text's Full caption
                # rc92: Approve, its Undo on the same card, and the label that stands where Approve stood
                "v2.ok", "v2.undo", "v2.off"}
+NOTE_PAGES = {"np", "rvp", "rvt", "rvi", "rvshow", "rvx", "v2.off", "page"}   # taps that only turn a page (rc92)
 # The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
 # has read them: only menu() and ALIASES are typed as they are, and the older names are subcommands now (/history is
 # /reviews history, /chart is /analytics chart). Each draws the screen of its callback key; typed_callback gives

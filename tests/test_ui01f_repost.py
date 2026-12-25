@@ -17,7 +17,6 @@ from tests.test_ui01e_review_panel import FakeTelegram, a_review, deliver
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0, raising=False)
     monkeypatch.setattr(config, "LAYOUT_REPOST_IDLE_HOURS", 30.0, raising=False)
@@ -316,7 +315,7 @@ def test_the_first_start_cleans_the_earlier_layout_and_moves_reviews_into_the_pa
             t.join(10)
     assert result["posted"] >= 2 and bot.review.pager() == ["waiting"]
     assert set(legacy[1:]) <= chat.deleted
-    item = [i for i in notifications.open_items(db) if i["dedupe_key"] == "old-messages"]
+    item = [i for i in notifications.recent(db) if i["dedupe_key"] == "old-messages"]   # rc92: in What happened
     assert item and "Clear history" in item[0]["body"]                         # the one it could not remove
     live = set(chat.live()) - {legacy[0]}
     assert live == set(slots_or_none(db))

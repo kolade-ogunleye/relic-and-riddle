@@ -76,7 +76,7 @@ ALIAS_LIMIT = 200
 # Needs-you item before its message is deleted (design §13, "Needs you never lost"). Every heading mark of a Needs-you
 # sender (section or group "needs" in main.py and src/) is here: tests/test_ui01f_repost.py scans for them.
 NEEDS_MARKS = ("❌", "⚠️", "⚠", "💥", "🩺", "⏰", "⌛", "⛔", "🚫", "🔴", "🆘", "❓",
-               "🛑", "⏱", "🗄", "🧾", "🔁", "📭", "🏛", "🖼", "⏳")
+               "🛑", "⏱", "🗄", "🧾", "🔁", "📭", "🏛", "🖼", "⏳", "💽")
 # Headings only informational senders use (digests, receipts, a run started, posted, scheduled, stopped, back): a
 # persistent notice is Needs you unless its mark is one of these; a transient one is Needs you only by NEEDS_MARKS
 # (the earlier chat gave every Needs-you notice without buttons a 6 h life, and info ones too).
@@ -257,7 +257,7 @@ class Repost:
         from .telegram_layout import NOTIFICATIONS
         name = row["name"]
         if name == NOTIFICATIONS:
-            text, rows = notes.render(self.db, self.layout.clock(), self.layout._run_key)
+            text, rows = notes.render(self.db, self.layout.clock(), self.layout._run_key, tag=self.layout._tag())
             mid = self.layout._send(text, rows)
             if mid:
                 self.layout._drawn[NOTIFICATIONS] = (text, rows)
@@ -547,7 +547,7 @@ class Repost:
         from . import notifications as notes
         from .telegram_layout import NOTIFICATIONS
         if row["name"] == NOTIFICATIONS:
-            return notes.render(self.db, self.layout.clock(), self.layout._run_key)[1]
+            return notes.render(self.db, self.layout.clock(), self.layout._run_key, tag=self.layout._tag())[1]
         if row["name"] == "review":
             return self.bot.review.face(self.bot.review.view())[1]
         data = self.bot.panel_copy(row.get("message_id"), row["name"]) or {}
@@ -630,6 +630,8 @@ class Repost:
         if stored and stored.isdigit():
             keep.add(int(stored))
         keep |= {int(a["id"]) for a in self.layout._due_alerts()}
+        words = getattr(self.bot, "words_left", None)
+        keep |= set(words()) if callable(words) else set()   # rc92: a text the bot could not use stays in the chat
         keep |= set(_json(self.db, STUCK_KEY, []) or [])
         recent = getattr(self.bot, "_recent_ids", {}) or {}
         keep |= {mid for mid, at in recent.items() if now - at < RECENT_SECONDS}
@@ -746,6 +748,29 @@ class Repost:
                    replace=True, ring=False)
         self.layout.kick()
 
+    def _say_no_video(self, due, since: float, now: float) -> None:
+        """The bot was off when the daily run was due and none has begun since (rc92): rings, with the way to make one;
+        Jobs lists it, so Home and Status give the same reason."""
+        from . import notifications as notes
+        from .control import make_now_buttons
+        from .local_time import show
+        from .operator_jobs import record_not_started
+        off = (f"the bot was off from {show(since, '%H:%M %Z')} to {show(now, '%H:%M %Z')}" if due.timestamp() >= since
+               else f"the bot stopped at {show(since, '%H:%M %Z')}, while the video was being prepared")
+        record_not_started(self.db, "Daily run", off)
+        same_day = show(due.timestamp(), "%Y%m%d") == show(now, "%Y%m%d")
+        day = "today" if same_day else f"on {show(due.timestamp(), '%A')}"
+        notes.say(self.bot.notify, f"⛔ <b>No video {day}</b>\n\n{off[:1].upper() + off[1:]}. It was due at "
+                  f"{show(due.timestamp(), '%H:%M %Z')}, and nothing was made.", group="needs", key="no-video",
+                  replace=True, matter=show(due.timestamp(), "%Y-%m-%d"), actions=make_now_buttons(self.db))
+
+    def _look_for_a_lost_start(self, since: float, now: float) -> None:
+        """The timetable against what is on record (rc92): a daily run that got lost is the message, and it rings."""
+        from . import today
+        from .control import is_paused
+        if not is_paused(self.db) and (due := today.missed_start(self.db, since, now)):
+            self._say_no_video(due, since, now)
+
     def back(self, last_poll: float | None) -> None:
         """At start: the service-state item says the bot is back and how long it was down. A planned stop rings
         nothing; an unplanned outage of more than 15 minutes is a Needs-you item (the schedule may have missed a run).
@@ -757,6 +782,8 @@ class Repost:
         now = self.layout.clock()
         stopped = _json(self.db, STOPPED_KEY, {}) or {}
         since = float(stopped.get("at") or last_poll or 0)
+        if since:
+            self._look_for_a_lost_start(since, now)   # first: also after a short stop, and with a request open
         managed = None if stopped.get("planned") else managed_stop(since, now)
         if managed:   # the operator's stop through a launcher (it ends the worker without a signal): said as that
             stopped = dict(stopped, planned=True)
@@ -781,12 +808,19 @@ class Repost:
                                 f"{_managed_words(managed, since) if managed else ''} {OUTAGE_STILL}")
             self.db.set_setting(STOPPED_KEY, "")
             return
-        needs = unplanned_long or asked   # an unanswered request stays Needs you, with its button
+        # rc92: a daily run that got lost has rung by itself (_look_for_a_lost_start), so "Back online" only waits.
+        # A bot with no timetable on record cannot tell, so an outage asks for a look as
+        # before. A post that was due meanwhile
+        # is the posting's own message (_reschedule).
+        from . import today
+        known = today.due_time(self.db, now) is not None
+        needs = (unplanned_long and not known) or asked   # an unanswered request stays Needs you, with its button
         # Said through the senders' path (notifications.say, bot.notify: UI-01a); a Needs-you item rings, info does not
         notes.say(self.bot.notify, "🟢 <b>Back online</b>\n\n" + f"Was down {said}."
                   + (_managed_words(managed, since) if managed else "" if planned else
-                     " It stopped without a clean shutdown; check 🗓️ Posting and 📜 History for a run the schedule may "
-                     "have missed."),
+                     " It stopped by itself; check 🗓️ Posting and 📜 History for a run it may have missed."
+                     if needs or not known else
+                     " It stopped by itself. What it missed has its own message."),
                   group="needs" if needs else "info", section=notes.NEEDS if needs else notes.INFO,
                   key=notes.SERVICE_KEY, replace=True, record_alert=False, actions=OUTAGE_ACTIONS if needs else None)
         self.db.set_setting(STOPPED_KEY, "")

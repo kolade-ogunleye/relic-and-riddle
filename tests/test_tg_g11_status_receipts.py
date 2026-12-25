@@ -204,12 +204,12 @@ def test_qf194_failed_topics_with_no_publication_are_never_every_topic_published
     assert str(refused.value) == (f"Nothing is queued; {n} set aside by an earlier run (failed, cancelled, rejected "
                                   "or short of sources) can be restored from Queue.")
     item = _empty_item(db)
-    assert item["title"] == "No topic is ready to render" and "set aside" in item["body"]
+    assert item["title"] == "No topic is ready" and "set aside" in item["body"]
     said = []
     bot = type("B", (), {"notify": lambda self, text, **kw: said.append((text, kw)) or True})()
     main.say_queue_empty(bot, {"status": "queue_empty", "detail": str(refused.value)})
     text, kw = said[0]
-    assert "every topic has been published" not in text and "No topic is ready to render" in text
+    assert "every topic has been published" not in text and "No video today" in text and "No topic is ready" in text
     assert "set aside by an earlier run" in text
     assert [b["callback_data"] for b in kw["buttons"]][0] == "qrefresh:"
 
@@ -232,13 +232,14 @@ def test_qf194_a_photo_blocked_queue_says_the_selectors_reason(db):
     main.say_queue_empty(bot, {"status": "queue_empty",
                                "detail": "No queued topic has an approved photo pool; see `python main.py assets "
                                          "review`."})
-    assert "No topic is ready to render</b>: no queued topic has an approved photo pool" in said[0]
+    assert "No topic is ready. No queued topic has an approved photo pool" in said[0]
     assert "published" not in said[0]
 
 
 def test_qf194_a_cancelled_render_says_its_topic_is_set_aside_as_committed(db, monkeypatch):
     """A cancelled render left its topic cancelled while saying it was back in the queue."""
-    from tests.test_ui01c_progress_panel import a_run, items
+    from src import notifications
+    from tests.test_ui01c_progress_panel import a_run
     from tests.test_ui01c_progress_panel import make_bot as progress_bot
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     bot, fake = progress_bot(db, monkeypatch)
@@ -247,7 +248,7 @@ def test_qf194_a_cancelled_render_says_its_topic_is_set_aside_as_committed(db, m
     db.update_run(run, "cancelled")
     db.record_topic_status(db.get_run(run)["topic_id"], "cancelled", run_id=run)
     bot.finish_progress_card(mid, "Title", run, success=False)
-    [item] = items(db, "cancel:")
+    [item] = [i for i in notifications.recent(db) if i["dedupe_key"].startswith("cancel:")]   # rc92: What happened
     assert "back in the queue" not in item["body"]
     assert item["body"].endswith("The topic is set aside: restore it from Queue.")
 
@@ -289,7 +290,8 @@ def test_qf194_deadline_details_show_the_stored_reason_and_checkpoint(db, tmp_pa
 
 
 def test_qf194_an_unidentified_exit_makes_no_posting_claim(db, monkeypatch):
-    from tests.test_ui01c_progress_panel import a_run, items
+    from src import notifications
+    from tests.test_ui01c_progress_panel import a_run
     from tests.test_ui01c_progress_panel import make_bot as progress_bot
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     bot, _ = progress_bot(db, monkeypatch)
@@ -299,7 +301,7 @@ def test_qf194_an_unidentified_exit_makes_no_posting_claim(db, monkeypatch):
         conn.execute("DELETE FROM runs WHERE run_id = ?", (run,))
     import time
     assert bot.reap_progress_panels(now=time.time() + 31) == 1
-    [item] = items(db, "fail:")
+    [item] = [i for i in notifications.open_items(db) if i["dedupe_key"].startswith("fail:")]
     assert "Nothing was posted" not in item["body"] and "back in the queue" not in item["body"]
     assert "no longer recorded" in item["body"]
 

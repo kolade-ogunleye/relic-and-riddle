@@ -451,6 +451,7 @@ def test_r2_f3_a_named_topic_gets_its_pool_made_ready_or_ends_cleanly_and_stays_
     _ensure_pool(monkeypatch, ready, calls)
     co = object.__new__(main.PipelineCoordinator)
     co.db, co._alert = db, lambda text, **kw: notices.append((text, kw))
+    co.telegram_bot = SimpleNamespace(answer_asked=lambda *a, **k: False)   # rc92: a page to answer on is not open
     topic = db.get_topic_by_id("02_topic")
     result = co._named_topic_not_ready(topic)
     assert calls == ["02_topic"]                                     # fetched and reviewed, as the next topic is
@@ -496,6 +497,7 @@ def test_r2_f3_run_cycle_ends_a_named_not_ready_topic_before_any_run_is_made(db,
     _ensure_pool(monkeypatch, False, calls)
     co = object.__new__(main.PipelineCoordinator)
     co.db, co._alert = db, lambda text, **kw: None
+    co.telegram_bot = SimpleNamespace(answer_asked=lambda *a, **k: False)
     co.health_checker = SimpleNamespace(run_all=lambda **kw: {"details": {}, "all_passed": True})
     co.lifecycle_manager = SimpleNamespace(purge_intermediate_assets=lambda: None)
     co.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)

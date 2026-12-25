@@ -105,8 +105,8 @@ def test_with_nothing_producible_one_notice_says_until_when_and_every_topic_stay
     assert _status(db, A) == _status(db, B) == "queued" and held.asked == ([] if running else [A])
     ((key, said),) = held.items().items()
     assert key == main.RESEARCH_WAIT
-    assert f"This run waits for Wikimedia It waits until {until_words(held.until)}." in said
-    assert "not tried again by itself today" in said and "set aside" not in said
+    assert f"Wikipedia asked us to wait until {until_words(held.until)}," in said
+    assert "The next daily run after that makes it" in said and "set aside" not in said
     assert result["status"] in main.RUN_COMPLETED_STATUSES
     held.saved.add(B)                                  # the next run that starts answers it
     held.coord.run_cycle(None, dry_run=True)
@@ -241,7 +241,7 @@ def test_a_new_version_waits_with_the_button_that_asks_for_it_again(held, db, se
     assert item["title"] == "The new version waits for Wikimedia" and item["run_id"] == sent_back
     assert item["actions"][0] == {"text": "🔁 Make the new version",
                                   "callback_data": f"rerender:{db.run_key(sent_back)}"}
-    assert "reason and note you gave are kept" in item["body"]
+    assert "Your reason is kept" in item["body"]
     # no version is used up, by the run sent back or by the try
     assert all(control.regenerations_of(db, r["run_id"]) == 0 for r in db.list_recent_runs(limit=9))
     # the item, Queue and the reconcile agree: it waits, and nothing else takes its topic
@@ -443,7 +443,7 @@ def test_a_batch_stops_with_one_item_that_says_until_when(held, db):
     result = held.coord.run_cycle(None, dry_run=True)
     main.batch_step(db, result["status"], held.coord.telegram_bot.notify, launched=True)
     ((key, said),) = held.items().items()
-    assert key == main.RESEARCH_WAIT and "Batch production stopped" in said and until_words(held.until) in said
+    assert key == main.RESEARCH_WAIT and "Batch stopped" in said and until_words(held.until) in said
     assert db.get_setting("produce_remaining") == "0"
 
 
@@ -480,7 +480,7 @@ def test_a_beat_s_museums_are_asked_while_commons_is_held(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("taps, begun, words, count", [
     (["shnot"], ["0"], None, 0), (["ytshort", "rerender"], ["0"], "Re-render", 1),
-    (["shnot"], [], "use 🔎 Check YouTube Short first", 1), (["rerender"], [], "tap again if it did not happen", 1),
+    (["shnot"], [], "use 🔎 Check YouTube Short first", 1), (["rerender"], [], "if not, tap again", 1),
     # one send had begun (it has its own item), another Short's tap was cut off before its send began: that is said
     (["shnot", "shnot"], ["0"], "use 🔎 Check YouTube Short first", 1),
     (["shnot"], ["77"], "use 🔎 Check YouTube Short first", 1)])   # owed by a tap of another run, settled elsewhere
@@ -500,7 +500,7 @@ def test_the_restart_notice_never_says_to_tap_a_short_again(held, db, monkeypatc
     if words is None:
         assert said is None
         return
-    assert words in said and f"{count} tap(s)" in said
+    assert words in said and "Your tap was lost" in said and count == 1
     assert "Post the YouTube Short" not in said
     assert ("tap again" in said) == ("rerender" in taps)
 

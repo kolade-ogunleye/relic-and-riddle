@@ -122,12 +122,13 @@ def notify_stale(db, bot, *, now_at=None) -> bool:
     signature = current.date().isoformat() + ":" + ",".join(result["alerts"])
     if db.get_setting(NOTICE_KEY) == signature:
         return False
-    text = ("🗄 <b>Backups need attention</b>: " + html.escape("; ".join(result["alerts"])) + "\n"
-            + html.escape(result["line"]) + "\nRecovery steps and the restore drill: docs/backup.md.")
+    text = ("🗄 <b>A backup is late</b>\n\n" + html.escape("; ".join(result["alerts"])) + ".\n"
+            + html.escape(result["line"]) + "\nWhat to do: docs/backup.md.")
     try:
         # The clean chat: an item with its way to the details (UI-01, design §10.3).
         from . import notifications
         sent = notifications.say(bot.notify, text, group="needs", key="backups",
+                                 matter="\n".join(sorted(result["alerts"])),
                                  actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
     except Exception as exc:  # noqa: BLE001 - an alert must never break the daemon's scheduler
         log.warning("Backup notice not sent: %s", type(exc).__name__)

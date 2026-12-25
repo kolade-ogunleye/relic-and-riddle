@@ -681,6 +681,12 @@ def test_the_warning_opens_at_three_and_closes_only_at_six(world, monkeypatch):
     assert _low(world, monkeypatch, [6, 5, 4]) == ([False] * 3, 0)
 
 
+def test_none_left_rings_again_and_one_more_ready_does_not(world, monkeypatch):
+    """rc92 messages, review B2: from two ready topics to none is a new matter, heard the evening before."""
+    assert _low(world, monkeypatch, [2, 1, 0]) == ([True] * 3, 2)
+    assert _low(world, monkeypatch, [0, 1, 2, 0, 0]) == ([True] * 5, 1)   # each time none is left, once
+
+
 def test_a_failed_read_neither_closes_the_warning_nor_rings_it_again(world, monkeypatch):
     """Review M4: the failed read kept the item of an earlier name, so this one closed and rang again."""
     assert _low(world, monkeypatch, [2, None, 2, None, 2]) == ([True] * 5, 1)

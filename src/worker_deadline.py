@@ -134,14 +134,13 @@ def deadline_notice(label: str, minutes: float, kept: str, grace: float | None =
     """The Needs-you notice. `minutes` is the deadline; `grace` is given when the supervisor stopped the worker
     (no stage boundary was reached in the grace minutes after the deadline)."""
     if grace is None:
-        how = f"passed its {minutes:g}-minute production deadline and stopped at the next stage"
+        how = f"took longer than {minutes:g} minutes and was stopped"
     else:
-        how = (f"passed its {minutes:g}-minute production deadline and no stage finished in the {grace:g} minutes "
-               "after it, so its worker was stopped")
+        how = f"took longer than {minutes:g} minutes, went on for {grace:g} more, and was stopped"
     if publishing:
-        return (f"⏱ <b>Run stopped at its deadline</b>\n\n<b>{html.escape(label)}</b> {how} during its upload. "
-                "It may have posted: check the platform, then answer It posted or It didn't post below. The topic "
-                "stays held until then; nothing is retried.")
+        return (f"⏱ <b>Run stopped at its deadline</b>\n\n<b>{html.escape(label)}</b> {how} while it was being sent. "
+                "It may be live: look at the platform, then answer It posted or It didn't post below. "
+                "Nothing is sent again until then.")
     topic = (" The topic is back in the queue." if requeued else
              " Its topic is left as it is: this run was not what held it in production.")
     return (f"⏱ <b>Run stopped at its deadline</b>\n\n<b>{html.escape(label)}</b> {how}. Nothing was posted. "

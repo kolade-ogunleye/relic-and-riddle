@@ -476,7 +476,7 @@ def test_a_full_disk_is_said_once_until_it_has_room(ap, db, monkeypatch, caplog)
         for _ in range(3):   # three nights
             assert ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k)))
     assert len(sent) == 1 and sent[0][1] == {"group": "needs", "key": ap.DOC_SPACE_NOTICE}
-    assert "Disk nearly full" in sent[0][0] and "Reels are not affected" in sent[0][0]
+    assert "The disk is nearly full" in sent[0][0] and "Reels go on" in sent[0][0]
     assert len([r for r in caplog.records if "No documentary photo search" in r.getMessage()]) == 3   # one a night
     _free(monkeypatch, ap, 100)
     assert ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k))) is None

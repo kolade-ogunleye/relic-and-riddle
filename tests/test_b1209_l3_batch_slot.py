@@ -75,7 +75,7 @@ def test_1_the_same_failure_three_times_in_a_row_stops_the_batch(db):
         assert queued is (i < main.BATCH_SAME_FAILURE_LIMIT - 1)
     assert db.get_setting("produce_remaining") == "0"
     text, kw = said[-1]
-    assert "Batch production stopped" in text and "the same failure 3 times in a row" in text
+    assert "Batch stopped" in text and "the same failure 3 times in a row" in text
     assert kw["key"] == "batch-stopped" and kw["group"] == "needs" and "8 episode(s) were not started" in text
 
 
@@ -85,7 +85,7 @@ def test_1_a_systemic_outcome_stops_the_batch_and_says_why(db, status):
     said = Said()
     assert main.batch_step(db, status, said, launched=True) is False
     assert db.get_setting("produce_remaining") == "0" and _queue(db) == []
-    assert said[-1][0].startswith("⚠️ <b>Batch production stopped</b>: " + main.BATCH_STOPS[status].split(" (")[0])
+    assert said[-1][0].startswith("⚠️ <b>Batch stopped</b>: " + main.BATCH_STOPS[status].split(" (")[0])
 
 
 def test_1_the_daemon_goes_on_after_a_failed_episode(db, tmp_path, monkeypatch):

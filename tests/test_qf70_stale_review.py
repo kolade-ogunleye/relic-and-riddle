@@ -304,7 +304,8 @@ def test_a_daily_run_that_cannot_start_is_never_skipped_silently(monkeypatch):
     daily, notes, _ = _daily(monkeypatch, {}, worker=worker)
     daily(manual=True)
     said = notes[inner["notes_before"]:]
-    assert any("Today's run was skipped" in text and group == "needs" for text, group in said)
+    # rc92: said, and quiet: it waits for its turn (tests/test_rc92_lost_days.py)
+    assert any("Today's video waits" in text and "Another run is still going" in text for text, _group in said)
 
 
 # ---------------------------------------------------------------------------------------------- round 3

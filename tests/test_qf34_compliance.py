@@ -120,7 +120,7 @@ def test_a_token_is_warned_at_14_days_and_again_at_3_never_twice(monkeypatch, db
         said[days_left] = graph_watch.notify_due(db, bot, today=expiry - timedelta(days=days_left))
     assert [d for d, lines in said.items() if lines] == [14, 3]
     assert "expires in 14 day(s)" in said[14][0] and "expires in 3 day(s)" in said[3][0]
-    assert len(bot.sent) == 2 and "Posting is not held" in bot.sent[0]
+    assert len(bot.sent) == 2 and "nothing goes out there after that day" in bot.sent[0]
 
 
 def test_a_token_that_never_expires_is_not_warned(monkeypatch, db, watched):

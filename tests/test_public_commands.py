@@ -106,7 +106,7 @@ def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda *a, **k: [])
     produce(2)
     run_pending()
-    assert settings["produce_remaining"] == "0" and any("Batch production stopped" in n for n in notices)
+    assert settings["produce_remaining"] == "0" and any("Batch stopped" in n for n in notices)
     # Production, 2026-10-28: a resumed review wait (rejecting a 2-day-old card) never moves a batch on, and a batch
     # left over for days is dropped, not continued
     import datetime as _dt

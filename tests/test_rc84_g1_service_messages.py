@@ -53,7 +53,7 @@ def test_a_late_service_message_is_not_said_to_be_unanswered(db, monkeypatch):
 def test_a_typed_message_is_still_answered(db, monkeypatch):
     bot, fake, dash = make_bot(db, monkeypatch)
     bot._process_update(message(603, text="hello?"), handler)
-    assert fake.messages[dash]["text"].startswith("🤔 Type a command")
+    assert fake.messages[bot._current_panel(dash)]["text"].startswith("🤔 I can't use that")   # rc92: new words
     bot._process_update(message(604, sticker={"file_id": "s"}), handler)
     assert 604 in fake.deleted
 

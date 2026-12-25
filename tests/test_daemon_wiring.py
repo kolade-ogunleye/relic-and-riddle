@@ -252,7 +252,7 @@ def test_an_empty_queue_from_the_worker_is_reported(daemon_env, monkeypatch):
               "from Queue.")
     _, notes, _ = _daemon_run(monkeypatch, daemon_env, {"status": "queue_empty", "detail": detail})
     # QF-194: the selector's own reason, never "every topic has been published"
-    assert notes[0] == "ping" and "No topic is ready to render" in notes[1] and "set aside" in notes[1]
+    assert notes[0] == "ping" and "No topic is ready" in notes[1] and "set aside" in notes[1]
     assert "published" not in notes[1]
 
 

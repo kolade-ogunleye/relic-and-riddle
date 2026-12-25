@@ -19,7 +19,6 @@ from src import config
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 def notes():
@@ -73,7 +72,7 @@ def test_qf188_two_reviews_with_the_same_or_no_deadline_are_both_listed_on_a_fre
     assert "All clear" not in text and "Checks incomplete" not in text
     assert "2 need you" in text or "1 needs you" in text   # the reviews item (plus any other condition) is counted
     [item] = open_by_key(db, "cond:reviews")
-    assert item["title"] == "Reviews waiting" and item["subject"] == "2" and item["cond_count"] == 2
+    assert item["title"] == "Reviews for you" and item["subject"] == "2" and item["cond_count"] == 2
     names = [db.run_label("rvA"), db.run_label("rvB")]
     assert all(n in notes().plain(item["body"]) for n in names)
     assert notes().checks(db) == "ok"
@@ -93,7 +92,8 @@ def test_qf188_a_failed_first_scan_says_checks_incomplete_never_all_clear(db, tm
     text = pin(bot, chat)
     assert "All clear" not in text and "Nothing needs you, and there is nothing new" not in text
     # an empty panel says "Checks incomplete"; one with another condition (photo sets) says it beside the counts
-    assert text.startswith("🔔 Checks incomplete") or text.splitlines()[1].endswith("· checks incomplete")
+    assert text.startswith("🔔 Checks incomplete") or any(
+        ln.endswith("· checks incomplete") for ln in text.splitlines()[:2])
     assert notes().checks(db) == "failed"
     broken["now"] = False   # the read works again: the next round lists the review and the header claims no gap
     text = pin(bot, chat)
@@ -181,7 +181,7 @@ def test_qf188_the_header_rule(db):
     assert n.needs_header(2, checked="failed") == "🔔 <b>2 need you</b> · checks incomplete"
     assert n.needs_header(2, checked="") == "🔔 <b>2 need you</b>"
     n.post(db, n.INFO, "i", "Info", "x")
-    assert json.dumps(n.plain(n.render(db)[0])) == json.dumps("🔔 Nothing needs you\n\nℹ️ 1 info")
+    assert json.dumps(n.plain(n.render(db)[0])) == json.dumps("🔔 Nothing needs you\n\nCan wait\nInfo")
 
 
 # ------------------------------------------------------------------ QF-185
@@ -209,7 +209,7 @@ def test_qf185_a_release_refusal_and_the_weekly_policy_report_are_two_records(db
     monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
     assert main.announce_release(db, bot) is None
     [policy] = _rows(db, "policy:")
-    assert "No platform changed its terms" in policy["body"] and policy["state"] == "open"   # never overwritten
+    assert "No platform changed its terms" in policy["body"]   # never overwritten; a line in What happened (rc92)
     [release] = _rows(db, "release:")
     assert release["id"] != policy["id"] and "v9.9.9-rc1" in notes().plain(release["title"] + release["body"])
     assert "unsigned tag" in release["body"]
@@ -226,13 +226,13 @@ def test_qf185_two_fact_starved_topics_are_two_records_each_with_its_own_cause(d
     # (TG-G11 QF-194: an empty queue after a fact-starved topic is said, not raised)
     res = coord.run_cycle("01_topic", auto_approve=False, dry_run=False, run_id="run_01_topic_s")
     assert res["status"] == "skipped" and res["reason"] == "fact_starved"
-    starved = _rows(db, "fact-starved:")
+    starved = _rows(db, "fact-starved")   # rc92: the last one rings, those before it wait
     assert len(starved) >= 2                                   # the first topic and the one it advanced to
     assert len({r["dedupe_key"] for r in starved}) == len(starved)
     assert len({r["run_id"] for r in starved}) == len(starved)
     for row in starved:                                        # each keeps its own topic and its own cause
         topic = db.get_run(row["run_id"])["topic_id"]
-        assert topic in row["body"] and f"for {topic}" in row["body"] and int(row["count"]) == 1
+        assert f"for {topic}" in row["body"] and int(row["count"]) == 1
         assert row["subject"]                                  # named by its topic on the list and on Notices
 
 

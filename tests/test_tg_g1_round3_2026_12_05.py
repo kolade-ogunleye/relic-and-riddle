@@ -272,7 +272,7 @@ def test_f4_plain_text_the_waiter_has_no_prompt_for_is_answered(chat):
     chat.review("rev_a")
     mid = chat.send("rev_a")
     _, dash = _wait(chat, mid, [("msg", "hello there")])
-    assert 801 in chat.wire.deleted and dash == [telegram_bot.TelegramApprovalBot.UNANSWERED]
+    assert 801 not in chat.wire.deleted and dash == [telegram_bot.TelegramApprovalBot.UNANSWERED]
 
 
 def test_f4_edit_text_in_the_standalone_waiter_is_applied(chat):

@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)   # the parent has no switch
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 def notes():
@@ -121,14 +120,16 @@ def test_needs_you_opens_first_and_info_is_one_line(db, needs, info):
     n = notes()
     text, rows = n.render(db, now=2_000_000.0)
     plain = n.plain(text)
-    assert f"ℹ️ {info} info" in plain and "Info 0" not in plain     # info never listed in the default view
     if needs:
+        assert f"ℹ️ {info} info" in plain and "Info 0" not in plain   # beside what needs you, info is one line
         assert plain.startswith(f"❌ Needs {needs - 1}\n")              # newest first (design point 2)
         assert f"🔔 {needs} need" in plain
         listed = [ln.split(" ", 2)[2] for ln in plain.splitlines() if re.match(r"\d+\. ❌ Needs", ln)]
         assert listed == [f"Needs {k}" for k in range(needs - 2, -1, -1)][:notes().LIST_ROOM]   # then the next newest
     else:
         assert plain.startswith("🔔 Nothing needs you")
+        # rc92: alone on the card, the newest three stand by name
+        assert f"Can wait\n📮 Info {info - 1}\n" in plain and f"and {info - 3} more" in plain
     assert len(text) <= n.TEXT_LIMIT
 
 
@@ -339,24 +340,6 @@ def test_the_pin_service_line_is_deleted_when_it_arrives(db, monkeypatch):
     assert 102 in fake.deleted
 
 
-def test_an_alert_is_deleted_after_its_seconds_even_by_another_process(db, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    from src.telegram_layout import Layout
-    clock = [10_000.0]
-    bot.layout.clock = lambda: clock[0]
-    monkeypatch.setattr("threading.Timer.start", lambda self: None)   # the timer's job is done by the next tick
-    bot.notify("⏰ <b>Review timed out</b> · Petra", group="needs")
-    alert = max(fake.messages)
-    assert alert not in fake.deleted
-    clock[0] += 7.9
-    bot.layout.delete_due_alerts()
-    assert alert not in fake.deleted
-    later = Layout(bot)                     # a restart: the deletion was recorded, not kept in memory
-    later.clock = lambda: clock[0] + 0.2
-    later.delete_due_alerts()
-    assert alert in fake.deleted
-
-
 def test_alerts_coalesce_within_a_minute_and_info_never_rings(db, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     clock = [20_000.0]
@@ -373,14 +356,16 @@ def test_alerts_coalesce_within_a_minute_and_info_never_rings(db, monkeypatch):
     clock[0] += 60
     bot.layout.tick(force=True)
     alerts = [d["text"] for d in fake.sends() if "reply_markup" not in d]
-    assert alerts[1] == "🔔 3 need you · newest: Review waiting" and len(alerts[1]) <= 40
+    assert alerts[1] == "🔔 Review waiting, and 2 more" and len(alerts[1]) <= 40
 
 
 def test_alert_lines_fit_a_lock_screen():
     from src.telegram_layout import alert_text
     one = alert_text([{"id": 1, "title": "Render failed", "subject": "Petra's Treasury: The Tomb With No Name",
-                       "updated_at": 1.0}], 1)
+                       "updated_at": 1.0}])
     assert one.startswith("🔔 Render failed · Petra") and len(one) <= 40
+    many = alert_text([{"id": 1, "title": "Render failed", "subject": "Petra's Treasury", "updated_at": 1.0}], 11)
+    assert many.startswith("🔔 Render failed") and many.endswith(", and 11 more") and len(many) <= 40
 
 
 def test_a_second_process_only_writes_rows_while_the_renderer_holds_the_lease(db, monkeypatch):
@@ -599,7 +584,7 @@ def test_proposals_of_one_night_are_one_item(db, monkeypatch):
     for k in range(3):
         main.proposal_notice(bot, db, {"id": f"p{k}", "title": f"Rule {k}", "status": "ready"})
     items = [i for i in notes().open_items(db) if "proposal" in i["dedupe_key"]]
-    assert len(items) == 1 and items[0]["title"] == "3 improvement proposals"
+    assert len(items) == 1 and items[0]["title"] == "3 suggested fixes" and items[0]["section"] == "info"   # rc92
     assert items[0]["actions"] == [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]
 
 
@@ -612,8 +597,10 @@ def test_notices_lists_ninety_days_with_restore_and_alerts_clear(db):
     post_many(db, needs=1, info=2, t0=time.time() - 3600)
     h = make_command_handler(db, lambda: "Mon 13 Oct 07:00", lambda: "")
     text, rows = h("alerts", "clear")
-    assert text.startswith("🗒️ <b>Notices</b>") and "2 info dismissed" in text
-    restore = [b for row in rows for b in row if b["text"].startswith("↩️ Restore")]
+    assert text.startswith("🗒️ <b>What happened</b>") and "2 info dismissed" in text   # rc92: its name and its lines
+    lines = [b for row in rows for b in row if b["text"].isdigit()]
+    restore = [b for line in lines for row in h("cnotices", line["callback_data"].partition(":")[2])[1] for b in row
+               if b["text"].startswith("↩️ Restore")]
     assert len(restore) == 2 and restore[0]["callback_data"].startswith("cnotices:restore ")
     item_id = int(restore[0]["callback_data"].rsplit(" ", 1)[1])
     text, _ = h("cnotices", f"restore {item_id}")
@@ -661,7 +648,6 @@ def test_the_switch_restores_the_earlier_chat(db, monkeypatch):
 def test_settings_are_documented():
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
     assert re.search(r"^TELEGRAM_CLEAN_CHAT=false$", example, re.MULTILINE)   # off until the on-device acceptance
-    assert re.search(r"^PUSH_ALERT_SECONDS=8$", example, re.MULTILINE)
     assert json.dumps(config.TELEGRAM_CLEAN_CHAT) in ("true", "false")
 
 
@@ -1002,8 +988,8 @@ def _plan(applicable):
 
 
 def test_the_weekly_update_report_is_a_needs_you_item_with_apply_updates(db, monkeypatch):
-    """Review 3 (UI-01a blocking 1): with something to apply, the report is a Needs-you item whose action is Apply
-    updates, never a message of its own; next week's with nothing to apply resolves it and is info."""
+    """Review 3 (UI-01a blocking 1): with something to apply, the report is an item whose action is Apply
+    updates (it waits: rc92), never a message of its own; next week's with nothing to apply resolves it and is info."""
     import main
     from src import maintenance
     monkeypatch.setattr(maintenance, "apply_allowed", lambda: True)
@@ -1013,13 +999,12 @@ def test_the_weekly_update_report_is_a_needs_you_item_with_apply_updates(db, mon
     sends = len(fake.sends())
     main.say_update_report(bot, _plan(True))
     item = next(i for i in n.open_items(db) if i["dedupe_key"] == main.UPDATES_ITEM_KEY)
-    assert item["section"] == "needs" and item["title"].startswith("Weekly update check")
+    assert item["section"] == "info" and item["title"].startswith("Weekly update check")   # rc92: it can wait
     assert item["actions"] == [{"text": "🧰 Apply updates", "callback_data": "upd:apply"}]
-    # no message of its own: only the item's one ring (design §9), which carries no buttons and is deleted
-    assert [(d["text"], d.get("reply_markup")) for d in fake.sends()[sends:]] == [("🔔 Weekly update check", None)]
+    assert fake.sends()[sends:] == []   # no message of its own, and it rings nothing
     main.say_update_report(bot, _plan(False))
     assert n.get(db, item["id"])["state"] == "resolved"
-    assert [i["section"] for i in n.open_items(db) if i["dedupe_key"] == "maintenance:weekly"] == ["info"]
+    assert not n.open_item(db, "maintenance:weekly") and n.has_key(db, "maintenance:weekly")   # What happened
 
 
 def test_the_earlier_chat_keeps_its_weekly_update_message_with_apply(db, monkeypatch):

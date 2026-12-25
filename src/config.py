@@ -526,9 +526,6 @@ REVIEW_APPROVE_UNDO_LEAD_MINUTES = max(0.0, float(os.getenv("REVIEW_APPROVE_UNDO
 LAYOUT_REPOST_IDLE_HOURS = max(0.0, float(os.getenv("LAYOUT_REPOST_IDLE_HOURS", "30")))
 LAYOUT_REPOST_FORCE_HOURS = min(46.0, max(LAYOUT_REPOST_IDLE_HOURS, float(os.getenv("LAYOUT_REPOST_FORCE_HOURS", "40"))))
 LAYOUT_IDLE_MINUTES = max(0.0, float(os.getenv("LAYOUT_IDLE_MINUTES", "10")))
-# Seconds a push alert (the one line that rings for a Needs-you item) stays before it is deleted. The design's 8 s
-# is to be proved on the phones (design Q1): raise it if the lock-screen banner leaves with the message.
-PUSH_ALERT_SECONDS = max(1.0, float(os.getenv("PUSH_ALERT_SECONDS", "8")))
 
 TELEGRAM_TOPICS = {
     "studio": int(os.getenv("TELEGRAM_TOPIC_STUDIO", "4906")),

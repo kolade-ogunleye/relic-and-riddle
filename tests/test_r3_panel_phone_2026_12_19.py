@@ -22,7 +22,6 @@ NOW = T0 + 600
 def clean_chat(monkeypatch):
     from src import config
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 def render(db, now=NOW):
@@ -382,7 +381,7 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     n = notes()
     a = n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "3 of 9 usable.", emoji="🖼",
                subject="Claw of Archimedes", actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}], now=T0)
-    b = n.post(db, n.NEEDS, "not-ready:claw", "Photos not ready", "Not started.", emoji="🖼",
+    b = n.post(db, n.NEEDS, "photos-none:claw", "Photos not ready", "Not started.", emoji="🖼",
                subject="Claw of Archimedes", actions=[{"text": "Back to the queue", "callback_data": "requeue:claw"}],
                now=T0 + 1)
     n.post(db, n.NEEDS, "fail:x", "Run failed", "x", emoji="❌", subject="Petra", now=T0 - 5)
@@ -911,7 +910,7 @@ def _dev_shape(db, now):
                                   subject="Nazca Lines", actions=resend, now=now - 86400 + k)["id"]
     n.post(db, n.NEEDS, "photos", "Photo sets not ready", "Only 2 of 21 queued topics have photos ready.",
            emoji="🖼", now=now - 3600)
-    n.post(db, n.NEEDS, "release", "A release changed files this host keeps", "Check them.", emoji="🗄",
+    n.post(db, n.NEEDS, "files", "A release changed files this host keeps", "Check them.", emoji="🗄",
            now=now - 3000)
     for k in range(2):
         ids[f"der{k}"] = n.post(db, n.NEEDS, f"der:{k}", "Review timed out", timed_out, emoji="⏰",
@@ -1041,7 +1040,7 @@ def _dodecahedra_and_toxic(db, now):
 
 
 def _agree(db, now):
-    """The header, needs_count, the push alert's count and the open entry all say the same."""
+    """The header, needs_count and the open entry all say the same; the ring line counts what it rings for."""
     from src.telegram_layout import alert_text
     n = notes()
     text, _ = render(db, now)
@@ -1051,8 +1050,8 @@ def _agree(db, now):
     assert len(st["needs"]) == count
     waiting = n.pending_pushes(db)
     assert not {i["id"] for i in waiting} & {i["id"] for i in st["info"] if i.get("replaced_by")}
-    if len(waiting) > 1:
-        assert alert_text(waiting, count).startswith(f"🔔 {max(count, len(waiting))} ")
+    if len(waiting) > 1:   # rc92: the newest by name, and how many others
+        assert alert_text(waiting).endswith(f", and {len(waiting) - 1} more")
     return count
 
 

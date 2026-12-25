@@ -40,4 +40,4 @@ def test_with_a_working_dashboard_the_notice_is_drawn_and_the_tap_dispatched(db,
     say(text="/issue")
     tap("v2.ok:1:0.s.x", mid=4242)
     assert reviewed == ["v2.ok:1:0.s.x"]
-    assert "/issue is no longer waiting for your text" in fake.messages[dash]["text"]
+    assert "/issue is no longer waiting for your text" in fake.messages[bot._current_panel(dash)]["text"]

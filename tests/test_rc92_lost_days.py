@@ -1,0 +1,219 @@
+"""rc92 messages, after the independent review: no day without a new video ends in silence. The daily run that could not
+begin (B3) or found another run still going (B5), and a batch that stopped (M1). Offline: main.py's daemon as it starts,
+with the stand-ins of test_rc_regenqueue."""
+import html
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from test_rc_regenqueue import _daemon
+
+import main
+from src import config, control, notifications as notes, today
+
+NOW = datetime.now(UTC)
+
+
+@pytest.fixture
+def day(db, tmp_path, monkeypatch):
+    """The daemon with the real panel behind its messages; the daily run was due ten minutes ago."""
+    monkeypatch.setattr(config, "TIMEZONE", "UTC")
+    monkeypatch.setattr("src.today.due_time", lambda db_, now: NOW - timedelta(minutes=10))
+    monkeypatch.setattr("src.today.start_until", lambda db_, due: day.until)
+
+    def start(during):
+        monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)   # the stand-in bot has no panel to close
+        day.daemon = _daemon(db, monkeypatch, during, db.list_all_topics()[0]["id"])
+        monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+
+        def notify(text, *a, **k):
+            fields = {name: k[name] for name in ("key", "section", "replace", "matter", "run", "actions") if name in k}
+            emoji, title, subject, body = notes.parse(text)
+            section = fields.pop("section", notes.NEEDS if k.get("group") == "needs" else notes.INFO)
+            notes.post(db, section, fields.pop("key", ""), title, body, emoji=emoji, subject=subject, **fields)
+        main.PipelineCoordinator().telegram_bot.notify = notify
+        day.daemon.jobs.clear()
+        return day.daemon
+    day = type("Day", (), {"until": NOW + timedelta(hours=3)})()
+    day.start, day.db = start, db
+    return day
+
+
+def _rang(db, key):
+    """The item of this key when it asks to ring, its ring then counted as heard."""
+    items = [i for i in notes.pending_pushes(db) if i["dedupe_key"] == key]
+    notes.clear_pushes(db, [i["id"] for i in items])
+    return items[0] if items else None
+
+
+def _run(db, run_id, status, made=NOW):
+    db.create_run(run_id, db.list_all_topics()[0]["id"], content_format="reel")
+    db.update_run(run_id, status)
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET created_at = ? WHERE run_id = ?", (made.isoformat(), run_id))
+
+
+# ------------------------------------------------------------------ B3: it ended before it had a record
+@pytest.mark.parametrize(("result", "why"), [
+    ({"status": "failed", "error": "OSError: no space left <on device>"}, "No space left <on device>"),
+    ({"status": "paused", "reason": "reel is not in VIDEO_FORMATS"}, "Reel is not in VIDEO_FORMATS")])
+def test_a_daily_run_that_ends_before_its_record_rings_no_video(day, result, why):
+    day.start(lambda captured: dict(result)).run(content_format="dual")
+    item = _rang(day.db, "no-video")
+    assert item["title"] == "No video today" and html.escape(why) in item["body"]
+    assert item["actions"][-1]["callback_data"] == "qrefresh:"
+    assert today.refused_since(day.db, NOW.timestamp() - 60).endswith(why + ".")
+
+
+def test_a_daily_run_whose_worker_could_not_be_started_rings(day):
+    def during(captured):
+        raise OSError("the paging file is too small")
+    day.start(during).run(content_format="dual")
+    assert "The paging file is too small" in _rang(day.db, "no-video")["body"]
+
+
+def test_a_failed_run_that_has_a_record_speaks_for_itself(day):
+    def during(captured):
+        _run(day.db, "r1", "failed", made=datetime.now(UTC))
+        return {"status": "failed", "error": "x"}
+    day.start(during).run(content_format="dual")
+    assert not notes.has_key(day.db, "no-video")
+
+
+def test_a_topic_set_aside_does_not_speak_for_the_next_one(day):
+    """The first topic had too few facts, "the next topic starts", and that one failed before its record."""
+    def during(captured):
+        _run(day.db, "r1", "failed", made=datetime.now(UTC))
+        notes.post(day.db, notes.INFO, "fact-starved-next:r1", "Too few facts", "The next topic starts now.")
+        return {"status": "failed", "error": "RuntimeError: no pictures"}
+    day.start(during).run(content_format="dual")
+    assert "No pictures" in _rang(day.db, "no-video")["body"]
+
+
+def test_a_run_you_asked_for_that_did_not_begin_says_so(day):
+    day.start(lambda captured: {"status": "failed", "error": "OSError: no space left"}).run(manual=True)
+    assert "No space left" in _rang(day.db, "rerender-refused")["body"] and not notes.has_key(day.db, "no-video")
+
+
+def test_a_pause_during_the_wait_is_the_operators_own(day, monkeypatch):
+    daemon = day.start(lambda captured: monkeypatch.setattr(main, "is_paused", lambda db: True) or {"status": "paused"})
+    daemon.run(content_format="dual")
+    assert not notes.has_key(day.db, "no-video")
+
+
+# ------------------------------------------------------------------ B5: another run was still going
+def _blocked(day, made=None, status="scheduled"):
+    """The daily run comes while another one runs; that one then ends. The daemon, its new jobs."""
+    def during(captured):
+        if not day.daemon.blocked:
+            day.daemon.blocked = True
+            day.daemon.run(content_format="dual")            # 07:00, the lock is held
+            assert "Today's video waits" in today.line(day.db)
+            assert not notes.pending_pushes(day.db)           # quiet: it still comes
+            if made:
+                _run(day.db, "other", status, made=made)
+        return {"status": "simulated", "run_id": "other"}
+    daemon = day.start(during)
+    daemon.blocked = False
+    daemon.run(manual=True)
+    return daemon
+
+
+def test_the_daily_run_starts_when_the_other_one_ends(day):
+    daemon = _blocked(day)
+    assert daemon.started() == [{"content_format": "dual", "waited": True}]
+    control.queue_manual_run(day.db, {"content_format": "reel"})
+    daemon.run(**daemon.started()[0])
+    assert today.waiting(day.db) is None                      # it had its turn
+    assert daemon.started()[1:] == [{"manual": True, "content_format": "reel", "extra": None, "resume": None,
+                                     "queued": True}]         # then the manual one
+    daemon.jobs.clear()
+    daemon.run(content_format="dual", waited=True)            # a second start of the same wait does nothing
+    assert daemon.started() == []
+
+
+def test_the_other_run_made_the_days_video(day):
+    daemon = _blocked(day, made=NOW - timedelta(minutes=10))
+    assert daemon.started() == [] and today.waiting(day.db) is None and not notes.has_key(day.db, "no-video")
+
+
+def test_a_new_version_of_an_older_video_is_not_the_days_video(day):
+    assert _blocked(day, made=NOW - timedelta(days=1, minutes=10)).started()
+
+
+def test_too_late_for_its_slot_rings(day):
+    day.until = NOW - timedelta(minutes=1)
+    daemon = _blocked(day)
+    assert daemon.started() == [] and "too late" in _rang(day.db, "no-video")["body"]
+    assert today.waiting(day.db) is None and not notes.has_open(day.db, "daily-skipped")
+    assert "too late" in today.refused_since(day.db, NOW.timestamp() - 60)
+
+
+def test_a_wait_outlives_a_restart(day):
+    today.wait(day.db, NOW - timedelta(minutes=10))
+    daemon = day.start(None)
+    daemon.jobs.clear()
+    daemon.run(manual=True)                                   # any run's end, the start, or the 10-minute reconcile
+    assert daemon.started()[0]["waited"] is True
+    today.wait(day.db, NOW - timedelta(days=3))               # left behind by a release that did not know it
+    daemon.jobs.clear()
+    daemon.run(manual=True)
+    assert daemon.started() == [] and today.waiting(day.db) is None and not notes.has_key(day.db, "no-video")
+
+
+def test_how_late_it_may_start(db, monkeypatch):
+    """The slot it was for less a run of full length; the other times of the timetable, never into the next day."""
+    monkeypatch.setattr(config, "POST_TIMEZONE", "UTC")
+    monkeypatch.setattr(config, "run_deadline_limits", lambda *a: (3 * 3600.0, 4 * 3600.0))
+    due = datetime(2026, 12, 28, 7, 0, tzinfo=UTC)
+    for times, hour in ((["19:00"], 16), (["12:00"], 9), (["09:00"], 21), (["05:00"], 21)):
+        monkeypatch.setattr(config, "REEL_POST_TIMES", times)
+        assert today.start_until(db, due) == due.replace(hour=hour)
+
+
+# ------------------------------------------------------------------ M1: a batch
+@pytest.fixture
+def batch(db):
+    def notify(text, **k):
+        emoji, title, subject, body = notes.parse(text)
+        notes.post(db, notes.NEEDS if k.get("group") == "needs" else notes.INFO, k["key"], title, body, emoji=emoji,
+                   replace=k.get("replace", False), matter=k.get("matter"))
+
+    def start(n):
+        assert "Producing" in main.reserve_batch(db, n, lambda: "", lambda: None)
+
+    def step(status="failed", error="RuntimeError: no pictures", run_id=None):
+        return main.batch_step(db, status, notify, run_id=run_id, launched=True, error=error)
+    return type("Batch", (), {"start": staticmethod(start), "step": staticmethod(step), "db": db})
+
+
+def test_a_batch_that_stops_rings_once_per_stop_and_never_says_it_goes_on(batch):
+    for _ in range(2):                                        # a second batch that stops the same way rings too
+        batch.start(5)
+        assert not notes.has_open(batch.db, "batch-failed")   # the new batch answers the last one's message
+        assert batch.step() and "goes on" in _rang(batch.db, "batch-failed")["body"]
+        assert batch.step() and _rang(batch.db, "batch-failed") is None   # the same failure again: one matter
+        assert not batch.step()
+        item = _rang(batch.db, "batch-failed")
+        assert item["title"] == "Batch stopped" and "goes on" not in item["body"] and item["count"] == 1
+        assert not item.get("members")
+
+
+def test_a_stop_that_rang_by_itself_leaves_no_goes_on_behind(batch):
+    batch.start(5)
+    assert batch.step() and _rang(batch.db, "batch-failed")
+    assert not batch.step("crashed", None)                    # the crash has its own message, which rings
+    assert not notes.has_open(batch.db, "batch-failed") and notes.has_open(batch.db, "batch-stopped")
+
+
+def test_an_expired_batch_no_longer_goes_on(batch):
+    batch.start(5)
+    assert batch.step()
+    batch.db.set_setting(main.BATCH_STARTED_KEY, (NOW - timedelta(days=2)).isoformat())
+    assert control.end_expired_batch(batch.db) and not notes.has_open(batch.db, "batch-failed")
+
+
+def test_the_last_episode_of_a_batch_that_did_not_begin_rings(batch):
+    batch.start(1)
+    assert not batch.step(error="OSError: no space left")
+    item = _rang(batch.db, "batch-failed")
+    assert item["title"] == "Batch ended" and "no space left" in item["body"]

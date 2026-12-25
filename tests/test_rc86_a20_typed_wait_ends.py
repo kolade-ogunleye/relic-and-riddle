@@ -37,6 +37,11 @@ def _rig(db, monkeypatch, tmp_path):
     return bot, fake, dash, say, handler, asked
 
 
+def _shown(bot, fake, dash):
+    """The dashboard as it is now: it comes down under what was typed (rc92)."""
+    return fake.messages[bot._current_panel(dash)]["text"]
+
+
 def _reports(db, asked):
     return db.count_issues("open"), [a for a in asked if a[0] == "issue" and a[1].strip()]
 
@@ -52,7 +57,7 @@ def test_issue_then_another_command_then_text_saves_no_report(db, monkeypatch, t
     assert bot._awaiting is None                                      # base: still waiting, for 10 minutes
     say("remember to check the cover tomorrow")
     assert _reports(db, asked)[0] == 1 and len(_reports(db, asked)[1]) == 1   # base: 2 reports
-    assert fake.messages[dash]["text"].endswith(bot.UNANSWERED)       # the text is answered as text nothing asked for
+    assert _shown(bot, fake, dash).endswith(bot.UNANSWERED)       # the text is answered as text nothing asked for
 
 
 def test_ask_stops_waiting_after_another_command(db, monkeypatch, tmp_path):
@@ -80,11 +85,11 @@ def test_a_button_on_another_panel_ends_the_wait_and_the_dashboard_says_so(db, m
     notifications.post(db, notifications.INFO, "t:backup", "Backup done", "All files copied.")
     tap = _polled(bot, fake, monkeypatch)
     say("/issue")
-    assert "Describe it now" in fake.messages[dash]["text"]
+    assert "Describe it now" in _shown(bot, fake, dash)
     tap("np:1", 101, handler)                                         # a tap on the notifications panel
     assert bot._awaiting is None
-    assert "Describe it now" not in fake.messages[dash]["text"]       # the prompt is no longer true: it is gone
-    assert "/issue is no longer waiting for your text" in fake.messages[dash]["text"]
+    assert "Describe it now" not in _shown(bot, fake, dash)       # the prompt is no longer true: it is gone
+    assert "/issue is no longer waiting for your text" in _shown(bot, fake, dash)
     say("a line typed for something else")
     assert _reports(db, asked) == (0, [])
 

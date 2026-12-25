@@ -100,7 +100,7 @@ def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
     assert fits(shown[0])
     item = notes.open_item(db, "cond:reviews")
     assert "ancient desert lines" not in notes.plain(item["body"])
-    assert notes.plain(item["body"]).startswith("Closes at ")
+    assert notes.plain(item["body"]).startswith("Decide by ")
 
 
 def test_a_timed_out_reviews_heading_names_its_place_and_run_and_its_body_never_repeats_it(db, monkeypatch):
@@ -127,11 +127,10 @@ def test_the_piri_reis_item_reads_in_plain_words(db, monkeypatch):
     result = co._named_topic_not_ready(db.get_topic_by_id("piri_reis_1513_map"))
     assert result["status"] == "not_ready"
     heading = heading_of(db, "not-ready:piri_reis_1513_map")
-    assert heading == "🖼 Photos not ready · Piri Reis Map of 1513"
+    assert heading == "⛔ Not started · Piri Reis Map of 1513"
     assert fits(heading)
     body = notes.plain(notes.open_item(db, "not-ready:piri_reis_1513_map")["body"])
-    assert body.startswith(f"Not started: its photo set is not ready ({reason}). Nothing was made or spent; it stays "
-                           "in the queue.")
+    assert body.startswith(f"Its pictures are not ready: {reason}. Nothing was made or spent; it stays in the queue.")
     assert "started not" not in body and "Piri Reis" not in body
 
 
@@ -213,7 +212,7 @@ def test_every_kinds_heading(db, monkeypatch, kind, said, expected):
     if str(fields.get("key", "")).startswith("fail:"):
         db.update_run(fields["run"], "failed")   # a failure item stays while its run is stopped (notice_conditions)
     notes.say(bot.notify, text, **fields)
-    item = max((i for i in notes.open_items(db) if not i["dedupe_key"].startswith("cond:")), key=lambda i: i["id"])
+    item = max((i for i in notes.recent(db) if not i["dedupe_key"].startswith("cond:")), key=lambda i: i["id"])
     heading = notes.plain(notes._heading(item, db.run_key))
     assert heading == expected.format(**{r: db.run_key(r) for r in HOOKS})
     assert fits(heading)
@@ -226,7 +225,7 @@ def test_every_kinds_heading(db, monkeypatch, kind, said, expected):
 CONDITIONS = [
     # (kind, the state that raises it, its key, expected heading)
     ("reviews waiting (two)", lambda db: (pending(db, "run_nazca_53"), pending(db, "run_richat_49")),
-     "cond:reviews", "🎬 Reviews waiting · 2"),
+     "cond:reviews", "🎬 Reviews for you · 2"),
     ("did it post? (an upload of unknown outcome)", lambda db: db.update_run("run_nazca_52", "publish_unknown"),
      "cond:unconfirmed:run_nazca_52", "⚠️ Did it post? · Nazca Lines · run {run_nazca_52}"),
     ("review timed out (the condition)", lambda db: db.update_run("run_nazca_53", "timeout"),
@@ -355,7 +354,7 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
     # whole where the heading names it, and the deadline never cut
     said = re.fullmatch(rf"🎬 (.+) · review(?: · run {key})? · {closes}", shown)
     assert said and name.startswith(said.group(1)) and fits(shown), shown
-    assert notes.open_item(db, "cond:reviews")["alert"] == f"Review waiting · {name} · run {key}"
+    assert notes.open_item(db, "cond:reviews")["alert"] == f"Review ready · {name} · run {key}"
     if topic == "piri_reis_1513_map":
         # rc86 fix round 1, A8 (ruling): the run number gives way first, then words from the end. It read
         # "Piri Reis Map · review · run N · closes 23:40": the name was cut to keep the run.
@@ -465,10 +464,10 @@ def test_f4_items_stored_before_read_in_the_new_form_without_a_rewrite(db):
     assert f"🔄 New version · Nazca Lines · run {db.run_key('run_nazca_52')}" in shown
     notice_conditions.sync(db)
     item = notes.open_item(db, "not-ready:piri_reis_1513_map")
-    assert (item["title"], item["subject"]) == ("Photos not ready", "Piri Reis Map of 1513")
-    assert notes.plain(item["body"]).startswith("Not started: its photo set is not ready (")
+    assert (item["title"], item["subject"]) == ("Not started", "Piri Reis Map of 1513")
+    assert notes.plain(item["body"]).startswith("Its pictures are not ready: ")
     assert float(item["updated_at"]) == pytest.approx(now) and not item["push_pending"]
-    assert "🖼 Photos not ready · Piri Reis Map of 1513" in headings(db)
+    assert "⛔ Not started · Piri Reis Map of 1513" in headings(db)
     assert all("…" not in h and fits(h) for h in headings(db))
 
 

@@ -219,7 +219,7 @@ def test_a_start_says_once_when_the_narrator_is_not_in_voices_json(db, monkeypat
     assert [i["dedupe_key"] for i in items] == [main.NARRATOR_KEY]
     item = items[0]
     assert int(item["count"]) == 1
-    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "Narrator is not the reviewed voice"
+    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "The voice is not the approved one"
     assert len(item["title"]) <= notifications.TITLE_LIMIT
     assert f"ELEVENLABS_VOICE_ID {STOCK} is not in the voice manifest" in item["body"]
 

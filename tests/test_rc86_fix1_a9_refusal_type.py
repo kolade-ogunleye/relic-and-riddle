@@ -71,7 +71,7 @@ def test_the_issue_number_refusal_is_raised_as_a_refusal_and_reaches_the_screen(
     assert type(error) is Refusal and str(error) == NUMBER
     say("/issue the map label covers the pin")
     bot.drain()
-    text = fake.messages[dash]["text"]
+    text = fake.messages[bot._current_panel(dash)]["text"]            # rc92: the navigator, under what was typed
     assert NUMBER in text and NOT_SAID not in text                    # the tip: "Something went wrong inside the bot"
     assert "UNIQUE" not in text
 

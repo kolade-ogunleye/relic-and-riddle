@@ -134,6 +134,7 @@ DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \
 MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking, before failing closed
 
 
+PROCESS_STARTED = time.time()   # when this process began: a worker's answer goes to the page that asked for it (rc92)
 MISSED_SLOT_GRACE = timedelta(hours=3)
 EXPIRY_NOTICE = "expiry_notice"   # an expired carousel's detail: "owed" from its expiry until its Info notice is "sent"
 # A Reel's own carousel and TikTok cross-post (QF-152), cancelled with it when it does not post. A Facebook text post
@@ -361,11 +362,10 @@ def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, skippe
 def warn_shipped_changes(owner=None) -> List[str]:
     """QF-111 review 1 (B2): the files whose shipped version changed since this host made its own copy
     (host_state.shipped_changed: a photo pool's record or storyboard, the music library), so the release's change does
-    not reach this host. A WARNING naming every one, and one Needs-you item when an owner (the coordinator) is given,
-    naming those that could matter here (host_state.worth_saying; none: the item is answered) and that you have not
-    dismissed at the version shipped now (host_state.not_dismissed). Every run's start asks this (run_cycle); an
-    install does not. A photo's
-    attribution arrives when the release lists the same photo (credits.with_shipped_attribution: the same source);
+    not reach this host. A WARNING naming every one, and, when an owner (the coordinator) is given, one line in What
+    happened naming those that could matter here (host_state.worth_saying). Every run's start asks this (run_cycle); an
+    install does not. A photo's attribution arrives when the release lists the same photo
+    (credits.with_shipped_attribution: the same source);
     the rest does not (new photos, review marks, other fields). Returns the files."""
     from src import host_state
     try:
@@ -374,13 +374,11 @@ def warn_shipped_changes(owner=None) -> List[str]:
         log.warning("Could not compare this host's copies with the shipped files: %s", e)
         return []
     if not changed:
-        if owner is not None:   # P-03: every host copy matches the release again
-            notifications.resolve(owner.db, "shipped-changed")
         return []
     log.warning("Shipped files changed under this host's own copies (data/host/), so their changes are not used "
                 "here: %s", ", ".join(changed))
     if owner is not None:
-        # r4 fixes C: the Needs-you item names only what could matter here (host_state.worth_saying: a pool of a
+        # r4 fixes C: it names only what could matter here (host_state.worth_saying: a pool of a
         # topic still in play whose host review is not the newer, the music this host's real runs can play, the rest)
         from src.music import real_run_track
         try:
@@ -388,12 +386,7 @@ def warn_shipped_changes(owner=None) -> List[str]:
         except (OSError, ValueError, AttributeError, sqlite3.Error) as e:   # unsure what matters: all are said
             log.warning("Could not tell which shipped changes matter here (%s); naming them all.", e)
             said = changed
-        try:   # rc89: a file you dismissed stays dismissed until the release ships another version of it
-            said = host_state.not_dismissed(owner.db, said)
-        except (ValueError, TypeError, AttributeError, sqlite3.Error) as e:   # unsure what was dismissed: all are said
-            log.warning("Could not tell which shipped changes were dismissed (%s); naming them all.", e)
         if not said:
-            notifications.resolve(owner.db, "shipped-changed")
             return changed
         shown = said[:8]
         more = f"\n…and {len(said) - len(shown)} more" if len(said) > len(shown) else ""
@@ -404,11 +397,7 @@ def warn_shipped_changes(owner=None) -> List[str]:
                       "used here. A photo's credit is still taken from the release when the release lists the same "
                       "photo (the same source). To take a file's new version, compare the two and merge what you want "
                       "to keep into the copy under data/host/.",
-                    section="needs", key="shipped-changed", replace=True,
-                    actions=[{"text": "Details", "callback_data": "cstat:"}])   # as the pre-flight notice
-            item = notifications.open_item(owner.db, "shipped-changed")
-            if item:
-                host_state.record_said(owner.db, said, item["id"])
+                    section="info", key="shipped-changed")
         except Exception as e:  # noqa: BLE001 - a notice that cannot be sent is logged above
             log.warning("Could not send the shipped-changes notice: %s", e)
     return changed
@@ -530,8 +519,14 @@ class PipelineCoordinator:
             # P-03: the topic is the item's subject and the reason a sentence of its own ("was not started not
             # approved" read as one line); the item closes once the set is ready (notice_conditions) or the topic runs
             from src.notice_conditions import NOT_READY_ACTIONS, not_ready_text
-            _notice(self, not_ready_text(topic, reason), section="needs", key=f"not-ready:{topic['id']}",
-                    actions=NOT_READY_ACTIONS)
+            said = not_ready_text(topic, reason)
+            _notice(self, said, section="info", key=f"not-ready:{topic['id']}", replace=True, actions=NOT_READY_ACTIONS)
+            answer = getattr(self.telegram_bot, "answer_asked", None)
+            if config.TELEGRAM_CLEAN_CHAT and callable(answer):   # rc92: and on the page where it was asked for
+                from src.telegram_images import topic_ref
+                answer(said, [[{"text": "🖼 Its pictures", "callback_data": f"imagehelp:{topic_ref(topic['id'])}"}],
+                              [{"text": "📋 Queue", "callback_data": "qrefresh:"},
+                               {"text": "🏠 Dashboard", "callback_data": "cdash:"}]], PROCESS_STARTED)
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
         return {"status": "not_ready", "topic_id": topic["id"], "reason": reason}
@@ -576,10 +571,11 @@ class PipelineCoordinator:
             # Said in Telegram, not only logged: production's scheduled runs failed this way unnoticed (ffprobe).
             failed = [f"{k}: {v['msg']}" for k, v in health["details"].items() if v["required"] and not v["passed"]]
             try:
-                _notice(self, "🩺 <b>Run not started: a pre-flight check failed</b>\n\n"
+                _notice(self, "🩺 <b>No run could start</b>\n\n"   # one item; each day it stops a run is a new matter
                             + "\n".join(f"• {html.escape(line[:200])}" for line in failed)
-                            + "\n\nNothing was made or spent. Fix the check, then start the run again.", section="needs", key="preflight",
-                             actions=[{"text": "Details", "callback_data": "cstat:"}])
+                            + "\nNothing was made or spent. Put it right, then start the run again.", section="needs",
+                        key="preflight", matter=_day_matter(failed),
+                        actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
             except Exception as e:
                 log.warning("Could not send the pre-flight alert: %s", e)
             preflight_failed(self.db, require_live, dry_run)
@@ -660,7 +656,7 @@ class PipelineCoordinator:
                       or (t.get("priority") or 0) > 0]
             if failed:
                 try:
-                    _notice(self, "🖼 <b>Topics skipped: a video needs at least 9 usable pictures</b>\n\n"
+                    _notice(self, "🖼 <b>Topics skipped: too few pictures</b>\n\nA video needs at least 9 usable pictures.\n"
                                 + "\n".join(f"• {html.escape(t.get('title') or t['id'])}: {html.escape(why)}"
                                             for t, why in failed[:8]), section="info", key="photos-skipped")
                 except Exception as e:
@@ -678,7 +674,7 @@ class PipelineCoordinator:
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
-                              RESEARCH_WAIT, *version_wait_items(self.db, tid))
+                              "no-video", RESEARCH_WAIT, *version_wait_items(self.db, tid))
         # Where the topic goes after a simulated publish: back to the queue unless it has really been
         # published (as resume_run already did). Inheriting the pre-run status sent an approved regeneration's
         # topic back to "rejected" (2026-10-24).
@@ -744,17 +740,21 @@ class PipelineCoordinator:
             # rc92: the next one waits for its pictures, so the choice looks for them (it was started without any)
             from src import topic_intake
             choose = held or (next_t and not topic_intake.pictures(next_t["id"]).ready)
+            second = cadence.is_second(self.db, tid)
             then = ("The day's second episode is not made; the next one starts with tomorrow's daily run."
-                    if cadence.is_second(self.db, tid) else
+                    if second else
                     "The next topic that can be made without research starts now." if held and next_t else
-                    "The next topic whose pictures can be made ready starts now." if choose else
-                    f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
-                    if next_t and next_t["id"] != tid else "No other topic is ready to render now.")
+                    "The next topic whose pictures can be made ready starts now." if choose and next_t else
+                    f"The next topic, {html.escape(short_title(next_t.get('title') or next_t['id']))}, starts now."
+                    if next_t and next_t["id"] != tid else "No other topic is ready, so nothing is made.")
+            # then today still gets its video, or has it already (a second episode): it can wait
+            goes_on = bool(next_t and next_t["id"] != tid) or second
             _notice(self, f"⚠️ <b>{html.escape(e.headline)}</b> · "
                           f"{html.escape(short_title(topic.get('title') or tid))}\n\n"
-                          f"{html.escape(e.aside)}: <code>{html.escape(tid)}</code>\n\n"
-                          f"{html.escape(str(e))}\n\n{then}", section="info",
-                    key=f"fact-starved:{run_id}", run=run_id)   # QF-185: one record per topic's run
+                          f"{html.escape(str(e))}\nThe topic is set aside. {then}",
+                    section="info" if goes_on else "needs",
+                    key=f"fact-starved-next:{run_id}" if goes_on else f"fact-starved:{run_id}", run=run_id,   # QF-185
+                    actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
             if next_t and next_t["id"] != tid:
                 log.info("Auto-advancing to next topic '%s'...", next_t['id'])
                 return self.run_cycle(None if choose else next_t["id"], auto_approve, dry_run, require_live,
@@ -873,30 +873,32 @@ class PipelineCoordinator:
         for the same again: the reason and note given stay recorded for that run (improve.operator_feedback)."""
         when = until_words(until)
         from src.fact_sheet import research_hold, unanswered
-        slow = ("whose search does not answer just now" if unanswered() and not research_hold() else
-                "which asked us to slow down (HTTP 429)")
+        silent = bool(unanswered()) and not research_hold()
         if topic is None:
-            head = "This run waits for Wikimedia"
-            what = (f"It waits until <b>{when}</b>. Every queued topic with its photos ready still "
-                    f"needs its facts researched on Wikipedia, {slow}. Nothing was made or spent, and every topic keeps its place.")
-            then = ("It is not tried again by itself today: the next daily run after that time makes it, or start one "
-                    "from Queue then.")
+            head = "No video yet: Wikipedia " + ("does not answer" if silent else "asked us to wait")
+            what = (("Every topic that is ready needs its facts from Wikipedia, whose search does not answer just "
+                     f"now. We wait until <b>{when}</b>. " if silent else
+                     f"Wikipedia asked us to wait until <b>{when}</b>, and every topic that is ready needs its facts "
+                     "from there. ") + "Nothing was made or spent.")
+            then = "The next daily run after that makes it, or start one from Queue then."
         else:
             head = ("The documentary" if documentary else "The Re-render" if resumed else
                     "The new version" if again else "This topic") \
                 + " waits for Wikimedia"
             name = html.escape(short_title(topic.get("title") or topic["id"]))
-            what = (f"It waits until <b>{when}</b>. <b>{name}</b> needs its facts researched "
-                    f"on Wikipedia, {slow}. Nothing was set aside.")
-            then = ("It is not tried again by itself: tap 🔁 then." + ("" if resumed else " The reason and note you gave are "
-                    "kept, and this try does not count as a new version.") if again else
-                    "It is not tried again by itself: ask for it again then.")
+            what = (f"<b>{name}</b> needs facts from Wikipedia, "
+                    + (f"whose search does not answer just now; we wait until <b>{when}</b>. " if silent else
+                       f"which asked us to wait until <b>{when}</b>. ") + "Nothing was set aside.")
+            then = ("It does not start by itself: tap 🔁 then." + ("" if resumed else " Your reason is kept, and this "
+                    "try does not count as a new version.") if again else
+                    "It does not start by itself: ask for it again then.")
         try:
             if again:   # the item holds while its topic is as it is now (notifications.version_waits)
                 now = self.topic_engine.get_topic_by_id((topic or {}).get("id") or "") or {}
                 self.db.set_setting(notifications.VERSION_WAIT_TOPIC + again, str(now.get("status") or ""))
             _notice(self, f"⏳ <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
                     key=notifications.VERSION_WAIT + again if again else RESEARCH_WAIT,
+                    matter=when if again or topic else _day_matter([when]),   # rc92: another day without a video rings
                     **({"run": again} if again else {}),
                     actions=([{"text": "🔁 Re-render" if resumed else "🔁 Make the new version",
                                "callback_data": f"rerender:{self.db.run_key(again)}"}] if again else [])
@@ -1099,7 +1101,7 @@ class PipelineCoordinator:
             kept = kept_phrase(OUTPUT_DIR / run_id, run) if late else ""
             return head + html.escape(notifications.outage_body(outage, late, kept,
                                                                 notifications.outage_capped(self.db, run_id)))
-        return head + "Nothing was posted. The topic is set aside: restore it from the queue (/queue requeue N)."
+        return head + "Nothing was posted. The topic is set aside; Queue puts it back."
 
     def _finish_progress(self, title: str, run_id: str, success: bool, error: str = "") -> None:
         """Ends the run's progress card and its 'in production' record (idempotent)."""
@@ -2346,21 +2348,18 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
-            from src.telegram_bot import review_video_done, review_video_notice
+            from src.telegram_bot import review_video_notice
             from src.telegram_state import review_video
             run_dir = Path(run["master_video_path"]).parent
-            try:
-                # The proxy only when it is proven to be of this master, else made again first: this runs in the
-                # review wait's own thread (follow_review), never the bot's; the operator is told while it is made,
-                # and a video that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
-                video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
-                # QF-126: the card shows, and Approve posts, the copy with its credits
-                run = PipelineCoordinator._recredited(self, run)
-                sent = self.telegram_bot.send_approval_request(
-                    video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"],
-                    run_id)
-            finally:   # D-05: delivered or failed, "Preparing the review video" is over
-                review_video_done(self.db, run_id)
+            # The proxy only when it is proven to be of this master, else made again first: this runs in the review
+            # wait's own thread (follow_review), never the bot's; What happened notes that it is made again, and a
+            # video that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
+            video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
+            # QF-126: the card shows, and Approve posts, the copy with its credits
+            run = PipelineCoordinator._recredited(self, run)
+            sent = self.telegram_bot.send_approval_request(
+                video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"],
+                run_id)
             if sent is None and _undelivered(self.telegram_bot, run_id):
                 # No card reached the chat: no wait, no reminder, no later "timed out" (lander F4). The delivery's
                 # "Review not delivered" item, with Resend, is what stands.
@@ -2570,10 +2569,11 @@ class PipelineCoordinator:
         if run.get("topic_id"):
             self.topic_engine.record_status(run["topic_id"], "failed", run_id=run_id)
         log.warning("%s: %s", run_id, why)
-        _notice(self, f"⛔ <b>Blocked at the release gate</b>, not approved ({html.escape(by)})\n\n"
-                    f"<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>"
-                    + html.escape("\n".join(problems)[:900]) + "</blockquote>\nNothing was posted. Its Details say whether and how it can be "
-                    "made again.", section="needs", key=f"gate:{run_id}", run=run_id,
+        _notice(self, f"⛔ <b>Its checks stopped it</b> · {html.escape(self.db.run_label(run_id))}\n\n"
+                    "It did not pass its checks, so nothing goes out.\nDetails says why, and whether it can be made "
+                    "again.\n<blockquote expandable>"
+                    + html.escape(f"{by}: " + "\n".join(problems)[:900]) + "</blockquote>",
+                    section="needs", key=f"gate:{run_id}", run=run_id,
                      actions=[{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}])
         return why
 
@@ -2741,7 +2741,8 @@ class PipelineCoordinator:
             return set()
         if done:
             _notice(self, f"🔄 <b>Photos turned over</b> in {html.escape(topic.get('title') or topic['id'])}:\n"
-                        + "\n".join("• " + html.escape(x) for x in done), section="info")
+                        + "\n".join("• " + html.escape(x) for x in done), section="info",
+                    key=f"photos-turned:{topic['id']}")
         return still
 
     def _screen_photos(self, topic: Dict[str, Any]) -> None:
@@ -3267,7 +3268,8 @@ class PipelineCoordinator:
             # What did not happen and what to do, not Graph's whole reply with its URL (operator, 2026-10-27)
             _notice(self, f"⚠️ <b>Facebook finishing</b> for {html.escape(self.db.run_label(run_id))}\n\n"
                         "The Reel posted fine; this extra step on Facebook did not:\n" + "\n".join(problems)
-                        + "\n\nTry it again from the episode: 🗓 Posting, its number, then the button.", section="info", run=run_id)
+                        + "\n\nTry it again from the episode: 🗓 Posting, its number, then the button.", section="info",
+                    run=run_id, key=f"fb-finishing:{run_id}")
 
     def set_facebook_cover(self, run_id: str) -> str:
         """Sets the run's chosen cover (thumbnail_cover.jpg, 9:16 as the Reel) on its posted Facebook Reel."""
@@ -3759,7 +3761,8 @@ class PipelineCoordinator:
             if say:
                 links = " ".join(html.escape(str(v)) for v in out["post_urls"].values())
                 _notice(self, f"▶️ <b>YouTube Short posted</b> ({html.escape(config.YOUTUBE_SHORTS_PRIVACY)})\n"
-                              f"<b>{html.escape(self.db.run_label(run_id))}</b>\n{links}", section="info", run=run_id)
+                              f"<b>{html.escape(self.db.run_label(run_id))}</b>\n{links}", section="info", run=run_id,
+                        key=f"went-out:short:{run_id}")
         for what in out.get("tell") or []:
             self._say_private_short(run_id, what)
 
@@ -3903,7 +3906,8 @@ class PipelineCoordinator:
         said = links or f"{html.escape(out.get('link_note') or 'Upload-Post gave no link')}: find it in YouTube Studio."
         try:
             _notice(self, f"▶️ <b>YouTube Short confirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                          f"Upload-Post now reports it posted. {said}", section="info", run=run_id)
+                          f"Upload-Post now reports it posted. {said}", section="info", run=run_id,
+                    key=f"went-out:short:{run_id}")
         except Exception as e:  # noqa: BLE001
             log.warning("The confirmed Short of %s: its message could not be sent: %s", run_id, e)
 
@@ -4271,7 +4275,10 @@ class PipelineCoordinator:
                 checkpoints.complete("voice", voice_inputs, [vo_path, words_path, voice_path])
                 if self.audio_engine.fallback_reason:
                     r_label = html.escape(self.db.run_label(run_id))
-                    _notice(self, f"🔁 <b>Voice fallback</b>\n\n<b>{r_label}</b>\n\n{html.escape(self.audio_engine.fallback_reason)}\n\nVoiced by: <b>{html.escape(self.audio_engine.last_provider)}</b>.", section="info")
+                    _notice(self, f"🔁 <b>Voice fallback</b>\n\n<b>{r_label}</b>\n\n"
+                            f"{html.escape(self.audio_engine.fallback_reason)}\n\nVoiced by: <b>{html.escape(self.audio_engine.last_provider)}</b>.",
+                            section="info",
+                            key=f"voice-fallback-run:{run_id}", run=run_id)
             v_prov = (saved_voice.get("provider") if reusable else self.audio_engine.last_provider) or "unknown"
             v_lic = voice_licence.record_licensed(saved_voice) if reusable else self.audio_engine.last_licensed
             # the provider as the operator knows it (ElevenLabs, Edge TTS), its licence in words inside the brackets:
@@ -6596,10 +6603,11 @@ class PipelineCoordinator:
                            detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
         from src.posting_view import unknown_answer
         if res["status"] == "published":
-            _notice(self, f"✅ {what} posted for {label}", section="info", run=post["run_id"], buttons=open_post)
+            _notice(self, f"✅ {what} posted for {label}", section="info", run=post["run_id"], buttons=open_post,
+                    key=f"went-out:{post['id']}")
         elif res["status"] == "simulated":
             _notice(self, f"🧪 <b>{what}: dry run</b> · {label}\n\nThe request was recorded and not sent.",
-                    section="info", run=post["run_id"], buttons=open_post)
+                    section="info", run=post["run_id"], buttons=open_post, key=f"fb-dry:{post['id']}")
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {what} posted</b> for {label} "
                           f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
@@ -6669,7 +6677,7 @@ class PipelineCoordinator:
             self._close_booking_item(post)
             _notice(self, f"✅ TikTok posted for {label}" + (f" {links}" if links else "")
                     + _voice_gate_off_line(self.publisher, post["run_id"], "TikTok"), section="info",
-                    run=post["run_id"])
+                    run=post["run_id"], key=f"went-out:{post['id']}")
         elif status == "unknown":
             _notice(self, f"⚠️ <b>Not sure the TikTok posted</b> for {label} "
                           f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
@@ -7282,7 +7290,7 @@ class PipelineCoordinator:
         if res["status"] == "published":
             self._close_booking_item(post)   # QF-73b: a spacing or no-slot notice it had is answered
             _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else "")
-                    + ("." + only if only else ""), section="info")
+                    + ("." + only if only else ""), section="info", key=f"went-out:{post['id']}")
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {name.lower()} posted</b> for {label} "
                         f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check." + only, section="needs",
@@ -8031,7 +8039,8 @@ class PipelineCoordinator:
                     f"({html.escape(str(models.get('trace_check')))}) and evidence check "
                     f"({html.escape(str(models.get('evidence_check')))}), "
                     + ("paid API calls" if paid else "free tier") + ". "
-                    + ("Passed." if rec.get("passed") else "It did not pass, so the Reel is held."), section="info")
+                    + ("Passed." if rec.get("passed") else "It did not pass, so the Reel is held."), section="info",
+                key=f"facts-again:{run['run_id']}")
 
     def _require_release(self, run: dict[str, Any], dry_run: bool = False, retry_now: bool = False,
                          recheck: bool = True) -> dict[str, Any]:
@@ -8475,7 +8484,8 @@ class PipelineCoordinator:
                 else:
                     links = "\n".join(html.escape(str(v)) for v in short.get("post_urls", {}).values())
                     _notice(self, f"▶️ <b>YouTube Short posted</b> ({html.escape(config.YOUTUBE_SHORTS_PRIVACY)})\n"
-                                f"<b>{html.escape(payload.get('title', tid))}</b>\n{links}", section="info", run=run_id)
+                                f"<b>{html.escape(payload.get('title', tid))}</b>\n{links}", section="info", run=run_id,
+                            key=f"went-out:short:{run_id}")
             elif short["status"] == "skipped" and receipt:   # no uploader set up: not attempted, said in plain words
                 receipt.update_platform("youtube", "skipped", error="no account that can upload Shorts is set up")
             elif short["status"] in ("failed", "unknown", "blocked_unlicensed"):
@@ -8789,9 +8799,8 @@ def say_voice_gate(db, bot, dry_run: bool) -> None:
     try:
         note = voice_licence.gate_off_note(dry=bool(dry_run))
         if note:
-            notifications.say(bot.notify, "⚠️ <b>Voice licence gate is off</b>\n\n" + html.escape(note)
-                              + " Until then every real post that goes out with such a voice is recorded in the "
-                                "audit log and marked on its receipt.",
+            notifications.say(bot.notify, "⚠️ <b>Voice licence is not checked</b>\n\n" + html.escape(note)
+                              + " Until then each post with such a voice is marked.",
                               group="needs", section="needs", key=voice_licence.GATE_OFF_KEY, replace=True,
                               actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
         elif config.TELEGRAM_CLEAN_CHAT:
@@ -8815,10 +8824,11 @@ def say_narrator_identity(db, bot) -> None:
         problems = PreFlightHealthChecker.narrator_problems() if config.is_configured(config.ELEVENLABS_API_KEY) else []
         if problems:
             log.warning("Narrator check at start: %s", "; ".join(problems))
-            notifications.say(bot.notify, "⚠️ <b>Narrator is not the reviewed voice</b>\n\n"
+            notifications.say(bot.notify, "⚠️ <b>The voice is not the approved one</b>\n\n"
                               + "\n".join("• " + html.escape(p) for p in problems)
-                              + "\nA real run's pre-flight fails until it is; dry runs still use the configured voice.",
+                              + "\nNo video for posting starts until it is; a test run uses the voice in the settings.",
                               group="needs", section="needs", key=NARRATOR_KEY, replace=True,
+                              matter="; ".join(problems),
                               actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, NARRATOR_KEY)
@@ -8847,7 +8857,7 @@ def _receipt_outcomes(pub: dict[str, Any], requested: list[str]) -> dict[str, di
 
 # What a worker's result file carries: "handed_off" too, or the launcher never learnt its review was handed over (the
 # daemon read every hand-off as an undelivered review, and stopped the batch)
-WORKER_RESULT_KEYS = ("status", "run_id", "handed_off", "error")
+WORKER_RESULT_KEYS = ("status", "run_id", "handed_off", "error", "reason")
 
 
 def _write_result(path: Optional[str], result: Dict[str, Any]) -> None:
@@ -9243,7 +9253,7 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
             return started
     # P-03: a new batch is under way: the stopped one's item is answered
-    notifications.resolve(db, "batch-stopped", RESEARCH_WAIT)
+    notifications.resolve(db, "batch-stopped", "batch-failed", RESEARCH_WAIT)
     if replaced:
         log.info("A /produce batch with %d left and no live episode was replaced by /produce %d.", left, n)
     return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
@@ -9451,6 +9461,13 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
         return False
     remaining = _batch_remaining(db)
+    begun = db.get_setting(BATCH_STARTED_KEY)
+    if remaining <= 0 and launched and not run_id and status in ("failed", "paused"):   # rc92: no run speaks for it
+        why = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or BATCH_STOPS.get(status) or status).strip())[:300]
+        notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why)}", group="needs",
+               key="batch-failed", replace=True, matter=f"{begun} ended",
+               buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
+        return False
     if remaining <= 0 or status in BATCH_WAITS:
         return False
     if not (launched or batch_owns(db, run_id)):
@@ -9469,9 +9486,17 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         hold = rate_limit_hold() if status == WAITED else None
         after = f" Start it again after {html.escape(until_words(hold))}." if hold else ""
         # a batch a Wikimedia hold stops is one item with the episode's own (rc89: replaced, never beside it)
-        over = {"replace": True} if status == WAITED else {}
-        notify(f"⚠️ <b>Batch production stopped</b>: {why}. {remaining} episode(s) were not started.{after}",
-               group="needs", key=RESEARCH_WAIT if status == WAITED else "batch-stopped", **over,
+        # rc92: the same matter as the episode's own, so one ring; and one ring per batch that stops
+        over = {"replace": True, "matter": _day_matter([until_words(hold)]) if hold else f"{begun} stopped"}
+        if status == WAITED and not hold:
+            over.pop("matter")
+        # what stopped it has rung by itself; an episode with no run to speak for it has not
+        silent = status == "paused" or (status not in BATCH_STOPS and not run_id)
+        if not silent:
+            notifications.resolve(db, "batch-failed")   # "The batch goes on" is no longer true
+        notify(f"⚠️ <b>Batch stopped</b>: {why}. {remaining} episode(s) were not started.{after}",
+               group="needs", key=RESEARCH_WAIT if status == WAITED else "batch-failed" if silent else "batch-stopped",
+               **over,
                buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
         return False
     if status in BATCH_STOPS:
@@ -9497,10 +9522,12 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     # daemon a minute after this said "starting", and nothing started; 2026-10-28)
     if failed:
         notify(f"⚠️ <b>Batch episode failed</b>: {label}: {html.escape(reason)}. The batch goes on: the next topic is "
-               f"queued ({remaining - 1} more after it); its progress card shows when it starts.", group="runs")
+               f"queued ({remaining - 1} more after it); its progress card shows when it starts.", group="runs",
+               key="batch-next" if run_id else "batch-failed", replace=True,   # one with a run has rung (fail:<run>)
+               matter=f"{begun} {same}")
     else:
         notify(f"🎬 Next episode of the batch is queued ({remaining - 1} more after it); its progress card shows when "
-               "it starts.", group="runs")
+               "it starts.", group="runs", key="batch-next")
     return True
 
 
@@ -9626,6 +9653,32 @@ def apply_updates_reply(busy: bool | str, start) -> "notifications.Outcome":
     return notifications.Outcome(UPDATES_STARTED, done=True)
 
 
+POLICY_FAILS = "policy-watch-fails"   # how often in a row Meta's rules could not be read
+
+
+def say_policy_watch(db, bot, check) -> None:
+    """The weekly look at Meta's rules (rc92): a change that asks you to act rings; a look that failed twice in a row
+    waits on the pinned card; everything else is a line in What happened."""
+    from src import policy_watch
+    try:
+        changes = check()
+    except Exception as e:  # noqa: BLE001 - said, and looked at again next week
+        fails = int(db.get_setting(POLICY_FAILS) or 0) + 1
+        db.set_setting(POLICY_FAILS, str(fails))
+        bot.notify(f"📜 <b>Meta's rules could not be read</b>\n\n{fails} time(s) in a row; it looks again next week.\n"
+                   f"<i>{html.escape(str(e)[:300])}</i>", group="info",
+                   key="policy:failed" if fails > 1 else "policy:weekly")
+        return
+    db.set_setting(POLICY_FAILS, "")
+    notifications.resolve(db, "policy:failed")
+    act = [c for c in changes if c.action_needed]
+    if act:
+        bot.notify("⚠️ <b>A Meta rule asks you to act</b>\n" + policy_watch.digest_text(act).partition("\n")[2],
+                   group="needs", key="policy:action", actions=[{"text": "📊 Status", "callback_data": "cstat:"}],
+                   matter="\n".join(sorted(f"{c.area} {c.date} {c.summary}" for c in act)))
+    bot.notify(policy_watch.digest_text(changes), transient=True, ttl_minutes=10070, group="info", key="policy:weekly")
+
+
 def say_update_report(bot, plan) -> None:
     """The weekly update report (design §8: every sender writes into the notifications panel, never a message).
     With something to apply outside production it is a Needs-you item whose action is 🧰 Apply updates; otherwise an
@@ -9636,10 +9689,17 @@ def say_update_report(bot, plan) -> None:
         notifications.say(bot.notify, maintenance.report_text(plan), buttons=[buttons], group="needs",
                           key=UPDATES_ITEM_KEY, replace=True, record_alert=False)
         return
+    flaw = any(u.advisories for u in plan.updates)   # rc92: only a known security flaw stands on the pinned card
     if config.TELEGRAM_CLEAN_CHAT:
         notifications.close_key(bot.db, UPDATES_ITEM_KEY)
-    bot.notify(maintenance.report_text(plan), transient=True, ttl_minutes=10070, group="info",  # until next week's
-               key="maintenance:weekly")
+        if not flaw:
+            notifications.resolve(bot.db, "maintenance:flaw")
+    text = maintenance.report_text(plan)
+    if flaw:
+        text = ("🧰 <b>A program part has a security flaw</b>\n\nIt is a known one, and the next version repairs it.\n"
+                + text.partition("\n")[2])
+    bot.notify(text, transient=True, ttl_minutes=10070, group="info",  # until next week's
+               key="maintenance:flaw" if flaw else "maintenance:weekly")
 
 
 
@@ -9884,19 +9944,18 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
     tag, running = html.escape(str(receipt.get("tag"))), html.escape(str(receipt.get("running") or ""))
     quiet = False
     if receipt.get("outcome") == "deployed":
-        text = (f"🚀 <b>Release {tag} is running</b> (was {html.escape(str(receipt.get('previous') or 'unknown'))}). "
-                "It was signed, passed the tests on this machine and was installed while production was idle.")
+        text = f"🚀 <b>Version {tag} runs</b> (before: {html.escape(str(receipt.get('previous') or 'unknown'))})."
     elif receipt.get("outcome") == "rolled_back" and receipt.get("retry") and not receipt.get("paused"):
         # A window try that could not finish is no verdict on the release (R3): one short line, and the chat is not
         # cleared (review L4). The pause and every refusal keep their full notice.
         from src.local_time import show_labelled
         when = show_labelled(receipt["next_at"]) if receipt.get("next_at") else "its next check"
         if receipt.get("interrupted"):   # a restart or power loss cut the deployment short; no check ran to a stop
-            text = (f"↩️ Release {tag} was interrupted (a restart or a power loss) and rolled back to {running}; "
-                    f"trying again after {html.escape(when)}.")
+            text = (f"↩️ <b>Version {tag} was not installed</b>: a restart cut it short. {running} runs. "
+                    f"It is tried again after {html.escape(when)}.")
         else:
-            text = (f"↩️ Release {tag} could not finish its check here and was rolled back to {running}; "
-                    f"tried again after {html.escape(when)}.")
+            text = (f"↩️ <b>Version {tag} was not installed</b>: its check could not finish. {running} runs. "
+                    f"It is tried again after {html.escape(when)}.")
         quiet = True
     elif receipt.get("outcome") in ("rolled_back", "rejected", "paused"):
         # Only a receipt without "retry" is a refusal. "paused": the deployer's check could not finish 6 times in a
@@ -9904,15 +9963,14 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         where = "is back on" if receipt.get("outcome") == "rolled_back" else "stays on"
         reason = html.escape(str(receipt.get("reason") or "its checks failed")[:400])
         if receipt.get("retry") and receipt.get("unrecorded"):
-            after = ("its try could not be recorded, so the release is paused, not refused: /deploy tries it again, "
-                     "and a newer signed release replaces it.")
+            after = "Its try could not be recorded, so it waits: /deploy tries it again, or a newer one replaces it."
         elif receipt.get("retry"):
-            after = (f"its check could not finish {receipt.get('attempt')} times in a row, so the release is paused, "
-                     "not refused: /deploy tries it again, and a newer signed release replaces it.")
+            after = (f"Its check could not finish {receipt.get('attempt')} times in a row, so it waits: /deploy tries "
+                     "it again, or a newer one replaces it.")
         else:
-            after = "the release won't be retried."
+            after = "It is not tried again."
         head = "is paused" if receipt.get("outcome") == "paused" else "was not installed"
-        text = f"⚠️ <b>Release {tag} {head}</b>: {reason}. Production {where} {running}; {after}"
+        text = f"⚠️ <b>Version {tag} {head}</b>: {reason}. The bot {where} {running}. {after}"
     else:
         return None
     db.set_setting("release_announced", key)
@@ -10390,16 +10448,9 @@ VOICE_FALLBACK_KEY = "voice-fallback"
 
 
 def say_voice_fallback(owner, fault: str | None) -> None:
-    """P-01: the fallback voice (Azure Speech) failed its live check while ElevenLabs voices the run: one info item,
-    with what to do, never a reason not to start. A probe that found no fault closes it; None (no live probe ran)
-    leaves it as it is."""
-    if fault is None:
-        return
+    """P-01: the fallback voice (Azure Speech) failed its live check while ElevenLabs voices the run: one line in What
+    happened, with what to do, never a reason not to start. No fault, or no live probe (None): nothing."""
     if not fault:
-        try:
-            notifications.close_key(owner.db, VOICE_FALLBACK_KEY, notifications.RESOLVED)
-        except Exception as e:  # noqa: BLE001 - an info item never stops a run
-            log.debug("Could not close the fallback voice item: %s", e)
         return
     try:
         _notice(owner, f"🎙 <b>Fallback voice unavailable</b>\n\n{html.escape(fault)}: runs continue on ElevenLabs. "
@@ -10437,24 +10488,78 @@ def start_account_rechecks(db, stop: threading.Event | None = None) -> threading
     return thread
 
 
+def no_daily_run(db) -> None:
+    """The bot alone runs no schedule: the time a daemon recorded here counts no more. Never stops a start."""
+    try:
+        db.set_setting(DAEMON_SCHEDULE_KEY, "")
+    except (sqlite3.Error, OSError, AttributeError) as e:   # a stand-in database without settings
+        log.debug("The daily run's time was not cleared: %s", e)
+
+
+def _day_matter(also: Sequence[str] = ()) -> str:
+    """rc92: what a message about a day without a video is about: that day (another day without one rings again), and
+    what stopped it."""
+    from src.local_time import show
+    return "\n".join([show(time.time(), "%Y-%m-%d"), *sorted(also)])
+
+
 def say_queue_empty(bot, result: dict[str, Any]) -> None:
     """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
     if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
         # UI-01g: one item, whichever day it is said again
-        notifications.say(bot.notify, "⌛ <b>Today's run was skipped</b>: every topic left waits for a "
-                          "timed-out review. Resend or Reject it.",
+        notifications.say(bot.notify, "⌛ <b>No video today</b>\n\nEvery topic that is left waits for a review whose "
+                          "time ran out. Send that review again, or reject it.",
                           buttons=[{"text": "🎬 Reviews", "callback_data": "creviews:"}], group="needs",
-                          key="run-skipped", replace=True)
+                          key="run-skipped", replace=True, matter=_day_matter())
     else:
         # QF-194: the selector's own reason ("every topic has been published" was said with three
         # failed topics and zero publications)
         why = str(result.get("detail") or "").strip() or "the topic selector picked none."
-        why = why[:1].lower() + why[1:]   # one heading: the reason continues it (review N2)
-        notifications.say(bot.notify, f"📭 <b>No topic is ready to render</b>: {html.escape(why)} "
-                          "Today's run was skipped.",
+        notifications.say(bot.notify, "📭 <b>No video today</b>\n\nNo topic is ready. "
+                          f"{html.escape(why[:1].upper() + why[1:])}",
                           buttons=[{"text": "📋 Queue", "callback_data": "qrefresh:"},
                                    {"text": "💡 Propose new topics", "callback_data": "propose:"}],
-                          group="needs", key="queue-empty", replace=True)
+                          group="needs", key="queue-empty", replace=True, matter=_day_matter())
+
+
+def say_no_video(db, bot, why: str) -> None:
+    """The day has no video, and nothing else says so (rc92): rings once a day, with the way to make one."""
+    from src.control import make_now_buttons
+    notifications.say(bot.notify, f"⛔ <b>No video today</b>\n\n{html.escape(why)}", group="needs", key="no-video",
+                      replace=True, matter=_day_matter(), actions=make_now_buttons(db))
+
+
+def said_by_its_run(db, since: float) -> bool:
+    """Whether a run was made since `since` whose own message tells how it ended. A topic set aside for too few facts is
+    none: its message only says that the next topic starts."""
+    from src import today
+    since -= 0.001   # a record keeps microseconds: one made in the same instant would read as made before it
+    return any(not notifications.has_key(db, f"fact-starved-next:{run['run_id']}")
+               for run in today.runs_since(db, since))
+
+
+def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> None:
+    """A run that ended before it had a record of its own (rc92, review B3): its message comes from the run, so there
+    was none. The daily run: the day has no video. One you asked for: it did not start. A batch says it in batch_step.
+    Never fails the launcher."""
+    try:
+        db = coordinator.db
+        if said_by_its_run(db, since) or (daily and is_paused(db)):
+            return
+        why = re.sub(r"^\w+(?:Error|Exception): ", "", why.strip())[:300]
+        why = why or "It ended before it began, with no reason given."
+        why = why[:1].upper() + why[1:]
+        from src import today
+        if not today.refused_since(db, since):
+            not_started(coordinator, "Daily run" if daily else "Run", why)
+        if daily:
+            say_no_video(db, bot, f"The daily run could not begin. {why}")
+        else:
+            notifications.say(bot.notify, f"⛔ <b>The run did not start</b>\n\n{html.escape(why)}", group="needs",
+                              key="rerender-refused", replace=True, matter=why,
+                              actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+    except Exception as e:  # noqa: BLE001 - the log has the failure itself
+        log.warning("The run that did not begin was not said: %s", e)
 
 
 def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
@@ -10474,18 +10579,18 @@ def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
                 uploading.append(run_id)
         except ValueError:   # its upload lock is held: a live upload of this daemon, not the crashed worker's
             continue
-    head = (f"💥 <b>The run's worker process crashed</b> ({exit_words}); the daemon, its bot and the schedule are "
-            "unaffected.")
+    head = "💥 <b>A run crashed</b>\n\nThe bot and the schedule go on."
     if uploading:
         run_id = uploading[0]
-        notifications.say(bot.notify, head + f"\n\nIt crashed while uploading <b>{html.escape(db.run_label(run_id))}</b>: "
-                          "its outcome is unknown and it is not retried. Check the accounts, then tell me:",
+        notifications.say(bot.notify, head + f" It was sending <b>{html.escape(db.run_label(run_id))}</b>, so its "
+                          "outcome is unknown; it is not sent again. Look at the accounts, then answer below.",
                           buttons=notifications.upload_question(db.run_key(run_id)), group="needs",
                           key=notifications.UNCONFIRMED_PREFIX + run_id, run=run_id, replace=True)
         return
-    said = (" Nothing was posted: the run was cleared and its topic is back in the queue." if cleared
-            else " Check Posting before acting on its run.")
+    said = (" Nothing was posted, and its topic is back in the queue." if cleared
+            else " Check Posting before you do anything with its run.") + f"\n<i>{exit_words}</i>"
     notifications.say(bot.notify, head + said, group="needs", key="worker-crash",
+                      matter=str(time.time()),   # rc92: each crash rings
                       actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
 
@@ -10497,7 +10602,7 @@ def say_interrupted(db, bot, runs: List[str], why: str = "") -> None:
         # QF-194: the posting claim and the topic's place as committed, never assumed
         said = " ".join(x for x in (nothing_posted(db, run_id), topic_disposition(db, run_id)) if x)
         notifications.say(bot.notify, f"⚠️ <b>Run interrupted</b> · {html.escape(db.run_label(run_id))}\n\n"
-                        "The process making it ended before it finished." + (f" {html.escape(said)}" if said else "")
+                        "It was cut off before it was finished." + (f" {html.escape(said)}" if said else "")
                         + (f" {why}" if why else ""),
             group="needs", key=f"fail:{run_id}", run=run_id, replace=True,
             actions=notifications.failure_actions(db, run_id))
@@ -10608,9 +10713,10 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
             log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
             if topic_intake.state(t).kind == topic_intake.FACTS:
                 continue   # rc92: it was not in the queue; it waits, and Queue says why. No message
-            bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: "
-                       f"{html.escape(str(e)[:200])}", group="needs",
-                       key=f"fact-sheet:{t['id']}", actions=[{"text": "Details", "callback_data": "cstat:"}])
+            bot.notify(f"🧾 <b>Its facts could not be looked up</b> · {html.escape(short_title(t['title']))}\n\n"
+                       f"Its run tries again.\n<blockquote expandable>{html.escape(str(e)[:200])}</blockquote>",
+                       group="info", key=f"fact-sheet:{t['id']}",
+                       actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
 
 
 def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=lambda: False) -> str:
@@ -10995,7 +11101,7 @@ def main(argv=None) -> int:
         print(html.unescape(re.sub(r"<[^>]+>", "", text)))
         if args.telegram:
             from src.telegram_bot import TelegramApprovalBot
-            TelegramApprovalBot(db=db).notify(text, group="info")
+            TelegramApprovalBot(db=db).notify(text, group="info", key="policy:weekly")
         return 0
 
     if args.command == "update":
@@ -11064,7 +11170,8 @@ def main(argv=None) -> int:
         coordinator = PipelineCoordinator(db=db, schedule_posts=POST_SCHEDULING)
         bot = coordinator.telegram_bot
         _report_interrupted(coordinator, bot)  # runs left "producing" by a process that ended
-        record_run_mode(db, config.BOT_RUNS_DRY)  # the dashboard masthead says whether these runs post
+        record_run_mode(db, config.BOT_RUNS_DRY)  # the first line of every card says whether these runs post
+        no_daily_run(db)   # so no day misses one (src/today.py)
         coordinator.runs_dry = bool(config.BOT_RUNS_DRY)  # whatever POST_SCHEDULING: the Short guard reads it
         say_voice_gate(db, bot, config.BOT_RUNS_DRY)  # QF-127: a real process with the licence gate off says so
         say_narrator_identity(db, bot)  # QF-78: one Needs-you item while ElevenLabs' voice is not the narrator
@@ -11113,11 +11220,12 @@ def main(argv=None) -> int:
                     started = launch_worker(run.get("content_format") or "reel",
                                             ["--topic-id", result["topic_id"], "--regenerate-from", run_id], queue=True)
                     if run_id in queued_run_ids(coordinator.db):
-                        bot.notify(started, group="runs")
+                        bot.notify(started, group="runs", key=f"regenerating:{run_id}", run=run_id)
                     else:
                         notifications.say(bot.notify, f"🔄 <b>Regenerating</b> · "
                                           f"{html.escape(coordinator.db.run_name(run_id))}\n\n"
-                                          f"With your feedback. {started}", group="runs", run=run_id)
+                                          f"With your feedback. {started}", group="runs", run=run_id,
+                                          key=f"regenerating:{run_id}")
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -11388,7 +11496,7 @@ def main(argv=None) -> int:
             from src.env_sync import sync_on_start
             settings_note = sync_on_start()
             if settings_note and settings_note != coordinator.db.get_setting("env_sync_reported"):
-                bot.notify(settings_note, record_alert=False, group="info")
+                bot.notify(settings_note, record_alert=False, group="info", key="settings-check")
                 coordinator.db.set_setting("env_sync_reported", settings_note)
         except Exception as e:
             log.warning("Settings check did not run: %s", e)
@@ -11412,11 +11520,50 @@ def main(argv=None) -> int:
             when = getattr(daily, "next_run_time", None)
             return bool(when) and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF
 
+        def start_waiting_daily() -> bool:
+            """The daily run that found another run still going starts when that one ends (rc92, operator: such a day
+            may not end without a new video in silence): asked at each run's end, at the start and in the 10-minute
+            reconcile, before the manual queue. Not once the day has its video; too late for its slot: that rings."""
+            from src import today
+            from src.control import queue_wait_reason
+            db = coordinator.db
+            due = today.waiting(db)
+            if due is None:
+                return False
+            now = datetime.now(due.tzinfo)
+            if now - due >= timedelta(days=1):   # left by a process that ended days ago
+                today.wait(db, None)
+                return False
+            if run_lock.locked() and (now <= today.start_until(db, due) or today.making(db, due)):
+                return False   # it waits on; one that is made today may still be the day's video
+            if today.made_on(db, due):   # the run it waited for made it
+                today.wait(db, None)
+                notifications.resolve(db, "daily-skipped")
+                return False
+            if now > today.start_until(db, due):
+                today.wait(db, None)
+                notifications.resolve(db, "daily-skipped")
+                if not is_paused(db):
+                    not_started(coordinator, "Daily run", "skipped: another run went on until it was too late for its "
+                                "slot.")
+                    say_no_video(db, bot, "Another run was still going when it was due, and went on until it was too "
+                                 "late for today's slot.")
+                return False
+            if queue_wait_reason(db) or daily_due_soon():
+                return False
+            scheduler.add_job(production_run, kwargs={"content_format": "dual", "waited": True})
+            return True
+
         def drain_manual_queue() -> None:
             """Starts the first manual run nothing holds, waiting behind the one that just ended (or, at startup, behind
             a restart, and in the 10-minute reconcile). It stays queued until its run takes the lock (F5); the queue
             waits while a release is installed (F8) and while the daily run is due within the hand-off window (F2); a
             batch's episode waits while paused, never blocking the versions behind it (item 6)."""
+            try:
+                if start_waiting_daily():
+                    return   # the manual ones go on when it ends
+            except Exception as e:  # noqa: BLE001 - it still waits; the next run's end, or 10 minutes, tries again
+                log.warning("The daily run that waits could not be started: %s", e)
             try:
                 queued = startable_manual_run(coordinator.db)
                 if not queued or run_lock.locked() or daily_due_soon():
@@ -11428,10 +11575,15 @@ def main(argv=None) -> int:
 
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
                            resume: str | None = None, queued: bool = False, batch: bool = False,
-                           second: dict[str, str] | None = None):   # rc92: the day's second episode (src/cadence.py)
+                           second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
+                           waited: bool = False):
+            # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
+            from src import today
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
+                if waited:
+                    today.wait(coordinator.db, None)
                 not_started(coordinator, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
@@ -11443,20 +11595,35 @@ def main(argv=None) -> int:
             if acquired and queued and not remove_manual_run(coordinator.db, entry):
                 run_lock.release()   # started already by another drain, or cancelled meanwhile
                 return
-            if not acquired and (queued or second):
+            if acquired and second and today.waiting(coordinator.db):
+                run_lock.release()   # the day's first run still waits for its turn: it goes first
+                return
+            if acquired and not manual and not second:
+                if waited and today.waiting(coordinator.db) is None:
+                    run_lock.release()   # started already by another drain
+                    return
+                if today.waiting(coordinator.db):
+                    today.wait(coordinator.db, None)
+            if not acquired and (queued or second or waited):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
                     waiting = queue_manual_run(coordinator.db, entry)
                     log.info("A run is in progress; this manual run waits behind it (%d queued).", waiting)
                     return
-                log.warning("A run is already in progress; skipping.")
-                if not manual:   # QF-70: the daily run is never skipped silently
-                    not_started(coordinator, "Daily run", "skipped: another run was still in progress when it was "
-                                "due.")
-                    notifications.say(bot.notify, "⚠️ <b>Today's run was skipped</b>: another run was still in "
-                                      "progress when it was due. Start one from the dashboard when that run ends.",
-                                      group="needs", key="daily-skipped", replace=True)
+                # QF-70: the daily run is never skipped silently; rc92: it waits for its turn (start_waiting_daily)
+                log.warning("A run is already in progress; the daily run waits for it.")
+                due = today.due_time(coordinator.db, time.time()) or datetime.now(UTC)
+                today.wait(coordinator.db, due)
+                try:
+                    from src.local_time import show
+                    until = show(today.start_until(coordinator.db, due).timestamp(), "%H:%M %Z")
+                except Exception as e:  # noqa: BLE001 - it waits all the same
+                    log.warning("How long the daily run can wait is not known: %s", e)
+                    until = "its slot"
+                notifications.say(bot.notify, "⏳ <b>Today's video waits</b>\n\nAnother run is still going. The daily "
+                                  f"run starts when that one ends, if that is before {until}. If not, a message rings.",
+                                  group="info", key="daily-skipped", replace=True)
                 return
             status, result = None, {}
             handed_off = daily_hand_off = False
@@ -11467,7 +11634,7 @@ def main(argv=None) -> int:
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
-                                           extra=extra if manual else ["--scheduled", *(extra or [])],
+                                           extra=extra if manual or second else ["--scheduled", *(extra or [])],
                                            resume=resume)  # supervised against this process's database
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):
@@ -11488,7 +11655,7 @@ def main(argv=None) -> int:
                                           "waits for your review; the daily run can start meanwhile."
                                           + (" The batch's next episode starts after your decision." if batch_owns(
                                               coordinator.db, result["run_id"]) else ""),
-                                          group="runs", run=result["run_id"])
+                                          group="runs", run=result["run_id"], key=f"review-still:{result['run_id']}")
                 elif status in ("published", "simulated", "rejected", "scheduled"):
                     ping_healthcheck()
                 elif status == WAITED:
@@ -11499,11 +11666,12 @@ def main(argv=None) -> int:
                 elif status == "refused" and str(result.get("error", "")).startswith(MADE_AGAIN):
                     # RC-LLMFAIL M3: its topic was made again since; the run's item was closed, said once as info
                     said = html.escape(str(result["error"]))
-                    notifications.say(bot.notify, f"🔁 <b>Re-render not started</b>: {said}", group="info")
+                    notifications.say(bot.notify, f"🔁 <b>Re-render not started</b>: {said}", group="needs",
+                                      key="rerender-refused", matter=said)
                 elif status == "refused":  # a re-render the run's state no longer allows
                     run_ref = coordinator.db.resolve_run(resume) if resume else None
                     notifications.say(bot.notify, f"🔁 <b>Re-render not started</b>: {html.escape(str(result.get('error', '')))}", group="needs",
-                        key=f"fail:{run_ref}" if run_ref else None, run=run_ref,
+                        key=f"fail:{run_ref}" if run_ref else "rerender-refused", run=run_ref,
                         actions=[{"text": "Details", "callback_data": f"chist:{coordinator.db.run_key(run_ref)}"}] if run_ref else None)
                 elif status == "timed_out" and result.get("stopped"):  # the worker did not stop itself at its deadline
                     deadline, hard_stop = config.run_deadline_limits()
@@ -11524,6 +11692,7 @@ def main(argv=None) -> int:
                         say_worker_crash(coordinator.db, bot, code, cleared)
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
+                result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
             finally:
                 try:   # the Render that scheduled this run is no longer "starting", however it ended (QF-173 F5)
                     from src.control import end_run_starting
@@ -11531,6 +11700,9 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
+                if status in (None, "failed", "paused") and not batch and not resume:
+                    why = str(result.get("error") or result.get("reason") or "")
+                    say_run_not_begun(coordinator, bot, not manual, why, run_started)
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
@@ -11725,7 +11897,8 @@ def main(argv=None) -> int:
             try:
                 plan = maintenance.check()
             except Exception as e:
-                bot.notify(f"🧰 Weekly update check failed: {html.escape(str(e)[:300])}", group="info")
+                bot.notify(f"🧰 Weekly update check failed: {html.escape(str(e)[:300])}", group="info",
+                           key="maintenance:weekly")
                 return
             say_update_report(bot, plan)   # an item of the notifications panel, never a message of its own
 
@@ -11735,11 +11908,7 @@ def main(argv=None) -> int:
         from src import policy_watch
 
         def weekly_policy_watch():
-            try:
-                bot.notify(policy_watch.digest_text(policy_watch.check(coordinator.db)), transient=True, ttl_minutes=10070, group="info",
-                           key="policy:weekly")
-            except Exception as e:
-                bot.notify(f"📜 Weekly policy watch failed: {html.escape(str(e)[:300])}", group="info", key="policy:weekly")
+            say_policy_watch(coordinator.db, bot, lambda: policy_watch.check(coordinator.db))
 
         scheduler.add_job(weekly_policy_watch, CronTrigger(day_of_week="wed", hour=hb_hour, minute=hb_minute,
                                                            timezone=TIMEZONE), max_instances=1, coalesce=True,
@@ -11796,11 +11965,12 @@ def main(argv=None) -> int:
                     extra = ["--topic-id", result["topic_id"], "--regenerate-from", run_id]
                     waits = start_or_queue(run_id, {"content_format": run.get("content_format") or "reel", "extra": extra})
                     if waits:
-                        bot.notify(waits, group="runs")
+                        bot.notify(waits, group="runs", key=f"regenerating:{run_id}", run=run_id)
                     else:
                         notifications.say(bot.notify, f"🔄 <b>Regenerating</b> · "
                                           f"{html.escape(coordinator.db.run_name(run_id))}\n\n"
-                                          "With your feedback; its progress card follows.", group="runs", run=run_id)
+                                          "With your feedback; its progress card follows.", group="runs", run=run_id,
+                                          key=f"regenerating:{run_id}")
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -11885,8 +12055,9 @@ def main(argv=None) -> int:
                 # (2026-10-24). A broken improvement loop is itself something that needs you.
                 log.warning("Improvement cycle failed: %s", e)
                 from src.control import short_reason
-                bot.notify("🧭 <b>Improvement cycle failed</b> tonight, so no findings were turned into proposals.\n"
-                           f"<blockquote expandable>{html.escape(short_reason(str(e), 600))}</blockquote>", silent=True, group="info")
+                bot.notify("🧭 <b>The search for fixes stopped</b>, so there are no new suggestions from last night.\n"
+                           f"<blockquote expandable>{html.escape(short_reason(str(e), 600))}</blockquote>", silent=True,
+                           group="info", key="improvement-cycle")
 
         def weekly_digest():
             from src import improve
@@ -11941,13 +12112,13 @@ def main(argv=None) -> int:
                 try:   # never under a running production cycle, nor while a review decision is acted on (ACTING)
                     with run_lock, ACTING.updating(), busy_lease(coordinator.db, "package updates"):
                         try:
-                            bot.notify(maintenance.apply(maintenance.check()), group="info")
+                            bot.notify(maintenance.apply(maintenance.check()), group="info", key="updates-done")
                         except Exception as e:
                             bot.notify(f"❌ Updates not applied (rolled back): {html.escape(str(e)[:500])}",
-                                       group="needs", key="updates",
+                                       group="info", key="updates",
                                        actions=[{"text": "Details", "callback_data": "cstat:"}])
                 except RuntimeError as e:   # a decision began to be acted on between the reply and this start
-                    bot.notify(f"⚠️ Updates not applied: {html.escape(str(e))}", group="needs", key="updates",
+                    bot.notify(f"⚠️ Updates not applied: {html.escape(str(e))}", group="info", key="updates",
                                actions=maintenance.retry_buttons())
 
             return apply_updates_reply(run_lock.locked() or (ACTING.busy() and UPDATES_ACTING),

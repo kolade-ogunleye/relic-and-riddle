@@ -4082,9 +4082,7 @@ class PipelineCoordinator:
             scene_media = beat_images.without_burned_in_text(
                 scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES
             )
-            from src.image_review import open_first, strong_stems
-            # rc92: a share-alike photo only where the pool has too few others that show the topic
-            scene_media = open_first(scene_media, self.visual_engine.assets_dir / topic["id"])
+            from src.image_review import strong_stems
             # The carousel: no context
             self._strong_stems = strong_stems(self.visual_engine.assets_dir / topic["id"])
             hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))

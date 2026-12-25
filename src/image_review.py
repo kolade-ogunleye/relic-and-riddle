@@ -237,24 +237,6 @@ def rights_held_back(images: list[dict[str, Any]], context_max: int = CONTEXT_SH
     return held
 
 
-def open_first(paths: list[Path], topic_dir: Path, need: int = MIN_SCENE_IMAGES) -> list[Path]:
-    """A Reel's photos (visual_engine.get_scene_sequence, best first) with a share-alike one only where the pool has too
-    few others that show the topic (rc92): the openly licensed ones first, then the share-alike ones that make up
-    `need`, best first. One you kept stays: that is your decision. Never fewer than `need` where there were as many."""
-    from .credits import is_share_alike, pool_images
-    rows = {row.get("file"): row for row in pool_images(Path(topic_dir) / "credits.json")}
-
-    def alike(path: Path) -> bool:
-        row = rows.get(Path(path).name) if Path(path).parent == Path(topic_dir) else None
-        return bool(row) and is_share_alike(str(row.get("license") or "")) and tier(row) != "kept"
-    held = [p for p in paths if alike(p)]
-    if not held:
-        return list(paths)
-    own = [p for p in paths if p not in held and tier(rows.get(Path(p).name) or {}) in ("topic", "kept")]
-    rest = [p for p in paths if p not in held and p not in own]
-    return own + held[:max(0, need - len(own))] + rest
-
-
 def distinct_photos(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One source per count: renamed bytes and perceptually duplicate photos add no coverage."""
     from .photo_pool import duplicate_of

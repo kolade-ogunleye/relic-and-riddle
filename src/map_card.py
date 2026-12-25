@@ -20,22 +20,22 @@ The documentary's 16:9 map and the carousel's map slide stay with graphics.rende
 """
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 from . import beat_cues, brand, geo, graphic_timing
 from . import graphics as g
-from .brand_system import role_sizes
-from .calm_place import calmest
+from .brand_system import role_sizes, tok
 from .config import VIDEO_FPS
 from .moving_text import Mask, Move, lay, mix
 from .safe_zones import caption_band_top
@@ -55,27 +55,32 @@ LINE_IN = (0.15, 0.4)
 SEA_IN = (0.9, 1.3)
 AREA_IN = (0.35, 0.9)
 HOME_LIT = 0.50         # the lit country's fill, this far from the map's own tone to the brand's gold
-SHADE = (0.0, 0.62)     # the light taken down behind the words: none on a dark sea, and at its deepest
-SHADE_LUMA = 60.0       # the luma (of 255) the shade brings the brightest ground behind the words to
 SMALL_RING = 24         # px: a ring of border smaller than this is not drawn (Baikonur's lease: a stray circle)
-THIN_PX = 9             # px: a light line narrower than this is a border or a coast's edge, taken out behind the words
-SHADE_SOFT = 62         # px: how softly the light falls back past them; no edge, no box
-SHADE_REACH = 22        # px the shade reaches past the words, then as much again to nothing
 TITLE_ROWS = 3
+PLACE = 5.6             # the contrast asked of the ground on the sketch, where a thin line is fainter than as drawn
+BLOCK_AIR = 14          # px round the words that are as calm as the ground under them
+SKETCH = 0.5            # of the frame's size: the map drawn small, to judge the words' places on it
+SPECKS = 0.0002         # of the words' block may be too light for them (or too dark for INK): a pixel, never an islet
+CLOSE_LOOKS = 3         # framings whose best places are proved on the map drawn whole, before the plate is taken
+SEA_LIGHT = 0.012       # relative luminance: ground darker than this is water
+LIT_LIGHT = 0.25        # and ground lighter than this is the lit country
+GROUND_PRICE = {"sea": 0.0, "country": 3.0, "land": 8.0}     # what the words' ground costs the picture
+FORM_PRICE, SIZE_PRICE = 15.0, 16.0      # a shorter line under the name; the name at half its largest size costs half
+PLATE_ROOM, PLATE_ROWS = 640, 2         # px across the plate's words at the most, and the name's rows; the line has one
+PLATE_NAME = 42         # px: the name on the plate at the most: the plate covers little of the ground
+PLATE_LINES = ((33, 32), (30, 28))      # px: the line on the plate; the second where no form of it fits
+PLATE_PAD, PLATE_AIR = 17, 10           # px: the plate's margin round its words, and from it to the pin
+PLATE_HELD = 0.96       # its INK: crisp and dark, the country hardly seen through it
 TITLE_LEAST = 84        # px: smaller type than this is not tried for a calmer place
 SEA_OFF = 70            # px more than its own air the sea's name keeps over and under the words: no line of theirs
-# calm_place's unrest for words that lie wholly on: a neighbour's land, the lit country, the sea
-ON_NEIGHBOUR, ON_HOME, IN_HOME = 140.0, 60.0, 2.0     # IN_HOME: wholly inside it from the first frame, in ink
-ON_A_COAST = 160.0       # and for words half on land and half off it, on an island's or a border's edge
-TOUCHES = 14.0          # and for the least touch of a coast or a border
-PASSING = 0.03          # of the words' box: land the opening may bring under words that stand at sea
-INSIDE = 0.993          # of the words' box in the lit country (its lakes are not)
-LAKE_LUMA = 95.0        # of 255: darker than any shadow of the lit country's relief
-CALM_ENOUGH = 6.0       # a place this calm is taken at the largest type; else smaller type is tried for a better one
-# other framings of the country, as a share of its own, and what each costs the picture (as calm_place counts unrest):
-# taken only where it leaves the words so much calmer a place
-FRAMINGS = ((1.0, 0.0), (1.2, 10.0), (0.82, 11.0), (0.68, 19.0), (0.56, 26.0))
-TITLE_STEP = (84, 54)   # px between two places tried for the words, across and down
+# regions wider than the country the line goes on to name: "Levant, Syria" places nothing
+WIDER_LANDS = frozenset(("levant", "the levant", "middle east", "near east", "mesopotamia", "balkans", "the balkans",
+                         "scandinavia", "caucasus", "the caucasus", "maghreb", "sahel", "central asia"))
+SEA_PLATE = 14          # px between the plate's edge and a sea's name
+# other framings of the country, as a share of its own, and what each costs the picture
+FRAMINGS = ((1.0, 0.0), (0.91, 3.0), (1.1, 3.0), (1.2, 6.0), (0.82, 7.0), (1.32, 9.0), (1.45, 12.0), (0.68, 13.0),
+            (1.6, 16.0), (0.56, 19.0))
+TITLE_STEP = (42, 27)   # px between two places tried for the words, across and down
 LINE_PX = (84, 52)      # px: the line under the name, at the most and at the least
 LINE_LEAST = 44         # and for a country's name that has to break between its words
 LINE_SHARE = 0.62       # and of the name's own size at the most: the name leads
@@ -83,10 +88,14 @@ NEIGHBOURS = 2          # at most this many neighbours named, small, where their
 AIR = 34                # px between the words and the pin
 PIN_ASIDE = 0.18        # of the frame's width: the most the pin stands off its middle
 WHOLE = 0.90            # of the country in view, where a view of WHOLE_MOST degrees or less holds it
+COUNTRY_AT = 0.40       # of the frame's height: a country whole in view has its middle here, over the captions
+EDGE = 0.03             # of the frame's width between a country whole in view and the frame's edge, to the last frame
+MAIN = 0.92             # of the country's ground: its largest parts up to this are what has to be in view
 WHOLE_MOST = 30.0
 COUNTRY_MOST = 62.0      # the same where the country itself is the place
-WHOLE_OPENS = 2.2       # times the locator's own framing, at the most
-TINY_HOME = 0.012       # of the frame: a country smaller than this says nothing by its shape
+WHOLE_OPENS = 3.2       # times the locator's own framing, at the most
+TINY_HOME = 0.05        # of the frame: a country smaller than this says nothing by its shape
+SHAPE = 0.20            # of the frame lit: a view with less opens until a coast people know is in it
 TINY_OPENS, TINY_MOST = 11.0, 50.0   # degrees: such a view opens to the first, and on until land and sea both show
 LAND_TELLS = (0.05, 0.93)            # the share of land between which a view has a shape to know
 NEUTRAL_NEAR = 2.0      # degrees of arc: contested ground this near the site is the site's
@@ -103,6 +112,12 @@ class Title:
     anchor: str
     box: tuple[float, float, float, float]
 
+    def moved(self, dx: float, dy: float) -> Title:
+        """The same words elsewhere."""
+        rows, line = (tuple((t, (x + dx, y + dy)) for t, (x, y) in of) for of in (self.rows, self.line))
+        x0, y0, x1, y1 = self.box
+        return Title(rows, self.font, line, self.line_font, self.anchor, (x0 + dx, y0 + dy, x1 + dx, y1 + dy))
+
 
 @dataclass(frozen=True)
 class View:
@@ -110,8 +125,6 @@ class View:
     name: str
     title: Title
     pin: tuple[float, float]
-    inside: bool = False    # the words stand inside the lit country, dark on its gold
-    wider: float = 1.0      # how much wider the first frame shows the view
 
 
 def place_lines(place: Mapping[str, Any], home: Any, contested: bool) -> tuple[str, str]:
@@ -129,7 +142,7 @@ def place_lines(place: Mapping[str, Any], home: Any, contested: bool) -> tuple[s
         country = said if said and geo._hint_matches(home, said) else str(home.get("full_name") or home.get("display"))
     if geo.place_kind(place) == "area" and not place.get("extent"):
         area = "Approximate location"
-    parts = [p.strip() for p in area.split(",")]
+    parts = [p.strip() for p in area.split(",") if geo.fold(p.strip()).casefold() not in WIDER_LANDS]
     if contested:
         parts = [p for p in parts if geo.find_country(p) is None and geo.find_country(p, source=True) is None
                  and geo.fold(p) != geo.fold(said)]
@@ -199,16 +212,47 @@ def line_forms(line: str) -> list[str]:
     return list(dict.fromkeys([line, *(", ".join(dict.fromkeys(h)) for h in halves if " / " in line), parts[-1]]))
 
 
-def fitting_line(name: str, line: str, width: int, height: int) -> str:
-    """The form of `line` that stands under the name, else refuse_map with what does not fit."""
+def fitting_lines(name: str, line: str, width: int, height: int) -> list[str]:
+    """The forms of `line` that stand under the name, the whole one first, else refuse_map with what does not fit."""
     refused: g.LayoutError | None = None
+    fit = []
     for form in line_forms(line):
         try:
             set_title(name, form, width, height)
-            return form
+            fit.append(form)
         except g.LayoutError as e:
-            refused = e
-    raise refused or g.refuse_map("map_title_refused", f"{name!r} does not fit the frame at any size")
+            refused = refused or e
+    if not fit:
+        raise refused or g.refuse_map("map_title_refused", f"{name!r} does not fit the frame at any size")
+    return fit
+
+
+def plate_words(name: str, line: str, width: int, height: int) -> tuple[list[str], Any, list[str], Any] | None:
+    """The words as the map's plate holds them, wide rather than tall: the name in the places' own face, at its largest
+    step, on PLATE_ROWS rows at the most, and under it, on one row, the first form of the line that fits."""
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    room = PLATE_ROOM * width / 1080
+    upper = name.upper().replace("'", "\u2019")
+    words = upper.split()
+    ways = [[upper], *([" ".join(words[:k]), " ".join(words[k:])] for k in range(1, len(words)))]
+    for px in g.site_steps(width, height):
+        if px > PLATE_NAME * width / 1080:
+            continue
+        f_name = g.place_font(px)
+        wide = {k: max(probe.textlength(row, font=f_name) for row in way) for k, way in enumerate(ways)}
+        fit = [k for k, w in wide.items() if w <= room]
+        if not fit:
+            continue
+        rows = ways[0 if 0 in fit else min(fit, key=lambda k: wide[k])]
+        if not line:
+            return rows, f_name, [], None
+        for sizes in PLATE_LINES:
+            for form in line_forms(line):
+                for size in sizes:
+                    f_line = g.place_font(round(size * width / 1080))
+                    if probe.textlength(form, font=f_line) <= room:
+                        return rows, f_name, [form], f_line
+    return None
 
 
 def title_sizes(name: str, line: str, width: int, height: int) -> list[tuple[list[str], Any, list[str], Any]]:
@@ -231,14 +275,15 @@ def title_sizes(name: str, line: str, width: int, height: int) -> list[tuple[lis
 
 def title_at(lines: Sequence[str], font: Any, line: Sequence[str], f_line: Any, x: float, top: float, anchor: str
              ) -> Title:
-    """The words with the first row's cap top at `top`, from `x` ("ls") or up to it ("rs")."""
+    """The words with the first row's cap top at `top`, from `x` ("ls"), up to it ("rs") or about it ("ms")."""
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    cap, step = cap_height(font), cap_height(font) * 1.26
+    cap = cap_height(font)
+    step = max(cap * 1.26, float(font.size) * 1.10)      # the display face's spacing, for a face of low capitals too
 
     def flush(text: str, face: Any) -> float:
         """The x that sets the row's INK on the margin: a large letter's own side bearing set it in from the line."""
         x0, _t, x1, _b = probe.textbbox((0, 0), text, font=face, anchor=anchor)
-        return x - (x0 if anchor == "ls" else x1)
+        return x - {"ls": x0, "rs": x1, "ms": (x0 + x1) / 2}[anchor]
     rows = tuple((t, (flush(t, font), round(top + cap + step * k))) for k, t in enumerate(lines))
     foot = rows[-1][1][1]
     under = []
@@ -251,43 +296,54 @@ def title_at(lines: Sequence[str], font: Any, line: Sequence[str], f_line: Any, 
                  (min(b[0] for b in boxes), top, max(b[2] for b in boxes), max(b[3] for b in boxes)))
 
 
-def views(words: tuple[list[str], Any, list[str], Any], x: float, width: int, height: int, whole: bool = False
-          ) -> list[View]:
+def views(words: tuple[list[str], Any, list[str], Any], x: float, width: int, height: int, whole: bool = False,
+          at: float | None = None) -> list[View]:
     """The places the words may take about a pin at `x`: over it or under it, from the left margin to the right, at
     each height the box leaves them, clear of the pin. `whole`: a country with no pin, its middle in the middle of
-    the box and its name anywhere."""
+    the box and its name anywhere. `at`: the pin's height that holds the country in the middle of the frame."""
     x0, y0, x1, y1 = g.get_text_box(width, height)
     k = min(width, height) / 1080
-    tall = title_at(*words, x0, 0, "ls").box[3]
+    at_left, at_right = title_at(*words, x0, 0, "ls"), title_at(*words, x1, 0, "rs")
+    tall = at_left.box[3]
     head, air = g.PIN_HEIGHT * PIN_K * k, AIR * k
     across, step = TITLE_STEP[0] * k, TITLE_STEP[1] * k
-    box = title_at(*words, x0, 0, "ls").box
-    wide = box[2] - box[0]
+    wide = at_left.box[2] - at_left.box[0]
     edges = [("left", x0 + across * j, "ls") for j in range(int(max(0.0, x1 - x0 - wide) / across) + 1)]
     edges.append(("right", float(x1), "rs"))
-    # the pin a little under the middle of what the words leave it, over them or under them
-    over_pin = y0 + tall + air + head + max(0.0, y1 - y0 - tall - air - head) * 0.50
-    under_pin = y0 + head + max(0.0, y1 - y0 - tall - 2 * air - head) * 0.62
-    ranges = [("over", over_pin, float(y0), over_pin - head - air - tall),
-              ("under", under_pin, under_pin + 2 * air, y1 - tall)]
+    # the pin in what the words leave it, over them or under them: about its middle, else further from them, where the
+    # view then brings other ground under the words
+    ranges = []
+    for lean in (0.50, 0.95, 0.30, 0.72):
+        pin_y = y0 + tall + air + head + max(0.0, y1 - y0 - tall - air - head) * lean
+        ranges.append((f"over {lean:.0%}", pin_y, float(y0), pin_y - head - air - tall))
+    for lean in (0.62, 0.15, 0.38, 0.85):
+        pin_y = y0 + head + max(0.0, y1 - y0 - tall - 2 * air - head) * lean
+        ranges.append((f"under {lean:.0%}", pin_y, pin_y + 2 * air, y1 - tall))
+    if at is not None and y0 + tall + air + head <= at <= y1:
+        ranges.append(("over", at, float(y0), at - head - air - tall))
+    if at is not None and y0 + head <= at <= y1 - tall - 2 * air:
+        ranges.append(("under", at, at + 2 * air, y1 - tall))
     if whole:
         ranges = [("on", (y0 + y1) / 2, float(y0), y1 - tall)]
     out = []
     for name, pin_y, lo, hi in ranges:
         for j in range(max(1, int((hi - lo) / step) + 1)):
             for side, edge, anchor in edges:
-                out.append(View(f"{name}, {side} {edge:.0f}, {j}", title_at(*words, edge, lo + step * j, anchor),
-                                (x, pin_y)))
+                title = at_left.moved(edge - x0, round(lo + step * j)) if anchor == "ls" else \
+                    at_right.moved(0, round(lo + step * j))
+                out.append(View(f"{name}, {side} {edge:.0f}, {j}", title, (x, pin_y)))
     return out
 
 
-def span_for(lat: float, lon: float, home: Any, width: int, height: int, sea: bool, whole: bool = False
-             ) -> tuple[float, float, float]:
+def span_for(lat: float, lon: float, home: Any, width: int, height: int, sea: bool, whole: bool = False,
+             end: float = 1.0) -> tuple[float, float, float]:
     """(the resting view's degrees across, lat, lon): the locator's own framing (graphics.locator_span; an island on
     itself, graphics.island_span), the site moved onto its island where the data puts it beside it; opened up to
-    WHOLE_MOST (COUNTRY_MOST where the country is the place: `whole`) where that brings WHOLE of the country into view,
-    so its shape is the one the viewer knows, else kept: a wider view of a part shows only more of its neighbours. A
-    country too small to show (Vatican, Tuvalu) opens until land and sea both tell where it is."""
+    WHOLE_MOST (COUNTRY_MOST where the country is the place: `whole`) where that brings the country into view, whole to
+    its edges at the `end` of the move where it can be, so its shape is the one the viewer knows, else kept: a wider
+    view of a part shows only more of its neighbours. A view of little but sea opens until SHAPE of it, or about the
+    most there is, is the lit country, and past TINY_OPENS a country too small to show (Vatican, Tuvalu) until land and
+    sea both tell where it is."""
     span = g.locator_span(lat, lon, home, width, height)
     if not sea and abs(lat) < g.POLAR_REACH:
         island = g.island_span(lat, lon, home, width, height, span)
@@ -296,20 +352,57 @@ def span_for(lat: float, lon: float, home: Any, width: int, height: int, sea: bo
             span = island
     most = COUNTRY_MOST if whole else min(WHOLE_MOST, span * WHOLE_OPENS)
     ground, own = home_near(lat, lon, home), span
-    while ground is not None and span < most and seen(ground, span, pin_x(ground, span, width), width, height) < WHOLE:
-        span *= 1.06
-    if span >= most > own and not whole:
-        span = own
+    if ground is not None:
+        spans = [own * 1.06 ** k for k in range(80) if own * 1.06 ** k < max(most, own * 1.01)]
+        most_of_it = [s for s in spans if seen(ground, s, pin_x(ground, s, width), width, height) >= WHOLE]
+        main = main_box(ground)
+        all_of_it = [s for s in most_of_it if in_frame(main, s, pin_x(ground, s, width), None, end, width, height)]
+        span = next(iter(all_of_it or most_of_it), spans[-1] if whole else own)
 
-    def shares(across: float) -> tuple[float, float]:
-        view = g.PolarProjection(lon, lat, width / 2, height * 0.4, width / across)
-        land, lit = g.view_masks(width, height, 0.0, 0.0, 1.0, home, down=16, polar=view)
-        return float(land.mean()), float(lit.mean())
-    if home is not None and shares(span)[1] < TINY_HOME:
+    if home is not None and (now := lit_share(lat, lon, span, home, width, height)[1]) < SHAPE:
+        steps = itertools.takewhile(lambda s: s <= TINY_OPENS, (span * 1.15 ** k for k in range(1, 40)))
+        shares = {s: lit_share(lat, lon, s, home, width, height)[1] for s in steps}
+        most_lit = max(shares.values(), default=0.0)
+        if most_lit > now * 1.3:            # a country whole in view already is no larger further out
+            enough = [s for s, lit in shares.items() if lit >= min(SHAPE, most_lit * 0.9)]
+            span = enough[0] if most_lit >= SHAPE else enough[-1]       # scattered islands: as much round them as holds
+    if home is not None and lit_share(lat, lon, span, home, width, height)[1] < TINY_HOME:
         span = max(span, TINY_OPENS)
-        while span < TINY_MOST and not LAND_TELLS[0] <= shares(span)[0] <= LAND_TELLS[1]:
+        while span < TINY_MOST and not (LAND_TELLS[0] <= lit_share(lat, lon, span, home, width, height)[0]
+                                        <= LAND_TELLS[1]):
             span *= 1.25
     return span, lat, lon
+
+
+def main_box(ground: Any) -> tuple[float, float, float, float]:
+    """The box of the country's largest parts, up to MAIN of its ground: what a viewer knows its shape by."""
+    parts = sorted(getattr(ground, "geoms", [ground]), key=lambda p: -p.area)
+    held, kept = 0.0, []
+    for part in parts:
+        kept.append(part.bounds)
+        held += part.area
+        if held >= MAIN * ground.area:
+            break
+    return (min(b[0] for b in kept), min(b[1] for b in kept), max(b[2] for b in kept), max(b[3] for b in kept))
+
+
+def in_frame(main: Sequence[float], span: float, x: float, y: float | None, end: float, width: int, height: int
+             ) -> bool:
+    """Whether the country (main_box) stands whole in the frame with EDGE round it, the view `span` degrees across and
+    `end` times closer, the pin at (x, y); `y` None: at the height that suits it best."""
+    px, edge = width / span * end, EDGE * width
+    if x + main[0] * px < edge or x + main[2] * px > width - edge:
+        return False
+    if y is None:
+        return (main[3] - main[1]) * px <= height - 2 * edge
+    return y + main[1] * px >= edge and y + main[3] * px <= height - edge
+
+
+def lit_share(lat: float, lon: float, across: float, home: Any, width: int, height: int) -> tuple[float, float]:
+    """The shares of the frame that are land, and the lit country, on a view `across` degrees wide."""
+    view = g.PolarProjection(lon, lat, width / 2, height * 0.4, width / across)
+    land, lit = g.view_masks(width, height, 0.0, 0.0, 1.0, home, down=16, polar=view)
+    return float(land.mean()), float(lit.mean())
 
 
 def home_near(lat: float, lon: float, home: Any) -> Any | None:
@@ -337,38 +430,11 @@ def pin_x(ground: Any | None, span: float, width: int) -> float:
     return width * (0.5 + aside)
 
 
-def lies_on(title: Title, rest: tuple[Any, Any], opening: Mapping[float, tuple[Any, Any]], down: int
-            ) -> tuple[float, bool, float]:
-    """(what the words' box covers, as calm_place counts unrest; whether it is wholly inside the lit country from the
-    first frame to the last; the widest opening of `opening` that brings no more land under it than it rests on, else
-    the closest): a neighbour's land and a part of the country most, any touch of an edge more, the sea not at all.
-    `rest` and each opening: the masks of land and home on that view, at 1/`down`."""
-    x0, y0, x1, y1 = (int(v / down) for v in title.box)
-    x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), x1 + 2, y1 + 2        # a little air: no island touches a letter
-    part = (slice(y0, y1 + 1), slice(x0, x1 + 1))
-    if float(rest[1][part].mean()) >= INSIDE:
-        wide = max((w for w, masks in opening.items() if float(masks[1][part].mean()) >= INSIDE), default=0.0)
-        if wide:
-            return IN_HOME, True, wide
-    lit, ground = float(rest[1][part].mean()), float(rest[0][part].mean())
-    edge = max(lit * (1 - lit), ground * (1 - ground))      # a quarter at half and half
-    cost = (ground - lit) * ON_NEIGHBOUR + lit * ON_HOME + edge * ON_A_COAST + (TOUCHES if edge > 0.001 else 0.0)
-    clear = [w for w, masks in opening.items() if float(masks[0][part].mean()) <= ground + PASSING]
-    return cost, False, max(clear, default=min(opening))
-
-
 def row_boxes(title: Title) -> list[tuple[float, float, float, float]]:
     """The box of each row of the words, its letters' own width."""
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     rows = [(xy, t, title.font) for t, xy in title.rows] + [(xy, t, title.line_font) for t, xy in title.line]
     return [probe.textbbox(xy, t, font=font, anchor=title.anchor) for xy, t, font in rows]
-
-
-def lake_under(frames: Sequence[Any], box: Sequence[float]) -> bool:
-    """Whether water passes under the words' box on any of the frames: a dark patch in the lit country."""
-    x0, y0, x1, y1 = (max(0, int(v)) for v in box)
-    return any(float(np.percentile(f[y0:y1, x0:x1] @ np.array([0.2126, 0.7152, 0.0722]), 0.2)) < LAKE_LUMA
-               for f in frames)
 
 
 def seen(ground: Any, span: float, x: float, width: int, height: int) -> float:
@@ -391,9 +457,10 @@ class Ground:
     seen at a scale, the site standing at a point of the frame."""
 
     def __init__(self, lat: float, lon: float, span: float, home: Any, width: int, height: int,
-                 pins: Sequence[tuple[float, float]], wider: float = OPEN_WIDER) -> None:
-        self.size, self.home = (width, height), home
-        self.per = BASE_PER_PX
+                 pins: Sequence[tuple[float, float]], wider: float = OPEN_WIDER, detail: float = 1.0) -> None:
+        """`detail`: the base drawn at this share of its scale (a sketch to judge the words' places on)."""
+        self.size, self.home, self.span, self.pins = (width, height), home, span, frozenset(pins)
+        self.per = BASE_PER_PX * detail
         reach = self.per / camera(0.0, wider)
         left, up = max(x for x, _ in pins) * reach + 2, max(y for _, y in pins) * reach + 2
         bw = math.ceil(left + (width - min(x for x, _ in pins)) * reach + 2)
@@ -429,6 +496,23 @@ class Ground:
         w, h = self.size
         return np.asarray(soft.resize((w, h), Image.Resampling.BICUBIC, box=(x0, y0, x0 + w * per, y0 + h * per)))
 
+    def strip(self, scale: float, pin: tuple[float, float], height: float) -> Any:
+        """The frame at `scale` run on down to `height` px, at SKETCH of its size: what a higher pin brings up too."""
+        x0, y0, per = self.window(scale, pin)
+        w = self.size[0]
+        size = (round(w * SKETCH), round(height * SKETCH))
+        whole = np.zeros((size[1], size[0], 3), np.uint8)
+        whole[:] = 255                      # off the drawn map: no place for a word
+        bh, bw = self.base.shape[:2]
+        fx0, fy0 = max(0.0, -x0 / per * SKETCH), max(0.0, -y0 / per * SKETCH)
+        fx1, fy1 = min(size[0], (bw - x0) / per * SKETCH), min(size[1], (bh - y0) / per * SKETCH)
+        cx0, cy0, cx1, cy1 = math.ceil(fx0), math.ceil(fy0), math.floor(fx1), math.floor(fy1)
+        if cx1 > cx0 and cy1 > cy0:
+            box = tuple(o + v / SKETCH * per for o, v in ((x0, cx0), (y0, cy0), (x0, cx1), (y0, cy1)))
+            whole[cy0:cy1, cx0:cx1] = np.asarray(Image.fromarray(self.base).resize(
+                (cx1 - cx0, cy1 - cy0), Image.Resampling.BICUBIC, box=box))      # type: ignore[arg-type]
+        return whole
+
     def view(self, pin: tuple[float, float], scale: float = 1.0) -> Any:
         """The projection of the frame at `scale` (1: at rest)."""
         return g.PolarProjection(self.project.lon0, self.project.lat0, *pin, self.k * scale)
@@ -449,42 +533,33 @@ def extent_mask(ground: Ground, place: Mapping[str, Any]) -> Any | None:
     return np.where(land, np.asarray(mask), 0).astype(np.uint8)
 
 
-def shade_for(size: tuple[int, int], title: Title, k: float) -> tuple[Any, Any]:
-    """(how much of the darkening each pixel takes, where the map's thin lines are taken out): both 0-1, full on each
-    row of the words, the first falling away softly past them, the second close about them."""
-    probe = ImageDraw.Draw(Image.new("L", (8, 8)))
-    rows = [(t, xy, title.font) for t, xy in title.rows] + [(t, xy, title.line_font) for t, xy in title.line]
-    boxes = [probe.textbbox(xy, t, font=f, anchor=title.anchor) for t, xy, f in rows]
-
-    def field(reach: float, soft: float) -> Any:
-        m = Image.new("L", size, 0)
-        d = ImageDraw.Draw(m)
-        for x0, y0, x1, y1 in boxes:
-            d.rounded_rectangle([x0 - reach, y0 - reach, x1 + reach, y1 + reach], reach, fill=255)
-        a = np.asarray(m.filter(ImageFilter.GaussianBlur(soft)), np.float32) / 255.0
-        full = min(float(np.percentile(a[int(y0):int(y1), int(x0):int(x1)], 8)) for x0, y0, x1, y1 in boxes)
-        return np.clip(a / max(full, 0.2), 0.0, 1.0)[..., None]
-    return field(SHADE_REACH * k, SHADE_SOFT * k), field(12 * k, 7 * k)
+_LINEAR = np.array([((v / 255 + 0.055) / 1.055) ** 2.4 if v > 10 else v / 255 / 12.92 for v in range(256)], np.float32)
 
 
-def shade_depth(frames: Sequence[Any], box: Sequence[float]) -> float:
-    """How deep the shade is, one depth for the clip: what the brightest ground that passes behind the words needs."""
-    x0, y0, x1, y1 = (int(v) for v in box)
-    luma = max(float(np.percentile(f[y0:y1, x0:x1] @ np.array([0.2126, 0.7152, 0.0722]), 92)) for f in frames)
-    return min(SHADE[1], max(SHADE[0], 1 - SHADE_LUMA / max(luma, 1.0)))
+def light_of(frame: Any) -> Any:
+    """Each pixel's relative luminance (WCAG)."""
+    return _LINEAR[frame] @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
-def shaded(frame: Any, shade: tuple[Any, Any], depth: float) -> Any:
-    """The frame behind its words: its light taken down to `depth`, and its borders (every light line under THIN_PX
-    wide) taken out close about the letters, so none runs through one; its coasts and colours stay."""
-    fall, near = shade
-    ys, xs = np.nonzero(near[..., 0] > 0.004)
-    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-    disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (THIN_PX, THIN_PX))
-    bare = cv2.GaussianBlur(cv2.morphologyEx(frame[y0:y1, x0:x1], cv2.MORPH_OPEN, disc), (0, 0), 1.2)
-    frame = frame.astype(np.float32)
-    frame[y0:y1, x0:x1] += (bare - frame[y0:y1, x0:x1]) * near[y0:y1, x0:x1]
-    return (frame * (1 - fall * depth) + 0.5).astype(np.uint8)
+def fills(ink: bool) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """The colours of the name and of the line under it: bone and light gold on the dark map, INK on the lit country."""
+    pair = (brand.INK, brand.INK) if ink else (brand.BONE, brand.GOLD_LIGHT)
+    return cast("tuple[tuple[int, int, int], tuple[int, int, int]]", pair)
+
+
+def least_contrast(light: Any, box: Sequence[float], fill: Sequence[int], down: float = 1.0) -> float:
+    """A colour's contrast with the ground in `box` where it reads worst: its lightest thousandth under a light colour
+    (the lit country, a coast, a border), its darkest under a dark one (a lake). `light`: the ground's luminance, at
+    1/`down` of the frame."""
+    y0, y1 = max(0, int(box[1] / down)), int(math.ceil(box[3] / down))
+    x0, x1 = max(0, int(box[0] / down)), int(math.ceil(box[2] / down))
+    part = light[y0:y1, x0:x1]
+    if part.size == 0:
+        return 1.0
+    own = float(light_of(np.array([[fill]], np.uint8))[0, 0])
+    worst = float(np.partition(part.ravel(), int(part.size * 0.999) if own > 0.18 else int(part.size * 0.001))[
+        int(part.size * 0.999) if own > 0.18 else int(part.size * 0.001)])
+    return (max(own, worst) + 0.05) / (min(own, worst) + 0.05)
 
 
 class Sea:
@@ -521,28 +596,117 @@ def pin_grown(t: float) -> Any:
 
 
 @dataclass(frozen=True)
-class Framing:
-    """One view of the country tried: its degrees across, the words' places on it by type size, and what each lies on
-    (lies_on), the least of it `cost`."""
+class Place:
+    """Where the words stand: a view, how much wider its first frame opens, on what ("sea", "country": INK on the lit
+    country, "land": dark ground, "plate": the map's own dark plate beside the pin), the framing, and its price."""
+    view: View
+    wider: float
+    ground: str
     span: float
-    views: list[list[View]]
-    stands: list[list[tuple[float, bool, float]]]
-    cost: float
+    price: float
 
 
-def framing(sizes: Sequence[tuple[list[str], Any, list[str], Any]], near: Any, lat: float, lon: float, span: float,
-            home: Any, width: int, height: int, wides: Sequence[float], whole: bool) -> Framing:
-    """The words' places about the site on a view `span` degrees across, judged by the land alone (no map is drawn)."""
-    x = pin_x(near, span, width)
-    tries = [views(words, x, width, height, whole) for words in sizes]
+def calm_places(sketch: Ground, framed: Sequence[tuple[float, Sequence[tuple[float, Sequence[View]]]]], last_s: float,
+                wides: Sequence[float]) -> list[Place]:
+    """The views whose whole block of words reads at PLACE on the drawn map itself, bone and gold on dark ground or INK
+    on the lit country, on every scale of the move from its first frame to its last, best first: nothing is darkened for
+    them. `sketch`: the map drawn once, on the widest framing; every other framing is a closer look at it. `framed`:
+    (degrees across, (price, views) of each setting of the words) of each framing tried."""
+    light, dark = (float(light_of(np.array([[c]], np.uint8))[0, 0]) for c in (brand.GOLD_LIGHT, brand.INK))
+    lightest, darkest = (light + 0.05) / PLACE - 0.05, (dark + 0.05) * PLACE - 0.05
+    out = []
+    for span, tries in framed:
+        pins = [v.pin for _p, tried in tries for v in tried]
+        if not pins:
+            continue
+        x, foot, head = pins[0][0], max(y for _x, y in pins), min(y for _x, y in pins)
+        height = sketch.size[1] + foot - head
+        sums: dict[float, tuple[Any, Any, Any]] = {}
 
-    def seen_from(p: tuple[float, float], scale: float) -> tuple[Any, Any]:
-        return g.view_masks(width, height, 0.0, 0.0, 1.0, home, down=8,
-                            polar=g.PolarProjection(lon, lat, *p, width / span * scale))
-    masks = {p: (seen_from(p, 1.0), {w: seen_from(p, camera(0.0, w)) for w in wides})
-             for p in dict.fromkeys(v.pin for tried in tries for v in tried)}
-    stands = [[lies_on(v.title, *masks[v.pin], 8) for v in tried] for tried in tries]
-    return Framing(span, tries, stands, min(one[0] for row in stands for one in row))
+        def counted(scale: float, x: float = x, foot: float = foot, height: float = height, span: float = span,
+                    sums: dict[float, tuple[Any, Any, Any]] = sums) -> tuple[Any, Any, Any]:
+            """Running sums over the frame (and as far under it as the lowest pin brings up) of the pixels that are too
+            light for the light words, too dark for INK, and lighter than water."""
+            key = round(scale, 3)
+            if key not in sums:
+                ground = light_of(sketch.strip(scale * sketch.span / span, (x, foot), height))
+                bad = [np.pad(np.cumsum(np.cumsum(m, 0, dtype=np.int32), 1), ((1, 0), (1, 0)))
+                       for m in (ground > lightest, ground < darkest, ground > SEA_LIGHT)]
+                sums[key] = (bad[0], bad[1], bad[2])
+            return sums[key]
+
+        def share(total: Any, box: Sequence[float], pin_y: float, foot: float = foot) -> float:
+            y = (foot - pin_y) * SKETCH
+            y0, y1 = (min(total.shape[0] - 1, max(0, round(v * SKETCH + y))) for v in (box[1], box[3]))
+            x0, x1 = (min(total.shape[1] - 1, max(0, round(v * SKETCH))) for v in (box[0], box[2]))
+            return float(total[y1, x1] - total[y0, x1] - total[y1, x0] + total[y0, x0]) / max(1, (y1 - y0) * (x1 - x0))
+        for price, tried in tries:
+            for view in tried:
+                b = view.title.box
+                box = (b[0] - BLOCK_AIR, b[1] - BLOCK_AIR, b[2] + BLOCK_AIR, b[3] + BLOCK_AIR)
+                for ink in (0, 1):
+                    wide = next((w for w in sorted(wides, reverse=True) if all(
+                        share(counted(camera(t, w))[ink], box, view.pin[1]) <= SPECKS
+                        for t in (SETTLE_S, 0.0, last_s, SETTLE_S * 0.25, SETTLE_S * 0.5, SETTLE_S * 0.75))), None)
+                    if wide is not None:
+                        wet = share(counted(1.0)[2], box, view.pin[1]) < 0.5
+                        on = "country" if ink else "sea" if wet else "land"
+                        out.append(Place(view, wide, on, span, price + GROUND_PRICE[on]))
+                        break
+    return sorted(out, key=lambda one: one.price)
+
+
+def plate_box(title: Title, k: float) -> tuple[float, float, float, float]:
+    """The plate's own box: the words' with its margin."""
+    pad = PLATE_PAD * k
+    x0, y0, x1, y1 = title.box
+    return x0 - pad, y0 - pad, x1 + pad, y1 + pad * 0.9
+
+
+def plate_places(sketch: Ground, words: tuple[list[str], Any, list[str], Any], x: float, main: Sequence[float] | None,
+                 end: float, whole: bool) -> list[Place]:
+    """The words on the map's own dark plate, centred over the pin, else under it, in the safe box: priced by how much
+    of the lit country it covers, and by the country it leaves out of the frame."""
+    width, height = sketch.size
+    x0, y0, x1, y1 = g.get_text_box(width, height)
+    k = min(width, height) / 1080
+    pad, head, air = PLATE_PAD * k, g.PIN_HEIGHT * PIN_K * k, PLATE_AIR * k
+    box = title_at(*words, 0, 0, "ms").box
+    half, tall = (box[2] - box[0]) / 2, box[3]
+    middle = min(max(x, x0 + pad + half), x1 - pad - half)
+    ideal = (y0 + y1) / 2 if main is None else height * COUNTRY_AT - (main[1] + main[3]) / 2 * width / sketch.span
+    over = max(y0 + tall + 2 * pad + air + head, min(y1 - pad, ideal))
+    under = max(y0 + head, min(y1 - tall - 2 * pad - air, ideal))
+    spots = [("on", (y0 + y1) / 2, y0 + pad)] if whole else [
+        ("over", over, over - head - air - pad - tall), ("under", under, under + air + pad)]
+    out = []
+    for name, pin_y, top in spots:
+        title = title_at(*words, middle, top, "ms")
+        light = light_of(sketch.strip(1.0, (x, pin_y), height))
+        bx0, by0, bx1, by1 = (int(v * SKETCH) for v in plate_box(title, k))
+        lit = float((light[by0:by1, bx0:bx1] > LIT_LIGHT).mean())
+        left_out = main is not None and not in_frame(main, sketch.span, x, pin_y, end, width, height)
+        out.append(Place(View(f"plate, {name}", title, (x, pin_y)), OPEN_WIDER, "plate", sketch.span,
+                         lit * 40 + 8 * (name == "under") + 30 * left_out))
+    return out
+
+
+def draw_plate(im: Image.Image, title: Title, k: float, alpha: float) -> Image.Image:
+    """The dark plate under the words, crisp and rounded as the map's names have it (brand tokens plate.*)."""
+    if alpha <= 0:
+        return im
+    big = 4
+    x0, y0, x1, y1 = plate_box(title, k)
+    ox, oy = math.floor(x0), math.floor(y0)
+    size = (math.ceil(x1) - ox, math.ceil(y1) - oy)
+    mask = Image.new("L", (size[0] * big, size[1] * big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [(x0 - ox) * big, (y0 - oy) * big, (x1 - ox) * big - 1, (y1 - oy) * big - 1],
+        radius=float(tok("plate.radius")) * k * big, fill=255)
+    held = max(float(tok("plate.held")), PLATE_HELD) * alpha
+    shown = np.asarray(mask.resize(size, Image.Resampling.LANCZOS), np.float32) * held
+    im.paste(brand.INK, (ox, oy), Image.fromarray((shown + 0.5).astype(np.uint8)))
+    return im
 
 
 def neighbours(rest: Image.Image, view: Any, home: Any, taken: Sequence[Any], pin: tuple[float, float], width: int,
@@ -557,7 +721,8 @@ def neighbours(rest: Image.Image, view: Any, home: Any, taken: Sequence[Any], pi
     for name in found:
         rows = [(nm, pl) for nm, pl in g.neighbour_plates(rest, [name])]
         for _nm, pl in rows:
-            pl.ground = None          # type: ignore[attr-defined]  # its calmed field would stay behind while the name rides its land
+            # its calmed field would stay behind while the name rides its land
+            pl.ground = None          # type: ignore[attr-defined]
         if all(float(pl.measure(pl.draw(rest)) or 0.0) >= brand.TEXT_CONTRAST for _nm, pl in rows):
             out += rows
     return out
@@ -570,26 +735,44 @@ def riding(plate: TextPlate, scale: float, pin: tuple[float, float]) -> TextPlat
     return moved
 
 
-def one_sea(rest: Image.Image, view: Any, land: Any, title: Title, pin: tuple[float, float], width: int, height: int,
-            k: float) -> tuple[Any, Any] | None:
-    """The sea named, (label, plate): the first of the waters in view that holds its name clear of the words, the pin
-    and the captions (graphics.water_labels: whole on its own water), or None."""
+def seas(rest: Image.Image, view: Any, land: Any, title: Title, pin: tuple[float, float], width: int, height: int,
+         k: float, on_plate: bool) -> list[Sea]:
+    """The sea named: the first of the waters in view that holds its name clear of the words, the pin and the captions
+    (graphics.water_labels: whole on its own water). Beside a plate, which stands on a sea and hides some of it, two."""
     head = g.PIN_HEIGHT * PIN_K * k
-    tx0, ty0, tx1, ty1 = title.box
-    keep = [(tx0, ty0 - SEA_OFF * k, tx1, ty1 + SEA_OFF * k),
+    x0, y0, x1, y1 = plate_box(title, k) if on_plate else title.box
+    # a sea's name keeps WATER_CLEAR from every word (graphics.water_labels); from the plate's clean edge, SEA_PLATE
+    side, off = ((SEA_PLATE - g.WATER_CLEAR) * k,) * 2 if on_plate else (0.0, SEA_OFF * k)
+    keep = [(x0 - side, y0 - off, x1 + side, y1 + off),
             (pin[0] - head, pin[1] - head * 1.3, pin[0] + head, pin[1] + head * 0.6),
             (0.0, float(caption_band_top(width, height)), float(width), float(height))]
-    for label in g.water_labels(width, height, view.inverse, land, keep, to_frame=view, site=pin)[:1]:
+    out = []
+    found = g.water_labels(width, height, view.inverse, land, keep, to_frame=view, site=pin)
+    for label in found[:2 if on_plate else 1]:
         got = g.water_plate(rest, label)
         if got is not None:
-            return label, got[1]
-    return None
+            out.append(Sea(label, got[1], pin))
+    return out
+
+
+def words_read(ground: Ground, view: View, wider: float, on: str, n: int, k: float) -> list[list[float]]:
+    """Every row's contrast on the map as drawn (its plate with it): at the first frame, while the view settles, at the
+    middle and at the last."""
+    out = []
+    last_s = (n - 1) / VIDEO_FPS
+    for t in (0.0, SETTLE_S / 2, last_s / 2, last_s):
+        under = Image.fromarray(ground.frame(camera(t, wider), view.pin).copy())
+        light = light_of(np.asarray(draw_plate(under, view.title, k, 1.0) if on == "plate" else under))
+        out.append([round(least_contrast(light, box, fills(on == "country")[0 if row < len(view.title.rows) else 1]), 2)
+                    for row, box in enumerate(row_boxes(view.title))])
+    return out
 
 
 def _plates(ground: Image.Image, title: Title, ink: bool) -> list[tuple[str, TextPlate]]:
-    name, line = (brand.INK, brand.INK) if ink else (brand.BONE, brand.GOLD_LIGHT)
-    out = [("place", plan_text(ground, xy, t, title.font, name, title.anchor)) for t, xy in title.rows]
-    return out + [("region", plan_text(ground, xy, t, title.line_font, line, title.anchor))
+    """The words' plates, with no halo: their ground reads them."""
+    name, line = fills(ink)
+    out = [("place", plan_text(ground, xy, t, title.font, name, title.anchor, target=0.0)) for t, xy in title.rows]
+    return out + [("region", plan_text(ground, xy, t, title.line_font, line, title.anchor, target=0.0))
                   for t, xy in title.line]
 
 
@@ -646,64 +829,79 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
             return None
         middle = own.centroid
         lon, lat = g.PolarProjection(lon, lat, 0.0, 0.0, 1.0).inverse(middle.x, middle.y)
-    span, lat, lon = span_for(lat, lon, frame_home, width, height, home is None and not contested, whole)
+    n = g.clip_frames()
+    end = camera((n - 1) / VIDEO_FPS)
+    span, lat, lon = span_for(lat, lon, frame_home, width, height, home is None and not contested, whole, end)
     name, line = place_lines(as_said(place, said), home, contested)
-    line = fitting_line(name, line, width, height)
     near = home_near(lat, lon, frame_home)
-    sizes = title_sizes(name, line, width, height)
-    wides = (OPEN_COUNTRY,) if whole else (OPEN_COUNTRY, OPEN_WIDER)
-    best, least = None, math.inf
-    for share, price in FRAMINGS[:1] if whole else FRAMINGS:
-        if least <= max(price, CALM_ENOUGH):
+    settings = [(FORM_PRICE * f + SIZE_PRICE * (1 - words[1].size / largest), words)
+                for f, form in enumerate(fitting_lines(name, line, width, height))
+                for sizes in (title_sizes(name, form, width, height),) for largest in (sizes[0][1].size,)
+                for words in sizes]
+    wides = (1.04, OPEN_COUNTRY) if whole else (1.04, OPEN_COUNTRY, 1.25, OPEN_WIDER)
+    main = None if near is None else main_box(near)
+    if main is not None and not in_frame(main, span, pin_x(near, span, width), None, end, width, height):
+        main = None                         # a country too wide for the frame: no view holds it whole
+    framed = []
+    shown = lit_share(lat, lon, span, frame_home, width, height)[1] if frame_home is not None else 1.0
+    for share, price in FRAMINGS:
+        if share < 1 and lit_share(lat, lon, span * share, frame_home, width, height)[1] < min(shown, SHAPE) * 0.9:
+            continue                        # a closer look never loses the shape that tells where this is
+        across, x = span * share, pin_x(near, span * share, width)
+        at = None if main is None else height * COUNTRY_AT - (main[1] + main[3]) / 2 * width / across
+        tried = [(price + p, [v for v in views(words, x, width, height, whole, at)
+                              if main is None or in_frame(main, across, v.pin[0], v.pin[1], end, width, height)])
+                 for p, words in settings]
+        if any(vs for _p, vs in tried):
+            framed.append((across, tried))
+    found: list[Place] = []
+    if framed:
+        all_pins = [v.pin for _s, tries in framed for _p, vs in tries for v in vs]
+        sketch = Ground(lat, lon, max(s for s, _t in framed), home, width, height, all_pins, wides[-1], SKETCH)
+        found = calm_places(sketch, framed, (n - 1) / VIDEO_FPS, wides)
+    best: Place | None = None
+    ground: Ground | None = None
+    whole_maps: dict[float, Ground] = {}
+    for one in found:                       # each proved, best first, on the map as it is drawn, at its full size
+        if one.span not in whole_maps:
+            if len(whole_maps) == CLOSE_LOOKS:
+                continue
+            alike = [other for other in found if other.span == one.span][:24]
+            whole_maps[one.span] = Ground(lat, lon, one.span, home, width, height,
+                                          list({other.view.pin for other in alike}), max(o.wider for o in alike))
+        if one.view.pin in whole_maps[one.span].pins and min(map(min, words_read(
+                whole_maps[one.span], one.view, one.wider, one.ground, n, k))) >= brand.TEXT_CONTRAST:
+            best, ground = one, whole_maps[one.span]
             break
-        tried_ = framing(sizes, near, lat, lon, span * share, home, width, height, wides, whole)
-        if tried_.cost + price < least:
-            best, least = tried_, tried_.cost + price
-    assert best is not None
-    span, tries, costs = best.span, best.views, best.stands
-    pins = list(dict.fromkeys(v.pin for tried in tries for v in tried))
-    ground = Ground(lat, lon, span, home, width, height, pins, wides[-1])
-    # the calmest place: the sea before the country's own ground, both before a neighbour's, none on a coast's edge; in
-    # smaller type only where the larger finds no calm
-    strips = Image.new("RGB", (width, height * len(pins)))
-    down = {p: height * j for j, p in enumerate(pins)}
-    for p in pins:
-        strips.paste(Image.fromarray(ground.frame(1.0, p)), (0, down[p]))
-    # a lake is ground to the land's masks and dark on the map: ink on the country stands where none passes under it
-    ends = camera((g.clip_frames() - 1) / VIDEO_FPS, OPEN_COUNTRY)
-    lit_views = {p: [ground.frame(s, p) for s in (camera(0.0, OPEN_COUNTRY), 1.0, ends)] for p in pins
-                 if any(inside and v.pin == p for tried, stands in zip(tries, costs, strict=True)
-                        for v, (_c, inside, _w) in zip(tried, stands, strict=True))}
-    chosen: tuple[float, View] | None = None
-    for tried, plain in zip(tries, costs, strict=True):
-        stands = [(ON_HOME, False, wide) if inside and any(
-                      lake_under(lit_views[v.pin], row) for row in row_boxes(v.title)) else (cost, inside, wide)
-                  for v, (cost, inside, wide) in zip(tried, plain, strict=True)]
-        at, unrest = calmest(strips, [(v.title.box[0], v.title.box[1] + down[v.pin], v.title.box[2],
-                                       v.title.box[3] + down[v.pin]) for v in tried],
-                             [one[0] for one in stands])
-        if chosen is None or unrest[at] < chosen[0] * 0.7:
-            chosen = (unrest[at], replace(tried[at], inside=stands[at][1], wider=stands[at][2]))
-        if chosen[0] <= CALM_ENOUGH:
-            break
-    assert chosen is not None
-    unrest_at, taken = chosen
-    title, pin, ink, wider = taken.title, taken.pin, taken.inside, taken.wider
-    log.info("Map: the words %s (unrest %s), the view %.2f degrees across.", taken.name, unrest_at, span)
+    if best is None or ground is None:      # no calm ground for them on any view: the map's own plate beside the pin
+        words = plate_words(name, line, width, height)
+        if words is None:
+            raise g.refuse_map("map_title_refused", f"no plate in the frame holds {name!r}")
+        x0, _y0, x1, _y1 = g.get_text_box(width, height)
+        box = title_at(*words, 0, 0, "ms").box
+        side = (box[2] - box[0]) / 2 + PLATE_PAD * k
+        x = min(max(pin_x(near, span, width), x0 + side), x1 - side)        # where the plate stands centred over it
+        while main is not None and span < WHOLE_MOST * 1.3 and not in_frame(main, span, x, None, end, width, height):
+            span *= 1.03
+        sketch = Ground(lat, lon, span, home, width, height, [(x, height * v) for v in (0.1, 0.8)], OPEN_WIDER, SKETCH)
+        best = min(plate_places(sketch, words, x, main, end, whole), key=lambda one: one.price)
+        ground = Ground(lat, lon, span, home, width, height, [best.view.pin], best.wider)
+    title, pin, ink, wider = best.view.title, best.view.pin, best.ground == "country", best.wider
+    line = " ".join(t for t, _xy in title.line)
+    log.info("Map: the words on %s (%s), the view %.2f degrees across.", best.ground, best.view.name, best.span)
 
     view = ground.view(pin)
-    shade = shade_for((width, height), title, k)
-    passing = [ground.frame(camera(t, wider), pin) for t in (0.0, SETTLE_S / 2, SETTLE_S)]
-    depth = 0.0 if ink else shade_depth(passing, title.box)
-    rest = Image.fromarray(shaded(ground.frame(1.0, pin), shade, depth))
+    on_plate = best.ground == "plate"
+    rest = Image.fromarray(ground.frame(1.0, pin).copy())
+    if on_plate:
+        rest = draw_plate(rest, title, k, 1.0)
+    reads = words_read(ground, best.view, wider, best.ground, n, k)
     plates = _plates(rest, title, ink)
     land, home_on = g.view_masks(width, height, 0.0, 0.0, 1.0, home, polar=view)
-    sea = one_sea(rest, view, land, title, pin, width, height, k)
-    named = Sea(*sea, pin) if sea else None
-    words_held = [title.box, *([sea[0].box] if sea else [])]
+    waters = seas(rest, view, land, title, pin, width, height, k, on_plate)
+    words_held = [plate_box(title, k) if on_plate else title.box, *(sea.label.box for sea in waters)]
     beside = [] if home is None else neighbours(rest, view, home, words_held, pin, width, height, k)
     region = extent_mask(ground, place) if kind == "area" and said["level"] in ("site", "region") else None
-    n = g.clip_frames()
 
     def draw(i: int) -> Image.Image:
         t = i / VIDEO_FPS
@@ -720,11 +918,12 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         before = camera(max(0, i - 1) / VIDEO_FPS, wider)
         after = camera((i + 1) / VIDEO_FPS, wider)
         im = g.shuttered(Image.fromarray(frame), after / before, pin)
-        im = Image.fromarray(shaded(np.asarray(im), shade, depth))
-        if named is not None and t > SEA_IN[0]:
-            named.draw(im, scale, g._ease((t - SEA_IN[0]) / (SEA_IN[1] - SEA_IN[0])))
+        for sea in waters if t > SEA_IN[0] else ():
+            sea.draw(im, scale, g._ease((t - SEA_IN[0]) / (SEA_IN[1] - SEA_IN[0])))
         if region is None and not whole:
             im = g._draw_pin(im, pin, PIN_K * k, pin_grown(t))
+        if on_plate:
+            im = draw_plate(im, title, k, g._ease((t - WORDS_IN[0] + 1 / VIDEO_FPS) / (WORDS_IN[1] - WORDS_IN[0])))
         rows = [(riding(pl, scale, pin), g._ease((t - SEA_IN[0]) / (SEA_IN[1] - SEA_IN[0])), Move())
                 for _name, pl in beside if t > SEA_IN[0]]
         for name_, plate in plates:
@@ -744,8 +943,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     made = g._encode(frames(), out, n, width=width, height=height)
     final = last[0] if last else draw(n - 1)
     measured: list[tuple[str, Any]] = list(plates)
-    if named:
-        measured.append((f"water_{named.label.name}", named.at(camera((n - 1) / VIDEO_FPS), final)))
+    measured += [(f"water_{sea.label.name}", sea.at(camera((n - 1) / VIDEO_FPS), final)) for sea in waters]
     measured += [(nm, riding(pl, camera((n - 1) / VIDEO_FPS), pin)) for nm, pl in beside]
     g.record_contrast(out, final, measured)
     head = g.PIN_HEIGHT * PIN_K * k
@@ -753,25 +951,24 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         g.record_nontext(out, final, [("marker", g.mark_mask((width, height), lambda d: d.polygon(
             g.pin_outline(pin, PIN_K * k), fill=255)))])
     items = [graphic_timing.item(nm, pl.text, *(WORDS_IN if nm == "place" else LINE_IN)) for nm, pl in plates]
-    if named:
-        items.append(graphic_timing.item(f"water_{named.label.name}", named.label.name, *SEA_IN, ambient=True))
+    items += [graphic_timing.item(f"water_{sea.label.name}", sea.label.name, *SEA_IN, ambient=True) for sea in waters]
     items += [graphic_timing.item(nm, pl.text, *SEA_IN, ambient=True) for nm, pl in beside]
     graphic_timing.write(out, "map", items)
-    faults = g.water_name_fault(named.label.name, named.label.box, view.inverse, land) if named else ""
     # the names as the independent checker reads them (tests/geo_truth.py): the home's, in the words or why it is not,
     # and every sea's and neighbour's with the points of the ground under it
     said_home = "" if home is None or not any(
         geo._hint_matches(home, part) or part == home.get("full_name") for part in [name, line, *line.split(", ")]
     ) else str(home["display"]).upper()
-    checks = [("water", named.label.name.upper(), named.label.box, faults)] if named else []
+    checks = [("water", sea.label.name.upper(), sea.label.box,
+               g.water_name_fault(sea.label.name, sea.label.box, view.inverse, land)) for sea in waters]
     checks += [("neighbour", nm.removeprefix("neighbour_"), pl.box, "") for nm, pl in beside]
     Path(str(out) + ".layout.json").write_text(json.dumps({
-        "form": "card", "kind": kind, "label": name, "line": line, "words": taken.name, "ink": ink,
-        "unrest": unrest_at, "said": dict(said), "anchor": list(pin),
-        "anchor_lonlat": [lon, lat], "label_box": list(title.box),
-        "marker_box": [pin[0] - head / 3, pin[1] - head, pin[0] + head / 3, pin[1]], "span_close": span,
+        "form": "card", "kind": kind, "label": name, "line": line, "words": best.view.name, "ink": ink,
+        "on": best.ground, "reads": reads, "said": dict(said), "anchor": list(pin),
+        "anchor_lonlat": [lon, lat], "label_box": list(plate_box(title, k) if on_plate else title.box),
+        "marker_box": [pin[0] - head / 3, pin[1] - head, pin[0] + head / 3, pin[1]], "span_close": best.span,
         "home": None if home is None else str(home.get("display") or ""), "contested": contested,
-        "home_share": round(float(home_on.mean()), 3), "water": [named.label.name] if named else [],
+        "home_share": round(float(home_on.mean()), 3), "water": [sea.label.name for sea in waters],
         "neighbours": sorted({nm.removeprefix("neighbour_") for nm, _pl in beside}),
         "pin": region is None and not whole,
         "country": {"text": said_home} if said_home else None,

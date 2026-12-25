@@ -27,7 +27,7 @@ def _photo(path, size, seed=5):
 @pytest.mark.parametrize("facebook", [False, True])
 @pytest.mark.parametrize("size, form", [((1200, 2000), "upright"), ((1500, 2000), None),
                                         ((2000, 2000), "fill"), ((2400, 1600), "fill"),
-                                        ((3000, 1500), "fill"), ((4400, 1400), "whole")])
+                                        ((3000, 1500), "fill"), ((4400, 1400), "wide"), ((5000, 1200), "whole")])
 def test_the_band_fills_down_to_the_text_and_the_photograph_keeps_its_top(tmp_path, size, form, facebook):
     sr.clear_cache()
     p = _photo(tmp_path / "p.jpg", size)
@@ -53,7 +53,9 @@ def test_the_band_fills_down_to_the_text_and_the_photograph_keeps_its_top(tmp_pa
         assert (y1 - y0) / (s * size[1]) == pytest.approx(1 - GEN.ZONE_LOSS, abs=0.01)
         assert abs((x0 + x1) / 2 - 720) <= 1 and x1 - x0 < GEN.ZONE_FULL * 1440
     else:                                                                     # a panorama, on the text's soft edge
-        assert abs((x1 - x0) / (y1 - y0) - size[0] / size[1]) < 0.02 and (x0, x1) == (0, 1440)
+        shown = 1.0 if form == "whole" else 1 - GEN.SIDE_LOSS
+        assert abs((x1 - x0) / (y1 - y0) - shown * size[0] / size[1]) < 0.02 and (x0, x1) == (0, 1440)
+        assert abs(_x + s * size[0] / 2 - 720) <= 1                           # both sides lose the same
         assert y0 >= top and abs(y1 - foot) <= 1
 
 
@@ -108,6 +110,8 @@ def test_the_zone_window_for_any_shape():
             assert (y1 - y0) / (s * H) == pytest.approx(1 - GEN.ZONE_LOSS - t, abs=0.01)
         else:                                                                  # a panorama
             assert (x0, x1) == (0, 1440) and y0 >= top and abs((y1 - y0) - s * H) <= 1
+            assert (form == "whole") is (W >= GEN.WHOLE_FROM * H)
+            assert s * W * (1.0 if form == "whole" else 1 - GEN.SIDE_LOSS) == pytest.approx(1440)
 
 
 @pytest.mark.parametrize("sizes, across", [(((1000, 1500), (1000, 1500)), True), (((1400, 1400), (1400, 1400)), True),

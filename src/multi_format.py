@@ -2479,7 +2479,8 @@ class MultiFormatGenerator:
     HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
     ZONE_LOSS = 0.37         # of a photograph's height: a crop that fills the band takes no more, else it is drawn
                              # whole (about a third: a square one still fills a two-line slide's band)
-    SIDE_LOSS = 0.45         # of a wide one's width, evenly from both sides: past it a panorama is drawn whole
+    SIDE_LOSS = 0.45         # of a wide one's width, evenly from both sides, at most: a panorama leaves ink above it
+    WHOLE_FROM = 4.0         # a picture this many times as wide as high is one long thing (a chisel): never cut
     FOOT_LOSS, TOP_LOSS = 0.20, 0.10   # that loss: its foot first, then its top, at most this much, the rest its foot
     SKY_EDGE, SKY_DRIFT = 16, 40   # plain_top for the band: soft cloud over a subject is plain too (more cut a top)
     ZONE_FULL = 0.88         # an upright one that comes this near the full width once its foot is given up fills it
@@ -2623,7 +2624,8 @@ class MultiFormatGenerator:
         at its foot; a wide one's evenly at its sides. Where that would take more than ZONE_LOSS of its height, all that
         is plain at its top goes and ZONE_LOSS at its foot, and what remains, its first detail at `k_top`, fills the
         zone where it comes to ZONE_FULL of the width at the zone's height; else it stands so in the middle: "upright".
-        "whole": a panorama that would lose more than SIDE_LOSS of its width. Measured on the 119 labelled subjects
+        "wide": a panorama that would lose more than SIDE_LOSS of its width to fill it loses that much and stands on the
+        text; from WHOLE_FROM on "whole", its full width. Measured on the 119 labelled subjects
         (docs/reviews/rc92-covers-2026-12-25/carousel.md): the crop centred on the median subject had cut the top of 87
         of them, the Colossi's heads with it."""
         W, h = size
@@ -2632,8 +2634,10 @@ class MultiFormatGenerator:
         s = max(cw / W, H / h)
         cut = 1 - H / (s * h)
         if 1 - cw / (s * W) > cls.SIDE_LOSS:
-            k = cw / W
-            return "whole", (k, x0, y1 - k * h), (x0, round(y1 - k * h), x1, y1)
+            whole = W >= cls.WHOLE_FROM * h
+            k = cw / (W if whole else (1 - cls.SIDE_LOSS) * W)
+            return ("whole" if whole else "wide",
+                    (k, x0 + (cw - k * W) / 2, y1 - k * h), (x0, round(y1 - k * h), x1, y1))
         if cut <= cls.ZONE_LOSS:
             top = min(cut, max(plain, min(cls.TOP_LOSS, cut - cls.FOOT_LOSS)))
             return "fill", (s, x0 + (cw - s * W) / 2, y0 - top * s * h), tuple(zone)
@@ -2680,7 +2684,7 @@ class MultiFormatGenerator:
                 im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
             else:
                 _render_state.held_subject = held[0]
-                if place(photo, zone, held) in ("whole", "upright"):
+                if place(photo, zone, held) in ("whole", "wide", "upright"):
                     fade = 40                   # it keeps what is left of its foot: the short edge of a two-photo slide
         else:
             # Two photographs fill two windows on an ink gutter (operator ruling, 2026-12-25): upright or square ones

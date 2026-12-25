@@ -30,7 +30,9 @@ older drawing.)
   given up for size: the gate of "Three Sacred Tiers" starts at the photograph's edge and stays 68 % wide.
 - **A print on a mount**: the even sheet round it is cut on all four sides (`photo_fitness.mount_box`: a rectangle with four
   straight sides in one even field). In the 738 photographs of the pools it finds two, both rightly.
-- A wide one loses its sides evenly; a panorama that would lose over 45 % of its width is shown whole.
+- A wide one loses its sides evenly; a panorama that would lose over 45 % of its width to fill the band
+  loses 45 % and stands on the text, some ink above it. One four times as wide as high or more is one long thing (the
+  chisel, 4.2 : 1, the only such picture of the pools) and is shown whole.
 - A trusted subject box is held whole, foot included, at the largest scale that holds it.
 - **Two photographs**: side by side where their mean shape is 1.1 or under, their tops kept; else one over the other over
   the full width, each centred in its window as before. Both windows are always filled.

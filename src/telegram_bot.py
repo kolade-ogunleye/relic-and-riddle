@@ -2823,6 +2823,8 @@ class TelegramApprovalBot:
                 resp = _post(f"{self.base_url}/{method}", timeout=timeout, **kwargs)
             except requests.RequestException as e:  # its message carries the URL, and so the token
                 interrupted = isinstance(e, (requests.ConnectionError, requests.Timeout))
+                if interrupted:   # it may have arrived: the chat may have moved
+                    self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if retry_edit and attempt < 2 and interrupted:
                     ambiguous = True
                     for stream, position in streams:
@@ -2844,6 +2846,8 @@ class TelegramApprovalBot:
                     raise uncertain(f"Telegram {method} failed after an interrupted attempt: rate-limited") from None
                 raise
             except RuntimeError as e:
+                if isinstance(e, (TelegramTransient, TelegramEditUncertain)):   # a 5xx: it may have been done
+                    self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
                     raise uncertain(f"{e} (after an interrupted attempt)") from None
                 raise

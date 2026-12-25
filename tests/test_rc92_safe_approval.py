@@ -13,6 +13,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import requests
 from test_ui01e_review_panel import a_review, answers, caption, deliver, items, labels, make_bot, rows
 
 from src import config, notifications, review_panel, telegram_bot, telegram_ui
@@ -281,6 +282,18 @@ def test_what_a_runs_own_process_sends_or_deletes_starts_the_wait_again_and_its_
     assert c.tap(APPROVE) == review_panel.NOT_YET_MOVED and c.decision("one") == "pending"
     c.after(4).tap(APPROVE)
     assert c.decision("one") == "approved"
+
+
+@pytest.mark.parametrize("lost", ["timeout", "502", "400"])
+def test_a_send_whose_answer_was_lost_counts_as_a_move(db, monkeypatch, lost):
+    def answer(url):
+        if lost == "timeout":
+            raise requests.Timeout("read timed out")
+        return type("R", (), {"ok": False, "status_code": int(lost), "headers": {}})()
+    worker = a_worker(db, monkeypatch, answer)
+    with pytest.raises(RuntimeError):
+        worker._api("sendMessage", data={"chat_id": "100", "text": "x"})
+    assert bool(db.get_setting(review_panel.CHAT_MOVED)) is (lost != "400")   # a 400 was refused: nothing arrived
 
 
 def test_a_time_that_cannot_be_noted_never_loses_telegrams_answer(db, monkeypatch):

@@ -168,6 +168,12 @@ def callback_for(fake, mid, label):
     return next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == label)
 
 
+def approve_of(fake, mid):
+    """The data of the Approve on the card, or None: found by its code, whatever episode it names."""
+    return next((b["callback_data"] for row in rows(fake, mid) for b in row
+                 if b.get("callback_data", "").startswith("v2.ok:")), None)
+
+
 def caption(fake, mid):
     return fake.messages[mid].get("caption") or ""
 
@@ -193,7 +199,7 @@ def test_a_review_is_one_silent_video_message_with_its_summary_face_and_nothing_
     assert ("sendVideo", ["cover", "video"]) in fake.uploads              # the video and its cover, uploaded once
     assert db.get_telegram_card("layout:review")["message_id"] == mid
     assert caption(fake, mid).startswith("<b>🎬 Review 1 of 1</b>\n")
-    assert labels(fake, mid) == [["Approve & post · Topic 1"], ["Edit text", "Regenerate"], ["🎨 Covers", "Reject"],
+    assert labels(fake, mid) == [["Approve · Topic 1"], ["Edit text", "Regenerate"], ["🎨 Covers", "Reject"],
                                  ["Script", "Posts"], ["Checks", "Pictures · 2"]]
     approve = rows(fake, mid)[0][0]
     assert approve["style"] == "success"
@@ -365,7 +371,7 @@ def test_reject_opens_the_reason_step_and_a_reason_rejects_with_a_note_and_undo(
     assert [b["text"] for b in chips] == [*(v for k, v in REASONS.items() if k != "other"), "In my words"]
     assert all(len(row) == 2 for row in rows(fake, mid)[:-1]) and labels(fake, mid)[-1] == ["← Keep it"]
     tap(bot, f"rvk:{key}", mid)                                              # ← Keep it restores the face
-    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
+    assert approve_of(fake, mid)
     tap(bot, f"rvr:{key}", mid)
     assert tap(bot, f"rvs:{key}:hook", mid) == "rejected"
     assert json.loads(db.get_setting("decision_reason:rj"))["reason"] == "hook"
@@ -375,7 +381,7 @@ def test_reject_opens_the_reason_step_and_a_reason_rejects_with_a_note_and_undo(
     assert item["actions"][0]["callback_data"] == f"rvua:{key}" and "Hook / story" in item["body"]
     tap(bot, f"rvu:{key}", mid)                                              # Undo on the face
     assert (db.get_approval("rj") or {})["decision"] == "pending"
-    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
+    assert approve_of(fake, mid)
 
 
 def test_the_reason_step_restores_itself_after_five_minutes(db, tmp_path, monkeypatch):
@@ -388,7 +394,7 @@ def test_the_reason_step_restores_itself_after_five_minutes(db, tmp_path, monkey
     bot.review.tick(clock[0] + 299)
     assert "Reject this version?" in caption(fake, mid)
     bot.review.tick(clock[0] + 301)
-    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
+    assert approve_of(fake, mid)
 
 
 def test_regenerate_has_its_estimate_and_redo_without_a_note(db, tmp_path, monkeypatch):

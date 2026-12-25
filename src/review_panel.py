@@ -12,13 +12,13 @@ mock-ups 9, 10 and 11): one video message for every review waiting, below the da
   replaces "In full"), Checks (the release gate, a blocking check first) and Pictures (each illustration beside its
   reference, then the carousel slides, one photo a page). Every face fits a 1,024-character caption;
   a longer text continues on the tab's own pages.
-- **Decisions.** Approve & post is one tap (rc92). The card stays on that episode: it says what was approved, when and
-  where it goes out, a label that does nothing stands where Approve stood, and Undo stands under it until 15 minutes
-  before the post (the info item "✅ Approved" carries the same Undo). The next review opens only when you tap Next.
-  Approve counts only on a card that has stood still for APPROVE_STILL_SECONDS, and only with the number the bot gives
-  out now (APPROVE_NUMBER): a tap from before a restart, or from a gap in which the bot heard nothing from Telegram,
-  carries an older one and is only answered "Not approved yet". Telegram gives a tap no time of its own: the bot knows
-  when it arrived, never when it was made.
+- **Decisions.** Approve is one tap (rc92), on a button that names the episode. The card stays on that episode: it
+  says what was approved, when and where it goes out, a label that does nothing stands where Approve stood, and Undo
+  stands under it until 15 minutes before the post (the info item "✅ Approved" carries the same Undo). The next review
+  opens only when you tap Next. Approve counts only on a card that has stood still for APPROVE_STILL_SECONDS, and only
+  with the number the bot gives out now (APPROVE_NUMBER): a tap from before a restart, or from a gap in which the bot
+  heard nothing from Telegram, carries an older one and is only answered "Not approved yet". Telegram gives a tap no
+  time of its own: the bot knows when it arrived, never when it was made.
   A version the release gate blocks names the blocking checks in its lede, lists
   them first among its notes (each marked ⛔) and shows "⛔ Why it's blocked" in Approve's place: it opens Checks,
   where the blocking checks lead with what the operator can do (rc-blockline). Reject and Regenerate open the
@@ -590,7 +590,6 @@ class ReviewPanel:
         """An approved card's buttons, row for row where the review's stood: the label for Approve, Undo for Edit text
         and Regenerate, then only pages to look at, and Next last, as the pager. Nothing here approves, posts or
         cancels but the Undo, and that waits OTHER_STILL_SECONDS (_undo_approved)."""
-        from .telegram_ui import label
         state, until, _ = self._stands(view)
 
         def dead(words: str) -> dict[str, Any]:
@@ -611,9 +610,13 @@ class ReviewPanel:
                     + ([{"text": f"Pictures · {pictures}", "callback_data": f"rvt:{key}:pic"}] if pictures else []))
         after = [r for r in self.waiting() if r != view["run"]]
         if after:
-            rows.append([{"text": label(f"Next: {self.db.run_name(after[0])}", 26) + " ▶",
+            rows.append([{"text": f"Next: {short_name(self.db.run_name(after[0]), 20)} ▶",
                           "callback_data": f"rvp:{self.db.run_key(after[0])}"}])
         return rows
+
+    def _approve_label(self, run_id: str) -> str:
+        return approve_label(self.db.run_name(run_id), self.db.run_key(run_id),
+                             [self.db.run_name(other) for other in self.waiting() if other != run_id])
 
     @_serial
     def show(self, run_id: str) -> bool:
@@ -1140,8 +1143,8 @@ class ReviewPanel:
         if (float(config.REVIEW_UNDO_MINUTES) <= 0 and not approved and isinstance(posted, dict)
                 and not posted.get("error") and posted.get("posting") == "now"
                 and not posted.get("slot") and release is not None and not stop):
-            # QF-167: with no Undo window, Approve & post acts at once: the card says so before the tap
-            lines.append("⚡ Approve & post posts at once: there is no Undo.")
+            # QF-167: with no Undo window, Approve acts at once: the card says so before the tap
+            lines.append("⚡ Approve posts at once: there is no Undo.")
         text = "\n".join(lines) + notice
         if notes:
             head = f"<b>Notes to check · {len(notes)}</b>"
@@ -1166,8 +1169,7 @@ class ReviewPanel:
             # a check" did nothing); Approve is not drawn, and a tap on an older one is refused (_decide)
             rows.append([{"text": BLOCKED_LABEL, "callback_data": f"rvb:{key}"}])
         else:
-            from .telegram_ui import label
-            rows.append([{"text": label(f"Approve & post · {self.db.run_name(view['run'])}"), "style": "success",
+            rows.append([{"text": self._approve_label(view["run"]), "style": "success",
                           "callback_data": f"{APPROVE}:{key}:{view.get('number') or self.number()}"}])
         rows.append([{"text": "Edit text", "callback_data": f"rve:{key}"},
                      {"text": "Regenerate", "callback_data": f"rvg:{key}"}])
@@ -2635,6 +2637,31 @@ class ReviewPanel:
                         "Posting can cancel it.")
         self._drop_undo(run_id)
         return self.bot._undo_refusal(run_id, decision or "approved", True)
+
+
+def short_name(name: str, room: int) -> str:
+    """An episode's name within `room` characters: whole, else its first words with "…" (never ending on a joining
+    word). Where that leaves room for more, the next word is cut instead: "Operation Acousti…" names the episode,
+    "Operation…" does not. Never empty for a name that is not."""
+    from .notifications import words_within
+    name = " ".join(str(name or "").split())
+    if len(name) <= room:
+        return name
+    words, part = words_within(name, lambda t: len(t) < room), name[:max(1, room - 1)].rstrip()
+    return (words if words and len(part) - len(words) < 6 else part) + "…"
+
+
+def approve_label(name: str, key: str, others: list[str]) -> str:
+    """Approve's words, "Approve · <the episode>", whole on a phone (telegram_ui.BUTTON_LIMIT) and like no other
+    waiting review's: `others` are their names. Two that would read the same (two versions of one episode, two names
+    with the same first words) carry the run number the card's second line shows."""
+    from .telegram_ui import BUTTON_LIMIT
+    room = BUTTON_LIMIT - len("Approve · ")
+    said = short_name(name, room)
+    if any(short_name(other, room).casefold() == said.casefold() for other in others):
+        mark = f" #{key}"
+        said = short_name(name, room - len(mark)) + mark
+    return f"Approve · {said}"
 
 
 def _where(posted: dict[str, Any]) -> str:

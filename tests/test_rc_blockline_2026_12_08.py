@@ -10,7 +10,7 @@ import copy
 import json
 from pathlib import Path
 
-from test_ui01e_review_panel import a_review, answers, caption, deliver, labels, make_bot, rows, tap
+from test_ui01e_review_panel import a_review, answers, approve_of, caption, deliver, labels, make_bot, rows, tap
 from test_ui01e_review_panel import clean_chat as clean_chat   # the clean chat (autouse there)
 
 from src.story_retired import without_checks
@@ -260,11 +260,11 @@ def test_why_its_blocked_on_a_version_nothing_blocks_now_says_so_and_redraws(db,
     run = db.get_run("run52")
     assert bot.send_approval_request(Path(root) / "master.mp4", Path(root) / "thumbnail_cover.jpg",
                                      run["script_payload"], "run52") == mid
-    assert "Approve & post · Topic 1" in [b["text"] for row in rows(fake, mid) for b in row]
+    assert approve_of(fake, mid)
     tap(bot, stale, mid)
     assert answers(fake)[-1] == "Nothing blocks this version now: the card is redrawn."
     assert "Summary" in caption(fake, mid).split("\n", 1)[0] or "Checks" not in caption(fake, mid).split("\n", 1)[0]
-    assert "Approve & post · Topic 1" in [b["text"] for row in rows(fake, mid) for b in row]
+    assert approve_of(fake, mid)
 
 
 def test_why_its_blocked_with_the_checks_unavailable_gives_that_holds_way_out(db, tmp_path, monkeypatch):

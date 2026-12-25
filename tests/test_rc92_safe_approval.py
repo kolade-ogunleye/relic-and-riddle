@@ -5,6 +5,7 @@ finger. Now the approved card stays where it is, with a label where Approve stoo
 on a card that has stood still for 3 seconds and with the number the bot gives out now; and a button this release does
 not know does nothing. Telegram says neither when a tap was made nor what the finger was aiming at: each test names what
 the bot can know (the button's own data, and when the tap arrived)."""
+import json
 import pathlib
 import re
 import sqlite3
@@ -97,7 +98,7 @@ def book(db, run_id, minutes):
 def test_approve_rewrites_the_card_in_place_with_the_name_the_time_and_undo(chat, db):
     c = chat("one")
     name = db.run_name("one")
-    assert rows(c.fake, c.mid)[0][0]["text"] == telegram_ui.label(f"Approve & post · {name}")
+    assert rows(c.fake, c.mid)[0][0]["text"] == f"Approve · {name}"
     said = c.after(4).tap(APPROVE)
     assert c.decision("one") == "approved" and said.startswith(f"Approved: {name}. Undo until ")
     text = caption(c.fake, c.mid)
@@ -141,6 +142,38 @@ def test_the_next_reviews_approve_never_comes_under_the_finger(chat):
     assert c.decision("second") == "pending"
     c.after(3.1).tap(APPROVE)
     assert c.decision("second") == "approved"
+
+
+def test_the_approve_button_names_every_episode_of_the_topic_bank_and_tells_any_two_apart():
+    from src.db import short_title
+    from src.review_panel import approve_label
+    bank = json.loads((SRC / "data" / "topics" / "topic_bank.json").read_text(encoding="utf-8"))["topics"]
+    names = [short_title(t["title"]) for t in bank]
+    names += ["Nazca Lines", "Nazca Lines", "nazca lines", "Lost Labyrinth of Egypt", "Lost Labyrinth of Crete",
+              "Llanfairpwllgwyngyllgogerychwyrndrobwll", "Llanfairpwllgwyngyllgogerych Station", "The",
+              "天空之城的秘密"]
+    assert len(names) > 40
+    for i, one in enumerate(names):
+        for j, two in enumerate(names):
+            if i == j:
+                continue
+            a, b = approve_label(one, str(100 + i), [two]), approve_label(two, str(100 + j), [one])
+            assert a.casefold() != b.casefold(), (a, b)
+            for name, said in ((one, a), (two, b)):
+                shown = said.removeprefix("Approve · ")
+                assert said != shown and len(said) <= telegram_ui.BUTTON_LIMIT, said
+                first = name.split()[0]
+                assert shown.startswith(first[:10]), (name, said)           # the episode's own first word, or its start
+
+
+def test_two_waiting_versions_of_one_episode_carry_their_run_numbers(chat, db):
+    c = chat("one", "two")
+    name = db.run_name("one")
+    said = set()
+    for run in ("one", "two"):
+        c.bot.review.show(run)
+        said.add(rows(c.fake, c.mid)[0][0]["text"])
+    assert said == {f"Approve · {name} #{db.run_key(run)}" for run in ("one", "two")}
 
 
 def test_a_double_tap_on_approve_approves_once_and_undoes_nothing(chat, db):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import control
-from tests.test_ui01e_review_panel import a_review, caption, deliver, labels, make_bot, tap
+from tests.test_ui01e_review_panel import a_review, approve_of, caption, deliver, labels, make_bot, tap
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
 
 LIMIT = control.MAX_REGENERATIONS
@@ -32,7 +32,7 @@ def _named(rows):
 def test_a_blocked_version_s_limit_face_names_only_the_buttons_that_are_there(db, tmp_path, monkeypatch):
     bot, fake, mid, key = _at_the_limit(db, tmp_path, monkeypatch, "blk", passing=False)
     summary = _named(labels(fake, mid))
-    assert "⛔ Why it's blocked" in summary and "Approve & post · Topic 1" not in summary
+    assert "⛔ Why it's blocked" in summary and not approve_of(fake, mid)
     assert tap(bot, f"rvg:{key}", mid) is None
     face = caption(fake, mid)
     assert face.endswith("🔄 <b>No more new versions</b>\n" + NOT_OFFERED)
@@ -44,7 +44,7 @@ def test_a_blocked_version_s_limit_face_names_only_the_buttons_that_are_there(db
 
 def test_an_approvable_version_s_limit_face_still_names_approve(db, tmp_path, monkeypatch):
     bot, fake, mid, key = _at_the_limit(db, tmp_path, monkeypatch, "ok", passing=True)
-    assert "Approve & post · Topic 1" in _named(labels(fake, mid))
+    assert approve_of(fake, mid)
     tap(bot, f"rvg:{key}", mid)
     assert caption(fake, mid).endswith("🔄 <b>No more new versions</b>\n" + OFFERED)
 

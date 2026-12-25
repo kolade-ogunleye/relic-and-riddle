@@ -247,6 +247,24 @@ def scene_timeline(durations: list[float], vo_dur: float,
     return {"boundaries": boundaries, "fades": fades, "starts": starts, "ends": ends}
 
 
+def scene_frames(line: dict[str, list[float]], hook_fade_at: float | None = None) -> list[tuple[int, int]]:
+    """The master's frames each scene of a timeline (scene_timeline) shows on, (first, one past the last): at a hard
+    cut the cut; at a dissolve every frame strictly inside it; scene 0 under an opening hook, from the first frame
+    after `hook_fade_at`."""
+    n, fps, eps, out = len(line["starts"]), VIDEO_FPS, 1e-6, []
+    for i in range(n):
+        if i == 0:
+            first = 0 if hook_fade_at is None else math.floor(hook_fade_at * fps + eps) + 1
+        elif line["fades"][i - 1]:
+            first = math.floor(line["starts"][i] * fps + eps) + 1
+        else:
+            first = round(line["starts"][i] * fps)
+        end = (math.ceil(line["ends"][i] * fps - eps) if i < n - 1 and line["fades"][i]
+               else round(line["ends"][i] * fps))
+        out.append((first, end))
+    return out
+
+
 def reconstruction_badge_intervals(scene_images, durations, vo_dur: float, act_cuts: list[float] | None = None,
                                    offset_s: float = 0.0, hook_fade_at: float | None = None,
                                    kind: str = "ai") -> list[tuple[float, float]]:
@@ -270,26 +288,14 @@ def reconstruction_badge_intervals(scene_images, durations, vo_dur: float, act_c
     if not durations or len(durations) != n:
         durations = [vo_dur / max(1, n)] * n
     line = scene_timeline(list(durations), vo_dur, act_cuts)
-    fps, eps = VIDEO_FPS, 1e-6
-
-    def first_frame(i: int) -> int:
-        if i == 0:
-            return 0 if hook_fade_at is None else math.floor(hook_fade_at * fps + eps) + 1
-        if line["fades"][i - 1]:
-            return math.floor(line["starts"][i] * fps + eps) + 1
-        return round(line["starts"][i] * fps)
-
-    def end_frame(i: int) -> int:   # exclusive
-        if i < n - 1 and line["fades"][i]:
-            return math.ceil(line["ends"][i] * fps - eps)
-        return round(line["ends"][i] * fps)
-
+    fps, eps, frames = VIDEO_FPS, 1e-6, scene_frames(line, hook_fade_at)
     out: list[tuple[float, float]] = []
     for i, item in enumerate(scene_images):
         if on_screen(item)[0] != kind:
             continue
-        start = round((first_frame(i) - 0.5) / fps - offset_s, 4) if first_frame(i) else round(-offset_s, 4)
-        end = round((end_frame(i) - 0.5) / fps - offset_s, 4)
+        first, past = frames[i]
+        start = round((first - 0.5) / fps - offset_s, 4) if first else round(-offset_s, 4)
+        end = round((past - 0.5) / fps - offset_s, 4)
         if out and start <= out[-1][1] + eps:
             out[-1] = (out[-1][0], max(out[-1][1], end))
         else:
@@ -7167,6 +7173,23 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left",
             "lines": [(label, (x0 + pad_x, text_y))]}
 
 
+def badge_events(label: str, corner: str, width: int, height: int) -> list[tuple[int, str, str]]:
+    """The badge as the captions file draws it: (layer, style, text) of its plate, then of its word."""
+    geo = recon_badge_geometry(width, height, corner, label)
+    x0, y0 = geo["box"][:2]
+    plate = rounded_rect_path(*geo["plate"], round(BADGE_RADIUS * (height / 1080 if width > height else 1)))
+    return [(2, "ReconPlate", f"{{\\pos({x0},{y0})\\p1}}{plate}{{\\p0}}"),
+            *((3, "ReconBadge", f"{{\\an7\\pos({tx},{ty})}}{text}") for text, (tx, ty) in geo["lines"])]
+
+
+def bridge_words(scene_images: list[Any], opening_card: Path | None = None) -> tuple[str, str]:
+    """(the word the loop bridge's outgoing picture carries, its incoming one's): the last scene's and the first's, ""
+    for a real picture or an opening hook."""
+    from .ai_label import on_screen
+    last, first = (_LABELS.get(on_screen(p)[0], "") for p in (scene_images[-1], scene_images[0]))
+    return last, "" if opening_card else first
+
+
 def badge_corner_for(clip: Path, width: int, height: int) -> tuple[str | None, list[str]]:
     """The first of RECON_BADGE_CORNERS whose plate (grown by RECON_BADGE_CLEAR) a graphic clip leaves free of its
     drawn elements (badge_corner_occupied), with why each earlier corner was refused; (None, reasons) when none is."""
@@ -8435,14 +8458,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     log.warning("the AI badge yields over %s (%.2f-%.2f s): %s", r["graphic"], a, b,
                                 "; ".join(r["why"] or []))
                     continue
-                badge_geo = recon_badge_geometry(width, height, corner, label)
-                x0, y0 = badge_geo["box"][:2]
-                plate_w, plate_h = badge_geo["plate"]
-                radius = round(BADGE_RADIUS * (height / 1080 if width > height else 1))
-                raw_events.append((2, a, b, "ReconPlate",
-                                   f"{{\\pos({x0},{y0})\\p1}}{rounded_rect_path(plate_w, plate_h, radius)}{{\\p0}}"))
-                for text, (tx, ty) in badge_geo["lines"]:
-                    raw_events.append((3, a, b, "ReconBadge", f"{{\\an7\\pos({tx},{ty})}}{text}"))
+                raw_events += [(layer, a, b, style, text)
+                               for layer, style, text in badge_events(label, corner, width, height)]
             self.last_badge = badge_rows
             rates["badge"] = badge_rows
 
@@ -8767,7 +8784,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         recon_intervals, badge_yielded = clear_badge_intervals(recon_intervals, scene_images, caption_durations,
                                                                width, height)
         # rc92: a clip whose record does not say it is real carries its own word for the whole time it is on screen
-        clip_intervals, clip_yielded = clear_badge_intervals(
+        clip_intervals, _ = clear_badge_intervals(
             reconstruction_badge_intervals(scene_images, durations, vo_dur, act_cuts=act_cuts,
                                            offset_s=caption_offset_s, hook_fade_at=hook_fade_at, kind="reconstruction"),
             scene_images, caption_durations, width, height, CLIP_BADGE_LABEL)
@@ -9053,7 +9070,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 with surface("end card"):
                     self.last_end_card = self._render_with_loop_bridge(head, delivery_args, end_card, vo_dur,
                                                                        output_mp4_path, motion,
-                                                                       target_lufs=profile.target_lufs)
+                                                                       target_lufs=profile.target_lufs,
+                                                                       words=bridge_words(scene_images, opening_card),
+                                                                       captions=(ass_path, self.fonts_dir))
                 self.last_end_card["level"] = card_level
         finally:
             shutil.rmtree(camera_dir, ignore_errors=True)
@@ -9101,13 +9120,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             manifest["recon_badge_yielded"] = badge_yielded
         # rc87: the scenes whose on-screen AI label could not be decided (always written: a manifest without the key
         # was made before rc87); the release gate holds the video for review on any (release check ai_label_on_screen)
-        from .ai_label import on_screen, untraced_scenes
+        from .ai_label import untraced_scenes
         from .footage import clip_record
         manifest["ai_label_untraced"] = untraced_scenes(scene_images)
-        # rc92: the clips shown with the word RECONSTRUCTION, and those shorter than their time on screen (a frozen last
-        # frame): the release gate reads both (release.clip_checks)
-        manifest["reconstruction_labelled"] = ([] if clip_yielded else sorted(
-            {Path(p).name for p in scene_images if on_screen(p)[0] == "reconstruction"}))
+        # rc92: the frames each picture shows on, the loop bridge's too. The release gate judges each picture by its own
+        # records and looks for its word on those frames of the master (label_frames.py).
+        shown = [[str(p), *f] for p, f in zip(scene_images, scene_frames(
+            scene_timeline(durations, vo_dur, act_cuts), hook_fade_at), strict=True)]
+        if bridge:
+            start, incoming = shown[-1][2], round(self.last_end_card.get("incoming_s", 0.0) * VIDEO_FPS)
+            past = start + round(self.last_end_card["duration_s"] * VIDEO_FPS)
+            shown.append([str(scene_images[-1]), start, past])
+            if not opening_card:
+                shown.append([str(scene_images[0]), start + incoming, past])
+        manifest["scene_frames"] = shown
+        # the clips shorter than their time on screen (a frozen last frame; release.clip_length_check)
         manifest["clips_frozen"] = [
             Path(p).name for p, d in zip(scene_images, clip_durs, strict=True)
             if Path(p).stem.startswith("footage_") and is_video(p)
@@ -9121,7 +9148,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     @staticmethod
     def _render_with_loop_bridge(head: List[str], delivery_args: List[str], share: str, vo_dur: float,
                                  output_mp4_path: Path, motion: Optional[Dict[str, float]] = None,
-                                 target_lufs: Optional[float] = None) -> Dict[str, Any]:
+                                 target_lufs: Optional[float] = None, words: tuple[str, str] = ("", ""),
+                                 captions: tuple[Path, Path] | None = None) -> dict[str, Any]:
         """The Reel master ending on the loop bridge (src/end_card.py loop_bridge; operator decision 2026-11-03, in
         place of the full end card), in two passes. The first renders the narrated body (visually lossless), the
         whole mastered programme (narration, then the bed alone under the bridge) and the graded last frame without
@@ -9131,6 +9159,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         record then has no variant and carries the gate's QA note). A failed gate is first retried without the push
         and on the longest crossfade (record: still_fallback, the first gate's problems); only if that fails too does
         the Reel end at the narration. `motion`: loop_motion's push through the seam.
+        `words` (bridge_words): the labels of the picture the bridge leaves and of the one it lands on; each stands at
+        its full strength on every bridge frame that shows its picture, drawn by libass from the captions file's own
+        header (`captions`: that file and the fonts folder). Two different words cannot stand in one corner: no bridge.
         Returns what the bridge measured, for the record."""
         from . import end_card as card_mod
         stem = output_mp4_path.parent / output_mp4_path.stem
@@ -9157,7 +9188,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             with Image.open(first) as im:
                 frame0 = im.convert("RGB")
             gate = card_mod.check_loop_bridge(background, frame0, share, **kw)
-            if not gate["ok"]:
+            if all(words) and words[0] != words[1]:
+                why = f"the last picture is labelled {words[0]} and the first {words[1]}"
+                gate = {"ok": False, "problems": [why], "note": {
+                    "type": "end_card", "card": "End card", "severity": "info",
+                    "issue": f"The Reel ends at the narration without the loop bridge: {why}."}}
+            elif not gate["ok"]:
                 # Before dropping the ending: the same bridge without the push through the seam and on its longest
                 # crossfade (the gentlest it can be). Most seam problems come from the motion; this keeps the Reel's
                 # ending and its length, and the record says which bridge shipped.
@@ -9190,12 +9226,27 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 return {"variant": None, "start_s": round(vo_dur, 3), "duration_s": 0.0, "text": None,
                         "problems": gate["problems"], "note": gate["note"]}
             stats: Dict[str, Any] = {}
+            label, draw = next((w for w in words if w), ""), ""
+            fade_s = (gate.get("stats") or {}).get("crossfade", card_mod.LOOP_CROSSFADE[1])
+            incoming = round((card_mod.LOOP_SECONDS - fade_s) * VIDEO_FPS) + 1   # the first picture shows from here
+            if label and captions:
+                since = 0 if words[0] else incoming
+                sheet = Path(f"{stem}_bridge.ass")
+                head_text = captions[0].read_text(encoding="utf-8").split("\nDialogue:", 1)[0]
+                on = VideoComposer._format_ass_time(max(0.0, (since - 0.5) / VIDEO_FPS))
+                off = VideoComposer._format_ass_time(card_mod.LOOP_SECONDS + 1)
+                sheet.write_text(head_text + "\n" + "".join(
+                    f"Dialogue: {layer},{on},{off},{style},,0,0,0,,{text}\n"
+                    for layer, style, text in badge_events(label, "top_left", card_mod.WIDTH, card_mod.HEIGHT)),
+                    encoding="utf-8")
+                paths = [str(p.resolve()).replace("\\", "/").replace(":", "\\:") for p in (sheet, captions[1])]
+                draw = f"format=gbrp16le,subtitles='{paths[0]}':fontsdir='{paths[1]}',"
             bridge_frames = card_mod.loop_bridge(background, frame0, share, stats, **kw)
             w, h = card_mod.WIDTH, card_mod.HEIGHT
             cmd = ["ffmpeg", "-y", "-hide_banner", "-nostats", "-v", "error",
                    "-i", str(body), "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(card_mod.FPS),
                    "-i", "-", "-i", str(audio),
-                   "-filter_complex", f"[0:v]setsar=1[b];[1:v]{RGB_TO_BT709},setsar=1[c];"
+                   "-filter_complex", f"[0:v]setsar=1[b];[1:v]{draw}{RGB_TO_BT709},setsar=1[c];"
                                       "[b][c]concat=n=2:v=1:a=0[v]",
                    "-map", "[v]", "-map", "2:a", *delivery_args, "-t", f"{total:.3f}", str(output_mp4_path)]
             with open(errors, "wb") as err:
@@ -9216,10 +9267,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 raise RenderError("Loop bridge encode failed: " + errors.read_text(encoding="utf-8", errors="replace")[-600:])
             errors.unlink(missing_ok=True)
         finally:
-            for path in (body, audio, last, first):
+            for path in (body, audio, last, first, Path(f"{stem}_bridge.ass")):
                 path.unlink(missing_ok=True)
         out = {**stats, "variant": card_mod.LOOP_VARIANT, "start_s": round(vo_dur, 3),
                "duration_s": card_mod.LOOP_SECONDS, "text": stats.get("text")}
+        if any(words):
+            out["label"] = next(w for w in words if w)
+        out["incoming_s"] = round(incoming / VIDEO_FPS, 4)   # when the Reel's first picture starts to show
         if fallback:
             out["still_fallback"] = fallback   # why the bridge with the push was not used
         if not kw.get("follow") and not follow_dropped and not card_mod.LOOP_LINE:

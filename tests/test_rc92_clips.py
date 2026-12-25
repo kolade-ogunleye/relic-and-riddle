@@ -103,20 +103,19 @@ def test_covers_carry_the_word_and_no_slide_shows_a_frame(tmp_path):
     assert "reconstruction frame" in why and "AI" not in why
 
 
-def test_the_release_holds_an_unlabelled_reconstruction_and_a_frozen_clip(tmp_path):
-    from src.release import clip_checks
+def test_the_release_holds_a_frozen_clip_and_an_earlier_masters_unlabelled_one(tmp_path):
+    from src.release import clip_length_check, screen_label_check
     clip, master = _clip(tmp_path, {"title": "Old Temple"}), tmp_path / "m.mp4"
 
-    def checks(**manifest):
+    def write(**manifest):
         master.with_suffix(".composition.json").write_text(json.dumps({"scenes": {str(clip): "x"}, **manifest}),
                                                            encoding="utf-8")
-        return {c["name"]: c["status"] for c in clip_checks(master)}
-    assert checks() == {"reconstruction_label": "needs_review"}   # composed before the label
-    assert checks(reconstruction_labelled=["footage_01.mp4"]) == {"reconstruction_label": "pass"}
-    both = checks(reconstruction_labelled=["footage_01.mp4"], clips_frozen=["footage_01.mp4"])
-    assert both["clip_length"] == "needs_review"
+    write()   # composed before the label
+    assert [c["status"] for c in screen_label_check(master)] == ["needs_review"] and clip_length_check(master) == []
+    write(clips_frozen=["footage_01.mp4"])
+    assert clip_length_check(master)[0]["status"] == "needs_review"
     clip.with_suffix(".json").write_text(json.dumps({"shows": "real"}), encoding="utf-8")
-    assert checks() == {}
+    assert screen_label_check(master) == []
 
 
 @needs_ffmpeg
@@ -145,7 +144,7 @@ def test_a_composed_reel_labels_the_clip_for_its_whole_time_in_its_window(tmp_pa
     vc.VideoComposer().compose_video([photos[0], clip, photos[1]], voice, bed, words, 4.0, master,
                                      durations=[1.5, 1.5, 1.0])
     manifest = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
-    assert manifest["reconstruction_labelled"] == ["footage_01.mp4"] and manifest["clips_frozen"] == []
+    assert manifest["scene_frames"][1] == [str(clip), 45, 90] and manifest["clips_frozen"] == []
     assert manifest["ai_label_untraced"] == [] and [1.5, 3.0] in manifest["full_image_spans"]
     captions = (tmp_path / "t_master_captions.ass").read_text(encoding="utf-8")
     drawn = [ln for ln in captions.splitlines() if ",ReconBadge,," in ln]

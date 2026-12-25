@@ -48,6 +48,14 @@ between the label and the captions.
   passing close to the camera 7.7 to 9.4 (a false alarm: such a part is refused too). A title that fades in slowly over the picture is **not** seen by this check.
 - **Title, text, mark, presenter:** one vision call, only with `--look`. It has not been run on a real clip.
 
+## The last second
+
+A Reel ends on a one-second loop bridge that holds the last picture and fades into the first. Until the review of 25
+December neither word was drawn on it. Now the badge stands on every bridge frame that shows its picture (a labelled first
+picture's from the frame it starts to show). Two different words cannot share the corner: then no bridge is drawn.
+The release looks for each word on the master's own frames (`src/label_frames.py`); the composition record says only which
+picture is on which frames. A master made before this has no such record, and its bridge is not checked.
+
 ## Share-alike
 
 A video made with a CC BY-SA clip must itself be CC BY-SA 4.0, and our sound cannot be. The ruling of 25 December is that

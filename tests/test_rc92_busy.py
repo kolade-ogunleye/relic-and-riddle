@@ -3,6 +3,7 @@ commons._get since 87b6283a. No run, review or post may fail for it: every calle
 client and a stand-in network."""
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -59,6 +60,8 @@ def net(monkeypatch):
     monkeypatch.setattr(commons.time, "sleep", lambda s: None)
     monkeypatch.setattr(commons, "_search_rests_until", {})
     monkeypatch.setattr(commons, "_ANCHORS", {})
+    monkeypatch.setattr(free_evidence, "_waited_at", None)
+    monkeypatch.setattr(fact_sheet, "_unanswered", {})
     return state
 
 
@@ -83,7 +86,6 @@ def _reconfirm(tmp_path):
 
 CALLERS = {
     "research: the article search": (lambda t: free_evidence.find_article("Pavlopetri"), None),
-    "research: every quote": (lambda t: free_evidence.quotes_for(TOPIC, ["pavlopetri"]), ([], [])),
     "the category search": (lambda t: commons.find_categories("Pavlopetri"), []),
     "the anchor of a widened search": (lambda t: commons.topic_anchor(TOPIC), None),
     "a line's pictures": (_beat_images, []),
@@ -148,6 +150,129 @@ def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch)
     assert made == [A] and drafted == [True]                    # the subject's own article was read
 
 
+# ------------------------------------------------------------------------------------ the subject's own article
+class Clock:
+    """commons' and free_evidence's time: a sleep moves it."""
+
+    def __init__(self):
+        self.now, self.slept = 1000.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+    def time(self):
+        return self.now
+
+
+@pytest.fixture
+def research(world, net, monkeypatch):
+    """Real research (fact_sheet.build) whose search for the subject's article is too busy until `answers` rests have
+    passed; other evidence gives a model two facts, which alone is "too few"."""
+    from src import free_llm
+    clock, state = Clock(), SimpleNamespace(answers=99, sheets=0)
+    with world.db._conn() as conn:   # names a subject can be told by
+        for tid, title in ((A, "Pavlopetri"), (B, "Derinkuyu"), ("03_topic", "Sigiriya")):
+            conn.execute("UPDATE topics SET title = ? WHERE id = ?", (title, tid))
+    monkeypatch.setattr(commons, "time", clock)
+    monkeypatch.setattr(free_evidence, "time", clock)
+    monkeypatch.setattr(free_llm, "enabled", lambda: True)
+    monkeypatch.setattr("src.script_engine._ready", lambda: True)
+    monkeypatch.setattr(free_evidence, "fetch_openalex_scholarly_evidence", lambda *a, **k: ([
+        {"url": "https://doi.org/10.1/x", "title": "T", "quote": "Topic 1 is old and it is near the sea.", "tier": 1,
+         "fetch": "openalex"}], [{"title": "T", "url": "https://doi.org/10.1/x"}]))
+
+    def get(url, params=None, **k):
+        net.asked.append((url, dict(params or {})))
+        long = [s for s in clock.slept if s > 500]
+        if commons._searches(params) and len(long) < state.answers:
+            return Answer(BUSY)
+        return Answer({"query": {"search": [{"title": str((params or {}).get("srsearch") or "")}], "pages": {
+            "1": {"title": "Pavlopetri", "extract": "Pavlopetri was built in 1450 by twelve men in a winter. " * 3}}}})
+    monkeypatch.setattr(commons.requests, "get", get)
+
+    def draft(*a, **k):
+        state.sheets += 1
+        raise fact_sheet.FactStarvedTopicError("only 2 verified facts")
+    monkeypatch.setattr(free_llm, "call", draft)
+    state.waits = lambda: [s for s in clock.slept if s > 500]
+    return state
+
+
+def test_the_night_never_marks_a_topic_for_a_search_that_did_not_answer(world, research, monkeypatch):
+    """The delta review: the little other evidence gave the 7-day "too few facts" mark: a busy answer kept as "nothing
+    found"."""
+    for tid in (A, B):
+        world.pictures(tid)
+    monkeypatch.setattr("src.visual_engine.VisualEngine.get_scene_sequence", lambda self, t: ["x"])
+    rang = []
+    main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: rang.append(a)))
+    assert research.sheets == 0 and rang == [] and len(research.waits()) == 1       # one wait a night, not one a topic
+    for tid in (A, B):
+        assert not fact_sheet.rebuild_refused_recently(tid) and not world.state(tid).failed
+    research.answers = 1                                                              # the search answers now: judged
+    commons._search_rests_until.clear()
+    main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: rang.append(a)))
+    assert research.sheets and fact_sheet.rebuild_refused_recently(A)
+
+
+def _researching(world, monkeypatch):
+    from src.script_engine import ScriptEngine
+    tried, made = [], []
+
+    def produce(topic, run_id, *a, **k):
+        tried.append(topic["id"])
+        engine = ScriptEngine.__new__(ScriptEngine)
+        engine._sheets, engine._starved, engine._report = {}, {}, lambda *a: None
+        engine._sheet(topic)
+        if topic["id"] in engine._starved:
+            raise engine._starved[topic["id"]]
+        made.append(topic["id"])
+        return {"status": "simulated", "run_id": run_id, "topic_id": topic["id"]}
+    coordinator = _run(world, monkeypatch, [], [])
+    coordinator._produce_and_publish = produce
+    return coordinator, tried, made
+
+
+def test_a_run_never_sets_a_topic_aside_for_a_search_that_did_not_answer(world, research, monkeypatch):
+    from src import notifications
+    for tid in (A, B):
+        world.pictures(tid)
+    coordinator, tried, made = _researching(world, monkeypatch)
+    result = coordinator.run_cycle(None, dry_run=True)
+    assert result["status"] == main.WAITED and sorted(tried) == [A, B] and made == []   # each once, never in a circle
+    assert len(research.waits()) == 1
+    assert {world.db.get_topic_by_id(t)["status"] for t in (A, B)} == {"queued"}
+    [item] = [i for i in notifications.open_items(world.db) if i["dedupe_key"] == main.RESEARCH_WAIT]
+    assert "whose search does not answer just now" in item["body"] and "HTTP 429" not in item["body"]
+
+
+def test_a_run_goes_on_with_a_topic_that_needs_no_search(world, research, monkeypatch):
+    for tid in (A, B):
+        world.pictures(tid)
+    world.db.bump_topic(A)
+    monkeypatch.setattr(fact_sheet, "_rechecked_cards", lambda *a: None)
+    with world.db._conn() as conn:
+        conn.execute("UPDATE topics SET title = 'Topic 2' WHERE id = ?", (B,))         # as its fact sheet names it
+    world.facts(B)
+    coordinator, tried, made = _researching(world, monkeypatch)
+    coordinator.run_cycle(None, dry_run=True)
+    assert tried == [A, B] and made == [B] and world.db.get_topic_by_id(A)["status"] == "queued"
+
+
+def test_a_search_that_answers_after_its_rest_is_used(world, research, monkeypatch):
+    research.answers = 1
+    assert free_evidence.subject_article("Topic 1") == "Topic 1" and len(research.waits()) == 1
+    commons._search_rests_until.clear()
+    research.answers = 99
+    with pytest.raises(free_evidence.SearchUnanswered):
+        free_evidence.subject_article("Topic 2")
+    assert len(research.waits()) == 1                                                 # it has waited already
+
+
 # ------------------------------------------------------------------------------------------------ a day waits for it
 @pytest.fixture
 def busy_run(world, monkeypatch):
@@ -209,6 +334,62 @@ def test_nothing_else_waits_for_it(busy_run, world):
     assert made == [B] and clock["passed"] == timedelta(0)
     assert coordinator.run_cycle(A, dry_run=True, named=True)["status"] == "not_ready"
     assert clock["passed"] == timedelta(0)                              # a topic asked for by name: answered at once
+
+
+def test_after_the_wait_the_run_chooses_from_the_queue_as_it_is_then(busy_run, world, monkeypatch):
+    """The delta review: the choice used the queue from before the wait, so a topic dropped meanwhile was made and a
+    bumped one was not seen."""
+    coordinator, made, asked, _ = busy_run(1)
+    first, second, third = [t["id"] for t in world.db.ranked_topics()]
+    wait = main._wait_for_search
+
+    def meanwhile(owner, rests):
+        world.db.archive_topics([first], "Drop")
+        world.db.bump_topic(third)
+        wait(owner, rests)
+    monkeypatch.setattr(main, "_wait_for_search", meanwhile)
+    coordinator.run_cycle(None, dry_run=True)
+    assert made == [third] and asked == [first, third]
+    assert world.db.get_topic_by_id(first)["status"] == "archived"
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_a_pause_during_the_wait_ends_the_daily_run_and_no_other(busy_run, world, monkeypatch, scheduled):
+    from src import control
+    coordinator, made, _, _ = busy_run(1)
+    coordinator.scheduled = scheduled
+    monkeypatch.setattr(main, "_wait_for_search", lambda owner, rests, real=main._wait_for_search: (
+        real(owner, rests), world.db.set_setting(control.PAUSED_KEY, "true")))
+    result = coordinator.run_cycle(None, dry_run=True)
+    assert (result["status"], len(made)) == (("paused", 0) if scheduled else ("simulated", 1))
+
+
+def test_the_daily_run_tells_its_worker_that_it_is_the_daily_run():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert 'extra=extra if manual else ["--scheduled", *(extra or [])]' in source
+    assert 'coordinator.scheduled = getattr(args, "scheduled", False)' in source
+
+
+def test_the_waiting_item_closes_however_the_wait_ends(busy_run, world, monkeypatch):
+    from src import notifications
+    coordinator, _, _, _ = busy_run(1)
+
+    def died(owner, rests, real=main._wait_for_search):
+        real(owner, rests)
+        assert notifications.has_open(world.db, main.SEARCH_WAIT_ITEM)
+        raise RuntimeError("the database went away")
+    monkeypatch.setattr(main, "_wait_for_search", died)
+    with pytest.raises(RuntimeError):
+        coordinator.run_cycle(None, dry_run=True)
+    assert not notifications.has_open(world.db, main.SEARCH_WAIT_ITEM)
+
+
+def test_the_item_of_a_process_that_died_closes_at_the_next_start(world):
+    from src import notifications
+    notifications.post(world.db, notifications.INFO, main.SEARCH_WAIT_ITEM, "Waiting for Commons", "x", emoji="🖼")
+    coordinator = SimpleNamespace(db=world.db, topic_engine=None)
+    main._report_interrupted(coordinator, SimpleNamespace(notify=lambda *a, **k: None))
+    assert not notifications.has_open(world.db, main.SEARCH_WAIT_ITEM)
 
 
 # ------------------------------------------------------------------------------------------------ the idea search

@@ -55,15 +55,44 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 20) -> reques
     return commons._get(url, params=params, timeout=timeout, max_wait=30)
 
 
-def find_article(query: str) -> Optional[str]:
+class SearchUnanswered(RuntimeError):
+    """Wikipedia's search did not answer for the subject's own article (too busy, no network): whether there is one is
+    not known, which is never "nothing found". fact_sheet.ensure and the nightly pass leave the topic for later."""
+
+
+WIKIPEDIA = "en.wikipedia.org"
+_waited_at: float | None = None   # time.monotonic() of this process's last wait for that search
+WAIT_AGAIN_SECONDS = 6 * 3600   # so one run, or one night, waits once, however many topics it asks about
+
+
+def subject_article(query: str) -> str | None:
+    """find_article for the subject itself. While the search is too busy its rest (commons.SEARCH_BUSY_REST, 10 minutes)
+    is waited out once, and it is asked again; still no answer raises SearchUnanswered."""
+    global _waited_at
+    try:
+        return find_article(query, required=True)
+    except SearchUnanswered:
+        rest = commons.search_rest_seconds(WIKIPEDIA)
+        if not rest or (_waited_at is not None and time.monotonic() - _waited_at < WAIT_AGAIN_SECONDS):
+            raise
+        _waited_at = time.monotonic()
+        log.info("Wikipedia's search is too busy; asked again for %r in %d s.", query, rest)
+        time.sleep(rest + 1)
+        return find_article(query, required=True)
+
+
+def find_article(query: str, required: bool = False) -> Optional[str]:
     """The first article Wikipedia's search finds, or None: also when the search does not answer (it was too busy on 25
-    December 2026), so research goes on without that article. Only a 429 goes through: the topic then waits (rc89)."""
+    December 2026), so research goes on without that article; `required`: then SearchUnanswered. A 429 always goes
+    through: the topic waits (rc89)."""
     try:
         data = _get(WIKI_API, {"action": "query", "list": "search", "srsearch": query, "srlimit": 3,
                                "format": "json"}).json()
     except commons.RateLimited:
         raise
     except requests.RequestException as e:
+        if required:
+            raise SearchUnanswered(f"Wikipedia's search did not answer for {query!r}: {e}") from e
         log.warning("Wikipedia's search did not answer for %r (%s); going on without an article for it.", query, e)
         return None
     hits = data.get("query", {}).get("search", [])
@@ -284,7 +313,7 @@ def _subject_articles(topic: dict) -> list[str]:
                        for s in topic.get("sources") or []) if t]
     if own:
         return list(dict.fromkeys(own))
-    hit = find_article(topic_subject.subject_query(topic))
+    hit = subject_article(topic_subject.subject_query(topic))
     return [hit] if hit and topic_subject.is_subject_title(hit, topic) else []
 
 

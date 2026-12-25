@@ -113,3 +113,10 @@ The reviewer's 14-day simulation, run again on the merged code (35 synthetic que
 | Picture searches, night + run start | 716 + 840 | 367 + 635 |
 | Messages in Needs you | 240 | 4 |
 | Queues where the gate falls behind on an empty day | | 0 |
+
+## Waiting for a search that is too busy: the limit on the daily run's time
+
+A day with nothing ready waits for Commons' search at most 35 minutes, and research waits once more, at most 10, when
+Wikipedia's search for the subject's own article is too busy: 45 minutes together, before about 90 minutes of production
+and the review. Production starts at 9:00 Eastern, which leaves the noon slot. **A daily run set later than about 9:55
+Eastern could miss noon on such a day**; the episode would then take the next free slot.

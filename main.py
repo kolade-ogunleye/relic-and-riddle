@@ -483,6 +483,7 @@ class PipelineCoordinator:
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
         self.schedule_posts = schedule_posts
         self.only_promoted = False  # a dry-run daemon: booked posts fire only for runs promoted with "Post for real"
+        self.scheduled = False   # the daily run (--scheduled): a Pause stops it while it still waits for a topic
         self.runs_dry: bool | None = None  # this process's own mode (BOT_RUNS_DRY, --dry-run), set at its start
         self.paid_voice_in_dry_run = False  # `--paid-voice`: this dry run may use ElevenLabs
         self.paid_motion_in_dry_run = False  # `--paid-motion`: this dry run may buy a motion clip
@@ -620,24 +621,39 @@ class PipelineCoordinator:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             from src import topic_intake
             ranked, intake = topic_intake.choose(ranked)
-            waits: set = set()
-            if hold:   # those that can be made without research first, each order kept
-                waits = {t["id"] for t in ranked if needs_research(t, deep=deep_only)}
-                ranked = [t for t in ranked if t["id"] not in waits] + [t for t in ranked if t["id"] in waits]
+            from src.fact_sheet import unanswered
+            not_known = unanswered()   # rc92: Wikipedia's search did not answer for these in this very run
+
+            def last(rows: list) -> tuple[list, set]:
+                """(rows, ids that wait): those that can be made without research first, each order kept."""
+                wait = {t["id"] for t in rows if (hold or t["id"] in not_known) and needs_research(t, deep=deep_only)}
+                return [t for t in rows if t["id"] not in wait] + [t for t in rows if t["id"] in wait], wait
+            ranked, waits = last(ranked)
+            if hold:
                 log.info("Wikimedia holds us until %s UTC: %d of %d topics need research and go last.",
                          hold.strftime("%d %b %H:%M"), len(waits), len(ranked))
             with choosing():
                 topic = first_ready(ranked, skipped=skipped)
                 give_up = datetime.now(UTC) + SEARCH_WAIT_LIMIT
-                for _ in range(SEARCH_WAITS):   # rc92: only a day that would end empty waits, and only for this
-                    rests = search_rests()
-                    if topic is not None or rests is None or rests > give_up:
-                        break
-                    _wait_for_search(self, rests)
-                    ranked, intake = topic_intake.choose(ranked)
-                    skipped.clear()
-                    topic = first_ready(ranked, skipped=skipped)
-                notifications.resolve(self.db, SEARCH_WAIT_ITEM)
+                try:
+                    for _ in range(SEARCH_WAITS):   # rc92: only a day that would end empty waits, and only for this
+                        rests = search_rests()
+                        if topic is not None or rests is None or rests > give_up:
+                            break
+                        _wait_for_search(self, rests)
+                        if self.scheduled and is_paused(self.db):
+                            return {"status": "paused", "topic_id": None, "reason": (
+                                "production was paused while the daily run waited for Commons; nothing was made")}
+                        held_out.clear()   # the queue as it is now: a topic may have been dropped, bumped or added
+                        asked = set(notifications.version_waits(self.db).values())
+                        ranked, intake = topic_intake.choose([
+                            t for t in self.db.ranked_topics(held_out=held_out)
+                            if not (t["id"] in asked and t.get("status") == "in_production")])
+                        ranked, waits = last(ranked)
+                        skipped.clear()
+                        topic = first_ready(ranked, skipped=skipped)
+                finally:
+                    notifications.resolve(self.db, SEARCH_WAIT_ITEM)
             # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28).
             # rc92: only of a topic that was in the queue or that you bumped; what a waiting one needs is on Queue
             failed = [(t, why) for t, why in skipped if t["id"] not in intake or intake[t["id"]].ready
@@ -658,7 +674,7 @@ class PipelineCoordinator:
                                  + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else "")
                                  + (" Commons' picture search was too busy just now." if search_rests() else ""))
             if topic["id"] in waits:   # every topic with photos ready needs research
-                return self._waits_for_research(hold)
+                return self._waits_for_research(hold or not_known[topic["id"]])
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
@@ -856,11 +872,13 @@ class PipelineCoordinator:
         (`resumed`), or a documentary. A version's and a Re-render's item is the run's own, with the button that asks
         for the same again: the reason and note given stay recorded for that run (improve.operator_feedback)."""
         when = until_words(until)
+        from src.fact_sheet import research_hold, unanswered
+        slow = ("whose search does not answer just now" if unanswered() and not research_hold() else
+                "which asked us to slow down (HTTP 429)")
         if topic is None:
             head = "This run waits for Wikimedia"
             what = (f"It waits until <b>{when}</b>. Every queued topic with its photos ready still "
-                    "needs its facts researched on Wikipedia, which "
-                    "asked us to slow down (HTTP 429). Nothing was made or spent, and every topic keeps its place.")
+                    f"needs its facts researched on Wikipedia, {slow}. Nothing was made or spent, and every topic keeps its place.")
             then = ("It is not tried again by itself today: the next daily run after that time makes it, or start one "
                     "from Queue then.")
         else:
@@ -869,7 +887,7 @@ class PipelineCoordinator:
                 + " waits for Wikimedia"
             name = html.escape(short_title(topic.get("title") or topic["id"]))
             what = (f"It waits until <b>{when}</b>. <b>{name}</b> needs its facts researched "
-                    "on Wikipedia, which asked us to slow down (HTTP 429). Nothing was set aside.")
+                    f"on Wikipedia, {slow}. Nothing was set aside.")
             then = ("It is not tried again by itself: tap 🔁 then." + ("" if resumed else " The reason and note you gave are "
                     "kept, and this try does not count as a new version.") if again else
                     "It is not tried again by itself: ask for it again then.")
@@ -10132,6 +10150,7 @@ def _report_interrupted(coordinator, bot) -> None:
     except Exception as e:  # noqa: BLE001 - never stops startup; /queue requeue still restores it
         log.warning("Could not release topics whose new version never started: %s", e)
     try:
+        notifications.resolve(coordinator.db, SEARCH_WAIT_ITEM)   # rc92: the run that waited ended with its process
         stale = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
     except Exception as e:
         log.warning("Could not reconcile interrupted runs: %s", e)
@@ -10492,8 +10511,8 @@ SEARCH_WAIT_ITEM = "commons-search-busy"
 
 
 def _wait_for_search(owner, rests: datetime) -> None:
-    """Until Commons' search may be asked again, in short sleeps, so a cancelled worker stops at once; said once, as an
-    item that does not ring and closes when the choice is made."""
+    """Until Commons' search may be asked again; said once, as an item that does not ring and closes when the choice is
+    made. No run exists yet, so there is nothing to cancel meanwhile; a Pause ends the daily run after the wait."""
     log.info("No topic is ready and Commons' search is too busy; chosen again at %s UTC.", rests.strftime("%H:%M"))
     try:
         _notice(owner, "🖼 <b>Waiting for Commons</b>\n\nIts picture search is too busy just now, and no topic is ready "
@@ -10501,9 +10520,7 @@ def _wait_for_search(owner, rests: datetime) -> None:
                 key=SEARCH_WAIT_ITEM, replace=True)
     except Exception as e:  # noqa: BLE001 - a notice never costs the run
         log.warning("Could not say that the run waits: %s", e)
-    from src.operator_jobs import checkpoint
     while (left := (rests - datetime.now(UTC)).total_seconds()) > -1:   # a second past its end
-        checkpoint()
         time.sleep(min(5.0, left + 1.1))
 
 
@@ -10557,8 +10574,9 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
     from src import fact_sheet
-    from src.commons import RateLimited
     from src import topic_intake
+    from src.commons import RateLimited
+    from src.free_evidence import SearchUnanswered
     said = False
     for t in prebuild_candidates(db, 3, waiting=topic_intake.SHEETS_PER_NIGHT):
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
@@ -10575,6 +10593,9 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
                 fact_sheet.build(t)   # missing, stale, or about something else (L2)
             notifications.resolve(db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
         except Exception as e:
+            if isinstance(e, SearchUnanswered):   # rc92: not known, so nothing is recorded and nothing is said
+                log.info("Fact sheet pre-build left for another night: %s: %s", t["id"], e)
+                continue
             if isinstance(e, RateLimited) and fact_sheet.research_hold():
                 log.info("Fact sheet pre-build stopped at %s: %s", t["id"], e)
                 said = True
@@ -10767,6 +10788,7 @@ def main(argv=None) -> int:
     )
     run_p.add_argument("--require-live", action="store_true", help="Enforce production preflight credentials check")
     run_p.add_argument("--run-id", help="Re-use existing run directory to re-render without re-synthesizing voiceover")
+    run_p.add_argument("--scheduled", action="store_true", help="The daily run: a Pause stops it while it waits")
     run_p.add_argument("--background-polling", action="store_true", help="Tell bot that supervisor is polling getUpdates")
     run_p.add_argument("--result-file", help="Write the outcome here as JSON (the daemon's worker contract)")
     run_p.add_argument("--regenerate-from", help="A run whose review asked to Regenerate: its reason guides this run")
@@ -10865,6 +10887,7 @@ def main(argv=None) -> int:
             coordinator = PipelineCoordinator(schedule_posts=True) if args.schedule_posts else PipelineCoordinator()
             coordinator.paid_voice_in_dry_run = args.paid_voice
             coordinator.paid_motion_in_dry_run = args.paid_motion
+            coordinator.scheduled = getattr(args, "scheduled", False)
             if getattr(args, "background_polling", False):
                 coordinator.telegram_bot.background_polling = True
             refused = apply_reuse_options(coordinator, args)
@@ -10991,7 +11014,7 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "facts":
-        from src import fact_sheet
+        from src import fact_sheet, free_evidence
         db = PipelineDatabase()
         topics = [db.get_topic_by_id(args.topic_id)] if args.topic_id else prebuild_candidates(db, args.next)
         for t in topics:
@@ -11005,6 +11028,9 @@ def main(argv=None) -> int:
                 return 1
             try:
                 sheet = fact_sheet.build(t)
+            except free_evidence.SearchUnanswered as e:   # rc92: not known; nothing is recorded
+                print(f"{t['id']}: {e}")
+                continue
             except fact_sheet.OffSubjectSheetError as e:
                 fact_sheet.note_rebuild_refused(t["id"], str(e))
                 print(f"{t['id']}: {e}")
@@ -11439,7 +11465,8 @@ def main(argv=None) -> int:
                     extra = ["--topic-id", second["topic"]]
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
-                    result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING, extra=extra,
+                    result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
+                                           extra=extra if manual else ["--scheduled", *(extra or [])],
                                            resume=resume)  # supervised against this process's database
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):

@@ -167,6 +167,8 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
                 except PoolBusy:   # the first pass searched: a made search, never one the busy pool stopped
                     cuts.append("the photo set was busy")
                     print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
+        if commons.search_rest_seconds():   # the category lookup reads a failed search as no category (find_categories)
+            cuts.append("Commons' search was too busy")
         if "downloads" in mode and mode["downloads"]["made"] >= mode["downloads"]["left"]:
             cuts.append("the download cap was reached")
         if cuts:

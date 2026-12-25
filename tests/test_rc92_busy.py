@@ -247,3 +247,18 @@ def test_an_idea_skipped_while_the_search_writes_stays_skipped(db, tmp_path, mon
     proposer.propose(db)
     skips[0].join(30)
     assert read(db) == {} and tasks == ["topic_proposals"]
+
+
+# ------------------------------------------------------------------------------------------------ a cut search
+def test_a_busy_category_lookup_is_a_search_cut_short(world, net, monkeypatch):  # noqa: F811
+    """commons.find_categories reads a search that did not answer as "no category": the set was marked searched to the
+    end and rested a month, and the topic was remembered as without a category."""
+    from scripts import fetch_commons_images as fetch
+
+    from src.topic_intake import SEARCH_COMPLETE
+    monkeypatch.setattr(fetch, "search", lambda *a, **k: [])
+    monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
+    spec = {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "exclude": ["film"], "museums": False}
+    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, False, assets_dir=world.assets)
+    assert net.asked and commons.search_rest_seconds()
+    assert not credits.load_credits(world.assets / "t0").get(SEARCH_COMPLETE) and commons._ANCHORS == {}

@@ -9965,11 +9965,11 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         from src.local_time import show_labelled
         when = show_labelled(receipt["next_at"]) if receipt.get("next_at") else "its next check"
         if receipt.get("interrupted"):   # a restart or power loss cut the deployment short; no check ran to a stop
-            text = (f"↩️ <b>Version {tag} was not installed</b>: a restart cut it short. {running} runs. "
-                    f"It is tried again after {html.escape(when)}.")
+            text = (f"↩️ <b>Version {tag} is not installed yet</b>: a restart or a power loss cut it short. The bot is "
+                    f"back on {running}. It is tried again after {html.escape(when)}.")
         else:
-            text = (f"↩️ <b>Version {tag} was not installed</b>: its check could not finish. {running} runs. "
-                    f"It is tried again after {html.escape(when)}.")
+            text = (f"↩️ <b>Version {tag} is not installed yet</b>: its check could not finish. The bot is back on "
+                    f"{running}. It is tried again after {html.escape(when)}.")
         quiet = True
     elif receipt.get("outcome") in ("rolled_back", "rejected", "paused"):
         # Only a receipt without "retry" is a refusal. "paused": the deployer's check could not finish 6 times in a
@@ -9977,10 +9977,11 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         where = "is back on" if receipt.get("outcome") == "rolled_back" else "stays on"
         reason = html.escape(str(receipt.get("reason") or "its checks failed")[:400])
         if receipt.get("retry") and receipt.get("unrecorded"):
-            after = "Its try could not be recorded, so it waits: /deploy tries it again, or a newer one replaces it."
+            after = ("Its try could not be recorded, so it is paused, not refused: /deploy tries it again, or a newer "
+                     "one replaces it.")
         elif receipt.get("retry"):
-            after = (f"Its check could not finish {receipt.get('attempt')} times in a row, so it waits: /deploy tries "
-                     "it again, or a newer one replaces it.")
+            after = (f"Its check could not finish {receipt.get('attempt')} times in a row, so it is paused, not "
+                     "refused: /deploy tries it again, or a newer one replaces it.")
         else:
             after = "It is not tried again."
         head = "is paused" if receipt.get("outcome") == "paused" else "was not installed"

@@ -45,6 +45,10 @@ def test_a_reader_beside_the_writer_sees_the_whole_status_or_none(runner, tmp_pa
                     break
                 except PermissionError:
                     REAL_SLEEP(0.001)
+        # the last one stays: a reader that never got its turn between a delete and the next write reads it now
+        until = time.monotonic() + 30
+        while 10 not in seen and time.monotonic() < until:
+            REAL_SLEEP(0.001)
     finally:
         stop.set()
         reader.join()

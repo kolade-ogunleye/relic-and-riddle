@@ -342,7 +342,8 @@ def test_the_upload_wizard_offers_no_public_domain_button():
 
     from src import image_upload, telegram_bot
     source = inspect.getsource(telegram_bot)
-    assert '["CC0", "CC BY 4.0"]' in source and '"CC BY-SA 4.0"]' not in source and '"CC BY 4.0", "Public domain"' not in source
+    assert '["CC0", "CC BY 4.0"]' in source and '"CC BY-SA 4.0"]' not in source
+    assert '"CC BY 4.0", "Public domain"' not in source
     assert "free worldwide" in image_upload.PROMPTS["licence"]
 
 

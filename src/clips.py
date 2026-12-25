@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from .atomic_files import write_json
 from .credits import sha256_file
 from .encoding import BT709_FLAGS, X264_THREADS, to_bt709
-from .footage import ENLARGE_MAX, REAL, RECONSTRUCTION, SEGMENT_SECONDS, probe, share_alike_problem, shows
+from .footage import ENLARGE_MAX, REAL, RECONSTRUCTION, SEGMENT_SECONDS, clip_licence_problem, probe, shows
 
 SECONDS = (3.0, 12.0)      # shorter reads as a flash; longer than any line it could stand under
 CUT_SCORE = 6.0            # ffmpeg scdet: on the clips measured hard cuts score 14 and more, a title's flash 7.5 and
@@ -111,8 +111,9 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
         seconds: float = SEGMENT_SECONDS, ask: bool = False) -> Path:
     """The segment `start` to `start` + `seconds` of `original`, its `window` (x, y, width, height) only, silent, with
     its still and record beside it. Raises Refused when it may not be used; nothing is left behind then."""
-    if share_alike_problem(record):
-        raise Refused(share_alike_problem(record))
+    refused = clip_licence_problem(record)
+    if refused:
+        raise Refused(refused)
     info = probe(original)
     x, y, w, h = window
     if not SECONDS[0] <= seconds <= SECONDS[1]:

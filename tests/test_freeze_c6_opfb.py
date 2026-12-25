@@ -81,7 +81,8 @@ def _plan_fixture(tmp_path, monkeypatch, picks, notes, n_clips=1):
         c = tmp_path / f"footage_{k + 1:02d}.mp4"
         c.write_bytes(b"0")
         Image.new("RGB", (10, 10)).save(c.with_suffix(".jpg"))
-        c.with_suffix(".json").write_text(json.dumps({"place_specific": True}), encoding="utf-8")
+        c.with_suffix(".json").write_text(json.dumps({"place_specific": True, "license": "Public domain"}),
+                                          encoding="utf-8")
         clips.append(c)
     beats = [{"start": i * 3.0, "end": (i + 1) * 3.0, "text": t}
              for i, t in enumerate(("Why does Roman concrete endure", "At the Pantheon in Rome",

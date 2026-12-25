@@ -1,5 +1,5 @@
-"""rc92 review, H1 and M3: a picture that needs a word on screen carries it on every frame it shows on, the loop bridge's
-second included, and the release reads that from the master's own frames.
+"""rc92 review, H1 and M3: a picture that needs a word on screen carries it on every frame it shows on, the loop
+bridge's second included, and the release reads that from the master's own frames.
 
 Before: the Reel's last picture ran on through the one-second loop bridge without its word (a reconstruction, and every
 AI picture that ended a Reel), and the release check believed the composition record's claim that the word was drawn."""

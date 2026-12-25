@@ -230,7 +230,7 @@ def test_a_cut_a_title_and_a_wrong_part_are_refused_and_leave_nothing(tmp_path, 
 
 # ---------------------------------------------------------------- placement
 def test_a_clip_never_freezes_and_a_context_clip_needs_its_place_or_time():
-    strong = {"segment": {"seconds": 4}, "seconds": 4.0, "match": "strong"}
+    strong = {**BY, "segment": {"seconds": 4}, "seconds": 4.0, "match": "strong"}
     assert footage.placement_problem(strong, "A line.", 4.0) == ""
     assert "shorter than its line" in footage.placement_problem(strong, "A line.", 4.4)
     context = {**strong, "match": "context", "line_names": ["Thebes"]}
@@ -240,7 +240,8 @@ def test_a_clip_never_freezes_and_a_context_clip_needs_its_place_or_time():
     assert footage.placement_problem(rome, "In ROME, they built it.", 3) == ""
     assert "context clip" in footage.placement_problem(rome, "The chrome shone.", 3)   # whole words only
     assert "context clip" in footage.placement_problem({**strong, "match": None}, "Thebes.", 3)   # not said: context
-    assert footage.placement_problem({"title": "an old record"}, "Any line.", 4.5) == ""
+    assert footage.placement_problem({"title": "an old record", "license": "Public domain"}, "Any line.", 4.5) == ""
+    assert "licence" in footage.placement_problem({**strong, "license": "CC BY-NC 4.0"}, "A line.", 3)
 
 
 def test_the_planner_keeps_the_placement_rules(tmp_path, monkeypatch):
@@ -249,7 +250,7 @@ def test_the_planner_keeps_the_placement_rules(tmp_path, monkeypatch):
     for k in range(4):
         stills.append(tmp_path / f"s{k}.jpg")
         Image.new("RGB", (10, 10)).save(stills[-1])
-    base = {"segment": {"seconds": 6}, "seconds": 6.0}
+    base = {**BY, "segment": {"seconds": 6}, "seconds": 6.0}
     named = _clip(tmp_path / "f", {**base, "match": "context", "line_names": ["Thebes"]}, "footage_01.mp4")
     short = _clip(tmp_path / "f", {**base, "match": "strong", "seconds": 2.0}, "footage_02.mp4")
     good = _clip(tmp_path / "f", {**base, "match": "strong"}, "footage_03.mp4")
@@ -271,7 +272,7 @@ def test_a_share_alike_clip_is_never_used_and_a_cc_by_clip_is(tmp_path, monkeypa
     record, window = {"id": "x1", "match": "strong", **BY}, (200, 0, 800, 720)
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")
     monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # the photos' setting changes nothing here
-    with pytest.raises(clips.Refused, match="CC BY 4.0 clip can be used"):
+    with pytest.raises(clips.Refused, match="A CC BY 4.0, CC0 or public-domain clip can be used"):
         clips.cut(film, {**record, **SA}, folder, 0.0, window, 4.0)
     made = clips.cut(film, record, folder, 0.0, window, 4.0)
     rec = json.loads(made.with_suffix(".json").read_text(encoding="utf-8"))
@@ -292,15 +293,15 @@ def test_a_share_alike_clip_is_never_used_and_a_cc_by_clip_is(tmp_path, monkeypa
 
 
 def test_the_film_sheet_and_the_release_refuse_a_share_alike_clip(tmp_path):
-    from src.release import share_alike_clip_check
+    from src.release import clip_licence_check
     cut = {"id": "x", "segment": {"start_s": 0, "seconds": 6}}
     assert archive_film.complete({**cut, **BY}) and not archive_film.complete({**cut, **SA})
     card = archive_film.card(tmp_path, {"id": "t", "title": "T"}, items=[(_clip(tmp_path, {}), {**cut, **SA})])
-    assert "held: it is CC BY-SA 4.0" in card and "A CC BY 4.0 clip can be used" in card and "only be dropped" in card
-    assert share_alike_clip_check({"assets": [_ledger_asset()]}) == []
-    held = share_alike_clip_check({"assets": [_ledger_asset(**SA)]})
-    assert held[0]["status"] == "needs_review" and "CC BY 4.0 clip can be used" in held[0]["detail"][0]
-    assert share_alike_clip_check({"assets": [{**SA, "path": "x/01.jpg"}]}) == []   # photos: not changed here
+    assert "held: its licence is CC BY-SA 4.0" in card and "A CC BY 4.0" in card and "only be dropped" in card
+    assert clip_licence_check({"assets": [_ledger_asset()]}) == []
+    held = clip_licence_check({"assets": [_ledger_asset(**SA)]})
+    assert held[0]["status"] == "needs_review" and "CC BY 4.0, CC0" in held[0]["detail"][0]
+    assert clip_licence_check({"assets": [{**SA, "path": "x/01.jpg"}]}) == []   # photos: not changed here
 
 
 def _ledger_asset(**more) -> dict:
@@ -342,5 +343,45 @@ def test_a_clip_without_its_maker_is_held():
     assert short_caption.credit_of(credits.required_credits({"assets": [nameless]})).problem
     assert credits.rights_gap(nameless) == "author unknown"          # the release's asset_rights holds it
     cut = {"id": "x", "segment": {"start_s": 0, "seconds": 6}, **BY}
-    assert archive_film.complete(cut) and archive_film.missing_fields({**cut, "artist": ""}) == ["artist"]
-    assert archive_film.complete({k: v for k, v in {**cut, "artist": ""}.items() if k != "segment"})   # as before
+    assert archive_film.complete(cut) and "names no maker" in archive_film.held_because({**cut, "artist": ""})
+
+
+CC = "https://creativecommons.org/licenses/"
+
+
+@pytest.mark.parametrize("change, ok", [
+    ({}, True), ({"license": "CC BY 3.0 DE", "license_url": CC + "by/3.0/de/deed.en"}, True),
+    ({"license": "cc by 4.0"}, True), ({"license": "CC0", "license_url": "", "artist": ""}, True),
+    ({"license": "Public domain", "license_url": "", "artist": ""}, True),
+    ({"license": "CC BY-NC 4.0", "license_url": CC + "by-nc/4.0/"}, False),
+    ({"license": "CC BY-ND 4.0", "license_url": CC + "by-nd/4.0/"}, False),
+    ({"license": "cc-by-sa-4.0", "license_url": CC + "by-sa/4.0/"}, False),
+    ({"license": "Attribution-ShareAlike 4.0", "license_url": CC + "by-sa/4.0/"}, False),
+    ({"license": "CC BY 4.0 NC"}, False), ({"license": "CC BY 3.0 ND", "license_url": CC + "by/3.0/"}, False),
+    ({"license": "CC BY 4.0-SA"}, False), ({"license": "CC BY"}, False),
+    ({"license": "CC BY 4.0 / CC BY-SA 4.0"}, False), ({"license": "unverified"}, False), ({"license": ""}, False),
+    ({"license_url": CC + "by-sa/4.0/"}, False), ({"license_url": CC + "by-nc/4.0/"}, False),
+    ({"license_url": CC + "by/3.0/"}, False), ({"license_url": "https://example.com"}, False),
+    ({"license_url": "https://creativecommons.org.evil.example/licenses/by/4.0/"}, False), ({"license_url": ""}, False),
+    ({"artist": ""}, False), ({"artist": "unknown"}, False), ({"artist": "Curated Archive"}, False)])
+def test_one_licence_rule_at_the_cut_the_sheet_the_loader_the_plan_and_the_release(tmp_path, monkeypatch, change, ok):
+    """Review H2. Before: NC, ND, "cc-by-sa-4.0" and a by-sa address were cut and loaded, "CC BY 4.0 NC" passed the
+    release, and a clip without a maker became "Curated Archive"."""
+    from src.release import clip_licence_check
+    record = {"id": "x1", "match": "strong", **BY, **change}
+    assert (footage.clip_licence_problem(record) == "") is ok
+    assert archive_film.complete(record) is ok
+    assert (footage.placement_problem({**record, "segment": {"seconds": 6}}, "A line.", 3) == "") is ok
+    assert (clip_licence_check({"assets": [{**record, "path": "footage_01.mp4"}]}) == []) is ok
+    monkeypatch.setattr(clips, "probe", lambda p: (_ for _ in ()).throw(LookupError("reached the film")))
+    with pytest.raises(LookupError if ok else clips.Refused):
+        clips.cut(tmp_path / "film.mp4", record, tmp_path / "out", 0.0, (0, 0, 800, 720))
+    folder = tmp_path / "assets" / "t" / "footage"
+    _clip(folder, record, "a.mp4")
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr("src.image_rights.rights_held", lambda r: False)
+    monkeypatch.setattr(footage, "probe", lambda p: {"width": 1080, "height": 1920, "duration": 9.0})
+    monkeypatch.setattr(footage, "make_segment", lambda s, i, out: out.write_bytes(b"x") and out)
+    monkeypatch.setattr("src.picture_qa.ingest_problems", lambda p: [])
+    loaded, records = footage.get_curated_footage("t", tmp_path / "work")
+    assert (len(loaded) == 1) is ok and all(r["artist"] != "Curated Archive" for r in records)

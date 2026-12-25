@@ -5,7 +5,7 @@ Real archive film for a topic, found where its rights are stated, held for the o
 (operator, 2026-10-28: Archive.org and Europeana as footage sources; real film over AI motion).
 
   - Internet Archive: films whose own record carries an explicit open licence (public domain mark, CC0, CC BY;
-    never CC BY-SA, footage.SHARE_ALIKE_REFUSED). A collection is never enough: Prelinger's rights
+    never CC BY-SA: footage.clip_licence_problem). A collection is never enough: Prelinger's rights
     page says "While some Prelinger films are in the public domain, many are not". Broadcast captures
     (tvarchive, tvnews) are never taken.
   - Europeana: video whose holder's rights statement is open and whose record links to a file, not a viewing
@@ -333,14 +333,8 @@ def card(assets_dir: Path, topic: dict, ask=None, key: str = "", *, items=None, 
             still = "" if path.with_suffix(".jpg").is_file() else " · no still"
             year = f" · {field(r['year'], 4)}" if r.get("year") else ""
             if not complete(r):   # shown and held: its neighbours stay actionable (TG-G3 review)
-                from .footage import share_alike_problem
-                missing = ", ".join(missing_fields(r))
-                if share_alike_problem(r):
-                    lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: "
-                                 f"{field(share_alike_problem(r), 230)}; it can only be dropped")
-                    continue
-                lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: its record has no "
-                             f"{field(missing, 40)}; it can only be dropped")
+                lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: "
+                             f"{field(held_because(r), 260)}; it can only be dropped")
                 continue
             lines.append(f"{n}. <b>{field(r['title'], 55)}</b> · {field(r['license'], 30)}{still}\n"
                          f"Record {field(r['id'], 40)}{year} · {r.get('duration', 0):.0f} s · {field(who, 45)}\n"
@@ -487,16 +481,16 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
 REQUIRED = ("id", "title", "license", "source_url")
 
 
-def missing_fields(record: dict) -> list[str]:
-    """What a pending film's rights record lacks for its card and its attestation; a hand-picked clip (src/clips.py)
-    also needs its maker and its licence's address, which the credits print."""
-    return [k for k in REQUIRED + (("artist", "license_url") if record.get("segment") else ())
-            if not str(record.get(k) or "").strip()]
+def held_because(record: dict) -> str:
+    """Why a pending film cannot be approved, "" when it can: what its card and its attestation need is missing, or its
+    rights do not let a clip be used (footage.clip_licence_problem)."""
+    from .footage import clip_licence_problem
+    missing = [k for k in REQUIRED if not str(record.get(k) or "").strip()]
+    return f"its record has no {', '.join(missing)}" if missing else clip_licence_problem(record)
 
 
 def complete(record: dict) -> bool:
-    from .footage import share_alike_problem
-    return isinstance(record, dict) and not missing_fields(record) and not share_alike_problem(record)
+    return isinstance(record, dict) and not held_because(record)
 
 
 def clip_words(record: dict) -> str:

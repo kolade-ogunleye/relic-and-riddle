@@ -105,7 +105,8 @@ def test_curated_footage_ingestion(tmp_path, monkeypatch):
     fake_video = curated_dir / "drone_flyover.mp4"
     fake_video.write_bytes(b"dummy_video_bytes")
     (curated_dir / "drone_flyover.json").write_text(
-        json.dumps({"title": "4K Drone Flyover", "uploader": "Boutique Aerials", "license": "Custom License"}),
+        json.dumps({"title": "4K Drone Flyover", "uploader": "Boutique Aerials", "license": "CC BY 4.0",
+                    "license_url": "https://creativecommons.org/licenses/by/4.0/"}),
         encoding="utf-8"
     )
 
@@ -127,7 +128,7 @@ def test_curated_footage_ingestion(tmp_path, monkeypatch):
     assert credits[0]["provider"] == "curated"
 
     line = footage.credit_line(credits)
-    assert "Boutique Aerials (Custom License)" in line
+    assert "Boutique Aerials (CC BY 4.0)" in line
 
     # Test source() picks up curated clips
     topic = {"id": topic_id, "location": {"name": "Derinkuyu"}}

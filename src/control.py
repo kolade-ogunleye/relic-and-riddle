@@ -5499,7 +5499,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     f"<code>{html.escape(form)}</code>\n\n"
                     "Add <code>| shows: real</code> when it films the real thing; without it the clip is shown "
                     "with the word RECONSTRUCTION.\n\n"
-                    "<i>Without its source, licence and licence URL the release gate holds any video using it. Links "
+                    "<i>Without its source, licence, licence URL and author it is not used. Links "
                     "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",
                     [[{"text": "📎 Copy the caption", "copy_text": {"text": form}}], [HOME]])
         if command == "queue":

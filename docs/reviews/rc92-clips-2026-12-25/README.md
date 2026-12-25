@@ -42,6 +42,12 @@ A tall window stands in the middle, with the label and the captions on the pictu
 stands as high as it can with its foot still under the captions. A wide window, for a subject no taller one holds, stands
 between the label and the captions.
 
+## The licence rule
+
+One function, `footage.clip_licence_problem`, at the cut, on the film sheet, in the loader, in the plan and at release. The
+whole licence name must be CC BY with its version (a country code before 4.0), CC0 or public domain. CC BY also needs that
+licence's own creativecommons.org address and the maker's name. "Curated Archive" is no longer put in place of a name.
+
 ## The checks
 
 - **Cuts:** ffmpeg `scdet` at 6. On the clips measured, hard cuts scored 14 to 28, a title's flash 7.5, and a palm

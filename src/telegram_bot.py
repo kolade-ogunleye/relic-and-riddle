@@ -8220,7 +8220,11 @@ class TelegramApprovalBot:
                         finally:
                             staged_path.unlink(missing_ok=True)
                         missing = [k for k in ('source', 'licence', 'licence_url') if k not in rights]
-                        note = '' if not missing else f"\n⚠️ No {', '.join(missing)} given, so the release gate will hold any video using it. Resend with <code>/footage topic | source: URL | licence: CC BY 4.0 | licence_url: URL</code>."
+                        note = '' if not missing else f"\n⚠️ No {', '.join(missing)} given, so no video with it can go out. Resend with <code>/footage topic | source: URL | licence: CC BY 4.0 | licence_url: URL | author: Name</code>."
+                        refused = footage.clip_licence_problem(cand)
+                        if refused and not missing:
+                            note += (f"\n⚠️ It will not be used: {html.escape(refused)}. Resend it with its licence, "
+                                     "its licence_url and <code>| author: Name</code>.")
                         if cand['shows'] != 'real':
                             note += ("\nIt is shown with the word RECONSTRUCTION. If it films the real "
                                      "thing, resend it with <code>| shows: real</code>.")

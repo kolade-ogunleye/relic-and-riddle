@@ -80,7 +80,7 @@ The table in `src/voice_licence.py` records, per provider and tier, whether a na
 - ZDF's leaflet on its Creative Commons clips says a new work made with a CC BY-SA 4.0 clip must be published under CC BY-SA
   4.0 (https://presseportal.zdf.de/fileadmin/zdf_upload/Wissenswertes/210114_creative-commons-clips.pdf). That covers the
   whole video, sound included, and our voice, music and sound effects cannot go out under it.
-- So `footage.share_alike_problem` refuses such a clip and says why; no setting allows one. CC BY 4.0 clips can be used,
+- So `footage.clip_licence_problem` refuses such a clip and says why; no setting allows one. CC BY 4.0 clips can be used,
   with the makers always named.
 
 ## Google Veo 3.1 (Gemini API): retired, not used

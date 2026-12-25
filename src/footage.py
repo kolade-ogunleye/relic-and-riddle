@@ -18,6 +18,7 @@ Rules that keep footage within Meta's originality guidelines and honest:
 
 import json
 import logging
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -133,8 +134,6 @@ FILL = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=
 # picture takes the frame, with the ground only as a margin; a wide window left two thirds of it black).
 ENLARGE_MAX = 1.35
 WINDOW_AIR = 40             # px of picture kept under the lowest caption line, the covers' gap to their type
-SHARE_ALIKE_REFUSED = ("it is {licence}: a video made with it must itself be published under CC BY-SA 4.0, and our "
-                       "voice, music and sound effects cannot be. A CC BY 4.0 clip can be used")
 CLIP_CHANGES = "Shortened, cropped, sound removed."
 WHOLE_CHANGES = "Shortened, sound removed."
 
@@ -308,7 +307,6 @@ def request_undo(folder: Path, token: str) -> bool:
 
 def kept_undos(folder: Path) -> list[str]:
     """The tokens of this folder's kept upload Undos, still owed a run or an expiry message (bot start)."""
-    import re
     saved = folder / UPLOADS
     found = [m.name.partition(".")[0] for m in saved.glob("*.requested")] if saved.is_dir() else []
     return sorted(t for t in found if re.fullmatch(r"[0-9]{13}-[0-9a-f]{12}", t))
@@ -359,11 +357,37 @@ def left_out_note(work_dir: Path) -> str:
     return "🎥 Clip(s) left out: " + "; ".join(f"{r['title']}: {r['why']}" for r in left) if left else ""
 
 
-def share_alike_problem(record: dict[str, Any]) -> str:
-    """Why a CC BY-SA clip is never used, "" for any other (operator ruling, 2026-12-25; no setting allows one)."""
-    from .credits import is_share_alike
-    licence = str(record.get("license") or "") if isinstance(record, dict) else ""
-    return SHARE_ALIKE_REFUSED.format(licence=licence) if is_share_alike(licence) else ""
+# "CC BY 4.0", "CC BY 3.0 DE": versions before 4.0 have national ones, and NC, ND and SA are never a country here
+_CC_BY = re.compile(r"CC BY (4\.0|[1-3]\.\d(?: (?!NC|ND|SA)[A-Z]{2,3})?)", re.IGNORECASE)
+_FREE = re.compile(r"CC0(?: 1\.0)?|Public domain(?: mark)?(?: 1\.0)?", re.IGNORECASE)
+_BY_ADDRESS = re.compile(r"https?://(?:www\.)?creativecommons\.org/licenses/by/(\d\.\d)(?:/.*)?", re.IGNORECASE)
+NOT_A_MAKER = ("", "unknown", "curated archive", "internet archive", "wikimedia commons", "author on source page")
+SHARE_ALIKE_WHY = ("a video made with it must itself be published under CC BY-SA 4.0, and our voice, music and sound "
+                   "effects cannot be")
+
+
+def clip_licence_problem(record: Any) -> str:
+    """Why a film clip's rights do not let it be used, "" when they do: the one rule of the cut, the film sheet, the
+    loader, the planner and the release. The whole licence name must be CC BY with its version (a country code may
+    follow), CC0 or public domain; a CC BY clip also needs that licence's own address and its maker's name."""
+    from .credits import _names_someone, named_author
+    record = record if isinstance(record, dict) else {}
+    licence, address = (" ".join(str(record.get(k) or "").split()) for k in ("license", "license_url"))
+    if _FREE.fullmatch(licence):
+        return ""
+    said = _CC_BY.fullmatch(licence)
+    alike = any(re.search(r"by[\W_]*sa\b|share[\W_]*alike", x, re.IGNORECASE) for x in (licence, address))
+    if not said or alike:
+        why = f": {SHARE_ALIKE_WHY}" if alike else ""
+        return (f"its licence is {licence or 'not recorded'}{f' ({address})' if said else ''}{why}. "
+                "A CC BY 4.0, CC0 or public-domain clip can be used")
+    linked = _BY_ADDRESS.fullmatch(address)
+    if not linked or linked.group(1) != said.group(1)[:3]:
+        return f"its licence address is not the {licence} one ({address or 'none recorded'})"
+    maker = " ".join(str(record.get("artist") or "").split())
+    if maker.casefold() in NOT_A_MAKER or not (named_author(record) or _names_someone(record)):
+        return f"its record names no maker, and {licence} asks for the name"
+    return ""
 
 
 def segment_problem(record: dict[str, Any], info: dict[str, Any]) -> str:
@@ -378,12 +402,14 @@ def segment_problem(record: dict[str, Any], info: dict[str, Any]) -> str:
 
 
 def placement_problem(record: dict[str, Any], line: str, seconds: float) -> str:
-    """Why a clip may not stand under `line` for `seconds` ("" when it may): it would freeze on its last frame, or it
-    is a context clip ("match": "context") and the line names neither its place nor its time ("line_names"). A
+    """Why a clip may not stand under `line` for `seconds` ("" when it may): its rights (clip_licence_problem), it would
+    freeze on its last frame, or it is a context clip ("match": "context") and the line names neither
+    its place nor its time ("line_names"). A
     hand-picked clip whose record does not say it shows the subject ("strong") counts as context."""
-    import re
-
     from .credits import normalize
+    refused = clip_licence_problem(record)
+    if refused:
+        return refused
     held = float(record.get("seconds") or SEGMENT_SECONDS)
     if seconds > held + 1 / 30 + 1e-6:
         return f"it runs {held:g} s, shorter than its line ({seconds:.2f} s)"
@@ -439,7 +465,8 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         if rights_held(cand):
             log.warning("Curated footage %s skipped: public domain without a worldwide basis.", p.name)
             continue
-        why = share_alike_problem(cand)
+        cand["artist"] = cand.get("artist") or cand.get("uploader") or cand.get("channel") or ""
+        why = clip_licence_problem(cand)
         if why:
             log.warning("Curated footage %s skipped: %s", p.name, why)
             left.append({"title": str(cand.get("title") or p.stem), "why": why})
@@ -481,8 +508,6 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
 
         cand.setdefault("provider", "curated")
         cand.setdefault("title", p.stem.replace("_", " ").title())
-        cand.setdefault("artist", cand.get("uploader") or cand.get("channel") or "Curated Archive")
-        cand.setdefault("license", cand.get("license") or "Curated Documentary Footage")
         cand.setdefault("source_url", cand.get("source_url") or f"assets/{topic_id}/footage/{p.name}")
         cand.setdefault("attribution_required", cand.get("attribution_required", True))
         # Lander ruling (follow-up of freeze c6 opfb, 2026-11-28): "of the actual site" is the clip's own record's
@@ -538,7 +563,8 @@ def approved_seconds(topic_id: str) -> list[float]:
         record = record if isinstance(record, dict) else {}
         try:
             if ((record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record)
-                    or share_alike_problem(record)):
+                    or clip_licence_problem({**record, "artist": record.get("artist") or record.get("uploader")
+                                             or record.get("channel")})):
                 continue
             duration = probe(p)["duration"]
         except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -575,7 +601,6 @@ def footage_kind(record: Dict[str, Any]) -> str:
 def names_clip(sentence: str, clip_id: str, title: str, image: int | None) -> bool:
     """Whether a planner's sentence names THIS clip: its id, its title, or the exact image number the planner saw it
     by ("Image 4", never "Image 40"); a generic word (video, clip, film, footage) names no clip (review follow-up)."""
-    import re
     low = " ".join(str(sentence).split()).lower()
     if any(x and x.lower() in low for x in (str(clip_id or ""), str(title or ""))):
         return True
@@ -583,7 +608,6 @@ def names_clip(sentence: str, clip_id: str, title: str, image: int | None) -> bo
 
 
 def _sentences(text: str) -> List[str]:
-    import re
     return [x.strip() for x in re.split(r"(?<=[.;!?])\s+", " ".join(str(text or "").split())) if x.strip()]
 
 

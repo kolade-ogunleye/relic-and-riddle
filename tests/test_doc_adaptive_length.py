@@ -179,14 +179,17 @@ def test_approved_film_counts_its_one_segment_and_pending_or_unusable_film_count
     folder = tmp_path / "01_topic" / "footage"
     basis = {"kind": "archive-film-operator-approved", "evidence": "https://archive.org/details/x",
              "checked_at": "2026-11-09T07:34:00Z", "check_note": "approved", "scope": "operator approved"}
+    by = {"license": "CC BY 4.0", "license_url": "https://creativecommons.org/licenses/by/4.0/",
+          "artist": "Ann Example"}
     ok = _clip(folder, "Approved.mp4", {"license": "Public domain", "worldwide_basis": basis})
-    _clip(folder, "Short.mp4", {"license": "CC BY 4.0"})
-    _clip(folder, "OtherBytes.mp4", {"license": "CC BY 4.0", "sha256": "0" * 64})
+    _clip(folder, "Short.mp4", by)
+    _clip(folder, "OtherBytes.mp4", {**by, "sha256": "0" * 64})
     _clip(folder, "NoBasis.mp4", {"license": "Public domain"})              # public domain, no worldwide basis
     _clip(folder, "Approved.jpg", None)                                       # its still: not a clip
     _clip(folder / "pending", "01_Waiting.mp4", {"license": "Public domain", "worldwide_basis": basis})
-    signed = _clip(folder, "Signed.mov", {"license": "CC BY 4.0"})
-    signed.with_suffix(".json").write_text(json.dumps({"license": "CC BY 4.0", "sha256": sha256_file(signed)}))
+    signed = _clip(folder, "Signed.mov", by)
+    _clip(folder, "NoMaker.mp4", {**by, "artist": ""})                        # rc92: CC BY asks for the maker
+    signed.with_suffix(".json").write_text(json.dumps({**by, "sha256": sha256_file(signed)}))
     durations = {"Approved.mp4": 505.7, "Short.mp4": 4.0, "Signed.mov": 6.0}
     monkeypatch.setattr(footage, "probe", lambda p: {"duration": durations[p.name], "width": 640, "height": 480})
     assert footage.approved_seconds("01_topic") == [footage.SEGMENT_SECONDS, footage.SEGMENT_SECONDS]

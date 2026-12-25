@@ -187,7 +187,7 @@ def write_release_report(run, dry_run=False):
                                                       script=payload.get("narration_script") if kind == "voice" else None) if audio else (
                 False, "Required audio is absent from provenance")
             add(key + "_rights", ok, evidence, review=True)
-        checks.extend(share_alike_clip_check(data))
+        checks.extend(clip_licence_check(data))
         checks.append(music_content_id_check(data, master.parent, deep_dive=profile.name == "deep_dive_16x9"))
     try:
         composition = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
@@ -520,11 +520,12 @@ def ai_label_on_screen_check(master: Path) -> dict | None:
                        for u in untraced]}
 
 
-def share_alike_clip_check(data: dict) -> list[dict]:
-    """rc92: a video showing a CC BY-SA film clip is held (footage.share_alike_problem). [] when it shows none."""
-    from .footage import share_alike_problem
+def clip_licence_check(data: dict) -> list[dict]:
+    """rc92: a video showing a film clip whose rights do not let it be used is held (footage.clip_licence_problem). []
+    when it shows none."""
+    from .footage import clip_licence_problem
     found = [(str(a.get("title") or "A clip"), why) for a in data.get("assets") or []
-             if Path(str(a.get("path"))).stem.startswith("footage_") for why in [share_alike_problem(a)] if why]
+             if Path(str(a.get("path"))).stem.startswith("footage_") for why in [clip_licence_problem(a)] if why]
     return [{"name": "clip_licence", "status": "needs_review",
              "detail": [f"{t}: {why}." for t, why in found]}] if found else []
 

@@ -129,7 +129,7 @@ def test_the_loop_bridge_frames_enter_the_master_as_bt709():
     from src.encoding import RGB_TO_BT709
     assert "out_color_matrix=bt709" in RGB_TO_BT709 and "colorspace=bt709" in RGB_TO_BT709
     src = inspect.getsource(vc.VideoComposer._render_with_loop_bridge)
-    assert "[1:v]{RGB_TO_BT709}" in src and "scale=out_range=tv,format=yuv420p" not in src
+    assert "[1:v]{draw}{RGB_TO_BT709}" in src and "scale=out_range=tv,format=yuv420p" not in src
 
 
 def test_the_gold_caption_word_is_bt709_brand_gold_in_the_master(tmp_path, narration, monkeypatch):

@@ -728,7 +728,9 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
-               "rva": "Approve & post", "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
+               "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
+               "rva": "Approve & post (older button)",
+               "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
                "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
@@ -3125,9 +3127,9 @@ def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
     """'next free Reel slot Wed 28 Oct 17:00 MDT · still to post: 3 carousels, from 3 episodes'. The slot is the
     first one with no Reel in it; what waits is counted apart, by kind: "next Reel slot ... 3 episode(s) booked"
     read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
-    from . import post_schedule
+    from . import cadence, post_schedule
     try:
-        taken = post_schedule.booked_reel_days(booked)
+        taken = cadence.taken(db, booked)
         slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
     except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
         return still_to_post(booked)
@@ -3483,10 +3485,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          run_actions: Optional[dict] = None,
                          produce_batch: Optional[Callable[[int], str]] = None,
                          send_audio: Optional[SendPhoto] = None,
-                         send_message: Optional[Callable[[str, Optional[list]], Any]] = None,
-                         delete_message: Optional[Callable[[int], bool]] = None) -> Callable[[str, str], str]:
-    active_proposal_msg_ids: List[int] = []
-
+                         send_message: Optional[Callable[[str, Optional[list]], Any]] = None
+                         ) -> Callable[[str, str], str]:
     start_lock = threading.Lock()   # a Render's or a batch's start: busy check, launch and record as one step
 
     def already_making() -> str:
@@ -5169,6 +5169,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
             text, buttons = slots_screen(db, int(args) if args.strip().isdigit() else 0)
+            return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
+        if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
+            from . import cadence
+            before = cadence.two(db)
+            if command == "v2.reelset":
+                cadence.set_allowed(db, args.strip())
+            text, buttons = cadence.screen(db)
+            if before and not cadence.two(db):
+                text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
@@ -5426,17 +5435,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # now, Post for real and Make a new version too)
                 return on_episode(db, run_id, result)
             return result
-        if command == "tdone":
-            cleared = 0
-            if delete_message is not None:
-                for mid in list(active_proposal_msg_ids):
-                    try:
-                        if delete_message(mid):
-                            cleared += 1
-                    except Exception:
-                        pass
-            active_proposal_msg_ids.clear()
-            return f"✖ Topic proposals ended. Cleared {cleared} card(s) from chat." if cleared else "✖ Topic proposals ended."
         if command == "proposals":
             return handle("cprop", args)
         if command in ("propose", "cpropose"):
@@ -5504,7 +5502,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "resume":
             db.set_setting(PAUSED_KEY, "false")
             return f"▶️ Scheduled runs and posts resumed. Next: {html.escape(next_run() or 'not scheduled')}"
-        if command in ("filmlist", "filmfind", "filmuse", "filmdrop", "filmundo"):
+        if command in ("filmlist", "filmfind", "filmuse", "filmreal", "filmdrop", "filmundo"):
             # Archive film (src/archive_film.py): found where its licence is stated, used only once approved
             from . import archive_film
             from .telegram_bot import safe_html_truncate
@@ -5544,16 +5542,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 done, said = archive_film.undo_decision(assets_dir, topic["id"], numbers[0] if numbers else "")
                 note = (f"↩️ Back on the sheet: {safe_html_truncate(html.escape(said), 85)}" if done
                         else html.escape(said)) + "\n\n"
-            elif command in ("filmuse", "filmdrop"):
+            elif command in ("filmuse", "filmreal", "filmdrop"):
+                by = next((x[3:] for x in numbers if x.startswith("by:")), "")
+                numbers = [x for x in numbers if not x.startswith("by:")]
                 pairs = zip(numbers[::2], numbers[1::2], strict=False)
                 picked = [(int(n), tag) for n, tag in pairs if re.fullmatch("[0-9]{1,6}", n)]
                 done = archive_film.decide(assets_dir, topic["id"], picked if len(picked) * 2 == len(numbers) else [],
-                                           command == "filmuse")
+                                           "real" if command == "filmreal" else command == "filmuse", by)
                 if done is None:
                     note = "Choose again from the current film sheet.\n\n"
                 elif done:
                     titles = safe_html_truncate(", ".join(map(html.escape, done)), 85)
-                    note = ("✅ In use: " if command == "filmuse" else "🗑 Dropped: ") + titles + "\n\n"
+                    note = ("✅ In use as real film: " if command == "filmreal" else
+                            "✅ In use: " if command == "filmuse" else "🗑 Dropped: ") + titles + "\n\n"
                 else:
                     note = "No film by those numbers.\n\n"
             page = int(numbers[0]) if command == "filmlist" and numbers and re.fullmatch("[0-9]{1,6}", numbers[0]) else 0
@@ -5601,7 +5602,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
                     f"Send the video file to this chat (up to 20 MB) with this caption, the topic first{named}:\n"
                     f"<code>{html.escape(form)}</code>\n\n"
-                    "<i>Without its source, licence and licence URL the release gate holds any video using it. Links "
+                    "Add <code>| shows: real</code> when it films the real thing; without it the clip is shown "
+                    "with the word RECONSTRUCTION.\n\n"
+                    "<i>Without its source, licence, licence URL and author it is not used. Links "
                     "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",
                     [[{"text": "📎 Copy the caption", "copy_text": {"text": form}}], [HOME]])
         if command == "queue":

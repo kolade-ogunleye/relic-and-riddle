@@ -103,8 +103,9 @@ def normalise_command(command, args):
             return {"bump": "bump", "drop": "drop_topic", "requeue": "requeue", "undo": "undo", "next": "next", "add": "add"}[first], rest
     elif command == "footage" and words and "|" not in args:  # an upload's caption carries "|" and stays as it is
         action = words[1].lower() if len(words) > 1 else ""
-        if action in ("find", "use", "drop"):
-            return {"find": "filmfind", "use": "filmuse", "drop": "filmdrop"}[action], " ".join([words[0]] + words[2:])
+        if action in ("find", "use", "real", "drop"):
+            return {"find": "filmfind", "use": "filmuse", "real": "filmreal", "drop": "filmdrop"}[action], " ".join(
+                [words[0]] + words[2:])
         if len(words) == 1:
             return "filmlist", words[0]
     elif command == "render":
@@ -117,6 +118,8 @@ def normalise_command(command, args):
         return "history", rest
     elif command == "posts" and first == "slots":
         return "cslots", rest
+    elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
+        return ("v2.reelset" if rest else "v2.reels"), rest
     elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
     elif command == "photos":

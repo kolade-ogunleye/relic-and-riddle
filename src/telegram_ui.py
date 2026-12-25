@@ -25,6 +25,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cdisc": ("🏛", "UNESCO marvels", "cideas:"), "discoverpanel": ("🏛", "UNESCO marvels", "cideas:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
+    "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),
     "newversionask": ("♻️", "New version", "cposts:"),
     # Posting actions that ask first, each stating what it does (QF-159, QF-167)
@@ -85,10 +86,12 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
 # Dismiss all info and Undo taps. Every callback prefix is in SCREENS or here.
 PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                # the review panel's pager, tabs, decisions, reason step, typed input and the decided item's Undo
-               "rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
+               "rvp", "rvt", "rvi", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                "rvshow", "rvua",
                "rvx",   # UI-01g: the carousel preview inside the review panel, and its pages
-               "rvf"}   # QF-175: Edit text's Full caption
+               "rvf",   # QF-175: Edit text's Full caption
+               # rc92: Approve, its Undo on the same card, and the label that stands where Approve stood
+               "v2.ok", "v2.undo", "v2.off"}
 # The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
 # has read them: only menu() and ALIASES are typed as they are, and the older names are subcommands now (/history is
 # /reviews history, /chart is /analytics chart). Each draws the screen of its callback key; typed_callback gives
@@ -100,6 +103,26 @@ TYPED_SCREENS = {
     "audit": "caudit", "activity": "caudit", "analytics": "canalytics", "chart": "cachart", "improve": "cimprove",
     "digest": "cdigest", "accounts": "caccounts", "help": "chelp",
 }
+# rc92: every button this release draws or still answers, by its code (the part before ":"). A tap with any other code
+# is an old or unknown button: it does nothing and opens its page (TelegramApprovalBot._answer_old_button). It is never
+# handed on as a typed command: "run:" started a run and "pause:" paused everything. A new code starts with "v2.", which
+# no command does, so a release before this one answers it as unknown after a rollback.
+# The screens' own codes (taken here, before the typed names join SCREENS; Subject page is only typed), and the actions:
+BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
+    # the review cards of the layouts before the review panel, a reason, and closing a card
+    "approve", "reject", "regen", "cancel", "rejres", "keepit", "undoappr", "undorej", "rsn", "resend", "close", "done",
+    "page",
+    # posting: post, book, retry, cancel, move, the platform fixes, a new version
+    "pubok", "pubno", "simpub", "postreal", "promote", "postnow", "retryreel", "retrypost", "rerender", "newversion",
+    "rebook", "fbcaptions", "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "npqueue", "rpok", "rpno",
+    "carexpire", "carredraw", "carspace", "upd",
+    # the queue, the pause
+    "qbump", "qdrop", "qrender", "qdoc", "qretry", "requeue", "cpause", "cresume",
+    # photos, film, music, covers
+    "imgok", "imgcancel", "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
+    "photoundo", "mdel", "mnext", "mcancel", "cov", "covlock", "uploadcancel", "uploadlic", "uploadnew", "uploadown",
+    # ideas and marvels, improvement proposals
+    "propose", "cpropose", "ptadd", "ptskip", "uadd", "uskip", "tadd", "tskip", "impok", "impno", "imprev"}
 SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 
@@ -109,7 +132,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "review", "restore", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
-                  "shfind", "shlive", "shnot", "shundo"}
+                  "shfind", "shlive", "shnot", "shundo", "v2.reelset"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
 # edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
 # stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short

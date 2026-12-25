@@ -26,9 +26,9 @@ def test_a_review_tap_is_dispatched_when_the_dashboard_cannot_be_drawn(db, monke
         raise RuntimeError("Telegram editMessageText failed: timed out")
     monkeypatch.setattr(bot, "show_dashboard", broken)
     rows = len(_rows(db))
-    tap("rva:1:0.s.x", mid=4242)                                      # Approve & post, on the review panel
-    assert reviewed == ["rva:1:0.s.x"]                                # dispatched 1 of 1 (the tip: 0)
-    assert _rows(db)[rows:] == [("callback_query", "rva:1:0.s.x", "allowed")]
+    tap("v2.ok:1:0.s.x", mid=4242)                                      # Approve & post, on the review panel
+    assert reviewed == ["v2.ok:1:0.s.x"]                                # dispatched 1 of 1 (the tip: 0)
+    assert _rows(db)[rows:] == [("callback_query", "v2.ok:1:0.s.x", "allowed")]
     assert bot._awaiting is None                                      # the wait still ended
     assert any("stopped waiting for text" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
 
@@ -38,6 +38,6 @@ def test_with_a_working_dashboard_the_notice_is_drawn_and_the_tap_dispatched(db,
     reviewed = []
     monkeypatch.setattr(bot.review, "tap", lambda cq, handler: reviewed.append(cq["data"]))
     say(text="/issue")
-    tap("rva:1:0.s.x", mid=4242)
-    assert reviewed == ["rva:1:0.s.x"]
+    tap("v2.ok:1:0.s.x", mid=4242)
+    assert reviewed == ["v2.ok:1:0.s.x"]
     assert "/issue is no longer waiting for your text" in fake.messages[dash]["text"]

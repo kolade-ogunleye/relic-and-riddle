@@ -347,6 +347,7 @@ YOUTUBE_DESCRIPTION_MAX = 5000
 # Its own line, matched whole (as the share-alike notice is): it is not a photo's credit line, so it does not start
 # with 📷 (the lines that do are one per photo, and are counted and rewritten as such).
 ADAPTED_NOTICE = "🎬 Photos adapted for this video: cropped, with motion and text added."
+CLIPS_ADAPTED_NOTICE = "🎬 Film clips adapted for this video: shortened, cropped, sound removed."   # rc92, whole too
 
 
 # ---------------------------------------------------------------- credits that fit (QF-126b)
@@ -577,14 +578,17 @@ def required_credits(data: dict, run_dir: Path | None = None) -> list[dict[str, 
     out: list[dict[str, Any]] = []
     if any(is_share_alike(r.get("license") or "") for r in records):
         out.append({"kind": "share_alike", "line": SHARE_ALIKE_NOTICE, "record": None})
-    seen = set()
+    seen, clips = set(), 0
     for record in records:
         line = asset_attribution(record)
         if line and line not in seen:
             seen.add(line)
+            clips += bool(record.get("changes"))   # a film clip states its own changes (footage.CLIP_CHANGES)
             out.append({"kind": "image", "line": line, "record": record})
-    if seen:
+    if len(seen) > clips:
         out.append({"kind": "adapted", "line": ADAPTED_NOTICE, "record": None})
+    if clips:
+        out.append({"kind": "clips_adapted", "line": CLIPS_ADAPTED_NOTICE, "record": None})
     from .music import credit_line
     for track in _bed_record(data, run_dir).get("sources") or []:
         line = credit_line(track) if isinstance(track, dict) and track.get("title") else ""
@@ -994,7 +998,9 @@ def _credit_subject(item: dict[str, Any]) -> str:
         return f"photo “{credit_title(record)}” by {author_name(record)}"
     if item["kind"] == "music":
         return f"music “{record.get('title') or 'Unknown'}” by {record.get('creator') or AUTHOR_AT_SOURCE}"
-    return "the share-alike licence notice" if item["kind"] == "share_alike" else "the notice that the photos were adapted"
+    return {"share_alike": "the share-alike licence notice",
+            "clips_adapted": "the notice that the film clips were adapted"}.get(
+                item["kind"], "the notice that the photos were adapted")
 
 
 def _append_credits(text: str, lines: list[str]) -> str:
@@ -1385,6 +1391,8 @@ def generate_provenance_ledger(
                        "license": rec.get("license") or ("AI-generated illustration, not a photograph" if in_house_gap_art else None),
                        "license_url": rec.get("license_url"), "source_url": rec.get("source_url"),
                        **({"pageid": rec["pageid"]} if isinstance(rec.get("pageid"), int) else {}),   # QF-126b
+                       # rc92: what a film clip shows, which part of the original it is, and what was changed
+                       **{k: rec[k] for k in ("shows", "segment", "window", "changes") if rec.get(k)},
                        "worldwide_basis": _effective_basis(rec),
                        "license_verified_at": rec.get("license_verified_at"),
                        "attribution_required": False if in_house_gap_art else requires_attribution,
@@ -1541,7 +1549,8 @@ _COMPACT_SHAPE = re.compile(r"^(?:public domain|pd\b|pd-|cc0|cc by)[^|\n“]*\sh
 def is_attribution_line(line: str) -> bool:
     """A credit line the pipeline adds to public copy (image, footage, music, the share-alike notice).
     The notice is matched exactly, not by its emoji, so model-written text starting with 🎬 is not one."""
-    return (line.startswith(("📷", "🎥", "🎵")) or line.strip() in (*SHARE_ALIKE_NOTICES, ADAPTED_NOTICE)
+    return (line.startswith(("📷", "🎥", "🎵"))
+            or line.strip() in (*SHARE_ALIKE_NOTICES, ADAPTED_NOTICE, CLIPS_ADAPTED_NOTICE)
             or bool(_CREDIT_SHAPE.match(line.strip())) or bool(_COMPACT_SHAPE.match(line.strip())))
 
 
@@ -1573,10 +1582,10 @@ def is_credit_line(line: str) -> bool:
     per-item credit (asset_attribution's pipes, or the compact form), the caption's summary credit line, a footage or
     music credit, or the adapted / share-alike notice."""
     from .beat_images import CREDIT_PREFIXES
-    from .footage import CREDIT_PREFIX as FOOTAGE_PREFIX
+    from .footage import CLIP_PREFIX, CREDIT_PREFIX
     s = line.strip()
-    return (s in (*SHARE_ALIKE_NOTICES, ADAPTED_NOTICE) or is_short_credit_line(s)
-            or s.startswith((*CREDIT_PREFIXES, FOOTAGE_PREFIX, "🎵 Music:"))
+    return (s in (*SHARE_ALIKE_NOTICES, ADAPTED_NOTICE, CLIPS_ADAPTED_NOTICE) or is_short_credit_line(s)
+            or s.startswith((*CREDIT_PREFIXES, CREDIT_PREFIX, CLIP_PREFIX, "🎵 Music:"))
             or bool(_CREDIT_SHAPE.match(s)) or bool(_COMPACT_SHAPE.match(s)))
 
 

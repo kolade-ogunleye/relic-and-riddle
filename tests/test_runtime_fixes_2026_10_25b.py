@@ -69,7 +69,7 @@ def test_an_expired_button_opens_the_dashboard_not_an_unknown_command(db):
     bot.drain()
     sent = [d.get("text", "") for m, d in calls if m in ("sendMessage", "editMessageText")]
     assert ran == [] and not any("Unknown command" in t for t in sent)
-    assert any(m == "editMessageText" and d.get("message_id") == 70 for m, d in calls)   # the Dashboard, in the panel
+    assert any("🏛" in t for t in sent)   # the Dashboard
 
 
 def test_a_heading_whose_tags_close_later_is_not_crossed():

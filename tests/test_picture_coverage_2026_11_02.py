@@ -204,7 +204,8 @@ def test_archive_film_whose_record_names_the_line_comes_next(tmp_path, monkeypat
     hook, lime = _photo(tmp_path, "aqueduct.jpg"), _photo(tmp_path, "lime.jpg")
     clip = tmp_path / "footage_bridge.mp4"
     clip.write_bytes(b"clip")
-    clip.with_suffix(".json").write_text(json.dumps({"title": "Highway bridges cracking, 1958 newsreel"}), encoding="utf-8")
+    clip.with_suffix(".json").write_text(json.dumps(
+        {"title": "Highway bridges cracking, 1958 newsreel", "license": "Public domain"}), encoding="utf-8")
     out, report = scene_planner.fit_to_lines(_beats(HOOK, LIME, MODERN_LINE), [hook, lime, hook], [hook, lime, clip],
                                              "Roman concrete", work_dir=tmp_path / "run")
     assert out[2] == clip and report["tiers"][-1]["tier"] == pc.ARCHIVE_FILM

@@ -47,7 +47,7 @@ from src.control import clip_words, is_paused, make_command_handler, ping_health
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
-from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
+from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
 from src.topic_proposer import origin_note as topic_origin_note
@@ -736,15 +736,17 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
             self.topic_engine.record_status(tid, "fact_starved", run_id=run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
-            try:   # the next topic is named only once it is selected (QF-194)
-                next_t = self.topic_engine.get_next_topic()
+            try:   # the next topic is named only once it is selected (QF-194); the day's second episode has none (rc92)
+                next_t = None if cadence.is_second(self.db, tid) else self.topic_engine.get_next_topic()
             except QueueEmpty:
                 next_t = None
             held = research_hold()   # rc89: then the next is one that needs no research, chosen when it starts
             # rc92: the next one waits for its pictures, so the choice looks for them (it was started without any)
             from src import topic_intake
             choose = held or (next_t and not topic_intake.pictures(next_t["id"]).ready)
-            then = ("The next topic that can be made without research starts now." if held and next_t else
+            then = ("The day's second episode is not made; the next one starts with tomorrow's daily run."
+                    if cadence.is_second(self.db, tid) else
+                    "The next topic that can be made without research starts now." if held and next_t else
                     "The next topic whose pictures can be made ready starts now." if choose else
                     f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
                     if next_t and next_t["id"] != tid else "No other topic is ready to render now.")
@@ -2840,7 +2842,8 @@ class PipelineCoordinator:
         a booking's receipt, the same as a clause of a reply)."""
         from src.posting_view import AFTER_REEL, carousel_reach, carousel_receipt
         car, why = carousel_receipt(self.db, post["id"], now, self._may_post)
-        first = post_schedule.first_carousel_slot(post_schedule.carousel_reel(self.db, post)[1], now=reel_slot)
+        first = post_schedule.first_carousel_slot(post_schedule.carousel_reel(self.db, post)[1], now=reel_slot,
+                                                  slots=cadence.carousel_slots(self.db))
         gap = f"{config.CAROUSEL_GAP_HOURS:g} h"
         if car:
             at = post_schedule.fmt(car)
@@ -2985,11 +2988,14 @@ class PipelineCoordinator:
             booked = None
         now = datetime.now(UTC)
         after = max(booked or now, now) + timedelta(minutes=1) if blocked else (booked or now) + timedelta(minutes=1)
-        slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(exclude_id=post["id"]))
-        if not _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                              expect=post.get("status"), expect_due=post["due_at"],
-                              **({"detail": {"rebooked_from": "blocked", "was": post.get("detail") or {}}}
-                                 if blocked else {})):   # QF-69, QF-197: one move
+        with self._choosing_a_slot():
+            slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
+                post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or ""))
+            written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
+                                     expect=post.get("status"), expect_due=post["due_at"],
+                                     **({"detail": {"rebooked_from": "blocked", "was": post.get("detail") or {}}}
+                                        if blocked else {}))   # QF-69, QF-197: one move
+        if not written:
             moved = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == post["id"]), None)
             return self._already_moved(moved) if moved else "⏭ That Reel booking is no longer pending."
         for other in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
@@ -4010,9 +4016,15 @@ class PipelineCoordinator:
             return "🚀 That run is no longer recorded."
         if run["status"] not in PROMOTABLE_STATUSES:
             return f"🚀 That run is {run['status'].replace('_', ' ')}; only a finished dry run (simulated) can be posted."
+        from src import publishable
         from src.release import require_release
+        try:   # the approved text, as the slot's own check reads it; one that is gone is refused there
+            approved = publishable.approved_card_copy(self.db, run_id)
+        except ValueError:
+            approved = None
         try:
-            require_release(run, dry_run=False)
+            require_release({**run, **({publishable.APPROVED_COPY: approved} if approved is not None else {})},
+                            dry_run=False)
         except ValueError as e:
             return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
         self.db.set_setting(PROMOTED_PREFIX + run_id, datetime.now(timezone.utc).isoformat())
@@ -5768,6 +5780,13 @@ class PipelineCoordinator:
                     payload["graphic_beats"] = [*(r for r in payload["graphic_beats"] if r.get("attempt") != attempt),
                                                 *split_numbers(origin, [r for r in payload["graphic_beats"]
                                                                         if r.get("attempt") == attempt])]
+                from src.scene_planner import place_clips_again
+                scenes, clips_out = place_clips_again(beats, scenes, durations, scene_media, plan_trace)
+                if clips_out:   # rc92: judged on the beats as they now are; the pictures and credits are the new ones
+                    used_footage = [c for c in used_footage if Path(c["file"]) in scenes]
+                    used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
+                                                         used_footage, scenes)
+                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
@@ -5826,7 +5845,7 @@ class PipelineCoordinator:
                     )
             payload["footage_credits"] = used_footage
             # follow-up ruling (freeze c6 opfb): each clip says what its own record makes it (footage.footage_kind)
-            payload["footage_note"] = (f"🎥 {len(used_footage)} footage clip(s): "
+            payload["footage_note"] = (f"🎥 {len(used_footage)} film clip(s): "
                                        + "; ".join(f"{footage.footage_kind(c)}, {c['provider']}: {c['source_url']}"
                                                    for c in used_footage)) if used_footage else ""
             # Freeze c6 opfb (F3): a curated clip offered and not placed says why (this attempt's plan; no model call)
@@ -5838,6 +5857,8 @@ class PipelineCoordinator:
             if unused_footage:
                 payload["footage_note"] = "\n".join(n for n in (payload["footage_note"],
                                                                 footage.unused_note(unused_footage)) if n)
+            left_out = footage.left_out_note(run_dir / "footage")   # rc92: a clip never loaded says why too
+            payload["footage_note"] = "\n".join(n for n in (payload["footage_note"], left_out) if n)
             # A reference image of a named subject shown as its exact photo (src/scene_planner._show_reference) is
             # credited like any beat image (reliable depiction, 2026-11-02).
             on_screen = {str(Path(p)) for p in scenes}
@@ -5933,6 +5954,7 @@ class PipelineCoordinator:
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),
                              "media": file_inputs([*render_scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
+                             "film_clips": footage.render_facts(render_scenes),   # rc92: its record draws its word
                              "durations": render_durations, "emphasis": payload.get("emphasis_words"), "end_card": card_key,
                              "loop_follow_overlay": follow_requested(),   # QF-83 (clean loop 2026-11-28): drawn into the master
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master
@@ -6269,6 +6291,15 @@ class PipelineCoordinator:
         with publication_lock(db_path, "booking:" + run_id, wait=30):
             return self._schedule_run(run_id, now)
 
+    def _choosing_a_slot(self):
+        """Choosing a free Reel slot and booking it are one step, for every Reel: two Reels approved together took the
+        same slot (rc92 review)."""
+        db_path = getattr(self.db, "db_path", None)
+        if db_path is None:
+            return contextlib.nullcontext()
+        from src.publication_lock import publication_lock
+        return publication_lock(db_path, "reel-slot", wait=60)
+
     def _schedule_run(self, run_id: str, now: Optional[datetime] = None) -> Dict[str, Any]:
         now = now or datetime.now(timezone.utc)
         run = self.db.get_run(run_id)
@@ -6286,9 +6317,10 @@ class PipelineCoordinator:
             raise ReleaseBlocked("This run used an unreviewed curated script; it can only be published after review.")
         self._require_release(run)
         run_dir = Path(run["master_video_path"]).parent
-        taken = self._booked_reel_days()
-        slot = self._reel_slot(run_id, now, taken)
-        booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
+        with self._choosing_a_slot():   # never around the re-check of its facts above, which can take minutes
+            taken = self._booked_reel_days(topic_id=run["topic_id"])
+            slot = self._reel_slot(run_id, now, taken)
+            booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
         from src import content_ledger   # REL-LEDGER: what it says and shows holds while its booking does
         try:
             plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("reel",))["reel"]
@@ -6427,11 +6459,12 @@ class PipelineCoordinator:
         return next_safe_slot(self.db, (self.db.get_run(run_id) or {}).get("topic_id") or "", after, taken,
                               run_id=run_id)
 
-    def _booked_reel_days(self, exclude_id: Optional[int] = None) -> set:
-        """The days booked Reels hold. A Reel whose time cannot be read holds only itself (it is held at
+    def _booked_reel_days(self, exclude_id: Optional[int] = None, topic_id: str = "") -> set:
+        """The days booked Reels hold (with two a day: the slots, for a Reel of `topic_id`; src/cadence.py).
+        A Reel whose time cannot be read holds only itself (it is held at
         _post_one_due), so the others book normally beside it (TG-G4 integration Q3)."""
-        return post_schedule.booked_reel_days(p for p in self.db.list_scheduled_posts(("pending",))
-                                              if p["id"] != exclude_id)
+        return cadence.taken(self.db, [p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] != exclude_id],
+                             topic_id)
 
     def post_due(self, now: Optional[datetime] = None) -> None:
         """Publishes every post whose slot has come. A Reel slot missed by more than
@@ -6749,9 +6782,11 @@ class PipelineCoordinator:
                      run=post["run_id"], actions=self._episode_action(post["run_id"]))
 
     def _reschedule(self, post: Dict[str, Any], run: Dict[str, Any], now: datetime) -> None:
-        slot = self._reel_slot(post["run_id"], now, self._booked_reel_days(exclude_id=post["id"]))
-        if not _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                                             expect=post.get("status")):
+        with self._choosing_a_slot():
+            slot = self._reel_slot(post["run_id"], now, self._booked_reel_days(post["id"], run.get("topic_id") or ""))
+            written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
+                                     expect=post.get("status"))
+        if not written:
             return   # QF-69: cancelled (or changed) since this pass read it: it is never brought back
         for other in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
             if other["kind"] in post_schedule.TIMED_FOLLOWERS:   # its TikTok moves with it
@@ -7339,7 +7374,7 @@ class PipelineCoordinator:
             if post["kind"] != "carousel" or not detail.get("held") or detail.get("binding") or detail.get("final"):
                 continue
             reel_at = post_schedule.carousel_reel(self.db, post)[1]
-            if post_schedule.first_carousel_slot(reel_at, now=now):
+            if post_schedule.first_carousel_slot(reel_at, now=now, slots=cadence.carousel_slots(self.db)):
                 continue
             ended = post_schedule.carousel_deadline(reel_at)
             open_ = self._booking_item_open(post)
@@ -7690,7 +7725,8 @@ class PipelineCoordinator:
                 **detail, "post_anyway": True, "priority": True, "priority_at": chosen_at}, expect=post.get("status"))
         sensitive = bool((self.db.get_topic_by_id((self.db.get_run(post["run_id"]) or {}).get("topic_id"))
                           or {}).get("sensitivity"))
-        first = post_schedule.first_carousel_slot(reel_at, now=now - MISSED_SLOT_GRACE)
+        first = post_schedule.first_carousel_slot(reel_at, now=now - MISSED_SLOT_GRACE,
+                                                  slots=cadence.carousel_slots(self.db))
         where = "its next carousel slot, " if slot == first else ""
         gone = gives_up(self.db, outcome["displaced"])   # each with its deadline: when it expires
         return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(carousel_slot_words(slot))}, if its "
@@ -7732,10 +7768,10 @@ class PipelineCoordinator:
         self._watch_carousel_spacing(now)   # QF-73: a carousel spacing leaves no slot for is said, never silent
         self._expire_held_carousels(now)    # UI-01g: a held carousel past its window stops offering a Redraw
         local = now.astimezone(post_schedule.tz())
-        slot = post_schedule.carousel_time(local.date())
-        if not slot or not slot <= now < slot + MISSED_SLOT_GRACE:
-            return
-        if self.db.get_setting("carousel_posted_on") == local.date().isoformat():
+        mark = self.db.get_setting("carousel_posted_on")
+        slot = next((s for s in cadence.carousel_slots(self.db)(local.date())
+                     if s <= now < s + MISSED_SLOT_GRACE and not post_schedule.carousel_taken(mark, s)), None)
+        if not slot:
             return
         waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
         # One rule with Posting and the booking's confirmation (post_schedule.carousel_may_take), measured at the
@@ -7798,7 +7834,7 @@ class PipelineCoordinator:
                 break
             self._hold_carousel(post, carousel_lazy.CarouselHeld(broken), binding=True)
         taken_on = self.db.get_setting("carousel_posted_on")
-        self.db.set_setting("carousel_posted_on", local.date().isoformat())  # before posting: never twice a day
+        self.db.set_setting("carousel_posted_on", post_schedule.carousel_mark(slot))  # before posting: never twice
         from src.publication_lock import publication_lock
         db_path = getattr(self.db, "db_path", None)
         with contextlib.ExitStack() as stack:
@@ -7862,7 +7898,7 @@ class PipelineCoordinator:
             # only, also one booked while the day still was one; nothing is booked again or moved. On every other
             # day the call is as it was, without the argument: a Facebook carousel day, and a day outside
             # CAROUSEL_DAYS, where the helper names no platform (only a stand-in slot is on one).
-            reach = post_schedule.carousel_platforms(slot)
+            reach = post_schedule.carousel_platforms(outlook["plan"][post["id"]])   # a day's second: Instagram only
             only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
             if self._post_photos(post, run, "carousel", **only) == "cancelled":   # QF-69b: cancelled meanwhile
                 self.db.set_setting("carousel_posted_on", taken_on or "")
@@ -8195,7 +8231,7 @@ class PipelineCoordinator:
                 return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)   # changed meanwhile
             reel_at = post_schedule.carousel_reel(self.db, post)[1]
             label = html.escape(self.db.run_label(post["run_id"]))
-            if not post_schedule.first_carousel_slot(reel_at, now=now):
+            if not post_schedule.first_carousel_slot(reel_at, now=now, slots=cadence.carousel_slots(self.db)):
                 # UI-01g round 3: the expiry records why, so Posting says so ("expired: ..."), not "it waited over 7
                 # days" (a carousel held at its slot can be past its window well before 7 days after its Reel)
                 _write_booking(self.db, post["id"], "expired", detail={
@@ -11235,7 +11271,7 @@ def main(argv=None) -> int:
         handler = make_command_handler(
             db, bot.next_run_func,
             trigger_run,
-            send_photo=bot.send_photo, send_audio=bot.send_audio, send_message=lambda text, buttons=None: bot.notify(text, buttons=buttons, record_alert=False, group="studio"), delete_message=bot.delete_message, voice_quota=coordinator.audio_engine.voice_quota,
+            send_photo=bot.send_photo, send_audio=bot.send_audio, send_message=lambda text, buttons=None: bot.notify(text, buttons=buttons, record_alert=False, group="studio"), voice_quota=coordinator.audio_engine.voice_quota,
             propose_topics=_proposal_trigger(db, bot),
             run_actions={"pubok": coordinator.confirm_posted,
                          "pubno": coordinator.confirm_not_posted,
@@ -11390,7 +11426,8 @@ def main(argv=None) -> int:
             scheduler.add_job(production_run, kwargs={"manual": True, **queued, "queued": True})
 
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
-                           resume: str | None = None, queued: bool = False, batch: bool = False):
+                           resume: str | None = None, queued: bool = False, batch: bool = False,
+                           second: dict[str, str] | None = None):   # rc92: the day's second episode (src/cadence.py)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
@@ -11405,7 +11442,7 @@ def main(argv=None) -> int:
             if acquired and queued and not remove_manual_run(coordinator.db, entry):
                 run_lock.release()   # started already by another drain, or cancelled meanwhile
                 return
-            if not acquired and queued:
+            if not acquired and (queued or second):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
@@ -11423,6 +11460,9 @@ def main(argv=None) -> int:
             status, result = None, {}
             handed_off = daily_hand_off = False
             try:
+                if second:
+                    cadence.claim(coordinator.db, second)
+                    extra = ["--topic-id", second["topic"]]
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
@@ -11603,6 +11643,21 @@ def main(argv=None) -> int:
 
         scheduler.add_job(reconcile_runs, "interval", minutes=10, max_instances=1, coalesce=True)
 
+        def second_episode():
+            """rc92: the day's second episode, when nothing else runs or waits to run (src/cadence.py)."""
+            if (run_lock.locked() or batch_starting.is_set() or is_paused(coordinator.db) or daily_due_soon()
+                    or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)
+                    or (int(coordinator.db.get_setting("produce_remaining") or 0) and batch_live(coordinator.db))):
+                return
+            voice = coordinator.audio_engine
+            quota = voice.voice_quota if config.is_configured(voice.eleven_key) else lambda: False
+            chosen = cadence.plan_second(coordinator.db, bot.notify, quota)
+            if chosen:
+                production_run(second=chosen)
+
+        if POST_SCHEDULING and not args.dry_run:
+            scheduler.add_job(second_episode, "interval", minutes=10, max_instances=1, coalesce=True)
+
         def recheck_shorts():
             # A YouTube Short of unknown outcome asked again (status only, never an upload): stability row D
             try:
@@ -11780,6 +11835,8 @@ def main(argv=None) -> int:
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
             prebuild_sheets(coordinator.db, bot)
+            if POST_SCHEDULING and not args.dry_run:
+                cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 
         # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)
         from src.asset_pipeline import NIGHTLY_HOUR
@@ -11921,7 +11978,7 @@ def main(argv=None) -> int:
                 run_id, {"content_format": "reel", "extra": extra or None, "resume": None if extra else run_id}))
 
         bot.next_run_func = next_run
-        handler = make_command_handler(coordinator.db, next_run, trigger_run, send_photo=bot.send_photo, send_audio=bot.send_audio, send_message=lambda text, buttons=None: bot.notify(text, buttons=buttons, record_alert=False, group="studio"), delete_message=bot.delete_message,
+        handler = make_command_handler(coordinator.db, next_run, trigger_run, send_photo=bot.send_photo, send_audio=bot.send_audio, send_message=lambda text, buttons=None: bot.notify(text, buttons=buttons, record_alert=False, group="studio"),
                                        voice_quota=coordinator.audio_engine.voice_quota,
                                        apply_updates=apply_updates, propose_topics=propose_topics,
                                        run_actions={"pubok": coordinator.confirm_posted,

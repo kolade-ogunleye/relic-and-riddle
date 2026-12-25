@@ -157,28 +157,28 @@ def test_qf168_confirmation_survives_another_process_redraw_and_sets_one_request
 # ------------------------------------------------------------------------------------------------ QF-220
 
 def test_qf220_an_overlong_numeric_target_is_answered_before_any_lookup(db, monkeypatch):
-    from src.telegram_bot import UNKNOWN_BUTTON
+    from src.telegram_bot import OLD_BUTTON
     bot, fake = make_bot(db, monkeypatch)
     a_run(db)
     lookups = []
     real = db.resolve_run
     monkeypatch.setattr(db, "resolve_run", lambda ref: lookups.append(ref) or real(ref))
-    for data in ("rva:" + "9" * 24, "pstop:" + "9" * 19, "nopen:" + "9" * 30, "page:dash:" + "9" * 40, "rva:²"):
+    for data in ("v2.ok:" + "9" * 24, "pstop:" + "9" * 19, "nopen:" + "9" * 30, "page:dash:" + "9" * 40, "v2.ok:²"):
         fake.calls.clear()
         deliver(bot, fake, tap(data, 101))
-        assert [m for m, _ in fake.calls] == ["getUpdates", "answerCallbackQuery"], data
-        assert fake.answers() == [UNKNOWN_BUTTON]
+        assert [m for m, _ in fake.calls][:2] == ["getUpdates", "answerCallbackQuery"], data   # then its page (rc92)
+        assert fake.answers() == [OLD_BUTTON]
     assert lookups == []
     assert db.resolve_run("9" * 24) == "9" * 24 and db.resolve_run("²") == "²"   # never handed to SQLite
     assert db.resolve_run("1") == "pr1"
 
 
-def test_qf220_a_missing_reference_says_it_expired_and_how_to_recover(db, monkeypatch):
-    from src.telegram_bot import EXPIRED_BUTTON
+def test_qf220_a_missing_reference_is_an_old_button_and_opens_the_dashboard(db, monkeypatch):
+    from src.telegram_bot import OLD_BUTTON
     bot, fake = make_bot(db, monkeypatch)
     deliver(bot, fake, tap("ref:" + "0" * 40, 101))
-    assert [m for m, _ in fake.calls] == ["getUpdates", "answerCallbackQuery"]
-    assert fake.answers() == [EXPIRED_BUTTON] and "/start" in EXPIRED_BUTTON
+    assert [m for m, _ in fake.calls][:2] == ["getUpdates", "answerCallbackQuery"]
+    assert fake.answers() == [OLD_BUTTON] and "🏛" in str(fake.calls[-1])
 
 
 class _Resp:
@@ -332,7 +332,7 @@ def test_qf178_at_saturation_every_tap_is_answered_and_none_is_left_pending(db, 
     mid = bot.send_progress_card(run, "Petra")
     for _ in range(16):
         assert bot._dispatch_slots.acquire(False)
-    taps = [tap(f"pstop:{db.run_key(run)}", mid), tap("rva:1", 300), tap("n:1", 301), tap("cstat:", 302)]
+    taps = [tap(f"pstop:{db.run_key(run)}", mid), tap("v2.ok:1", 300), tap("n:1", 301), tap("cstat:", 302)]
     deliver(bot, fake, *taps)
     for _ in range(16):
         bot._dispatch_slots.release()
@@ -511,7 +511,7 @@ def test_qf191_before_booking_the_undo_deadline_shown_is_the_one_enforced(db, mo
     real = publishable.shown_record
     monkeypatch.setattr(publishable, "shown_record", lambda db_, run_id: {**real(db_, run_id), "posting": "slot",
                                                                           "slot": slot.isoformat()})
-    review_tap(bot, f"rva:{db.run_key('ap')}", mid)
+    review_tap(bot, f"v2.ok:{db.run_key('ap')}", mid)
     decided = datetime.fromisoformat(db.get_approval("ap")["decision_timestamp"]).timestamp()
     until = bot.review.undo_until("ap")
     assert abs(until - (decided + 10 * 60)) < 1                       # the enforceable window, not slot - 15 min

@@ -199,14 +199,14 @@ python main.py backup [--all]
 When the daemon or the bot is running, approvers can work from Telegram:
 
 - **Review cards:** 720p preview, covers, transcript and fact notes, with Approve / Reject / Regenerate.
-- **Commands (selection):** `/dashboard`, `/render` (`/render 4`: that topic, moved to the front), `/produce 3`, `/reviews`, `/posts` (with `slots`, and `now`, `move`, `cancel`, `retry` followed by the episode's number on Posting), `/status`, `/queue` (with `bump 4`, `drop 4`, `requeue 4`, `undo`, `all`), `/photos 4` (with `fetch`, `review`, `keep 2 7`, `drop 1 5`, `upload`), `/covers`, `/music`, `/ideas`, `/pause`, `/resume`; `/help` lists every group. The older names were removed on 2026-10-25; only Telegram's own `/start` opens the Dashboard. Send a photo with the caption `/photos <topic> | source: URL | licence: … | licence_url: URL | author: Name` to add it to a set. Send a video (up to 20 MB) with the caption `/footage <topic> | source: URL | licence: … | licence_url: URL` to add footage. Posting lists every booked episode; 🗓 Slots shows the coming week's Reel and carousel slots, booked or free, and the slot each waiting carousel will take. Post now and Cancel ask before they act.
+- **Commands (selection):** `/dashboard`, `/render` (`/render 4`: that topic, moved to the front), `/produce 3`, `/reviews`, `/posts` (with `slots`, `reels`, and `now`, `move`, `cancel`, `retry` followed by the episode's number on Posting), `/status`, `/queue` (with `bump 4`, `drop 4`, `requeue 4`, `undo`, `all`), `/photos 4` (with `fetch`, `review`, `keep 2 7`, `drop 1 5`, `upload`), `/covers`, `/music`, `/ideas`, `/pause`, `/resume`; `/help` lists every group. The older names were removed on 2026-10-25; only Telegram's own `/start` opens the Dashboard. Send a photo with the caption `/photos <topic> | source: URL | licence: … | licence_url: URL | author: Name` to add it to a set. Send a video (up to 20 MB) with the caption `/footage <topic> | source: URL | licence: … | licence_url: URL` to add footage. Posting lists every booked episode; 🗓 Slots shows the coming week's Reel and carousel slots, booked or free, and the slot each waiting carousel will take. Post now and Cancel ask before they act.
 - **Alerts:** published, failed and timed-out runs, voice fallbacks, missed posting slots and the daily heartbeat.
 
 ---
 
 ## Tests
 
-<!-- test-count -->19,634<!-- /test-count --> tests (`pytest --collect-only -q` on CI's Linux runner, where Windows-only tests are not collected; CI enforces it on the integration and baseline refs, and the lander updates it at each integration merge with
+<!-- test-count -->19,651<!-- /test-count --> tests (`pytest --collect-only -q` on CI's Linux runner, where Windows-only tests are not collected; CI enforces it on the integration and baseline refs, and the lander updates it at each integration merge with
 `python scripts/test_count.py --write <shard-1 collected.txt>`), all network-blocked (a test that opens a real connection fails):
 
 ```bash

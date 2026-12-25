@@ -155,7 +155,7 @@ def test_a_stale_post_for_real_confirmation(chat):
 def test_the_review_panels_refused_decision(chat):
     root, _ = chat.review("rev_a")
     mid = chat.send("rev_a")
-    approve = chat.wire.button(chat.db, mid, "rva")
+    approve = chat.wire.button(chat.db, mid, "v2.ok")
     (root / "master.mp4").write_bytes(b"another cut entirely")         # the delivered copy no longer verifies
     chat.tap(approve, mid)
     assert chat.decision("rev_a") == "pending"
@@ -245,7 +245,7 @@ def test_a_refused_reviews_resend_never_shows_on_the_next_review(chat):
     chat.send("rev_b")
     mid = chat.bot.review.message()
     chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
-    approve = chat.wire.button(chat.db, chat.bot.review.message(), "rva")
+    approve = chat.wire.button(chat.db, chat.bot.review.message(), "v2.ok")
     (root / "master.mp4").write_bytes(b"another cut entirely")
     chat.tap(approve, chat.bot.review.message())
     assert "Resend for review" in _panel_rows(chat)                       # A: refused, its Resend shown

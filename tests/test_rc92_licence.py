@@ -116,6 +116,30 @@ def test_a_post_approved_with_the_earlier_sentence_goes_out_word_for_word(stone,
         record["copy"]["reel.caption"], record["copy"]["reel.facebook_caption"])
 
 
+def test_post_for_real_reads_the_text_that_was_approved(stone, monkeypatch):
+    """An episode approved with the earlier sentence, its booking then cancelled: Post for real was refused, and
+    nothing else could post it (review of rc92-licence, M1)."""
+    import main
+    from tests.test_r5_approved_copy_posts import _approve
+    db, _, earlier = _sent_before(stone, monkeypatch)
+    with monkeypatch.context() as before:
+        before.setattr("src.release.approved_before_posting", lambda run: True)
+        _approve(db)
+    db.update_run("run_stone", "simulated")
+    seen = []
+
+    def gate(run, dry_run=False):
+        seen.append(run.get(publishable.APPROVED_COPY))
+        raise ValueError("Release blocked: stop here")
+    monkeypatch.setattr("src.release.require_release", gate)
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db = db
+    assert "stop here" in coordinator.promote_run("run_stone")
+    assert EARLIER in seen[0]["reel.caption"]
+    assert _gate(stone, monkeypatch, earlier["caption"], status="simulated", **{
+        publishable.APPROVED_COPY: seen[0]})["status"] == "pass"
+
+
 # ------------------------------------------------------------------------------------------------ the credits page
 WORDS = ("Our edit of the pictures in this video (crops, movement, layout, maps and text) is licensed CC BY-SA 4.0. "
          "The slides of its picture posts are licensed the same way. Each photo and clip keeps its own licence, listed "

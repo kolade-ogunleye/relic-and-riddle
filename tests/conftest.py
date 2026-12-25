@@ -214,6 +214,16 @@ def rate_limit_holds_per_test():
 
 
 @pytest.fixture(autouse=True)
+def review_card_stands_still(monkeypatch):
+    """rc92: a test taps a review card the moment it is drawn; in production Approve counts only on a card that has
+    stood still for 3 seconds (an Undo or a deciding reason for 1). tests/test_rc92_safe_approval.py puts the rule
+    back."""
+    from src import review_panel
+    monkeypatch.setattr(review_panel, "APPROVE_STILL_SECONDS", 0.0)
+    monkeypatch.setattr(review_panel, "OTHER_STILL_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default settings, whatever the developer's .env says."""
     from src import config

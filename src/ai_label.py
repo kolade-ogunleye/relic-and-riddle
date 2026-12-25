@@ -8,7 +8,8 @@ an AI illustration or an AI motion clip on screen did not force it, and the caro
 Now every post's flag is derived from the records of the files it shows, and the setting can only add to it:
 
   trace           one file: "ai" (an image_gen illustration, a motion clip, anything a record calls AI-generated),
-                  "real" (a credited photo, real footage, our own graphic, or a copy derived from one), or
+                  "real" (a credited photo, footage whose record says it is real, our own graphic, or a copy derived
+                  from one), "reconstruction" (footage whose record does not: not AI media, never called real), or
                   "unknown" (missing file, unreadable record, a clip or picture with no record of where it came from)
   assess_video    a Reel, Short or documentary: the master's scenes (its composition manifest), the picture check's
                   illustrated beats and the cover; on = the setting, or any AI or unknown media (fails closed)
@@ -41,6 +42,9 @@ MEDIA_SUFFIXES = IMAGE_SUFFIXES + VIDEO_SUFFIXES
 SETTING_REASON = "synthetic narration (setting)"
 ILLUSTRATION_PREFIXES = ("gap_gen_", "gen_")   # as video_composer and video_qa name image_gen files
 REASONS_SHOWN = 3
+# The on-screen labels, one style (video_composer's corner badge): what trace found -> the word drawn. A
+# reconstruction in a clip is not AI-made, and its label does not say so (rc92).
+LABELS = {"ai": "AI-GENERATED", "reconstruction": "RECONSTRUCTION"}
 
 
 def _credited(photo: Path) -> bool:
@@ -50,7 +54,8 @@ def _credited(photo: Path) -> bool:
 
 
 def trace(path: Any, credits_needed: bool = True, _seen: frozenset = frozenset()) -> tuple[str, str]:
-    """("ai" | "real" | "unknown", why) for one published or composited file, through its lineage records
+    """("ai" | "real" | "reconstruction" | "unknown", why) for one published or composited file, through its lineage
+    records
     (src/lineage.py) down to the sources. `credits_needed`: a picture without a lineage record must be a credited
     photo (False under our own graphic, whose inputs are declared in its own record)."""
     from .lineage import sidecar
@@ -84,7 +89,7 @@ def trace(path: Any, credits_needed: bool = True, _seen: frozenset = frozenset()
         if not isinstance(sources, list) or not sources:
             return "unknown", f"the record of {name} names no source"
         graphic = rec.get("operation") == "procedural_graphic"
-        unknown = ""
+        unknown = rebuilt = ""
         for source in sources:
             src = Path(str((source or {}).get("path") or "")) if isinstance(source, dict) else None
             if src is None or not str(src) or src.suffix.lower() not in MEDIA_SUFFIXES:
@@ -94,10 +99,22 @@ def trace(path: Any, credits_needed: bool = True, _seen: frozenset = frozenset()
                 return verdict, why
             if verdict == "unknown" and not unknown:
                 unknown = why
-        return ("unknown", unknown) if unknown else ("real", "")
+            if verdict == "reconstruction" and not rebuilt:
+                rebuilt = why
+        if unknown:
+            return "unknown", unknown
+        return ("reconstruction", rebuilt) if rebuilt else ("real", "")
+    if path.stem.startswith("footage_") and path.with_suffix(".json").is_file():   # a clip or its still, by its own
+        from .footage import REAL, clip_record, shows                              # record (src/footage.py)
+        clip = clip_record(path)
+        if not clip:
+            return "unknown", f"the record of {name} cannot be read"
+        if clip.get("ai_generated") is True:
+            return "ai", f"AI-made clip ({name}, by its record)"
+        if shows(clip) == REAL:
+            return "real", ""
+        return "reconstruction", f"a reconstruction ({name}): its record does not say it is real"
     if path.suffix.lower() in VIDEO_SUFFIXES:
-        if path.stem.startswith("footage_") and path.with_suffix(".json").is_file():
-            return "real", ""   # archive film with its own record (src/footage.py)
         return "unknown", f"a clip with no record of where it came from ({name})"
     if credits_needed and path.suffix.lower() in IMAGE_SUFFIXES and not _credited(path):
         return "unknown", f"a picture with no credit or lineage record ({name})"
@@ -118,12 +135,21 @@ def is_ai_picture(path: Any) -> bool:
                                and why.endswith(" cannot be read"))
 
 
+def disclosure(path: Any) -> str:
+    """The word a still drawn from `path` carries (LABELS): a cover's or thumbnail's hero; "" for a real picture."""
+    if is_ai_picture(path):
+        return LABELS["ai"]
+    return LABELS["reconstruction"] if on_screen(path)[0] == "reconstruction" else ""
+
+
 def on_screen(path: Any) -> tuple[str, str]:
     """The on-screen AI label's verdict on one composed scene (rc87, operator ruling 2026-12-21: one label,
     AI-GENERATED, for every AI-made picture or clip): trace's, the rule the platforms' label applies to the same
     scene (assess_video), so the picture and the post never disagree. "ai" (an image_gen illustration, an AI motion
     clip, a copy of either, anything a record calls AI-generated): labelled while it is on screen. "real" (a credited
-    photo, its upscale or parallax move, archive film, our own graphic): not labelled. "unknown": neither labelled
+    photo, its upscale or parallax move, film its record calls real, our own graphic): not labelled.
+    "reconstruction" (a clip whose record does not say it is real): labelled RECONSTRUCTION (rc92). "unknown": neither
+    labelled
     nor passed: the composer records it (untraced_scenes, in the composition manifest) and the release gate holds the
     video for review (release check ai_label_on_screen). A trace that raises is "unknown"."""
     try:
@@ -144,11 +170,12 @@ def untraced_scenes(paths: Iterable[Any]) -> list[dict[str, str]]:
 
 
 def real_stills(paths: Iterable[Any]) -> tuple[list[Any], list[Any]]:
-    """(the stills that are not AI-made, the AI-made ones left out), each in the order given (is_ai_picture)."""
+    """(the stills that show the real thing, the AI-made ones and the frames of a reconstruction left out), each in
+    the order given: a slide has no label, so neither is ever one (disclosure)."""
     kept: list[Any] = []
     left: list[Any] = []
     for p in paths or []:
-        (left if is_ai_picture(p) else kept).append(p)
+        (left if disclosure(p) else kept).append(p)
     return kept, left
 
 
@@ -201,6 +228,11 @@ def no_real_photo_reason(left_out: list[Any], what: str) -> str:
     pictures = distinct_ai_pictures(left_out)
     if not pictures:
         return f"no photo to draw the {what} on"
+    made = [p for p in pictures if disclosure(p) != LABELS["reconstruction"]]
+    if not made:   # nothing AI-made to speak of
+        return (f"no real photo to draw the {what} on: {len(pictures)} reconstruction frame(s) left out "
+                f"({', '.join(p.name for p in pictures[:2])}); a reconstruction is never a carousel slide")
+    pictures = made
     names = ", ".join(p.name for p in pictures[:2]) + (f" and {len(pictures) - 2} more"
                                                        if len(pictures) > 2 else "")
     return (f"no real photo to draw the {what} on: {len(pictures)} AI-made picture(s) left out ({names}); "

@@ -97,25 +97,28 @@ def test_standalone_panel_decides_visible_runs_in_order_with_navigation_busy(db,
         root, payload = a_review(db, tmp_path, monkeypatch, run_id)
         deliver(bot, db, root, payload, run_id)
     db.set_setting(bot.LAST_POLL_KEY, str(time.time() - 3600))
+    bot._heard_at = time.time()   # polling already: rc92's number for a started bot has its own tests
     bot._last_maintenance = time.monotonic()
     monkeypatch.setattr(bot, "_queue_navigation", lambda work: False)
 
-    def visible_tap(number, run_id):
+    def visible_tap(number, run_id, code="v2.ok"):
         def tapped():
             mid = bot.review.message()
             assert bot.review.view()["run"] == run_id
             data = next(b["callback_data"] for row in rows(chat, mid) for b in row
-                        if b.get("callback_data", "").startswith("rva:"))
+                        if b.get("callback_data", "").startswith(code + ":"))
             return {"update_id": number, "callback_query": {
                 "id": f"panel-{number}", "data": data, "from": {"id": 7},
                 "message": {"message_id": mid, "chat": {"id": 100}}}}
         return tapped
 
-    states = poll_batches(bot, db, monkeypatch, [[visible_tap(81, "second")], [visible_tap(82, "first")]])
+    # rc92: the approved card stays; your tap on Next opens the other review
+    states = poll_batches(bot, db, monkeypatch, [[visible_tap(81, "second")], [visible_tap(82, "second", "rvp")],
+                                                 [visible_tap(83, "first")]])
     assert bot.wait_for_decision("first", timeout_seconds=10, poll_interval=0) == "approved"
-    assert states == [(None, "pending", "pending"), (82, "pending", "approved")]
+    assert states == [(None, "pending", "pending"), (82, "pending", "approved"), (83, "pending", "approved")]
     assert [data["callback_query_id"] for method, data in chat.calls if method == "answerCallbackQuery"] == [
-        "panel-81", "panel-82"]
+        "panel-81", "panel-82", "panel-83"]
 
 
 @pytest.mark.parametrize("outcome", ["reject_prompt", "kept", "pending", "rejected"])

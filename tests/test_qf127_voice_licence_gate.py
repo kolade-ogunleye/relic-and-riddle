@@ -501,7 +501,7 @@ def test_the_review_panel_leads_with_the_flag_on_a_real_azure_master(db, tmp_pat
     assert "Ready to approve" not in text and "Commercially Licensed" not in text
     notes = text.split("Notes to check", 1)[1]
     assert notes.split("• ", 2)[1].startswith("⚠️ Voice: " + FLAG)   # the first note, never among "…and N more"
-    assert buttons[0] == ["Approve & post"]                           # a dry-run review still decides as before
+    assert buttons[0][0].startswith("Approve · ")                     # a dry-run review still decides as before
 
 
 def test_the_review_panel_does_not_flag_a_licensed_master(db, tmp_path, monkeypatch):

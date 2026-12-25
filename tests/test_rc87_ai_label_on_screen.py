@@ -499,8 +499,8 @@ def test_the_cover_labels_a_hero_the_ai_label_calls_ai_made(tmp_path):
     photo = _photo(tmp_path / "assets" / "topic", colour=(140, 120, 100))
     Image.new("RGB", (400, 700), (140, 120, 100)).save(photo)
     payload = {"narration_script": "An old wall.", "title": "Old wall"}
-    assert visual_engine.youtube_render_inputs(payload, copy)["illustration"] is True
-    assert visual_engine.youtube_render_inputs(payload, photo)["illustration"] is False
+    assert visual_engine.youtube_render_inputs(payload, copy)["illustration"] == LABEL   # rc92: the word itself
+    assert visual_engine.youtube_render_inputs(payload, photo)["illustration"] == ""
 
 
 # ------------------------------------------------------------------------------------------------ composed

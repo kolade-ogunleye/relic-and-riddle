@@ -57,9 +57,9 @@ def test_probe_refuses_playlists(tmp_path):
 
 
 def test_credit_line_per_licence_and_idempotent():
-    used = [{"provider": "commons", "artist": "Ann", "license": "CC BY 4.0"},
-            {"provider": "archive.org", "artist": "Bo", "license": "Public Domain Mark 1.0"},
-            {"provider": "nasa", "artist": "NASA", "license": "Public domain"}]
+    used = [{"provider": "commons", "artist": "Ann", "license": "CC BY 4.0", "shows": "real"},
+            {"provider": "archive.org", "artist": "Bo", "license": "Public Domain Mark 1.0", "shows": "real"},
+            {"provider": "nasa", "artist": "NASA", "license": "Public domain", "shows": "real"}]
     line = footage.credit_line(used)
     assert line == "🎥 Footage: Ann (CC BY 4.0) via Wikimedia Commons; Bo (Public Domain Mark 1.0) via the Internet Archive; NASA"
     once = footage.with_credits("Story.\n📷 Images: X", used)
@@ -79,7 +79,7 @@ def test_planner_caps_footage_share(tmp_path, monkeypatch):
         c = tmp_path / f"footage_{k:02d}.mp4"
         c.write_bytes(b"0")
         Image.new("RGB", (10, 10)).save(c.with_suffix(".jpg"))
-        c.with_suffix(".json").write_text(json.dumps({"place_specific": k == 0}), encoding="utf-8")
+        c.with_suffix(".json").write_text(json.dumps({"place_specific": k == 0, "shows": "real"}), encoding="utf-8")
         clips.append(c)
     beats = [{"start": i * 3.0, "end": (i + 1) * 3.0, "text": f"b{i}"} for i in range(5)]
     monkeypatch.setattr(scene_planner, "claude_available", lambda: True)
@@ -105,7 +105,8 @@ def test_curated_footage_ingestion(tmp_path, monkeypatch):
     fake_video = curated_dir / "drone_flyover.mp4"
     fake_video.write_bytes(b"dummy_video_bytes")
     (curated_dir / "drone_flyover.json").write_text(
-        json.dumps({"title": "4K Drone Flyover", "uploader": "Boutique Aerials", "license": "Custom License"}),
+        json.dumps({"title": "4K Drone Flyover", "uploader": "Boutique Aerials", "license": "CC BY 4.0",
+                    "license_url": "https://creativecommons.org/licenses/by/4.0/"}),
         encoding="utf-8"
     )
 
@@ -127,7 +128,7 @@ def test_curated_footage_ingestion(tmp_path, monkeypatch):
     assert credits[0]["provider"] == "curated"
 
     line = footage.credit_line(credits)
-    assert "Boutique Aerials (Custom License)" in line
+    assert "Boutique Aerials (CC BY 4.0)" in line
 
     # Test source() picks up curated clips
     topic = {"id": topic_id, "location": {"name": "Derinkuyu"}}

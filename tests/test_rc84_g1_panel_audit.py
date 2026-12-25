@@ -40,7 +40,7 @@ def _bot(db, monkeypatch):
     return bot, tap, handled
 
 
-PANEL_TAPS = ["rva:12", "rvr:12", "rvs:12:facts", "rvua:12", "n:5", "n:5:x", "n:5:l1", "np:2", "nall:tok",
+PANEL_TAPS = ["v2.ok:12", "rvr:12", "rvs:12:facts", "rvua:12", "n:5", "n:5:x", "n:5:l1", "np:2", "nall:tok",
               "nundo:tok", "pstop:run_a", "pkeep:run_a", "pstopok:run_a"]
 
 
@@ -57,7 +57,7 @@ def test_every_panel_tap_is_in_the_audit_log(db, monkeypatch):
 
 def test_a_stranger_s_panel_tap_is_logged_as_denied_and_not_acted_on(db, monkeypatch):
     bot, tap, handled = _bot(db, monkeypatch)
-    tap("rva:12", 1, sender=999)
+    tap("v2.ok:12", 1, sender=999)
     tap("n:5:x", 2, sender=999)
     tap("pstopok:run_a", 3, sender=999)
     assert handled == []
@@ -65,7 +65,7 @@ def test_a_stranger_s_panel_tap_is_logged_as_denied_and_not_acted_on(db, monkeyp
 
 
 def test_activity_names_the_panel_taps():
-    assert audit_action_name("rva:12") == "Approve & post"
+    assert audit_action_name("v2.ok:12") == "Approve & post"
     assert audit_action_name("rvr:12") == "Reject"
     assert audit_action_name("rvua:12") == "Undo decision"
     assert audit_action_name("n:5:x") == "Dismiss notification"

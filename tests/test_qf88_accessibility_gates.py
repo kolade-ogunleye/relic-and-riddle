@@ -107,6 +107,9 @@ def test_footage_that_flashes_is_not_taken_in(tmp_path, monkeypatch):
     folder = tmp_path / "assets" / "topic" / "footage"
     folder.mkdir(parents=True)
     clip(folder / "strobe.mp4", strobe(10), seconds=7.0)
+    for name in ("strobe", "calm"):   # rc92: a clip without a licence is not taken in at all
+        (folder / f"{name}.json").write_text('{"license": "CC0"}', encoding="utf-8")
+    monkeypatch.setattr("src.image_rights.rights_held", lambda record: False)
     clip(folder / "calm.mp4", lambda i, w, h: np.full((h, w, 3), 90 + i % 60, np.uint8), seconds=7.0)
     clips, credits = footage.get_curated_footage("topic", tmp_path / "work")
     assert [c["title"] for c in credits] == ["Calm"]

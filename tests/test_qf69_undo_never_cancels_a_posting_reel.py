@@ -121,7 +121,7 @@ def test_the_review_panels_undo_of_a_booked_approve_being_posted_keeps_the_booki
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "qf69p")
     mid = deliver(bot, db, root, payload, "qf69p")
-    tap(bot, f"rva:{db.run_key('qf69p')}", mid)
+    tap(bot, f"v2.ok:{db.run_key('qf69p')}", mid)
     reel = db.add_scheduled_post("qf69p", "reel", (datetime.now(UTC) + timedelta(hours=3)).isoformat(), [])
     db.update_run("qf69p", "publishing")          # Post now is uploading it
     monkeypatch.setattr(telegram_bot, "undo_minutes", lambda: 0.0)   # past UI-02's window: the booking's cancel
@@ -286,7 +286,7 @@ def test_the_panel_closes_the_approved_item_only_when_the_cancel_did_not_refuse(
     bot, _fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "qf69q")
     mid = deliver(bot, db, root, payload, "qf69q")
-    tap(bot, f"rva:{db.run_key('qf69q')}", mid)
+    tap(bot, f"v2.ok:{db.run_key('qf69q')}", mid)
     db.add_scheduled_post("qf69q", "reel", (datetime.now(UTC) + timedelta(hours=3)).isoformat(), [])
     monkeypatch.setattr(telegram_bot, "undo_minutes", lambda: 0.0)
     bot.review.tap({"id": "u", "data": f"rvua:{db.run_key('qf69q')}", "from": {"id": 7},

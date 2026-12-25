@@ -164,7 +164,7 @@ def _switch_interrupted(chat, *, crash: bool):
         chat.send(run)
     mid = chat.bot.review.message()
     chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
-    old_approve = chat.wire.button(chat.db, mid, "rva")
+    old_approve = chat.wire.button(chat.db, mid, "v2.ok")
     seen = []
 
     def interrupt(method, data, files):
@@ -208,7 +208,7 @@ def test_s1_1_a_saved_approve_cannot_decide_after_an_interrupted_switch(chat, cr
 def test_s1_1_a_lost_regenerate_prompt_suspends_the_old_approve(chat):
     chat.review("rev_a")
     mid = chat.send("rev_a")
-    old_approve = chat.wire.button(chat.db, mid, "rva")
+    old_approve = chat.wire.button(chat.db, mid, "v2.ok")
     seen = []
 
     def interrupt(method, data, files):
@@ -240,7 +240,7 @@ def test_s1_11_a_swapped_cached_handle_uploads_the_verified_video_again(chat):
     chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
     mid = chat.bot.review.message()
     assert chat.wire.shows(mid) == _digest((chat.root / "rev_a" / "master.mp4").read_bytes())
-    chat.tap(chat.wire.button(chat.db, mid, "rva"), mid)
+    chat.tap(chat.wire.button(chat.db, mid, "v2.ok"), mid)
     assert chat.decision("rev_a") == "approved"
 
 
@@ -270,7 +270,7 @@ def _approved(chat, run="rev_a", **kw):
     root, _ = chat.review(run, **kw)
     (root / "master.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nFirst words.\n", encoding="utf-8")
     mid = chat.send(run)
-    chat.tap(chat.wire.button(chat.db, mid, "rva"), mid)
+    chat.tap(chat.wire.button(chat.db, mid, "v2.ok"), mid)
     assert chat.decision(run) == "approved"
     return root, mid
 
@@ -326,7 +326,7 @@ def test_s1_4_the_facebook_carousel_is_in_the_reviewed_fingerprint(chat):
         Image.new("RGB", (10, 10), colour).save(root / folder / "carousel_slide_01.jpg")
     mid = chat.send("rev_a")
     Image.new("RGB", (10, 10), "black").save(root / "carousel_fb" / "carousel_slide_01.jpg")   # FB's slide only
-    chat.tap(chat.wire.button(chat.db, mid, "rva"), mid)
+    chat.tap(chat.wire.button(chat.db, mid, "v2.ok"), mid)
     assert chat.decision("rev_a") == "pending"
 
 
@@ -371,7 +371,7 @@ def test_s1_6_a_post_for_real_confirmation_is_one_use_and_bound(chat, monkeypatc
     chat.db.update_run("rev_a", "pending_approval")
     (root / "master.mp4").write_bytes(b"the replacement cut")
     mid = chat.send("rev_a")
-    chat.tap(chat.wire.button(chat.db, mid, "rva"), mid)
+    chat.tap(chat.wire.button(chat.db, mid, "v2.ok"), mid)
     chat.db.update_run("rev_a", "simulated")
     handler(*promote.split(":", 1))
     assert posted == []

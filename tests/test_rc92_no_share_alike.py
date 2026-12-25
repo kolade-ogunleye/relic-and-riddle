@@ -133,20 +133,32 @@ def test_a_photo_card_shows_none(pool, tmp_path, monkeypatch):
     assert len(fb_photo_card.fitting_photos(None, {"run_id": _episode(tmp_path)}, "stone")[0]) == 5
 
 
-def test_a_share_alike_film_clip_is_not_counted_or_used(pool, tmp_path, monkeypatch):
+CLIPS = [(BY, True), ("CC BY 3.0", True), ("CC0", True), ("Public domain", True), (SA, False), ("CC-BY-SA-3.0", False),
+         ("cc-by-sa-4.0", False), ("CC BY-SA", False), ("CC BY-SA 1.0", False), ("Attribution-ShareAlike 4.0", False),
+         ("GFDL", False), ("FAL", False), ("CC BY-NC 4.0", False), ("CC BY-ND 4.0", False), ("", False)]
+
+
+@pytest.mark.parametrize("licence, used", CLIPS)
+def test_a_clip_whose_licence_we_do_not_take_is_not_counted_or_used(pool, tmp_path, monkeypatch, licence, used):
+    """Whatever its spelling, also in a run that has share-alike photos: the release check would hold the video
+    (review N2; footage.clip_licence_problem)."""
     folder = pool() / "footage"
     folder.mkdir()
-    for name, licence in (("a", SA), ("b", BY)):
-        (folder / f"{name}.mp4").write_bytes(b"film")
-        (folder / f"{name}.json").write_text(json.dumps({"title": name, "license": licence}), encoding="utf-8")
+    (folder / "a.mp4").write_bytes(b"film")
+    version = (licence.split() + ["", "", ""])[2]
+    (folder / "a.json").write_text(json.dumps({
+        "title": "a", "license": licence, "artist": "Ann Lee",
+        "license_url": f"https://creativecommons.org/licenses/by/{version}/" if licence.startswith("CC BY ") else "",
+        "source_url": "https://example.org/a"}), encoding="utf-8")
     monkeypatch.setattr(config, "FOOTAGE_ENABLED", True)
+    monkeypatch.setattr("src.image_rights.rights_held", lambda record: False)
     monkeypatch.setattr(footage, "probe", lambda p: {"width": 1080, "height": 1920, "duration": 15.0})
     monkeypatch.setattr(footage, "make_segment", lambda src, info, out: out.write_bytes(b"cut"))
     monkeypatch.setattr("src.picture_qa.ingest_problems", lambda path: [])
-    assert len(footage.approved_seconds("stone")) == 1
-    assert [c["title"] for c in footage.get_curated_footage("stone", tmp_path / "work")[1]] == ["b"]
-    with run_context(_episode(tmp_path)):
-        assert len(footage.get_curated_footage("stone", tmp_path / "work2")[1]) == 2
+    for run in ("run_new", _episode(tmp_path)):
+        with run_context(run):
+            assert len(footage.approved_seconds("stone")) == used
+            assert len(footage.get_curated_footage("stone", tmp_path / run)[1]) == used
 
 
 # ------------------------------------------------------------------------------- the operator's own Fetch and uploads

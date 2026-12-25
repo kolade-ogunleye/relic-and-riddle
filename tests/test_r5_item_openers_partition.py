@@ -34,7 +34,7 @@ ACTS = {
     # posting: post, book, retry, cancel and move a booking, the platform fixes, a new version
     "pubok", "pubno", "simpub", "promote", "postnow", "resend", "rerender", "newversion", "rebook", "fbcaptions",
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
-    "upd",
+    "upd", "v2.reelset",
     # the queue and the run slot
     "qbump", "qdrop", "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume",
     # jobs: Yes, cancel and Keep running answer Cancel job's question

@@ -86,6 +86,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/card_ledger.py` | Every operator-facing card a run sends is kept with the run (cards.jsonl in its folder), and when the run ends each card is checked against the run's own... |
 | `src/carousel_lazy.py` | Carousels drawn only when they are previewed or take a carousel slot (QF-81). |
 | `src/checkpoints.py` | Atomic stage records: reuse requires matching inputs and intact outputs. |
+| `src/clips.py` | Cuts one hand-picked film clip for a topic: a stated part and window of a file on disk, silent, checked, with its whole rights record for the film sheet. |
 | `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
 | `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |
 | `src/commons.py` | Wikimedia Commons search and download with licence, relevance and resolution filters. |
@@ -146,6 +147,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/image_rights.py` | Recorded image-rights bases |
 | `src/image_upload.py` | Durable, per-operator image upload prompts. |
 | `src/improve.py` | Continuous audit and improvement. |
+| `src/label_frames.py` | Whether a master shows AI-GENERATED or RECONSTRUCTION on every frame of a picture that needs it, read from the frames themselves. |
 | `src/layout_repost.py` | The clean chat's layout over time (UI-01f, design docs/design/telegram-clean-chat-2026-11-11.md §5.2, §5.3, §5.5, §6.3 path B, §7.2, §7.3, §7.5, §13) |
 | `src/learning.py` | One explore-then-learn rule for every choice the audience's numbers decide (cover styles, hook forms). |
 | `src/line_policy.py` | The ONE line-breaking policy of every drawn text surface (design freeze cycle 5, TEXT stream). |

@@ -200,6 +200,19 @@ again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booki
 episode rc91 made has no Story pictures and posts without them; its **Re-render** stops at the Story step on rc89, so
 use **Regenerate** there.
 
+**Before a rollback from rc92 to rc91 or earlier (film clips).** Those releases call every film clip real film and draw no
+word on it, so a clip that is not recorded as real is kept from them:
+
+- A clip approved or uploaded on rc92 is left out there; its log says "its rights record is for different bytes". That is
+  meant: do not repair the checksum. A clip recorded as real film is used.
+- A hand-cut clip still waiting on a film sheet can only be dropped there. Leave it: it is offered again after the upgrade.
+- A film the search found on rc92 and that nobody decided looks as it always did there. Decide it before the rollback, or
+  leave its sheet alone.
+- A finished Reel keeps its word: it is part of the video. Do not **Re-render** or **Regenerate** such an episode there: the
+  new version is made without the clip.
+- Clips approved before rc92 are used there as before, without a word. If one of them is a reconstruction, move its files
+  out of `assets/<topic>/footage` first.
+
 [Backup and restore](backup.md) documents encrypted snapshots, independent key
 custody and isolated drills. The managed service uses the custom OneDrive API
 folder, protected spool and separate encrypted cache. Desktop sync fallback is
@@ -829,6 +842,11 @@ the indexer) held the file through a few tries, it says so: they are written at 
 never written on its own: the bot lists it under "Yours to decide" with both values and the command that takes
 it, `python scripts/env_reconcile.py --apply --include-changes NAME` (name only the ones you want); edit nothing
 else, then restart with the block above, since settings are read at start.
+
+**One or two Reels a day (rc92).** There is no setting in `.env`: 🗓 Slots, 🎬 Reels a day in the bot allows one, or up
+to two (as installed). Two a day start by themselves at 14 ready topics, counted each night, and end under 7. Both
+`REEL_POST_TIMES` then hold a Reel, and the day's two carousels post between them, the first to Facebook too on its
+days. Bookings are ordinary rows: installing the release moves none, and a rollback reads and posts them.
 
 **`FACEBOOK_CAROUSEL_DAYS` (rc86).** Carousels post on `CAROUSEL_DAYS` to Instagram and Facebook; Facebook text
 posts and photo cards keep off every day a carousel goes to Facebook, one non-Reel Facebook feed post a day. With

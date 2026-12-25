@@ -76,7 +76,7 @@ def main() -> int:
     no_runs = Outcome("Runs are disabled in acceptance.", done=False)   # a launcher's signature, never a run
     handler = make_command_handler(db, lambda: None, lambda *a, **k: no_runs,
                                    send_photo=bot.send_photo, send_audio=bot.send_audio,
-                                   send_message=bot.notify, delete_message=bot.delete_message)
+                                   send_message=bot.notify)
     chat, user = int(config.TELEGRAM_CHAT_ID), int(sorted(config.TELEGRAM_APPROVER_IDS)[0])
     bot.notify("🧪 <b>Scripted acceptance run</b> (dev bot, temporary database). Read-only commands and panels "
                "follow; no decision buttons are pressed.", record_alert=False)

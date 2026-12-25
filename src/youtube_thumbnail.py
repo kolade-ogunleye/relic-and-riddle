@@ -337,7 +337,7 @@ def _type_edge(plates) -> float | None:
 
 def render(source: Image.Image, copy: dict[str, Any], focus: dict | None = None,
            meta: dict | None = None, figure: dict | None = None, youtube_title: str | None = None,
-           illustration: bool = False, reveal: str | None = None,
+           illustration: str | bool = False, reveal: str | None = None,
            column: float | None = None) -> tuple[Image.Image, list]:
     """(the 1920x1080 thumbnail, its text plates) from a hero photograph and the cover copy. `meta`, when given,
     receives the crop's zoom and the reviewed feature's box on the canvas (`focus_box`). `figure`: the fact
@@ -1286,7 +1286,7 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
                 im = p.draw(im)
                 plates.append((name, p))
     if illustration:
-        im, p = _provenance(im)
+        im, p = _provenance(im, illustration)
         plates.append(("provenance", p))
     if fb:
         meta["text_over_focus"] = [n for n, p in plates if n != "brand" and _intersects(p.box, fb)]
@@ -1302,17 +1302,18 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
     return im.convert("RGB"), plates
 
 
-def _provenance(im: Image.Image):
+def _provenance(im: Image.Image, label: str | bool = True):
     """The video's on-screen disclosure (video_composer.RECON_BADGE_LABEL, AI-GENERATED) bottom-left, clear of the
     timestamp corner, in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's tokens: the badge
     face and weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS corners, BADGE_PAD)."""
     from .video_composer import BADGE_PAD, BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_plate
+    label = label if isinstance(label, str) and label else RECON_BADGE_LABEL
     f = get_font(brand.BADGE_FONT, 30, weight=BADGE_WEIGHT, role='credit')
-    w = tracked_width(RECON_BADGE_LABEL, f, BADGE_TRACK)
+    w = tracked_width(label, f, BADGE_TRACK)
     y1 = H - 64
     im = badge_plate(im, (LEFT, y1 - cap_height(f) - 2 * BADGE_PAD[1], round(LEFT + w + 2 * BADGE_PAD[0]), y1),
                      scale=W / 1080).convert(im.mode)
-    p = plan_text(im, (LEFT + BADGE_PAD[0], y1 - BADGE_PAD[1]), RECON_BADGE_LABEL, f, brand.BONE, "ls",
+    p = plan_text(im, (LEFT + BADGE_PAD[0], y1 - BADGE_PAD[1]), label, f, brand.BONE, "ls",
                   track=BADGE_TRACK, target=5.1, halo_px=0)
     return p.draw(im), p
 

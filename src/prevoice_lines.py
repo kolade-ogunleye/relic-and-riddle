@@ -237,6 +237,61 @@ def plan_visual(kind: str, visual: str | None) -> str:
     return {"abstract": ABSTRACT, "generable": KIND_OF_THING}.get(kind, NAMED_SUBJECT)
 
 
+# A made mark on a part of the topic (rc92, Colossi of Memnon 2026-12-25: "verses carved onto the statue recorded
+# multiple visits" was answered "abstract", so its beat took a crop chosen by detail alone, three rounds running). The
+# model's class stands unless the sentence says that something was carved, inscribed, painted, cut ... on or into a
+# thing the topic's own photo descriptions name; a question or a likeness ("looks like a target painted on") never.
+_MARK_VERBS = ("carved|inscribed|engraved|etched|painted|chiselled|chiseled|incised|scratched|stamped|written|cut|"
+               "sculpted|sculptured|hewn|moulded|molded")
+_MARK = re.compile(rf"\b(?:([a-z][a-z'-]+)\s+)?(?:{_MARK_VERBS})\s+(?:on|onto|into|upon|in|across|along|around|over|"
+                   r"inside)\s+(?:the|its|their|this|that|these|those|each|every|a|an|one|his|her)\s+"
+                   r"([a-z][a-z'-]+)(?:\s+([a-z][a-z'-]+))?", re.IGNORECASE)
+_LIKENESS = re.compile(r"\b(like|as if|as though|resembl\w*)\b", re.IGNORECASE)
+_NOT_A_PART = {"century", "centuries", "year", "years", "era", "period", "age", "decade", "decades", "reign", "time",
+               "times", "dynasty", "millennium", "morning", "night", "day", "days", "dawn", "past", "future", "modern",
+               "same", "first", "second", "third", "last", "early", "late", "way", "order", "hope", "name", "honour",
+               "honor", "memory"}
+
+
+def _stem(word: str) -> str:
+    w = word.lower().strip("'")
+    return w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
+
+
+def made_mark(sentence: str, photos: list[dict[str, str]] | list[str], subject: str = "") -> str:
+    """The words of `sentence` that name a made mark on a part of the topic its photos could show ("verses carved
+    onto the statue"), or "" when it names none: a carving, inscription, painting or cut (the participle) on or into
+    a thing (a word of four letters or more, not a time) that the topic's photo descriptions (pool_descriptions'
+    texts) or its subject name. A question or a likeness is never one."""
+    s = " ".join(str(sentence or "").split())
+    if not s or s.endswith("?") or _LIKENESS.search(s):
+        return ""
+    texts = [p.get("text", "") if isinstance(p, dict) else str(p) for p in photos or []] + [subject or ""]
+    named = {_stem(w) for t in texts for w in re.findall(r"[A-Za-z][A-Za-z'-]{3,}", t or "")}
+    for m in _MARK.finditer(s):
+        words = [w for w in (m.group(2), m.group(3)) if w]
+        if any(w.lower() in _NOT_A_PART for w in words):   # "carved in the eighth century": a time, not a part
+            continue
+        if any(len(w) >= 4 and _stem(w) in named for w in words):
+            return m.group(0)
+    return ""
+
+
+def planned_visual(verdict: dict[str, Any], photos: list[dict[str, str]] | list[str],
+                   subject: str = "") -> dict[str, Any]:
+    """The verdict as the render plans it: an abstract one whose sentence names a made mark on a part of the topic
+    (made_mark) is planned as a named subject, with "visual_subject" (the words to locate) and "visual_was" (the
+    model's class) recorded; any other verdict as it is. The record before the voice is not rewritten (its kind,
+    and so the writer path, are the model's)."""
+    from .picture_coverage import ABSTRACT, NAMED_SUBJECT
+    if (verdict.get("visual") or plan_visual(str(verdict.get("kind") or ""), None)) != ABSTRACT:
+        return verdict
+    mark = made_mark(str(verdict.get("sentence") or ""), photos, subject)
+    if not mark:
+        return verdict
+    return {**verdict, "visual": NAMED_SUBJECT, "visual_was": ABSTRACT, "visual_subject": mark}
+
+
 def needs_rewrite(verdicts: list[dict[str, Any]], payload: dict[str, Any] | None = None,
                   fact_sheet: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The sentences that go back to the writer: the unshown ones naming a particular thing (named_subject, or no

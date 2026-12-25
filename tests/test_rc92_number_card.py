@@ -30,6 +30,13 @@ ROOM = 682
     ("as early as 400 BCE", "First yakhch\u0101ls constructed", "As early as 400 BCE",
      "First yakhch\u0101ls constructed"),
     ("72", "openwork stupas", "72", "Openwork stupas"),
+    ("AD 128", "Dedicated", "AD 128", "Dedicated"), ("c. AD 79", "Eruption", "About AD 79", "Eruption"),
+    ("$142 million", "Estimated value", "$142 MILLION", "Estimated value"),
+    ("Est. $1.2 million", "Cost", "Estimated $1.2 MILLION", "Cost"), ("~500", "Graves", "About 500", "Graves"),
+    ("minus 40 degrees", "Winter low", "MINUS 40 DEGREES", "Winter low"),
+    ("-40\u00b0F", "Winter low", "\u221240 \u00b0F", "Winter low"),
+    ("\u00b150 years", "Margin", "\u00b150 YEARS", "Margin"), ("Cave 16", "Its number", "CAVE 16", "Its number"),
+    ("at least 500", "Graves", "At least 500", "Graves"), ("no more than 500", "Graves", "No more than 500", "Graves"),
     ("By one estimate 73 days", "1941 Siege of Odesa", "By one estimate 73 DAYS", "1941 Siege of Odesa"),
 ])
 def test_each_thing_is_said_once(value, label, said, line):
@@ -95,6 +102,12 @@ def test_the_fall_of_light_has_no_edge():
     shade = number_card.soft_shade((1080, 1920), [(137, 400, 700, 560), (137, 600, 600, 640)])[..., 0]
     assert shade[480, 400] >= 0.95 and shade[-1, -1] == pytest.approx(number_card.SHADE_REST, abs=0.08)
     assert np.abs(np.diff(shade, axis=0)).max() < 0.006 and np.abs(np.diff(shade, axis=1)).max() < 0.006
+
+
+def test_a_flat_pale_picture_dims_as_a_whole_where_a_local_shade_would_be_seen():
+    size, words = (1080, 1920), [(137, 400, 700, 560)]
+    local, sky = (number_card.soft_shade(size, words, unrest)[-1, -1, 0] for unrest in (12.0, 2.5))
+    assert local == pytest.approx(number_card.SHADE_REST, abs=0.08) and sky > 0.55
 
 
 def draw(tmp_path, monkeypatch, tone, cards, seconds=3.0, start=1.0):

@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 from src import beat_images, config, improve, scene_planner
+from tests.stand_ins import fixed_beats
 
 HOOK = "Modern concrete structures can deteriorate and crumble just decades after construction."
 PANTHEON = "Dedicated in AD 128, Rome's Pantheon preserves the world's largest unreinforced concrete dome."
@@ -230,7 +231,7 @@ def _render_stage(db, monkeypatch, tmp_path, payload, photos, plans_out, reports
     monkeypatch.setattr(main.callouts, "make", lambda *a, **k: None)
     monkeypatch.setattr(main.then_now, "make", lambda *a, **k: (None, []))
     beats = _beats(HOOK, PANTHEON, LIME, MODERN)
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: beats)
+    fixed_beats(monkeypatch, beats)
     plans = iter(plans_out)
 
     def plan(beats_, media, feedback=""):

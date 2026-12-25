@@ -316,10 +316,14 @@ _AS_EARLY = re.compile(r"\bas (early|late) as\s+(?:(?:the|AD|CE|A\.D\.)\s+)?$", 
 UNSURE_WORDS = 8       # how far before a figure its uncertain word may stand in the same clause
 
 
+_CURRENCY = re.compile(r"(?:\b(?:US|C|A))?[$\u00a3\u20ac\u00a5\u20b9]\s?(?=\d)")     # between a hedge and its digits
+
+
 def _hedge_read(text: str, disputed: bool = False) -> list[figures.Figure]:
     """The figures of a text, with the hedges the figure parser does not know: "perhaps 144 feet" and a disputed fact's
     bare figure are approximate (a span says its doubt itself), "as early as 500 BC" keeps its words."""
     out = []
+    text = _CURRENCY.sub("", text)
     for f in figures.parse(text):
         if not f.hedge:
             clause = re.split(r"[.;:!?]\s", text[:f.start])[-1]
@@ -337,11 +341,11 @@ def _signed_as(d: figures.Figure, evidence: list[figures.Figure]) -> list[figure
             and figures._eras_ok(d, s)]
 
 
-_HEDGE_WORD = re.compile(r"\b(?:est|estimated|estimates?|approx|approximately|about|around|roughly|nearly|almost|circa|"
-                         r"some|over|under|up to|more than|less than|at least|at most|"
-                         r"perhaps|possibly|probably|likely|maybe|"
-                         r"as (?:early|late|much|many) as)\b|"
-                         r"[<>~≈]", re.IGNORECASE)
+# a value that states its own doubt or bound: every hedge the figure parser knows, and the few it does not
+_HEDGE_WORD = re.compile(r"\b(?:" + "|".join(sorted({re.escape(h) for h in figures.HEDGES if h[-1].isalpha()} | {
+    "est", "estimates?", "approx", "no more than", "no fewer than", "no less than", "perhaps", "possibly", "probably",
+    "likely", "maybe", "or so", "or more", "or less", r"as (?:early|late) as"}, key=len, reverse=True))
+    + r")\b|[<>~\u2248\u2265\u2264]|\d\+", re.IGNORECASE)
 
 
 def _hedges(drawn: str, evidence: list[list[figures.Figure]]) -> list[str]:
@@ -369,7 +373,8 @@ def bind_hedge(value: str, evidence: list[list[figures.Figure]]) -> str | None:
     bound = f"{hedge.capitalize() if own or hedge.upper() == 'ESTIMATED' else 'About'} {value}"
     if hedge.startswith("AS "):           # a hedge the parser below does not read: it is the signed one, in its words
         return bound
-    return None if any("hedge" in f for source in evidence for f in figure_faults(bound, source)) else bound
+    plain = _CURRENCY.sub("", bound)
+    return None if any("hedge" in f for source in evidence for f in figure_faults(plain, source)) else bound
 
 
 def headline_faults(payload: Mapping[str, Any]) -> list[str]:

@@ -174,6 +174,33 @@ def test_the_cache_clean_up_keeps_an_old_copy_in_use_and_frees_the_rest(tmp_path
 
 # ------------------------------------------------------------------ the data map, and the rows it says are pruned
 
+def test_the_cache_clean_up_keeps_every_step_a_paid_clip_was_made_through(tmp_path):
+    """A stopped run's clip names its still; the still's own sources go with it, or the clip's lineage breaks."""
+    def still(path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (40, 70), "gray").save(path)
+        return path
+    cache, output = tmp_path / "cache", tmp_path / "output"
+    photo = still(tmp_path / "assets/x/01.jpg")
+    chain = [photo]
+    for name, step in (("upscaled/01.png", "upscale"), ("colour_balance/k/01.png", "colour_balance"),
+                       ("privacy/01.png", "face_blur")):
+        chain.append(still(cache / name))
+        record_derived(chain[-1], [chain[-2]], step)
+    spare = still(cache / "upscaled/02.png")
+    clip = output / "run_a" / "motion" / "motion_01.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"clip")
+    record_derived(clip, [chain[-1]], "motion")
+    old = time.time() - 90 * 86400
+    for f in cache.rglob("*"):
+        if f.is_file():
+            os.utime(f, (old, old))
+    retention.free_caches(cache, output, 30)
+    assert all(f.is_file() for f in chain) and not spare.exists()
+    source_chain(clip)   # raises when a step is gone
+
+
 def test_the_data_map_has_its_four_tables_and_says_how_people_are_treated():
     text = (ROOT / "docs" / "privacy.md").read_text(encoding="utf-8")
     sections = re.split(r"^## ", text, flags=re.MULTILINE)

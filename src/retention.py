@@ -323,12 +323,18 @@ def referenced_files(output_dir: Path) -> set[str] | None:
             _paths_in(json.loads(ledger.read_text(encoding="utf-8")), found)
         except (OSError, ValueError):
             continue
-    for record in [Path(p) for p in list(found) if p.endswith(".json")]:
-        try:
-            _paths_in(json.loads(record.read_text(encoding="utf-8")), found)
-        except (OSError, ValueError):
-            continue
-    found |= {p + ".lineage.json" for p in list(found)}   # a kept entry keeps its own lineage record
+    read: set[str] = set()
+    while True:   # a source's own sources too, back to the first photo, each with its own lineage record
+        found |= {p + ".lineage.json" for p in found if not p.endswith(".json")}
+        new = {p for p in found if p.endswith(".json")} - read
+        if not new:
+            break
+        read |= new
+        for record in new:
+            try:
+                _paths_in(json.loads(Path(record).read_text(encoding="utf-8")), found)
+            except (OSError, ValueError):
+                continue
     out = set()
     for p in found:
         try:

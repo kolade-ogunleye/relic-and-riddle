@@ -209,7 +209,7 @@ def test_requeue_command(db):
     db.record_topic_status("01_topic", "rejected")
     assert db.get_topic_by_id("01_topic")["status"] == "rejected"
     res = h("requeue", "1")
-    assert "restored to the queue" in res
+    assert "restored" in res and "It waits: pictures not looked for yet" in res   # rc92: queued once it has them
     assert db.get_topic_by_id("01_topic")["status"] == "queued"
 
 
@@ -237,7 +237,7 @@ def test_add_command_and_deduplication(db, tmp_path, monkeypatch):
     assert "Duplicate detected" in dup_res
 
     # Unique topic
-    add_res = h("add", "The Submerged Citadel of Pavlopetri")
+    add_res, _ = h("add", "The Submerged Citadel of Pavlopetri")
     assert "Added" in add_res
     assert "pavlopetri" in add_res.lower()
     updated_bank = json.loads(bank_file.read_text(encoding="utf-8"))
@@ -326,12 +326,12 @@ def test_dual_resolution_serial_and_slug(tmp_path, monkeypatch):
     db.record_topic_status('gobekli_tepe_enclosure_d', 'rejected')
     assert db.get_topic_by_id('gobekli_tepe_enclosure_d')['status'] == 'rejected'
     rq_res = h('requeue', '1')
-    assert 'restored to the queue' in rq_res
+    assert 'restored' in rq_res
     assert db.get_topic_by_id('gobekli_tepe_enclosure_d')['status'] == 'queued'
 
     db.record_topic_status('antikythera_mechanism', 'rejected')
     rq_res2 = h('requeue', 'antikythera_mechanism')
-    assert 'restored to the queue' in rq_res2
+    assert 'restored' in rq_res2
     assert db.get_topic_by_id('antikythera_mechanism')['status'] == 'queued'
 
 

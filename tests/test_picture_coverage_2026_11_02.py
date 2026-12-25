@@ -24,7 +24,7 @@ from test_prevoice_lines_2026_10_28 import HOOK as R_HOOK
 from test_prevoice_lines_2026_10_28 import PANTHEON as R_PANTHEON
 
 import main
-from src import beat_images, config, scene_planner, topic_engine, video_qa
+from src import beat_images, config, scene_planner, video_qa
 from src import museum_sources as ms
 from src import picture_coverage as pc
 from src import prevoice_lines as pl
@@ -291,47 +291,6 @@ def test_main_grades_the_video_check_with_the_coverage_record():
     src = Path(main.__file__).read_text(encoding="utf-8")
     assert "picture_coverage.write(run_dir, beats, scenes, fit_report)" in src
     assert "coverage_severity(payload[\"video_check\"][\"issues\"]" in src
-
-
-# ------------------------------------------------------------------ 4. the topic image gate
-def _pool(assets: Path, tid: str, n: int, reviewed=True, dupes=0) -> None:
-    folder = assets / tid
-    folder.mkdir(parents=True)
-    images = []
-    for i in range(n + dupes):
-        name = f"{i:02d}_commons.jpg"
-        (folder / name).write_bytes(b"jpg")
-        images.append({"file": name, "title": f"File:Photo {min(i, n - 1)}.jpg", "license": "CC0",
-                       "source_url": "https://commons.wikimedia.org/x",
-                       "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}})
-    images.append({"file": "weak.jpg", "title": "File:Weak.jpg", "license": "CC0",
-                   "vision_review": {"shows_topic": "no", "usable": True, "safe": True}})
-    (folder / "weak.jpg").write_bytes(b"jpg")
-    (folder / "credits.json").write_text(json.dumps({"reviewed": reviewed, "images": images}), encoding="utf-8")
-
-
-def test_distinct_approved_authoritative_photos_are_counted(tmp_path):
-    _pool(tmp_path, "rich", 9, dupes=2)
-    assert topic_engine.authoritative_images("rich", tmp_path) == 9            # duplicates and weak photos not counted
-    _pool(tmp_path, "unreviewed", 3, reviewed=False)
-    assert topic_engine.authoritative_images("unreviewed", tmp_path) is None
-    assert topic_engine.authoritative_images("missing", tmp_path) is None
-
-
-def test_thin_topics_are_demoted_with_a_reason_never_dropped(tmp_path):
-    assert config.TOPIC_MIN_AUTHORITATIVE_IMAGES == 8
-    _pool(tmp_path, "thin", 3)
-    _pool(tmp_path, "rich", 8)
-    topics = [{"id": "thin", "title": "Thin"}, {"id": "unfetched", "title": "Not fetched"}, {"id": "rich", "title": "Rich"}]
-    ordered, flagged = topic_engine.demote_thin(topics, tmp_path)
-    assert [t["id"] for t in ordered] == ["unfetched", "rich", "thin"]           # all kept; the thin one last
-    [(topic, why)] = flagged
-    assert topic["id"] == "thin" and "only 3 distinct approved photo(s)" in why and "needs 8" in why
-
-
-def test_the_selection_uses_the_gate_and_says_it():
-    src = Path(main.__file__).read_text(encoding="utf-8")
-    assert "ranked, thin = demote_thin(ranked)" in src and "Topics moved back: too few photos" in src
 
 
 # ------------------------------------------------------------------ 5. further open-access sources

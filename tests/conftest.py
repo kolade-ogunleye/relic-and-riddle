@@ -436,6 +436,7 @@ def _reset_photo_set_count() -> list[str]:
     alive = [t.name for t in threading.enumerate() if t.name in _COUNT_THREADS and t.is_alive()]
     with control._count_lock:
         control._READY_CACHE.clear()
+        control._SEEN.clear()
         control._count_pending.clear()
         control._counter = None
         control._count_shown = False
@@ -678,6 +679,15 @@ def db(tmp_path):
         for i in range(1, 4)
     ]}), encoding="utf-8")
     return PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
+
+
+@pytest.fixture
+def proven_facts(monkeypatch):
+    """Every topic has a fact sheet of six proven facts about it (rc92: a topic is in the queue only with one)."""
+    monkeypatch.setattr("src.topic_intake.sheet_on_file", lambda topic: {"facts": [
+        {"id": f"F{i}", "statement": f"{topic.get('title')} is {i} metres long.", "evidence": [
+            {"url": "https://en.wikipedia.org/wiki/X", "tier": 2, "quote": f"{topic.get('title')} {i}", "fetch": ""}]}
+        for i in range(6)]})
 
 
 @pytest.fixture

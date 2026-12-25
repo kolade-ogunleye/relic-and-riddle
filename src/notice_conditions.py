@@ -209,17 +209,16 @@ def _queue(db) -> list[dict[str, Any]]:
                                 else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
                     + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
     elif queued:
-        ready_sets = control.ready_pools(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
-        if ready_sets is None:   # still being counted (QF-115): the item stays as it was until they are
-            out.append({"key": PREFIX + "photos", "keep": True})
-        elif ready_sets < len(queued) and ready_sets < 3:
-            # the ready ones production will not pick now are said (r5): never read as startable
-            held = control.held_ready(db, queued, db.topic_holds(), startable=False)
-            said = f"; {held} of them {'is' if held == 1 else 'are'} held (Queue says why)." if held else "."
-            body = f"Only {ready_sets} of {len(queued)} queued topics have photos ready{said}"
-            out.append({"key": PREFIX + "photos", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo sets not ready",
-                        "subject": "", "body": body,
-                        "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}]})
+        states = control.intakes(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
+        if states is None:   # still being counted (QF-115): the item stays as it was until they are
+            out.append({"key": PREFIX + "low-queue", "keep": True})
+        elif low := control.low_queue(states, db.topic_holds()):
+            # rc92: the one message about the queue, while there is time; no waiting topic has one of its own
+            out.append({"key": PREFIX + "low-queue", "section": notes.NEEDS, "emoji": "📋",
+                        "title": "The queue is running empty", "subject": "", "count": 1,
+                        "body": low + " One episode is made a day. Queue says what each waiting topic needs.",
+                        "actions": [{"text": "📋 Queue", "callback_data": "qrefresh:"},
+                                    {"text": "💡 Ideas", "callback_data": "cideas:"}]})
     return out
 
 
@@ -498,7 +497,7 @@ _EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped")
 
 def resolve_events(db) -> int:
     """Closes the open event items whose cause is gone: a topic's "not started" once its photo set is ready, the
-    nightly "Photo sets not ready" once every set it named is, "No topic is ready" and "Today's run was skipped" once
+    nightly "Photo sets not ready" of a release before rc92, "No topic is ready" and "Today's run was skipped" once
     the selector picks a topic whose photo set is ready, a run's release-gate block once the run is no longer stopped,
     an auto-approve refusal once its review is decided (never a timeout) or the run left review, an unlicensed-voice
     block once the run left it, and a run's "booked later" (missed:<run>) once its Reel is no longer booked (posted,
@@ -511,7 +510,7 @@ def resolve_events(db) -> int:
             (*_EVENT_PATTERNS, *_EVENT_KEYS))]
     gone: list[str] = []
     topics = {t["id"]: t for t in db.list_all_topics()} if any(
-        k.startswith("not-ready:") or k == "photos-not-ready" for k in open_keys) else {}
+        k.startswith("not-ready:") for k in open_keys) else {}
 
     def ready(ids: list[str]) -> bool:
         named = [topics[i] for i in ids if i in topics]
@@ -529,10 +528,7 @@ def resolve_events(db) -> int:
                 notes.post(db, item["section"], key, title, body, emoji=emoji, subject=subject,
                            actions=NOT_READY_ACTIONS, replace=True, ring=False, keep_time=True)
         elif key == "photos-not-ready":
-            try:
-                done = ready([str(i) for i in json.loads(db.get_setting("photos-not-ready-topics") or "[]")])
-            except (TypeError, ValueError):
-                done = False
+            done = True   # rc92: no longer sent (a waiting topic is on Queue); one from before the update closes
         elif key in ("queue-empty", "run-skipped"):
             try:   # the selector's own answer (QF-194); a refusal (QueueEmpty) or a failed read keeps the item
                 ranked = db.ranked_topics()

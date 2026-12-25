@@ -51,7 +51,7 @@ def _render_buttons(buttons):
     return [b for row in buttons for b in row if b["callback_data"].startswith("qrender:")]
 
 
-def test_3_render_offers_the_first_topic_whose_photos_are_ready_not_the_next_by_rank(db, assets):
+def test_3_render_offers_the_first_topic_whose_photos_are_ready_not_the_next_by_rank(db, assets, proven_facts):
     from src.telegram_images import topic_ref
     topics = db.list_all_topics()
     nxt = db.get_next_topic()
@@ -63,11 +63,11 @@ def test_3_render_offers_the_first_topic_whose_photos_are_ready_not_the_next_by_
     (render,) = _render_buttons(buttons)
     assert render["text"] == f"⚡ Render #{serial} now"
     assert render["callback_data"] == f"qrender:{topic_ref(ready['id'])}"
-    assert f"Ready to render: <b>{serial}. {ready['title']}</b>" in text
+    assert f"{serial}. {ready['title']}" in text and nxt["title"] not in text   # rc92: it is the next one now
     q_text, q_buttons = _queue(db, assets)
     (q_render,) = _render_buttons(q_buttons)
     assert q_render == render                                   # the queue offers the same topic, by the same number
-    assert f"Ready to render: <b>{serial}. {ready['title']}</b>" in q_text   # and names it, as the dashboard
+    assert f"🎯 <b>Next:</b> {serial}. {ready['title']}" in q_text   # and names it, as the dashboard
 
 
 def test_3_no_ready_set_offers_no_render_and_says_so(db, assets):
@@ -97,7 +97,7 @@ def test_3_a_tap_on_the_offered_topic_starts_exactly_it(db, assets):
     assert {t["id"]: t.get("priority") for t in db.list_all_topics()} == priorities
 
 
-def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_labels_it(db, assets):
+def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_labels_it(db, assets, proven_facts):
     """Review M1: the next topic's set has 12 photos, 9 not screened yet: short now, made ready when the run starts
     (ensure_pool screens them). The queue labels it "🟢 Ready to render · 9 photos get their check first"; the offer
     was "No topic has its photos ready to render", with no Render."""
@@ -255,7 +255,7 @@ def test_3_a_set_already_counted_keeps_its_render_while_later_ones_are_counted(d
                                                          assets_dir=assets)("qrefresh", "")
     finally:
         _counted_all()
-    assert len(_render_buttons(q_buttons)) == 1 and control.COUNTING_POOLS not in q_text
+    assert len(_render_buttons(q_buttons)) == 1 and f"Render: {control.COUNTING_POOLS}" not in q_text
     assert threading.current_thread().name not in calls
 
 

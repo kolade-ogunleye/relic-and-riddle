@@ -535,7 +535,7 @@ def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, mo
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
     slow_pools["delay"] = None   # no clock: the count ends when the gate is set (the fixture sets it at its end)
     bot, fake = make_bot(db, monkeypatch)
-    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="3 ready ·"))
     start(db, bot)               # show_dashboard's own check is over: the sets are still being counted
     slow_pools["gate"].set()
     counted()
@@ -548,7 +548,7 @@ def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, mo
     assert "counting photo sets…" in fake.messages[dash]["text"]            # paced: not before its time
     bot.layout.clock = lambda: retry_at + 0.1
     bot.layout.tick()
-    assert "with photos ready" in fake.messages[dash]["text"]
+    assert "3 ready ·" in fake.messages[dash]["text"]
     assert "🟢 Bot started" in fake.messages[dash]["text"]
     assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
 
@@ -572,7 +572,7 @@ def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_exa
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
     slow_pools["delay"] = None   # no clock: the count ends when the gate is set (the fixture sets it at its end)
     bot, fake = make_bot(db, monkeypatch)
-    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="3 ready ·"))
     draws, between = [], {}
     real_draw, real_check = bot.draw_counted_dashboard, bot._counted_meanwhile
     monkeypatch.setattr(bot, "draw_counted_dashboard",
@@ -597,10 +597,10 @@ def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_exa
     # then show_dashboard's own check drew too: two redraws, one from each caller, and no more
     assert draws == ["photo-set-count", "MainThread"]
     dash = int(db.get_setting("telegram_dashboard_id"))
-    counted_edits = [c for c in _edits(fake) if "with photos ready" in c[1].get("text", "")]
+    counted_edits = [c for c in _edits(fake) if "3 ready ·" in c[1].get("text", "")]
     assert len(counted_edits) == 2 and {int(c[1]["message_id"]) for c in counted_edits} == {dash}
     final = fake.messages[dash]["text"]
-    assert "📋 Queue: 3 topics · 3 with photos ready" in final and "counting photo sets…" not in final
+    assert "📋 Queue: 3 ready · 0 waiting" in final and "counting photo sets…" not in final
     assert "🟢 Bot started" in final
     assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
     # the paced retry's state: the second draw went through, so nothing is left to retry and the tick asks no more
@@ -626,7 +626,7 @@ def test_review3_qf115_a_dashboard_gone_is_not_retried(db, monkeypatch, slow_poo
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
     slow_pools["delay"] = 0.3
     bot, fake = make_bot(db, monkeypatch)
-    monkeypatch.setattr(bot, "_api", _Flaky(fake, only="with photos ready",
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, only="3 ready ·",
                                             error="HTTP 400 Bad Request: message to edit not found"))
     rebuilds = []
     monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))

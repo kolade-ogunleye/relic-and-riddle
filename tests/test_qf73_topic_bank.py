@@ -989,8 +989,10 @@ class _Bank:
 
 
 @pytest.mark.parametrize("queued, calls", [(13, 1), (14, 0), (20, 0)])
-def test_nightly_research_runs_only_below_the_queue_floor(queued, calls):
+def test_nightly_research_runs_only_below_the_queue_floor(queued, calls, monkeypatch):
+    from src import topic_intake
     from src.topic_policy import nightly_proposals
+    monkeypatch.setattr(topic_intake, "state", lambda t: topic_intake.Intake(topic_intake.IN))
     made = []
     nightly_proposals(_Bank(queued), lambda: made.append(1))
     assert len(made) == calls
@@ -1132,7 +1134,7 @@ def _bank_topic(db, tid):
 
 
 def test_add_records_the_given_source_and_makes_up_no_fact(db, add_command):
-    reply = add_command("add", "Pavlopetri Town | https://source.example/pavlopetri")
+    reply, _ = add_command("add", "Pavlopetri Town | https://source.example/pavlopetri")
     topic = _bank_topic(db, "pavlopetri_town")
     assert topic["sources"] == [{"title": "Pavlopetri Town", "url": "https://source.example/pavlopetri"}]
     assert topic["key_facts"] == [] and topic["hook"] == ""
@@ -1383,7 +1385,7 @@ def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, 
     Amber Room's pool was ready and the sensitive spacing held it. The reason now names the hold; with no held topic
     ready, the photo pools are the reason, as before."""
     import main
-    from src import asset_pipeline, topic_engine
+    from src import asset_pipeline
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     coordinator.db = sensitive_db
     passed = {"details": {}, "all_passed": True}
@@ -1392,7 +1394,6 @@ def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, 
     monkeypatch.setattr(config, "effective_format", lambda fmt: fmt)
     for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
         monkeypatch.setattr(main, name, lambda *a, **k: None)
-    monkeypatch.setattr(topic_engine, "demote_thin", lambda ranked: (ranked, []))
     monkeypatch.setattr(asset_pipeline, "first_ready", lambda topics, assets_dir=None, skipped=None: None)
     ready = {"held"}
     monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
@@ -1401,50 +1402,5 @@ def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, 
     assert "Held subject: On hold: Photo searches pending" in str(said.value)
     assert "No queued topic has an approved photo pool" not in str(said.value)
     ready.clear()
-    with pytest.raises(QueueEmpty, match="No queued topic has an approved photo pool"):
+    with pytest.raises(QueueEmpty, match="wait for pictures or proven facts"):
         coordinator.run_cycle(content_format="reel")
-
-
-def _empty_run_reason(sensitive_db, monkeypatch, ready, unusable):
-    """run_cycle's QueueEmpty detail when nothing could run: `ready` held pools are ready, and first_ready skips the
-    queued topics in `unusable` (an approved pool a video cannot use)."""
-    import main
-    from src import asset_pipeline, topic_engine
-    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    coordinator.db = sensitive_db
-    passed = {"details": {}, "all_passed": True}
-    coordinator.health_checker = type("Health", (), {"run_all": lambda self, **k: passed})()
-    coordinator.lifecycle_manager = type("Life", (), {"purge_intermediate_assets": lambda self: None})()
-    monkeypatch.setattr(config, "effective_format", lambda fmt: fmt)
-    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
-        monkeypatch.setattr(main, name, lambda *a, **k: None)
-    monkeypatch.setattr(main, "_notice", lambda *a, **k: None)
-    monkeypatch.setattr(topic_engine, "demote_thin", lambda ranked: (ranked, []))
-
-    def first_ready(topics, assets_dir=None, skipped=None):
-        for t in topics:
-            if t["id"] in unusable and skipped is not None:
-                skipped.append((t, "8 of 14 lines have a photo"))
-    monkeypatch.setattr(asset_pipeline, "first_ready", first_ready)
-    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
-    with pytest.raises(QueueEmpty) as said:
-        coordinator.run_cycle(content_format="reel")
-    return str(said.value)
-
-
-def test_an_empty_run_names_approved_pools_it_skipped_and_not_as_missing(sensitive_db, monkeypatch):
-    """r4 fixes C review F10: "The others have no approved photo pool yet" was said of topics first_ready skipped
-    because their approved pool cannot make a video."""
-    queued = [t["id"] for t in sensitive_db.ranked_topics()]
-    assert queued
-    # every queued topic was skipped, and one held topic is ready
-    said = _empty_run_reason(sensitive_db, monkeypatch, {"held"}, set(queued))
-    assert "Held subject: On hold: Photo searches pending" in said
-    assert "cannot make a video" in said and "8 of 14 lines have a photo" in said
-    assert "no approved photo pool" not in said
-    # no held topic ready: the skipped pools are the reason, not a missing pool
-    said = _empty_run_reason(sensitive_db, monkeypatch, set(), set(queued))
-    assert "cannot make a video" in said and "no approved photo pool" not in said
-    # some queued topics skipped, the others without a pool: both are said
-    said = _empty_run_reason(sensitive_db, monkeypatch, set(), {queued[0]})
-    assert "cannot make a video" in said and "The others have no approved photo pool yet" in said

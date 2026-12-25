@@ -196,7 +196,7 @@ def test_a_topic_added_in_telegram_records_its_title_as_the_sitelink(db, tmp_pat
     queries.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)
     monkeypatch.setattr(topic_proposer, "QUERIES", queries)
-    assert "Added" in make_command_handler(db, lambda: None, lambda: "")("add", "Pavlopetri")
+    assert "Added" in make_command_handler(db, lambda: None, lambda: "")("add", "Pavlopetri")[0]
     assert json.loads(queries.read_text(encoding="utf-8"))["pavlopetri"]["wikidata_title"] == "Pavlopetri"
 
 

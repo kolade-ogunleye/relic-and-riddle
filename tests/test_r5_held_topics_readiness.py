@@ -15,6 +15,7 @@ from src import control, db as db_module
 from src.db import OUTAGE_HOLD_PREFIX, RUN_OUTAGE_PREFIX
 
 assets = fixes_b.assets
+pytestmark = pytest.mark.usefixtures("proven_facts")   # rc92: a topic is ready with its pictures and its facts
 HELD = "02_topic"   # conftest's bank: 01_topic is next by rank and has no photos; 02_topic's set is ready
 
 
@@ -86,7 +87,7 @@ def test_a_held_topic_shows_its_hold_never_ready_to_render_and_the_offer_line_ag
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     assert not fixes_b._render_buttons(buttons)
     assert "No topic has its photos ready to render" not in text and "1 with photos ready is held" in text
-    assert "1 with photos ready (1 held: Queue says why)" in text
+    assert "1 ready · 2 waiting (1 held: Queue says why)" in text
 
     pictures = control.images_text(assets, db=db)
     assert "<b>Approved but held</b> · 1" in pictures and f"#2 · Topic 2 · 12 photos · {words}" in pictures
@@ -95,16 +96,16 @@ def test_a_held_topic_shows_its_hold_never_ready_to_render_and_the_offer_line_ag
 
 @pytest.mark.parametrize("kind", ["sensitive spacing", "timed-out review"])
 def test_the_photos_ready_counts_say_the_held_ones(db, assets, monkeypatch, kind):
-    """The Dashboard's Needs-you line and the panel's "Photo sets not ready" item count sets with photos ready: a held
+    """The Dashboard's Needs-you line and the panel's "The queue is running empty" item count the ready topics: a held
     one is said, never read as one production can start."""
     from src import config, notice_conditions
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
     fixes_b._photo_set(assets / HELD, 12)
     HOLDS[kind][0](db)
     text, _ = control.dashboard_text_and_buttons(db, assets_dir=assets)
-    assert "🖼 Only 1 queued topic(s) have photos ready (1 held: Queue says why)" in text
-    (item,) = [i for i in notice_conditions._queue(db) if i["key"].endswith("photos")]
-    assert item["body"] == "Only 1 of 3 queued topics have photos ready; 1 of them is held (Queue says why)."
+    assert "📋 Only 1 topic is ready to be made (1 held: Queue says why)." in text
+    (item,) = [i for i in notice_conditions._queue(db) if i["key"].endswith("low-queue")]
+    assert item["body"].startswith("Only 1 topic is ready to be made (1 held: Queue says why). ")
 
 
 def test_no_label_says_ready_to_render_beside_an_offer_line_that_none_is(db, assets):
@@ -119,7 +120,7 @@ def test_no_label_says_ready_to_render_beside_an_offer_line_that_none_is(db, ass
 def test_an_unheld_ready_topic_keeps_its_label_and_its_offer(db, assets):
     fixes_b._photo_set(assets / HELD, 12)
     q_text, q_buttons = fixes_b._queue(db, assets)
-    assert _queue_label(q_text, "Topic 2") == "🟢 Ready to render</i>" and fixes_b._render_buttons(q_buttons)
+    assert _queue_label(q_text, "Topic 2") .startswith("🟢 Ready to render") and fixes_b._render_buttons(q_buttons)
     assert "Approved but held" not in control.images_text(assets, db=db)
 
 
@@ -127,7 +128,7 @@ def test_a_held_topic_without_a_ready_set_says_both(db, assets):
     _timed_out(db)
     q_text, _ = fixes_b._queue(db, assets)
     label = _queue_label(q_text, "Topic 2")
-    assert label.startswith("⏸ Held: its review timed out") and label.endswith("🔵 Script Ready</i>")
+    assert label.startswith("⏸ Held: its review timed out") and label.endswith("⏳ Pictures not looked for yet</i>")
     assert "No topic has its photos ready to render" in q_text   # nothing is ready, held or not
 
 

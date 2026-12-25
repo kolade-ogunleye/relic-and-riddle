@@ -305,8 +305,10 @@ def selection_problem(conn: Any, topic: dict[str, Any], now: datetime | None = N
 
 
 def queued_count(db: Any) -> int:
-    """Topics production can still pick: queued and not on hold."""
-    return sum(t.get("status") == "queued" and not t.get("hold") for t in db.list_all_topics())
+    """Topics in the queue (rc92: topic_intake.state, with their pictures and their proven facts) and not on hold. A
+    waiting topic is not one: 19 "queued" topics of which one could be made kept the ideas research off."""
+    from .topic_intake import state
+    return sum(t.get("status") == "queued" and not t.get("hold") and state(t).ready for t in db.list_all_topics())
 
 
 RESEARCH_WEEK_KEY = "topic_research_nightly_week"

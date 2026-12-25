@@ -556,6 +556,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         screen_unchecked,
         usable_photos,
     )
+    from .topic_intake import SEARCH_COMPLETE, last_complete_search
     assets_dir = assets_dir or ASSETS_DIR
     tid = topic["id"]
     folder = assets_dir / tid
@@ -632,6 +633,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             # run start for a pool that is ready; with it, how many photos it added.
             # the documentary's mode: no Europeana without a project key, at most the night's remaining downloads
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
+            searched = last_complete_search(credits)
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
                 doc_left -= _downloads_made
@@ -643,6 +645,9 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
                     # cut by a Wikimedia hold with nothing added: not an empty search (searched_empty_recently would
                     # hold the pool for PHOTO_POOL_RETRY_HOURS after a 10-minute hold); the last record stands
                     if added or not _fetch_rate_limited:
+                        # rc92: whether a search ran to its end is the fetch script's to say (topic_intake); one that
+                        # was cut short, failed or timed out leaves the last complete one standing, or none
+                        credits.setdefault(SEARCH_COMPLETE, searched.isoformat() if searched else "")
                         credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
                         credits["pool_fetch_added"] = len(added)
                         save_credits(folder, credits)

@@ -1020,8 +1020,6 @@ BACKUP_STATUS_FILE = BASE_DIR / (os.getenv("BACKUP_STATUS_FILE") or "data/backup
 # The fallback cascade under a line no photo shows (src/scene_planner.fit_to_lines, src/picture_coverage.py).
 PICTURE_CASCADE = os.getenv("PICTURE_CASCADE", "true").lower() in ("true", "1", "yes")
 DETAIL_CROP_MIN_WIDTH = int(os.getenv("DETAIL_CROP_MIN_WIDTH", "600"))  # px of the source a punch-in keeps, at least
-# Topic image gate: distinct approved authoritative photos a topic needs before it is produced ahead of others.
-TOPIC_MIN_AUTHORITATIVE_IMAGES = int(os.getenv("TOPIC_MIN_AUTHORITATIVE_IMAGES", "8"))
 # Further open-access sources (src/museum_sources.py). Openverse and the Art Institute are off by default: their API
 # parameters could not be checked against the official documentation from the development container (2026-11-02);
 # enable after a live check. The Library of Congress is on by default (operator decision 2026-11-03; off until then).

@@ -225,7 +225,7 @@ def test_a_topic_left_in_production_after_its_run_ended_can_be_restored(db):
     serial = [t["id"] for t in db.list_all_topics()].index(stuck) + 1
     reply = _h(db)("requeue", str(serial))
     reply = reply[0] if isinstance(reply, tuple) else reply
-    assert "restored to the queue" in reply
+    assert "restored" in reply and "It waits" in reply   # rc92: without pictures it is not in the queue
     assert next(t for t in db.list_all_topics() if t["id"] == stuck)["status"] == "queued"
     refused = _h(db)("requeue", str([t["id"] for t in db.list_all_topics()].index(busy) + 1))
     assert "cannot be requeued" in (refused[0] if isinstance(refused, tuple) else refused)   # its review still waits

@@ -1,0 +1,284 @@
+"""Whether a topic counts as queued (the intake gate, rc92): 9 usable, approved pictures and a fact sheet of at least 6
+proven facts. Any other topic waits, with its reason, and joins by itself once the reason is gone.
+
+The answer is worked out each time from the picture record and the fact sheet on this host (no network, no model); no
+status is stored, so a release before this one reads the same database and queue. Pictures are judged by
+asset_pipeline.pool_readiness alone, the video's own rule. A sheet's age does not count: the run refreshes it.
+
+Only selection, the nightly pass, the ideas count and the screens ask. A run asked for by name, a review, a booking, a
+post, a retry and a documentary never do (tests/test_rc92_gate.py holds that)."""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+IN = "in"
+FACTS, APPROVE, UNMEASURED = "facts", "approve", "unmeasured"
+SHORT, RIGHTS, IDENTITY, UNREADABLE = "short", "rights", "identity", "unreadable"
+KINDS = {FACTS: "facts not proven yet", APPROVE: "waiting for approval", UNMEASURED: "pictures not looked for yet",
+         SHORT: "too few pictures", RIGHTS: "pictures held back for rights", IDENTITY: "subject page not confirmed",
+         UNREADABLE: "picture record unreadable"}
+
+LOW_QUEUE = 3   # at this many ready topics or fewer the queue is said to run empty (one episode is made a day)
+# A night looks for pictures for at most this many waiting topics, one after the other. Measured on development
+# (2026-12-03): ten thin sets searched in one pass took 24 minutes, so four take about ten.
+SEARCHES_PER_NIGHT = 4
+SHEETS_PER_NIGHT = 1   # the free model quota falls through to the billed key: one more fact sheet a night, no more
+ANNIVERSARY_DAYS = 30   # a topic whose own anniversary is this near is looked for first
+SEARCH_AGAIN_DAYS = 30   # a complete search that left a topic short is not made again before
+
+
+@dataclass(frozen=True)
+class Intake:
+    kind: str
+    have: int = 0          # usable pictures, by the video's count
+    need: int = 0
+    why: str = ""          # "" for a topic in the queue
+    authority: str = ""    # AUTHORITY or WIKIPEDIA_ONLY once its facts are proven: shown, never required
+    pending: bool = False  # approved, and a run's start looks at its unchecked pictures first
+    failed: bool = False   # its facts were researched and did not suffice
+
+    @property
+    def ready(self) -> bool:
+        return self.kind == IN
+
+
+# ------------------------------------------------------------------ pictures
+
+def _when(value: object) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(value or ""))
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else None
+
+
+SEARCH_COMPLETE = "pool_search_complete_at"   # in a set's credits.json: when a search last ran to its end ("": never)
+
+
+def last_complete_search(credits: dict[str, Any]) -> datetime | None:
+    """When the set's pictures were last looked for to the end, or None. A search cut short (a Wikimedia hold, no
+    network, a timeout) is not one. A record from before the mark was kept counts its recorded search date, or its
+    review (a set reviewed was fetched), so the first day does not search every topic again."""
+    if SEARCH_COMPLETE in credits:
+        return _when(credits[SEARCH_COMPLETE])
+    if credits.get("fetch_held"):
+        return None   # held before its search began
+    if (at := _when(credits.get("pool_fetched_at"))) is not None:
+        return at
+    return datetime.min.replace(tzinfo=UTC) if credits.get("review_note") or credits.get("reviewed") is True else None
+
+
+def _record(topic_id: str, assets_dir: Path | None) -> dict[str, Any]:
+    from . import asset_pipeline
+    from .credits import load_credits
+    return load_credits(Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id)
+
+
+def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
+    """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
+    unchecked ones the run looks at first), else what they wait for."""
+    from .asset_pipeline import pool_readiness
+    from .config import MIN_SCENE_IMAGES
+    from .image_review import rights_held_text
+    try:
+        r = pool_readiness(topic_id, assets_dir)
+        credits = _record(topic_id, assets_dir)
+    except Exception as e:  # noqa: BLE001 - one topic's damaged record never stops the choice of another
+        log.warning("The picture record of %s cannot be read: %s", topic_id, e)
+        return Intake(UNREADABLE, 0, MIN_SCENE_IMAGES, "Its picture record cannot be read")
+
+    def says(kind: str, why: str) -> Intake:
+        return Intake(kind, r["usable"], r["need"], why)
+    if r["ready"] or r["pending"]:
+        return replace(says(IN, ""), pending=not r["ready"])
+    if r["usable"] >= r["need"]:
+        return says(APPROVE, "Enough pictures: waiting for approval")
+    if credits.get("fetch_held"):
+        return says(IDENTITY, "Its subject page is not confirmed: set it in Pictures")
+    if not r["rights_short"] and r["usable"] + r["unchecked_usable"] >= r["need"]:
+        return says(APPROVE, "Its pictures are not checked yet")
+    if last_complete_search(credits) is None:
+        return says(UNMEASURED, "Pictures not looked for yet")
+    if r["rights_short"]:
+        return says(RIGHTS, f"{r['usable']} of {r['need']} usable pictures; {rights_held_text(r['rights_held'])}")
+    return says(SHORT, f"{r['usable']} of {r['need']} usable pictures")
+
+
+def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
+    """A topic's subject page was set: its picture search is no longer held for one, and has not been made yet, so the
+    next nightly check makes it. Its record is left as it is when it cannot be written; Fetch then clears the hold."""
+    from . import asset_pipeline
+    from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
+    folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
+    try:
+        if not _record(topic_id, assets_dir).get("fetch_held"):
+            return
+        with pool_lock(folder, wait=5):
+            credits = load_credits(folder, include_missing=True)
+            if credits.pop("fetch_held", None):
+                credits[SEARCH_COMPLETE] = ""
+                save_credits(folder, credits)
+    except (PoolBusy, *PHOTO_RECORD_ERRORS) as e:
+        log.warning("The held picture search of %s was not released: %s", topic_id, e)
+
+
+# ------------------------------------------------------------------ facts
+
+AUTHORITY, WIKIPEDIA_ONLY = "Backed by an authority", "Wikipedia only"
+
+
+def sheet_on_file(topic: dict[str, Any]) -> dict[str, Any] | None:
+    """The topic's fact sheet as it stands on this host, whatever its age or the rules it was built under (every fact
+    in it was kept with its quote), with the facts about something else left out. None: no sheet, or an unreadable
+    one."""
+    from . import fact_sheet, topic_subject
+    from .script_library import SHEET_FILE, entry_dir
+    try:
+        path = fact_sheet.current_path(topic["id"])
+        if not path.is_file():   # the release's own research, copied when the topic is first made (fact_sheet.load)
+            path = entry_dir(topic["id"]) / SHEET_FILE
+        if not path.is_file():
+            return None
+        return topic_subject.left_in(json.loads(path.read_text(encoding="utf-8")), topic)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        log.warning("The fact sheet of %s cannot be read: %s", topic.get("id"), e)
+        return None
+
+
+def authority(sheet: dict[str, Any]) -> str:
+    """AUTHORITY when the sheet rests on a tier-1 site (an official or heritage body, a university, a peer-reviewed
+    journal, a major reference work) or on two independent tier 1-2 sites, else WIKIPEDIA_ONLY. Pages reached through
+    Wikipedia's own links never count."""
+    from .fact_sheet import FETCH_WIKIPEDIA_CITED, corroborating_sites, quote_tier
+    evidence = [e for f in sheet.get("facts") or [] for e in f.get("evidence") or [] if e.get("url")]
+    first = any(quote_tier(e) == 1 and e.get("fetch") != FETCH_WIKIPEDIA_CITED for e in evidence)
+    return AUTHORITY if first or len(corroborating_sites(evidence)) >= 2 else WIKIPEDIA_ONLY
+
+
+def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | None = None) -> Intake:
+    """Whether `topic` is in the queue, or what it waits for. `seen`: its pictures(), when already known (the screens'
+    kept count). Never raises."""
+    from . import fact_sheet, topic_subject
+    seen = seen or pictures(topic["id"], assets_dir)
+    if not seen.ready:
+        return seen
+    try:
+        sheet = sheet_on_file(topic)
+        if sheet and len(sheet.get("facts") or []) >= fact_sheet.MIN_VERIFIED_FACTS and not topic_subject.off_subject(
+                sheet, topic, fact_sheet.MIN_VERIFIED_FACTS):
+            return replace(seen, authority=authority(sheet))
+        if fact_sheet.rebuild_refused_recently(topic["id"]):
+            return replace(seen, kind=FACTS, why="Pictures ready: too few proven facts", failed=True)
+    except Exception as e:  # noqa: BLE001 - as an unreadable sheet: its facts are not proven
+        log.warning("The facts of %s could not be judged: %s", topic.get("id"), e)
+    return replace(seen, kind=FACTS, why="Pictures ready: facts not proven yet")
+
+
+# ------------------------------------------------------------------ choosing
+
+_RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTITY: 7, UNREADABLE: 9}
+
+
+def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
+    """The topics as the next episode is chosen from them, production's order kept inside each group: those you
+    bumped; those in the queue; those whose pictures are ready and whose facts the run can research; then the waiting
+    ones, the most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
+    the queue the run looks for pictures as it did before the gate."""
+    def group(t: dict[str, Any]) -> int:
+        s = states.get(t["id"])
+        if (t.get("priority") or 0) > 0:
+            return 0
+        if s is None:   # not known: as a topic never looked at
+            return _RANK[UNMEASURED]
+        return 8 if s.failed else _RANK[s.kind]
+    return sorted(topics, key=group)
+
+
+def states(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None) -> dict[str, Intake]:
+    return {t["id"]: state(t, assets_dir) for t in topics}
+
+
+def why_none(states_: dict[str, Intake]) -> str:
+    """One sentence for a day with nothing to make: how many topics wait, and for what."""
+    from collections import Counter
+    counts = Counter(s.kind for s in states_.values() if not s.ready)
+    if not counts:
+        return ""
+    n = sum(counts.values())
+    return (f"{n} topic{' waits' if n == 1 else 's wait'} for pictures or proven facts ("
+            + ", ".join(f"{c} {KINDS[k]}" for k, c in counts.most_common()) + ").")
+
+
+# ------------------------------------------------------------------ the nightly pass
+
+def _never(at: datetime | None) -> datetime:
+    return at or datetime.min.replace(tzinfo=UTC)
+
+
+def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None, now: datetime | None = None
+                   ) -> list[dict[str, Any]]:
+    """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary
+    within 30 days, then never looked for, then the longest ago (an attempt cut short counts as one, so a topic whose
+    search never ends does not take every night's place). A topic left short by a complete search waits
+    SEARCH_AGAIN_DAYS; one whose subject page is not confirmed, or whose set you decided on, waits for you."""
+    from .anniversaries import today, upcoming
+    now = now or datetime.now(UTC)
+    day = today()
+    rows = []
+    for t in topics:
+        seen = pictures(t["id"], assets_dir)
+        if seen.kind not in (UNMEASURED, SHORT, RIGHTS):
+            continue
+        credits = _record(t["id"], assets_dir)
+        if credits.get("reviewed_by") == "operator":
+            continue
+        done = last_complete_search(credits)
+        if done is not None and now - done < timedelta(days=SEARCH_AGAIN_DAYS):
+            continue
+        rows.append(((-(t.get("priority") or 0), not upcoming(t, day, lead=(0, ANNIVERSARY_DAYS)), done is not None,
+                      _never(_when(credits.get("pool_fetched_at")))), t))
+    return [t for _, t in sorted(rows, key=lambda row: row[0])]
+
+
+def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None,
+                      now: datetime | None = None) -> list[str]:
+    """The nightly pass for waiting topics, in one line, never two at once: sets that only lack a review get it (no
+    model is asked about a photo already judged), then pictures are looked for (due_for_search). At most
+    SEARCHES_PER_NIGHT topics in all cost a search or a new review; none starts while Wikimedia asks for a pause or
+    when it could not end before the daily run. Returns the ids of the topics worked on."""
+    from . import asset_pipeline as ap
+    from . import config
+    from .image_review import review_pool
+    folder = Path(assets_dir or ap.ASSETS_DIR)
+    review_seconds = ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO
+    search_seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + review_seconds)
+    worked: list[str] = []
+    left = SEARCHES_PER_NIGHT
+    for t in topics:
+        seen = pictures(t["id"], assets_dir)
+        if seen.kind != APPROVE:
+            continue
+        asks = seen.have < seen.need   # photos nobody looked at yet: the model is asked
+        if asks and (left <= 0 or not ap.documentary_step_fits(review_seconds, now)):
+            continue
+        left -= asks
+        summary = review_pool(t, folder / t["id"])
+        worked.append(t["id"])
+        log.info("Waiting topic %s: %s.", t["id"], summary["status"])
+    for t in due_for_search(topics, assets_dir, now):
+        if left <= 0 or ap.rate_limit_hold() or not ap.documentary_step_fits(search_seconds, now):
+            break
+        left -= 1
+        ready = ap.ensure_pool(t, assets_dir, refresh=True)
+        worked.append(t["id"])
+        log.info("Waiting topic %s: %s.", t["id"],
+                 "its pictures are ready" if ready else pictures(t["id"], assets_dir).why)
+    return worked

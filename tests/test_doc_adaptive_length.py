@@ -276,7 +276,9 @@ def pool(monkeypatch):
         ok = ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=refresh,
                             documentary=documentary)
         return {"ready": ok, "calls": list(calls), "photos": len(state["images"]),
-                "keys": sorted(k for k in state if k not in ("images",)), "added": state.get("pool_fetch_added")}
+                "keys": sorted(k for k in state if k not in (
+                    "images", "pool_search_complete_at")),   # rc92: whether the search ended is no decision of the pool
+                "added": state.get("pool_fetch_added")}
     return run, state, calls
 
 
@@ -371,7 +373,7 @@ def _photo_set(tmp_path, n=14):
     return folder
 
 
-def test_the_photo_screens_show_a_candidates_documentary_photos(tmp_path, monkeypatch, db):
+def test_the_photo_screens_show_a_candidates_documentary_photos(tmp_path, monkeypatch, db, proven_facts):
     from src import control, credits
     monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
     folder = _photo_set(tmp_path)
@@ -431,7 +433,7 @@ def test_a_failed_film_search_is_recorded_and_never_stops_the_pass(db, tmp_path,
 def test_the_nightly_pass_runs_the_film_intake_and_points_at_the_film_sheet():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     nightly = source[source.index("def _prebuild_fact_sheets():"):source.index("  prebuild_sheets(coordinator")]
-    assert "documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db)" in nightly
+    assert "documentary_film_intake(upcoming, coordinator.db)" in nightly
     # rc88: one documentary photo search a night, the picked topic's
     assert "documentary = documentary_refresh_pick(upcoming)" in nightly
     assert 'ensure_pool(t, refresh=True, documentary=t["id"] == documentary)' in nightly

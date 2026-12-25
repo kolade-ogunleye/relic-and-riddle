@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 FETCH_WIKIPEDIA = "wikipedia"
 FETCH_WIKIPEDIA_CITED = "wikipedia_cited"
 FETCH_OPENALEX = "openalex"
+FETCH_DECLARED = "declared"
 
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 MAX_PAGE_BYTES = 2_000_000
@@ -126,9 +127,13 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
     labelled peer-reviewed. Works that share no meaningful word with the topic are skipped:
     search relevance alone returns unrelated papers."""
     import urllib.parse
-    url = f"https://api.openalex.org/works?search={urllib.parse.quote(query)}&per-page={max_works}"
+    return _openalex_quotes(f"https://api.openalex.org/works?search={urllib.parse.quote(query)}&per-page={max_works}",
+                            _topic_words(query), 3)
+
+
+def _openalex_quotes(url: str, wanted: set, per_work: int) -> tuple[list[dict], list[dict]]:
+    """(quotes, sources) from the works an OpenAlex address lists, their abstracts' first `per_work` sentences."""
     headers = dict(PLAIN_HEADERS)   # a cited page or OpenAlex: no contact
-    wanted = _topic_words(query)
     quotes, sources = [], []
     try:
         r = requests.get(url, headers=headers, timeout=8)
@@ -146,7 +151,7 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
                 label = (f"Peer-reviewed journal article ({venue.get('display_name')}): {title}" if journal
                          else f"Scholarly work: {title}")
                 sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abstract_text) if len(s.strip()) >= 30]
-                for s in sents[:3]:
+                for s in sents[:per_work]:
                     quotes.append({"url": doi, "title": label, "quote": s, "tier": 1 if journal else 3,
                                    "fetch": FETCH_OPENALEX})
                 sources.append({"title": label, "url": doi})
@@ -168,6 +173,45 @@ def _subject_articles(topic: dict) -> list[str]:
     return [hit] if hit and topic_subject.is_subject_title(hit, topic) else []
 
 
+def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[list[dict], list[dict]]:
+    """rc92: (quotes, sources) from the pages the topic itself names as its sources. The bank requires one, and the
+    research never opened it unless it was a Wikipedia article. A page counts at its own site's tier (it was chosen
+    for the topic, not by a Wikipedia article's editor) and gives its sentences with a number or a subject word; one
+    that says no subject word gives none. A DOI is asked of OpenAlex, which knows its journal and has the abstract
+    (publishers' own pages refuse readers). Wikipedia articles and UNESCO list records are read elsewhere
+    (_subject_articles, fact_sheet._unesco_evidence). One page at a time through page_text and its address guard."""
+    from urllib.parse import quote
+
+    from .topic_subject import mentioned, wikipedia_title
+    picked: list[dict] = []
+    sources: list[dict] = []
+    for source in topic.get("sources") or []:
+        url = str((source or {}).get("url") or "")
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or wikipedia_title(url) or (
+                host == "whc.unesco.org" and re.search(r"/list/\d+", parsed.path)):
+            continue
+        if host in ("doi.org", "dx.doi.org"):
+            work = f"https://api.openalex.org/works?filter=doi:{quote(parsed.path.strip('/'), safe='/.')}&per-page=1"
+            found, works = _openalex_quotes(work, set(terms), per_page)
+            picked += found
+            sources += works
+            continue
+        body = page_text(url)
+        if not body or not mentioned(body, terms):
+            log.info("Declared source of %s not used: %s.", topic.get("id"),
+                     "it says nothing of the subject" if body else "it could not be read as a page")
+            continue
+        said = [s for s in sentences(body) if mentioned(s, terms)] + [
+            s for s in sentences(body) if re.search(r"\d", s) and not mentioned(s, terms)]
+        title = str(source.get("title") or host)
+        picked += [{"url": url, "title": title, "quote": s, "fetch": FETCH_DECLARED} for s in said[:per_page]]
+        if said:
+            sources.append({"title": title, "url": url})
+    return picked, sources
+
+
 def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_references: int = MAX_REFERENCES,
                per_article: int = 45, per_page: int = 8) -> tuple[list[dict], list[dict]]:
     """([{"url", "title", "quote"}], [{"title", "url"}]): evidence sentences and the sources they came from.
@@ -183,15 +227,16 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     place = find_article(loc["name"]) if loc.get("name") else None
     if place and place not in titles:
         titles.append(place)
+    declared, declared_sources = declared_quotes(topic, terms)
     if not titles:
-        return [], []
+        return declared[:max_quotes], declared_sources
     from .topic_subject import distinctive_terms, mentioned
     own = distinctive_terms(topic)   # what the place's page must say: never the "Roman" of "Gallo-Roman Museum"
 
     def says_subject(sentence: str, place_page: bool = False) -> bool:
         return bool(mentioned(sentence, own if place_page else terms))
-    picked: List[dict] = []
-    sources: List[dict] = []
+    picked: List[dict] = list(declared)   # first: the topic's own sources are never cut off by max_quotes
+    sources: List[dict] = list(declared_sources)
     links: List[str] = []
 
     def take(src_url: str, src_title: str, body: str, limit: int) -> int:

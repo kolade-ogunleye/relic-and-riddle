@@ -81,13 +81,13 @@ class OffSubjectSheetError(FactStarvedTopicError):
 
 # Source tiers. 1: scholarly, official and heritage bodies, major reference works. 2: established
 # press and encyclopedic sites. 3: everything else (travel blogs, listicles, aggregators).
-TIER1_SUFFIXES = (".gov", ".edu", ".ac.uk", ".gov.tr", ".gouv.fr", ".gov.uk", ".gc.ca", ".gov.au", ".int", ".museum")
+TIER1_SUFFIXES = (".gov", ".edu", ".ac.uk", ".gov.tr", ".gouv.fr", ".gov.uk", ".gc.ca", ".gov.au", ".int", ".museum",
+                  ".sciencemuseumgroup.org.uk")   # the United Kingdom's national museums of science: their object records
 TIER1_DOMAINS = {"unesco.org", "whc.unesco.org", "britannica.com", "smithsonianmag.com", "si.edu", "nationalgeographic.com",
                  "jstor.org", "nature.com", "science.org", "sciencedirect.com", "cambridge.org", "academic.oup.com",
                  "metmuseum.org", "britishmuseum.org", "louvre.fr", "worldhistory.org", "archaeology.org", "ktb.gov.tr",
-                 "muze.gov.tr", "loc.gov", "nasa.gov", "springer.com", "tandfonline.com", "wiley.com", "pnas.org",
-                 "wikidata.org"}
-TIER2_DOMAINS = {"wikipedia.org", "history.com", "bbc.com", "bbc.co.uk", "nytimes.com", "theguardian.com", "reuters.com",
+                 "muze.gov.tr", "loc.gov", "nasa.gov", "springer.com", "tandfonline.com", "wiley.com", "pnas.org"}
+TIER2_DOMAINS = {"wikipedia.org", "wikidata.org", "history.com", "bbc.com", "bbc.co.uk", "nytimes.com", "theguardian.com", "reuters.com",
                  "apnews.com", "newscientist.com", "livescience.com", "atlasobscura.com", "washingtonpost.com",
                  "independent.co.uk", "telegraph.co.uk", "cnn.com", "npr.org", "scientificamerican.com", "dailysabah.com",
                  "hurriyetdailynews.com", "aa.com.tr", "ancient-origins.net"}
@@ -99,6 +99,7 @@ FETCH_WIKIPEDIA = "wikipedia"              # the topic's Wikipedia article (free
 FETCH_WIKIPEDIA_CITED = "wikipedia_cited"  # a page a Wikipedia article links to (free_evidence): tier 3, never corroborates
 FETCH_OPENALEX = "openalex"                # a scholarly abstract, tier by venue (free_evidence)
 FETCH_UNESCO = "unesco_registry"           # the official UNESCO record of the topic's own site
+FETCH_DECLARED = "declared"                # a page the topic names as its source (free_evidence), its site's tier
 FETCH_WEB_SEARCH = "web_search"            # the paid research search (llm.research_with_evidence)
 
 SYSTEM = """You build a verified fact sheet for a short history documentary. Focus 100% on the central subject, architectural/engineering marvel, physical anomaly, chemical mechanism, and scientific revelations of the specified topic.
@@ -167,6 +168,8 @@ def site_of(url: str) -> str:
     wikipedia.org, whc.unesco.org is unesco.org), else its host."""
     host = _host(url)
     base = ".".join(host.split(".")[-2:])
+    if base == "wikidata.org":   # anyone can edit it, as Wikipedia: the two are one source
+        return "wikipedia.org"
     for name in (base, host):
         if name in TIER1_DOMAINS or name in TIER2_DOMAINS:
             return name
@@ -336,12 +339,14 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False) 
         notes = ""
         sources = [Source(title=x["title"], url=x["url"]) for x in src]
     else:
+        declared = " ".join(str(s.get("url")) for s in topic.get("sources") or [] if s.get("url"))
         prompt = (f"Subject: {topic.get('title', '')}\n"
                   f"Where it is (only to place the subject; research the subject itself, not this place): "
                   f"{loc.get('name', '')}, {loc.get('country', '')}\n"
                   f"Claims to check (may be wrong): {'; '.join(topic.get('key_facts', []))}\n\n"
-                  "Find what reliable sources (heritage bodies, scholarship, museums, encyclopedias, quality press) say "
-                  "about the subject: key numbers, dates, names and events, where they disagree, and which popular "
+                  + (f"Read these pages first, the topic's own sources: {declared}\n\n" if declared else "")
+                  + "Find what reliable sources (heritage bodies, scholarship, museums, encyclopedias, quality press) "
+                  "say about the subject: key numbers, dates, names and events, where they disagree, and which popular "
                   "claims are myths. Quote the sources' exact wording for every figure.")
         notes, sources, quotes = research_with_evidence(
             "You are a meticulous researcher for a history documentary. Prefer primary and authoritative sources.",

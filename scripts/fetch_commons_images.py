@@ -19,7 +19,9 @@ Usage:
 import argparse
 from typing import Optional
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -104,6 +106,38 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
     return outcome
 
 
+_cut_downloads: list[str] = []   # pictures of this fetch the network, not the picture, kept from being downloaded
+
+
+def _note_cut(error: Exception, cand: dict) -> None:
+    """A Wikimedia picture no answer came for (no network, a timeout, a 429 or 5xx) leaves the search incomplete; a file
+    that is missing, too small or unreadable does not, nor does a museum that is down (it may stay so for months)."""
+    from src import commons
+    if isinstance(error, requests.RequestException) and commons.is_wikimedia(
+            urlparse(str(cand.get("download_url") or "")).hostname or ""):
+        code = getattr(getattr(error, "response", None), "status_code", None)
+        if code is None or code == 429 or code >= 500:
+            _cut_downloads.append(type(error).__name__)
+
+
+def _note_complete(topic: dict, assets_dir: Path | None, downloads: dict | None) -> None:
+    """rc92: the search ran to its end, kept in the set's record (topic_intake.last_complete_search), so a topic still
+    short of pictures is not looked for again for a month. A search that raised never gets here; one a pause, the
+    network or the night's download cap cut short is left unmarked."""
+    from src import commons
+    from src.topic_intake import SEARCH_COMPLETE
+    if _cut_downloads or commons.wikimedia_held() or (downloads and downloads["made"] >= downloads["left"]):
+        return
+    folder = (assets_dir or ASSETS_DIR) / topic["id"]
+    try:
+        with pool_lock(folder, wait=30):
+            credits = load_credits(folder, include_missing=True)
+            credits[SEARCH_COMPLETE] = datetime.now(UTC).isoformat()
+            save_credits(folder, credits)
+    except PoolBusy:
+        print(f"  {topic['id']}: the photo set was busy; its search is not marked complete")
+
+
 def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
                 assets_dir: Optional[Path] = None, documentary: bool = False,
                 max_downloads: int | None = None) -> int:
@@ -123,6 +157,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     mode = {"documentary": True} if documentary else {}
     if max_downloads is not None:
         mode["downloads"] = {"left": max_downloads, "made": 0}
+    _cut_downloads.clear()
     try:
         with fetch_session(topic["id"]) as museums:
             count = _fetch_pass(topic, spec, False, target_images, assets_dir, **mode)
@@ -133,6 +168,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
                     print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
         if museums.counts:
             print(f"  {museums.summary()}")
+        _note_complete(topic, assets_dir, mode.get("downloads"))
     finally:
         if "downloads" in mode:
             print(f"{commons.DOWNLOADS_LINE}{mode['downloads']['made']}")
@@ -318,6 +354,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             if not diverse_candidate(cand, dest):
                 continue
         except Exception as e:
+            _note_cut(e, cand)
             print(f"    skip {cand['title']}: {e}")
             continue
         cand["file"] = dest.name
@@ -353,7 +390,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                     dest = fetch_picture(cand, dest)
                     if not diverse_candidate(cand, dest):
                         continue
-                except Exception:
+                except Exception as e:
+                    _note_cut(e, cand)
                     continue
                 cand["file"] = dest.name
                 images.append(cand)
@@ -383,8 +421,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                     dest = fetch_picture(cand, dest)
                     if not diverse_candidate(cand, dest):
                         continue
-                except Exception:
+                except Exception as e:
                     # Skips low-res museum thumbnails or unreachable endpoints
+                    _note_cut(e, cand)
                     continue
                 cand["file"] = dest.name
                 images.append(cand)

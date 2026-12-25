@@ -199,7 +199,7 @@ def test_s2_4_fetch_rechecks_the_same_topic_inside_the_lock(db, tmp_path, monkey
     {"verdict": _verdict(shows_topic="maybe")}, {"verdict": _verdict(duplicate_of="3")},
 ])
 def test_s1_2_a_malformed_review_flag_is_not_read_as_cleared(db, tmp_path, monkeypatch, damage):
-    from src import asset_pipeline, topic_engine
+    from src import asset_pipeline, topic_intake
     damaged, healthy, _ = db.list_all_topics()
     assets = tmp_path / "assets"
     _pool(assets / damaged["id"], reviewed=True, **damage)
@@ -210,8 +210,8 @@ def test_s1_2_a_malformed_review_flag_is_not_read_as_cleared(db, tmp_path, monke
     _tap(bot, handle, 42, "cimages:")
     hub = wire.messages[42]["text"]
     assert "1 approved" in hub and "Photo credits unreadable" in hub and damaged["title"] in hub
-    assert topic_engine.authoritative_images(damaged["id"], assets) is None
-    assert topic_engine.authoritative_images(healthy["id"], assets) == PHOTOS
+    assert topic_intake.pictures(damaged["id"], assets).kind == topic_intake.UNREADABLE
+    assert topic_intake.pictures(healthy["id"], assets).ready
     # Selection passes over the damaged set and still reaches its healthy sibling.
     monkeypatch.setattr(asset_pipeline, "ensure_pool",
                         lambda topic, assets_dir=None, beats=None: asset_pipeline.pool_ready(topic["id"], assets_dir))
@@ -222,7 +222,7 @@ def test_s1_2_a_malformed_review_flag_is_not_read_as_cleared(db, tmp_path, monke
 
 
 def test_s1_2_a_string_review_state_and_keep_mark_are_unreadable_not_true(tmp_path):
-    from src import topic_engine
+    from src import topic_intake
     from src.image_review import readiness, tier
     folder = tmp_path / "set"
     record = _pool(folder, verdict=_verdict(usable=False))
@@ -232,7 +232,7 @@ def test_s1_2_a_string_review_state_and_keep_mark_are_unreadable_not_true(tmp_pa
     (folder / "credits.json").write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(ValueError):
         load_credits(folder)
-    assert topic_engine.authoritative_images("set", tmp_path) is None
+    assert topic_intake.pictures("set", tmp_path).kind == topic_intake.UNREADABLE
     assert {tier(image) for image in record["images"]} == {"weak"}
     assert readiness([], "false", need=0)["ready"] is False
 

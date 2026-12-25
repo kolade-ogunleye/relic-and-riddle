@@ -148,11 +148,14 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
     ev["scheduler paused"] = db.get_setting("scheduler_paused", "false") == "true"
     try:  # the studio's inventory, so "how many ..." questions are answered from counts, not guessed
         from . import music, topic_proposer
-        from .control import ready_pools
+        from collections import Counter
+
+        from .control import intakes
         library = music.load_library()
         retired = music.retired_tracks()
         topics = db.list_all_topics()
         queued = [t for t in topics if t.get("status") == "queued"]
+        intake = intakes(db, queued) or {}
         ev["inventory"] = {
             "music tracks approved": sum(1 for t in library if t.get("reviewed")),
             "music tracks waiting for review": len(music.pending_tracks()),
@@ -160,8 +163,9 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
             "music tracks in rotation": sum(1 for t in library if music.in_rotation(t, retired)),
             "music tracks in rotation by mood": {m: sum(1 for t in library if music.in_rotation(t, retired)
                                                         and t.get("mood") == m) for m in music.MOODS},
-            "topics queued": len(queued), "topics total": len(topics),
-            "queued topics with an approved image set": ready_pools(db, queued),
+            "topics in the queue (9 usable pictures and proven facts)": sum(s.ready for s in intake.values()),
+            "topics waiting, by reason": dict(Counter(s.why for s in intake.values() if not s.ready)),
+            "topics total": len(topics),
             "topic ideas waiting for a decision": len(topic_proposer.pending(db)),
             "reviews waiting for a decision": len(db.list_pending_approvals()),
         }
@@ -257,8 +261,10 @@ def evidence(db: PipelineDatabase, run: Optional[Dict[str, Any]]) -> Dict[str, A
     except Exception as e:
         log.debug("Budget evidence unavailable: %s", e)
     try:
-        topics = db.list_all_topics()
-        ev["queue"] = {"queued": sum(1 for t in topics if t.get("status") == "queued")}
+        from .control import intakes
+        waiting = intakes(db, [t for t in db.list_all_topics() if t.get("status") == "queued"]) or {}
+        ready = sum(s.ready for s in waiting.values())
+        ev["queue"] = {"in the queue": ready, "waiting for pictures or facts": len(waiting) - ready}
     except Exception:
         pass
     return ev

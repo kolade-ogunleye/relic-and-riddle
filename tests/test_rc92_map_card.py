@@ -119,9 +119,66 @@ def test_a_long_name_breaks_after_its_hyphens_and_a_long_word_keeps_its_map():
     assert lines == [word.upper()] and font.size < 96
 
 
+MASK = np.zeros((240, 135), bool)
+
+
+def _at(x, y, wide=300, tall=130):
+    return map_card.Title((), None, (), None, "ls", (x, y, x + wide, y + tall))
+
+
+def test_the_words_prefer_the_sea_then_the_country_whole_and_never_an_edge():
+    land, home = MASK.copy(), MASK.copy()
+    land[:, 60:] = home[60:180, 60:] = True                       # the sea at the left, the country among neighbours
+    here = (land, home)
+    sea, _ = map_card.lies_on(_at(100, 700), here, here, 8)
+    inside, ink = map_card.lies_on(_at(620, 800), here, here, 8)
+    neighbour, _ = map_card.lies_on(_at(620, 100), here, here, 8)
+    coast, _ = map_card.lies_on(_at(330, 800), here, here, 8)
+    assert sea < inside < neighbour and coast > inside + 10 and ink
+    opening = (land, MASK)                                        # the country is still small on the first frame
+    late, dark = map_card.lies_on(_at(620, 800), here, opening, 8)
+    assert not dark and late > inside
+
+
+def test_the_pin_grows_on_its_own_spot():
+    poses = [map_card.pin_grown(i / 30) for i in range(40)]
+    assert all(p.drop == 0 and p.visible for p in poses) and poses[0].sx < 0.6 and poses[0].alpha > 0
+    assert poses[-1].sx == poses[-1].sy == 1.0 and max(p.sx for p in poses) < 1.25
+
+
+SITES = {"label": "Damascus Old City", "country": "Syria"}
+
+
+@pytest.mark.parametrize(("place_", "text", "said"), [
+    (SITES, "forged into swords within Damascus,", ("Damascus", "site")),
+    (SITES, "taken from historical Damascus steel ranged", None),
+    ({"label": "Odessa", "country": "Ukraine"}, "aircraft targeted Odesa with bombs", ("Odesa", "site")),
+    ({"label": "Meybod Yakhchal", "country": "Iran"}, "In the deserts of Iran, engineers built yakhch\u0101ls",
+     ("Iran", "country")),
+    ({"label": "Paracas Peninsula", "country": "Peru"}, "Ancient Peruvian surgeons avoided", None),
+    ({"label": "Beinecke Library", "country": "USA"}, "American cryptographers of both World Wars", None),
+    ({"label": "Beinecke Library", "country": "USA"}, "kept in the United States today", ("USA", "country")),
+    ({"label": "Pantheon", "city": "Rome", "country": "Italy"}, "a dome in Rome, still whole", ("Rome", "city")),
+    ({"label": "Derinkuyu Underground City", "region": "Cappadocia"}, "the underground city was dug", None),
+    ({"label": "The Golden Horn", "country": "Turkey"}, "the Golden Horn using Greek fire",
+     ("The Golden Horn", "site")),
+])
+def test_the_map_shows_the_place_its_line_names(place_, text, said):
+    got = beat_cues.place_said(place_, text)
+    assert (got and (got["name"], got["level"])) == said
+
+
+def test_a_wider_name_takes_nothing_narrower_with_it():
+    at = place("Pantheon", 41.9, 12.5, "Italy", city="Rome", region="Lazio")
+    home = {"display": "Italy", "full_name": "Italy", "names": {"italy"}, "short_names": []}
+    for name, level, line in (("Pantheon", "site", "Rome, Italy"), ("Rome", "city", "Italy"), ("Italy", "country", "")):
+        got = map_card.as_said(at, {"name": name, "level": level})
+        assert map_card.place_lines(got, home, False) == (name, line)
+
+
 def test_the_camera_settles_and_never_stops():
     scale = [map_card.camera(i / 30) for i in range(180)]
-    assert scale[0] == pytest.approx(1 / map_card.OPEN_WIDER, rel=0.03) and map_card.camera(map_card.SETTLE_S) == 1.0
+    assert scale[0] == pytest.approx(1 / map_card.OPEN_WIDER, rel=0.05) and map_card.camera(map_card.SETTLE_S) == 1.0
     step = np.diff(np.log(scale))
     assert (step > 0).all()                                                       # always closer, never still
     assert step[int(1.4 * 30) + 1:].max() == pytest.approx(map_card.DRIFT_RATE / 30, rel=1e-3)
@@ -158,7 +215,8 @@ def test_the_map_lasts_its_beat_and_leads_with_the_name(drawn):
     first = np.asarray(frames[0].crop((x0, y0, x1, y1)).convert("L"))
     assert first.max() > 100                                                     # the name is there on the first frame
     rec = gt.read(out)
-    assert rec["settle_s"] <= 0.4 and [i["text"] for i in rec["items"][:2]] == ["MEYBOD YAKHCHAL", "Yazd, Iran"]
+    assert max(i["land"] for i in rec["items"] if not i["ambient"]) <= 0.4
+    assert [i["text"] for i in rec["items"][:2]] == ["MEYBOD YAKHCHAL", "Yazd, Iran"]
 
 
 def test_its_words_and_pin_keep_the_safe_box_and_read(drawn):

@@ -290,7 +290,7 @@ def test_a_warning_does_not_block_the_release_gate():
 
 def test_main_grades_the_video_check_with_the_coverage_record():
     src = Path(main.__file__).read_text(encoding="utf-8")
-    assert "picture_coverage.write(run_dir, beats, scenes, fit_report)" in src
+    assert "picture_coverage.write(run_dir, beats, scenes, fit_report, subject=" in src
     assert "coverage_severity(payload[\"video_check\"][\"issues\"]" in src
 
 

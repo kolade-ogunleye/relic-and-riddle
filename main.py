@@ -5148,12 +5148,14 @@ class PipelineCoordinator:
                  f"{len(still)} line(s) still go to the writer")
         return still, final_verdicts, pool_out, report
 
-    def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True):
+    def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True,
+                      kept=None, demoted=None):
         """Each photo beat's picture against its line before the render (src/scene_planner.fit_to_lines): a picture
         that does not show it is swapped for one that does, else our matching graphic, else the previous shot is
         held; a line nothing shows is filed (video.picture_relevance, unless `file_findings` is off: the caller
         files them after the hold) and said on the card. Never raises, except a cancel: the plan stays as it was when
-        the check fails."""
+        the check fails. `kept` / `demoted`: the last repair rounds' passed fallbacks and failed rungs
+        (fit_to_lines)."""
         from src import improve
         title = topic.get("title", run_id)
         self._progress_note(run_id, title, 3, "Synthesizing graphics, stills & motion · checking each picture against its line")
@@ -5165,7 +5167,7 @@ class PipelineCoordinator:
             reserve = [Path(r) for r in getattr(self, "_fit_reserve", None) or []]
             fitted, report = fit_to_lines(beats, scenes, candidates, title, durations=durations, line_beat=line_beat,
                                           cancel=lambda: self._check_cancel(run_id),
-                                          topic=topic, work_dir=run_dir,
+                                          topic=topic, work_dir=run_dir, kept=kept, demoted=demoted,
                                           **({"reserve": reserve} if reserve else {}))
         except JobCancelled:
             raise
@@ -5650,6 +5652,10 @@ class PipelineCoordinator:
         planned: List[Path] = []   # the plan the repair pass judges
         durations: List[float] = []
         pinned_beats: Dict[int, Path] = {}
+        # rc92: each rendered round's beats (picture, tier, flagged), so the next keeps a lower-tier picture the check
+        # passed and leaves a rung a line failed on twice (picture_coverage.repair_round)
+        repair_rounds: list[list[dict[str, Any]]] = []
+        from src import picture_coverage
         # D-16: the spans the last video check flagged, and the scenes the last render showed (a repair that cannot
         # change any flagged span stops before rendering it again, and the review shows the last render)
         repair_spans: list[Any] = []
@@ -5682,7 +5688,9 @@ class PipelineCoordinator:
                 log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
                 # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates,
-                                                        beat_credits, file_findings=False)
+                                                        beat_credits, file_findings=False,
+                                                        kept=picture_coverage.kept_fallbacks(repair_rounds),
+                                                        demoted=picture_coverage.demotions(repair_rounds))
                 from src.scene_planner import STORYBOARD_NOTES
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available,
@@ -5829,11 +5837,12 @@ class PipelineCoordinator:
                              f"beats: {len(held['merged'])} held over two or more lines, {len(held['repeats'])} repeated, "
                              f"{len(reserve_used)} reserve context photo(s) used", source="scene_plan")
             payload["picture_fit"] = {k: fit_report.get(k) for k in ("judged", "cached", "swapped", "graphic", "generated", "held",
-                                                                      "unshown", "stopped", "stand_in")}
+                                                                      "unshown", "stopped", "stand_in",
+                                                                      "crop_summary", "crop_check")}
             # Which cascade tier filled each beat (src/picture_coverage.py), in the run folder for the video check and
             # the operator; a beat a lower tier covered is a warning there, not a blocker (video_qa.coverage_severity).
             from src import picture_coverage
-            coverage = picture_coverage.write(run_dir, beats, scenes, fit_report)
+            coverage = picture_coverage.write(run_dir, beats, scenes, fit_report, subject=topic.get("title", ""))
             payload["beat_coverage"] = {"file": picture_coverage.COVERAGE_FILE, "summary": coverage["summary"]}
             used_graphics = [p.stem.replace("graphic_", "") for p in own_graphics if p in scenes]
             payload["graphics_note"] = ("🗺 Original graphics in this video: " + ", ".join(used_graphics)) if used_graphics else ""
@@ -6112,10 +6121,16 @@ class PipelineCoordinator:
                 feedback += "\nThe picture(s) flagged above are no longer offered; choose among the others."
                 payload["self_healing_actions"][-1]["withdrawn"] = sorted({Path(f).name for f in flagged})
             # Hard-pin verified beats that fit their line, were not flagged by QA, and are not gap beats
-            wrong_beats = (set(beat_images.wrong_subject_beats(fix_qa)) | set(gaps or [])
-                           | {f.beat for f in scene_findings})
-            fit_mismatches = set(fit_report.get("mismatches", [])) if hasattr(fit_report, "get") else set()
-            disqualified_beats = wrong_beats | fit_mismatches
+            disqualified_beats = (set(beat_images.wrong_subject_beats(fix_qa)) | set(gaps or [])
+                                  | {f.beat for f in scene_findings})
+            # rc92: the round as rendered, so the next keeps its passed lower-tier pictures (a detail crop is no
+            # candidate: it was drawn again, and failed, where it had passed) and leaves a rung failed twice
+            repair_rounds.append(picture_coverage.repair_round(beats, planned, disqualified_beats, fit_report))
+            again = picture_coverage.flagged_unchanged(repair_rounds)
+            if again:   # the finding stands (the conservative rule); said, and counted for the measurement
+                payload["self_healing_actions"][-1]["flagged_unchanged"] = again
+                log.info("Video check flagged %d beat(s) it passed unchanged in the last round: %s", len(again),
+                         ", ".join(f"beat {r['beat']} ({r['picture']})" for r in again))
             if planned:
                 pinned_beats = {
                     origin[k]: planned[k]   # a split hold pins its kept part, on the beat the plan has

@@ -262,3 +262,10 @@ def test_a_busy_category_lookup_is_a_search_cut_short(world, net, monkeypatch): 
     fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, False, assets_dir=world.assets)
     assert net.asked and commons.search_rest_seconds()
     assert not credits.load_credits(world.assets / "t0").get(SEARCH_COMPLETE) and commons._ANCHORS == {}
+
+
+def test_a_line_whose_commons_search_is_too_busy_still_asks_the_museums(net, monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr("src.museum_sources.cached_search", lambda query, *a, **k: asked.append(query) or [])
+    _beat_images(tmp_path)
+    assert asked == ["Pavlopetri harbour"]

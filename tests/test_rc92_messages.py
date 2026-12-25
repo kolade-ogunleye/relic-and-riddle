@@ -45,6 +45,8 @@ def _starts(node, module) -> set[str]:
         if isinstance(first, ast.Constant):
             return {first.value}
         rest = "".join(v.value for v in node.values if isinstance(v, ast.Constant))
+        if ast.unparse(first.value) == "key":   # TelegramApprovalBot._review_undelivered's own two
+            return {"undelivered:", "redraw-refused:"}
         lane = ast.unparse(first.value) == "lane.item"
         return {f"fbtext{rest}", f"fbphoto{rest}"} if lane else {"?" + ast.unparse(node)}
     if isinstance(node, ast.IfExp):
@@ -602,6 +604,16 @@ def test_the_three_warnings_the_first_plan_missed_ring(db, monkeypatch):
     music.monetised_setting_notice(bot)
     ring()
     assert rang == [["graph-dates"], ["graph-dates"], ["gemini-models"], ["monetised-platforms"]]
+
+
+def test_a_review_card_telegram_refuses_to_redraw_says_what_to_do(db, monkeypatch):
+    monkeypatch.setattr("src.telegram_layout.Layout.kick", lambda self: None)
+    bot, _ = _bot(db, monkeypatch, LIVE)
+    _run(db, "r1", "pending_approval")
+    bot._review_undelivered("r1", "Telegram refuses to redraw the review card.", key="redraw-refused")
+    [item] = notes.pending_pushes(db)
+    assert item["title"] == "Your review card is out of date" and "Tap Resend for review" in item["body"]
+    assert [a["text"] for a in item["actions"]] == ["Resend for review"]
 
 
 def test_meta_rules_ring_only_when_they_ask_you_to_act(db, monkeypatch):

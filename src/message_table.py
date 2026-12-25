@@ -33,8 +33,8 @@ TABLE = (
     Kind("fail:", RINGS, 8, "A run stopped: failed, held for its voice, past its deadline, interrupted; a review that "
                             "timed out"),
     Kind("cond:timed-out", AS_TODAY, 0, "Reviews that timed out", "Reviews", 4),
-    Kind("undelivered:", AS_TODAY, 0, "A review was not delivered, or Telegram refuses to redraw its card: Resend for "
-                                      "review", "Reviews", 4),
+    Kind("undelivered:", AS_TODAY, 0, "A review was not delivered", "Reviews", 4),
+    Kind("redraw-refused:", RINGS, 10, "Your review card is out of date: Resend for review"),
     Kind("review-lost:", AS_TODAY, 0, "A review could not be sent or resumed", "Reviews", 4),
     Kind("unsafe:", AS_TODAY, 7, "Approved although its checks had blocked it", "Posting", 4),
     Kind("review-still:", NOTED, 0, "A review still waits; the daily run can start", "Reviews"),
@@ -154,7 +154,8 @@ CARDS = {
     "_send": "the pinned card", "_copy": "a card sent again in its place", "push": "the line that rings",
     "send_progress_card": "the progress card, by the process that makes the run; silent",
     "update_progress_card": "the progress card again, when it was gone; silent",
-    "_show_dashboard_locked": "the navigator", "show_navigation_panel": "the navigator, after a picture page",
+    "_show_dashboard_locked": "the navigator", "come_down": "the navigator, sent again under what was typed; silent",
+    "show_navigation_panel": "the navigator, after a picture page",
     "_send_for_edit": "the text you asked to edit, under the review", "_call": "the review's video",
     "notify": "an answer, or the earlier chat's message", "send_photo": "a picture page", "send_audio": "a music page",
     "nudge": "the earlier chat's short answer", "send_review_card": "the earlier chat's review",

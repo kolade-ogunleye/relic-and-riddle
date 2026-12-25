@@ -127,11 +127,10 @@ def test_the_piri_reis_item_reads_in_plain_words(db, monkeypatch):
     result = co._named_topic_not_ready(db.get_topic_by_id("piri_reis_1513_map"))
     assert result["status"] == "not_ready"
     heading = heading_of(db, "not-ready:piri_reis_1513_map")
-    assert heading == "🖼 Photos not ready · Piri Reis Map of 1513"
+    assert heading == "⛔ Not started · Piri Reis Map of 1513"
     assert fits(heading)
     body = notes.plain(notes.open_item(db, "not-ready:piri_reis_1513_map")["body"])
-    assert body.startswith(f"Not started: its photo set is not ready ({reason}). Nothing was made or spent; it stays "
-                           "in the queue.")
+    assert body.startswith(f"Its pictures are not ready: {reason}. Nothing was made or spent; it stays in the queue.")
     assert "started not" not in body and "Piri Reis" not in body
 
 
@@ -465,10 +464,10 @@ def test_f4_items_stored_before_read_in_the_new_form_without_a_rewrite(db):
     assert f"🔄 New version · Nazca Lines · run {db.run_key('run_nazca_52')}" in shown
     notice_conditions.sync(db)
     item = notes.open_item(db, "not-ready:piri_reis_1513_map")
-    assert (item["title"], item["subject"]) == ("Photos not ready", "Piri Reis Map of 1513")
-    assert notes.plain(item["body"]).startswith("Not started: its photo set is not ready (")
+    assert (item["title"], item["subject"]) == ("Not started", "Piri Reis Map of 1513")
+    assert notes.plain(item["body"]).startswith("Its pictures are not ready: ")
     assert float(item["updated_at"]) == pytest.approx(now) and not item["push_pending"]
-    assert "🖼 Photos not ready · Piri Reis Map of 1513" in headings(db)
+    assert "⛔ Not started · Piri Reis Map of 1513" in headings(db)
     assert all("…" not in h and fits(h) for h in headings(db))
 
 

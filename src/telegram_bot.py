@@ -2324,13 +2324,14 @@ class TelegramApprovalBot:
                 recorded[panel] = content
         return True
 
-    def _typed_panel(self, screen: str | None = None):
+    def _typed_panel(self, screen: str | None = None, typed: bool = True):
         """A typed command opens the one panel at the bottom of the chat and runs in it, as a tap would. `screen`:
         the callback of the screen it draws there (telegram_ui.typed_callback), which starts the panel's ← trail as
         the Dashboard does, so a screen opened from it goes back to it, never to a screen tapped before (D-04)."""
         self._dashboard_touched = time.time()   # the operator is using the dashboard (its return home waits)
         self._panel_first()                     # before the lock (telegram_layout's lock order)
-        self.come_down()                        # rc92: under what was typed
+        if typed:   # rc92: under what was typed; a tap on another card moves nothing
+            self.come_down()
         stored = self.db.get_setting("telegram_dashboard_id")
         shown = self._current_panel(int(stored)) if stored and stored.isdigit() else None
         media = bool(clean_chat() and shown and self._is_media(shown))
@@ -3717,8 +3718,11 @@ class TelegramApprovalBot:
             current = self.db.get_approval(run_id) or {}
             if current.get("revision") != revision or current.get("decision") != "pending" or current.get("telegram_message_id"):
                 return
-        notes.say(self.notify, f"⚠️ <b>Review not delivered</b> · {html.escape(self.db.run_label(run_id))}\n\n"
-                  "Approval is unavailable until the review is delivered.\n" + html.escape(plain_reason(reason, 300)),
+        head, body = (("Your review card is out of date", "Telegram refuses to redraw it. Tap Resend for review, then "
+                       "Approve on the new card.") if key == "redraw-refused" else
+                      ("Review not delivered", "Approval is unavailable until the review is delivered.\n"
+                       + html.escape(plain_reason(reason, 300))))
+        notes.say(self.notify, f"⚠️ <b>{head}</b> · {html.escape(self.db.run_label(run_id))}\n\n{body}",
                   group="needs", key=f"{key}:{run_id}", run=run_id, replace=True,
                   subject=self.db.run_label(run_id),
                   buttons=[{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}])
@@ -7964,7 +7968,7 @@ class TelegramApprovalBot:
             if action == 'ccov' and target:
                 # From a review card: the cover studio opens in the one panel, never over the review card.
                 self._answer_callback(cq['id'], 'Opening covers')
-                self._run_command(command_handler, 'covers', target, self._typed_panel(f'ccov:{target}'),
+                self._run_command(command_handler, 'covers', target, self._typed_panel(f'ccov:{target}', typed=False),
                                   retry=('Covers', f'ccov:{target}'))
                 return
             if action == 'done':
@@ -8064,7 +8068,7 @@ class TelegramApprovalBot:
                 if clean_chat() and msg_id and action in PANEL_ACTIONS and msg_id == self.review.message():
                     # A screen asked for from the review panel (UI-01e: 🖼 Preview carousel, QF-81; 🎨 Covers) is
                     # drawn in the dashboard: the review panel's video and caption are never drawn over.
-                    opened = self._typed_panel(cq.get('data'))
+                    opened = self._typed_panel(cq.get('data'), typed=False)
                     if not opened:
                         # UI-01g: the dashboard could not be drawn (a Telegram failure): the screen is refused and
                         # the panel says so. It is never drawn in the review panel's own message, over its video.
@@ -8936,7 +8940,9 @@ class TelegramApprovalBot:
                     _PANEL.reset(token)
                     token = None
                 self.keep_words()
-                self.answer_typed(f"{reply}\nNothing was done.")
+                from .telegram_ui import SCREENS, parent_of
+                self.answer_typed(f"{reply}\nNothing was done.", navigation_buttons(
+                    [[DONE_BUTTON]], parent_of(command) if command in SCREENS else None))
                 return
             if target and retry and not final_refusal(e):
                 why = refusal_of(e)

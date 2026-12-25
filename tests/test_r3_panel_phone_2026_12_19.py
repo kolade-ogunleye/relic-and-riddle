@@ -382,7 +382,7 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     n = notes()
     a = n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "3 of 9 usable.", emoji="🖼",
                subject="Claw of Archimedes", actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}], now=T0)
-    b = n.post(db, n.NEEDS, "not-ready:claw", "Photos not ready", "Not started.", emoji="🖼",
+    b = n.post(db, n.NEEDS, "photos-none:claw", "Photos not ready", "Not started.", emoji="🖼",
                subject="Claw of Archimedes", actions=[{"text": "Back to the queue", "callback_data": "requeue:claw"}],
                now=T0 + 1)
     n.post(db, n.NEEDS, "fail:x", "Run failed", "x", emoji="❌", subject="Petra", now=T0 - 5)

@@ -530,7 +530,8 @@ def test_d10_the_current_caption_message_leaves_when_the_new_text_is_taken(db, t
     typed(bot, "A new caption for the Reel.", 995, handler)
     from tests.test_ui01e_review_panel import settled
     settled(bot)   # the edit runs as a job (rc90)
-    assert seen == ["edittext"] and sent in fake.deleted and 995 in fake.deleted
+    # rc92: the text was refused, so it stays in the chat; the helper message goes
+    assert seen == ["edittext"] and sent in fake.deleted and 995 not in fake.deleted
 
 
 # ------------------------------------------------------------------------------------------------ P-02

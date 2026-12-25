@@ -109,6 +109,13 @@ def test_a_tap_on_the_old_copy_still_finds_the_navigator(rig):
     assert rig.review not in rig.fake.deleted
 
 
+def test_a_tap_on_the_review_moves_nothing(rig):
+    """Covers, opened from the review's own button, is drawn in place: nothing arrives under Approve."""
+    at = _navigator(rig)[0]
+    tap(rig.bot, f"ccov:{rig.key}", rig.review)
+    assert _navigator(rig)[0] == at
+
+
 def test_a_command_is_a_command_while_the_review_waits_for_words(rig):
     tap(rig.bot, f"rve:{rig.key}", rig.review)
     assert rig.bot.review.waiting_input("7")

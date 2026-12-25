@@ -100,7 +100,7 @@ def test_in_my_words_at_the_limit_decides_nothing_tapped_or_typed(db, tmp_path, 
     assert bot.review.view()["face"] == "words" and bot.review.armed("7")
     db.set_setting(COUNT + "words", str(LIMIT))
     typed(bot, "Shorter intro, and name the builder.", 901)
-    assert 901 in fake.deleted and caption(fake, mid).endswith(FACE)
+    assert 901 not in fake.deleted and caption(fake, mid).endswith(FACE)   # rc92: words that were not used stay
     assert not bot.review.armed("7")
     _nothing_was_decided(db, bot, fake, "words")
     # ... and the chip itself, on a reason step from before

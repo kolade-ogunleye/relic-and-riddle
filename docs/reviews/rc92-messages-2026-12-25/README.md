@@ -319,7 +319,10 @@ Nothing was done.                           It still waits.
 ```
 
 **A cost:** while a review is open, each typed command sends one message and deletes one. That starts Approve's three
-seconds again, as any message under the review does.
+seconds again, as any message under the review does. A tap moves nothing.
+
+**The first line's room:** Telegram allows 1,024 characters under a video. The line takes 34 of them, so a page of the
+review holds about 20 characters fewer than before; what does not fit goes to the next page, as before.
 
 ## Unproven until seen on a phone
 

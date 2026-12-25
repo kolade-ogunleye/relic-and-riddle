@@ -142,15 +142,14 @@ def test_namesakes_and_off_topic_fallbacks_are_refused(monkeypatch, tmp_path):
     monkeypatch.setattr(fetch, "download_jpeg", _downloaded)
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = {"queries": ["Zhang Heng"], "keywords": ["zhang heng", "seismoscope"], "exclude": ["boatman"]}
-    fetch.fetch_topic({"id": "zhang", "title": "Zhang Heng"}, spec, allow_sa=False, target_images=5,
+    fetch.fetch_topic({"id": "zhang", "title": "Zhang Heng"}, spec, target_images=5,
                       assets_dir=tmp_path)
     import json
     titles = [i["title"] for i in json.loads((tmp_path / "zhang" / "credits.json").read_text())["images"]]
     assert titles == ["File:Zhang Heng seismoscope replica.jpg"]
 
 
-def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path):
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
+def test_a_share_alike_picture_is_never_fetched(monkeypatch, tmp_path):
     sa = page("Zhang Heng seismoscope share alike", 4000, 3000)
     sa["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"
     open_ = page("Zhang Heng seismoscope open", 3000, 2500)
@@ -162,12 +161,9 @@ def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path)
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = {"queries": ["Zhang Heng"], "keywords": ["zhang heng", "seismoscope"], "exclude": ["boatman"]}
     import json
-    fetch.fetch_topic({"id": "z1", "title": "Zhang Heng"}, spec, allow_sa=True, target_images=1, assets_dir=tmp_path)
-    one = [i["license"] for i in json.loads((tmp_path / "z1" / "credits.json").read_text())["images"]]
-    assert one == ["CC BY 4.0"]                                         # open licence first, BY-SA not needed
-    fetch.fetch_topic({"id": "z2", "title": "Zhang Heng"}, spec, allow_sa=True, target_images=2, assets_dir=tmp_path)
-    two = [i["license"] for i in json.loads((tmp_path / "z2" / "credits.json").read_text())["images"]]
-    assert two == ["CC BY 4.0", "CC BY-SA 4.0"]                         # BY-SA only fills the gap
+    assert fetch.fetch_topic({"id": "z", "title": "Zhang Heng"}, spec, target_images=2, assets_dir=tmp_path) == 1
+    images = json.loads((tmp_path / "z" / "credits.json").read_text())["images"]
+    assert [i["license"] for i in images] == ["CC BY 4.0"]              # short, and still none
 
 
 # ------------------------------------------------------------------ rc92: The Met, for what Commons leaves short
@@ -179,7 +175,6 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
     `run`: makes the fetch itself, with the topic's search spec."""
     import json
 
-    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     pages = [page(f"Zhang Heng seismoscope {i}", 3000, 2500) for i in range(open_photos + sa_photos)]
     for share_alike in pages[open_photos:]:
         share_alike["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"
@@ -211,7 +206,7 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
         run(spec)
     with pytest.raises(type(fail[1])) if fail and not run else contextlib.nullcontext():
         if not run:
-            fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, allow_sa=True, target_images=target,
+            fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, target_images=target,
                               assets_dir=tmp_path)
     images = json.loads((tmp_path / name / "credits.json").read_text(encoding="utf-8"))["images"]
     return [i["title"] for i in images], asked
@@ -222,30 +217,14 @@ def test_the_met_is_not_asked_when_commons_fills_the_set(monkeypatch, tmp_path):
     assert len(titles) == 3 and {who for who, _ in asked} == {"commons"}
 
 
-def test_the_met_comes_after_commons_open_licences_and_before_its_share_alike(monkeypatch, tmp_path):
-    """Lander ruling, 2026-12-25: a CC BY-SA picture never takes the place of a CC0 one."""
+def test_the_met_fills_what_commons_open_licences_leave_short(monkeypatch, tmp_path):
+    """The owner's decision, 2026-12-25: never with a CC BY-SA picture."""
     titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=4)
-    who = [name for name, _ in asked]
     assert [q for name, q in asked if name == "met"] == ["Zhang Heng", "seismoscope"]      # each search once
-    assert who == ["commons", "commons", "met", "met"]                                     # filled: no share-alike pass
+    assert [name for name, _ in asked] == ["commons", "commons", "met", "met"]
     assert len(titles) == 4 and sum("The Met" in t for t in titles) == 2
-    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=6, met=1, name="u")
-    assert len(titles) == 6 and sum("The Met" in t for t in titles) == 2  # CC BY-SA only fills the rest
-    assert [name for name, _ in asked].count("met") == 2
-
-
-def test_a_set_that_is_busy_at_the_second_pass_has_had_the_met(monkeypatch, tmp_path, capsys):
-    taken, real = [], fetch.pool_lock
-
-    def lock(*args, **kwargs):
-        taken.append(args)
-        if len(taken) == 2:
-            raise fetch.PoolBusy("another writer")
-        return real(*args, **kwargs)
-    monkeypatch.setattr(fetch, "pool_lock", lock)
-    titles, _ = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=6, met=1)
-    assert len(titles) == 4 and sum("The Met" in t for t in titles) == 2
-    assert "the CC BY-SA pass was skipped" in capsys.readouterr().out
+    titles, _ = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=6, met=1, name="u")
+    assert len(titles) == 4 and sum("The Met" in t for t in titles) == 2                   # short, and still none
 
 
 def test_a_topic_commons_has_nothing_for_is_filled_from_the_met(monkeypatch, tmp_path):
@@ -260,12 +239,12 @@ def test_a_full_set_asks_the_met_only_for_an_essential_picture_it_lacks(monkeypa
 
 
 @pytest.mark.parametrize("error", [commons.RateLimited("HTTP 429"), requests.ConnectionError("no route")])
-@pytest.mark.parametrize("at", [1, 2, 3, 4])
+@pytest.mark.parametrize("at", [1, 2])
 def test_a_commons_error_never_costs_a_set_the_mets_pictures(monkeypatch, tmp_path, capsys, error, at):
-    """Review of rc92, finding 1: a 429 or a lost connection in Commons' search, its category search or its CC BY-SA
-    pass ended the fetch before The Met was asked (5 pictures became 0 or 2). The error is still the fetch's."""
+    """Review of rc92, finding 1: a 429 or a lost connection in Commons' search, or its category search
+    ended the fetch before The Met was asked (5 pictures became 0 or 2). The error is still the fetch's."""
     titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=0, target=6, met=1, fail=(at, error))
-    assert len(titles) == (2 if at < 3 else 4) and sum("The Met" in t for t in titles) == 2
+    assert len(titles) == 2 and sum("The Met" in t for t in titles) == 2
     assert sum(who == "commons" for who, _ in asked) == at            # nothing more is asked of Commons after it
     assert "new [" in capsys.readouterr().out                         # the pass was finished: saved and told
 
@@ -341,7 +320,7 @@ def test_a_refused_picture_download_then_category_search_still_reaches_the_met(m
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     with pytest.raises(commons.RateLimited):
         fetch.fetch_topic({"id": "h", "title": "Zhang Heng"}, {"queries": ["Zhang Heng"], "keywords": ["zhang heng"],
-                          "exclude": ["boatman"]}, allow_sa=False, target_images=5, assets_dir=tmp_path)
+                          "exclude": ["boatman"]}, target_images=5, assets_dir=tmp_path)
     images = json.loads((tmp_path / "h" / "credits.json").read_text(encoding="utf-8"))["images"]
     assert len(images) == 4 and all(i["provider"] == "met" for i in images)
     assert sent == ["upload.wikimedia.org"]                           # one request met the 429; none after it
@@ -375,8 +354,8 @@ def test_a_search_cut_short_says_so_and_a_whole_one_does_not(monkeypatch, tmp_pa
     monkeypatch.setattr(fetch, "search", lambda q, **k: pages)
     monkeypatch.setattr(fetch, "download_jpeg", download)
     spec = {"queries": ["Zhang Heng"], "keywords": ["zhang heng"], "exclude": ["boatman"]}
-    fetch.fetch_topic({"id": "cut", "title": "Zhang Heng"}, spec, False, target_images=9, assets_dir=tmp_path)
+    fetch.fetch_topic({"id": "cut", "title": "Zhang Heng"}, spec, target_images=9, assets_dir=tmp_path)
     assert "cut: the search was cut short (a picture was not answered for)" in capsys.readouterr().out
-    fetch.fetch_topic({"id": "cap", "title": "Zhang Heng"}, spec, False, target_images=9, assets_dir=tmp_path,
+    fetch.fetch_topic({"id": "cap", "title": "Zhang Heng"}, spec, target_images=9, assets_dir=tmp_path,
                       max_downloads=1)
     assert "the download cap was reached" in capsys.readouterr().out

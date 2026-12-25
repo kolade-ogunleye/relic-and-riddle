@@ -449,7 +449,7 @@ def test_f4_after_the_bots_fetch_an_operators_set_waits_for_the_operator_and_is_
     (topics / "image_queries.json").write_text(json.dumps({"01_topic": {"keywords": ["site"], "queries": ["site"]}}))
     monkeypatch.setattr(config, "TOPICS_DIR", topics)
     monkeypatch.setattr(image_review, "screen_unchecked", lambda *a: None)
-    monkeypatch.setattr(fetch, "fetch_topic", lambda topic, spec, allow_sa, **kw: len(
+    monkeypatch.setattr(fetch, "fetch_topic", lambda topic, spec, **kw: len(
         credits.load_credits(kw["assets_dir"] / topic["id"])["images"]))
     folder = ready_set(assets, by="operator")
     the_source(monkeypatch, "another wording")

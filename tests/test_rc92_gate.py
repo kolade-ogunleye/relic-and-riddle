@@ -417,7 +417,7 @@ def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_o
     monkeypatch.setattr(fetch, "download_jpeg", download)
     monkeypatch.setattr(fetch, "stored", lambda dest: dest)
     monkeypatch.setattr(ap, "_fetch", lambda tid, folder, target=None, **mode: fetch.fetch_topic(
-        topic, {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "museums": False, "exclude": []}, False,
+        topic, {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "museums": False, "exclude": []},
         **({"target_images": target} if target else {}), assets_dir=folder, **mode) >= 0)
     assert ti.look_for_pictures([topic]) == [A]
     after = load_credits(world.assets / A)
@@ -484,7 +484,7 @@ def _fetch_pictures(world, monkeypatch, download=None, search=None):
         raise download
     monkeypatch.setattr(fetch, "download_jpeg", refuse)
     spec = {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "exclude": ["film"], "museums": False}
-    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, False, assets_dir=world.assets)
+    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, assets_dir=world.assets)
     return load_credits(world.assets / "t0").get(ti.SEARCH_COMPLETE)
 
 

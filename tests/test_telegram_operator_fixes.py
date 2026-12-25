@@ -185,10 +185,10 @@ def test_fetch_is_topic_specific_and_does_not_widen_licences(db, tmp_path, monke
     (topics / "image_queries.json").write_text(json.dumps({"01_topic": {"keywords": ["topic"], "queries": ["topic"]}}))
     monkeypatch.setattr(config, "TOPICS_DIR", topics)
     calls = []
-    monkeypatch.setattr(fetch_commons_images, "fetch_topic", lambda topic, spec, allow_sa, **kw: calls.append((topic["id"], allow_sa, kw["assets_dir"])) or 6)
+    monkeypatch.setattr(fetch_commons_images, "fetch_topic", lambda topic, spec, **kw: calls.append((topic["id"], kw["assets_dir"])) or 6)
     # rc87: the third value is what became of photos held for an unconfirmed licence (None: the set held none)
     assert telegram_images.fetch_images(db, tmp_path / "assets", "1") == ("01_topic", 6, None)
-    assert calls == [("01_topic", False, tmp_path / "assets")]
+    assert calls == [("01_topic", tmp_path / "assets")]
 
 
 def test_images_slash_command_has_topic_actions(db, tmp_path):

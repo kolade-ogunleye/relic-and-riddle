@@ -216,7 +216,7 @@ def fetch_images(db, assets_dir, ref):
             raise ValueError(held)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
-            count = fetch_topic(topic, spec, False, assets_dir=Path(assets_dir))
+            count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
         except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
             if held := held_words():
                 raise ValueError(held) from e

@@ -190,7 +190,7 @@ def test_the_fetchers_refill_on_the_real_pools_moves_only_their_near_duplicates(
         for image in json.loads(credits.read_text(encoding="utf-8")).get("images", []):
             (pool / image["file"]).write_bytes(b"")  # load_credits keeps only records whose file exists
         before = {image["file"] for image in load_credits(pool).get("images", [])}
-        fetch.fetch_topic({"id": topic, "title": topic}, specs[topic], False, assets_dir=tmp_path)
+        fetch.fetch_topic({"id": topic, "title": topic}, specs[topic], assets_dir=tmp_path)
         after = load_credits(pool)
         kept = after.get("images", [])
         assert not [image["file"] for image in kept if image.get("hash_error")], topic

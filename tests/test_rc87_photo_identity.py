@@ -222,7 +222,7 @@ def test_the_fetch_asks_the_museums_with_the_naming_keywords_only(monkeypatch, t
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     monkeypatch.setattr(museum_sources, "search_all", lambda q, kws, sources=None: asked.append(list(kws)) or [])
     spec = pq.structured_spec(dict(EUPALINOS), wikipedia_title="Tunnel of Eupalinos")
-    fetch.fetch_topic({"id": "tunnel", "title": "Tunnel of Eupalinos"}, spec, False, assets_dir=tmp_path)
+    fetch.fetch_topic({"id": "tunnel", "title": "Tunnel of Eupalinos"}, spec, assets_dir=tmp_path)
     assert asked and all(kws == ["eupalinos", "eupalinian"] for kws in asked)
 
 
@@ -234,7 +234,7 @@ def test_a_spec_without_a_naming_keyword_asks_no_museum(monkeypatch, tmp_path, w
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     monkeypatch.setattr(museum_sources, "search_all", lambda q, kws, sources=None: asked.append(list(kws)) or [])
     spec = pq.structured_spec({**EUPALINOS, "keywords": ["tunnel"]}, wikipedia_title="Tunnel of Eupalinos")
-    fetch.fetch_topic({"id": "tunnel", "title": "Tunnel of Eupalinos"}, spec, False, assets_dir=tmp_path)
+    fetch.fetch_topic({"id": "tunnel", "title": "Tunnel of Eupalinos"}, spec, assets_dir=tmp_path)
     assert asked == []   # an empty list would admit every object (museum_sources._names_subject)
 
 

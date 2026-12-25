@@ -251,7 +251,7 @@ def test_fetch_runs_identity_searches_on_commons_and_curated_searches_on_museums
     spec = {"queries": ["Antikythera mechanism", *[f"Antikythera {i}" for i in range(6)]],
             "keywords": ["antikythera"], "qid": "Q182324", "languages": ["el"],
             "shot_queries": [{"query": f"Antikythera {i}", "shot_type": kind} for i, kind in enumerate(kinds)]}
-    fetch.fetch_topic({"id": "fixture", "title": "Antikythera mechanism"}, spec, False, target_images=6,
+    fetch.fetch_topic({"id": "fixture", "title": "Antikythera mechanism"}, spec, target_images=6,
                       assets_dir=tmp_path)
     assert {"haswbstatement:P180=Q182324", 'incategory:"Antikythera"', '"Μηχανισμός"'} <= set(commons_queries)
     assert set(museum_queries) == set(module.curated_queries(spec))

@@ -50,7 +50,7 @@ def fallback_fixture(root, title):
         ident = title.lower().replace(" ", "_")
         fetch.fetch_topic({"id": ident, "title": title}, {
             "queries": [title], "keywords": [title.lower()], "exclude": ["unrelated restaurant"], "museums": False},
-            False, target_images=1, assets_dir=root)
+            target_images=1, assets_dir=root)
         images = json.loads((root / ident / "credits.json").read_text())["images"]
     return images, asked
 
@@ -74,7 +74,7 @@ def test_fetch_refuses_missing_identity_rules_before_search(monkeypatch, tmp_pat
     monkeypatch.setattr(fetch, "search", lambda *a, **k: pytest.fail("search before identity check"))
     with pytest.raises(ValueError, match="subject identity"):
         fetch.fetch_topic({"id": "fixture", "title": "Temple"}, {"queries": ["Temple"], "keywords": ["temple"]},
-                          False, assets_dir=tmp_path)
+                          assets_dir=tmp_path)
 
 
 def test_all_curated_specs_have_exclusions_or_qid():
@@ -143,7 +143,7 @@ def _new_topic_fetch(monkeypatch, tmp_path, answer):
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = module.structured_spec({"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "museums": False},
                                   wikipedia_title="Pavlopetri")
-    fetch.fetch_topic({"id": "pavlopetri", "title": "Pavlopetri"}, spec, False, assets_dir=tmp_path)
+    fetch.fetch_topic({"id": "pavlopetri", "title": "Pavlopetri"}, spec, assets_dir=tmp_path)
     return searched
 
 

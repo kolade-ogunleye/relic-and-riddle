@@ -10,9 +10,12 @@ under CC BY-SA 4.0.
 - A new episode has none: pool, reserve, line search (Commons and museums), then/now, references of an illustration, cover,
   carousel (both chosen from the run's photos), documentary, film clips, and the photo card. Text posts show no photo.
 - The set's nine photos are counted without them, and every screen says why: "13 pictures have a licence we no longer use".
+- A film clip follows its own rule (`footage.clip_licence_problem`): only CC BY, CC0 or public domain, whatever the run.
 - Fetch takes none and does not count those a set has: a set of 13 share-alike photos answered "already has 13 images".
 - An episode that has such a picture, with its rights verified in its `provenance.json`, keeps it: bookings and approved
   posts go out as they are, and its Re-render has the same photos to choose from. Regenerate is a new run, so it has none.
+  A run that stopped before its `provenance.json` was written counts as a new episode when it is continued: its photos
+  are chosen again, without share-alike ones.
 - A set that only this rule left short is looked for at the next nightly check, without the month's rest; after one search
   that ran to its end it rests like the others. This holds for a set you approved too: found pictures are looked at and
   added, and your approval and your pictures stay as they are.

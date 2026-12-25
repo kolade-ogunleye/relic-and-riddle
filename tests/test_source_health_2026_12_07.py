@@ -276,7 +276,7 @@ def test_a_wikidata_refusal_is_told_again_in_each_run(wikimedia, caplog, monkeyp
     monkeypatch.setattr(commons, "begin_run", lambda: (_ for _ in ()).throw(Started()))
     from scripts import fetch_commons_images
     with pytest.raises(Started):   # the pool fetch (in-process in the daemon's Telegram "Fetch photos") is a run
-        fetch_commons_images.fetch_topic({"id": "t"}, {}, False)
+        fetch_commons_images.fetch_topic({"id": "t"}, {})
 
 
 # ------------------------------------------------------------------ D5: one object failure does not bench The Met

@@ -130,20 +130,18 @@ def no_answer(error: Exception, url: str) -> bool:
     return code is None or code == 429 or code >= 500
 
 
-def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
+def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
                 assets_dir: Optional[Path] = None, max_downloads: int | None = None,
                 keep_approval: bool = False) -> int:
-    """Openly licensed images first (public domain, CC0, CC BY). CC BY-SA, when allowed, only fills what is
-    still missing afterwards: a video that uses one must itself be released under CC BY-SA, so most
-    videos should not need one. Returns the topic's image count.
+    """Openly licensed images (public domain, CC0, CC BY; no CC BY-SA: credits.retired_licence). Returns how many the
+    topic has.
 
-    The order: Commons' open licences, then The Met (CC0) for what they leave short of `target_images`, then Commons'
-    CC BY-SA, so a share-alike picture never takes the place of a CC0 one (lander ruling, 2026-12-25). The Met is asked
-    once a fetch (rc92), in the first pass, so a set that is busy at the second has had it. A Commons request that
+    The order: Commons, then The Met (CC0) for what it leaves short of `target_images`. A Commons request that
     fails does not cost the set The Met's pictures either: they are asked for and saved, and then the error is raised.
 
-    Whether the search was whole: `cuts` (below) says in words how it was cut short: a picture no answer came for, the
-    download cap reached, a pass the busy set refused. Empty, and no error raised: every search was made, The Met's
+    Whether the search was whole: `cuts` (below) says in words how it was cut short: a picture no answer came
+    for, or the
+    download cap reached. Empty, and no error raised: every search was made, The Met's
     included when Commons left the set short. A cut search is said in the output.
 
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
@@ -164,13 +162,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     museums = None
     try:
         with fetch_session(topic["id"]) as museums:
-            count = _fetch_pass(topic, spec, False, target_images, assets_dir, **mode)
-            if allow_sa and count < target_images:
-                try:
-                    count = _fetch_pass(topic, spec, True, target_images, assets_dir, **mode)
-                except PoolBusy:   # the first pass searched: a made search, never one the busy pool stopped
-                    cuts.append("the photo set was busy")
-                    print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
+            count = _fetch_pass(topic, spec, target_images, assets_dir, **mode)
         if commons.search_rest_seconds():   # the category lookup reads a failed search as no category (find_categories)
             cuts.append("Commons' search was too busy")
         if "downloads" in mode and mode["downloads"]["made"] >= mode["downloads"]["left"]:
@@ -187,7 +179,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     return count
 
 
-def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
+def _fetch_pass(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
                 assets_dir: Optional[Path] = None, downloads: dict | None = None, cuts: list | None = None,
                 keep_approval: bool = False) -> int:
     from src.operator_jobs import checkpoint
@@ -198,11 +190,11 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
     # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
     with pool_lock(topic_dir, wait=120):
-        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads,
+        return _fetch_pass_locked(topic, spec, target_images, topic_dir, checkpoint, downloads,
                                   [] if cuts is None else cuts, keep_approval)
 
 
-def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
+def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: Path,
                        checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
@@ -381,7 +373,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         ranked_lists = []
         for q in searches:
             checkpoint()
-            found = list(candidates(query_pages(q), keywords, allow_sa, **candidate_options))
+            found = list(candidates(query_pages(q), keywords, **candidate_options))
             ranked_lists.append(best_first(found, keywords, place))
         admit(ranked_lists)
 
@@ -395,7 +387,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 from src.photo_queries import quoted
                 cat_clean = cat.removeprefix("Category:").strip()
                 cat_q = f"incategory:{quoted(cat_clean)}"
-                found = list(candidates(search(cat_q), keywords, allow_sa, **candidate_options))
+                found = list(candidates(search(cat_q), keywords, **candidate_options))
                 for cand in best_first(found, keywords, place):
                     checkpoint()
                     if counted() >= target_images or capped():
@@ -427,11 +419,11 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
     except requests.RequestException as e:   # a 429 or no answer: raised again below, once The Met was asked and the set
         commons_error = e                    # saved. Commons is asked nothing more here (commons._get keeps its hold)
 
-    # 3. The Met, for what Commons' open licences left short, before its CC BY-SA pass (fetch_topic): the hand-written
+    # 3. The Met, for what Commons left short: the hand-written
     # searches, not the Wikidata identity ones, inside the topic's fetch session (once it fails it is not asked again).
     still_missing = missing_essential - {record.get("title") for record in images}
     short = counted() < target_images
-    if not allow_sa and spec.get("museums", True) and museum_keywords and (still_missing or short) and not capped():
+    if spec.get("museums", True) and museum_keywords and (still_missing or short) and not capped():
         from src.museum_sources import fetch_session, search_all
         ranked_lists = []
         with fetch_session(topic["id"]):
@@ -506,7 +498,7 @@ def main() -> int:
                 mode["keep_approval"] = True
             else:
                 reconfirm_held(t, args.out_dir)
-            if fetch_topic(t, spec, False, target_images=args.target_images,
+            if fetch_topic(t, spec, target_images=args.target_images,
                            assets_dir=args.out_dir, **mode) < MIN_SCENE_IMAGES:
                 short.append(t["id"])
         except requests.RequestException as e:

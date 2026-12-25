@@ -181,9 +181,9 @@ def test_a_fetch_fills_a_set_that_only_has_share_alike_photos(pool, tmp_path, mo
         raise Searched
     monkeypatch.setattr("src.photo_queries.query_plan", search)
     with pytest.raises(Searched):
-        fetch.fetch_topic(TOPIC, {"queries": ["Stone"]}, False, target_images=8, assets_dir=tmp_path / "assets")
+        fetch.fetch_topic(TOPIC, {"queries": ["Stone"]}, target_images=8, assets_dir=tmp_path / "assets")
     pool(alike=2, free=8)
-    assert fetch.fetch_topic(TOPIC, {"queries": ["Stone"]}, False, target_images=8, assets_dir=tmp_path / "assets") == 8
+    assert fetch.fetch_topic(TOPIC, {"queries": ["Stone"]}, target_images=8, assets_dir=tmp_path / "assets") == 8
 
 
 def _jpeg():

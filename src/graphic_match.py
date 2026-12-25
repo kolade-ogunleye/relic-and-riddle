@@ -8,12 +8,16 @@ matches when it says those terms as whole words: substring checks fired on "air"
 """
 
 import json
+import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Dict, Iterable
 
 from .lineage import sidecar
 from .unesco import _distinctive, _fold
+
+log = logging.getLogger(__name__)
 
 # Weighted so one shared figure or place name is enough, but one common word is not.
 THRESHOLD = 2
@@ -109,9 +113,56 @@ def terms(path: Path) -> Dict[str, int]:
     return weighted
 
 
+def place_of(path: Path) -> Mapping[str, Any]:
+    """The place a map declares it was drawn for ({} for none)."""
+    return _declaration(path).get("place") or {}
+
+
 def score(path: Path, text: str) -> int:
     said = tokens(text)
     return sum(w for t, w in terms(path).items() if t in said)
+
+
+def on_beat(path: Path, beat: Mapping[str, Any]) -> int:
+    """score() of the graphic on a beat of the scene plan, 0 where the beat cannot carry it (carries)."""
+    said = score(path, str(beat.get("text") or ""))
+    if beat.get("words") and _declaration(path).get("builder") == "map":      # a map is judged by the place itself
+        return max(said, THRESHOLD) if carries(path, beat) else 0
+    return said if said >= THRESHOLD and carries(path, beat) else 0
+
+
+def _plan(path: Path, beat: Mapping[str, Any]) -> Any:
+    """beat_cues.plan of the graphic on the beat, or None where either says nothing to judge by."""
+    from . import beat_cues, graphic_timing
+    cut, inputs = beat_cues.Beat.of(beat), _declaration(path)
+    kind = inputs.get("builder")
+    if cut is None or not kind:
+        return None
+    spec = inputs.get("place") if kind == "map" else (inputs.get("payload") or {}).get(SPEC_KEYS.get(kind, ""))
+    return beat_cues.plan(kind, spec, cut, graphic_timing.read(path))
+
+
+def early(path: Path, beat: Mapping[str, Any]) -> float:
+    """How much earlier (s) the beat must begin for the graphic's figure to be in on its word (beat_cues.Plan)."""
+    plan = _plan(path, beat)
+    return plan.early if plan is not None and plan.holds else 0.0
+
+
+def cued(path: Path, beat: Mapping[str, Any]) -> bool:
+    """Whether the graphic's own words are cued by the beat's (beat_cues.Plan), and it holds there."""
+    plan = _plan(path, beat)
+    return plan is not None and plan.holds
+
+
+def carries(path: Path, beat: Mapping[str, Any]) -> bool:
+    """Whether the beat says what the graphic shows, in time for it to be read (beat_cues.plan). A beat with no word
+    times (the documentary's cuts) and a graphic that declares no spec are not judged here: True."""
+    plan = _plan(path, beat)
+    if plan is None:
+        return True
+    if not plan.holds:
+        log.info("%s is not for the beat %r: %s.", Path(path).name, str(beat.get("text") or "")[:60], plan.why)
+    return plan.holds
 
 
 def judgeable(path: Path) -> bool:

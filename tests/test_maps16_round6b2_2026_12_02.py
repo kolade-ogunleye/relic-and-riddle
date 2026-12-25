@@ -131,7 +131,7 @@ def _odessa(tmp_path, name, monkeypatch):
     monkeypatch.setattr(graphics, "_encode",
                         lambda frames, out, n, **_k: kept.__setitem__("frame", list(frames)[-1].copy()) or out)
     with refusal.collecting() as omitted, graphics.poster_only():
-        assert graphics.render_map(ODESSA, tmp_path / f"{name}.mp4", width=1080, height=1920)
+        assert graphics.render_locator(ODESSA, tmp_path / f"{name}.mp4", width=1080, height=1920)
     labels = json.loads((tmp_path / f"{name}.mp4.labels.json").read_text(encoding="utf-8"))["labels"]
     lay = json.loads((tmp_path / f"{name}.mp4.layout.json").read_text(encoding="utf-8"))
     return labels, lay, [dict(r) for r in omitted], kept["frame"]

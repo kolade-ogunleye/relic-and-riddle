@@ -1,8 +1,8 @@
 """One or two Reels a day (rc92).
 
-Two a day start by themselves while TWO_FROM topics are ready (topic_intake.state, the intake gate's own answer, counted
-each night) and end under ONE_UNDER; you can hold it at one (🗓 Slots, 🎬 Reels a day). With one a day nothing
-here changes a booking, a slot or a run. With two:
+One a day, until you allow two (🗓 Slots, 🎬 Reels a day). Then two a day start by themselves while TWO_FROM topics are
+ready (topic_intake.state, the intake gate's own answer, counted each night) and end under ONE_UNDER. With one a day
+nothing here changes a booking, a slot or a run. With two:
 
   the day      both REEL_POST_TIMES hold a Reel, and the day's two carousels post between them (carousel_pair)
   the second   run starts after the daily run of the day, once, only while a slot of today is left for it beside every
@@ -37,8 +37,8 @@ RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days,
 A_DAY, MORE = 1.2, 2
 COMPARE_DAYS, COMPARE_FROM = 14, 3   # days at two a day before its reach is compared, and Reels measured on each side
 
-STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2; "two", "since", "one_since", "ready", "at",
-#                                    "unread", and what was "said" and "compared"}
+STATE = "reels_per_day"            # {"allowed": 1 (as installed) or 2; "two", "since", "one_since", "ready",
+#                                    "at", "unread", and what was "said" and "compared"}
 SECOND = "second_episode"          # the day's second episode: {"day", "topic", "slot", "at"}, or {"day", "why"}
 _OPEN = ("producing", "pending_approval", "approved", "regenerate")
 
@@ -72,7 +72,8 @@ def _change(db: Any, **fields: Any) -> None:
 
 # ------------------------------------------------------------------ one or two
 def two(source: Any) -> bool:
-    return _setting(source, STATE).get("two") is True
+    state = _setting(source, STATE)
+    return state.get("two") is True and state.get("allowed") == 2   # as Slots says it
 
 
 def set_allowed(db: Any, most: str) -> None:
@@ -91,11 +92,11 @@ def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> N
     from .topic_intake import UNREADABLE, state as intake
     state, now = _setting(db, STATE), now or datetime.now(UTC)
     day = post_schedule.day_slots(now.astimezone(post_schedule.tz()).date())
-    if state.get("allowed") == 1 or len(day) < 2:
+    if state.get("allowed") != 2 or len(day) < 2:
         return
     kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
     ready, unread = sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
-    if _setting(db, STATE).get("allowed") == 1:   # tapped while the topics were counted
+    if _setting(db, STATE).get("allowed") != 2:   # tapped while the topics were counted
         return
     before = state.get("two") is True
     # a record that could not be read tonight is no topic lost: two a day goes on until it can be
@@ -317,16 +318,19 @@ def _skip(db: Any, today: date, why: str, notify: Callable[..., Any] | None = No
 
 def _topic(db: Any, others: list[dict[str, Any]], slot: datetime) -> dict[str, Any] | None:
     from . import topic_intake
+    from .anniversaries import season_day
     from .db import QueueEmpty
     try:
         ranked = db.ranked_topics()
     except QueueEmpty:
         return None
 
+    day = slot.astimezone(post_schedule.tz()).date()   # it posts today: one planned for a later day is left for it
+
     def unlike(t: dict[str, Any], key: str) -> bool:
         return str(t.get(key) or "").casefold() not in {str(o.get(key) or "").casefold() for o in others}
     states = topic_intake.states([t for t in ranked if unlike(t, "region_group") and unlike(t, "sub_theme") and not (
-        t.get("sensitivity") and any(o.get("sensitivity") for o in others))])
+        t.get("sensitivity") and any(o.get("sensitivity") for o in others)) and season_day(t, day) in (None, day)])
     return next((t for t in topic_intake.in_order([t for t in ranked if t["id"] in states], states)
                  if states[t["id"]].ready and not db.topic_problem(t["id"], slot, spacing_only=True)), None)
 
@@ -392,7 +396,7 @@ def _kept(days: int, which: str) -> str:
 def screen(db: Any) -> tuple[str, list[list[dict[str, str]]]]:
     from .local_time import show
     state, second = _setting(db, STATE), _setting(db, SECOND)
-    most = 1 if state.get("allowed") == 1 else 2
+    most = 2 if state.get("allowed") == 2 else 1
     lines = ["🎬 <b>Reels a day</b>", "", f"Now: <b>{'two' if two(db) else 'one'}</b> · you allow "
              + ("one." if most == 1 else "up to two.")]
     if most == 2:

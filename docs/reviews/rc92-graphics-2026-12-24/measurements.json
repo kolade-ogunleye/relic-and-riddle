@@ -1,0 +1,326 @@
+{
+ "map_ancient_persian_yakhchals": {
+  "line": "In the arid deserts of Iran, engineers constructed yakhchāls as early as",
+  "frames": 134,
+  "beat_s": 4.467,
+  "said": {
+   "name": "Iran",
+   "level": "country"
+  },
+  "label": "Iran",
+  "under": "",
+  "words": "on, left 389, 5",
+  "ink": true,
+  "degrees_across": 27.3,
+  "home": "Iran",
+  "neighbours": [
+   "IRAQ",
+   "TURKMENISTAN"
+  ],
+  "water": [],
+  "contrast_min": 5.94
+ },
+ "map_borobudur": {
+  "line": "In Central Java, Borobudur rises across three tiers.",
+  "frames": 132,
+  "beat_s": 4.4,
+  "said": {
+   "name": "Borobudur",
+   "level": "site"
+  },
+  "label": "Borobudur",
+  "under": "Java, Indonesia",
+  "words": "under, left 137, 2",
+  "ink": false,
+  "degrees_across": 12.4,
+  "home": "Indonesia",
+  "neighbours": [],
+  "water": [
+   "Java Sea"
+  ],
+  "contrast_min": 5.99
+ },
+ "map_damascus_steel_nanotubes": {
+  "line": "within Damascus, there is no evidence of local crucible steel smelting in",
+  "frames": 138,
+  "beat_s": 4.6,
+  "said": {
+   "name": "Damascus",
+   "level": "site"
+  },
+  "label": "Damascus",
+  "under": "Syria",
+  "words": "over, right 824, 2",
+  "ink": true,
+  "degrees_across": 4.5,
+  "home": "Syria",
+  "neighbours": [
+   "JORDAN",
+   "LEBANON"
+  ],
+  "water": [],
+  "contrast_min": 6.23
+ },
+ "map_gol_gumbaz_whispering_gallery": {
+  "line": "dome? Inside the dark gray basalt mausoleum of Gol Gumbaz in Bijapur,",
+  "frames": 175,
+  "beat_s": 5.833,
+  "said": {
+   "name": "Bijapur",
+   "level": "site"
+  },
+  "label": "Bijapur",
+  "under": "India",
+  "words": "over, left 305, 3",
+  "ink": true,
+  "degrees_across": 19.1,
+  "home": "India",
+  "neighbours": [],
+  "water": [
+   "Bay of Bengal"
+  ],
+  "contrast_min": 6.0
+ },
+ "map_greek_fire_siphon": {
+  "line": "the Golden Horn using Greek fire. Administered through a siphon or projected",
+  "frames": 139,
+  "beat_s": 4.633,
+  "said": {
+   "name": "The Golden Horn",
+   "level": "site"
+  },
+  "label": "The Golden Horn",
+  "under": "Turkey",
+  "words": "over, right 824, 2",
+  "ink": false,
+  "degrees_across": 8.5,
+  "home": "Turkey",
+  "neighbours": [
+   "BULGARIA",
+   "ROMANIA"
+  ],
+  "water": [],
+  "contrast_min": 6.1
+ },
+ "map_odessa_catacombs": {
+  "line": "enemy aircraft targeted Odesa with aerial bombing raids,",
+  "frames": 118,
+  "beat_s": 3.933,
+  "said": {
+   "name": "Odesa",
+   "level": "site"
+  },
+  "label": "Odesa",
+  "under": "Ukraine",
+  "words": "over, left 137, 1",
+  "ink": true,
+  "degrees_across": 8.4,
+  "home": "Ukraine",
+  "neighbours": [
+   "ROMANIA"
+  ],
+  "water": [
+   "Black Sea"
+  ],
+  "contrast_min": 6.1
+ },
+ "map_roman_self_healing_concrete": {
+  "line": "At the Pantheon in Rome, Italy, dedicated in AD 128,",
+  "frames": 142,
+  "beat_s": 4.733,
+  "said": {
+   "name": "Pantheon",
+   "level": "site"
+  },
+  "label": "Pantheon",
+  "under": "Rome, Italy",
+  "words": "under, left 305, 2",
+  "ink": false,
+  "degrees_across": 9.0,
+  "home": "Italy",
+  "neighbours": [],
+  "water": [],
+  "contrast_min": 14.17
+ },
+ "map_toxic_rivers_first_emperor": {
+  "line": "The first unifier of China, Emperor Qin,",
+  "frames": 90,
+  "beat_s": 3.0,
+  "said": {
+   "name": "China",
+   "level": "country"
+  },
+  "label": "China",
+  "under": "",
+  "words": "on, right 824, 6",
+  "ink": true,
+  "degrees_across": 33.6,
+  "home": "China",
+  "neighbours": [
+   "INDIA",
+   "MONGOLIA"
+  ],
+  "water": [],
+  "contrast_min": 5.88
+ },
+ "number_borobudur": {
+  "beat": 4,
+  "seconds": 4.76,
+  "text": "Around those circular platforms stand 72 openwork stupas containing Buddha",
+  "said": 2.04,
+  "figure_starts": 1.77,
+  "stands_s": 2.72,
+  "contrast": 4.96,
+  "digits_px": 300.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 713,
+  "shade": 0.59,
+  "statement": "72",
+  "line": "Openwork stupas"
+ },
+ "number_odessa_catacombs": {
+  "beat": 7,
+  "seconds": 4.48,
+  "text": "and lasted for 73 days before the city fell to Axis occupation.",
+  "said": 0.8,
+  "figure_starts": 0.54,
+  "stands_s": 3.67,
+  "contrast": 4.8,
+  "digits_px": 300.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 788,
+  "shade": 0.34,
+  "statement": "By one estimate 73 DAYS",
+  "line": "1941 Siege of Odesa"
+ },
+ "number_derinkuyu_underground_city": {
+  "beat": 5,
+  "seconds": 4.6,
+  "text": "about 280 feet, or 85 meters.",
+  "said": 0.6,
+  "figure_starts": 0.33,
+  "stands_s": 4.0,
+  "contrast": 5.01,
+  "digits_px": 268.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 826,
+  "shade": 0.48,
+  "statement": "About 280 FEET",
+  "line": "Depth of Derinkuyu Underground City"
+ },
+ "number_unfinished_obelisk_aswan": {
+  "beat": 6,
+  "seconds": 6.51,
+  "text": "with weight calculations ranging from nearly 1,090 tonnes to 1,168 tonnes.",
+  "said": 2.14,
+  "figure_starts": 1.88,
+  "stands_s": 4.36,
+  "contrast": 5.01,
+  "digits_px": 176.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 997,
+  "shade": 0.65,
+  "statement": "Nearly 1,090 to 1,168 TONNES",
+  "line": "Calculated finished weight"
+ },
+ "number_nazca_lines_runway_paradox": {
+  "beat": 7,
+  "seconds": 4.56,
+  "text": "lines extending as far as 30 miles across the plateau.",
+  "said": 2.08,
+  "figure_starts": 1.81,
+  "stands_s": 2.48,
+  "contrast": 4.84,
+  "digits_px": 300.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 857,
+  "shade": 0.62,
+  "statement": "Up to 30 MILES",
+  "line": "Longest line, by one estimate"
+ },
+ "number_hal_saflieni_hypogeum": {
+  "beat": 7,
+  "seconds": 3.38,
+  "text": "of approximately 7,000 individuals, utilized",
+  "said": 0.83,
+  "figure_starts": 0.56,
+  "stands_s": 2.55,
+  "contrast": 4.81,
+  "digits_px": 264.0,
+  "line_px": 56,
+  "top": 452,
+  "foot": 929,
+  "shade": 0.56,
+  "statement": "About 7,000",
+  "line": "Remains of individuals"
+ },
+ "number_voynich_manuscript": {
+  "beat": 5,
+  "seconds": 4.78,
+  "text": "where an alphabet of 20 to 25 characters accounts for virtually the entire work.",
+  "said": 0.89,
+  "figure_starts": 0.63,
+  "stands_s": 3.89,
+  "contrast": 4.99,
+  "digits_px": 256.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 745,
+  "shade": 0.59,
+  "statement": "By one estimate 20 to 25",
+  "line": "Characters in alphabet"
+ },
+ "number_ancient_persian_yakhchals": {
+  "beat": 3,
+  "seconds": 2.92,
+  "text": "400 BCE to store ice.",
+  "said": 0.04,
+  "figure_starts": 0.0,
+  "stands_s": 2.88,
+  "contrast": 4.73,
+  "digits_px": 280.0,
+  "line_px": 56,
+  "top": 452,
+  "foot": 970,
+  "shade": 0.62,
+  "statement": "As early as 400 BCE",
+  "line": "First yakhchāls constructed"
+ },
+ "number_damascus_steel_nanotubes72": {
+  "beat": 9,
+  "seconds": 4.64,
+  "text": "from 62 to 67. Although imported steel was forged into swords",
+  "said": 0.2,
+  "figure_starts": 0.0,
+  "stands_s": 4.44,
+  "contrast": 4.86,
+  "digits_px": 256.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 814,
+  "shade": 0.62,
+  "statement": "By one estimate 62 to 67",
+  "line": "Historical Rockwell hardness"
+ },
+ "number_roman_self_healing_concrete": {
+  "beat": 11,
+  "seconds": 4.73,
+  "text": "durable. Two thousand years later, these enduring structures leave",
+  "said": 0.98,
+  "figure_starts": 0.72,
+  "stands_s": 3.75,
+  "contrast": 4.84,
+  "digits_px": 300.0,
+  "line_px": 56,
+  "top": 320,
+  "foot": 1004,
+  "shade": 0.65,
+  "statement": "About TWO MILLENNIA",
+  "line": "Age of surviving structures"
+ }
+}

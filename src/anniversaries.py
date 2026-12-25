@@ -16,12 +16,22 @@ for the topic's own event (the date its Wikidata item gives as its point in time
 the topic forward 7-14 days ahead and books its approved Reel for the day itself (topic_policy.next_safe_slot), and
 "text" for a side date, which only feeds an F5 text post; "skip" is a date curated out, with a `note`.
 
+A topic may also carry `season` (rc92), the day its Reel is planned for, for a topic that belongs near a date:
+
+    {"day": "02-22", "before": 7, "why": "a week before Washington's birthday"}
+
+`day` is a month and day, or "easter" (Easter Sunday of that year), and `before` how many days before it the Reel posts.
+Such a topic is made in the last SEASON_LEAD_DAYS days before its planned day and booked for that day; until then it is
+kept, and a planned day that passed waits for the next year. Its `anniversaries` stay facts (the card, the F5 posts):
+where a topic has both, the season alone decides when it is made and booked.
+
 Everything here is offline; only the seeding script reads Wikidata and Wikipedia.
 """
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime
+import html
+from datetime import date, datetime, timedelta
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -475,12 +485,79 @@ def upcoming(topic: dict[str, Any], now: date, lead: tuple[int, int] | None = No
     return sorted(out, key=lambda e: (e["days"], e["year"]))
 
 
+EASTER = "easter"
+BEFORE_MAX = 30
+
+
+def easter(year: int) -> date:
+    """Easter Sunday in the Gregorian calendar (the Meeus/Jones/Butcher computation)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e, f = b // 4, b % 4, (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    month, day = divmod(h + m - 7 * n + 114, 31)
+    return date(year, month, day + 1)
+
+
+def season_problems(season: Any) -> list[str]:
+    """What makes a topic's planned day malformed (the bank lint)."""
+    if not isinstance(season, dict):
+        return ["season must be an object"]
+    problems, day = [], str(season.get("day", ""))
+    if day != EASTER and not (re.fullmatch(r"\d\d-\d\d", day) and _valid(2001, int(day[:2]), int(day[3:]))):
+        problems.append(f"season day {day!r} is neither a day of every year (MM-DD) nor {EASTER}")
+    before = season.get("before")
+    if type(before) is not int or not 0 <= before <= BEFORE_MAX:
+        problems.append(f"season before must be 0 to {BEFORE_MAX} days")
+    if not str(season.get("why") or "").strip():
+        problems.append("season why is required")
+    return problems
+
+
+def season_day(topic: dict[str, Any] | None, now: date) -> date | None:
+    """The next day on or after `now` the topic's Reel is planned for, or None (no season, or a malformed one)."""
+    season = (topic or {}).get("season")
+    if not season or season_problems(season):
+        return None
+    for year in range(now.year, now.year + 3):
+        at = easter(year) if season["day"] == EASTER else date(year, int(season["day"][:2]), int(season["day"][3:]))
+        if (planned := at - timedelta(days=season["before"])) >= now:
+            return planned
+    return None
+
+
+def kept_for(topic: dict[str, Any] | None, now: date | None = None) -> date | None:
+    """The planned day a topic is still kept for: more than SEASON_LEAD_DAYS ahead. None when it may be made now: a
+    topic without a season, one whose day is near, and one you bumped."""
+    now = now or today()
+    day = season_day(topic, now)
+    if day is None or ((topic or {}).get("priority") or 0) > 0 or (day - now).days <= config.SEASON_LEAD_DAYS:
+        return None
+    return day
+
+
+def near(topic: dict[str, Any], now: date, days: int) -> int | None:
+    """In how many days the topic's planned day comes, or else its own or a side anniversary, when that is at most
+    `days`; else None: such a topic's pictures and facts are looked for first."""
+    if (planned := season_day(topic, now)) is not None:
+        left = (planned - now).days
+        return left if left <= days else None
+    found = upcoming(topic, now, lead=(0, days))
+    return found[0]["days"] if found else None
+
+
 def booking_day(topic: dict[str, Any] | None, now: datetime) -> date | None:
     """The audience day an approved Reel of this topic should be booked for: its own anniversary, today or up to
     ANNIVERSARY_LEAD_MAX_DAYS ahead (topic_policy.next_safe_slot books that day's slot when it is free)."""
     if not topic:
         return None
-    found = upcoming(topic, now.astimezone(ZoneInfo(config.POST_TIMEZONE)).date(),
+    day = now.astimezone(ZoneInfo(config.POST_TIMEZONE)).date()
+    if (planned := season_day(topic, day)) is not None:   # rc92: its planned day, and only that
+        return planned if (planned - day).days <= config.ANNIVERSARY_LEAD_MAX_DAYS else None
+    found = upcoming(topic, day,
                      lead=(0, config.ANNIVERSARY_LEAD_MAX_DAYS), uses=("reel",))
     return date.fromisoformat(found[0]["date"]) if found else None
 
@@ -491,7 +568,7 @@ def slot_reason(topic: dict[str, Any] | None, slot: datetime) -> str:
     for record in (topic or {}).get("anniversaries") or []:
         if usable(record) and record["use"] == "reel" and occurrence(record, day.year) == day:
             return f"the anniversary: {day.day} {MONTHS[day.month - 1][:3]} {record['year']}"
-    return ""
+    return str((topic or {})["season"]["why"]) if season_day(topic, day) == day else ""
 
 
 def reel_flag(topic: dict[str, Any], now: date | None = None) -> dict[str, Any] | None:
@@ -521,6 +598,11 @@ def text_post_plan(topics: Iterable[dict[str, Any]], now: date | None = None,
 
 def card_line(topic: dict[str, Any], now: date | None = None) -> str:
     """The topic card's anniversary line ("" without a flag), e.g. "📅 <b>Anniversary in 9 days:</b> 30 Jun 1908"."""
+    now = now or today()
+    planned = season_day(topic, now)
+    if planned and (planned - now).days <= config.ANNIVERSARY_LEAD_MAX_DAYS:
+        return (f"📅 <b>Planned for {planned.day} {MONTHS[planned.month - 1][:3]}:</b> "
+                f"{html.escape(str(topic['season']['why']))}")
     flag = reel_flag(topic, now)
     if not flag:
         return ""
@@ -530,7 +612,11 @@ def card_line(topic: dict[str, Any], now: date | None = None) -> str:
 
 
 def selection_rank(topic: dict[str, Any], now: date | None = None) -> int:
-    """Sort key part for topic selection: the days to a flagged anniversary (sooner first), else past every flag."""
+    """Sort key part for topic selection: the days to its planned day once it may be made for it, or to a flagged
+    anniversary (sooner first), else past every flag; one still kept for its day comes after all of them."""
+    now = now or today()
+    if (planned := season_day(topic, now)) is not None:
+        return (planned - now).days + (config.ANNIVERSARY_LEAD_MAX_DAYS + 2 if kept_for(topic, now) else 0)
     flag = reel_flag(topic, now)
     return flag["days"] if flag else config.ANNIVERSARY_LEAD_MAX_DAYS + 1
 

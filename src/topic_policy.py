@@ -28,7 +28,7 @@ from typing import Any
 from . import config, url_guard
 
 # anniversaries: the anniversary calendar (src/anniversaries.py)
-EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries")
+EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries", "season")
 UNASSESSED = "Editorial sensitivity assessment pending"   # a topic nobody has assessed is treated as sensitive
 UNCLASSIFIED = "unclassified"
 VIRAL_TAG = "#reelsviral"
@@ -171,10 +171,19 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
             from .anniversaries import record_problems
             problems += [f"{tid}: anniversary {i + 1}: {p}" for i, record in enumerate(dates)
                          for p in record_problems(record)]
+        if "season" in topic:
+            from .anniversaries import season_problems
+            problems += [f"{tid}: {p}" for p in season_problems(topic["season"])]
     for region, count in sorted(regions.items()):
         if count > len(topics) * config.TOPIC_REGION_MAX_SHARE:
             problems.append(f"{region}: {count} of {len(topics)} topics exceeds "
                             f"{config.TOPIC_REGION_MAX_SHARE:.0%} of the bank")
+    for tid, by in ((bank.get("assessments") or {}).get("topics") or {}).items():
+        if tid in seen:
+            problems.append(f"{tid}: an assessment is for a host's own topic, this one ships with its own")
+        if not (isinstance(by, dict) and str(by.get("region_group") or "").strip() and str(by.get("why") or "").strip()
+                and isinstance(by.get("sensitivity"), list) and UNASSESSED not in by["sensitivity"]):
+            problems.append(f"{tid}: an assessment names a region, the reasons for care ([] for none) and why")
     if not topics or bank.get("total") != len(topics):
         problems.append("topic total is missing or inconsistent")
     return problems
@@ -283,6 +292,29 @@ def next_safe_slot(db: Any, topic_id: str, now: datetime, taken_days: Any, *, ru
             raise SensitiveSpacingError(problem)
         cursor = slot + timedelta(minutes=1)
     raise SensitiveSpacingError("No posting day keeps sensitive topics apart; check the booked Reels")
+
+
+def regions_beside(conn: Any, now: datetime | None = None) -> set[str]:
+    """The regions (casefolded) of the Reels that post just before and just after the slot a run picked now would
+    take: the next Reel is of another one when it can be. Without a booking, the Reel made last. A region nobody
+    classified is no region."""
+    from . import cadence
+    from .post_schedule import _parse, next_reel_slot
+    now = now or datetime.now(UTC)
+    rows = [dict(r) for r in conn.execute(
+        "SELECT p.kind, p.due_at, p.status, t.editorial_json FROM scheduled_posts p JOIN runs r ON r.run_id = p.run_id "
+        "JOIN topics t ON t.id = r.topic_id WHERE p.kind = 'reel' AND p.status IN ('pending', 'published')").fetchall()]
+    timed = sorted(((at, r["editorial_json"]) for r in rows if (at := _parse(r["due_at"]))), key=lambda x: x[0])
+    if timed:
+        slot = next_reel_slot(now, cadence.taken(conn, [r for r in rows if r["status"] == "pending"]))
+        beside = [e for at, e in timed if at < slot][-1:] + [e for at, e in timed if at > slot][:1]
+    else:
+        beside = [r[0] for r in conn.execute(
+            "SELECT t.editorial_json FROM runs r JOIN topics t ON t.id = r.topic_id WHERE r.status IN ('producing', "
+            "'pending_approval', 'approved', 'scheduled', 'publishing', 'publish_unknown', 'published') "
+            "ORDER BY r.rowid DESC LIMIT 1").fetchall()]
+    regions = {str(json.loads(e or "{}").get("region_group") or "").casefold() for e in beside}
+    return regions - {"", UNCLASSIFIED}
 
 
 def selection_problem(conn: Any, topic: dict[str, Any], now: datetime | None = None) -> str:

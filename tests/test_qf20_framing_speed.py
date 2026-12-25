@@ -209,7 +209,7 @@ def test_a_polar_view_is_framed_closer_to_hold_its_home_name(monkeypatch, tmp_pa
     # name was barred on polar views, so UNITED KINGDOM was dropped from a fill one step closer holds it beside
     place = {"lat": 55.6090, "lon": -1.7099, "country": "United Kingdom", "label": "Bamburgh Castle",
              "approximate": False}
-    _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=1080, height=1920), fps=1)
+    _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=1080, height=1920), fps=1)
     lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
     assert lay["country"] is not None and lay["country"]["text"] == "UNITED KINGDOM", lay.get("home_drop")
     assert not geo_truth.faults(lay), geo_truth.faults(lay)

@@ -118,7 +118,7 @@ def test_the_map_label_stays_inside_the_reel_box(tmp_path):
     from src.refusal import collecting
     with collecting():
         clip = graphics.render_map({"lat": 21.124, "lon": -11.401, "label": "Richat Structure, the Eye of the Sahara",
-                                    "country": "Mauritania"}, tmp_path / "map.mp4")
+                                    "country": "Mauritania", "approximate": False}, tmp_path / "map.mp4")
     poster = Image.open(clip.with_suffix(".jpg"))
     # the Reel box less the caption band (a map's names are set by geography there: map_text_box)
     assert _bright_outside(poster, graphics.map_text_box(W, H), threshold=235, grow=4) == 0  # the relief is never this bright

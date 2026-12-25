@@ -166,10 +166,9 @@ def plan_only(monkeypatch):
     return made
 
 
-@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)], ids=["9x16", "16x9"])
-def test_a_number_cards_unit_is_gold_and_its_qualifier_bone(tmp_path, plan_only, size):
+def test_a_number_cards_unit_is_gold_and_its_qualifier_bone(tmp_path, plan_only):
     out = graphics.render_stat_cards([{"value": "Est. over 20,000 people", "label": "Sheltered in a siege"}],
-                                     tmp_path / "n.mp4", width=size[0], height=size[1])
+                                     tmp_path / "n.mp4", width=1920, height=1080)
     rec = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     names = {e["name"]: e["text"] for e in rec["elements"]}
     assert names["figure"] == "20,000" and names["unit"] == "PEOPLE" and names["prefix"] == "EST. OVER"
@@ -359,14 +358,13 @@ def test_a_figure_drawn_in_parts_is_judged_whole(tmp_path):
     assert any("carousel_slide_02.jpg (figure)" in f for f in figure_gate.check_run(run, payload)["faults"])
 
 
-@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)], ids=["9x16", "16x9"])
-def test_number_cards_take_the_runs_lead_unit_from_signed_pairs_only(tmp_path, plan_only, size):
+def test_number_cards_take_the_runs_lead_unit_from_signed_pairs_only(tmp_path, plan_only):
     """Lander ruling (round 8): the number cards in make_all take figures.deck_lead like every other surface."""
     narration = "It reaches about 85 m (280 ft) down, and its widest hall spans 40 m."
     cards = [{"value": "85 m (280 ft)", "label": "Depth"}]
 
     def card(lead):
-        out = graphics.render_stat_cards(cards, tmp_path / f"n_{lead}.mp4", width=size[0], height=size[1],
+        out = graphics.render_stat_cards(cards, tmp_path / f"n_{lead}.mp4", width=1920, height=1080,
                                          narration=narration, lead=lead)
         rec = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
         return {e["name"]: e["text"] for e in rec["elements"]}
@@ -375,8 +373,8 @@ def test_number_cards_take_the_runs_lead_unit_from_signed_pairs_only(tmp_path, p
     metres = card("metric")
     assert metres["figure"] == "85" and metres["unit"] == "M" and metres["secondary"] == "280 FT"
     # a single-unit figure with no signed pair is never converted (no invented number)
-    single = graphics.render_stat_cards([{"value": "40 m", "label": "Hall"}], tmp_path / "s.mp4", width=size[0],
-                                        height=size[1], narration="The hall spans 40 m.", lead="imperial")
+    single = graphics.render_stat_cards([{"value": "40 m", "label": "Hall"}], tmp_path / "s.mp4", width=1920,
+                                        height=1080, narration="The hall spans 40 m.", lead="imperial")
     rec = json.loads(Path(str(single) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     assert {e["name"]: e["text"] for e in rec["elements"]}["figure"] == "40"
 

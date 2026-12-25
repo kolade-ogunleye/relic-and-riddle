@@ -18,6 +18,7 @@ from PIL import Image
 
 from src import beat_images, config, scene_planner
 from src import picture_coverage as pc
+from tests.stand_ins import fixed_beats
 
 STEP, SAID = 0.4, 0.32    # a word every 0.4 s, 0.32 s long: 0.08 s between words, no pause to move a cut into
 LIMIT = 6.0
@@ -448,7 +449,7 @@ def loop_stage(db, monkeypatch, tmp_path, pool, reports=(), map_beat=3):
         plan.insert(map_beat - 1, next(m for m in media if m.name == "graphic_map.mp4"))
         return plan
     coord, renders, _start = _setup(db, monkeypatch, tmp_path, pool, plan_of, list(reports), real_gate=True)
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: [dict(b) for b in beats])
+    fixed_beats(monkeypatch, beats)
     monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
         plan_of([Path(m) for m in media], feedback), [b["end"] - b["start"] for b in beats_], "n"))
     payload = {"title": "T", "caption": "Story.", "narration": " ".join(w["word"] for w in words)}

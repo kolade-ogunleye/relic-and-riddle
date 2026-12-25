@@ -51,7 +51,8 @@ COPY_FILES = ("still_layout.json", "collage_report.json", "collage_board.jpg")
 DRAW_FIELDS = ("carousel_slides", "poll", "narration_script", "share_line")   # what generate_carousel_sequence reads
 CODE = ("src/multi_format.py", "src/typography.py", "src/still_layout.py", "src/safe_zones.py", "src/config.py",
         "src/script_engine.py", "src/visual_engine.py", "src/still_vision.py", "src/video_qa.py", "src/brand.py",
-        "src/font_engine.py", "src/carousel_lazy.py")
+        "src/font_engine.py", "src/carousel_lazy.py", "src/cover_design.py", "src/photo_fitness.py",
+        "src/subject_region.py")
 
 
 # Freeze c6 opfb (F2, operator 2026-11-28): a dry run shows everything a real run would post. Its carousel (both

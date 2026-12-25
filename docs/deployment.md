@@ -194,6 +194,11 @@ before rc92, go out as before.
 - Coming back to rc92 needs nothing: a booking that is still there and was not refused posts as approved. One that was
   refused stays blocked until **Book again** on Posting.
 
+**Before a rollback from rc92 to rc91 or earlier (planned topics).** Drop the 44 topics rc92 added first: on Queue,
+**Drop** each one that is still queued. They stay in the database, and an older release ignores their planned days and
+does not have their photo searches: it would make the topic of 22 February on any day. A Drop can be undone after the
+upgrade. An episode of one of them that is already booked keeps its day and posts there.
+
 After a rollback from rc92 to rc91 or rc89, post rc92's episodes as they are and do not render them again there: the
 covers' profile-grid file is 3:4 since rc92, and the older quality audit, which runs at a render, takes only a square one.
 
@@ -846,8 +851,8 @@ never written on its own: the bot lists it under "Yours to decide" with both val
 it, `python scripts/env_reconcile.py --apply --include-changes NAME` (name only the ones you want); edit nothing
 else, then restart with the block above, since settings are read at start.
 
-**One or two Reels a day (rc92).** There is no setting in `.env`: 🗓 Slots, 🎬 Reels a day in the bot allows one, or up
-to two (as installed). Two a day start by themselves at 14 ready topics, counted each night, and end under 7. Both
+**One or two Reels a day (rc92).** There is no setting in `.env`: 🗓 Slots, 🎬 Reels a day in the bot allows one (as
+installed) or up to two. With two allowed they start by themselves at 14 ready topics, counted each night, and end under 7. Both
 `REEL_POST_TIMES` then hold a Reel, and the day's two carousels post between them, the first to Facebook too on its
 days. Bookings are ordinary rows: installing the release moves none, and a rollback reads and posts them.
 

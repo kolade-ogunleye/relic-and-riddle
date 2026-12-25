@@ -32,6 +32,7 @@ pytestmark = pytest.mark.usefixtures(omission_ledger.__name__)      # the ledger
 TALL, WIDE = (1080, 1920), (1920, 1080)
 SIZES = {"9x16": TALL, "16x9": WIDE}
 SPEEDS = (1.0, graphic_timing.SPEED_MAX)
+DERINKUYU = {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey", "approximate": False}
 BACK = 0.1            # px: the most a moving element may go back on a frame
 STEP = 0.12           # px: the most a step may be longer than the one before it as an entrance settles
 LEVELS = 2.0          # grey levels: outside its two resting values, or back on itself, during a change of colour
@@ -170,13 +171,46 @@ def _numbers(monkeypatch, tmp_path, cards, size, speed=1.0, keep=180) -> Shot:
                       tmp_path, keep)
 
 
+def _alone(monkeypatch, tmp_path, cards, speed: float, keep: int) -> list[tuple[Any, Shot]]:
+    """The Reel's number card (rc92: src/number_card.py) shot once for each piece of it, that piece alone on the held
+    ground: its rows come in one after another on their own clocks, so no window over them all measures one movement."""
+    monkeypatch.setattr(graphics, "CLIP_SECONDS", 2.0)            # its arrival is over in the first
+    whole = _numbers(monkeypatch, tmp_path, cards, TALL, speed, 1)
+    pieces = [q for _n, p in whole.plates for q in getattr(p, "plates", None) or [p]]
+    real, out = graphics.draw_set, []
+    for piece in pieces:
+        def only(im, rows, piece=piece):
+            return real(im, [r for r in rows if (r[0].text, r[0].box) == (piece.text, piece.box)])
+        monkeypatch.setattr(graphics, "draw_set", only)
+        out.append((piece, _numbers(monkeypatch, tmp_path, cards, TALL, speed, keep)))
+    monkeypatch.setattr(graphics, "draw_set", real)
+    return out
+
+
 @pytest.mark.parametrize("speed", SPEEDS)
-@pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("kind", ["single", "range"])
-def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, monkeypatch, tmp_path):
+def test_each_piece_of_the_reels_number_rises_once_and_never_ticks(kind, speed, flat, monkeypatch, tmp_path):
+    """The rule of the figure's arrival, on the card that replaced it at 9:16: every piece keeps its height, rises to
+    its place without a step back or a tick, and does move."""
+    faults, moved = [], []
+    shots = _alone(monkeypatch, tmp_path, CARDS[kind], speed, 60)
+    assert len(shots) >= 3
+    for piece, shot in shots:
+        track = _ink(shot.frames, piece.box, 40, shot.frames[0])
+        faults += _faults(_spread(track), f"{piece.text!r} height") + _faults(_centre(track)[:, 1], f"{piece.text!r} y")
+        way = _centre(track)
+        moved.append(np.nanmax(way[:, 1]) - np.nanmin(way[:, 1]))
+        assert np.nanmax(way[:, 0]) - np.nanmin(way[:, 0]) < BACK, piece.text           # straight up
+    assert not faults, faults
+    assert min(moved) > 1.0
+
+
+@pytest.mark.parametrize("speed", SPEEDS)
+@pytest.mark.parametrize("kind", ["single", "range"])
+def test_a_figure_and_its_unit_arrive_as_one_object(kind, speed, flat, monkeypatch, tmp_path):
     """The figure asked for a whole-pixel font size on each frame, each digit placed alone: it shrank in ticks with its
     digits jostling (up to 1.9 px), a range's right end slid over its unit, and the unit stood still beside both."""
-    shot = _numbers(monkeypatch, tmp_path, CARDS[kind], SIZES[size], speed, 60)
+    shot = _numbers(monkeypatch, tmp_path, CARDS[kind], WIDE, speed, 60)
     ground = shot.frames[0]                                                  # nothing is in on the first frame
     digits = [d for n, p in shot.plates if n == "figure" for d in p.plates]
     faults = []
@@ -202,11 +236,10 @@ def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, mon
     assert len(parted) > 30 and all((np.abs(g - rest) <= 1.03 * rest * 0.03 + 1.01).all() for g in parted), rest
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_the_first_card_never_flashes_as_the_second_lands(size, flat, monkeypatch, tmp_path):
+def test_the_first_card_never_flashes_as_the_second_lands(flat, monkeypatch, tmp_path):
     """The bright plate was drawn see-through under its see-through twin: 75 % of the ground covered at half way, so the
     gold that is meant to stay, and the words, went dark and came back, twice a clip."""
-    shot = _numbers(monkeypatch, tmp_path, PAIR, SIZES[size])
+    shot = _numbers(monkeypatch, tmp_path, PAIR, (1920, 1080))
     figure = next(p for n, p in shot.plates if n == "figure")
     for d in figure.plates:
         gold = _core(shot, d)[30:]
@@ -245,8 +278,8 @@ def test_a_number_cards_photo_stays_as_sharp_as_it_starts():
 def test_the_arrival_is_one_setting(flat, monkeypatch, tmp_path):
     """STAT_ARRIVAL "fade": every row fades in where it stands."""
     monkeypatch.setattr(graphics, "STAT_ARRIVAL", "fade")
-    shot = _numbers(monkeypatch, tmp_path, SINGLE, TALL, keep=40)
-    for _n, p in shot.plates:
+    wide = _numbers(monkeypatch, tmp_path, SINGLE, WIDE, keep=40)
+    for p, shot in [*((p, wide) for _n, p in wide.plates), *_alone(monkeypatch, tmp_path, SINGLE, 1.0, 40)]:
         c = _centre(_ink(shot.frames, p.box, 14, shot.frames[0]))
         assert np.ptp(c[~np.isnan(c[:, 0])], axis=0).max() < 0.1, p.text
 
@@ -289,23 +322,6 @@ def test_a_faster_build_shortens_the_waits_not_the_entrances(speed):
         # the last event but one lands a moment before everything comes back to full: it does not go dull for that
         assert max(sched.focus(1, t) for t in clock) == 0.0
         assert max(sched.focus(0, t) for t in clock) > 0.9
-
-
-def test_the_return_to_full_is_never_cut(tmp_path):
-    """The return ran at 0.76 of the file whatever the beat: a cut at 4.8 s showed half of it."""
-    restore, landed = graphics.STAT_RESTORE * graphics.CLIP_SECONDS, 1.7
-    for shown in np.arange(2.0, 6.5, 0.1):
-        with graphics.built_at(1.0, landed, shown):
-            at = graphics.restore_at(restore, landed)
-        done = at + graphics.RESTORE_S
-        assert done <= shown - graphics.RESTORE_HOLD_S + 1e-6 or at >= shown - 1e-6 or shown > 5.4, (shown, at)
-        assert done <= graphics.CLIP_SECONDS - 1 / graphics.VIDEO_FPS                    # the file's last frame is full
-    # and the plan draws again, at its own speed, a clip whose beat would cut it
-    clip = tmp_path / "graphic_numbers.mp4"
-    graphic_timing.write(clip, "numbers", [graphic_timing.item("figure", "36", 0.2, 0.8)], restore=(4.56, 5.06))
-    want = graphic_timing.needed([clip], [4.8], 4.8, 30)
-    assert [(w["speed"], w["shown_s"]) for w in want] == [(1.0, 4.8)]
-    assert graphic_timing.needed([clip], [4.4], 4.4, 30) == [] == graphic_timing.needed([clip], [5.6], 5.6, 30)
 
 
 # ------------------------------------------------------------------------------------------------ one plate at a time
@@ -363,12 +379,15 @@ def test_a_step_back_is_one_plate_between_two_colours():
     bright, dim = _word(fill=brand.BONE), _word(fill=brand.STONE_LT)
     ys, xs = np.nonzero(np.asarray(bright.glyphs) > 250)
     levels = []
+
+    def stepped(back):
+        return graphics.draw_set(_ground(), graphics._focused([bright], [dim], 1.0, back))
     for k in range(11):
-        im = np.asarray(graphics._focused(_ground(), [bright], [dim], 1.0, k / 10).convert("L")).astype(np.float32)
+        im = np.asarray(stepped(k / 10).convert("L")).astype(np.float32)
         levels.append(float(im[ys + bright.origin[1], xs + bright.origin[0]].mean()))
     assert all(b <= a + 0.5 for a, b in zip(levels, levels[1:], strict=False)), levels
-    assert graphics._focused(_ground(), [bright], [dim], 1.0, 0.0).tobytes() == bright.draw(_ground()).tobytes()
-    assert graphics._focused(_ground(), [bright], [dim], 1.0, 1.0).tobytes() == dim.draw(_ground()).tobytes()
+    assert stepped(0.0).tobytes() == bright.draw(_ground()).tobytes()
+    assert stepped(1.0).tobytes() == dim.draw(_ground()).tobytes()
 
 
 @pytest.mark.parametrize("shift", [(0, -30), (12, -30), (0.4, -30.3)])
@@ -494,7 +513,7 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
             blurred.append(out is not im)
             return out
         monkeypatch.setattr(graphics, "shuttered", seen_through)
-    shot = _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_map"](None, out, (w, h)), tmp_path, 90)
+    shot = _shoot(monkeypatch, lambda out: graphics.render_locator(DERINKUYU, out, w, h), tmp_path, 90)
     monkeypatch.setattr(graphics, "draw_plate", draw)
     faults = []
     # the fast part of the zoom is seen through the open shutter, on a map with no name in its base
@@ -596,7 +615,7 @@ def test_a_map_with_a_name_in_its_base_is_not_blurred(world, monkeypatch, tmp_pa
     calls: list[float] = []
     shutter = graphics.shuttered
     monkeypatch.setattr(graphics, "shuttered", lambda im, ratio: calls.append(ratio) or shutter(im, ratio))
-    _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_map"](None, out, TALL), tmp_path, 1)
+    _shoot(monkeypatch, lambda out: graphics.render_locator(DERINKUYU, out, *TALL), tmp_path, 1)
     assert any(lab["mask"] is None for labs in seen[-1] for lab in labs)
     assert not calls
 

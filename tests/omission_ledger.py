@@ -23,7 +23,7 @@ from src import graphics, refusal
 
 # The renderers that record their drops on the ledger (graphics.record_drop / refusal.omit) and the drop helpers that
 # record them when handed a `surface`; make_all opens the ledger round them in production.
-LANE_A_RENDERERS = ("render_timeline", "render_route", "render_map", "render_scale")
+LANE_A_RENDERERS = ("render_timeline", "render_route", "render_map", "render_locator", "render_scale")
 
 
 @pytest.fixture(autouse=True)

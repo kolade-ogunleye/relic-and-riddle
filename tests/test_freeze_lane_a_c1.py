@@ -247,7 +247,8 @@ def test_make_all_workers_see_the_palette_and_the_poster_only_mode(tmp_path, mon
     monkeypatch.setattr(graphics, "render_timeline", probe("timeline"))
     monkeypatch.setattr(geo, "locate", lambda topic: None)
     monkeypatch.setattr(card_composition, "make_all", lambda *a, **k: [])
-    payload = {"stat_cards": [{"value": "36", "label": "Hours"}], "scale_fact": OBELISK,
+    # a height: a length draws no scale (operator, 2026-12-25), and the pool then has two jobs
+    payload = {"stat_cards": [{"value": "36", "label": "Hours"}], "scale_fact": {**OBELISK, "dimension": "height"},
                "timeline": [{"year": 1941, "label": "Taken"}, {"year": 1944, "label": "Lost"}]}
     palette = {"accent": [12, 34, 56], "grade_bias": 0.0}
     with graphics.poster_only():

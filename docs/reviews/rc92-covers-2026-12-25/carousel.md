@@ -30,7 +30,9 @@ older drawing.)
   given up for size: the gate of "Three Sacred Tiers" starts at the photograph's edge and stays 68 % wide.
 - **A print on a mount**: the even sheet round it is cut on all four sides (`photo_fitness.mount_box`: a rectangle with four
   straight sides in one even field). In the 738 photographs of the pools it finds two, both rightly.
-- A wide one loses its sides evenly; a panorama that would lose over 45 % of its width is shown whole.
+- A wide one loses its sides evenly; a panorama that would lose over 45 % of its width to fill the band
+  loses 45 % and stands on the text, some ink above it. One four times as wide as high or more is one long thing (the
+  chisel, 4.2 : 1, the only such picture of the pools) and is shown whole.
 - A trusted subject box is held whole, foot included, at the largest scale that holds it.
 - **Two photographs**: side by side where their mean shape is 1.1 or under, their tops kept; else one over the other over
   the full width, each centred in its window as before. Both windows are always filled.
@@ -70,7 +72,10 @@ empty top were smaller than before the change: the plain top and the mount go. 6
 
 ## Weak slides that remain
 
-- An upright photograph still has some ink beside it, and loses a standing figure's legs. A reviewed subject box
-  would settle it.
+- The foot goes first, so some upright photographs lose their subject (independent review, M2): what stands at the foot
+  of the picture, as the skulls and the Archimedes print do. It is the price of whole heads on the others. Reviewed
+  subject boxes settle it, in a later release.
+- An upright photograph still has some ink beside it, and loses a standing figure's legs.
+- A panorama has some ink above it, and the chisel, whole, much of it.
 - A very narrow photograph (a window, 0.23 to 0.33) stays a third of the width or less.
 - Facebook's collage still cuts the top 180 px of a photograph that starts at the slide's top.

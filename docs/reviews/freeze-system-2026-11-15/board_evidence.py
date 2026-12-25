@@ -280,12 +280,16 @@ def _stat_photo(run: Path):
 
 def current_graphic(run: Path, kind: str, size: tuple[int, int], work: Path) -> list:
     """The run's graphic `kind` re-drawn by this tree from its recorded inputs (as render_surfaces.py draws it), all
-    frames."""
-    from src import graphics
+    frames; on a beat (beat_cues.drawing) only the cards or dates that beat says, as graphics.make_all draws it."""
+    from src import beat_cues, graphics
     from src.art_direction import use_palette
     from src.photo_grade import using
     inp = json.loads((run / "graphics" / f"graphic_{kind}.mp4.lineage.json").read_text(encoding="utf-8"))["settings"]["inputs"]
-    p = inp["payload"]
+    p = dict(inp["payload"])
+    on_beat = beat_cues.current()
+    if on_beat is not None and on_beat.items is not None:
+        key = {"numbers": "stat_cards", "timeline": "timeline"}[kind]
+        p[key] = [p[key][k] for k in on_beat.items]
     pal = run / "palette.json"
     use_palette(json.loads(pal.read_text(encoding="utf-8")) if pal.is_file() else None)
     frames: list = []
@@ -303,7 +307,7 @@ def current_graphic(run: Path, kind: str, size: tuple[int, int], work: Path) -> 
         # leaves out is recorded, never a refused ground); the rows beside the ground's clip
         with collecting() as omitted, using(0.0):
             if kind == "map":
-                graphics.render_map(inp["place"], out, width=w, height=h, narration=p.get("narration_script") or "")
+                graphics.render_map(inp["place"], out, width=w, height=h)
             elif kind == "numbers":
                 graphics.render_stat_cards(p["stat_cards"], out, _stat_photo(run), width=w, height=h,
                                            narration=p.get("narration_script") or "")

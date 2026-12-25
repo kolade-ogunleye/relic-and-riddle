@@ -98,7 +98,8 @@ def test_the_gate_runs_without_the_application_settings(prod_db):
     assert not re.search(r"^\s*(from|import)\s+src\b", source, re.M)
 
 
-@pytest.mark.parametrize("outcome, expected", [("deployed", "is running"), ("rolled_back", "was not installed")])
+@pytest.mark.parametrize("outcome, expected", [("deployed", "Version v1.0.0-rc10 runs"),
+                                               ("rolled_back", "was not installed")])
 def test_the_daemon_reports_the_deployers_outcome_once(db, monkeypatch, tmp_path, outcome, expected):
     receipt = tmp_path / "release.json"
     receipt.write_text(json.dumps({"tag": "v1.0.0-rc10", "outcome": outcome, "previous": "v1.0.0-rc9",
@@ -114,32 +115,36 @@ def test_the_daemon_reports_the_deployers_outcome_once(db, monkeypatch, tmp_path
 
 @pytest.mark.parametrize("outcome, extra, expected, absent", [
     # a refusal, as before: no "retry" in the receipt
-    ("rolled_back", {}, ["was not installed", "is back on v1.0.0-rc9", "won't be retried"], ["tried again", "paused"]),
+    ("rolled_back", {}, ["was not installed", "is back on v1.0.0-rc9", "It is not tried again"],
+     ["is tried again", "paused"]),
     # a window try that could not finish: one short line with the next try in the operator's zone (R3 review L4)
     ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
                      "next_at": "2026-12-18T18:15:00Z"},
-     ["could not finish its check here and was rolled back to v1.0.0-rc9", "tried again after 12:15 ABT"],
-     ["won't be retried", "was not installed", "<b>", "interrupted"]),
+     ["is not installed yet", "its check could not finish", "is back on v1.0.0-rc9",
+      "is tried again after 12:15 ABT"],
+     ["is not tried again", "was not installed", "cut it short"]),
     # a window try a restart or power loss cut short: says so, not "could not finish its check" (R3 review R2-L2)
     ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
                      "interrupted": "holding", "next_at": "2026-12-18T18:15:00Z"},
-     ["was interrupted (a restart or a power loss) and rolled back to v1.0.0-rc9", "trying again after 12:15 ABT"],
-     ["could not finish its check", "won't be retried", "<b>"]),
+     ["is not installed yet", "a restart or a power loss cut it short", "is back on v1.0.0-rc9",
+      "is tried again after 12:15 ABT"],
+     ["check could not finish", "is not tried again", "was not installed"]),
     # a window try that could not be recorded: paused fail-safe, in full (R3 review R2-L1)
     ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": True,
                      "unrecorded": True},
      ["was not installed", "is back on v1.0.0-rc9", "could not be recorded", "paused, not refused",
       "/deploy tries it again"],
-     ["won't be retried", "1 times"]),
+     ["is not tried again", "1 times"]),
     # the second window try that could not finish: paused until /deploy, in full
     ("rolled_back", {"retry": True, "where": "window", "attempt": 2, "attempts_max": 2, "paused": True},
      ["was not installed", "is back on v1.0.0-rc9", "2 times in a row", "paused, not refused",
       "/deploy tries it again"],
-     ["won't be retried"]),
+     ["is not tried again"]),
     # the sixth beside production: nothing was installed, production never stopped
     ("paused", {"retry": True, "where": "beside", "attempt": 6, "attempts_max": 6, "paused": True},
-     ["Release v1.0.0-rc10 is paused", "stays on v1.0.0-rc9", "6 times in a row", "/deploy tries it again"],
-     ["won't be retried", "was not installed"]),
+     ["Version v1.0.0-rc10 is paused", "stays on v1.0.0-rc9", "6 times in a row", "paused, not refused",
+      "/deploy tries it again"],
+     ["is not tried again", "was not installed"]),
 ])
 def test_a_check_that_could_not_finish_is_announced_as_tried_again_not_refused(db, monkeypatch, tmp_path, outcome,
                                                                                 extra, expected, absent):

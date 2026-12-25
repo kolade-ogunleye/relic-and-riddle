@@ -118,7 +118,7 @@ def test_pannonhalmas_label_holds_and_slovakia_is_named_or_recorded(tmp_path, mo
     import json
     from tests.test_r4_graphics_2026_11_02 import _render
     place = {"lat": 47.5537, "lon": 17.7557, "country": "Hungary", "label": "Pannonhalma Archabbey"}
-    st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=1080, height=1920),
+    st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=1080, height=1920),
                  fps=1)
     lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
     omitted = {str(r.get("omitted")) for r in st["omitted"]}

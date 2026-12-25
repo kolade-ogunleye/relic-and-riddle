@@ -98,10 +98,13 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/cover_fit.py` | The cover copy's fit, checked before render with the renderers' own rule (design-freeze cycle 0 round 8, lander ruling on the floors): a YouTube or Reel... |
 | `src/cover_selector.py` | Which cover style a Reel goes out in: the fixed style while cover selection is frozen (QF-82, 2026-11-11). |
 | `src/credits.py` | Licence and review tracking for fetched scene images. |
-| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, pushed to a shared site, read back over HTTPS. |
+| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, published to a shared site, read back over HTTPS. |
+| `src/github_branch.py` | This channel's section of that site's branch, read and written through GitHub's API with one token (rc92): one commit a publishing, never forced, no git. |
 | `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
+| `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
+| `src/span_card.py` | The Reel's span of time (rc92): two dates said together with one bar between them, and in gold how long that is, reckoned from the two signed dates. |
 | `src/documentary_length.py` | How long a 16:9 documentary may be, from what the topic can supply: the least of DOC_MAX_MINUTES, its deep sheet's facts and its pictures, never padded; under DOC_FLOOR_MINUTES Reel-only, under DOC_TARGET_MINUTES it says what would reach it. |
 | `src/edit_refusal.py` | An Edit text the fact check refused, kept with its run and said whole (rc87). |
 | `src/encoded_audio.py` | Measure the delivered AAC, including codec overshoot, before certifying a master. |
@@ -131,7 +134,10 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/provider_watch.py` | Upload-Post pre-flight probe, weekly Gemini model-id check, narrator provider change (QF-77) |
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
 | `src/graphic_repair.py` | A repair pass never re-renders a span it could not change: each flagged span checked against the next plan, the loop stopped and the review card told (D-16). |
-| `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and the build retimed (drawn faster, never past SPEED_MAX) or the beat lengthened when the reading does not fit (FX-MOTION F01). |
+| `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and whether the beat reads it (FX-MOTION F01); a route alone is still drawn faster on a short beat. |
+| `src/beat_cues.py` | rc92: what a graphic shows on its beat and when: only figures and dates the beat says, each 0.1 s before its word, in within 0.3 s; a beat that says them too late, or is too short to read them, keeps its photograph. `graphics.draw_for_beats` draws each at its beat's exact length. |
+| `src/calm_place.py` | rc92: the calmest of up to three places for a graphic's words. |
+| `src/map_card.py` | rc92: the Reel's map: the place's name, one line, the lit country and the pin, on `graphics.relief_base`. The documentary and the carousel slide keep `graphics.render_locator`. |
 | `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
 | `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |
 | `src/heading.py` | The one heading-break engine (design-freeze cycle 0 round 7, preview panel F1, F5, F10, F18, F21). |

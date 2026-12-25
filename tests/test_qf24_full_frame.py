@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image, ImageDraw
 
 from src import graphics, safe_zones
 from src import video_composer as vc
@@ -122,36 +121,14 @@ def test_the_two_line_guard_reads_the_caption_band_not_a_stale_constant():
 
 
 @pytest.mark.parametrize("name", sorted(PAIRS))
-def test_number_cards_stay_inside_the_organic_box_measured_at_the_size_they_are_drawn(name, tmp_path, monkeypatch):
-    plates = _plates(monkeypatch, lambda: graphics.render_stat_cards(PAIRS[name], tmp_path / "n.mp4"))
+def test_number_cards_stay_inside_the_organic_box(name, tmp_path, monkeypatch):
+    # rc92: a Reel's card is one figure (src/number_card.py); each of the pair is drawn on its own
     box = safe_zones.graphics_box()
-    assert all(safe_zones.inside(tuple(round(v) for v in p.box), box) for _n, p in plates), \
-        [(n, p.text, p.box) for n, p in plates if not safe_zones.inside(tuple(round(v) for v in p.box), box)]
-    # The pair shares one figure size, and the fit is measured on that size: the next larger scale step does not
-    # hold the equal-size pair between the bounds (it was tested on the cards' own larger sizes, so a pair could
-    # step down a whole scale, kickers and labels too, where the drawn pair fitted).
-    figures = [p for n, p in plates if n == "figure"]
-    assert len(figures) == 2 and len({p.font.size for p in figures}) == 1, [(p.text, p.font.size) for p in figures]
-    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    top, bottom = graphics.get_text_bounds(W, H)
-    text_w = graphics.get_text_box(W, H)[2] - graphics.inset_x0() - 4
-    cards = [dict(c, value=graphics.spoken_scale(graphics.figure_text(graphics.spoken_units(str(c["value"]), "")), ""),
-                  label=graphics.spoken_units(str(c["label"]), "")) for c in PAIRS[name]]
-
-    def drawn_at(scale: float) -> list[dict[str, Any]] | None:
-        try:
-            own = [graphics._stat_layout(probe, c, round(230 * scale), text_w, scale) for c in cards]
-            shared = min(p["figure_px"] for p in own)
-            drawn = [graphics._stat_layout(probe, c, shared, text_w, scale, num_min=shared) for c in cards]
-        except graphics.TextFitError:
-            return None
-        return drawn if sum(p["height"] for p in drawn) + 90 <= bottom - top else None
-
-    expected = next(d for d in (drawn_at(s) for s in (1.0, 0.9, 0.8, 0.7, 0.6)) if d)
-    assert figures[0].font.size == expected[0]["figure_px"]
-    labels = [p.font.size for n, p in plates if n == "label"]
-    want = [r["font"].size for d in expected for r in d["rows"] if r["name"] == "label"]
-    assert labels == want
+    for k, card in enumerate(PAIRS[name]):
+        plates = _plates(monkeypatch, lambda c=card, k=k: graphics.render_stat_cards([c], tmp_path / f"n{k}.mp4"))
+        parts = [q for _n, p in plates for q in getattr(p, "plates", None) or [p]]
+        assert parts and all(safe_zones.inside(tuple(round(v) for v in p.box), box) for p in parts), \
+            [(p.text, p.box) for p in parts]
 
 
 def test_every_portrait_graphic_keeps_its_words_whole_inside_the_organic_box(tmp_path, monkeypatch):

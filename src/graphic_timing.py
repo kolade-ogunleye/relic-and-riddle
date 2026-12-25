@@ -26,10 +26,10 @@ to show, when it has landed, and its characters. Its `settle_s` is the last land
     fit_graphic_beats: the cut before it moves earlier, while the shot before keeps MIN_BEAT; the cut after it stays
     at the next line's first word), before the composer retimes.
 
-Round 3 (2026-12-04): the faster build is DRAWN, not resampled: graphics.retime_for_beats re-draws each graphic
-needed() names under graphics.built_at(speed, settle_s) (every renderer reads its frames' time from
-graphics.clip_time), cached per graphic and speed, and the plan takes that clip; the composer shows it as drawn and
-records every fit (the composition record's "graphic_timing"). A clip without a timing record plays as before.
+rc92 (2026-12-24): on a Reel every graphic is drawn again for its beat (graphics.draw_for_beats): at the beat's exact
+length, its figures on their spoken words (beat_cues), judged by the same reading (reading_end). Only a route, whose
+names lead, still takes a faster build (graphics.built_at). The composer shows each clip as drawn and records every fit
+(the composition record's "graphic_timing"). A clip without a timing record plays as before.
 """
 from __future__ import annotations
 
@@ -146,29 +146,3 @@ def clip_seconds(durations: list[float], vo_dur: float, fps: int) -> list[float]
     bounds = [round(sum(durations[:k + 1]) * fps) / fps for k in range(n - 1)]
     starts, ends = [0.0, *bounds], [*bounds, math.ceil(vo_dur * fps) / fps]
     return [e - s for s, e in zip(starts, ends, strict=True)]
-
-
-def restore_cut(rec: Mapping[str, Any], seconds: float) -> bool:
-    """Whether a beat of `seconds` cuts a clip drawn at x1 while its stepped-back items come back to full, or before
-    they have rested there (graphics.RESTORE_HOLD_S)."""
-    from .graphics import RESTORE_HOLD_S
-    span = rec.get("restore")
-    return bool(span) and float(span[0]) < seconds < float(span[1]) + RESTORE_HOLD_S - FRAME_TOLERANCE_S
-
-
-def needed(scenes: list[Path], durations: list[float], vo_dur: float, fps: int) -> list[dict[str, Any]]:
-    """The graphics of a plan to draw again for their beat: {index, clip, speed, settle_s, shown_s, fit} for each
-    graphic_* scene with a record whose fit's speed is over 1 (its beat as the composer cuts it, clip_seconds), and at
-    speed 1 for one whose return to full that beat would cut (restore_cut)."""
-    out: list[dict[str, Any]] = []
-    for k, (clip, shown) in enumerate(zip(scenes, clip_seconds(durations, vo_dur, fps), strict=True)):
-        clip = Path(clip)
-        rec = read(clip) if clip.stem.startswith("graphic_") else None
-        if rec is None:
-            continue
-        got = fit(rec, shown + FRAME_TOLERANCE_S)
-        speed = float(got.get("speed") or 1.0)
-        if speed > 1.0 + 1e-9 or restore_cut(rec, shown):
-            out.append({"index": k, "clip": clip, "speed": speed, "settle_s": float(rec.get("settle_s") or 0.0),
-                        "shown_s": round(float(shown), 4), "fit": got})
-    return out

@@ -467,6 +467,21 @@ def _edit_review(approved, payload, sheet_path):
     return review["check"], only
 
 
+def _distinct_photos(media):
+    """The photographs of `media`, each once: a prepared or cropped copy is its original (picture_id)."""
+    from src.scene_planner import picture_id
+    from src.typography import is_video
+    return {picture_id(path) for path in media if not is_video(Path(path))}
+
+
+def _reel_beats(payload, words, vo_dur, scene_media):
+    """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept in
+    one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
+    from src.scene_planner import script_asks_for_graphics
+    spare = len(_distinct_photos(scene_media)) + (1 if script_asks_for_graphics(payload) else 0)
+    return segment_beats(words, vo_dur, most=spare)
+
+
 class PipelineCoordinator:
     def __init__(self, db: Optional[PipelineDatabase] = None, schedule_posts: bool = False):
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
@@ -616,7 +631,7 @@ class PipelineCoordinator:
             if waiting and not ranked:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             from src import topic_intake
-            ranked, intake = topic_intake.choose(ranked)
+            ranked, intake = topic_intake.choose(topic_intake.for_today(ranked, held_out))
             from src.fact_sheet import unanswered
             not_known = unanswered()   # rc92: Wikipedia's search did not answer for these in this very run
 
@@ -642,9 +657,9 @@ class PipelineCoordinator:
                                 "production was paused while the daily run waited for Commons; nothing was made")}
                         held_out.clear()   # the queue as it is now: a topic may have been dropped, bumped or added
                         asked = set(notifications.version_waits(self.db).values())
-                        ranked, intake = topic_intake.choose([
+                        ranked, intake = topic_intake.choose(topic_intake.for_today([
                             t for t in self.db.ranked_topics(held_out=held_out)
-                            if not (t["id"] in asked and t.get("status") == "in_production")])
+                            if not (t["id"] in asked and t.get("status") == "in_production")], held_out))
                         ranked, waits = last(ranked)
                         skipped.clear()
                         topic = first_ready(ranked, skipped=skipped)
@@ -4507,7 +4522,8 @@ class PipelineCoordinator:
         bed_seconds = vo_dur + end_card.bed_tail(card)
         # The picture's cuts: the narration's beat boundaries (segment_beats, the grid the scene plan cuts on), for the
         # transition whooshes (QF-05: only on a cut, at most two).
-        scene_cuts = caption_cut_times([b["end"] - b["start"] for b in segment_beats(words, vo_dur)])
+        scene_cuts = caption_cut_times([b["end"] - b["start"]
+                                        for b in _reel_beats(payload, words, vo_dur, scene_media)])
         bed_inputs = {"voice_and_rules": portable_inputs(run_dir, [vo_path, words_path, Path("src/audio_engine.py"),
                                                                     Path("src/end_card.py"), Path("src/sound_plan.py"),
                                                                     Path("src/music.py")]),
@@ -5465,15 +5481,15 @@ class PipelineCoordinator:
         design_candidates = card_composition.make_all(
             payload, run_dir / "graphics" / "design_cards", photo=hero_img,
             width=config.VIDEO_WIDTH, height=config.VIDEO_HEIGHT, words=words)
-        beats = card_composition.card_cuts(segment_beats(words, vo_dur), design_candidates, words)
+        beats = card_composition.card_cuts(_reel_beats(payload, words, vo_dur, scene_media), design_candidates,
+                                           words)
         if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
             from src.image_review import required_photos
-            from src.scene_planner import picture_id, script_asks_for_graphics
-            from src.typography import is_video
-            distinct = {picture_id(path) for path in scene_media if not is_video(Path(path))}
+            from src.scene_planner import script_asks_for_graphics
+            had = len(_distinct_photos(scene_media))
             # Photo beats: the narration's beats less the one a graphic takes when the script asks for one.
             photo_beats = [{}] * max(0, len(beats) - (1 if script_asks_for_graphics(payload) else 0))
-            if len(distinct) < required_photos(photo_beats) and host_state.exists(ASSETS_DIR / tid / "credits.json"):
+            if had < required_photos(photo_beats) and host_state.exists(ASSETS_DIR / tid / "credits.json"):
                 # Fewer distinct photos than photo beats: one bounded refill (asset_pipeline.ensure_pool; not
                 # repeated within the refresh period, so after the refill before the voice it only re-reads the
                 # pool), and the pool's sequence again when it gained photos, with
@@ -5490,11 +5506,12 @@ class PipelineCoordinator:
                                  if Path(str(m)).name not in getattr(self, "_still_turned", set())]
                 except MissingAssetsError:
                     refreshed = []
-                if len({picture_id(path) for path in refreshed if not is_video(Path(path))}) > len(distinct):
+                found = len(_distinct_photos(refreshed))
+                if found > had:
                     refreshed = beat_images.without_burned_in_text(refreshed, topic.get("title", ""),
                                                                    config.MIN_SCENE_IMAGES)
                     log.info("Photo pool refilled for %d beats: %d distinct photos, was %d.", len(beats),
-                             len({picture_id(path) for path in refreshed if not is_video(Path(path))}), len(distinct))
+                             found, had)
                     self._strong_stems = strong_stems(ASSETS_DIR / tid)
                     hero = engine.hero_image(refreshed, avoid=self._photo_in_use(run_id))
                     scene_media, hero_img, low_res = self._prepare_images(refreshed, hero, run_dir)
@@ -5960,12 +5977,11 @@ class PipelineCoordinator:
                 "rules": file_inputs([Path("src/video_composer.py")])},
                 lambda rendered=render_words: [self.video_composer.export_subtitles_srt(rendered, master_mp4.with_suffix(".srt")),
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
-            # FX-MOTION round 3: a graphic whose beat needs a faster build is drawn at that speed (every frame a new
-            # drawing; cached per graphic and speed) and shown in its place; the plan's own records keep its name
-            render_scenes, drawn_faster = graphics.retime_for_beats(
-                scenes, render_durations, render_schedule["total"], payload, topic, run_dir / "graphics",
-                photo=hero_img, palette=payload.get("art_direction"))
-            payload["graphic_drawn_faster"] = drawn_faster
+            # rc92: each graphic is drawn for its beat (its exact length, every figure on its spoken word; cached per
+            # beat) and shown in its place; the plan's own records keep its name
+            render_scenes, payload["graphics_on_beats"] = graphics.draw_for_beats(
+                scenes, render_durations, render_schedule["total"], render_words, payload, topic,
+                run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"))
             render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),
@@ -7031,11 +7047,13 @@ class PipelineCoordinator:
     CREDITS_PAGE_WAIT = 180            # seconds a post made at once waits for the page it just published
     CREDITS_PAGE_AGAIN = 30 * 60       # a page that is not live is published again after this long, a few times
     CREDITS_PAGE_TRIES = 6
+    _credits_page_failed = ""          # why the last publishing failed, in plain words; "" when it did not
 
     def _publish_credits_page(self, run_id: str, wait: float = 0) -> bool:
         """Publishes an approved run's credits page and says whether it is live and complete (asked for `wait` seconds).
         Whatever goes wrong is logged and costs nothing: the post then carries its full credits."""
         from src import credits_page, publishable
+        self._credits_page_failed = ""
         try:
             if not credits_page.enabled() or self.db.get_setting("run_mode:" + run_id) == "dry_run":
                 return False
@@ -7044,7 +7062,7 @@ class PipelineCoordinator:
                 return False
             slugs = credits_page.publish_pages([credits_page.update_for(self.db, run)])
             log.info("Credits page of %s written: %s.", run_id, ", ".join(slugs))
-            if not config.CREDITS_PAGE_GIT_REMOTE:   # nothing was pushed, so nothing new comes live by waiting
+            if not config.CREDITS_PAGE_GIT_REMOTE:   # nothing was published, so nothing new comes live by waiting
                 wait = 0
             run_dir, until = Path(run["master_video_path"]).parent, time.monotonic() + wait
             while True:
@@ -7056,6 +7074,7 @@ class PipelineCoordinator:
                 credits_page.forget(str(record[publishable.SHORT_COPY].get("address")))
         except Exception as e:  # noqa: BLE001 - an approval and a post never fail for the page
             log.warning("The credits page of %s could not be published: %s", run_id, e)
+            self._credits_page_failed = str(e) if isinstance(e, credits_page.PageProblem) else type(e).__name__
             return False
 
     def follow_credits(self, now: datetime | None = None) -> None:
@@ -7086,8 +7105,9 @@ class PipelineCoordinator:
             if not live and state["tries"] > 2 and not state.get("said"):
                 state["said"] = True
                 _notice(self, f"⚠️ <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
-                        f"{html.escape(found.why[:300])}\n\nIts posts go out with their full credits until the page is "
-                        "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id,
+                        f"{html.escape((self._credits_page_failed or found.why)[:300])}\n\nIts posts go out with "
+                        "their full credits until the page is live; nothing is held. It is tried again by itself.",
+                        section="needs", key=item, run=run_id,
                         actions=self._episode_action(run_id))
             self.db.set_setting(key, json.dumps(state))
 
@@ -8316,7 +8336,8 @@ class PipelineCoordinator:
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
                     in_use=self._photo_in_use(run_id),
-                    approved=run.get("status") in ("approved", "scheduled", "published"))
+                    approved=run.get("status") in ("approved", "scheduled", "publishing", "publish_unknown",
+                                                   "published"))
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
@@ -8936,11 +8957,11 @@ def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | 
     why = credits_page.setup_problem()
     if action == "status":
         print(f"Short captions are {'off: ' + why if why else 'on, at ' + credits_page.address_of('')}")
-        print("The pages are pushed to a git remote." if config.CREDITS_PAGE_GIT_REMOTE else
-              "No git remote is set: files are written and nothing is pushed.")
+        print(credits_page.token_report() if config.CREDITS_PAGE_GIT_REMOTE else
+              "CREDITS_PAGE_GIT_REMOTE is empty: files are written and nothing is published.")
         return 0
     if push and (why or not config.CREDITS_PAGE_GIT_REMOTE):
-        print(f"Nothing was pushed: {why or 'CREDITS_PAGE_GIT_REMOTE is empty'}.")
+        print(f"Nothing was published: {why or 'CREDITS_PAGE_GIT_REMOTE is empty'}.")
         return 1
     if not push and out is None:
         print("Say where to write the files with --out, or publish them with --push.")
@@ -8951,7 +8972,7 @@ def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | 
     except credits_page.PageProblem as e:
         print(f"Not done: {e}.")
         return 1
-    print(f"{'Pushed' if push else 'Written'}: {len(set(slugs))} page(s) for {len(updates)} run(s).")
+    print(f"{'Published' if push else 'Written'}: {len(set(slugs))} page(s) for {len(updates)} run(s).")
     for line in left:
         print(f"Left out: {line}")
     return 0
@@ -9966,11 +9987,11 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         from src.local_time import show_labelled
         when = show_labelled(receipt["next_at"]) if receipt.get("next_at") else "its next check"
         if receipt.get("interrupted"):   # a restart or power loss cut the deployment short; no check ran to a stop
-            text = (f"↩️ <b>Version {tag} was not installed</b>: a restart cut it short. {running} runs. "
-                    f"It is tried again after {html.escape(when)}.")
+            text = (f"↩️ <b>Version {tag} is not installed yet</b>: a restart or a power loss cut it short. The bot is "
+                    f"back on {running}. It is tried again after {html.escape(when)}.")
         else:
-            text = (f"↩️ <b>Version {tag} was not installed</b>: its check could not finish. {running} runs. "
-                    f"It is tried again after {html.escape(when)}.")
+            text = (f"↩️ <b>Version {tag} is not installed yet</b>: its check could not finish. The bot is back on "
+                    f"{running}. It is tried again after {html.escape(when)}.")
         quiet = True
     elif receipt.get("outcome") in ("rolled_back", "rejected", "paused"):
         # Only a receipt without "retry" is a refusal. "paused": the deployer's check could not finish 6 times in a
@@ -9978,10 +9999,11 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         where = "is back on" if receipt.get("outcome") == "rolled_back" else "stays on"
         reason = html.escape(str(receipt.get("reason") or "its checks failed")[:400])
         if receipt.get("retry") and receipt.get("unrecorded"):
-            after = "Its try could not be recorded, so it waits: /deploy tries it again, or a newer one replaces it."
+            after = ("Its try could not be recorded, so it is paused, not refused: /deploy tries it again, or a newer "
+                     "one replaces it.")
         elif receipt.get("retry"):
-            after = (f"Its check could not finish {receipt.get('attempt')} times in a row, so it waits: /deploy tries "
-                     "it again, or a newer one replaces it.")
+            after = (f"Its check could not finish {receipt.get('attempt')} times in a row, so it is paused, not "
+                     "refused: /deploy tries it again, or a newer one replaces it.")
         else:
             after = "It is not tried again."
         head = "is paused" if receipt.get("outcome") == "paused" else "was not installed"
@@ -10652,7 +10674,7 @@ def _wait_for_search(owner, rests: datetime) -> None:
 def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
     """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
     whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
-    would ever research these)."""
+    would ever research these), those whose day is near first. A topic kept for its planned day is not among the n."""
     from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
     out, ve = [], VisualEngine()
@@ -10662,7 +10684,7 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         return []
     ordered, intake = topic_intake.choose(ranked)
     for t in ordered:
-        if t["status"] not in ("queued", "failed"):
+        if t["status"] not in ("queued", "failed") or (s := intake.get(t["id"])) and s.kind == topic_intake.DATED:
             continue
         try:
             ve.get_scene_sequence(t)
@@ -10674,7 +10696,13 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
     taken = {t["id"] for t in out}
     unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
                 and t["id"] not in taken]
-    return out + unproven[:waiting]
+    from src import anniversaries
+    day, span = anniversaries.today(), topic_intake.ANNIVERSARY_DAYS
+
+    def day_near(t: dict) -> int:
+        soon = anniversaries.near(t, day, span)
+        return span + 1 if soon is None else soon
+    return out + sorted(unproven, key=day_near)[:waiting]
 
 
 def research_wait_words(db, run: dict[str, Any]) -> str | None:
@@ -10694,16 +10722,24 @@ def version_wait_items(db, topic_id: str) -> list[str]:
             and (db.get_run(k.partition(":")[2]) or {}).get("topic_id") == topic_id]
 
 
-def prebuild_sheets(db: PipelineDatabase, bot) -> None:
-    """The nightly pass's fact sheets for the next three topics production would pick. rc89: while Wikimedia holds us
+def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> None:
+    """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
+    (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
+    rc89: while Wikimedia holds us
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
     from src import fact_sheet
     from src import topic_intake
+    from src.asset_pipeline import documentary_step_fits
     from src.commons import RateLimited
     from src.free_evidence import SearchUnanswered
     said = False
-    for t in prebuild_candidates(db, 3, waiting=topic_intake.SHEETS_PER_NIGHT):
+    waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
+    for t in prebuild_candidates(db, 3, waiting=waiting):
+        # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
+        if topic_intake.state(t).kind == topic_intake.FACTS and not documentary_step_fits(topic_intake.SHEET_SECONDS):
+            log.info("Fact sheet pre-build stopped before %s: the daily run is near.", t["id"])
+            break
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
             if not said:
                 log.info("Fact sheet pre-build skipped: Wikimedia asked us to slow down until %s UTC.",
@@ -10943,11 +10979,12 @@ def main(argv=None) -> int:
     facts_p.add_argument("--force", action="store_true", help="Rebuild even if a fresh sheet exists")
     credits_p = sub.add_parser("credits-pages", help="The public credits pages of past episodes")
     credits_p.add_argument("action", choices=("backfill", "status", "share-alike"),
-                           help="backfill: pages for past episodes; status: whether short captions are on, or why not; "
+                           help="backfill: pages for past episodes; status: whether short captions are on, or why not, "
+                                "and whether the token works and when it ends; "
                                 "share-alike: the booked posts a rollback to rc91 or rc89 would refuse")
     credits_p.add_argument("run_ids", nargs="*", help="only these runs (default: every run that has posted)")
     credits_p.add_argument("--out", type=Path, help="the folder to write the site into (required without --push)")
-    credits_p.add_argument("--push", action="store_true", help="publish to the configured git remote")
+    credits_p.add_argument("--push", action="store_true", help="publish to the GitHub repository of the settings")
     policy_p = sub.add_parser("policy", help="Check for new Meta policy changes now (web-searched, sourced)")
     policy_p.add_argument("--telegram", action="store_true", help="Also send the digest to Telegram")
     update_p = sub.add_parser("update", help="Check pinned packages for updates and known vulnerabilities")
@@ -11806,6 +11843,13 @@ def main(argv=None) -> int:
         scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(timezone.utc))
 
+        def credits_token_check():   # nothing while no credits page is set up; one notice 14 days before the end
+            from src import credits_page
+            credits_page.notify_token(coordinator.db, bot)
+
+        scheduler.add_job(credits_token_check, "interval", hours=6, max_instances=1, coalesce=True,
+                          next_run_time=datetime.now(UTC))
+
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and
             # as an ops notice; every platform then counts as monetised (fail closed; QF-33 review F4).
@@ -12018,6 +12062,7 @@ def main(argv=None) -> int:
         def _prebuild_fact_sheets():
             from src import topic_intake
             from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
+            sheets = None
             try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
                 documentary_space_notice(coordinator.db, bot.notify)
             except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
@@ -12031,12 +12076,17 @@ def main(argv=None) -> int:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
-                topic_intake.look_for_pictures([t for t in ranked if t["id"] in intake and not intake[t["id"]].ready])
+                ready = sum(s.ready for s in intake.values())
+                fill = topic_intake.filling(ready)   # few topics are ready: a larger share of the waiting ones tonight
+                if fill:
+                    sheets = min(topic_intake.FILL_SHEETS, topic_intake.FILL_UNTIL - ready)
+                topic_intake.look_for_pictures(
+                    [t for t in ranked if t["id"] in intake and not intake[t["id"]].ready], fill=fill)
             except QueueEmpty as e:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
-            prebuild_sheets(coordinator.db, bot)
+            prebuild_sheets(coordinator.db, bot, sheets)
             if POST_SCHEDULING and not args.dry_run:
                 cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 

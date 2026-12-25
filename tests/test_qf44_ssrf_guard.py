@@ -84,6 +84,7 @@ class _Net:
 
 
 DNS = {"cited.example.org": "93.184.216.34", "images.metmuseum.org": "93.184.216.35",
+       "images2.metmuseum.org": "93.184.216.37",
        "holder.example.net": "93.184.216.36", "upload.wikimedia.org": "198.35.26.112",
        "rebound.example.com": "127.0.0.1", "vm.corp-network.example": "10.20.30.40"}
 
@@ -152,7 +153,8 @@ def test_download_jpeg_refuses_an_off_host_museum_url(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("target", ["https://holder.example.net/x.jpg", "https://169.254.169.254/x.jpg",
-                                    "http://images.metmuseum.org/x.jpg"])
+                                    "http://images.metmuseum.org/x.jpg",
+                                    "https://images2.metmuseum.org.holder.example.net/x.jpg"])
 def test_download_jpeg_refuses_a_redirect_off_its_provider(monkeypatch, tmp_path, target):
     net = _Net({"https://images.metmuseum.org/a.jpg": (302, {"Location": target}, b""),
                 target: (200, {"Content-Type": "image/jpeg"}, _jpeg())}).install(monkeypatch)
@@ -169,6 +171,16 @@ def test_download_jpeg_fetches_from_the_providers_host(monkeypatch, tmp_path):
     commons.download_jpeg("https://upload.wikimedia.org/c.jpg", tmp_path / "y.jpg")   # a Commons result: no provider
     assert Image.open(tmp_path / "x.jpg").size == Image.open(tmp_path / "y.jpg").size == (900, 700)
     assert set(net.hosts()) == {"images.metmuseum.org", "upload.wikimedia.org"}
+
+
+def test_the_mets_own_redirect_to_its_new_picture_host_is_followed(monkeypatch, tmp_path):
+    """Since December 2026 images.metmuseum.org answers 302 to images2.metmuseum.org for every picture."""
+    net = _Net({"https://images.metmuseum.org/a.jpg": (302, {"Location": "https://images2.metmuseum.org/a.jpg"}, b""),
+                "https://images2.metmuseum.org/a.jpg": (200, {"Content-Type": "image/jpeg"}, _jpeg())})
+    net.install(monkeypatch)
+    commons.download_jpeg("https://images.metmuseum.org/a.jpg", tmp_path / "x.jpg", provider="met")
+    assert Image.open(tmp_path / "x.jpg").size == (900, 700)
+    assert net.hosts()[-1] == "images2.metmuseum.org"
 
 
 def test_reference_download_refuses_off_host_and_inside(monkeypatch, tmp_path):

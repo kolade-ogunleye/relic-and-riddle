@@ -321,3 +321,17 @@ def test_the_last_episode_of_a_batch_that_did_not_begin_rings(batch):
     assert not batch.step(error="OSError: no space left")
     item = _rang(batch.db, "batch-failed")
     assert item["title"] == "Batch ended" and "no space left" in item["body"]
+
+
+def test_with_two_reels_a_day_one_booked_slot_leaves_the_other_for_a_daily_run_that_waits(db, monkeypatch):
+    """The day counted as taken, so the waiting run could start until 21:00, too late for its 19:00 ET slot."""
+    from zoneinfo import ZoneInfo
+
+    from src import cadence, post_schedule
+    monkeypatch.setattr(cadence, "two", lambda source: True)
+    due = datetime(2026, 12, 25, 7, 0, tzinfo=ZoneInfo("America/Edmonton"))   # 09:00 ET; the slots are 12:00 and 19:00
+    first, last = post_schedule.day_slots(due.astimezone(post_schedule.tz()).date())
+    monkeypatch.setattr(db, "list_scheduled_posts", lambda *a, **k: [
+        {"kind": "reel", "status": "pending", "due_at": first.astimezone(UTC).isoformat(), "run_id": "b"}])
+    length = timedelta(seconds=config.run_deadline_limits()[0])
+    assert today.start_until(db, due) == last - length > due

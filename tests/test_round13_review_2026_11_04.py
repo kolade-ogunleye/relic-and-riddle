@@ -229,7 +229,7 @@ def test_taj_16x9_sets_every_span_on_one_row(tmp_path, monkeypatch, caplog) -> N
 # ---------------------------------------------------------------------------------------------- renders
 def _map(monkeypatch, tmp_path, place, size, caplog=None) -> dict:
     w, h = size
-    _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=w, height=h), fps=1)
+    _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=w, height=h), fps=1)
     return json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
 
 

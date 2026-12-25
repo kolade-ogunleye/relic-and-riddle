@@ -105,6 +105,7 @@ TABLE = (
     Kind("fb-dry:", AS_TODAY, 0, "A Facebook post on a dry run", "Posting", 6),
     Kind("fb-finishing:", AS_TODAY, 18, "Captions or cover are missing on Facebook", "Posting", 6),
     Kind("credits-page:", AS_TODAY, 18, "The public credits page is not up", "Posting", 6),
+    Kind("credits-token", AS_TODAY, 18, "The credits pages' token ends soon, or does not work", "Posting", 6),
     Kind("facts-again:", AS_TODAY, 0, "Its facts were checked again before it posts", "Posting", 6),
     Kind("ledger-error:", AS_TODAY, 18, "Not checked for repeats", "Posting", 6),
     Kind("posting-error", AS_TODAY, 6, "Posting met an error", "Posting", 6),

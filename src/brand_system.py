@@ -780,6 +780,13 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "youtube_thumbnail:mast_size_rule": "B",       # freeze c6 M4: the mark's one size, its feed capitals recorded
     "youtube_thumbnail:_qual_font": "B",
     "youtube_thumbnail:_qual_px": "B",             # captype c8 r8: the qualifier's display_m step (role_sizes)
+    "map_card:plate_words": "A",
+    "map_card:set_title": "A",             # rc92: the Reel's cards: a name, a figure as large as its column holds
+    "number_card:_faces": "A",
+    "number_card:_px_of": "A",
+    "number_card:set_line.fitted": "A",
+    "number_card:set_statement": "A",
+    "span_card:render": "A",
     "youtube_thumbnail:_render": "B",
     "youtube_thumbnail:_figure_fonts": "B",        # cycle 0 round 8: the figure and unit held at their feed floors
     "youtube_thumbnail:_title_form": "B",          # cycle 0 round 8 (ruling 7): the figure title's ladder + two-line tier
@@ -807,6 +814,8 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_plan": "A",                # QF-138 (lane A c1): sized by its callers, measured and drawn here
     "graphics:_plan_thin": "A",
     "graphics:ruler_label": "A",          # QF-138 (lane A c1): sized by its callers, measured and drawn here
+    "map_card:_plates": "A",              # rc92: sized by plate_words and set_title, drawn here
+    "number_card:render": "A",            # rc92: sized by _faces and set_line, drawn here
     # FX-MOTION round 4 (the Reel's compact scale): the landmark's legend row, sized by its caller at the drawing's
     # stated-quantity size (SCALE_RULER_PX, 28 on 9:16, the size of every other figure on the drawing), drawn here
     "graphics:slide_legend": "A",
@@ -820,6 +829,7 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:draw_plate": "A",
     "graphics:ink_box": "A",
     "graphics:quantity_plate": "A",          # cycle 0 round 8: a stated quantity's runs, drawn in a font sized by its caller
+    "graphics:draw_set": "A",                # rc92: plates' own draw, sized by their callers
     "masthead:plan_at.mk": "system",      # SYS-B-2: lane B c2's masthead fit ladder on YouTube (sized at run time)
     "masthead:plan_on.at": "system",
     "multi_format:MultiFormatGenerator._stack": "D",

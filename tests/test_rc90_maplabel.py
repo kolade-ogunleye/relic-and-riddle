@@ -32,7 +32,7 @@ def _rest(monkeypatch, tmp_path, place: dict[str, Any], size) -> tuple[Image.Ima
     monkeypatch.setattr(graphics, "record_contrast",
                         lambda out, frame, plates, rulers=None: seen["plates"].extend(plates))
     monkeypatch.setattr(graphics, "VIDEO_FPS", 1)
-    graphics.render_map(place, tmp_path / "m.mp4", width=size[0], height=size[1])
+    graphics.render_locator(place, tmp_path / "m.mp4", width=size[0], height=size[1])
     return seen["last"].convert("RGB"), [(n, p) for n, p in seen["plates"] if not p.empty]
 
 

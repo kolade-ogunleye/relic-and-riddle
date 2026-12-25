@@ -14,8 +14,7 @@ import pytest
 import soundfile as sf
 from test_design_cards_2026_11_03 import _photo
 
-from src import graphic_timing as gt
-from src import graphics, lineage, release
+from src import beat_cues, graphics, lineage, release
 from src.credits import generate_provenance_ledger, sha256_file
 
 WORDS = [{"word": w, "start": i * 0.6, "dur": 0.55}
@@ -63,14 +62,14 @@ def run(tmp_path, monkeypatch):
     photo = _photo(run_dir / "photo.jpg", "warm")
     clip = _timeline_graphic(run_dir / "graphics" / "graphic_timeline.mp4", "navy")
 
-    def faster_draw(payload, topic, work_dir, retime=None, **kwargs):   # what make_all(retime=...) leaves on disk
-        (name, (speed, _settle)), = retime.items()
-        out = Path(work_dir) / "retimed" / f"graphic_{name}.x{speed:.2f}.mp4"
+    def beat_draw(payload, topic, work_dir, beat=None, **kwargs):   # what make_all(beat=...) leaves on disk
+        out = Path(work_dir) / "retimed" / f"graphic_{beat[0]}.beat{beat[1]}.mp4"
         return [_timeline_graphic(out, "darkgreen")]
-    monkeypatch.setattr(graphics, "make_all", faster_draw)
+    monkeypatch.setattr(graphics, "make_all", beat_draw)
+    monkeypatch.setattr(beat_cues, "plan", lambda kind, spec, beat, drawn=None: beat_cues.Plan(beat, (0,), (0.4,)))
     planned, durations, total = [photo, clip], [3.6, 2.0], 5.6
-    rendered, rows = graphics.retime_for_beats(planned, durations, total, {}, {}, run_dir / "graphics")
-    assert rows and rows[0]["drawn"].startswith("graphic_timeline.x") and rendered[1] != clip   # drawn faster
+    rendered, rows = graphics.draw_for_beats(planned, durations, total, WORDS, {}, {}, run_dir / "graphics")
+    assert rows and rows[0]["drawn"] == "graphic_timeline.beat2.mp4" and rendered[1] != clip   # drawn for its beat
     rate = 48000
     tone = 0.1 * np.sin(2 * np.pi * 220 * np.arange(int(rate * total)) / rate)
     voice, bed = run_dir / "voiceover.wav", run_dir / "ambient_bed.wav"
@@ -111,7 +110,7 @@ def test_a_graphic_drawn_faster_passes_composition_inputs(run):
     assert asset["file"] == faster.name and asset["sha256"] == sha256_file(faster)
     assert asset["derived_from"]["path"] == str(original.resolve())
     assert asset["derived_from"]["sha256"] == sha256_file(original)
-    assert asset["derived_from"]["operation"] == "retimed_draw" and asset["derived_from"]["settings"]["speed"] > 1
+    assert asset["derived_from"]["operation"] == "retimed_draw" and asset["derived_from"]["settings"]["seconds"] == 2.0
     assert asset["title"] == original.stem and asset["origin"] == "original_drawing"
     assert asset["rights_status"] == "verified"
     assert str(original.resolve()) in asset["source_paths"]
@@ -165,13 +164,12 @@ def test_a_derivation_from_an_unplanned_original_is_foreign(run):
     assert run["gate"]()["composition_inputs"]["status"] == "fail"
 
 
-def test_retime_for_beats_records_the_derivation(tmp_path, monkeypatch):
+def test_draw_for_beats_records_the_derivation(tmp_path, monkeypatch):
     clip = _timeline_graphic(tmp_path / "graphic_timeline.mp4", "navy")
-    monkeypatch.setattr(graphics, "make_all", lambda payload, topic, work_dir, retime=None, **kw: [
-        _clip(Path(work_dir) / "retimed" / "graphic_timeline.x2.00.mp4", "black")])
-    want = gt.needed([clip], [2.0], 2.0, graphics.VIDEO_FPS)
-    assert want, "the fixture's beat must need a faster build"
-    got, _rows = graphics.retime_for_beats([clip], [2.0], 2.0, {}, {}, tmp_path)
+    monkeypatch.setattr(graphics, "make_all", lambda payload, topic, work_dir, beat=None, **kw: [
+        _clip(Path(work_dir) / "retimed" / "graphic_timeline.beat1.mp4", "black")])
+    monkeypatch.setattr(beat_cues, "plan", lambda kind, spec, beat, drawn=None: beat_cues.Plan(beat, (0,), (0.4,)))
+    got, _rows = graphics.draw_for_beats([clip], [2.0], 2.0, WORDS, {}, {}, tmp_path)
     origin = lineage.derived_original(got[0])
     assert origin is not None and origin["path"] == str(clip.resolve()) and origin["sha256"] == sha256_file(clip)
     assert origin["operation"] == "retimed_draw"

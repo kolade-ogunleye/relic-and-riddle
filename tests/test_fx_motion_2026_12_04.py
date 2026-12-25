@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from src import graphic_timing as gt
-from src import graphics
+from src import beat_cues, graphics
 
 
 def _plate(text: str) -> SimpleNamespace:
@@ -197,7 +197,7 @@ def test_planner_lengthens_a_beat_into_the_pause_after_the_line_before(tmp_path,
 
 def test_a_planned_beat_is_never_recorded_short_for_its_frame_rounding(tmp_path, records):
     """Round 2 A1: the planner fits the beat itself (no frame of margin); the composer's fit, and
-    graphic_timing.needed, allow the frame its cuts may land short by."""
+    the drawing for the beat allow the frame its cuts may land short by."""
     clip = _graphic_map(tmp_path, records)
     from src.scene_planner import fit_graphic_beats
     words = _said(0.0, 1.0) + _said(4.2, 7.733) + _said(7.733, 15.0)    # a long pause after the line before
@@ -242,38 +242,36 @@ def test_the_backdrop_drift_runs_to_the_beats_end_on_a_faster_build():
     assert graphics.delivered_time(2.0) == 2.0
 
 
-def test_needed_names_the_graphics_whose_beat_needs_a_faster_build(tmp_path, records):
-    clip = tmp_path / "graphic_map.mp4"
-    Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
-    scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
-    want = gt.needed(scenes, [4.0, 4.5, 4.0], 12.5, 30)
-    assert [w["index"] for w in want] == [1]
-    assert want[0]["speed"] == gt.fit(records["map"], 4.5 + gt.FRAME_TOLERANCE_S)["speed"] > 1
-    assert gt.needed(scenes, [4.0, 9.0, 4.0], 17.0, 30) == []
+def test_each_scene_is_shown_for_its_frames():
     assert gt.clip_seconds([1.01, 2.0], 3.0, 30) == [pytest.approx(1.0), pytest.approx(2.0)]
 
 
-def test_retime_for_beats_draws_the_graphic_again_at_its_speed(tmp_path, records, monkeypatch):
-    clip = tmp_path / "graphic_map.mp4"
+def test_a_route_is_drawn_at_the_speed_its_reading_needs(tmp_path, records, monkeypatch):
+    """rc92: every other graphic is drawn on its words (tests/test_rc92_beat_cues.py); a route's names lead."""
+    clip = tmp_path / "graphic_route.mp4"
+    clip.write_bytes(b"x")
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
     calls = []
 
-    def fake_make_all(payload, topic, work_dir, retime=None, **kw):
-        calls.append((retime, kw.get("shown")))
-        out = Path(work_dir) / "retimed" / "graphic_map.x9.mp4"
+    def fake_make_all(payload, topic, work_dir, beat=None, **kw):
+        calls.append(beat)
+        out = Path(work_dir) / "retimed" / "graphic_route.beat2.mp4"
+        out.parent.mkdir()
+        out.write_bytes(b"y")
         return [out]
     monkeypatch.setattr(graphics, "make_all", fake_make_all)
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
-    got, rows = graphics.retime_for_beats(scenes, [4.0, 4.5, 4.0], 12.5, {}, {}, tmp_path)
-    speed = gt.fit(records["map"], 4.5 + gt.FRAME_TOLERANCE_S)["speed"]
-    assert calls == [({"map": (speed, records["map"]["settle_s"])}, {"map": pytest.approx(4.5, abs=0.02)})]
-    assert got[1].name == "graphic_map.x9.mp4" and got[0] == scenes[0] and rows[0]["speed"] == speed
+    got, rows = graphics.draw_for_beats(scenes, [4.0, 4.5, 4.0], 12.5, _said(0.0, 12.5), {}, {}, tmp_path)
+    name, number, plan, speed = calls[0]
+    assert (name, number) == ("route", 2) and plan.beat.seconds == pytest.approx(4.5, abs=0.02)
+    assert speed == gt.fit(records["map"], plan.beat.seconds)["speed"] > 1
+    assert got[1].name == "graphic_route.beat2.mp4" and got[0] == scenes[0] and rows[0]["speed"] == speed
 
 
-def test_a_faster_draw_adds_no_layout_hold(tmp_path, monkeypatch):
-    """FX-INTEG review F2: make_all(retime=...) re-draws a graphic whose x1 draw already recorded its omissions: it adds
-    none to payload["layout_holds"] (no duplicate review-card line), and a refused faster draw is named in
-    retime_refused, never held, while its x1 clip ships."""
+def test_a_beat_draw_adds_no_layout_hold(tmp_path, monkeypatch):
+    """FX-INTEG review F2: make_all(beat=...) re-draws a graphic whose designed clip already recorded its omissions: it
+    adds none to payload["layout_holds"] (no duplicate review-card line), and a refused draw is named in beat_refused,
+    never held, while its designed clip ships."""
     from src import refusal
     from src.graphics import LayoutError
 
@@ -282,9 +280,10 @@ def test_a_faster_draw_adds_no_layout_hold(tmp_path, monkeypatch):
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         Path(out).write_bytes(b"x")
         return Path(out)
+    plan = beat_cues.Plan(beat_cues.Beat(4.0), (0,), (0.4,))
     payload = {"timeline": [{"year": 1}], "layout_holds": [{"deck": "graphics/timeline", "error": "x1's own"}]}
     monkeypatch.setattr(graphics, "render_timeline", omits)
-    graphics.make_all(payload, {}, tmp_path / "graphics", retime={"timeline": (1.5, 4.4)})
+    graphics.make_all(payload, {}, tmp_path / "graphics", beat=("timeline", 2, plan, 1.0))
     assert payload["layout_holds"] == [{"deck": "graphics/timeline", "error": "x1's own"}]
 
     def refuses(*a, **k):
@@ -293,8 +292,8 @@ def test_a_faster_draw_adds_no_layout_hold(tmp_path, monkeypatch):
         raise err
     monkeypatch.setattr(graphics, "render_timeline", refuses)
     why: dict = {}
-    assert graphics.make_all(payload, {}, tmp_path / "graphics", retime={"timeline": (1.6, 4.4)},
-                             retime_refused=why) == []
+    assert graphics.make_all(payload, {}, tmp_path / "graphics", beat=("timeline", 3, plan, 1.0),
+                             beat_refused=why) == []
     assert payload["layout_holds"] == [{"deck": "graphics/timeline", "error": "x1's own"}]
     assert why["timeline"].startswith("test_refused")
 
@@ -307,8 +306,8 @@ def test_composer_shows_graphics_as_drawn_and_records_their_fit():
     assert 'manifest["graphic_timing"]' in src
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
     assert main.count('Path("src/graphic_timing.py")') == 2                 # both masters' render cache rules
-    assert "graphics.retime_for_beats(" in main
-    assert main.index("graphics.retime_for_beats(") < main.index("compose_video(render_scenes")
+    assert "graphics.draw_for_beats(" in main
+    assert main.index("graphics.draw_for_beats(") < main.index("compose_video(render_scenes")
 
 
 # ------------------------------------------------------------------ F03: names hold or never appear

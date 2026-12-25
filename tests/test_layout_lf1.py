@@ -156,6 +156,7 @@ def test_the_pickers_facebook_interior_window_protects_no_masthead_box():
     # Facebook interior slide draws no masthead); 2b is the photo pickers' question (_slide_unfit asks photo_window),
     # which would otherwise judge a photograph unfit for the Facebook copy over a mark that copy never draws
     from src.multi_format import MultiFormatGenerator as G
-    for arch in ("cover", "immersive", "comparison", "blueprint", "colossal_stat", "debate", "editorial_split"):
+    assert not G.photo_window("comparison", False).protected      # rc92: its two windows start under the masthead
+    for arch in ("cover", "immersive", "blueprint", "colossal_stat", "debate", "editorial_split"):
         assert G.photo_window(arch, False).protected, arch
         assert bool(G.photo_window(arch, True).protected) == (arch == "cover"), arch

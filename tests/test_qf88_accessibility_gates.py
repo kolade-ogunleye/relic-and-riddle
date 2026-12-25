@@ -197,7 +197,7 @@ def test_the_narrations_pace_is_noted_on_the_card_never_blocking():
 # ---------------------------------------------------------------------------------------------------------- CVD
 def test_a_rendered_map_passes_the_cvd_gate(tmp_path, monkeypatch, fake_geo):  # noqa: F811
     from src import graphics
-    place = {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey"}
+    place = {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey", "approximate": False}
     out = tmp_path / "graphics" / "graphic_map.mp4"
     out.parent.mkdir()
     state = _render_fast(monkeypatch, lambda: graphics.render_map(place, out, width=1080, height=1920))

@@ -106,7 +106,8 @@ def test_the_number_card_and_carousel_use_the_narration_unit(gen, tmp_path, monk
     monkeypatch.setattr(graphics, "plan_text", lambda im, xy, text, *a, **k: seen.append(text) or real(im, xy, text, *a, **k))
     monkeypatch.setattr(graphics, "_encode", lambda frames, out, n, width=1080, height=1920:
                         [f for _, f in zip(range(n), frames)] and out)
-    graphics.render_stat_cards([{"value": "40+ km", "label": "Across the rings"}], tmp_path / "n.mp4", narration=RICHAT)
+    graphics.render_stat_cards([{"value": "40+ km", "label": "Across the rings"}], tmp_path / "n.mp4", None, 1920, 1080,
+                               narration=RICHAT)
     assert "".join(seen).startswith("25+MILES") and "KM" not in " ".join(seen)
     drawn = _spy_text(monkeypatch)
     photo = _photo(tmp_path)
@@ -137,39 +138,20 @@ def test_oversized_number_card_copy_is_refused_whole(cards, tmp_path, monkeypatc
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("cards", [FITTING, FITTING[:1], FITTING[1:]], ids=["two", "one", "second"])
-def test_a_number_cards_text_ends_above_the_caption_gap(cards, tmp_path, monkeypatch):
+@pytest.mark.parametrize("card", FITTING, ids=["one", "second"])
+def test_a_number_cards_text_ends_above_the_caption_gap(card, tmp_path, monkeypatch):
     bottom = safe_zones.graphics_box()[3]
     # QF-24 (decision QF-24/QF-87 layout, deliberate change): the organic graphics box ends at y 1090 (1370 less the
     # 240 px caption band and the 40 px gap; the ads box's foot was 1058)
     assert bottom == graphics.TEXT_BOTTOM == 1090
     boxes = []
-    real = graphics.plan_text
-
-    def spy(im, xy, text, *a, **k):  # each planned line and its box (2026-10-29: the card plans its lines first)
-        plate = real(im, xy, text, *a, **k)
-        if text and not plate.empty:
-            boxes.append((text, plate.box))
-        return plate
-    monkeypatch.setattr(graphics, "plan_text", spy)
+    monkeypatch.setattr(graphics, "record_contrast",
+                        lambda _o, _f, plates, _r=None: boxes.extend(p.box for _n, p in plates))
     monkeypatch.setattr(graphics, "_encode", lambda frames, out, n, width=1080, height=1920:
                         [f for _, f in zip(range(n), frames)] and out)
-    graphics.render_stat_cards(cards, tmp_path / "n.mp4")
-    assert boxes
-    low = max(boxes, key=lambda b: b[1][3])
-    assert low[1][3] <= bottom, low
-    top = graphics.get_text_bounds(1080, 1920)[0]
-    assert min(b[1][1] for b in boxes) >= top - 2
-    # the two cards never overlap: the first card's lowest line ends above the second figure's top
-    if len(cards) == 2:
-        # the second card's figure is drawn a digit at a time; its first characters are the second card's first boxes
-        first_count = sum(1 for t, _ in boxes if len(t) > 1 and t in cards[0]["label"].upper())
-        first_lines = [b for t, b in boxes if len(t) > 1 and t in cards[0]["label"].upper()]
-        # round 4: a range's dash is a drawn rule, not a planned character
-        second_num = graphics.figure_parts(cards[1]["value"].upper())["num"].replace("\u2013", "").replace("-", "")
-        start = next(i for i in range(len(boxes)) if "".join(t for t, _ in boxes[i:i + len(second_num)]) == second_num)
-        second = [b for _, b in boxes[start:start + len(second_num)]]
-        assert first_count and max(b[3] for b in first_lines) < min(b[1] for b in second)
+    graphics.render_stat_cards([card], tmp_path / "n.mp4")
+    assert len(boxes) >= 2 and max(b[3] for b in boxes) <= bottom
+    assert min(b[1] for b in boxes) >= graphics.get_text_bounds(1080, 1920)[0] - 2
 
 
 def test_a_two_unit_card_counts_both_units_on_the_frame(tmp_path, monkeypatch):
@@ -190,7 +172,8 @@ def test_a_two_unit_card_counts_both_units_on_the_frame(tmp_path, monkeypatch):
     monkeypatch.setattr(graphics, "record_contrast", spy_record)
     monkeypatch.setattr(graphics, "_encode", lambda frames, out, n, width=1080, height=1920:
                         [f for _, f in zip(range(n), frames)] and out)
-    graphics.render_stat_cards([{"value": "280 FT (85 M)", "label": "Depth"}], tmp_path / "n.mp4", narration=DERINKUYU)
+    graphics.render_stat_cards([{"value": "280 FT (85 M)", "label": "Depth"}], tmp_path / "n.mp4", None, 1920, 1080,
+                               narration=DERINKUYU)
     figures = [t for t in drawn if re.fullmatch(r"[\d,.]+( ?[A-Z]+)?", t)]
     # cycle 0 round 7 (F13, ruling 3): the conversion "85 M" is set in the figure face, whose per-glyph measure
     # (font_engine.glyph_masks) rasterises its digits one by one: its own "8" and "5", never another figure

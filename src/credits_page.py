@@ -7,14 +7,14 @@ The public credits page of each episode, which lets its captions carry one short
 A small static site that several channels share: this channel's section (CREDITS_PAGE_CHANNEL_SLUG) holds one
 folder per episode (`<slug>/index.html`, plain HTML made from `<slug>/credits.json` beside it) and the section's own
 index. Only that section is ever written; another channel's files and the root index are not ours. No script, no
-tracker, nothing loaded from elsewhere. It suits GitHub Pages first (a git remote, its branch and a deploy key's PATH
-in the settings) and any other host that serves the files.
+tracker, nothing loaded from elsewhere. GitHub Pages serves it from a branch, which is read and written through GitHub's
+API with one token (src/github_branch.py): no git, no key file.
 
   record_of      one version of an episode as the page states it, from the run's provenance ledger: every photo with its
                  title, author, notice, source, licence and what was changed; the music; the share-alike licence
   update         writes that version into the site. A slug belongs to one episode for good; another version of the
                  episode joins its page, and an older version stays while it is posted or may still be
-  publish_pages  update, commit and push (never forced)
+  publish_pages  update, then one commit on the branch (never forced)
   live           what the page at an address says NOW, read over HTTPS by its content, or why it cannot be relied on
   Page.carries   whether it holds a required credit whole, in the section of this very run
 
@@ -30,12 +30,10 @@ import json
 import logging
 import os
 import re
-import subprocess
-import tempfile
-import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -45,6 +43,7 @@ import requests
 
 from . import config
 from .atomic_files import write_json
+from .github_branch import FILE, Branch, PageProblem, There, TryAgain, Unanswered, blob_sha, within
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +51,8 @@ DATA = "credits.json"
 SCHEMA = 1
 SLUG_MAX = 24                               # a caption shows the address, and it counts toward the limits
 PUSHES = 4                                  # tries, each on top of what other channels pushed meanwhile
-PUBLISH_SECONDS = 180                       # no further try once a publishing has taken this long
+PUBLISH_SECONDS = 180                       # the whole of one publishing, all its tries together
+TOKEN_WARN_DAYS = 14                        # the token's end is said this long before
 VIDEO_CHANGES = "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
 DRAWN_CHANGES = "Used as a reference for a drawn illustration, which was then cropped, with motion and text added."
 PICTURE_CHANGES = "Cropped, with text added in picture posts."
@@ -68,13 +68,7 @@ OWN_PHOTO = "Our own photograph"
 FRESH_SECONDS, FAILED_SECONDS = 120, 30     # how long one reading of a live page is relied on
 MAX_BYTES = 4 * 1024 * 1024
 READ_SECONDS = 20                           # the whole reading of a page, however slowly it comes
-GIT_SECONDS = 90
-SSH = "ssh"                                 # git runs it by its shell: a name, or a quoted path
 _CACHE: dict[str, tuple[float, Any]] = {}
-
-
-class PageProblem(RuntimeError):
-    """The page cannot be published or relied on; the message says why, in plain words."""
 
 
 # ---------------------------------------------------------------- the settings
@@ -428,28 +422,10 @@ class Page:
 
 # ---------------------------------------------------------------- the live page
 def _fetch(address: str) -> str:
-    """The page's HTML as the public gets it, or PageProblem, within READ_SECONDS whatever the server does. The library
-    limits each wait for the next bytes and never the whole (slow headers, a body that drips), so the reading runs in a
-    thread of its own that is left behind when its time is over: what comes late is never used."""
+    """The page's HTML as the public gets it, or PageProblem, within READ_SECONDS whatever the server does."""
     until = time.monotonic() + READ_SECONDS
-    said: list[str | BaseException] = []
-    opened: list[Any] = []
-
-    def read() -> None:
-        try:
-            said.append(_read(address, until, opened))
-        except BaseException as e:  # noqa: BLE001 - raised again by the caller, whose thread it belongs to
-            said.append(e)
-    reader = threading.Thread(target=read, name="credits-page", daemon=True)
-    reader.start()
-    reader.join(READ_SECONDS)
-    if reader.is_alive() or time.monotonic() > until:
-        for answer in opened:   # its connection is closed, so that the thread ends too
-            threading.Thread(target=answer.close, daemon=True).start()
-        raise PageProblem("the credits page came too slowly")
-    if isinstance(said[0], BaseException):
-        raise said[0]
-    return said[0]
+    return within(READ_SECONDS, lambda opened: _read(address, until, opened),
+                  PageProblem("the credits page came too slowly"))
 
 
 def _read(address: str, until: float, opened: list[Any]) -> str:
@@ -505,10 +481,10 @@ def forget(address: str) -> None:
 
 
 # ---------------------------------------------------------------- the site's files
-def _write(path: Path, text: str) -> None:
+def _write(path: Path, content: str | bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     held = path.with_name(path.name + ".new")
-    held.write_text(text, encoding="utf-8", newline="\n")
+    held.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))   # line ends stay LF
     os.replace(held, path)
 
 
@@ -549,120 +525,135 @@ def update(section: Path, topic_id: str, title: str, version: dict[str, Any],
     return slug
 
 
-# ---------------------------------------------------------------- git
-def _git(site: Path, *args: str) -> str:
-    """git on the site's own repository only, by an explicit --git-dir: the site lies inside this checkout, and git
-    would otherwise find the application's repository above it. Its commits are public: their author is the neutral one
-    of the settings, never this machine's git identity. Returns what it printed; raises PageProblem."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    key, hosts = config.CREDITS_PAGE_DEPLOY_KEY, config.CREDITS_PAGE_KNOWN_HOSTS
-    ssh = [SSH, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
-           "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
-    if key:
-        ssh += ["-o", "IdentitiesOnly=yes", "-i", f'"{Path(key).as_posix()}"']
-    if hosts:
-        ssh += ["-o", f'"UserKnownHostsFile={Path(hosts).as_posix()}"']
-    env["GIT_SSH_COMMAND"] = " ".join(ssh)
-    site = Path(site).resolve()
-    command = ["git", f"--git-dir={site / '.git'}", f"--work-tree={site}", "-c", "core.autocrlf=false",
-               "-c", f"user.name={config.CREDITS_PAGE_COMMIT_NAME}",
-               "-c", f"user.email={config.CREDITS_PAGE_COMMIT_EMAIL}", *args]
-    code, out, err = _run(command, site, env)
-    if code:
-        said = (err or out).strip().splitlines()
-        why = (said[-1] if said else "no reason given")[:200]
-        for path in filter(None, (key, hosts)):
-            why = why.replace(Path(path).as_posix(), "its file").replace(path, "its file")
-        raise PageProblem(f"git {args[0]} failed: {why}")
-    return out
+# ---------------------------------------------------------------- the branch the site is served from
+def _branch(until: float) -> Branch:
+    return Branch(config.CREDITS_PAGE_GIT_REMOTE, config.CREDITS_PAGE_GIT_BRANCH, config.CREDITS_PAGE_TOKEN, until)
 
 
-def _run(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
-    """(exit code, output, errors) of a command that is over within GIT_SECONDS, its children with it. Its output goes
-    to files: a child that keeps a pipe open (ssh on a stalled line) would otherwise hold this process after git itself
-    was stopped."""
-    from .worker_deadline import launch_options, stop_worker_tree
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+def _refresh(section: Path, branch: Branch, there: There) -> None:
+    """This channel's folder as the branch has it now: what differs is fetched, what the branch does not have goes (a
+    publishing that failed left it)."""
+    for name in there.folders:   # one that holds only files of another kind too: its name is taken (slug_for)
+        (section / name).mkdir(parents=True, exist_ok=True)
+    whole = section.resolve()
+    for at, folders, files in os.walk(section, topdown=False):
+        if Path(at).resolve() != whole / Path(at).relative_to(section):   # a link: nothing behind it is ours to delete
+            raise PageProblem("this host's copy of the credits pages holds a link to another folder")
+        for file in (Path(at) / name for name in files):
+            if file.relative_to(section).as_posix() not in there.files:
+                file.unlink()
+        for folder in (Path(at) / name for name in folders):
+            if folder.relative_to(section).as_posix() not in there.folders:
+                folder.rmdir()
+    for path, sha in there.files.items():
+        file = section / path
+        if not file.is_file() or blob_sha(file.read_bytes()) != sha:
+            _write(file, branch.blob(sha))
+
+
+def token_ends(write: bool = False) -> datetime | None:
+    """Reads the publishing branch with the token (`write`: and proves that it may write, leaving nothing on a branch),
+    and says when GitHub ends the token (None: it gave no date). Raises PageProblem when it may not."""
+    branch = _branch(time.monotonic() + 2 * READ_SECONDS)
+    branch.head()
+    if write:
+        branch.may_write()
+    return branch.token_ends
+
+
+def token_report() -> str:
+    """`credits-pages status`: whether the pages can be published, and when the token ends."""
+    try:
+        ends = token_ends(write=True)
+    except PageProblem as e:
+        return f"The pages cannot be published: {e}."
+    left = (ends.date() - datetime.now(UTC).date()).days if ends else None
+    return (f"The token can read the branch {config.CREDITS_PAGE_GIT_BRANCH} and may write to the repository. "
+            + ("GitHub gave no date on which it ends." if ends is None or left is None else
+                               f"It ends on {ends.date().isoformat()}, in {left} days."
+                               + (" Make a new one now." if left <= TOKEN_WARN_DAYS else "")))
+
+
+TOKEN_NOTICE = "credits_page_token_notice"
+
+
+def notify_token(db: Any, bot: Any, today: date | None = None) -> str:
+    """The daemon's look at the token: one notice TOKEN_WARN_DAYS before it ends, and one when it does not work. An
+    answer that does not come says nothing. Returns what was said, "" for nothing; never raises."""
+    from . import notifications
+    if not enabled() or not config.CREDITS_PAGE_GIT_REMOTE or not config.CREDITS_PAGE_TOKEN:   # not connected yet
+        return ""
+    try:
+        said, text, matter = db.get_setting(TOKEN_NOTICE) or "", "", ""
         try:
-            with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                  **launch_options()) as proc:
-                try:
-                    code = proc.wait(timeout=GIT_SECONDS)
-                except subprocess.TimeoutExpired:
-                    stop_worker_tree(proc)
-                    raise
-        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-            raise PageProblem(f"{command[0]} did not finish ({type(e).__name__})") from e
-        texts = []
-        for file in (out, err):
-            file.seek(0)
-            texts.append(file.read().decode("utf-8", "replace"))
-        return code, texts[0], texts[1]
-
-
-def _mirror(site: Path) -> None:
-    """The site's folder as the remote branch has it now (an empty one when the branch does not exist yet)."""
-    remote, branch = config.CREDITS_PAGE_GIT_REMOTE, config.CREDITS_PAGE_GIT_BRANCH
-    # git stopped mid-write leaves its lock behind; no other git works here (publish_pages holds the only lock to it)
-    (site / ".git" / "index.lock").unlink(missing_ok=True)
-    if not (site / ".git").is_dir():
-        _git(site, "init", "--quiet")
-        _git(site, "remote", "add", "origin", remote)
-    _git(site, "remote", "set-url", "origin", remote)
-    if not _git(site, "ls-remote", "--heads", "origin", branch).strip():
-        _git(site, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
-        return
-    _git(site, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    _git(site, "checkout", "--quiet", "--force", "-B", branch, f"refs/remotes/origin/{branch}")
-    _git(site, "clean", "--quiet", "-fd")
+            ends = token_ends()
+            left = (ends.date() - (today or datetime.now(UTC).date())).days if ends else TOKEN_WARN_DAYS + 1
+            if ends and left <= TOKEN_WARN_DAYS:
+                matter = f"ends {ends.date().isoformat()}"
+                text = (f"⚠️ <b>The credits pages' token ends on {ends.date().isoformat()}</b>\nMake a new one before "
+                        "then (docs/credits-page.md, \"Connecting production\").")
+        except Unanswered:
+            return ""
+        except PageProblem as e:
+            matter = "refused"
+            text = f"⚠️ <b>The credits pages cannot be published</b>\n{html.escape(str(e))}."
+        if matter == said:
+            return ""
+        if not matter:
+            notifications.resolve(db, "credits-token")
+        elif not notifications.say(bot.notify, text + "\nNo post is held: posts whose page is not up carry their "
+                                   "full credits.", group="needs", key="credits-token", matter=matter):
+            return ""
+        db.set_setting(TOKEN_NOTICE, matter)
+        return text
+    except Exception as e:  # noqa: BLE001 - a look at the token never stops the scheduler it runs in
+        log.warning("The credits pages' token could not be looked at (%s).", type(e).__name__)
+        return ""
 
 
 Update = tuple[str, str, dict[str, Any], Callable[[str], bool]]   # (topic id, title, version, stands): see update
 
 
 def publish_pages(updates: Iterable[Update], site: Path | None = None) -> list[str]:
-    """Puts each update on the site and pushes it; returns their slugs. Without a remote the files are written and
-    nothing is pushed. One writer here at a time; other channels push to the same branch, so a refused push is made
-    again on top of what is there now (PUSHES tries), never forced. Raises PageProblem."""
+    """Puts each update on the site and publishes it; returns their slugs. Without a remote the files are written and
+    nothing is published. One writer here at a time; other channels write to the same branch, so where one of them came
+    first ours is made again on top of what is there now (PUSHES tries), never forced. Raises PageProblem."""
     from .publication_lock import publication_lock
     site, updates = Path(site or config.CREDITS_SITE_DIR), list(updates)
-    until = time.monotonic() + PUBLISH_SECONDS
     try:
         site.mkdir(parents=True, exist_ok=True)
         with publication_lock(site.parent / "credits-site", "credits-page", wait=60):
-            for left in range(PUSHES - 1 if config.CREDITS_PAGE_GIT_REMOTE else 0, -1, -1):
+            until = time.monotonic() + PUBLISH_SECONDS
+            for left in range(PUSHES - 1, -1, -1):
                 try:
-                    return _publish(site, updates)
-                except PageProblem as e:
+                    return _publish(site, updates, until)
+                except TryAgain as e:
                     if not left or time.monotonic() > until:
                         raise
-                    log.info("Credits page: tried again on what the remote has now (%s).", e)
+                    log.info("Credits page: tried again on what the branch has now (%s).", e)
                     time.sleep(PUSHES - left)
     except (OSError, ValueError, KeyError, TypeError) as e:   # the lock held elsewhere, a file, a damaged record
         raise PageProblem(f"the credits page could not be written ({type(e).__name__})") from e
     return []
 
 
-def _commit(site: Path, path: str, message: str) -> None:
-    """Commits what changed under `path` alone, and pushes it: a plain push, which the remote refuses when it has
-    commits this folder has not seen."""
-    _git(site, "add", "--all", "--", path)
-    if _git(site, "diff", "--cached", "--name-only").strip():
-        _git(site, "commit", "--quiet", "-m", message)
-        _git(site, "push", "--quiet", "origin", f"HEAD:refs/heads/{config.CREDITS_PAGE_GIT_BRANCH}")
-
-
-def _publish(site: Path, updates: list[Update]) -> list[str]:
-    pushing = bool(config.CREDITS_PAGE_GIT_REMOTE)
-    if pushing:
-        _mirror(site)
-    section = section_dir(site)
+def _publish(site: Path, updates: list[Update], until: float) -> list[str]:
+    section, branch, there = section_dir(site), None, None
+    if config.CREDITS_PAGE_GIT_REMOTE:
+        why = setup_problem()   # a section name that is not one, or main, is never written to
+        if why:
+            raise PageProblem(why)
+        branch = _branch(until)
+        there = branch.read(section.name)
+        _refresh(section, branch, there)
     section.mkdir(parents=True, exist_ok=True)
     slugs = [update(section, *one) for one in updates]
     render(section)
-    if pushing:
-        _commit(site, section.name, f"{section.name}: " + ", ".join(slugs)[:200])
+    if branch and there:
+        files = {path: file.read_bytes() for file in section.rglob("*") if file.is_file()
+                 for path in [file.relative_to(section).as_posix()] if FILE.fullmatch(path)}
+        branch.put(there, files, f"{section.name}: " + ", ".join(slugs)[:200],
+                   config.CREDITS_PAGE_COMMIT_NAME, config.CREDITS_PAGE_COMMIT_EMAIL)
     for slug in slugs:
         forget(address_of(slug))
     return slugs

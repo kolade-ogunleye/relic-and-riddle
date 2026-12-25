@@ -16,6 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from src import beat_images, config, scene_planner
+from tests.stand_ins import fixed_beats
 
 HOOK = "Across the arid desert of southern Peru, ancient cultures drew vast lines."
 PLACE = "The Nazca lines lie on a high plateau between the Andes and the Pacific coast of Peru."
@@ -66,7 +67,7 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     monkeypatch.setattr(main.beat_images, "source_gaps", lambda *a, **k: ([], []))
 
     def make_all(payload_, topic, work_dir, **k):
-        if k.get("retime"):
+        if k.get("beat"):
             return []
         clips = []
         for name in drawn:
@@ -80,7 +81,7 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     monkeypatch.setattr(main.callouts, "make", lambda *a, **k: None)
     monkeypatch.setattr(main.then_now, "make", lambda *a, **k: (None, []))
     beats = _beats(*lines)
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: beats)
+    fixed_beats(monkeypatch, beats)
 
     def plan(beats_, media, feedback="", **k):
         return plan_of([Path(m) for m in media], feedback), [3.0] * len(beats_), "n"

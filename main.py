@@ -3987,9 +3987,15 @@ class PipelineCoordinator:
             return "🚀 That run is no longer recorded."
         if run["status"] not in PROMOTABLE_STATUSES:
             return f"🚀 That run is {run['status'].replace('_', ' ')}; only a finished dry run (simulated) can be posted."
+        from src import publishable
         from src.release import require_release
+        try:   # the approved text, as the slot's own check reads it; one that is gone is refused there
+            approved = publishable.approved_card_copy(self.db, run_id)
+        except ValueError:
+            approved = None
         try:
-            require_release(run, dry_run=False)
+            require_release({**run, **({publishable.APPROVED_COPY: approved} if approved is not None else {})},
+                            dry_run=False)
         except ValueError as e:
             return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
         self.db.set_setting(PROMOTED_PREFIX + run_id, datetime.now(timezone.utc).isoformat())

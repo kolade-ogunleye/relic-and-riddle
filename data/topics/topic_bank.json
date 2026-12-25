@@ -4294,7 +4294,7 @@
       },
       "key_facts": [
         "The last two tsars gave about 50 imperial Easter eggs; sources count six or seven as still missing.",
-        "The Hen with Sapphire Pendant, from 1886, was in a Kremlin inventory in 1922. No picture of it is known.",
+        "The Hen with Sapphire Pendant, from 1886, may be the silver hen in a Kremlin paper of 1922. No picture of it is known.",
         "The Royal Danish egg, from 1903, seems to have been at Gatchina Palace in July 1917. Its trail ends there.",
         "In 1952 the firm Wartski sold the Necessaire egg for £1,250. Its ledger names the buyer only as \"A Stranger\".",
         "In 2007 researchers reported two of the lost eggs in a photograph of a 1902 exhibition. The eggs are still missing.",
@@ -4322,6 +4322,10 @@
         {
           "title": "Fabergé Research Site: recent discoveries",
           "url": "https://fabergeresearch.com/eggs-recent-discoveries/"
+        },
+        {
+          "title": "Fabergé Research Site: the imperial eggs year by year",
+          "url": "https://fabergeresearch.com/eggs-faberge-imperial-egg-chronology/"
         }
       ],
       "region_group": "Europe",
@@ -4353,7 +4357,7 @@
         "By its style, the Louvre dates the pommel to between 900 and 1100, and the dragon guard to the 1100s.",
         "The lower part of the guard may include an older piece, the museum adds.",
         "It lists the blade, much altered, as 1700 to 1900. Others think the blade is medieval.",
-        "Not everyone agrees on the rest: the scholar Martin Conway put some parts at about 800.",
+        "Not everyone agrees on the rest: an older scholar, Martin Conway, put some parts at about 800.",
         "The sword is first mentioned in 1271, and it was used to crown the kings of France."
       ],
       "meta_categories": [
@@ -4559,7 +4563,7 @@
         "The dearest bulbs cost about 5,000 guilders, the price of a good house.",
         "Historian Anne Goldgar found only 37 people who paid over 300 guilders, and nobody made bankrupt by tulips.",
         "She found no damage to the Dutch economy, but broken deals did cost traders their reputations.",
-        "Not everyone agrees: the economist Douglas French says bankruptcies in Amsterdam doubled from 1635 to 1637.",
+        "Not everyone agrees: the economist Douglas French says Amsterdam's bankruptcies doubled from 1635 to 1637, but not that tulips caused them.",
         "The tale of ruin spread through Charles Mackay's book of 1841, which borrowed from songs that mocked the traders."
       ],
       "meta_categories": [
@@ -4668,8 +4672,8 @@
       "key_facts": [
         "The clay jar turned up in 1936 near Baghdad. Inside were a copper cylinder, sealed with bitumen, and an iron rod.",
         "Wilhelm König of the Iraq Museum suggested that it worked as an electric cell.",
-        "Copies filled with an acidic liquid have made between 0.8 and 2 volts.",
-        "But no wires were found, says archaeologist William Hafford, and the sealed rod gave no place to attach one.",
+        "Reconstructions have made up to about 2 volts, some far less.",
+        "But no wires were found, says archaeologist William Hafford, and the metal core sealed inside gave no place to attach one.",
         "Hafford thinks the jars held prayers and were buried in a ritual. One had ten copper vessels, too many for a battery.",
         "A recent paper by the independent researcher Alexander Bazes still argues for a battery."
       ],
@@ -4826,12 +4830,12 @@
         "country": "Mexico"
       },
       "key_facts": [
-        "It is not settled. The likeliest reasons are practical.",
+        "It is not settled. The usual explanations are practical.",
         "There were no oxen or horses to pull a cart. The largest tame animals were small dogs and turkeys.",
         "Mountains, forests and swamps would have made carts very hard to use.",
         "One clay jaguar with wheels for feet, from Veracruz, dates to about AD 550 to 800. Another, at Princeton, is also a whistle.",
-        "In the 1940s finds around Veracruz upset the idea that ancient Mexico did not know the wheel.",
-        "Some scholars call the animals toys. Others think they were ritual objects."
+        "A wheeled dog reported in the 1880s was ignored or rejected. Finds in Veracruz in the 1940s reopened the question.",
+        "The animals are often called toys, but many scholars now think they were ritual objects."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -4855,6 +4859,10 @@
         {
           "title": "Cabinet magazine: wheeled animal effigies",
           "url": "https://cabinetmagazine.org/issues/51/editorial2.php"
+        },
+        {
+          "title": "Antiquity, 1987, by Diehl and Mandeville: Tula and the wheeled animals",
+          "url": "https://www.famsi.org/aztlan/uploads/Tula&wheeled_animal_effigies.pdf"
         }
       ],
       "region_group": "Mesoamerica",
@@ -4877,7 +4885,7 @@
         "country": "Denmark"
       },
       "key_facts": [
-        "People were told that it was unicorn horn. It is really narwhal tusk, the long tooth of an Arctic whale.",
+        "People were told that it was unicorn horn. It is really narwhal tusk, a whale's tooth, and King Frederik III, who ordered it, knew.",
         "The Danish king could get tusks because he ruled the Faroe Islands and Iceland.",
         "Narwhal tusks were sold across Europe as unicorn horn, worth ten times their weight in gold and thought to reveal poison.",
         "In 1638 the Danish naturalist Ole Worm concluded that the \"horns\" came from narwhals.",
@@ -4899,6 +4907,10 @@
         {
           "title": "The Danish Royal House: the anointing throne",
           "url": "https://www.kongehuset.dk/en/menu/news/the-history-behind-the-anointing-throne"
+        },
+        {
+          "title": "The Royal Danish Collection: the narwhal throne",
+          "url": "https://denkongeligesamling.dk/en/the-collection/objects/the-narwhal-throne/"
         },
         {
           "title": "The Royal Danish Collection: the Knights' Hall",
@@ -5086,7 +5098,7 @@
         "country": "Italy"
       },
       "key_facts": [
-        "Almost certainly not. The painting, found at Pompeii in 1760, came with no name.",
+        "Probably not. The painting, found at Pompeii in 1760, came with no name.",
         "Ancient pictures labelled as Sappho usually show her with a lyre. This woman has none.",
         "She holds a stylus to her lips and a set of four wax tablets.",
         "Wax tablets were normally for everyday notes and accounts. Poetry was kept on papyrus rolls.",
@@ -5200,11 +5212,11 @@
         "country": "Mexico"
       },
       "key_facts": [
-        "Most likely the ancestors of the Cochimí people, but it is not proven.",
-        "Local people told the missionaries that the painters were giants from the north. That is a legend.",
+        "Probably the ancestors of the Cochimí people, but it is not proven.",
+        "The Cochimí themselves told the missionaries that the painters were giants from the north. That is a legend.",
         "The figures cover rock shelters in the mountains. Some human figures are more than ten feet tall.",
         "Some would have needed a ladder or scaffolding.",
-        "The dates are disputed. Tests on paint suggest a tradition of about 6,000 years; one archaeologist put its start about 600 years ago.",
+        "The dates are disputed. Paint tests suggest it began over 7,000 years ago and lasted about 6,000. An older estimate says only about 600 years ago.",
         "The paintings became a World Heritage site in 1993."
       ],
       "meta_categories": [
@@ -5260,7 +5272,7 @@
         "Soil from the monks' garden shows that they grew barley and oats. More grain probably came by boat.",
         "They ate from the sea too: bones of seven kinds of fish were found, the most common being sea bream.",
         "There were also bones of seabirds, sheep, goats, cattle and pigs.",
-        "The community left in the 13th century. Visitors still climb 618 steep stone steps to the huts."
+        "The community left in the 13th century. In summer visitors still climb 618 steep stone steps to the huts."
       ],
       "meta_categories": [
         "History & Philosophy",

@@ -1385,7 +1385,7 @@
   },
   "missing_faberge_eggs": {
     "queries": ["Fabergé imperial Easter egg", "Royal Danish Fabergé egg", "Third Imperial Fabergé egg", "Von Dervis exhibition 1902 Fabergé", "Gatchina Palace"],
-    "keywords": ["fabergé", "faberge", "von dervis", "gatchina"],
+    "keywords": ["fabergé", "faberge", "fabergé egg", "faberge egg", "von dervis", "gatchina"],
     "exclude": ["fauxbergé", "replica", "imitation", "museum shop", "postage stamp", "cookbook", "railway station", "airfield", "football"],
     "commons_categories": ["Imperial Fabergé eggs", "Von Dervis Mansion Exhibition"],
     "wikidata_title": "Fabergé egg",
@@ -1401,7 +1401,7 @@
   },
   "joyeuse_charlemagne_sword": {
     "queries": ["Joyeuse sword Charlemagne", "Joyeuse épée Louvre", "épée du sacre des rois de France", "Charlemagne Dürer", "Louis XIV Rigaud coronation sword"],
-    "keywords": ["joyeuse", "charlemagne", "épée du sacre", "epee du sacre", "karl der große", "louis xiv"],
+    "keywords": ["joyeuse", "charlemagne", "épée du sacre", "epee du sacre", "karl der große", "louis xiv en costume de sacre", "louis xiv in coronation robes"],
     "exclude": ["sabre of charlemagne", "duc de joyeuse", "anne de joyeuse", "joyeuse entrée", "ardèche", "metro station", "lycée", "postage stamp", "equestrian statue"],
     "commons_categories": ["Joyeuse (sword)"],
     "wikidata_title": "Joyeuse",
@@ -1451,7 +1451,7 @@
   "washington_empty_tomb": {
     "queries": ["United States Capitol crypt", "Washington's Tomb United States Capitol", "Capitol crypt columns", "Tomb of George Washington Mount Vernon", "United States Capitol Bulfinch dome"],
     "keywords": ["capitol", "washington's tomb", "tomb of george washington", "mount vernon"],
-    "exclude": ["state capitol", "january 6", "protester", "political rally", "inauguration", "unknown soldier", "capitol reef", "capitol records", "richmond", "montpelier", "new york", "postage stamp"],
+    "exclude": ["state capitol", "january 6", "protester", "political rally", "inauguration", "unknown soldier", "capitol reef", "capitol records", "richmond", "montpelier", "postage stamp"],
     "commons_categories": ["Crypt of the United States Capitol", "Washington's Tomb (United States Capitol)"],
     "wikidata_title": "Washington's Tomb (United States Capitol)",
     "shot_queries": [
@@ -1516,7 +1516,7 @@
   },
   "muisca_raft_el_dorado": {
     "queries": ["Muisca raft", "Balsa Muisca", "Lake Guatavita", "Museo del Oro Bogotá Muisca", "El Dorado engraving gold dust"],
-    "keywords": ["muisca", "balsa de oro", "balsa dorada", "guatavita", "museo del oro", "el dorado"],
+    "keywords": ["muisca", "balsa de oro", "balsa dorada", "guatavita", "el dorado"],
     "exclude": ["el dorado airport", "aeropuerto", "transmilenio", "casino", "el dorado county", "kansas", "arkansas", "cadillac", "postage stamp", "skull"],
     "commons_categories": ["Muisca raft", "Lake Guatavita"],
     "wikidata_title": "Muisca raft",
@@ -1549,7 +1549,7 @@
   },
   "wheeled_animals_mexico": {
     "queries": ["wheeled figurine Veracruz", "Mesoamerican wheeled toy", "pre-Columbian wheeled animal", "figurilla con ruedas Veracruz", "Remojadas wheeled dog"],
-    "keywords": ["wheeled", "con ruedas", "remojadas", "juguete prehispánico", "juguete prehispanico"],
+    "keywords": ["wheeled figurine", "wheeled animal", "wheeled toy", "wheeled dog", "wheeled jaguar", "wheeled effigy", "wheeled remojadas", "remojadas wheeled", "con ruedas", "juguete prehispánico", "juguete prehispanico"],
     "exclude": ["wheelchair", "wheeled vehicle", "tractor", "bicycle", "locomotive", "roller skate", "armored", "armoured", "greek", "egypt"],
     "commons_categories": ["Remojadas culture", "Wheeled toys from Mesoamerica"],
     "wikidata_title": "Remojadas",
@@ -1616,7 +1616,7 @@
   "hadrosaurus_missing_skull": {
     "queries": ["Hadrosaurus foulkii", "Hadrosaurus foulkii skeleton", "Waterhouse Hawkins Hadrosaurus", "Hadrosaurus Leidy 1865", "Joseph Leidy portrait"],
     "keywords": ["hadrosaurus", "waterhouse hawkins", "joseph leidy"],
-    "exclude": ["toy dinosaur", "theme park", "playground", "crystal palace", "edmontosaurus", "postage stamp", "elementary school"],
+    "exclude": ["toy dinosaur", "theme park", "playground", "crystal palace park", "edmontosaurus", "postage stamp", "elementary school"],
     "commons_categories": ["Hadrosaurus"],
     "wikidata_title": "Hadrosaurus",
     "shot_queries": [

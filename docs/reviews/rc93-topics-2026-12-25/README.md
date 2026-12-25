@@ -4,7 +4,8 @@ For the release after rc92. The bank now has 104 topics. No picture search, mode
 Wikipedia, Wikimedia Commons or Wikidata.
 
 Each entry has 5 or 6 facts that answer its opening, and at least two sources. The cited pages were opened today, except as said
-under "Not proven". Not yet reviewed by a second reader.
+under "Not proven". The independent review of 8472778c asked for
+small corrections; they are in, each checked at its source.
 
 ## What changed against the approved list
 
@@ -18,12 +19,12 @@ under "Not proven". Not yet reviewed by a second reader.
 | Baghdad Battery | "ancient Iraq" in the opening; Bazes's paper cited | Baghdad was founded later |
 | Muisca Raft | the casting in one piece from the Gold Museum's own text | the museum's encyclopedia showed a bot check and was not read |
 | Sequoyah | new opening; "most accounts say he could read no language", and Ellen Cushman's finding that he could sign his name in English | disputed |
-| Wheeled animals | no longer "toys", in the title too | both museums doubt the word |
+| Wheeled animals | "animals", not "toys", in the title | many scholars think them ritual objects |
 | Unicorn throne | "in the 1660s" | the royal house says 1660, the collection 1662 to 1671 |
 | Hadrosaurus | new title and opening; "only scraps of the jaws, not a skull" | the 2006 description lists upper-jaw fragments |
 | Pompeii woman | title without "Pompeii", which a prompt already names as an example; asks whether she is Sappho, not who she is; the lyre is shown by a Harvard page as well | nobody knows her name |
 | Real McCoy | the opening names McCoy's oil cup; the Park Service's version is a fact | it does not depend on a picture |
-| Baja | both datings, by whom | 6,000 years against about 600 |
+| Baja | both datings | paint tests: begun over 7,000 years ago; an older estimate: about 600 |
 | Skellig Michael | what the monks ate: grain, fish, seabirds, livestock | the list left it out |
 
 ## Planned days
@@ -49,6 +50,4 @@ Monument, so two American topics follow each other then. The other sixteen have 
 - **Lenox Globe:** the 2025 study of the ostrich-egg globe is known from one report.
 - **Baghdad Battery:** the ten-vessel jar is known from one report of Hafford's view.
 
-## One side effect
-
-`data/never_end_words.json`, derived again by its script, gains one word a caption line never ends on: "around".
+`data/never_end_words.json`, derived again by its script, holds the same words as before; only its count of read words moved.

@@ -712,7 +712,7 @@
    "UP045": 1
   },
   "src/release.py": {
-   "E501": 12,
+   "E501": 11,
    "UP017": 1
   },
   "src/release_info.py": {

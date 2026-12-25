@@ -933,7 +933,7 @@ def caption(cand: dict, max_len: int = 160) -> str:
 
 
 def best_first(cands: List[dict], keywords: Optional[List[str]] = None, place: Optional[dict] = None) -> List[dict]:
-    """Openly licensed before CC BY-SA (a video using a BY-SA image must itself be BY-SA), then most relevant
+    """Openly licensed before CC BY-SA (our edit of the pictures must then be offered as BY-SA), then most relevant
     (metadata, see relevance()), then usable 9:16 crop with a portrait/square bonus; ties keep search order."""
     from .credits import is_share_alike
     for c in cands:

@@ -740,7 +740,10 @@ def credit_carried(item: dict[str, Any], text: str, on_page: Any = None) -> bool
     if item["kind"] == "adapted":
         return any(line.strip() == ADAPTED_NOTICE or (line.startswith("📷") and line.rstrip().endswith(CREDIT_ADAPTED))
                    for line in text.splitlines())
-    return item["line"].strip() in {line.strip() for line in text.splitlines()}
+    lines = {line.strip() for line in text.splitlines()}
+    if item["kind"] == "share_alike":   # a post approved before rc92 posts as approved, with the earlier sentence
+        return any(notice in lines for notice in SHARE_ALIKE_NOTICES)
+    return item["line"].strip() in lines
 
 
 def incomplete_credit(item: dict[str, Any], regenerate: bool = True) -> str:
@@ -1010,6 +1013,27 @@ def _drop_superseded_music(text: str, required: list[dict[str, Any]]) -> str:
     return (text or "") if len(kept) == len(lines) else "\n".join(kept)
 
 
+def rewrite_share_alike(text: str, used: bool = True) -> str:
+    """`text` with the earlier share-alike sentence replaced by today's, in its place (rc92): whenever the credits of a
+    copy that is not approved yet are written. A copy that has both keeps today's. Without a share-alike picture in the
+    video (`used` False) neither sentence stays: nothing asks us to offer our edit."""
+    lines = (text or "").splitlines()
+    if not used:
+        kept = [line for line in lines if line.strip() not in SHARE_ALIKE_NOTICES]
+        return (text or "") if len(kept) == len(lines) else re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip("\n")
+    if not any(line.strip() == EARLIER_SHARE_ALIKE_NOTICE for line in lines):
+        return text or ""
+    has = any(line.strip() == SHARE_ALIKE_NOTICE for line in lines)
+    out = []
+    for line in lines:
+        if line.strip() == EARLIER_SHARE_ALIKE_NOTICE:
+            if has:
+                continue
+            line, has = SHARE_ALIKE_NOTICE, True
+        out.append(line)
+    return "\n".join(out)
+
+
 def _without_compact_lines(text: str) -> str:
     """`text` without its compact photo credit lines: they are the pipeline's own writing of the ledger's credits,
     written again, in the form that fits, each time the credits are."""
@@ -1056,6 +1080,10 @@ def add_provenance_attributions(payload, ledger, lookup=None):
     # first, so the line added below is not a second copy of an old one.
     rewrite_payload_credits(payload)
     required = required_credits(data, Path(ledger).parent)
+    used = any(item["kind"] == "share_alike" for item in required)
+    for field in CREDITED_TEXT_FIELDS:
+        if isinstance(payload.get(field), str):
+            payload[field] = rewrite_share_alike(payload[field], used)
     if not required:
         return payload
 
@@ -1489,7 +1517,14 @@ def generate_provenance_ledger(
 _ALLOWED = re.compile(r"^(public domain|pd\b|pd-|cc0|cc by \d)", re.IGNORECASE)
 # BY-SA 2.0 and later let an adaptation use a later version, so our videos use 4.0; 1.0 does not.
 _SHARE_ALIKE = re.compile(r"^cc by-sa [2-4]", re.IGNORECASE)
-SHARE_ALIKE_NOTICE = "🎬 This video is licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/"
+# What we offer under CC BY-SA 4.0 when a video uses a share-alike picture: our edit of the pictures, never the sound
+# (our providers' terms let us use the voice, music and effects, not pass them on under a wider licence) nor the
+# other photos, which keep their own licences (rc92, 2026-12-25). The sentence before it promised the whole video:
+# it is still recognised everywhere, and carries the credit of a post approved with it, but is never written again.
+SHARE_ALIKE_NOTICE = ("🎬 Our edit of the pictures: CC BY-SA 4.0, sound not included: "
+                      "https://creativecommons.org/licenses/by-sa/4.0/")
+EARLIER_SHARE_ALIKE_NOTICE = "🎬 This video is licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/"
+SHARE_ALIKE_NOTICES = (SHARE_ALIKE_NOTICE, EARLIER_SHARE_ALIKE_NOTICE)
 
 
 # A photo credit as asset_attribution writes it ("artist | title | licence | source URL | licence URL"), recognised
@@ -1504,14 +1539,15 @@ _COMPACT_SHAPE = re.compile(r"^(?:public domain|pd\b|pd-|cc0|cc by)[^|\n“]*\sh
 def is_attribution_line(line: str) -> bool:
     """A credit line the pipeline adds to public copy (image, footage, music, the share-alike notice).
     The notice is matched exactly, not by its emoji, so model-written text starting with 🎬 is not one."""
-    return (line.startswith(("📷", "🎥", "🎵")) or line.strip() in (SHARE_ALIKE_NOTICE, ADAPTED_NOTICE)
+    return (line.startswith(("📷", "🎥", "🎵")) or line.strip() in (*SHARE_ALIKE_NOTICES, ADAPTED_NOTICE)
             or bool(_CREDIT_SHAPE.match(line.strip())) or bool(_COMPACT_SHAPE.match(line.strip())))
 
 
 # rc91: a short caption's one credit line ("📷 A, B (CC BY / BY-SA, cropped). 🎵 C (CC BY, edited).
 # Credits: <address>"). The page it names holds the credits (src/short_caption.py); in a payload it is the
 # pipeline's own writing, never a credit by itself.
-_SHORT_LINE = re.compile(r"^(?:📷 .+ \(.+, cropped\)(?:\. 🎵 .+ \(.+, edited\))?|🎵 .+ \(.+, edited\))"
+_SHORT_LINE = re.compile(r"^(?:📷 .+ \(.+, cropped(?:; picture edit BY-SA 4\.0)?\)"
+                         r"(?:\. 🎵 .+ \(.+, edited\))?|🎵 .+ \(.+, edited\))"
                          r"(?:\. Credits: \S+)?$")
 
 
@@ -1537,7 +1573,7 @@ def is_credit_line(line: str) -> bool:
     from .beat_images import CREDIT_PREFIXES
     from .footage import CREDIT_PREFIX as FOOTAGE_PREFIX
     s = line.strip()
-    return (s in (SHARE_ALIKE_NOTICE, ADAPTED_NOTICE) or is_short_credit_line(s)
+    return (s in (*SHARE_ALIKE_NOTICES, ADAPTED_NOTICE) or is_short_credit_line(s)
             or s.startswith((*CREDIT_PREFIXES, FOOTAGE_PREFIX, "🎵 Music:"))
             or bool(_CREDIT_SHAPE.match(s)) or bool(_COMPACT_SHAPE.match(s)))
 
@@ -1669,7 +1705,8 @@ def rights_gap(rec: dict[str, Any]) -> str:
 
 
 def license_allowed(short_name: str, allow_share_alike: Optional[bool] = None) -> bool:
-    """PD / CC0 / CC BY by default. CC BY-SA only when IMAGES_ALLOW_SHARE_ALIKE is on (it binds the video)."""
+    """PD / CC0 / CC BY by default. CC BY-SA only when IMAGES_ALLOW_SHARE_ALIKE is on (our edit of the
+    pictures is then offered under it: SHARE_ALIKE_NOTICE)."""
     if allow_share_alike is None:
         from . import config
         allow_share_alike = config.IMAGES_ALLOW_SHARE_ALIKE

@@ -76,6 +76,7 @@ class Credit:
     music: list[str] = field(default_factory=list)                 # each track's creator; the page has the titles
     music_licences: list[str] = field(default_factory=list)
     problem: str = ""
+    our_edit: str = ""             # what we offer under the share-alike licence, when such a picture is used
 
     def __bool__(self) -> bool:
         return bool(self.people or self.unnamed or self.music)
@@ -102,7 +103,7 @@ class Credit:
             licences = " / ".join(self.licences)
             if self.licences[:2] == ["CC BY", "CC BY-SA"]:
                 licences = " / ".join(["CC BY / BY-SA", *self.licences[2:]])
-            parts.append(f"📷 {who}{more} ({licences}, cropped)")
+            parts.append(f"📷 {who}{more} ({licences}, cropped{self.our_edit})")
         if self.music:
             parts.append(f"🎵 {', '.join(self.music)} ({' / '.join(self.music_licences)}, edited)")
         return ". ".join(parts + ([f"Credits: {address}"] if address else []))
@@ -114,15 +115,24 @@ class Credit:
             line.strip() == self.line(extra, address) for extra in range(self.optional + 1))
 
 
-def credit_of(required: list[dict[str, Any]]) -> Credit:
+# The licence of our own edit, which the 2.0 and 3.0 share-alike licences want named with every copy (rc92). The page
+# has the whole sentence (credits_page.SHARE_ALIKE_WORDS). "Picture" leaves the sound out in the fewest characters.
+OUR_EDIT = "; picture edit BY-SA 4.0"
+
+
+def credit_of(required: list[dict[str, Any]], our_edit: str = OUR_EDIT) -> Credit:
     """The line's facts from the credits a post must carry (credits.required_credits' items). A public-domain or CC0
-    photo is among them only where its source asks for a credit, and is then named; the others stand on the page."""
+    photo is among them only where its source asks for a credit, and is then named; the others stand on the page.
+    `our_edit`: the words for our own edit when a share-alike picture is among them ("" for a card approved before the
+    line had them)."""
     from .credits import incomplete_credit, named_author, sanitise_credit_text
     out = Credit()
     people: dict[str, tuple[str, bool]] = {}
     licences: set[str] = set()
     for item in required:
         record = item.get("record") or {}
+        if item["kind"] == "share_alike":
+            out.our_edit = our_edit
         if item["kind"] not in ("image", "music"):
             continue
         lacking = incomplete_credit(item)

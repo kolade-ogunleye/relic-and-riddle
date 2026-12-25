@@ -875,7 +875,7 @@ REEL_PHOTO_HOLD_MAX = 6.0
 # Local AI upscaler for low-resolution stills (https://github.com/xinntao/Real-ESRGAN, portable Vulkan build).
 REALESRGAN_BIN = os.getenv("REALESRGAN_BIN", str(BASE_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe"))
 # Per-beat images searched on Wikimedia Commons during a run. CC BY-SA images are excluded by
-# default: share-alike asks that adaptations (the video) be released under the same licence.
+# default: share-alike asks that adaptations be offered under the same licence.
 BEAT_IMAGES_ENABLED = os.getenv("BEAT_IMAGES_ENABLED", "true").lower() in ("true", "1", "yes")
 # A found picture is looked at (a light vision call) before it is kept: the title and metadata checks let a
 # photograph of the wrong temple through (quality step 1, 2026-10-24). At most one call per kept candidate.
@@ -891,8 +891,9 @@ STILL_VISION_CHECK = os.getenv("STILL_VISION_CHECK", "true").lower() in ("true",
 FOOTAGE_ENABLED = os.getenv("FOOTAGE_ENABLED", "true").lower() in ("true", "1", "yes")
 FOOTAGE_MAX_SHARE = float(os.getenv("FOOTAGE_MAX_SHARE") or 0.4)
 FOOTAGE_MAX_MB = int(os.getenv("FOOTAGE_MAX_MB") or 600)  # per download (AI motion results)
-# One switch for every image path (fetch, upload, release). With it on, a video that uses a CC BY-SA
-# image is itself released under CC BY-SA 4.0 (the release gate requires that notice in the post).
+# One switch for every image path (fetch, upload, release). With it on, the post of a video that uses a CC BY-SA image
+# offers our edit of the pictures under CC BY-SA 4.0, the sound not included (credits.SHARE_ALIKE_NOTICE; the release
+# gate requires it): our voice and music providers' terms do not let us offer the sound (rc92, 2026-12-25).
 IMAGES_ALLOW_SHARE_ALIKE = (os.getenv("IMAGES_ALLOW_SHARE_ALIKE") or os.getenv("BEAT_IMAGES_ALLOW_SHARE_ALIKE") or "false").lower() in ("true", "1", "yes")
 BEAT_IMAGES_ALLOW_SHARE_ALIKE = IMAGES_ALLOW_SHARE_ALIKE  # earlier name
 CALLOUTS_ENABLED = (os.getenv("CALLOUTS_ENABLED") or "false").lower() in ("true", "1", "yes")

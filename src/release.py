@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import hold_advice, story_retired
-from .credits import (SHARE_ALIKE_NOTICE, asset_attribution, credit_line_problems, credit_present, credit_reach_problems,
+from .credits import (SHARE_ALIKE_NOTICE, SHARE_ALIKE_NOTICES, asset_attribution, credit_line_problems,
+                      credit_present, credit_reach_problems,
                       is_share_alike, required_credits, sha256_file)
 from .fact_evidence import fact_review_problem, fact_review_shown, human_review_shown, human_review_text
 from .delivery_profiles import get_delivery_profile
@@ -143,10 +144,17 @@ def write_release_report(run, dry_run=False):
         if len(unsafe) < len(problems):
             add("credit_phrases", False, [p for p in problems if p.startswith("banned phrase")], review=True)
         if any(is_share_alike(a.get("license", "")) for a in data["assets"]):
-            # ShareAlike: the adaptation (this video) must be offered under CC BY-SA 4.0, in the post itself.
-            add("share_alike_licence", SHARE_ALIKE_NOTICE in payload.get("caption", "") and
-                (not profile.requires_youtube_thumbnail or SHARE_ALIKE_NOTICE in payload.get("description", "")),
-                "A CC BY-SA image is used, so the post must state: " + SHARE_ALIKE_NOTICE)
+            # ShareAlike: our edit of the pictures must be offered under CC BY-SA 4.0, in the post itself. The sentence
+            # before rc92 offered the whole video, sound included: only a post approved with it may still state it.
+            accepted = SHARE_ALIKE_NOTICES if approved_before_posting(run) else (SHARE_ALIKE_NOTICE,)
+            stated = [payload.get("caption", "")] + (
+                [payload.get("description", "")] if profile.requires_youtube_thumbnail else [])
+            told = all(any(notice in text for notice in accepted) for text in stated)
+            earlier = not told and all(any(n in text for n in SHARE_ALIKE_NOTICES) for text in stated)
+            why = "A CC BY-SA image is used, so the post must state: " + SHARE_ALIKE_NOTICE
+            if earlier:
+                why += f" It has the earlier sentence, which promised the sound too. {hold_advice.FIT_WRITE}"
+            add("share_alike_licence", told, why)
         if profile.requires_youtube_thumbnail:
             missing_description = [asset_attribution(a) for a in data["assets"]
                 if not credit_present(a, payload.get("description", ""))]
@@ -279,6 +287,15 @@ def write_release_report(run, dry_run=False):
               "profile": profile.model_dump(), "status": status, "dry_run": dry_run, "checks": checks}
     _save_report(master.parent / "release_report.json", report)
     return report
+
+
+_APPROVED = ("approved", "scheduled", "publishing", "published", "publish_unknown")
+
+
+def approved_before_posting(run: dict) -> bool:
+    """Whether the gate looks at a run that is approved: its post is what was approved, word for word."""
+    from .publishable import APPROVED_COPY
+    return isinstance(run.get(APPROVED_COPY), dict) or run.get("status") in _APPROVED
 
 
 def monetised_targets(deep_dive: bool) -> list[str]:

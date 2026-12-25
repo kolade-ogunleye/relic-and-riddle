@@ -173,6 +173,23 @@ requeue the topics Queue shows as "its last run is over": rc88 does not know a r
   blur faces again in what they make. Resuming there a run made by rc91 can buy its motion clip again (one clip).
   `FACE_PRIVACY_ENABLED=false` in `.env` avoids both; rc91 ignores it, so it can be set before the install.
 
+**Share-alike posts and a rollback from rc92.** rc92 changed the sentence a post with a CC BY-SA picture carries: it offers
+our edit of the pictures, no longer the whole video with its sound. rc91 and rc89 know only the earlier sentence. After a
+rollback to either, a post approved on rc92 that uses such a picture is refused at its slot ("a licence credit is
+missing"), and Posting offers a new version. Nothing wrong is posted. Posts without such a picture, and posts approved
+before rc92, go out as before.
+
+- Before the rollback, list what is booked and would be refused. It only reads:
+
+  ```powershell
+  .\.venv\Scripts\python.exe main.py credits-pages share-alike
+  ```
+
+- Then choose for each one: post it from Posting before the rollback, or cancel its booking and let the older release make
+  a new version (**Make a new version**, a full run with its costs). Do not edit a caption back to the earlier sentence.
+- Coming back to rc92 needs nothing: a booking that is still there and was not refused posts as approved. One that was
+  refused stays blocked until **Book again** on Posting.
+
 After a rollback from rc91 to rc89, Story images are back for the episodes rc89 or rc90 made. The Story bookings rc91
 cancelled stay cancelled by themselves, but **Book again** or **Retry Reel** on such an episode books its Stories
 again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booking**) when they should not go out. An

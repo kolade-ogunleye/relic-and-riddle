@@ -122,7 +122,7 @@ def _fit(caption, credit, tags=PAYLOAD["hashtags"], title="The City Inside the H
 
 def test_the_line_names_the_photographers_the_licences_and_the_page():
     line = _credit().line(None, "credits.example.org/st/stone-city")
-    assert line == ("📷 Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA, cropped). Credits: "
+    assert line == ("📷 Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA, cropped; picture edit BY-SA 4.0). Credits: "
                     "credits.example.org/st/stone-city")
     assert "Old Museum" not in line                                                 # CC0: on the page only
     assert _credit([PHOTOS[3]]).line(None, "x") == ""                               # nothing asks for a line
@@ -132,8 +132,8 @@ def test_the_line_names_the_photographers_the_licences_and_the_page():
 
 def test_only_names_on_4_0_ever_give_way_and_they_are_counted():
     credit = _credit([*PHOTOS, photo(5, "Lena Hart")])
-    assert credit.line(0) == "📷 Ann Lee, Kim Oh and 2 more (CC BY / BY-SA, cropped)"
-    assert credit.line(1) == "📷 Ann Lee, Kim Oh, Sam Roe and 1 more (CC BY / BY-SA, cropped)"
+    assert credit.line(0) == "📷 Ann Lee, Kim Oh and 2 more (CC BY / BY-SA, cropped; picture edit BY-SA 4.0)"
+    assert credit.line(1) == "📷 Ann Lee, Kim Oh, Sam Roe and 1 more (CC BY / BY-SA, cropped; picture edit BY-SA 4.0)"
     unnamed = _credit([photo(1, "Unknown", "CC BY 3.0", BY + "3.0/")])
     assert "names no author" in unnamed.problem or "author" in unnamed.problem      # no line without the name
 
@@ -314,7 +314,7 @@ def test_a_name_taken_out_in_edit_text_comes_back(page_on, stone):
     """Edit text: the line sent back without a name is dropped, and written again from the ledger's credits."""
     from src.credits import keep_attribution, without_short_lines
     db, run_dir, payload = stone
-    for line in ("📷 Ann Lee, Sam Roe (CC BY / BY-SA, cropped)", "📷 Ann Lee (CC BY)",
+    for line in ("📷 Ann Lee, Sam Roe (CC BY / BY-SA, cropped; picture edit BY-SA 4.0)", "📷 Ann Lee (CC BY)",
                  f"📷 Ann Lee. Credits: {PAGE}"):
         edited = keep_attribution(payload["caption"], without_short_lines(f"New hook.\n\nWould you go?\n\n{line}"))
         assert line not in edited
@@ -875,7 +875,8 @@ def test_a_museum_credit_its_source_asks_for_stands_in_the_line(stone, web, page
     for text in (fields["caption"], fields["facebook_caption"]):
         assert text.endswith(f"📷 National Park Service (Public domain, cropped). Credits: {PAGE}")
     assert _credit([MUSEUM, *PHOTOS]).line(None) == (
-        "📷 National Park Service, Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA / Public domain, cropped)")
+        "📷 National Park Service, Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA / Public domain, cropped; "
+        "picture edit BY-SA 4.0)")
 
 
 def test_a_carousel_names_the_museum_too(stone, web, page_on, monkeypatch):

@@ -2472,6 +2472,7 @@ class MultiFormatGenerator:
                              # whole (about a third: a square one still fills a two-line slide's band)
     SIDE_LOSS = 0.45         # of a wide one's width, evenly from both sides: past it a panorama is drawn whole
     FOOT_LOSS, TOP_LOSS = 0.20, 0.10   # that loss: its foot first, then its top, at most this much, the rest its foot
+    SKY_EDGE, SKY_DRIFT = 16, 40   # plain_top for the band: soft cloud over a subject is plain too (more cut a top)
     ZONE_FULL = 0.88         # an upright one that comes this near the full width once its foot is given up fills it
     PAIR_BESIDE = 1.1        # two photographs this wide to high at most (their mean shape) stand side by side
     # Layout c8 round 8 (lander ruling on round 7, Gol Gumbaz 1793278143 s02): the archetypes whose stack lies outside
@@ -2596,10 +2597,11 @@ class MultiFormatGenerator:
         # the picture inside its own frame (a scan's border, a print's mount, a slide's black edge): no frame is drawn
         from . import photo_fitness as pf
         from .cover_design import plain_top
-        a, b, c, d = pf.analysis_of(Path(photo), clean).content_box
+        a, b, c, d = pf.mount_box(clean) or pf.analysis_of(Path(photo), clean).content_box
         if c - a < 8 or d - b < 8:
             a, b, c, d = 0, 0, W, h
-        form, (k, x, y), out = self.zone_window((c - a, d - b), plain_top(clean.crop((a, b, c, d))), zone, k_top, px)
+        plain = plain_top(clean.crop((a, b, c, d)), self.SKY_EDGE, self.SKY_DRIFT)
+        form, (k, x, y), out = self.zone_window((c - a, d - b), plain, zone, k_top, px)
         st = (k, x - a * k, y - b * k)
         return sr.Subject(subj.rec, out, sr.held_crop((W, h), out, *st), subj.rbox), st, clean, form
 
@@ -2609,10 +2611,10 @@ class MultiFormatGenerator:
 
         "fill": the photograph fills the zone from its own first row. What does not fit is lost at its foot (up to
         FOOT_LOSS), then at its top (up to TOP_LOSS; or what is plain there, `plain`: cover_design.plain_top), the rest
-        at its foot; a wide one's evenly at its sides. "upright": where that would take more than ZONE_LOSS of its
-        height, its foot gives up ZONE_LOSS and the rest, its top untouched, is set as large as the zone's height
-        allows from `k_top` down, or over the full width where it comes to ZONE_FULL of it. "whole": a panorama that
-        would lose more than SIDE_LOSS of its width. Measured on the 119 labelled subjects
+        at its foot; a wide one's evenly at its sides. Where that would take more than ZONE_LOSS of its height, all that
+        is plain at its top goes and ZONE_LOSS at its foot, and what remains, its first detail at `k_top`, fills the
+        zone where it comes to ZONE_FULL of the width at the zone's height; else it stands so in the middle: "upright".
+        "whole": a panorama that would lose more than SIDE_LOSS of its width. Measured on the 119 labelled subjects
         (docs/reviews/rc92-covers-2026-12-25/carousel.md): the crop centred on the median subject had cut the top of 87
         of them, the Colossi's heads with it."""
         W, h = size
@@ -2626,11 +2628,11 @@ class MultiFormatGenerator:
         if cut <= cls.ZONE_LOSS:
             top = min(cut, max(plain, min(cls.TOP_LOSS, cut - cls.FOOT_LOSS)))
             return "fill", (s, x0 + (cw - s * W) / 2, y0 - top * s * h), tuple(zone)
-        k = (y1 - k_top) / ((1 - cls.ZONE_LOSS) * h)
+        k = (y1 - k_top) / ((1 - cls.ZONE_LOSS - plain) * h)
         if k * W >= cls.ZONE_FULL * cw:
-            return "fill", (s, x0, y0), tuple(zone)
+            return "fill", (s, x0, min(y0, k_top - plain * s * h)), tuple(zone)
         x = x0 + (cw - k * W) / 2
-        return "upright", (k, x, k_top), (round(x), k_top, round(x + k * W), y1)
+        return "upright", (k, x, k_top - plain * k * h), (round(x), k_top, round(x + k * W), y1)
 
     def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None, ph: int | None = None) -> Image.Image:
         """Photo over ink: the photo (or two) across the top, fading into the ink panel the text sits on.

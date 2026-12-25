@@ -837,11 +837,12 @@ def upright(size):
     return size[0] <= UPRIGHT_MAX * size[1]
 
 
-def plain_top(source):
+def plain_top(source, edge=PLAIN_EDGE, drift=PLAIN_DRIFT):
     """The share (0-1) of the photograph's height, from its top edge, that holds nothing but an even field (a clear
     sky, bare paper, a studio ground): the room it may run up above the profile grid. Any edge in any column ends it, in
     brightness or in colour alone (a terracotta dome as bright as its sky), and so does a soft one: a row whose colour
-    moves by PLAIN_DRIFT within PLAIN_LAG rows. It reads pixels, never what or where the subject is."""
+    moves by `drift` within PLAIN_LAG rows. It reads pixels, never what or where the subject is. The carousel's band
+    passes a larger `edge` and `drift`, so soft cloud is even too (SKY_EDGE, SKY_DRIFT there)."""
     import numpy as np
     g = source.convert("RGB")
     g = np.asarray(g.resize((256, max(8, round(256 * g.height / g.width))), Image.Resampling.BOX), dtype=np.float32)
@@ -850,10 +851,10 @@ def plain_top(source):
         return np.abs(np.moveaxis(a, axis, 0)[lag:] - np.moveaxis(a, axis, 0)[:-lag]).max(axis=-1)
     n, lag = g.shape[0], min(PLAIN_LAG, g.shape[0] - 1)
     busy = np.zeros(n, dtype=bool)
-    busy[:-1] |= moved(g, 1, 0).max(axis=1) >= PLAIN_EDGE
-    busy |= moved(g, 1, 1).max(axis=0) >= PLAIN_EDGE
+    busy[:-1] |= moved(g, 1, 0).max(axis=1) >= edge
+    busy |= moved(g, 1, 1).max(axis=0) >= edge
     soft = _box_mean(g)                         # grain is no edge
-    busy[lag // 2:lag // 2 - lag] |= moved(soft, lag, 0).max(axis=1) >= PLAIN_DRIFT
+    busy[lag // 2:lag // 2 - lag] |= moved(soft, lag, 0).max(axis=1) >= drift
     first = np.flatnonzero(busy)
     rows = int(first[0]) if len(first) else 0     # a photograph with no edge at all says nothing about its room
     return max(0.0, rows / n - PLAIN_KEEP)

@@ -92,10 +92,11 @@ def test_the_zone_window_for_any_shape():
             assert x <= 0.5 and x + s * W >= 1439.5 and y <= top + 0.5 and y + s * H >= foot - 0.5   # no gap
             assert top - y <= max(t, GEN.TOP_LOSS) * s * H + 0.5               # what is plain at its top, or a tenth
             assert s * W * (1 - GEN.SIDE_LOSS) <= 1441
-            assert s * H * (1 - GEN.ZONE_LOSS) * GEN.ZONE_FULL <= foot - top + 1
+            assert s * H * (1 - GEN.ZONE_LOSS - t) * GEN.ZONE_FULL <= foot - top + 1
         elif form == "upright":
-            assert y == y0 == k_top and y1 == foot and s * W < GEN.ZONE_FULL * 1440
-            assert (y1 - y0) / (s * H) == pytest.approx(1 - GEN.ZONE_LOSS, abs=0.01)
+            assert y0 == k_top and y1 == foot and s * W < GEN.ZONE_FULL * 1440
+            assert y0 - y == pytest.approx(t * s * H, abs=1)                    # what is plain, and no more
+            assert (y1 - y0) / (s * H) == pytest.approx(1 - GEN.ZONE_LOSS - t, abs=0.01)
         else:                                                                  # a panorama
             assert (x0, x1) == (0, 1440) and y0 >= top and abs((y1 - y0) - s * H) <= 1
 
@@ -123,3 +124,41 @@ def test_a_trusted_subject_is_held_whole(tmp_path, monkeypatch):
         assert held is not None and held[3] == "subject"
         s, _x, y = held[1]
         assert y + box[1] * 2000 * s >= 182 and y + box[3] * 2000 * s <= 1067 - PX(GEN.HELD_FADE) + 1
+
+
+def _sky(path, size, cloud, seed=9):
+    """An upright photograph whose top `cloud` share is soft cloud: slow swells of grey, no edge."""
+    w, h = size
+    im = Image.open(_photo(path, size, seed)).convert("RGB")
+    n = round(h * cloud)
+    swell = Image.fromarray(np.random.default_rng(seed).integers(150, 190, (5, 4, 3), dtype=np.uint8))
+    im.paste(swell.resize((w, n), Image.Resampling.BICUBIC), (0, 0))
+    im.save(path, quality=95)
+    return path
+
+
+def test_an_empty_top_goes_and_the_photograph_grows(tmp_path):
+    """Operator ruling, 2026-12-25: "The Riddle of Borobudur" stood smaller than it had, under a wide cloudy sky."""
+    zone, shown = (0, 151, 1440, 1067), {}
+    for cloud in (0.0, 0.2):
+        p = _sky(tmp_path / f"{cloud}.jpg", (1500, 2000), cloud) if cloud else _photo(tmp_path / "0.jpg", (1500, 2000))
+        subj, (s, _x, y), clean, form = GEN()._zone_photo(p, zone, 183, PX)
+        shown[cloud] = (form, subj.out_box[2] - subj.out_box[0])
+        assert y + cloud * 2000 * s >= 182                                      # the first detail stands clear
+    assert shown[0.0][0] == "upright" and shown[0.2] == ("fill", 1440) and shown[0.0][1] < 1440
+
+
+def test_a_print_is_taken_off_its_even_mount_and_an_object_is_not_cut_from_its_ground(tmp_path):
+    from PIL import ImageDraw
+
+    from src.photo_fitness import mount_box
+    sheet = Image.new("RGB", (1500, 2200), (244, 240, 230))
+    sheet.paste(Image.open(_photo(tmp_path / "print.png", (760, 900))), (370, 560))
+    sheet.save(tmp_path / "sheet.png")
+    a, b, c, d = mount_box(sheet)
+    assert 370 <= a <= 385 and 560 <= b <= 575 and 1115 <= c <= 1130 and 1445 <= d <= 1460
+    subj, (s, _x, _y), _clean, _form = GEN()._zone_photo(tmp_path / "sheet.png", (0, 151, 1440, 1067), 183, PX)
+    assert (subj.out_box[2] - subj.out_box[0]) >= 740 * s and s > 1                # the print, not its sheet
+    skull = Image.new("RGB", (1500, 2200), (244, 240, 230))
+    ImageDraw.Draw(skull).ellipse((370, 560, 1130, 1460), fill=(120, 100, 80))
+    assert mount_box(skull) is None and mount_box(Image.open(tmp_path / "print.png")) is None

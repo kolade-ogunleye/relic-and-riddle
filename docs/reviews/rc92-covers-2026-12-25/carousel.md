@@ -24,9 +24,12 @@ older drawing.)
 
 - **Photograph** (`zone_window`): fills the band. What does not fit is lost at the foot, up to 20 % of its height, then at
   the top, up to 10 %, then at the foot again, 37 % in all, so that a square photograph fills a two-line slide.
-- **Upright photograph** that would lose more: 37 % goes at its foot, nothing at its top, and the rest is as large as the
-  band is high; where that comes to 88 % of the full width it fills it. Of the 48 such photographs with a labelled subject
-  most are now 60 to 79 % of the slide's width on a two-line slide (they were a third to a half when shown whole).
+- **Upright photograph** that would lose more: what is plain at its top goes (clear or softly clouded sky, a bare wall,
+  black: `plain_top` with SKY_EDGE and SKY_DRIFT), then 37 % at its foot, and the rest is as large as the band is high, its
+  first detail clear of the header; where that comes to 88 % of the full width it fills it. A subject's own top is never
+  given up for size: the gate of "Three Sacred Tiers" starts at the photograph's edge and stays 68 % wide.
+- **A print on a mount**: the even sheet round it is cut on all four sides (`photo_fitness.mount_box`: a rectangle with four
+  straight sides in one even field). In the 738 photographs of the pools it finds two, both rightly.
 - A wide one loses its sides evenly; a panorama that would lose over 45 % of its width is shown whole.
 - A trusted subject box is held whole, foot included, at the largest scale that holds it.
 - **Two photographs**: side by side where their mean shape is 1.1 or under, their tops kept; else one over the other over
@@ -37,17 +40,19 @@ older drawing.)
 
 ## Measured on the 119 photographs with a labelled subject
 
-| Slide | Top of the subject cut before | after | Subject visible before | after | At least 90 % visible before | after |
-|---|---|---|---|---|---|---|
-| Instagram, two-line | 87 | 9 | 62 % | 75 % | 21 | 41 |
-| Instagram, one-line | 74 | 7 | 69 % | 78 % | 34 | 50 |
-| Facebook, two-line | 76 | 9 | 68 % | 76 % | 33 | 43 |
-| Facebook, one-line | 67 | 7 | 71 % | 79 % | 34 | 50 |
-| Facebook, two-line, in its collage | 95 | 39 | 58 % | 71 % | 18 | 27 |
+Before is the band as shipped, last the first version of this rule (nothing given up at the top), now the final one.
 
-Calculated from the labels. "Cut" is more than 3 % of the subject's height at its top; of the 9 on Instagram none loses
-more than 10 %, where 71 of the 87 did. What is lost now is lost at the foot: shown whole, the upright photographs had 92 %
-of the subject visible on the first line, at a third to a half of the width.
+| Slide | Top of the subject cut: before, last, now | Photo width of the slide, mean: before, last, now | Subject visible, mean: before, last, now |
+|---|---|---|---|
+| Instagram, two-line | 87, 9, 9 | 100 %, 86 %, 87 % | 62 %, 78 %, 78 % |
+| Instagram, one-line | 74, 7, 7 | 100 %, 93 %, 94 % | 69 %, 80 %, 80 % |
+| Facebook, two-line | 76, 9, 9 | 100 %, 82 %, 83 % | 68 %, 79 %, 79 % |
+| Facebook, one-line | 67, 7, 7 | 100 %, 88 %, 89 % | 71 %, 81 %, 81 % |
+
+Calculated from the labels, no slide drawn. "Cut" is more than 3 % of the subject's height at its top; no photograph is newly
+cut. SKY_EDGE and SKY_DRIFT are the loosest pair that holds this: the next step (20, 40) cuts one more. The means move
+little because few of the labelled photographs have a plain top; the slides that do gain much, as `carousel-plain-top.jpg`
+shows (before, last, now).
 
 ## Approved carousels
 
@@ -60,11 +65,12 @@ nobody has previewed has no drawing and is drawn in the new layout.
 1: a scanned sheet's edge showed over a painting whose figures sank into the fade: the frame is left out and up to a
 tenth is lost at the top. 2: a panorama as a thin strip: it fills the band. 3: whole photographs hung in mid-band with a
 hard foot: they stand on the soft edge; the diagram ran under its kicker. 4: whole uprights were small insets again and
-two wide photographs left half the band empty: the rules above. 5: nothing found but the points below.
+two wide photographs left half the band empty: the rules above. 5: photographs with an
+empty top were smaller than before the change: the plain top and the mount go. 6: nothing found but the points below.
 
 ## Weak slides that remain
 
-- An upright photograph still has some ink beside it, and loses a standing figure's legs; a small print on a wide mount
-  stays small. A reviewed subject box would settle both.
+- An upright photograph still has some ink beside it, and loses a standing figure's legs. A reviewed subject box
+  would settle it.
 - A very narrow photograph (a window, 0.23 to 0.33) stays a third of the width or less.
 - Facebook's collage still cuts the top 180 px of a photograph that starts at the slide's top.

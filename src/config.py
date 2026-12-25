@@ -334,8 +334,8 @@ CREDITS_PAGE_BASE_URL = (os.getenv("CREDITS_PAGE_BASE_URL") or "").strip().rstri
 # printed on every page, exactly as it is: how to ask for a correction. Empty: no such line, never another address
 CREDITS_CONTACT = (os.getenv("CREDITS_CONTACT") or "").strip()
 # One site may serve several channels: this one's section of it (<base>/<channel slug>/<episode>) and its shown name
-CREDITS_PAGE_CHANNEL_SLUG = (os.getenv("CREDITS_PAGE_CHANNEL_SLUG") or "").strip().strip("/")
-CREDITS_PAGE_CHANNEL_NAME = (os.getenv("CREDITS_PAGE_CHANNEL_NAME") or "").strip()
+CREDITS_PAGE_CHANNEL_SLUG = (os.getenv("CREDITS_PAGE_CHANNEL_SLUG") or "rr").strip().strip("/")
+CREDITS_PAGE_CHANNEL_NAME = (os.getenv("CREDITS_PAGE_CHANNEL_NAME") or "Relic & Riddle").strip()
 CREDITS_PAGE_GIT_REMOTE = (os.getenv("CREDITS_PAGE_GIT_REMOTE") or "").strip()
 CREDITS_PAGE_GIT_BRANCH = (os.getenv("CREDITS_PAGE_GIT_BRANCH") or "pages").strip()
 CREDITS_PAGE_DEPLOY_KEY = (os.getenv("CREDITS_PAGE_DEPLOY_KEY") or "").strip()       # a path, never the key itself

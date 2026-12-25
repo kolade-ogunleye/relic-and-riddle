@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from src import config, publishable, short_caption  # noqa: E402
 
 config.CREDITS_PAGE_BASE_URL = "https://getbestcontent.github.io"
-config.CREDITS_PAGE_CHANNEL_SLUG, config.CREDITS_PAGE_CHANNEL_NAME = "relic-and-riddle", "Relic & Riddle"
+config.CREDITS_PAGE_CHANNEL_SLUG, config.CREDITS_PAGE_CHANNEL_NAME = "rr", "Relic & Riddle"
 config.CREDITS_CONTACT = "https://example.org/contact"
 
 

@@ -1731,11 +1731,11 @@ _CAPTION_LENGTHS = (
     ("Then one genuine question to the audience. Then the hashtags",
      "Then one genuine question to the audience of at most 50 characters. Then the hashtags"),
     ("Under 1,600 characters.", "Name the subject in "
-     "the words of the caption, not only in a hashtag. At most 245 characters in all with the hashtags (one sentence "
-     "when two would pass that): the credit line, about 150, is added to it."),
+     "the words of the caption, not only in a hashtag. At most 260 characters in all with the hashtags (one sentence "
+     "when two would pass that): the credit line, about 140, is added to it."),
     ("one fresh detail, one question, then the same hashtags.",
      "one fresh detail in one short sentence, one question of at most 50 characters, then the same hashtags."),
-    ("Under 800 characters.", "At most 245 characters in all with the hashtags."),
+    ("Under 800 characters.", "At most 260 characters in all with the hashtags."),
     ("- hashtags: 3-5 (Instagram allows at most 5), each", "- hashtags: exactly 3, the most specific first, each"),
 )
 

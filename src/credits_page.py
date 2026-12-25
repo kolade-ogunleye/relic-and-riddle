@@ -285,8 +285,9 @@ def _credit_html(entry: dict[str, str]) -> str:
 def page_html(episode: dict[str, Any]) -> str:
     """An episode's page from its record: a section for each version, newest first, each one complete."""
     channel = _e(config.CREDITS_PAGE_CHANNEL_NAME)
-    main = [f'<p><a href="../">{channel}: all episodes</a></p>\n<h1>Credits: {_e(episode["title"])}</h1>\n'
-            "<p>The photos and music of this episode's posts, with their authors and licences.</p>\n"]
+    main = [f'<h1>{channel}: {_e(episode["title"])}</h1>\n'   # first: a caption's short address names neither
+            "<p>Credits: the photos and music of this episode's posts, with their authors and licences.</p>\n"
+            f'<p><a href="../">{channel}: all episodes</a></p>\n']
     for version in episode["versions"]:
         main.append(f'<section id="{_e(version["id"])}">\n<h2>Version of {_e(version["date"] or "an unrecorded date")}'
                     "</h2>\n")

@@ -44,7 +44,7 @@ PAYLOAD = {"topic_id": "stone_city", "title": "The City Inside the Hill", "capti
 
 @pytest.fixture
 def page_on(monkeypatch, tmp_path):
-    for name, value in {"CREDITS_PAGE_BASE_URL": BASE, "CREDITS_PAGE_CHANNEL_SLUG": "stone-channel",
+    for name, value in {"CREDITS_PAGE_BASE_URL": BASE, "CREDITS_PAGE_CHANNEL_SLUG": "st",
                         "CREDITS_PAGE_CHANNEL_NAME": "Stone & Co", "CREDITS_CONTACT": "https://example.org/contact",
                         "CREDITS_PAGE_GIT_REMOTE": "", "CREDITS_SITE_DIR": tmp_path / "host" / "credits-site"}.items():
         monkeypatch.setattr(config, name, value, raising=False)
@@ -117,13 +117,13 @@ def _credit(photos=PHOTOS, tracks=(), tmp_path=None):
 
 def _fit(caption, credit, tags=PAYLOAD["hashtags"], title="The City Inside the Hill"):
     from src.short_caption import fit, reel_texts
-    return fit(caption, tags, credit, "credits.example.org/stone-channel/stone-city", reel_texts(title))
+    return fit(caption, tags, credit, "credits.example.org/st/stone-city", reel_texts(title))
 
 
 def test_the_line_names_the_photographers_the_licences_and_the_page():
-    line = _credit().line(None, "credits.example.org/stone-channel/stone-city")
+    line = _credit().line(None, "credits.example.org/st/stone-city")
     assert line == ("📷 Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA, cropped). Credits: "
-                    "credits.example.org/stone-channel/stone-city")
+                    "credits.example.org/st/stone-city")
     assert "Old Museum" not in line                                                 # CC0: on the page only
     assert _credit([PHOTOS[3]]).line(None, "x") == ""                               # nothing asks for a line
     assert _credit([PHOTOS[3]], [TRACK]).line(None, "x/y") == (
@@ -208,7 +208,7 @@ def test_what_gives_way_goes_in_order_and_never_in_the_middle():
     assert seen.index((1, 2, True)) > seen.index((1, 3, True)) and not seen[-1][2]    # then the second sentence
 
 
-PAGE = "credits.example.org/stone-channel/stone-city"
+PAGE = "credits.example.org/st/stone-city"
 SIX = [photo(n, f"Photographer Number {n:02d}", url=BY + "4.0/") for n in range(5, 11)]
 TIGHT = ("Ancient skull surgery was far more sophisticated than we imagine. 🌿\n\nAcross Peru, trepanations appear to "
          "have been most common in regions where weapons capable of producing skull fractures were utilized. Would "
@@ -231,12 +231,12 @@ def test_a_tight_caption_keeps_the_sentence_and_the_names_that_must_stand(photos
 def test_the_last_name_goes_before_the_sentence_and_hook_plus_question_comes_last():
     credit = _credit(SIX)
     assert credit.line(0, PAGE) == f"📷 6 photographers (CC BY, cropped). Credits: {PAGE}"
-    tighter = TIGHT.replace("have been most common", "have been by far the very most common ones")
-    text = _fit(tighter, credit).texts["reel.facebook_caption"]
-    assert "Across Peru" in text and "📷 6 photographers (" in text
-    long = TIGHT.replace("were utilized", "were utilized over the many centuries that the practice lasted there")
-    said = _said(_fit(long, credit).texts["reel.facebook_caption"])
-    assert "Across Peru" not in said and said.endswith("stone blade? 🏺")
+    seen = []
+    for n in range(0, 90, 3):   # a sentence that grows
+        text = _fit(TIGHT.replace("were utilized", "were utilized" + " x" * n), credit).texts["reel.facebook_caption"]
+        seen.append(("Across Peru" in text, "📷 6 photographers (" in text))
+        assert _said(text).endswith("stone blade? 🏺")
+    assert list(dict.fromkeys(seen)) == [(True, False), (True, True), (False, False)]
 
 
 GUMBAZ = {"id": "g", "title": "The Whispering Gallery of Gol Gumbaz", "location": {"name": "Bijapur"}}
@@ -368,6 +368,8 @@ def test_a_page_holds_each_credit_whole_and_reads_back(page_on, tmp_path):
     assert not re.search(r'(?:src|@import|url\()\s*=?\s*["\'(]?https?:', text)       # nothing loaded from elsewhere
     assert 'name="viewport"' in text and "How to ask for a correction" in text and "https://example.org/contact" in text
     assert "run_a" not in text
+    first = re.sub(r"<[^>]+>", "", text.split("<main>")[1]).strip().split("\n")[0]
+    assert first == "Stone &amp; Co: Stone &lt;City&gt;"                             # whose page it is, before all else
 
 
 def test_the_contact_is_printed_exactly_as_configured_and_never_replaced(page_on, monkeypatch):
@@ -416,10 +418,11 @@ def test_slugs_are_short_stable_and_never_shared(page_on, tmp_path):
     assert first != other and all(re.fullmatch(r"ancient-persian-[0-9a-f]{4}", s) for s in (first, other))
     assert len(first) <= page_on.SLUG_MAX
     assert page_on.slug_for(long) == first and page_on.slug_for(long + "_two") == other
-    assert page_on.slug_for("stone_city") == "stone-city"                             # a name that fits is itself
+    for fits in ("stone_city", "unfinished_obelisk_aswan"):   # up to 24 characters: itself, no digest
+        assert page_on.slug_for(fits) == fits.replace("_", "-")
     (section / "monte-alban").mkdir()                                                 # a folder that is not a page
     assert page_on.slug_for("monte_alban") == "monte-alban-2"
-    assert page_on.address_of("monte-alban") == BASE + "/stone-channel/monte-alban"
+    assert page_on.address_of("monte-alban") == BASE + "/st/monte-alban"
 
 
 def test_another_version_joins_the_page_and_a_posted_one_stays(page_on, stone):
@@ -473,7 +476,7 @@ def test_a_push_touches_this_channels_section_only_under_a_neutral_name(remote, 
     slug, = _publish(page_on, stone[0])
     assert slug == "stone-city"
     changed = _git("--git-dir", str(bare), "show", "--name-only", "--format=%an <%ae>|%cn <%ce>", "pages").split()
-    assert all(p.startswith("stone-channel/") for p in changed if "/" in p and "|" not in p)
+    assert all(p.startswith("st/") for p in changed if "/" in p and "|" not in p)
     who = _git("--git-dir", str(bare), "log", "-1", "--format=%an %ae %cn %ce", "pages").strip()
     assert who == " ".join([config.CREDITS_PAGE_COMMIT_NAME, config.CREDITS_PAGE_COMMIT_EMAIL] * 2)
     assert _on(bare, "index.html") == "root, kept by hand" and _on(bare, "other-channel/index.html") == "theirs"
@@ -497,7 +500,7 @@ def test_a_push_another_channel_overtook_is_made_again_never_forced(remote, page
     monkeypatch.setattr(page_on, "_git", racing)
     _publish(page_on, stone[0])
     assert overtaken and _on(bare, "other-channel/new.html") == "theirs, just now"     # theirs is kept
-    assert "Ann Lee" in _on(bare, "stone-channel/stone-city/index.html")
+    assert "Ann Lee" in _on(bare, "st/stone-city/index.html")
 
 
 def test_no_key_path_in_what_a_failed_push_says(page_on, stone, monkeypatch, tmp_path):
@@ -529,7 +532,7 @@ def test_the_page_is_read_over_https_on_its_own_host(page_on, monkeypatch):
         asked.append(url)
         return answers[url]
     monkeypatch.setattr(page_on.requests, "get", get)
-    address = BASE + "/stone-channel/stone-city"
+    address = BASE + "/st/stone-city"
     answers.update({address: _Answer(301, location=address + "/"), address + "/": _Answer(body="é".encode())})
     assert page_on._fetch(address) == "é" and asked == [address, address + "/"]
     for bad in ("http://credits.example.org/x/", "https://elsewhere.example/x/"):
@@ -570,7 +573,7 @@ def test_an_approved_post_goes_out_short_only_while_its_page_is_live_and_complet
     assert fields["first_comment"] == PAYLOAD["first_comment"]
     assert env["credits"]["form"] == "short" and env["metadata"]["caption"] == short["reel.caption"]
     json.dumps(env)
-    address = BASE + "/stone-channel/stone-city"
+    address = BASE + "/st/stone-city"
     web[address] = web[address].replace("Kim Oh", "Kim")                              # the live page loses a credit
     fields, env = sent()
     assert fields["caption"] == full["reel.caption"] and "does not hold" in env["credits"]["why"]
@@ -615,7 +618,7 @@ def test_the_gate_reads_the_page_and_not_the_line_alone(stone, page_on, tmp_path
     from src.short_caption import OnPage, credit_of
     data = json.loads((stone[1] / "provenance.json").read_text(encoding="utf-8"))
     required = required_credits(data)
-    credit, address = credit_of(required), BASE + "/stone-channel/stone-city"
+    credit, address = credit_of(required), BASE + "/st/stone-city"
     text = "Hook.\n\n" + credit.line(None, page_on.printed(address))
     whole = page_on.page_html({"title": "S", "versions": [page_on.record_of("run_stone", stone[1])]})
     good = OnPage(page_on.Page.read(address, whole, "run_stone"), credit, address)
@@ -693,7 +696,7 @@ def test_a_carousel_and_the_gallery_credit_their_own_slides(stone, web, page_on,
     _serve(web, page_on)
     assert post() == "published"
     ig, fb = sent[-1].by_platform["instagram"], sent[-1].by_platform["facebook"]
-    address = "credits.example.org/stone-channel/stone-city"
+    address = "credits.example.org/st/stone-city"
     line = f"📷 Deck Only, Sam Roe (CC BY, cropped). Credits: {address}"
     assert ig.endswith(line) and fb.endswith(line) and "Ann Lee" not in ig + fb and ig != fb
     page_on._CACHE.clear()
@@ -758,7 +761,7 @@ def test_the_posts_tab_shows_the_length_the_line_and_the_page(stone, page_on, mo
     text = "\n".join(short_caption_lines(posted))
     fb = posted["short_copy"]["copy"]["reel.facebook_caption"]
     assert f"Facebook Reel, caption {count(fb)} of 400\n{fb}" in text
-    assert f"Credits page: {BASE}/stone-channel/stone-city" in text and "are posted instead" in text
+    assert f"Credits page: {BASE}/st/stone-city" in text and "are posted instead" in text
     assert "Short captions" in _also_posted(posted, posted["copy"])[0]
     assert not any("Short captions" in i for i in _also_posted(posted, posted["copy"], short_captions=False))
     posted["short_copy"]["over"] = ["reel.facebook_caption"]
@@ -777,7 +780,7 @@ def test_the_release_report_names_the_page_and_holds_nothing_for_it(stone, page_
 
 def test_an_edit_sent_back_with_the_short_line_is_stored_without_it():
     from src.credits import credit_line_problems, is_credit_line, keep_attribution, without_short_lines
-    line = _credit().line(None, "credits.example.org/stone-channel/stone-city")
+    line = _credit().line(None, "credits.example.org/st/stone-city")
     old = "Old.\n\n📷 Ann Lee | T | CC BY 2.0 | https://a.example/1 | https://b.example/2"
     assert without_short_lines(f"New words.\n\n{line}") == "New words." and is_credit_line(line)
     assert keep_attribution(old, without_short_lines(f"New words.\n\n{line}")).count("📷") == 1
@@ -792,11 +795,11 @@ def test_backfill_writes_files_and_pushes_only_when_told(stone, remote, page_on,
     assert main.credits_pages_command(db, "backfill", [], None, False) == 1            # says where, or --push
     assert main.credits_pages_command(db, "backfill", [], out, False) == 0
     assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
-        "stone-channel/index.html", "stone-channel/stone-city/credits.json", "stone-channel/stone-city/index.html"]
+        "st/index.html", "st/stone-city/credits.json", "st/stone-city/index.html"]
     with pytest.raises(subprocess.CalledProcessError):
-        _on(bare, "stone-channel/index.html")
+        _on(bare, "st/index.html")
     assert main.credits_pages_command(db, "backfill", ["run_stone"], None, True) == 0
-    assert "Ann Lee" in _on(bare, "stone-channel/stone-city/index.html")
+    assert "Ann Lee" in _on(bare, "st/stone-city/index.html")
     capsys.readouterr()
 
 
@@ -893,7 +896,7 @@ def test_a_page_that_comes_slowly_is_given_up(page_on, monkeypatch):
     monkeypatch.setattr(page_on.requests, "get", lambda url, **kw: Drip())
     monkeypatch.setattr(page_on.time, "monotonic", lambda: clock[0])
     with pytest.raises(page_on.PageProblem, match="too slowly"):
-        page_on._fetch(BASE + "/stone-channel/x")
+        page_on._fetch(BASE + "/st/x")
     assert clock[0] < 60
 
 

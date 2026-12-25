@@ -365,22 +365,8 @@ def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
     assert "aqueduct" in got[0]["categories"]
 
 
-def test_art_institute_takes_public_domain_artworks_through_iiif(monkeypatch):
-    seen = []
-    _replies(monkeypatch, {"api.artic.edu": {"config": {"iiif_url": "https://www.artic.edu/iiif/2"}, "data": [
-        {"id": 1, "title": "View of the Aqueduct", "image_id": "abc", "is_public_domain": True, "date_start": 1820,
-         "artist_display": "Hubert Robert", "date_display": "1820"},
-        {"id": 2, "title": "Modern print", "image_id": "def", "is_public_domain": False},
-        {"id": 3, "title": "No image", "image_id": None, "is_public_domain": True}]}}, seen)
-    [got] = ms.artic_search("aqueduct")
-    assert got["download_url"] == "https://www.artic.edu/iiif/2/abc/full/843,/0/default.jpg"
-    assert got["license"] == "CC0" and got["year"] == 1820 and got["source_url"].endswith("/artworks/1")
-    assert seen[0][1]["query[term][is_public_domain]"] == "true" and "AIC-User-Agent" in seen[0][2]
-
-
 def test_the_further_sources_are_off_until_enabled(monkeypatch):
-    for flag in ("MUSEUM_OPENVERSE_ENABLED", "MUSEUM_ARTIC_ENABLED"):
-        assert getattr(config, flag) is False
+    assert config.MUSEUM_OPENVERSE_ENABLED is False
     monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
     monkeypatch.setattr(config, "EUROPEANA_API_KEY", "")
     assert ms.line_sources() == ("met", "nasa")
@@ -389,8 +375,6 @@ def test_the_further_sources_are_off_until_enabled(monkeypatch):
         monkeypatch.setitem(ms.SOURCES, name, lambda q, limit=12, n=name: asked.append(n) or [])
     ms.search_all("x", [])
     assert asked == [*ms.BASE_SOURCES]
-    monkeypatch.setattr(config, "MUSEUM_ARTIC_ENABLED", True)
-    assert ms.line_sources() == ("met", "nasa", "artic")
 
 
 def test_cached_search_runs_new_sources_through_the_licence_and_keyword_filters(monkeypatch, tmp_path):
@@ -408,8 +392,7 @@ def test_cached_search_runs_new_sources_through_the_licence_and_keyword_filters(
 def test_new_hosts_are_on_the_download_allow_list():
     from src.footage import _host_allowed
     assert _host_allowed("live.staticflickr.com", "openverse") and _host_allowed("upload.wikimedia.org", "openverse")
-    assert _host_allowed("www.artic.edu", "artic")
-    assert not _host_allowed("staticflickr.com.evil.net", "openverse") and not _host_allowed("artic.edu.evil", "artic")
+    assert not _host_allowed("staticflickr.com.evil.net", "openverse")
 
 
 def test_the_video_check_is_told_a_beat_is_a_detail_crop(tmp_path):

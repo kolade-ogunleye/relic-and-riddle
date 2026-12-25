@@ -22,7 +22,6 @@ it is called, and must be checked live before it is enabled:
 
   - Openverse (api.openverse.org): CC0, public-domain mark, CC BY (and CC BY-SA where allowed) only; the file must
     be on a host footage.ALLOWED_HOSTS["openverse"] lists.
-  - Art Institute of Chicago (api.artic.edu): is_public_domain artworks only (CC0), images from its IIIF server.
   - The US National Archives catalog is not included: its catalog API (v2) is understood to need an API key
     (not verified from its documentation here), and the brief was to skip a source that needs one.
 
@@ -58,8 +57,6 @@ NASA = "https://images-api.nasa.gov"
 SI = "https://api.si.edu/openaccess/api/v1.0/search"
 EUROPEANA = "https://api.europeana.eu/record/v2/search.json"
 OPENVERSE = "https://api.openverse.org/v1/images/"
-ARTIC = "https://api.artic.edu/api/v1/artworks/search"
-ARTIC_IIIF = "https://www.artic.edu/iiif/2"
 PAUSE = 1.0
 _last_request = 0.0
 OBJECT_FAILURES = 2   # consecutive per-object requests (The Met's objects, NASA's assets) that fail a source
@@ -598,37 +595,8 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
-ARTIC_WIDTH = 843   # the IIIF width the Art Institute documents as always available (larger may be refused)
-
-
-def artic_search(query: str, limit: int = 12) -> list[dict]:
-    """UNVERIFIED (api.artic.edu could not be fetched on 2026-11-02): GET /api/v1/artworks/search with q,
-    query[term][is_public_domain]=true, fields, limit; the answer's config.iiif_url and each artwork's image_id make
-    <iiif_url>/<image_id>/full/843,/0/default.jpg. Public-domain artworks' images are CC0. The AIC-User-Agent header
-    names the client, as the Art Institute asks."""
-    fields = "id,title,image_id,artist_display,date_start,date_display,place_of_origin,medium_display,is_public_domain,term_titles"
-    found = _get(ARTIC, {"q": query, "query[term][is_public_domain]": "true", "fields": fields, "limit": limit},
-                 headers={"AIC-User-Agent": HEADERS.get("User-Agent", "relic-and-riddle")})
-    iiif = str(((found or {}).get("config") or {}).get("iiif_url") or ARTIC_IIIF).rstrip("/")
-    out = []
-    for a in (found or {}).get("data") or []:
-        if not isinstance(a, dict) or a.get("is_public_domain") is not True or not a.get("image_id"):
-            continue
-        url = f"{iiif}/{a['image_id']}/full/{ARTIC_WIDTH},/0/default.jpg"
-        if not _file_allowed(url, "artic"):
-            continue
-        desc = ", ".join(str(x) for x in (a.get("date_display"), a.get("place_of_origin"), a.get("medium_display")) if x)
-        out.append(_candidate(
-            title=f"{a.get('title') or 'Artwork'} (Art Institute of Chicago {a.get('id')})"[:200], download_url=url,
-            source_url=f"https://www.artic.edu/artworks/{a.get('id')}", artist=a.get("artist_display") or "Art Institute of Chicago",
-            license="CC0", license_url="https://creativecommons.org/publicdomain/zero/1.0/",
-            year=a.get("date_start") if isinstance(a.get("date_start"), int) else None,
-            description=desc[:400], categories=[str(t) for t in a.get("term_titles") or []][:10], provider="artic"))
-    return out
-
-
 SOURCES = {"met": met_search, "nasa": nasa_search, "smithsonian": smithsonian_search, "europeana": europeana_search,
-           "openverse": openverse_search, "artic": artic_search}
+           "openverse": openverse_search}
 BASE_SOURCES = ("met", "nasa", "smithsonian", "europeana")   # the topic pool's sources before 2026-11-02
 
 
@@ -643,9 +611,8 @@ def pool_sources(documentary: bool = False) -> tuple | None:
 
 
 def extra_sources() -> tuple:
-    """The further sources the operator has enabled (config MUSEUM_*_ENABLED), in order."""
-    return tuple(name for name, flag in (("openverse", "MUSEUM_OPENVERSE_ENABLED"),
-                                         ("artic", "MUSEUM_ARTIC_ENABLED")) if getattr(config, flag, False))
+    """The further source, when the operator has enabled it (config MUSEUM_OPENVERSE_ENABLED)."""
+    return ("openverse",) if config.MUSEUM_OPENVERSE_ENABLED else ()
 
 
 def _names_subject(cand: Dict, kws: List[str]) -> bool:

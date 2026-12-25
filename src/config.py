@@ -1022,12 +1022,11 @@ PICTURE_CASCADE = os.getenv("PICTURE_CASCADE", "true").lower() in ("true", "1", 
 DETAIL_CROP_MIN_WIDTH = int(os.getenv("DETAIL_CROP_MIN_WIDTH", "600"))  # px of the source a punch-in keeps, at least
 # Topic image gate: distinct approved authoritative photos a topic needs before it is produced ahead of others.
 TOPIC_MIN_AUTHORITATIVE_IMAGES = int(os.getenv("TOPIC_MIN_AUTHORITATIVE_IMAGES", "8"))
-# Further open-access sources (src/museum_sources.py). Openverse and the Art Institute are off by default: their API
+# A further open-access source (src/museum_sources.py). Openverse is off by default: its API
 # parameters could not be checked against the official documentation from the development container (2026-11-02);
 # enable after a live check.
 MUSEUM_OPENVERSE_ENABLED = os.getenv("MUSEUM_OPENVERSE_ENABLED", "false").lower() in ("true", "1", "yes")
 FLICKR_API_KEY = os.getenv("FLICKR_API_KEY", "")  # optional; verifies Openverse Flickr results at their source
-MUSEUM_ARTIC_ENABLED = os.getenv("MUSEUM_ARTIC_ENABLED", "false").lower() in ("true", "1", "yes")
 # <<< Picture coverage ------------------------------------------------------------------------------------------
 
 # >>> Illustration tier (2026-11-02): labelled illustrations for lines no authoritative photo shows -----------------

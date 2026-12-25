@@ -81,13 +81,13 @@ class OffSubjectSheetError(FactStarvedTopicError):
 
 # Source tiers. 1: scholarly, official and heritage bodies, major reference works. 2: established
 # press and encyclopedic sites. 3: everything else (travel blogs, listicles, aggregators).
-TIER1_SUFFIXES = (".gov", ".edu", ".ac.uk", ".gov.tr", ".gouv.fr", ".gov.uk", ".gc.ca", ".gov.au", ".int", ".museum")
+TIER1_SUFFIXES = (".gov", ".edu", ".ac.uk", ".gov.tr", ".gouv.fr", ".gov.uk", ".gc.ca", ".gov.au", ".int", ".museum",
+                  ".sciencemuseumgroup.org.uk")   # the United Kingdom's national museums of science: their object records
 TIER1_DOMAINS = {"unesco.org", "whc.unesco.org", "britannica.com", "smithsonianmag.com", "si.edu", "nationalgeographic.com",
                  "jstor.org", "nature.com", "science.org", "sciencedirect.com", "cambridge.org", "academic.oup.com",
                  "metmuseum.org", "britishmuseum.org", "louvre.fr", "worldhistory.org", "archaeology.org", "ktb.gov.tr",
-                 "muze.gov.tr", "loc.gov", "nasa.gov", "springer.com", "tandfonline.com", "wiley.com", "pnas.org",
-                 "wikidata.org"}
-TIER2_DOMAINS = {"wikipedia.org", "history.com", "bbc.com", "bbc.co.uk", "nytimes.com", "theguardian.com", "reuters.com",
+                 "muze.gov.tr", "loc.gov", "nasa.gov", "springer.com", "tandfonline.com", "wiley.com", "pnas.org"}
+TIER2_DOMAINS = {"wikipedia.org", "wikidata.org", "history.com", "bbc.com", "bbc.co.uk", "nytimes.com", "theguardian.com", "reuters.com",
                  "apnews.com", "newscientist.com", "livescience.com", "atlasobscura.com", "washingtonpost.com",
                  "independent.co.uk", "telegraph.co.uk", "cnn.com", "npr.org", "scientificamerican.com", "dailysabah.com",
                  "hurriyetdailynews.com", "aa.com.tr", "ancient-origins.net"}
@@ -99,6 +99,7 @@ FETCH_WIKIPEDIA = "wikipedia"              # the topic's Wikipedia article (free
 FETCH_WIKIPEDIA_CITED = "wikipedia_cited"  # a page a Wikipedia article links to (free_evidence): tier 3, never corroborates
 FETCH_OPENALEX = "openalex"                # a scholarly abstract, tier by venue (free_evidence)
 FETCH_UNESCO = "unesco_registry"           # the official UNESCO record of the topic's own site
+FETCH_DECLARED = "declared"                # a page the topic names as its source (free_evidence), its site's tier
 FETCH_WEB_SEARCH = "web_search"            # the paid research search (llm.research_with_evidence)
 
 SYSTEM = """You build a verified fact sheet for a short history documentary. Focus 100% on the central subject, architectural/engineering marvel, physical anomaly, chemical mechanism, and scientific revelations of the specified topic.
@@ -167,6 +168,8 @@ def site_of(url: str) -> str:
     wikipedia.org, whc.unesco.org is unesco.org), else its host."""
     host = _host(url)
     base = ".".join(host.split(".")[-2:])
+    if base == "wikidata.org":   # anyone can edit it, as Wikipedia: the two are one source
+        return "wikipedia.org"
     for name in (base, host):
         if name in TIER1_DOMAINS or name in TIER2_DOMAINS:
             return name
@@ -237,11 +240,30 @@ class ResearchHeld(RuntimeError):
     """A topic's facts must be researched, and Wikimedia, where the free engine researches them, asked us to slow down
     (rc89): nothing is wrong with the topic, so it stays in the queue (main.run_cycle). `until`: when the hold ends."""
 
-    def __init__(self, until: datetime):
+    def __init__(self, until: datetime, busy: bool = False):
         from .local_time import until_words
         self.until = until
-        super().__init__("its facts must be researched on Wikipedia, which asked us to slow down (HTTP 429) until "
-                         f"{until_words(until)}")
+        super().__init__("its facts must be researched on Wikipedia, " + (   # `busy`: rc92, its search did not answer
+            f"whose search does not answer just now; it can be asked again from {until_words(until)}" if busy else
+            f"which asked us to slow down (HTTP 429) until {until_words(until)}"))
+
+
+# rc92: the topics whose research met no answer from Wikipedia's search in this process -> when it may be asked again. A
+# run's process: the choice puts them last (main.run_cycle), so it never comes back to one in a circle.
+_unanswered: dict[str, datetime] = {}
+
+
+def unanswered() -> dict[str, datetime]:
+    return dict(_unanswered)
+
+
+def search_unanswered(topic_id: str) -> ResearchHeld:
+    """Notes that the search for this topic's own article did not answer, and gives the hold to raise or to say: what is
+    not known is stored nowhere, so nothing marks the topic and it stays queued."""
+    from . import commons, free_evidence
+    rest = commons.search_rest_seconds(free_evidence.WIKIPEDIA) or commons.SEARCH_BUSY_REST
+    _unanswered[topic_id] = until = datetime.now(UTC) + timedelta(seconds=rest)
+    return ResearchHeld(until, busy=True)
 
 
 def research_hold() -> datetime | None:
@@ -336,12 +358,14 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False) 
         notes = ""
         sources = [Source(title=x["title"], url=x["url"]) for x in src]
     else:
+        declared = " ".join(str(s.get("url")) for s in topic.get("sources") or [] if s.get("url"))
         prompt = (f"Subject: {topic.get('title', '')}\n"
                   f"Where it is (only to place the subject; research the subject itself, not this place): "
                   f"{loc.get('name', '')}, {loc.get('country', '')}\n"
                   f"Claims to check (may be wrong): {'; '.join(topic.get('key_facts', []))}\n\n"
-                  "Find what reliable sources (heritage bodies, scholarship, museums, encyclopedias, quality press) say "
-                  "about the subject: key numbers, dates, names and events, where they disagree, and which popular "
+                  + (f"Read these pages first, the topic's own sources: {declared}\n\n" if declared else "")
+                  + "Find what reliable sources (heritage bodies, scholarship, museums, encyclopedias, quality press) "
+                  "say about the subject: key numbers, dates, names and events, where they disagree, and which popular "
                   "claims are myths. Quote the sources' exact wording for every figure.")
         notes, sources, quotes = research_with_evidence(
             "You are a meticulous researcher for a history documentary. Prefer primary and authoritative sources.",
@@ -678,10 +702,13 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
         if report:
             report("Researching the facts again, subject first (the saved sheet is about something else)")
     from .commons import RateLimited
+    from .free_evidence import SearchUnanswered
     if held := research_hold():
         raise ResearchHeld(held)
     try:
         return build(topic, deep=True) if deep else build(topic)
+    except SearchUnanswered as e:
+        raise search_unanswered(topic["id"]) from e
     except RateLimited as e:   # the 429 this research met itself
         if held := research_hold():
             raise ResearchHeld(held) from e
@@ -767,12 +794,15 @@ def _rebuild_refused_path(topic_id: str) -> Path:
     return SHEETS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '_', topic_id)}.rebuild_refused.json"
 
 
-def note_rebuild_refused(topic_id: str, why: str) -> None:
+STARVED_AGAIN_DAYS = 7   # too few facts may be a page that did not answer that night: researched again after a week
+
+
+def note_rebuild_refused(topic_id: str, why: str, days: int = FACT_SHEET_MAX_AGE_DAYS) -> None:
     """A research done again that was still not about its subject (OffSubjectSheetError): recorded on this host, so
     the nightly prebuild does not pay for it again every night (rebuild_refused_recently)."""
     from . import host_state
     host_state.write_json(_rebuild_refused_path(topic_id), {
-        "at": datetime.now(UTC).isoformat(), "rules_version": RULES_VERSION, "why": why[:500]}, indent=1)
+        "at": datetime.now(UTC).isoformat(), "rules_version": RULES_VERSION, "why": why[:500], "days": days}, indent=1)
 
 
 def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> bool:
@@ -783,6 +813,7 @@ def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_A
     try:
         mark = json.loads(p.read_text(encoding="utf-8"))
         at = datetime.fromisoformat(mark["at"])
+        max_age_days = min(max_age_days, int(mark.get("days", max_age_days)))
     except (OSError, ValueError, KeyError, TypeError):
         return False
     return mark.get("rules_version") == RULES_VERSION and datetime.now(UTC) - at <= timedelta(days=max_age_days)

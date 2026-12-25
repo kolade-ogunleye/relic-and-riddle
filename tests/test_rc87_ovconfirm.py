@@ -99,15 +99,14 @@ def share_alike(monkeypatch):
                                   "https://commons.wikimedia.org/?curid=1001"])
 def test_r1_a_landing_link_by_page_id_is_read_and_holds_to_the_exact_file(monkeypatch, link):
     api = Commons(monkeypatch, [page(1, "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0")])
-    item = {"foreign_landing_url": link, "url": file_url("Site_view_1.jpg")}
-    found = museums._verify_openverse_source(item)
-    assert found["license"] == "CC BY 4.0" and found["artist"] == "Author 1"
-    assert found["license_verified_at"] and found["license_verification_source"] == link
+    record = held(1, source_url=link)
+    another = held(1, source_url=link, download_url=file_url("Another_file.jpg"))
+    assert museums.reconfirm_openverse([record, another]) == counts(1, 1, unchecked=1)
+    assert record["license"] == "CC BY 4.0" and record["artist"] == "Author 1"
+    assert record["license_verified_at"] and record["license_verification_source"] == link
+    assert "license_verified_at" not in another          # the page's file is another one: no confirmation
     [asked] = api.calls
     assert asked["pageids"] == "1001" and "titles" not in asked
-    assert asked["prop"] == "imageinfo|categories|templates"   # the same question as the /wiki/File: form asks
-    # the confirmed file is another one: no confirmation
-    assert museums._verify_openverse_source({**item, "url": file_url("Another_file.jpg")}) is None
 
 
 @pytest.mark.parametrize("link", ["https://commons.wikimedia.org/w/index.php?title=File:X.jpg&curid=1001",
@@ -115,32 +114,14 @@ def test_r1_a_landing_link_by_page_id_is_read_and_holds_to_the_exact_file(monkey
                                   "https://commons.wikimedia.org/w/index.php?curid=abc",
                                   "http://commons.wikimedia.org/w/index.php?curid=1001",
                                   "https://commons.wikimedia.org/wiki/Special:Random?curid=1001",
-                                  "https://example.org/w/index.php?curid=1001"])
+                                  "https://example.org/w/index.php?curid=1001",
+                                  "https://www.flickr.com/photos/someone/123/"])
 def test_r1_any_other_link_names_no_page_and_asks_nothing(monkeypatch, link):
     api = Commons(monkeypatch, [page(1, "CC BY 4.0")])
-    assert museums._verify_openverse_source({"foreign_landing_url": link, "url": file_url("Site_view_1.jpg")}) is None
-    assert api.calls == []
-
-
-def test_r1_a_search_still_answers_none_when_the_request_fails(monkeypatch):
-    Commons(monkeypatch, [page(1, "CC BY 4.0")], fail_from=1)
-    item = {"foreign_landing_url": held(1)["source_url"], "url": file_url("Site_view_1.jpg")}
-    assert museums._verify_openverse_source(item) is None   # a new search never raises for this (as before)
-
-
-@pytest.mark.parametrize("form", ["by title", "by page id"])
-def test_a_search_reads_size_and_share_alike_as_before(monkeypatch, form):
-    # must not change (green on the base too, by title): a new search's Commons reading keeps its size floors and
-    # takes no CC BY-SA file; the page-id form reads the same way
-    api = Commons(monkeypatch, [page(1), page(2, "CC BY 4.0", width=800, height=600), page(3, "CC BY 4.0")])
-    found = []
-    for n in (1, 2, 3):
-        link = (held(n)["source_url"] if form == "by page id"
-                else f"https://commons.wikimedia.org/wiki/File:Site_view_{n}.jpg")
-        found.append(museums._verify_openverse_source({"foreign_landing_url": link,
-                                                       "url": file_url(f"Site_view_{n}.jpg")}))
-    assert found[0] is None and found[1] is None and found[2]["license"] == "CC BY 4.0"
-    assert len(api.calls) == 3 and all(c["prop"] == "imageinfo|categories|templates" for c in api.calls)
+    record = held(1, source_url=link)
+    before = json.dumps(record)
+    assert museums.reconfirm_openverse([record]) == counts(0, 1, unchecked=1)
+    assert api.calls == [] and json.dumps(record) == before
 
 
 # ------------------------------------------------------------------------------------- R2: the re-confirm function
@@ -223,28 +204,6 @@ def test_r2_only_held_openverse_records_are_read(monkeypatch):
     assert api.calls == [] and json.dumps(records) == before
 
 
-def test_r2_a_flickr_photo_is_confirmed_where_a_key_is_set(monkeypatch):
-    Commons(monkeypatch, [])
-    record = held(1, "CC BY 2.0", source_url="https://www.flickr.com/photos/someone/123/",
-                  download_url="https://live.staticflickr.com/12/123_secret.jpg")
-    asked = []
-
-    def flickr(url, params=None, **kwargs):
-        asked.append(params["method"])
-        if params["method"] == "flickr.photos.getInfo":
-            return {"stat": "ok", "photo": {"id": "123", "license": "4", "visibility": {"ispublic": 1},
-                                            "owner": {"realname": "Current author"}}}
-        return {"stat": "ok", "licenses": {"license": [{"id": "4", "url": "https://creativecommons.org/licenses/by/2.0/"}]}}
-
-    monkeypatch.setattr(museums, "_get", flickr)
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "", raising=False)
-    assert museums.reconfirm_openverse([record])["confirmed"] == 0 and asked == []   # no key: held, nothing asked
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "fixture-key", raising=False)
-    assert museums.reconfirm_openverse([record]) == counts(1, 0)
-    assert record["artist"] == "Current author" and record["license"] == "CC BY 2.0"
-    assert record["license_verification_source"] == "https://www.flickr.com/photos/someone/123/"
-
-
 # ------------------------------------------------------------------------------- R3: what the source states now
 @pytest.mark.parametrize("stated, share_alike_on", [("CC BY-NC-SA 2.0", True), ("CC BY-ND 4.0", True),
                                                     ("All rights reserved", True), ("CC BY-SA 4.0", False),
@@ -260,7 +219,7 @@ def test_r3_a_refused_licence_or_a_mark_without_a_basis_stays_held_and_unstamped
 
 
 def test_r3_the_refusals_hold_whatever_reads_the_source(monkeypatch):
-    # the same two refusals for a statement that did not come through commons.candidates (Flickr's)
+    # the same two refusals for a statement that did not come through commons.candidates
     record = held(1)
     for stated in ({"license": "CC BY-NC 2.0"}, {"license": "Public domain"},
                    {"license": "Public domain", "worldwide_basis": {"kind": "commons-pd-old", "evidence": "x",
@@ -345,25 +304,6 @@ def test_r4_the_request_is_commons_get_with_its_contact_maxlag_and_retry_after(m
     [(url, params, headers)] = made
     assert url == commons.API and params["maxlag"] == commons.MAXLAG and params["pageids"] == "1001"
     assert headers == commons.headers_for(commons.API) and "RelicAndRiddleBot" in headers["User-Agent"]
-
-
-def test_r4_a_flickr_failure_stops_it_too(monkeypatch):
-    Commons(monkeypatch, [])
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "fixture-key", raising=False)
-    asked = []
-
-    def failing(url, params=None, headers=None, timeout=None, **kwargs):
-        asked.append(url)
-        raise requests.ConnectionError("no route")
-
-    monkeypatch.setattr(museums.requests, "get", failing)
-    monkeypatch.setattr(museums, "PAUSE", 0)
-    records = [held(n, "CC BY 2.0", source_url=f"https://www.flickr.com/photos/someone/{n}/",
-                    download_url=f"https://live.staticflickr.com/12/{n}_secret.jpg") for n in (1, 2, 3)]
-    before = json.dumps(records)
-    assert museums.reconfirm_openverse(records) == counts(0, 3, stopped=True)
-    assert json.dumps(records) == before
-    assert len(asked) == 1   # the first photo's first question; the second and third photos are not asked
 
 
 def test_r9_only_the_photos_still_held_are_asked_again(monkeypatch):

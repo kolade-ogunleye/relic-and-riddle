@@ -9,7 +9,7 @@
 3. Facebook galleries take at most 5 photos (FACEBOOK_PHOTOS).
 4. The AI illustration label reads exactly "AI-GENERATED" (rc87, operator ruling 2026-12-21; "AI ILLUSTRATION · NOT A
    PHOTO" from 2026-11-03).
-5. The Library of Congress source is on by default (MUSEUM_LOC_ENABLED).
+5. (gone: the Library of Congress picture search, removed in rc92)
 6. main.py hands the prepared hero to cover_selector.for_run.
 """
 import json
@@ -325,19 +325,18 @@ def test_a_dot_env_left_at_72_px_is_warned_about():
     assert "FONT_SIZE=72 keeps the old size" in (ROOT / ".env.example").read_text(encoding="utf-8")
 
 
-def test_the_caption_size_and_loc_defaults_hold_without_a_dot_env(tmp_path):
-    got = _config_defaults(tmp_path, "FONT_SIZE", "FONT_SIZE_ASS", "MUSEUM_LOC_ENABLED")
-    assert got == {"FONT_SIZE": 80, "FONT_SIZE_ASS": 142, "MUSEUM_LOC_ENABLED": True}
+def test_the_caption_size_defaults_hold_without_a_dot_env(tmp_path):
+    got = _config_defaults(tmp_path, "FONT_SIZE", "FONT_SIZE_ASS")
+    assert got == {"FONT_SIZE": 80, "FONT_SIZE_ASS": 142}
     # an operator who sets them keeps their value, the ASS size following the type size
-    got = _config_defaults(tmp_path / "set", "FONT_SIZE", "FONT_SIZE_ASS", "MUSEUM_LOC_ENABLED",
-                           FONT_SIZE="72", MUSEUM_LOC_ENABLED="false")
-    assert got == {"FONT_SIZE": 72, "FONT_SIZE_ASS": 128, "MUSEUM_LOC_ENABLED": False}
+    got = _config_defaults(tmp_path / "set", "FONT_SIZE", "FONT_SIZE_ASS", FONT_SIZE="72")
+    assert got == {"FONT_SIZE": 72, "FONT_SIZE_ASS": 128}
 
 
 def test_the_env_example_documents_the_new_defaults():
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
     # an active line since rc87 (every setting the code reads is one: tests/test_settings_inventory.py)
-    assert "\nFONT_SIZE=80\n" in example and "\nMUSEUM_LOC_ENABLED=true\n" in example
+    assert "\nFONT_SIZE=80\n" in example
 
 
 # ---------------------------------------------------------------- 3. Facebook takes five
@@ -372,18 +371,6 @@ def test_the_label_draws_in_its_font_without_dropping_a_glyph():
     font = get_font("IBM Plex Mono", 30, weight=600)
     # rc87: the plate is narrower than the 29-character labels' ("[ HISTORICAL RECONSTRUCTION ]", "AI ILLUSTRATION")
     assert font.getlength(LABEL) < font.getlength("[ HISTORICAL RECONSTRUCTION ]")
-
-
-# ---------------------------------------------------------------- 5. the Library of Congress
-def test_the_library_of_congress_is_asked_by_default(monkeypatch):
-    from src import config
-    from src import museum_sources as ms
-    assert config.MUSEUM_LOC_ENABLED is True
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", False)
-    monkeypatch.setattr(config, "MUSEUM_ARTIC_ENABLED", False)
-    assert ms.extra_sources() == ("loc",) and "loc" in ms.line_sources()
-    monkeypatch.setattr(config, "MUSEUM_LOC_ENABLED", False)
-    assert "loc" not in ms.line_sources()
 
 
 # ---------------------------------------------------------------- 6. the cover selector sees the prepared hero

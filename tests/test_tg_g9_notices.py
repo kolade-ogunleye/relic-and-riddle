@@ -237,35 +237,24 @@ def test_qf185_two_fact_starved_topics_are_two_records_each_with_its_own_cause(d
         assert row["subject"]                                  # named by its topic on the list and on Notices
 
 
-def test_qf185_demotion_and_skip_are_distinct_and_an_aggregate_keeps_its_members(db, tmp_path, monkeypatch):
-    from src import asset_pipeline, topic_engine
+def test_qf185_a_skipped_topic_is_said_only_when_it_was_in_the_queue(db, tmp_path, monkeypatch):
+    """rc92: "Topics moved back" is gone with the gate it told of; "Topics skipped" stays for a topic that was in the
+    queue and failed at the run's start. A waiting one has its reason on Queue and no message."""
+    from src import asset_pipeline, topic_intake
     coord = _coordinator(db, tmp_path, monkeypatch)
-    turn = {"thin": "01_topic"}
-
-    def demote(ranked, *a, **k):
-        thin = [t for t in ranked if t["id"] == turn["thin"]]
-        return [t for t in ranked if t not in thin] + thin, [(t, f"only 3 photos for {t['id']}") for t in thin]
+    ready = {"01_topic", "02_topic"}
+    monkeypatch.setattr(topic_intake, "state", lambda t, *a, **k: topic_intake.Intake(
+        topic_intake.IN if t["id"] in ready else topic_intake.SHORT))
 
     def first(ranked, skipped=None):
-        skipped.append((ranked[0], f"no usable photo for {ranked[0]['id']}"))
-        return ranked[1]
-    monkeypatch.setattr(topic_engine, "demote_thin", demote)
+        skipped += [(t, f"no usable photo for {t['id']}") for t in ranked if t["id"] != "02_topic"]
+        return db.get_topic_by_id("02_topic")
     monkeypatch.setattr(asset_pipeline, "first_ready", first)
     monkeypatch.setattr(db, "ranked_topics", lambda **k: [t for t in db.list_all_topics()])
     coord.run_cycle(None, auto_approve=False, dry_run=False, run_id="run_sel_1")
-    [moved] = _rows(db, "photos-moved-back")
     [skipped] = _rows(db, "photos-skipped")
-    assert "Topics moved back" in moved["title"] and "only 3 photos for 01_topic" in moved["body"]
-    assert "Topics passed over" in skipped["title"] and "no usable photo for" in skipped["body"]
-    turn["thin"] = "02_topic"                                  # a second demotion, of another topic
-    coord.run_cycle(None, auto_approve=False, dry_run=False, run_id="run_sel_2")
-    [moved] = _rows(db, "photos-moved-back")
-    assert int(moved["count"]) == 2 and "only 3 photos for 02_topic" in moved["body"]
-    assert len(moved["members"]) == 1 and "only 3 photos for 01_topic" in moved["members"][0]["body"]
-    notes().set_view(db, 1, moved["id"], 1)
-    page, _rows_ = notes().render(db)
-    assert "Earlier (1):" in page and "only 3 photos for 01_topic" in page   # the member is inspectable
-    assert len(page) < notes().TEXT_LIMIT
+    assert "Topics skipped" in skipped["title"] and "no usable photo for 01_topic" in skipped["body"]
+    assert "03_topic" not in skipped["body"] and _rows(db, "photos-moved-back") == []
 
 
 def test_qf185_a_replaced_item_keeps_no_members(db):

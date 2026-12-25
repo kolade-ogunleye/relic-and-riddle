@@ -41,7 +41,7 @@ def fallback_fixture(root, title):
         for owner, name, replacement in (
             (fetch, "search", search), (fetch, "search_graded", lambda *a, **k: []),
             (fetch, "find_categories", lambda *a, **k: [wrong, right]),
-            (fetch, "search_openverse", lambda *a, **k: []), (fetch, "download_jpeg", download),
+            (fetch, "download_jpeg", download),
             (commons, "_files", lambda categories, *a: {category: (1, 0) for category in categories}),
         ):
             stack.enter_context(patch.object(owner, name, replacement))
@@ -138,7 +138,7 @@ def _new_topic_fetch(monkeypatch, tmp_path, answer):
 
     monkeypatch.setattr(commons, "_get", lambda *a, **k: Response())
     monkeypatch.setattr(fetch, "search", lambda q, **k: searched.append(q) or [])
-    for name in ("search_graded", "find_categories", "search_openverse"):
+    for name in ("search_graded", "find_categories"):
         monkeypatch.setattr(fetch, name, lambda *a, **k: [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = module.structured_spec({"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "museums": False},
@@ -196,7 +196,7 @@ def test_a_topic_added_in_telegram_records_its_title_as_the_sitelink(db, tmp_pat
     queries.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)
     monkeypatch.setattr(topic_proposer, "QUERIES", queries)
-    assert "Added" in make_command_handler(db, lambda: None, lambda: "")("add", "Pavlopetri")
+    assert "Added" in make_command_handler(db, lambda: None, lambda: "")("add", "Pavlopetri")[0]
     assert json.loads(queries.read_text(encoding="utf-8"))["pavlopetri"]["wikidata_title"] == "Pavlopetri"
 
 

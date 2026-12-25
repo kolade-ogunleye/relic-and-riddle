@@ -220,6 +220,11 @@ def fetch_images(db, assets_dir, ref):
             if held := held_words():
                 raise ValueError(held) from e
             raise
+        except commons.requests.RequestException as e:
+            if commons.search_rest_seconds():   # rc92: Commons' search is too busy; what was found is kept
+                raise ValueError("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
+                                 "about 10 minutes.") from e
+            raise
         try:  # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             from .image_review import screen_unchecked
             screen_unchecked(topic, Path(assets_dir) / topic["id"])

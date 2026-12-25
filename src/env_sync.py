@@ -483,47 +483,6 @@ def main(argv=None) -> int:
     return 0
 
 
-# Credentials the code reads from src/config at each use (never copied at import), so one added to .env while the
-# daemon runs can be taken in at once (operator, 2026-10-28: "how do I make it start working right away?"). A
-# credential read once at import (from .config import X) needs a restart and is never listed here; a test holds it.
-LIVE_CREDENTIALS = ("EUROPEANA_API_KEY", "SMITHSONIAN_API_KEY")
-
-
-def pick_up_credentials(env_path: Path = None, idle=None) -> list[str]:
-    """Takes into this process each LIVE_CREDENTIALS key whose .env value differs from the one in use, and returns
-    their names (never a value). A key that runs empty is taken at once (nothing used it). A key already set that
-    .env changed (a rotation, QF-77) is taken only when `idle()` says no run or daemon job holds a lease, so a run
-    never switches key part way; while busy it waits for a later call. Without `idle` a changed key waits, as
-    before; a key set in the real environment is never replaced. Never raises."""
-    try:
-        from src import config
-        env_path = env_path or globals()["ROOT"] / ".env"
-        values = config.read_env_file(env_path)   # start-up's own reading (first line wins): no flip-flop
-    except Exception:
-        return []
-    taken, changed = [], []
-    for name in LIVE_CREDENTIALS:
-        value = values.get(name, "")
-        current = getattr(config, name, "")
-        if value and not current:
-            taken.append(name)
-        elif value and value != current and name in config.ENV_FILE_KEYS:   # a real environment value wins
-            changed.append(name)
-    if changed:
-        try:
-            now_idle = bool(idle and idle())
-        except Exception:  # noqa: BLE001 - an idle check that fails counts as busy: the key waits
-            now_idle = False
-        if now_idle:
-            taken.extend(changed)
-    for name in taken:
-        value = values[name]
-        os.environ[name] = value
-        setattr(config, name, value)
-        config.ENV_FILE_KEYS.add(name)   # from .env now: a later change to it is taken the same way
-    return taken
-
-
 def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
     """At each daemon start (so after every release install): writes in the missing settings that change nothing,
     and returns what the operator should hear (empty when there is nothing new): what was added, by name; what
@@ -599,13 +558,9 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
             sections.append([f"<b>Written twice in .env</b> ({len(twice)}): delete the extra line so the file says "
                              "one thing:"] + bullets(twice))
         if secrets:
-            live = [k for k in secrets if k in LIVE_CREDENTIALS]
-            when = ([f"Taken in within 2 minutes of being added, no restart: {', '.join(live)}. "
-                     + ("The others take effect at the next restart." if len(live) < len(secrets) else "")]
-                    if live else ["They take effect at the next restart."])
             sections.append([f"<b>Credentials not set</b> ({len(secrets)}), only if this environment uses them. "
                              "Add the line to .env yourself:"] + listing([(k, k) for k in secrets])
-                            + [w.strip() for w in when])
+                            + ["They take effect at the next restart."])
         lines = ["\n".join(section) for section in sections]
         return ("⚙️ <b>Settings</b>\n\n" + "\n\n".join(lines)) if lines else ""
     message = render(0)

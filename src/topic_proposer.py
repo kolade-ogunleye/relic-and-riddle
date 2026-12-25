@@ -89,6 +89,17 @@ def _normalize_id(tid: str) -> str:
     return parts[1] if len(parts) > 1 and parts[0].isdigit() else tid
 
 
+def _billed(ask):
+    """A Gemini call of the idea search: on the billed key, so inside the monthly cap for heavy tasks and in llm_usage
+    (free_llm.billed; before 2026-12-25 neither held). A spent cap is a refusal in its own words."""
+    from . import free_llm
+    from .operator_jobs import Refusal
+    try:
+        return free_llm.billed(ask, "topic ideas")
+    except free_llm.FreeQuotaUnavailable as e:
+        raise Refusal(str(e)) from e
+
+
 @serialized
 @llm_task("topic_proposals")
 def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
@@ -118,7 +129,7 @@ def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
     if notes is None:
         if not gemini.available():
             raise Refusal("Gemini is not configured as fallback.")
-        notes, retrieved = gemini.research(RESEARCH_SYSTEM, prompt)
+        notes, retrieved = _billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt))
 
     sources_instruction = (
         "sources: only from retrieved_sources."
@@ -151,8 +162,8 @@ def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
                 raise
     checkpoint()
     if proposals is None:
-        proposals = gemini.structured(STRUCTURE_SYSTEM, struct_prompt, AssessedProposals,
-                                      thinking="medium")   # the effort the Claude path asks for (QF-99)
+        proposals = _billed(lambda: gemini.structured(STRUCTURE_SYSTEM, struct_prompt, AssessedProposals,
+                                                      thinking="medium"))   # the effort the Claude path asks for
     def _norm_url(u: str) -> str:
         return (u or "").strip().rstrip("/").lower().replace("http://", "https://")
 

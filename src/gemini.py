@@ -172,10 +172,20 @@ def _text_blocks(data: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def research(system: str, prompt: str) -> Tuple[str, List[Source]]:
-    """Search-grounded answer; sources come from the response's url_citation annotations or grounded text."""
+    """Search-grounded answer; sources come from the response's url_citation annotations or grounded text.
+    last_usage() then holds the tokens of every request it made, also when it fails."""
+    spent = [0, 0]
+    _set_usage(0, 0)
+
+    def count(tokens_in: Any, tokens_out: Any) -> None:
+        spent[0] += int(tokens_in or 0)
+        spent[1] += int(tokens_out or 0)
+        _set_usage(*spent)
     for attempt in (1, 2):  # a grounded answer occasionally comes back without citations: ask once more
         data = _post({"model": GEMINI_MODEL, "system_instruction": system, "input": prompt,
                       "tools": [{"type": "google_search"}]})
+        used = data.get("usage") or {}
+        count(used.get("total_input_tokens"), used.get("total_output_tokens"))
         blocks = _text_blocks(data)
         text = "".join(b.get("text", "") for b in blocks).strip()
         seen, sources = set(), []
@@ -210,6 +220,9 @@ def research(system: str, prompt: str) -> Tuple[str, List[Source]]:
             gc_resp = requests.post(gc_url, headers={"x-goog-api-key": GEMINI_API_KEY}, json=gc_body, timeout=60)
             if gc_resp.ok:
                 gc_data = gc_resp.json()
+                used = gc_data.get("usageMetadata") or {}
+                count(used.get("promptTokenCount"),
+                      (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0))
                 cands = gc_data.get("candidates", [])
                 if cands:
                     cand = cands[0]

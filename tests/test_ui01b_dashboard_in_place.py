@@ -400,7 +400,7 @@ def test_the_weekly_digest_arrives_silently(db, monkeypatch):
     monkeypatch.setattr(control, "weekly_digest", lambda db_: {"label": "Week 45"})
     assert counted_now(db) == 0
     bot.layout.tick(force=True)
-    assert [i["title"] for i in open_by_key(db, "cond:photos")] == ["Topics need pictures"]   # there before the digest
+    assert [i["title"] for i in open_by_key(db, "cond:low-queue")] == ["The queue is running empty"]
     assert notes().pending_pushes(db) == []
     sent_before = len(fake.sends())
     conditions().announce_digest(db, bot)
@@ -419,7 +419,7 @@ def test_the_weekly_digest_arrives_silently(db, monkeypatch):
 def test_a_photo_count_that_finishes_between_ticks_and_the_digest_stay_silent(db, monkeypatch):
     """QF-137: the other outcome, held deterministically. While the sets are being counted the ticks keep the photo
     item as it was (none here) and the digest arrives silently; once the count has finished, the next tick posts
-    "Topics need pictures", which waits on the card and rings nothing (rc92)."""
+    "The queue is running empty" and rings once, and a later tick rings nothing again."""
     import threading
 
     from src import control
@@ -427,29 +427,30 @@ def test_a_photo_count_that_finishes_between_ticks_and_the_digest_stay_silent(db
 
     def pool_readiness(topic_id, assets_dir=None, beats=None):   # what control's count reads
         assert gate.wait(30), "the count was never let go"
-        return {"ready": False, "pending": False}
+        return {"ready": False, "pending": False, "usable": 0, "need": 9, "unchecked_usable": 0, "rights_short": False}
     monkeypatch.setattr("src.asset_pipeline.pool_readiness", pool_readiness)
     bot, fake = make_bot(db, monkeypatch)
     nudged = []
     monkeypatch.setattr(bot, "nudge", lambda text: nudged.append(text))
     monkeypatch.setattr(control, "weekly_digest", lambda db_: {"label": "Week 45"})
     bot.layout.tick(force=True)                                   # starts the count; the sets are not known yet
-    assert control.counting() and open_by_key(db, "cond:photos") == []
+    assert control.counting() and open_by_key(db, "cond:low-queue") == []
     sent_before = len(fake.sends())
     conditions().announce_digest(db, bot)
     bot.layout.tick(force=True)
-    assert control.counting() and open_by_key(db, "cond:photos") == []      # still counting: the item stays as it was
+    assert control.counting() and open_by_key(db, "cond:low-queue") == []   # still counting: it stays as it was
     assert not open_by_key(db, "digest-ready") and notes().has_key(db, "digest-ready")   # rc92: What happened
     assert nudged == [] and len(fake.sends()) == sent_before and notes().pending_pushes(db) == []
     gate.set()
     counter_finished()
     bot.layout.tick(force=True)                                   # the count has finished: the item, and one alert
-    [photos] = open_by_key(db, "cond:photos")
+    [photos] = open_by_key(db, "cond:low-queue")
     assert (photos["section"], photos["title"], photos["body"]) == (
-        "info", "Topics need pictures", "0 of 3 topics in the queue have their pictures.")
-    assert fake.sends()[sent_before:] == []                       # rc92: it waits on the card, and rings nothing
+        "needs", "The queue is running empty", "No topic is ready to be made. One episode is made a day. "
+        "Queue says what each waiting topic needs.")
+    assert [d["text"] for d in fake.sends()[sent_before:]] == ["🔔 The queue is running empty"]
     bot.layout.tick(force=True)
-    assert len(fake.sends()) == sent_before and nudged == []
+    assert len(fake.sends()) == sent_before + 1 and nudged == []  # rung once, not again
     assert notes().pending_pushes(db) == []                       # nor waiting to ring behind the one-a-minute gap
 
 

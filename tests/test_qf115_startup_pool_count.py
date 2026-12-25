@@ -53,7 +53,7 @@ def make_bot(db, monkeypatch):
 
 
 @pytest.fixture
-def slow_pools(monkeypatch, tmp_path):
+def slow_pools(monkeypatch, tmp_path, proven_facts):
     """Every queued topic's set takes `delay` seconds to count (or until `gate` is set). `delay` None is no clock:
     the count ends only when the gate is set, as this fixture does at its end, a failed test's too."""
     from src import control
@@ -65,7 +65,7 @@ def slow_pools(monkeypatch, tmp_path):
     def pool_readiness(topic_id, assets_dir=None, beats=None):   # what control's count reads
         state["gate"].wait(state["delay"])
         state["counted"] += 1
-        return {"ready": True, "pending": False}
+        return {"ready": True, "pending": False, "usable": 9, "need": 9}
     monkeypatch.setattr("src.asset_pipeline.pool_readiness", pool_readiness)
     yield state
     state["gate"].set()   # a blocked startup (the parent) is let go
@@ -119,13 +119,13 @@ def test_the_dashboard_line_is_drawn_again_with_the_count(db, monkeypatch, slow_
     bot, fake = make_bot(db, monkeypatch)
     start(db, bot)
     deadline = time.monotonic() + 600   # only ends a hung test: the loop leaves as soon as the count is drawn
-    while time.monotonic() < deadline and not any("with photos ready" in t for _m, t in fake.dashboards()):
+    while time.monotonic() < deadline and not any("3 ready" in t for _m, t in fake.dashboards()):
         time.sleep(0.05)
     shown = fake.dashboards()
     assert "counting photo sets…" in shown[0][1]
     assert shown[-1][0] == "editMessageText", shown   # drawn in place, not a second dashboard
     assert sum(1 for m, _t in shown if m == "sendMessage") == 1
-    assert "📋 Queue: 3 topics · 3 with photos ready" in shown[-1][1]
+    assert "📋 Queue: 3 ready · 0 waiting" in shown[-1][1]
     assert "🟢 Bot started" in shown[-1][1]          # the startup card's own line stays
 
 
@@ -144,10 +144,10 @@ def test_a_photo_condition_is_kept_while_the_sets_are_counted(db, monkeypatch, s
     from src import notice_conditions, notifications
     slow_pools["delay"] = 2.0
     notifications.ensure(db)
-    notifications.post(db, notifications.NEEDS, "cond:photos", "Photo sets not ready",
-                       "Only 0 of 3 queued topics have photos ready.", emoji="🖼", cond_count=1)
+    notifications.post(db, notifications.NEEDS, "cond:low-queue", "The queue is running empty",
+                       "No topic is ready to be made.", emoji="📋", cond_count=1)
     notice_conditions.sync(db)   # the sets are being counted: the item stands
-    assert "cond:photos" in {i["dedupe_key"] for i in notifications.open_items(db)}
+    assert "cond:low-queue" in {i["dedupe_key"] for i in notifications.open_items(db)}
 
 
 # ------------------------------------------------------------------------------- the photos' signatures
@@ -270,7 +270,8 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
     monkeypatch.setattr(config, "DASHBOARD_POOL_COUNT_WAIT_SECONDS", 0.2)
     monkeypatch.setattr("src.asset_pipeline.pool_readiness",
-                        lambda *a, **k: time.sleep(0.5) or {"ready": False, "pending": False})
+                        lambda *a, **k: time.sleep(0.5) or {"ready": False, "pending": False, "usable": 0, "need": 9,
+                                                            "unchecked_usable": 0, "rights_short": False})
     control.when_pools_counted(None)
     bot, fake = make_bot(db, monkeypatch)
     bot.show_dashboard(fresh=True)
@@ -278,8 +279,8 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
     shown = fake.dashboards()
     assert len(shown) == 1, shown
     assert "counting photo sets…" not in shown[-1][1]
-    assert "📋 Queue: 3 topics · 0 with photos ready" in shown[-1][1]
-    assert "🖼 Only 0 queued topic(s) have photos ready" in shown[-1][1]
+    assert "📋 Queue: 0 ready · 3 waiting" in shown[-1][1]
+    assert "📋 No topic is ready to be made." in shown[-1][1]
 
 
 def _redraw_with_a_tap(db, monkeypatch, slow_pools, tap):
@@ -338,7 +339,7 @@ def test_a_note_leading_the_dashboard_is_kept_by_the_redraw(db, monkeypatch, slo
     slow_pools["gate"].set()
     counted()
     final = fake.messages[panel]["text"]
-    assert final.startswith("⏸ <b>Paused</b>") and "3 with photos ready" in final, final[:200]
+    assert final.startswith("⏸ <b>Paused</b>") and "3 ready · 0 waiting" in final, final[:200]
 
 
 def test_a_record_of_the_wrong_shape_is_treated_as_missing(pool, monkeypatch, tmp_path):

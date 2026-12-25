@@ -67,10 +67,9 @@ TABLE = (
     Kind("regenerating:", NOTED, 0, "The new version starts", "Progress"),
     Kind("no-video", RINGS, 9, "No video: the bot was off when it was due"),
     # ---- topics and pictures
-    Kind("cond:photos", WAITS, 13, "Few topics have their pictures", "Pictures"),
-    Kind("photos-not-ready", WAITS, 13, "The next topics have too few pictures", "Pictures"),
+    Kind("cond:low-queue", RINGS, 9, "The queue is running empty; and, once more, none is ready"),
+    Kind("commons-search-busy", WAITS, 16, "The daily run waits for Commons and tries again", "Home and Status"),
     Kind("photos-skipped", WAITS, 13, "Topics passed over: too few pictures", "Pictures"),
-    Kind("photos-moved-back", WAITS, 13, "Topics moved back: too few pictures", "Pictures"),
     Kind("not-ready:", WAITS, 16, "The topic you named has too few pictures (its answer stands where you asked)",
          "Pictures", 3),
     Kind("cond:empty-queue", RINGS, 9, "No topic is ready"),
@@ -79,7 +78,6 @@ TABLE = (
     Kind("cond:photo-hold", AS_TODAY, 0, "Picture searches are paused", "Pictures", 5),
     Kind("photos-turned:", NOTED, 0, "Pictures were turned the right way up", "Pictures"),
     Kind("job:", WAITS, 16, "Work you started is done, or was not done (pictures found: rule 13)", "Jobs"),
-    Kind("film-found:", NOTED, 0, "Old film was found for a long video", "Footage"),
     Kind("fact-sheet:", WAITS, 16, "The facts of a topic could not be looked up; its run tries again", "Queue"),
     Kind("documentary-space-short", RINGS, 11, "The disk is nearly full"),
     # ---- posting: unchanged until release 6
@@ -129,7 +127,6 @@ TABLE = (
     Kind("release:", WAITS, 17, "A version runs, or was not installed", "Home"),
     Kind("shipped-changed", NOTED, 0, "A version changed files this computer has its own copy of", "What happened"),
     Kind("settings-check", NOTED, 0, "Settings compared with the new version", "What happened"),
-    Kind("new-key", NOTED, 0, "A new key is in use", "What happened"),
     Kind("backups", RINGS, 11, "A backup is late"),
     Kind("maintenance:apply", WAITS, 18, "Program parts can be updated (test bot only)", "Status"),
     Kind("maintenance:flaw", WAITS, 18, "A program part has a known security flaw", "Status"),
@@ -143,7 +140,6 @@ TABLE = (
     Kind("cond:proposals", WAITS, 19, "Suggested fixes", "Improvements"),
     Kind("improvement-cycle", WAITS, 19, "The search for fixes did not finish", "Improvements"),
     # ---- places kept for the other changes of rc92
-    Kind("cond:low-queue", RINGS, 9, "The queue is running empty", held="rc92-gate"),
     Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "Slots", held="rc92-cadence"),
     Kind("second-episode", WAITS, 16, "No second episode for now", "Slots", held="rc92-cadence"),
 )

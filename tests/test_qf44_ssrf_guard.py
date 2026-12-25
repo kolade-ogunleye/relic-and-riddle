@@ -171,16 +171,6 @@ def test_download_jpeg_fetches_from_the_providers_host(monkeypatch, tmp_path):
     assert set(net.hosts()) == {"images.metmuseum.org", "upload.wikimedia.org"}
 
 
-def test_europeana_holder_host_is_resolved_and_refused_inside(monkeypatch, tmp_path):
-    """Europeana's holders serve their own files (any host): a holder name pointing inside is refused."""
-    net = _Net({"https://rebound.example.com/x.jpg": (200, {"Content-Type": "image/jpeg"}, _jpeg())}).install(monkeypatch)
-    with pytest.raises(ValueError):
-        commons.download_jpeg("https://rebound.example.com/x.jpg", tmp_path / "x.jpg", provider="europeana")
-    with pytest.raises(ValueError):
-        footage.download("https://rebound.example.com/x.webm", "europeana", tmp_path / "f")
-    assert net.seen == []
-
-
 def test_reference_download_refuses_off_host_and_inside(monkeypatch, tmp_path):
     net = _Net({"https://holder.example.net/x.jpg": (200, {"Content-Type": "image/jpeg"}, _jpeg()),
                 "https://images.metmuseum.org/a.jpg": (302, {"Location": "https://10.0.0.5/x.jpg"}, b""),

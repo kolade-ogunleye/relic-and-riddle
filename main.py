@@ -332,14 +332,14 @@ def warn_missing_raqm() -> List[str]:
     return [line]
 
 
-def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, ranked: Sequence[Any] = (),
-                      skipped: Sequence[Any] = ()) -> str:
+def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, skipped: Sequence[Any] = (),
+                      waiting: str = "") -> str:
     """Why nothing ran (the QueueEmpty detail). A topic a hold or the sensitive spacing kept out with its photo pool
     ready (db.ranked_topics' held_out: (topic, reason)) is named with its reason (r4 fixes C: production said "No
-    queued topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it);
-    topics first_ready skipped (`skipped`: an approved pool a video cannot use) are named as such, and "the others
-    have no approved photo pool" only when some of `ranked` were neither (review F10). Reads each held pool's record
-    only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
+    queued topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it).
+    `skipped`: the topics whose approved set could not make a video at the run's start (first_ready), named as that and
+    never as without pictures. `waiting`: what the others it could pick wait for (topic_intake.why_none). Reads each held
+    pool's record only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
     from src.asset_pipeline import pool_ready
     ready = []
     for topic, why in held:
@@ -356,11 +356,7 @@ def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, ranked
     if skipped:
         parts.append(f"{'Its' if len(skipped) == 1 else 'These'} approved photo "
                      f"{'set' if len(skipped) == 1 else 'sets'} cannot make a video ({listed(skipped)}).")
-    if not parts:
-        return ""
-    if len(ranked) > len(skipped):
-        parts.append("The others have no approved photo pool yet (`python main.py assets review`).")
-    return " ".join(parts)
+    return " ".join(parts + ([waiting] if waiting else []))
 
 
 def warn_shipped_changes(owner=None) -> List[str]:
@@ -476,6 +472,7 @@ class PipelineCoordinator:
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
         self.schedule_posts = schedule_posts
         self.only_promoted = False  # a dry-run daemon: booked posts fire only for runs promoted with "Post for real"
+        self.scheduled = False   # the daily run (--scheduled): a Pause stops it while it still waits for a topic
         self.runs_dry: bool | None = None  # this process's own mode (BOT_RUNS_DRY, --dry-run), set at its start
         self.paid_voice_in_dry_run = False  # `--paid-voice`: this dry run may use ElevenLabs
         self.paid_motion_in_dry_run = False  # `--paid-motion`: this dry run may buy a motion clip
@@ -606,10 +603,10 @@ class PipelineCoordinator:
         else:
             # The first topic in production order whose photo pool is approved, or can be made so now
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
-            from src.asset_pipeline import first_ready
+            from src.asset_pipeline import choosing, first_ready, search_rests
             skipped = []
-            # Topics whose approved pool has too few distinct authoritative photos go behind the others, said with
-            # their reason when one would otherwise have been made first (src/topic_engine.demote_thin, 2026-11-02).
+            # rc92: the topics in the queue (src/topic_intake) before those that wait. Every topic stays in it, the
+            # most hopeful first, so with none in the queue the run looks for pictures now, as it did before the gate.
             held_out: list = []   # topics a hold or the sensitive spacing kept out: named when nothing else is ready
             ranked = self.db.ranked_topics(held_out=held_out)
             # rc89: a topic whose new version waits for Wikimedia is made by its item's button, with the reason given
@@ -618,42 +615,62 @@ class PipelineCoordinator:
             ranked = [t for t in ranked if t not in waiting]
             if waiting and not ranked:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
-            order = {t["id"]: i for i, t in enumerate(ranked)}
-            try:
-                from src.topic_engine import demote_thin
-                ranked, thin = demote_thin(ranked)
-            except (OSError, ValueError, TypeError, KeyError) as e:
-                log.warning("Topic image gate could not run (%s); production order unchanged.", e)
-                thin = []
-            waits: set = set()
-            if hold:   # those that can be made without research first, each order kept
-                waits = {t["id"] for t in ranked if needs_research(t, deep=deep_only)}
-                ranked = [t for t in ranked if t["id"] not in waits] + [t for t in ranked if t["id"] in waits]
+            from src import topic_intake
+            ranked, intake = topic_intake.choose(ranked)
+            from src.fact_sheet import unanswered
+            not_known = unanswered()   # rc92: Wikipedia's search did not answer for these in this very run
+
+            def last(rows: list) -> tuple[list, set]:
+                """(rows, ids that wait): those that can be made without research first, each order kept."""
+                wait = {t["id"] for t in rows if (hold or t["id"] in not_known) and needs_research(t, deep=deep_only)}
+                return [t for t in rows if t["id"] not in wait] + [t for t in rows if t["id"] in wait], wait
+            ranked, waits = last(ranked)
+            if hold:
                 log.info("Wikimedia holds us until %s UTC: %d of %d topics need research and go last.",
                          hold.strftime("%d %b %H:%M"), len(waits), len(ranked))
-            topic = first_ready(ranked, skipped=skipped)
-            passed_over = [(t, why) for t, why in thin if topic is not None and t["id"] != topic["id"]
-                           and order.get(t["id"], 0) < order.get(topic["id"], 0)]
-            if passed_over:
+            with choosing():
+                topic = first_ready(ranked, skipped=skipped)
+                give_up = datetime.now(UTC) + SEARCH_WAIT_LIMIT
                 try:
-                    _notice(self, "🖼 <b>Topics moved back: too few pictures</b>\n\n"
-                                + "\n".join(f"• {html.escape(t.get('title') or t['id'])}: {html.escape(why)}"
-                                            for t, why in passed_over[:8]), section="info", key="photos-moved-back")
-                except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
-                    log.warning("Could not send the topic image gate alert: %s", e)
-            if skipped:  # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28)
+                    for _ in range(SEARCH_WAITS):   # rc92: only a day that would end empty waits, and only for this
+                        rests = search_rests()
+                        if topic is not None or rests is None or rests > give_up:
+                            break
+                        _wait_for_search(self, rests)
+                        if self.scheduled and is_paused(self.db):
+                            return {"status": "paused", "topic_id": None, "reason": (
+                                "production was paused while the daily run waited for Commons; nothing was made")}
+                        held_out.clear()   # the queue as it is now: a topic may have been dropped, bumped or added
+                        asked = set(notifications.version_waits(self.db).values())
+                        ranked, intake = topic_intake.choose([
+                            t for t in self.db.ranked_topics(held_out=held_out)
+                            if not (t["id"] in asked and t.get("status") == "in_production")])
+                        ranked, waits = last(ranked)
+                        skipped.clear()
+                        topic = first_ready(ranked, skipped=skipped)
+                finally:
+                    notifications.resolve(self.db, SEARCH_WAIT_ITEM)
+            # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28).
+            # rc92: only of a topic that was in the queue or that you bumped; what a waiting one needs is on Queue
+            failed = [(t, why) for t, why in skipped if t["id"] not in intake or intake[t["id"]].ready
+                      or (t.get("priority") or 0) > 0]
+            if failed:
                 try:
-                    _notice(self, "🖼 <b>Topics passed over: too few pictures</b>\n\n"
+                    _notice(self, "🖼 <b>Topics skipped: too few pictures</b>\n\nA video needs at least 9 usable pictures.\n"
                                 + "\n".join(f"• {html.escape(t.get('title') or t['id'])}: {html.escape(why)}"
-                                            for t, why in skipped[:8]), section="info", key="photos-skipped")
+                                            for t, why in failed[:8]), section="info", key="photos-skipped")
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
-                raise QueueEmpty((held_ready_reason(held_out, ranked=ranked, skipped=skipped) or
+                intake = topic_intake.choose(ranked)[1]   # as the topics stand after this run looked for their pictures
+                unusable = [(t, why) for t, why in skipped if t["id"] in intake and intake[t["id"]].pictures_ready]
+                left = {k: s for k, s in intake.items() if k not in {t["id"] for t, _ in unusable}}
+                raise QueueEmpty((held_ready_reason(held_out, skipped=unusable, waiting=topic_intake.why_none(left)) or
                                   "No queued topic has an approved photo pool; see `python main.py assets review`.")
-                                 + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else ""))
+                                 + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else "")
+                                 + (" Commons' picture search was too busy just now." if search_rests() else ""))
             if topic["id"] in waits:   # every topic with photos ready needs research
-                return self._waits_for_research(hold)
+                return self._waits_for_research(hold or not_known[topic["id"]])
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
@@ -720,7 +737,11 @@ class PipelineCoordinator:
             except QueueEmpty:
                 next_t = None
             held = research_hold()   # rc89: then the next is one that needs no research, chosen when it starts
+            # rc92: the next one waits for its pictures, so the choice looks for them (it was started without any)
+            from src import topic_intake
+            choose = held or (next_t and not topic_intake.pictures(next_t["id"]).ready)
             then = ("The next topic that can be made without research starts now." if held and next_t else
+                    "The next topic whose pictures can be made ready starts now." if choose and next_t else
                     f"The next topic, {html.escape(short_title(next_t.get('title') or next_t['id']))}, starts now."
                     if next_t and next_t["id"] != tid else "No other topic is ready, so nothing is made.")
             goes_on = bool(next_t and next_t["id"] != tid)   # then today still gets its video: it can wait
@@ -732,7 +753,7 @@ class PipelineCoordinator:
                     actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
             if next_t and next_t["id"] != tid:
                 log.info("Auto-advancing to next topic '%s'...", next_t['id'])
-                return self.run_cycle(None if held else next_t["id"], auto_approve, dry_run, require_live,
+                return self.run_cycle(None if choose else next_t["id"], auto_approve, dry_run, require_live,
                                       content_format, advancing=True)
             return {"status": "skipped", "reason": "fact_starved", "topic_id": tid}
         except ResearchHeld as e:   # rc89: the 429 this topic's research met itself
@@ -847,18 +868,23 @@ class PipelineCoordinator:
         (`resumed`), or a documentary. A version's and a Re-render's item is the run's own, with the button that asks
         for the same again: the reason and note given stay recorded for that run (improve.operator_feedback)."""
         when = until_words(until)
+        from src.fact_sheet import research_hold, unanswered
+        silent = bool(unanswered()) and not research_hold()
         if topic is None:
-            head = "No video yet: Wikipedia asked us to wait"
-            what = (f"Wikipedia asked us to wait until <b>{when}</b>, and every topic that is ready needs its facts "
-                    "from there. Nothing was made or spent.")
+            head = "No video yet: Wikipedia " + ("does not answer" if silent else "asked us to wait")
+            what = ((f"Every topic that is ready needs its facts from Wikipedia, whose search does not answer just now. "
+                     f"We wait until <b>{when}</b>. " if silent else
+                     f"Wikipedia asked us to wait until <b>{when}</b>, and every topic that is ready needs its facts "
+                     "from there. ") + "Nothing was made or spent.")
             then = "The next daily run after that makes it, or start one from Queue then."
         else:
             head = ("The documentary" if documentary else "The Re-render" if resumed else
                     "The new version" if again else "This topic") \
                 + " waits for Wikimedia"
             name = html.escape(short_title(topic.get("title") or topic["id"]))
-            what = (f"<b>{name}</b> needs facts from Wikipedia, which asked us to wait until <b>{when}</b>. "
-                    "Nothing was set aside.")
+            what = (f"<b>{name}</b> needs facts from Wikipedia, "
+                    + (f"whose search does not answer just now; we wait until <b>{when}</b>. " if silent else
+                       f"which asked us to wait until <b>{when}</b>. ") + "Nothing was set aside.")
             then = ("It does not start by itself: tap 🔁 then." + ("" if resumed else " Your reason is kept, and this "
                     "try does not count as a new version.") if again else
                     "It does not start by itself: ask for it again then.")
@@ -9679,17 +9705,6 @@ def busy_lease(db: PipelineDatabase, job: str):
             log.debug("Could not clear the %s lease: %s", job, e)
 
 
-def leases_held(db: PipelineDatabase) -> list[str]:
-    """The daemon jobs holding a busy_lease now (their names); an unreadable database counts as busy."""
-    try:
-        with db._conn() as conn:
-            rows = conn.execute("SELECT key FROM settings WHERE key LIKE 'busy:%' AND COALESCE(value, '') != ''")
-            return [r[0][len("busy:"):] for r in rows]
-    except Exception as e:  # noqa: BLE001 - unknown is busy: a key never changes under a job it cannot see
-        log.debug("Lease check failed: %s", e)
-        return ["unknown"]
-
-
 PRODUCTION_LEASE = "the production run"   # scripts/release_gate.py names it too
 
 
@@ -10116,6 +10131,7 @@ def _report_interrupted(coordinator, bot) -> None:
     except Exception as e:  # noqa: BLE001 - never stops startup; /queue requeue still restores it
         log.warning("Could not release topics whose new version never started: %s", e)
     try:
+        notifications.resolve(coordinator.db, SEARCH_WAIT_ITEM)   # rc92: the run that waited ended with its process
         stale = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
     except Exception as e:
         log.warning("Could not reconcile interrupted runs: %s", e)
@@ -10351,7 +10367,6 @@ def preflight_passed(db, require_live: bool, dry_run: bool) -> None:
 
 
 VOICE_FALLBACK_KEY = "voice-fallback"
-PHOTOS_NOT_READY_TOPICS = "photos-not-ready-topics"   # the topics the nightly "Photo sets not ready" item names (P-03)
 
 
 def say_voice_fallback(owner, fault: str | None) -> None:
@@ -10475,14 +10490,40 @@ def say_interrupted(db, bot, runs: List[str], why: str = "") -> None:
             actions=notifications.failure_actions(db, run_id))
 
 
-def prebuild_candidates(db: PipelineDatabase, n: int) -> list:
-    """The next n topics production would pick (queued first) that have approved images."""
+# rc92: Commons' search, too busy at a run's start (commons.busy_error: it rests for 10 minutes), is waited for when no
+# topic can be made without it, at most three times and never past 35 minutes from the first choice. A daily run at 9:00
+# Eastern then still starts by 9:35, is in review about an hour and a half later, and has the noon slot ahead of it.
+SEARCH_WAITS = 3
+SEARCH_WAIT_LIMIT = timedelta(minutes=35)
+SEARCH_WAIT_ITEM = "commons-search-busy"
+
+
+def _wait_for_search(owner, rests: datetime) -> None:
+    """Until Commons' search may be asked again; said once, as an item that does not ring and closes when the choice is
+    made. No run exists yet, so there is nothing to cancel meanwhile; a Pause ends the daily run after the wait."""
+    log.info("No topic is ready and Commons' search is too busy; chosen again at %s UTC.", rests.strftime("%H:%M"))
+    try:
+        _notice(owner, "🖼 <b>Waiting for Commons</b>\n\nIts picture search is too busy just now, and no topic is ready "
+                       f"without it. Today's run tries again at {until_words(rests)}.", section="info",
+                key=SEARCH_WAIT_ITEM, replace=True)
+    except Exception as e:  # noqa: BLE001 - a notice never costs the run
+        log.warning("Could not say that the run waits: %s", e)
+    while (left := (rests - datetime.now(UTC)).total_seconds()) > -1:   # a second past its end
+        time.sleep(min(5.0, left + 1.1))
+
+
+def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
+    """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
+    whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
+    would ever research these)."""
+    from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
     out, ve = [], VisualEngine()
     try:  # the order production really picks in (it used a simpler sort, so it could prepare other topics)
-        ordered = db.ranked_topics()
+        ranked = db.ranked_topics()
     except QueueEmpty:
         return []
+    ordered, intake = topic_intake.choose(ranked)
     for t in ordered:
         if t["status"] not in ("queued", "failed"):
             continue
@@ -10493,7 +10534,10 @@ def prebuild_candidates(db: PipelineDatabase, n: int) -> list:
         out.append(t)
         if len(out) >= n:
             break
-    return out
+    taken = {t["id"] for t in out}
+    unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
+                and t["id"] not in taken]
+    return out + unproven[:waiting]
 
 
 def research_wait_words(db, run: dict[str, Any]) -> str | None:
@@ -10518,9 +10562,11 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
     from src import fact_sheet
+    from src import topic_intake
     from src.commons import RateLimited
+    from src.free_evidence import SearchUnanswered
     said = False
-    for t in prebuild_candidates(db, 3):
+    for t in prebuild_candidates(db, 3, waiting=topic_intake.SHEETS_PER_NIGHT):
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
             if not said:
                 log.info("Fact sheet pre-build skipped: Wikimedia asked us to slow down until %s UTC.",
@@ -10529,19 +10575,26 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
             continue
         try:
             cached = fact_sheet.load(t["id"])
-            if cached and not fact_sheet.on_subject(cached, t) and fact_sheet.rebuild_refused_recently(t["id"]):
-                continue   # L2: researched again lately and still off its subject: the operator's call now
+            if not (cached and fact_sheet.on_subject(cached, t)) and fact_sheet.rebuild_refused_recently(t["id"]):
+                continue   # L2: researched lately and off its subject, or too few facts: the operator's call now
             if not cached or not fact_sheet.on_subject(cached, t):
                 fact_sheet.build(t)   # missing, stale, or about something else (L2)
             notifications.resolve(db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
         except Exception as e:
+            if isinstance(e, SearchUnanswered):   # rc92: not known, so nothing is recorded and nothing is said
+                log.info("Fact sheet pre-build left for another night: %s: %s", t["id"], e)
+                continue
             if isinstance(e, RateLimited) and fact_sheet.research_hold():
                 log.info("Fact sheet pre-build stopped at %s: %s", t["id"], e)
                 said = True
                 continue
             if isinstance(e, fact_sheet.OffSubjectSheetError):   # recorded: not paid for again each night
                 fact_sheet.note_rebuild_refused(t["id"], str(e))
+            elif isinstance(e, fact_sheet.FactStarvedTopicError):
+                fact_sheet.note_rebuild_refused(t["id"], str(e), fact_sheet.STARVED_AGAIN_DAYS)
             log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
+            if topic_intake.state(t).kind == topic_intake.FACTS:
+                continue   # rc92: it was not in the queue; it waits, and Queue says why. No message
             bot.notify(f"🧾 <b>Its facts could not be looked up</b> · {html.escape(short_title(t['title']))}\n\n"
                        f"Its run tries again.\n<blockquote expandable>{html.escape(str(e)[:200])}</blockquote>",
                        group="info", key=f"fact-sheet:{t['id']}",
@@ -10674,12 +10727,12 @@ def start_private_shorts(coordinator: "PipelineCoordinator", stop: threading.Eve
     return threads
 
 
-def _proposal_trigger(db: PipelineDatabase, bot, n: int | None = None) -> Any:
-    """Research is an operator job: cancellable and tied to its originating panel. `n`: the ideas it proposes
-    (propose()'s default when None)."""
+def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
+    """Research is an operator job: cancellable and tied to its originating panel. Only the Ideas button
+    starts it (operator, 2026-12-25: no scheduled idea search)."""
     def work():
         from src import topic_proposer
-        proposals = topic_proposer.propose(db) if n is None else topic_proposer.propose(db, n)
+        proposals = topic_proposer.propose(db)
         text = (f"💡 Research complete: {len(proposals)} new idea(s). Open Waiting ideas to review them."
                 if proposals else "💡 No new verified topic ideas this time.")
         return text, [[{"text": "Waiting ideas", "callback_data": "cprop:"}],
@@ -10724,6 +10777,7 @@ def main(argv=None) -> int:
     )
     run_p.add_argument("--require-live", action="store_true", help="Enforce production preflight credentials check")
     run_p.add_argument("--run-id", help="Re-use existing run directory to re-render without re-synthesizing voiceover")
+    run_p.add_argument("--scheduled", action="store_true", help="The daily run: a Pause stops it while it waits")
     run_p.add_argument("--background-polling", action="store_true", help="Tell bot that supervisor is polling getUpdates")
     run_p.add_argument("--result-file", help="Write the outcome here as JSON (the daemon's worker contract)")
     run_p.add_argument("--regenerate-from", help="A run whose review asked to Regenerate: its reason guides this run")
@@ -10821,6 +10875,7 @@ def main(argv=None) -> int:
             coordinator = PipelineCoordinator(schedule_posts=True) if args.schedule_posts else PipelineCoordinator()
             coordinator.paid_voice_in_dry_run = args.paid_voice
             coordinator.paid_motion_in_dry_run = args.paid_motion
+            coordinator.scheduled = getattr(args, "scheduled", False)
             if getattr(args, "background_polling", False):
                 coordinator.telegram_bot.background_polling = True
             refused = apply_reuse_options(coordinator, args)
@@ -10947,7 +11002,7 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "facts":
-        from src import fact_sheet
+        from src import fact_sheet, free_evidence
         db = PipelineDatabase()
         topics = [db.get_topic_by_id(args.topic_id)] if args.topic_id else prebuild_candidates(db, args.next)
         for t in topics:
@@ -10961,6 +11016,9 @@ def main(argv=None) -> int:
                 return 1
             try:
                 sheet = fact_sheet.build(t)
+            except free_evidence.SearchUnanswered as e:   # rc92: not known; nothing is recorded
+                print(f"{t['id']}: {e}")
+                continue
             except fact_sheet.OffSubjectSheetError as e:
                 fact_sheet.note_rebuild_refused(t["id"], str(e))
                 print(f"{t['id']}: {e}")
@@ -11393,7 +11451,8 @@ def main(argv=None) -> int:
             try:
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
-                    result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING, extra=extra,
+                    result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
+                                           extra=extra if manual else ["--scheduled", *(extra or [])],
                                            resume=resume)  # supervised against this process's database
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):
@@ -11588,19 +11647,6 @@ def main(argv=None) -> int:
 
         scheduler.add_job(follow_credits, "interval", minutes=6, max_instances=1, coalesce=True)
 
-        def pick_up_credentials():
-            # A key the operator adds to .env is used without a restart where the code reads it at each use
-            # (operator, 2026-10-28: production's restart needs an administrator). Said once, by name only.
-            from src.env_sync import pick_up_credentials as take
-            # QF-77: a changed (rotated) key waits for the daemon's next idle moment: no run, no daemon job leased
-            taken = take(idle=lambda: not run_lock.locked() and not leases_held(coordinator.db))
-            if taken:
-                log.info("Credential(s) taken in from .env without a restart: %s", ", ".join(taken))
-                bot.notify("🔑 Now in use, no restart needed: " + ", ".join(f"<code>{k}</code>" for k in taken)
-                           + ". The next photo search uses it.", record_alert=False, group="info", key="new-key")
-
-        scheduler.add_job(pick_up_credentials, "interval", minutes=2, max_instances=1, coalesce=True)
-
         def watch_deployer():  # a release about to install is announced before the bot goes quiet for it
             try:
                 from src.control import deployer_notice
@@ -11739,55 +11785,31 @@ def main(argv=None) -> int:
                 _prebuild_fact_sheets()
 
         def _prebuild_fact_sheets():
+            from src import topic_intake
             from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
             try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
                 documentary_space_notice(coordinator.db, bot.notify)
             except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
                 log.warning("Nightly disk room check failed: %s", e)
             try:  # photo pools for the next topics too, so a run never waits on review; ready sets are topped up here
-                upcoming = coordinator.db.ranked_topics()[:3]
+                ranked = coordinator.db.ranked_topics()
+                ordered, intake = topic_intake.choose(ranked)
+                upcoming = [t for t in ordered if t["id"] not in intake or intake[t["id"]].ready][:3]
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
-                not_ready = [t for t in upcoming
-                             if not ensure_pool(t, refresh=True, documentary=t["id"] == documentary)]
-                if not_ready:  # skipped topics should never go unnoticed
-                    from src.asset_pipeline import not_ready_reason  # the live reason, by the video's own count
-                    lines = [f"• {html.escape(t['title'])}: {html.escape(not_ready_reason(t['id']))}" for t in not_ready]
-                    bot.notify("🖼 <b>The next topics need pictures</b>\n\nThey are passed over until they have "
-                               "enough:\n" + "\n".join(lines), group="info",
-                               key="photos-not-ready", actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}])
-                # P-03: the topics it names, so the item closes once their sets are ready (notice_conditions)
-                coordinator.db.set_setting(PHOTOS_NOT_READY_TOPICS, json.dumps([t["id"] for t in not_ready]))
-                if not not_ready:
-                    notifications.resolve(coordinator.db, "photos-not-ready")   # P-03: every upcoming set is ready now
+                for t in upcoming:
+                    ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
+                # rc92: then a few waiting topics. One still short is said on Queue, never in a message
+                topic_intake.look_for_pictures([t for t in ranked if t["id"] in intake and not intake[t["id"]].ready])
+            except QueueEmpty as e:
+                log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
-            try:  # doc-adaptive: archive film for the documentary candidates among them, held for your choice
-                from src.asset_pipeline import documentary_film_intake
-                from src.control import topic_ref
-                for t, found in documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db):
-                    if found.get("saved"):
-                        sheet = {"text": "🎞 Archive film", "callback_data": f"filmlist:{topic_ref(t['id'])}"}
-                        bot.notify(f"🎞 <b>Archive film found</b> · {html.escape(t['title'])}\n\n"
-                                   f"{len(found['saved'])} openly licensed film(s) for its documentary wait for your "
-                                   "choice. None is used until you choose it.", group="info",
-                                   key=f"film-found:{t['id']}", actions=[sheet])
-            except Exception as e:
-                log.warning("Nightly archive film search failed: %s", e)
             prebuild_sheets(coordinator.db, bot)
 
         # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)
         from src.asset_pipeline import NIGHTLY_HOUR
         scheduler.add_job(prebuild_fact_sheets, CronTrigger(hour=NIGHTLY_HOUR, minute=0, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
-        # Nightly (QF-73): research proposes ideas for your Add while the queue is short, at most
-        # TOPIC_RESEARCH_RUNS_PER_WEEK times a week (1: the weekly run it replaces, so spend does not rise).
-        from src.topic_policy import nightly_proposals
-        nightly_research = _proposal_trigger(coordinator.db, bot, config.TOPIC_NIGHTLY_PROPOSALS)
-        proposal_hour, proposal_minute = (int(x) for x in config.TOPIC_PROPOSAL_TIME.split(":"))
-        scheduler.add_job(lambda: nightly_proposals(coordinator.db, nightly_research.run_now),
-                          CronTrigger(hour=proposal_hour, minute=proposal_minute, timezone=TIMEZONE),
-                          max_instances=1, coalesce=True, misfire_grace_time=3600)
-
         def improvement_cycle():
             """Nightly: recurring findings become proposals; candidate writing rules are tested on the
             eval (free quota only, a few drafts a night, never during a production run); a rule that
@@ -12187,11 +12209,10 @@ def main(argv=None) -> int:
         elif args.assets_action == "approve":
             try:
                 print(approve_set(ASSETS_DIR / args.topic_id, MIN_SCENE_IMAGES))
-                # Said at approval: a thin topic is demoted at selection (src/topic_engine.image_gate).
-                from src.topic_engine import image_gate
-                gate = image_gate({"id": args.topic_id})
-                if gate:
-                    print(f"Note: {args.topic_id} will be made after better-stocked topics: {gate}.")
+                from src import topic_intake
+                why = topic_intake.state(PipelineDatabase().get_topic_by_id(args.topic_id) or {"id": args.topic_id}).why
+                if why:   # approved, and what it still waits for before it counts as queued
+                    print(f"Note: {args.topic_id} is not in the queue yet: {why}.")
             except ValueError as e:
                 print(e)
                 return 1

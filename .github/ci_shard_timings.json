@@ -418,10 +418,6 @@
    "seconds": 0.02,
    "skipped": 0
   },
-  "tests/test_europeana.py": {
-   "seconds": 0.01,
-   "skipped": 0
-  },
   "tests/test_eval_prompts.py": {
    "seconds": 0.01,
    "skipped": 0
@@ -844,10 +840,6 @@
   },
   "tests/test_llm_resilience.py": {
    "seconds": 0.12,
-   "skipped": 0
-  },
-  "tests/test_loc_rights_2026_11_02.py": {
-   "seconds": 0.0,
    "skipped": 0
   },
   "tests/test_local_time.py": {

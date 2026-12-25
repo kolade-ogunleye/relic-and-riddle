@@ -192,7 +192,7 @@ def test_the_workers_own_progress_card_is_silent_and_says_which_bot(db, monkeypa
 
 def test_the_other_lanes_have_their_places():
     held = {k.key: k.held for k in message_table.TABLE if k.held}
-    assert held == {"cond:low-queue": "rc92-gate", "reels-per-day": "rc92-cadence", "second-episode": "rc92-cadence"}
+    assert held == {"reels-per-day": "rc92-cadence", "second-episode": "rc92-cadence"}
 
 
 # ------------------------------------------------------------------ how loud
@@ -226,8 +226,8 @@ def test_a_kind_the_table_does_not_know_is_never_silenced(db, caplog):
 
 def test_a_silent_message_stays_90_days_in_what_happened(db):
     now = time.time()
-    notes.post(db, notes.NEEDS, "new-key", "A new key is in use", now=now - 89 * 86400)
-    assert [r["title"] for r in notes.recent(db)] == ["A new key is in use"]
+    notes.post(db, notes.NEEDS, "settings-check", "Settings compared", now=now - 89 * 86400)
+    assert [r["title"] for r in notes.recent(db)] == ["Settings compared"]
     notes.post(db, notes.INFO, "digest-ready", "Report", now=now + 2 * 86400)
     assert [r["dedupe_key"] for r in _rows(db)] == ["digest-ready"]   # past its 90 days
 
@@ -279,14 +279,15 @@ def test_a_day_without_a_video_rings_each_day(db, monkeypatch):
 
 
 def test_what_an_earlier_release_left_open_takes_its_new_place(db):
-    for key, section in (("cond:photos", notes.NEEDS), ("shipped-changed", notes.NEEDS), ("backups", notes.NEEDS)):
+    for key, section in (("photos-skipped", notes.NEEDS), ("shipped-changed", notes.NEEDS), ("backups", notes.NEEDS)):
         notes.post(db, section, key, key)
     with db._conn() as conn:   # as rc91 wrote them
         conn.execute("UPDATE notifications SET section = 'needs', push_pending = 1, matter = NULL, state = 'open', "
                      "closed_at = NULL")
     assert notes.apply_table(db) == 2
-    assert {i["dedupe_key"]: i["section"] for i in notes.open_items(db)} == {"cond:photos": "info", "backups": "needs"}
-    assert {r["dedupe_key"] for r in notes.recent(db)} == {"cond:photos", "shipped-changed", "backups"}
+    opened = {i["dedupe_key"]: i["section"] for i in notes.open_items(db)}
+    assert opened == {"photos-skipped": "info", "backups": "needs"}
+    assert {r["dedupe_key"] for r in notes.recent(db)} == {"photos-skipped", "shipped-changed", "backups"}
     assert notes.apply_table(db) == 0
     # an item from before kinds had a matter does not ring for it alone
     assert not notes.post(db, notes.NEEDS, "backups", "A backup is late", matter="snapshot")["push"]
@@ -540,19 +541,22 @@ def test_a_lost_tap_rings_only_when_it_was_an_act(db, monkeypatch, taps, rings, 
 
 def test_each_review_rings_once(db):
     from src import notice_conditions as nc
+
+    def rings():   # the reviews' own; the empty queue says something too
+        return len([i for i in notes.pending_pushes(db) if i["dedupe_key"] == "cond:reviews"])
     for k in (1, 2):
         _run(db, f"r{k}", "pending_approval", topic=f"t{k}")
     db.record_approval("r1", "tr1".replace("tr", "t"))
     nc.sync(db)
-    assert len(notes.pending_pushes(db)) == 1
+    assert rings() == 1
     notes.clear_pushes(db, [i["id"] for i in notes.open_items(db)])
     nc.sync(db)
-    assert not notes.pending_pushes(db)
+    assert not rings()
     # the first is decided and another arrives in the same moment: the count is the same, the review is not
     db.update_approval_decision("r1", "approved", "test")
     db.record_approval("r2", "tr2".replace("tr", "t"))
     nc.sync(db)
-    assert len(notes.pending_pushes(db)) == 1
+    assert rings() == 1
 
 
 def test_an_agents_taps_are_counted_apart(db, monkeypatch):

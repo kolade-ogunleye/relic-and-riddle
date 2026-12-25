@@ -44,6 +44,47 @@ def test_the_map_slide_draws_the_locator_never_the_reels_card(tmp_path, monkeypa
     assert multi_format.current_poster(tmp_path, poster, {})[0] == slide
 
 
+# -------------------------------------------------------------------- 2. an approved storyboard's graphic is the operator's
+def _storyboard(tmp_path, monkeypatch, cards, lines, at):
+    """plan_scenes over an approved storyboard whose line `at` shows the number card."""
+    monkeypatch.setattr(graphic_match, "_declaration", lambda p: {"builder": "numbers", "payload": {"stat_cards": cards}}
+                        if Path(p).stem == "graphic_numbers" else {})
+    clip = tmp_path / "graphics" / "graphic_numbers.mp4"
+    clip.parent.mkdir()
+    clip.write_bytes(b"x")
+    Image.new("RGB", (64, 64)).save(clip.with_suffix(".jpg"))
+    stills = []
+    for i in range(8):
+        stills.append(tmp_path / "t" / f"s{i}.jpg")
+        stills[-1].parent.mkdir(exist_ok=True)
+        Image.new("RGB", (64, 64), (i * 20, 90, 90)).save(stills[-1])
+    board = [{"text": line, "file": clip.name if k == at else f"s{k + 3}.jpg"} for k, line in enumerate(lines)]
+    (tmp_path / "t" / "storyboard.json").write_text(json.dumps(board), "utf-8")
+    words = said(" ".join(lines))
+    beats = scene_planner.segment_beats(words, words[-1]["start"] + 0.6)
+    scenes, durations, notes = scene_planner.plan_scenes(beats, [*stills, clip])
+    assert notes == scene_planner.STORYBOARD_NOTES
+    return clip, scenes, durations, beats, words
+
+
+LINES = ["People carved this place out of rock long ago.", "Then the shaft goes on down for 180 feet.",
+         "The city held many families and their animals below it."]
+
+
+def test_an_approved_graphic_stays_where_its_line_says_it_and_the_card_says_what_is_short(tmp_path, monkeypatch):
+    cards = [{"value": "180 ft", "label": "Depth of the shaft"}]
+    clip, scenes, durations, beats, words = _storyboard(tmp_path, monkeypatch, cards, LINES, 1)
+    at = scenes.index(clip)
+    assert "180" in beats[at]["text"] and not graphic_match.carries(clip, beats[at])        # said as the beat ends
+    asked = []
+    monkeypatch.setattr(graphics, "make_all", lambda p, t, w, beat=None, **k: asked.append(beat) or [])
+    payload = {"stat_cards": cards, "scene_plan_note": "before"}
+    kept, rows = graphics.draw_for_beats(scenes, durations, sum(durations), words, payload, {}, tmp_path / "graphics")
+    assert kept[at] == clip and rows[0]["why"]
+    first, second = payload["scene_plan_note"].splitlines()
+    assert first == "before" and "approved storyboard" in second and f"beat {at + 1}" in second
+
+
 # --------------------------------------------------------------------------- 9. a stored poster and the code that drew it
 def test_every_module_that_draws_a_graphic_is_in_its_stamp(monkeypatch):
     here = Path(graphics.__file__).parent

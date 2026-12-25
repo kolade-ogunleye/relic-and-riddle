@@ -713,7 +713,16 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
 
     # Hard-lock narrative-matching graphics to their corresponding spoken beats
     before = list(chosen)
-    locked = lock_narrative_graphics(beats, graphics)  # never beat 0: the opening shot is a picture (below)
+    # An approved storyboard's graphic stays on the operator's own beat while the narration there still says what it
+    # shows (its words, as it was approved); where it cannot be read in time the review card says so (draw_for_beats)
+    approved: Dict[int, Path] = {}
+    for g in graphics if notes == STORYBOARD_NOTES else []:
+        at = [(graphic_match.on_beat(g, beats[k]), graphic_match.score(g, beats[k]["text"]), -k)
+              for k, i in enumerate(order) if k and options[i] == g]        # its sentence may be more than one beat
+        if g.stem.startswith("graphic_") and at and max(at)[1] >= graphic_match.THRESHOLD:
+            approved[-max(at)[2]] = g
+    locked = lock_narrative_graphics(beats, [g for g in graphics if g not in approved.values()])
+    locked = {**{k: g for k, g in locked.items() if k not in approved}, **approved}   # never beat 0 (below)
     for idx, g in locked.items():
         if idx < len(chosen) and (not pinned or idx not in pinned):
             chosen[idx] = g
@@ -2815,7 +2824,8 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         clip = Path(scenes[k])
         if not clip.stem.startswith("graphic_"):
             continue
-        cued = beats[k].get("words") and graphic_match.kind_of(clip) != "route"    # its beat carries it as it is
+        cued = (beats[k].get("words") and graphic_match.kind_of(clip) != "route"
+                and graphic_match.carries(clip, beats[k]))      # its beat carries it as it is
         short = 0.0 if cued else graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue

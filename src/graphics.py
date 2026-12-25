@@ -16979,11 +16979,13 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
     """Each graphic of the plan drawn again for the beat it is on (rc92): at that beat's exact length, every figure and
     date on the word that says it, only what the beat says (beat_cues.plan), and put in the plan in its place; a route,
     whose names lead, at the speed its reading needs. Returns (scenes, rows: {beat, clip, drawn, seconds, cues, or
-    why}). A beat that cannot carry its graphic keeps the designed clip, said in its row: the planner gives a graphic
-    no such beat, so this is a picture the operator placed there (an approved storyboard)."""
+    why}). A beat that cannot carry its graphic shows the drawing as designed, as fast as its reading needs, said in its
+    row and on the review card (payload["scene_plan_note"]): the planner gives a graphic no such beat, so this is a
+    picture the operator placed there (an approved storyboard)."""
     from . import graphic_timing
     by_stem = {v: k for k, v in GRAPHIC_STEMS.items()}
     scenes, rows = list(scenes), []
+    unread: list[tuple[int, str, str]] = []
     at = 0.0
     for index, seconds in enumerate(graphic_timing.clip_seconds(list(durations), vo_dur, VIDEO_FPS)):
         clip, start, at = Path(scenes[index]), at, at + seconds
@@ -16995,13 +16997,18 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         plan = beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec)
         row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "seconds": round(seconds, 3), "drawn": None}
         rows.append(row)
-        if not plan.holds:
+        held = plan if plan.holds else None
+        if held is None:
             row["why"] = plan.why
-            log.warning("Graphic %s on beat %d: %s; its designed clip is shown.", clip.name, index + 1, plan.why)
-            continue
-        speed = float(graphic_timing.fit(rec, seconds).get("speed") or 1.0) if name == "route" and rec else 1.0
+            unread.append((index + 1, clip.stem.removeprefix("graphic_"), plan.why))
+            log.warning("Graphic %s on beat %d: %s; drawn as designed, as fast as its reading needs.", clip.name,
+                        index + 1, plan.why)
+        speed = (float(graphic_timing.fit(rec, seconds).get("speed") or 1.0)
+                 if rec and (name == "route" or held is None) else 1.0)
+        if held is None and speed == 1.0:
+            continue                                    # its designed clip is what is shown
         refused: dict[str, str] = {}
-        got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, plan, speed), beat_refused=refused,
+        got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, held, speed), beat_refused=refused,
                        **make_all_kwargs)
         if not got:
             row["why"] = refused.get(name) or "the draw for its beat drew nothing"
@@ -17017,7 +17024,11 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
             log.warning("Graphic %s: its derivation from %s was not recorded (%s).", got[0].name, clip.name, e)
         scenes[index] = got[0]
         row.update({"drawn": got[0].name, "speed": speed,
-                    "cues": beat_cues.landings(plan, graphic_timing.read(got[0]))})
+                    "cues": beat_cues.landings(plan, graphic_timing.read(got[0])) if held else []})
+    if unread:       # an approved storyboard's own choice: kept, and said on the review card
+        payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), *(
+            f"⚠️ Graphic: the approved storyboard's {what} graphic stays on beat {k}, but {why}."
+            for k, what, why in unread)]))
     return scenes, rows
 
 
@@ -17041,7 +17052,7 @@ def map_place(topic: Mapping[str, Any]) -> dict[str, Any] | None:
 
 def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
-             beat: tuple[str, int, beat_cues.Plan, float] | None = None,
+             beat: tuple[str, int, beat_cues.Plan | None, float] | None = None,
              beat_refused: dict[str, str] | None = None,
              only: Collection[str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
@@ -17072,7 +17083,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         log.info("Scale graphic: %s stays excluded (this run's video check found it misread).", ", ".join(restored))
 
     drawn = bound_to_facts(payload, topic)
-    if beat is not None and beat[2].items is not None:      # only what its beat says
+    if beat is not None and beat[2] is not None and beat[2].items is not None:      # only what its beat says
         key = {"numbers": "stat_cards", "timeline": "timeline"}[beat[0]]
         drawn[key] = [drawn[key][k] for k in beat[2].items]
 

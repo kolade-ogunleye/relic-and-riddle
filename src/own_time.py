@@ -1,7 +1,7 @@
 """
 src/own_time.py
 ===============
-A post at the operator's own day and time, beside the automatic plan (rc93): 🕐 Another time on an episode's Posting
+A post at the operator's own day and time, beside the automatic plan (rc93): 🕐 Change time on an episode's Posting
 page: Instantly, the next four free times of the posting plan, or typed words. A time is said back with what it changes
 for every other post, and booked only on a one-use Yes.
 
@@ -11,10 +11,11 @@ The rules:
   A Reel at an own time is extra: it holds no Reel slot unless it is within post_schedule.APART of one
   (post_schedule.booked_reel_days; with two a day every slot is held by distance, cadence.taken).
   A carousel at an own time keeps out of the carousel plan's slots and marks none as taken
-  (posting_view.carousel_outlook, main._post_carousel_if_due). When that time passed while the bot was off, its Reel is
-  not out before it, or a sensitive topic is too close to it, the plan gives it a slot again, with nothing to write.
-  A carousel may be booked against the clear-day rule between sensitive topics, said as such; a Reel may not (the
-  database refuses it). A carousel's Instantly is the time now: the next pass of the posting loop posts it.
+  (posting_view.carousel_outlook, main._post_carousel_if_due). It follows a late Reel after post_schedule.FOLLOW. When
+  its Reel is hours late, the bot was off, or a sensitive topic is too close, the plan gives it a slot again, with
+  nothing to write; moved_by_itself says so.
+  A carousel may be booked without the free day between sensitive topics, said as such; a Reel may not (the database
+  refuses it). A carousel's Instantly is the time now: the next pass of the posting loop posts it.
   It posts through the same loop, claims and checks as every other booking.
   What a time does to others is the carousel plan asked twice, as it is and as it would be (what_if): no second planner.
 """
@@ -32,7 +33,7 @@ from typing import Any
 
 from . import config, post_schedule
 from .local_time import local, strftime, zone
-from .post_schedule import AGAINST_RULE, APART, LEAD, OWN_TIME, own_at
+from .post_schedule import AGAINST_RULE, APART, FOLLOW, LEAD, OWN_TIME, own_at
 
 FARTHEST = timedelta(days=60)
 CHOICES = 4                         # times offered on a page
@@ -55,13 +56,13 @@ Rows = list[list[dict[str, str]]]
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
-_CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})\s*([ap]\.?m\b\.?)?|\b(\d{1,2})\s*([ap]\.?m\b\.?)|\b(noon)\b")
+_CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})\s*([ap]\.?m\b\.?)?|\b(\d{1,2})\s*([ap]\.?m\b\.?)|\b(noon|midnight)\b")
 _IN = re.compile(r"in (an?|\d{1,3}) (minute|min|hour|hr|h|day)s?")
 
 
 def waits_for(kind: str) -> str:
     """The typed input that waits, as the operator knows it: this page, or the command they sent."""
-    return "Another time" if kind == WAIT else f"/{kind}"
+    return "Own time" if kind == WAIT else f"/{kind}"
 
 
 def _named(word: str, names: tuple[str, ...]) -> int | None:
@@ -71,7 +72,7 @@ def _named(word: str, names: tuple[str, ...]) -> int | None:
 
 def read(words: str, now: datetime) -> datetime:
     """The moment the operator's words name, in their zone. ValueError, in words for them, when they are not clear:
-    every word must be understood."""
+    every word must be understood. A day's midnight is the one that ends it."""
     text = re.sub(r"\s*\b(abt|alberta time)$", "", " ".join(words.lower().replace(",", " ").split()))
     here = now.astimezone(zone())
     if ahead := _IN.fullmatch(text):
@@ -89,9 +90,13 @@ def read(words: str, now: datetime) -> datetime:
         hour = hour % 12 + (12 if half == "p" else 0)
     if hour > 23 or minute > 59:
         raise ValueError(UNCLEAR)
+    ends = timedelta(days=int(found[6] == "midnight"))
+    if ends:
+        hour = 0
     rest = [w for w in (text[:found.start()] + " " + text[found.end():]).split() if w not in ("at", "on", "of")]
 
     def at(day: date) -> datetime:
+        day += ends
         return datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone())
     return at(_day(rest, here, at))
 
@@ -126,7 +131,9 @@ def _day(rest: list[str], here: datetime, at: Callable[[date], datetime]) -> dat
 
 
 def _said(at: datetime) -> str:
-    return strftime(local(at), "%A %d %B, %H:%M %Z")
+    here = local(at)
+    night = f" (the night after {here - timedelta(days=1):%A})" if not (here.hour or here.minute) else ""
+    return strftime(here, "%A %d %B, %H:%M %Z") + night
 
 
 def _short(at: datetime, now: datetime) -> str:
@@ -160,11 +167,14 @@ def _plans(db: Any, run_id: str, change: Callable[[Any], Any], now: datetime) ->
 
 
 def _others(db: Any, run_id: str, before: dict[str, Any], after: dict[str, Any], now: datetime) -> str:
-    """One plain line: which waiting carousels of other episodes take another slot, or lose their last one."""
+    """One plain line: which waiting carousels of other episodes take another slot, lose their last one, or lose (or get
+    back) their Facebook post."""
+    from .posting_view import INSTAGRAM_ONLY, carousel_reach
     said = []
     for post in db.list_scheduled_posts(("waiting",)):
         was, then = before["plan"].get(post["id"]), after["plan"].get(post["id"])
-        if post["run_id"] == run_id or was == then:
+        alone, before_alone = bool(carousel_reach(slot=then)), bool(carousel_reach(slot=was))
+        if post["run_id"] == run_id or (was == then and alone == before_alone):
             continue
         name = f"{db.run_name(post['run_id'])} carousel"
         if then is None and (after["waits"].get(post["id"]) or {}).get("unconfirmed"):
@@ -173,8 +183,13 @@ def _others(db: Any, run_id: str, before: dict[str, Any], after: dict[str, Any],
             said.append(f"{name} would lose its last slot, {_short(was, now)}")
         elif was is None:
             said.append(f"{name} gets a slot, {_short(then, now)}")
+        elif was == then:
+            said.append(f"{name} keeps {_short(then, now)} but " + (
+                f"goes to {INSTAGRAM_ONLY}: that day's Facebook picture post is another" if alone else
+                "goes to Facebook too"))
         else:
-            said.append(f"{name} moves from {_short(was, now)} to {_short(then, now)}")
+            said.append(f"{name} moves from {_short(was, now)} to {_short(then, now)}"
+                        + (f" ({INSTAGRAM_ONLY})" if alone and not before_alone else ""))
     return "; ".join(said) + "." if said else ""
 
 
@@ -209,8 +224,9 @@ def approve_effect(db: Any, run_id: str, now: datetime | None = None) -> str:
 
 
 def moved_by_itself(db: Any, now: datetime, may_post: Callable[[str], bool]) -> list[tuple[dict[str, Any], str]]:
-    """Each waiting carousel whose Reel is out and whose planned slot is another one than at the last look, with the
-    line that says so. One left without a slot is not in it: its own notice rings (main._watch_carousel_spacing)."""
+    """Each waiting carousel whose Reel is out and whose planned slot is another one than at the last look, and each
+    one that lost its own time, with the line that says so. One left without a slot is not in it: its own notice rings
+    (main._watch_carousel_spacing)."""
     from .posting_view import carousel_outlook
     seen = json.loads(db.get_setting(SEEN) or "{}")
     waiting = [p for p in db.list_scheduled_posts(("waiting",)) if p["kind"] == "carousel"]
@@ -218,23 +234,43 @@ def moved_by_itself(db: Any, now: datetime, may_post: Callable[[str], bool]) -> 
         return []
     outlook, kept, said = carousel_outlook(db, now, may_post=may_post), {}, []
     for post in waiting:
-        key, slot = str(post["id"]), outlook["plan"].get(post["id"])
-        if slot is None:
-            if (outlook["waits"].get(post["id"]) or {}).get("unconfirmed") and key in seen:
-                kept[key] = seen[key]   # said once the other post is known
+        key, slot, chosen = str(post["id"]), outlook["plan"].get(post["id"]), own_at(post)
+        own = chosen.astimezone(UTC).isoformat() if chosen else None
+        if own and post["id"] in outlook["own"]:
+            kept[key] = own
             continue
-        if post_schedule.carousel_reel(db, post)[0] != "posted":
+        last = seen.get(key) or own
+        lost = own is not None and last == own
+        if slot is None:
+            if last and (lost or (outlook["waits"].get(post["id"]) or {}).get("unconfirmed")):
+                kept[key] = last   # said once it has a slot, or the other post is known
+            continue
+        state, reel_at = post_schedule.carousel_reel(db, post)
+        if state != "posted" and not own:
             continue
         kept[key] = slot.astimezone(UTC).isoformat()
-        was = datetime.fromisoformat(seen.get(key, kept[key]))
-        if was != slot:
+        was = datetime.fromisoformat(last or kept[key])
+        if was != slot and (state == "posted" or lost):
             why = next((reason for at, reason in outlook["refused"].get(post["id"], ())
                         if at.date() == was.astimezone(at.tzinfo).date()), "")
+            if lost and not why:
+                why = "its Reel was not out in time" if state != "posted" or reel_at + FOLLOW > was else (
+                    "it could not post then")
             said.append((post, f"{db.run_name(post['run_id'])} carousel moved from {_short(was, now)} to "
                                f"{_short(slot, now)}" + (f": {why}" if why else "")))
     if kept != seen:
         db.set_setting(SEEN, json.dumps(kept))
     return said
+
+
+def _told(db: Any, now: datetime, change: Callable[[], Any]) -> Any:
+    """Makes the operator's own change; the slots it gives carousels were said before the Yes, so they are no news."""
+    from .posting_view import carousel_outlook
+    before, done, after = carousel_outlook(db, now)["plan"], change(), carousel_outlook(db, now)["plan"]
+    seen = json.loads(db.get_setting(SEEN) or "{}")
+    seen.update({str(pid): slot.astimezone(UTC).isoformat() for pid, slot in after.items() if slot != before.get(pid)})
+    db.set_setting(SEEN, json.dumps(seen))
+    return done
 
 
 # ------------------------------------------------------------------ the post a button names
@@ -265,16 +301,18 @@ def bookable(db: Any, run: dict[str, Any]) -> bool:
 
 
 def buttons(db: Any, post: dict[str, Any] | None, run_id: str) -> Rows:
-    """The row an episode's page has for one of its posts (`post` None: the episode is not booked)."""
+    """What an episode's page offers for the time of one of its posts (`post` None: the episode is not booked), and the
+    Undo of its last change."""
     if post is None:
         ref, name = f"e{db.run_key(run_id)}", "🕐 Post at another time"
     else:
-        ref, name = f"b{post['id']}", ("🕐 Another time" if post["kind"] == "reel" else "🕐 Carousel: another time")
-    row = [{"text": name, "callback_data": f"v2.time:{ref}"}]
+        ref, name = f"b{post['id']}", ("🕐 Change time" if post["kind"] == "reel" else "🕐 Change carousel time")
+    rows = [[{"text": name, "callback_data": f"v2.time:{ref}"}]]
     if post and _undo_record(db, post):
         from .posting_view import booking_revision
-        row.append({"text": "↩️ Undo", "callback_data": f"v2.timeundo:{ref}:{booking_revision(post['due_at'])}"})
-    return [row]
+        undo_data = f"v2.timeundo:{ref}:{booking_revision(post['due_at'])}"
+        rows.append([{"text": "↩️ Undo time change", "callback_data": undo_data}])
+    return rows
 
 
 def _spacing(db: Any, run: dict[str, Any], at: datetime) -> str:
@@ -351,8 +389,12 @@ def refusal(db: Any, target: dict[str, Any], at: datetime, now: datetime, at_onc
         state, reel_at = post_schedule.carousel_reel(db, target["post"])
         if state == "waiting":
             return "Its Reel has no time yet, and a carousel only follows its Reel. Nothing was changed."
-        if at <= reel_at:
-            return f"Its Reel goes out {_said(reel_at)}, and the carousel can only follow it. Nothing was changed."
+        first = reel_at + FOLLOW
+        if at < first:
+            goes = "goes" if state == "booked" else "went"
+            first += timedelta(minutes=1 if first.second or first.microsecond else 0)
+            return (f"Its Reel {goes} out {_said(reel_at)}. The carousel can follow it from {_said(first)} on. "
+                    "Nothing was changed.")
         return ""   # too close to a sensitive topic: said, and the operator decides
     if slot_taken(db, "reel", at, _taken(db, target)):
         return TAKEN
@@ -413,9 +455,9 @@ def _as_reel(db: Any, target: dict[str, Any], at: datetime, before: dict[str, An
     post, run_id = target["post"], target["run"]["run_id"]
     slots = _slots(db, at.astimezone(post_schedule.tz()).date())
     near = next((s for s in slots if abs(s - at) < APART), None)
-    lines = ["It is extra: the plan's own Reels keep their times." if not near else
+    lines = ["It is extra: that day's planned Reel keeps its time." if not near else
              "It counts as " + ("one of that day's Reels." if len(slots) > 1 else "that day's Reel.") if near == at else
-             f"It is less than 2 hours from the plan's own time, {_short(near, now)}: no other Reel is booked there."]
+             f"It is less than 2 hours from the planned Reel time {_short(near, now)}, so no other Reel gets it."]
     if config.YOUTUBE_SHORTS:
         lines.append("Its YouTube Short goes public with it.")
     if any(p["kind"] == "tiktok" for p in db.list_scheduled_posts(("pending",), run_id=run_id)) or (
@@ -443,7 +485,7 @@ def _as_carousel(db: Any, target: dict[str, Any], at: datetime, after: dict[str,
     if carousel_reach(slot=after["plan"].get(target["post"]["id"])):
         lines.append(f"{INSTAGRAM_ONLY}: Facebook takes one picture post a day, on its own days.")
     if why := _spacing(db, target["run"], at):
-        lines.append(f"⚠️ Against the clear-day rule: {why.rstrip('.')}.")
+        lines.append(f"⚠️ Sensitive topics need a free day between them, and here is none: {why.rstrip('.')}.")
         for p in db.list_scheduled_posts(("pending",)):   # its Reel's upload would be refused after this one posted
             due = post_schedule._parse(p["due_at"])
             topic = (db.get_run(p["run_id"]) or {}).get("topic_id")
@@ -518,7 +560,8 @@ def _move(db: Any, target: dict[str, Any], at: datetime) -> bool:
             after.append([pid, status, *moved] if pid == post["id"] else
                          [pid, status, post_schedule.follower_time(kind, at).astimezone(UTC).isoformat(), detail])
             _write(conn, db, *after[-1])
-        _remember(conn, post["id"], {"before": before, "after": after})
+        if post["kind"] == "carousel" or post_schedule._parse(post["due_at"]):   # never back to an unreadable time
+            _remember(conn, post["id"], {"before": before, "after": after})
     return True
 
 
@@ -619,7 +662,7 @@ def _star(db: Any, kind: str) -> tuple[Callable[[datetime], bool], str]:
 
 
 def choose(db: Any, target: dict[str, Any], now: datetime, lead: str = "", page: int = 0) -> tuple[str, Rows]:
-    """🕐 Another time: Instantly and the plan's next four free times; the later ones, and typed words, a page on."""
+    """🕐 Change time: Instantly and the plan's next four free times; the later ones, and typed words, a page on."""
     reel, ref = target["kind"] == "reel", target["ref"]
     free = _choices(db, target, now)
     page = max(0, min(page, (len(free) - 1) // CHOICES))
@@ -629,9 +672,9 @@ def choose(db: Any, target: dict[str, Any], now: datetime, lead: str = "", page:
     lines = [_audience_line(slots[0])] if slots else []
     lines.append(why)
     if against:
-        lines.append("⚠️ marks a time against the clear-day rule: another sensitive topic is too close.")
+        lines.append("⚠️ needs a free day between sensitive topics: another one is too close.")
     lines.append("Nothing is booked before you say yes.")
-    text = (f"✋ {html.escape(lead)}\n\n" if lead else "") + f"🕐 <b>Another time</b>\n{_head(db, target)}\n\n" + (
+    text = (f"✋ {html.escape(lead)}\n\n" if lead else "") + f"🕐 <b>Change time</b>\n{_head(db, target)}\n\n" + (
         "\n".join(html.escape(line) for line in lines if line))
     rows = []
     if reel and not page:
@@ -706,10 +749,10 @@ def book(db: Any, target: dict[str, Any], when: str, token: str, promote: Callab
     done = "🕐 " + ("It goes out within a minute, after its checks." if at_once else
                    f"Booked: it goes out <b>{_said(at)}</b>.")
     if post:
-        return (done, True) if move(db, target, at) else (GONE, False)
+        return (done, True) if _told(db, now, lambda: move(db, target, at)) else (GONE, False)
     if promote is None:
         return "Not booked: that works while the bot is running.", False
-    said = promote(run_id, at=at)
+    said = _told(db, now, lambda: promote(run_id, at=at))
     booked = next((p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"), None)
     if not booked:
         return said, True   # its own words: the release checks refused it
@@ -738,7 +781,7 @@ def answer(db: Any, command: str, args: str, actions: dict[str, Any], now: datet
             if not booked and (again := _target(db, ref)):
                 return choose(db, again, now, said)   # the list as it is now
         elif target and target["post"] and command == "v2.timeundo":
-            said = (undo(db, target, actions.get("cancelpost"), now)
+            said = (_told(db, now, lambda: undo(db, target, actions.get("cancelpost"), now))
                     if rest == booking_revision(target["post"]["due_at"]) else
                     "↩️ That button is from an older page. Nothing was changed.")
     except ValueError as exc:   # decided in the write itself: the time was taken, or a sensitive topic is too close

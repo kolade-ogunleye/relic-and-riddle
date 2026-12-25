@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import main
-from src import control, post_schedule
+from src import control, own_time, post_schedule
 from src.control import make_command_handler
 
 
@@ -43,14 +43,10 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     assert [b["callback_data"] for row in buttons for b in row] == [f"cpost:{db.run_key(run_id)}", "cslots:"]
     _, inside = control.posting_episode(db, run_id)
     callbacks = [b["callback_data"] for row in inside for b in row]
-    # Post now and Cancel ask first (review, 2026-10-25); Move goes straight to the next free slot
-    # QF-197: Next free slot carries the booking's time as shown, so a replay moves it once
-    from src.posting_view import booking_revision
-    due = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel)["due_at"]
+    # rc93: one page has every time (at once, the next free ones, your own); Cancel asks first
     tiktok = next(p["id"] for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "tiktok")
     carousel = next(p["id"] for p in db.list_scheduled_posts(("waiting",)))
-    assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}:{booking_revision(due)}",
-                         f"cancelask:{reel}", f"v2.time:b{reel}", f"v2.time:b{carousel}", f"cancelask:{tiktok}",
+    assert callbacks == [f"v2.time:b{reel}", f"cancelask:{reel}", f"v2.time:b{carousel}", f"cancelask:{tiktok}",
                          "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
     assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting (1)" for row in dash for b in row)
@@ -72,7 +68,7 @@ def test_a_published_booking_shows_its_links_from_the_receipts(db, tmp_path):
 def test_move_and_cancel_act_on_the_booking_and_its_followers(db, tmp_path):
     run_id, reel, slot = _booked(db, tmp_path)
     c = _coordinator(db)
-    assert "moved to" in c.move_post(reel)
+    assert own_time.move(db, own_time._target(db, f"b{reel}"), slot + timedelta(days=1))
     posts = {p["kind"]: p for p in db.list_scheduled_posts(("pending",), run_id=run_id)}
     moved = datetime.fromisoformat(posts["reel"]["due_at"])
     assert moved > slot and datetime.fromisoformat(posts["tiktok"]["due_at"]) == post_schedule.tiktok_time(moved)

@@ -51,6 +51,13 @@ def test_a_kept_script_keeps_the_corrected_caption(world):
     assert shown["caption"] == RIGHT
 
 
+def test_words_the_operator_took_out_stay_out(world):
+    world.script["caption"] = "The wall is 900 years old.\n" + WRONG
+    operator_copy.edited(world.db, "r_old", {"caption": WRONG})      # the false first sentence removed, nothing else
+    shown, _ = world.make("other")
+    assert shown["caption"] == WRONG and "operator_copy_note" not in shown
+
+
 def test_a_script_written_again_says_the_caption_was_not_kept(world):
     shown, _ = world.make("hook")
     assert shown["caption"] == "Written again."

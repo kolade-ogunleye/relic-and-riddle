@@ -2516,7 +2516,7 @@ class TelegramApprovalBot:
         return None if self.db.get_approval(self.db.resolve_run(key)) else key
 
     def _own_time_wait(self, reply: dict | None) -> str | None:
-        """The post whose 🕐 Another time page waits for a typed time (own_time.WAIT), taken by this message; None
+        """The post whose ⌨️ Own time page waits for a typed time (own_time.WAIT), taken by this message; None
         when none waits, or the message replies to another card than the dashboard."""
         from .own_time import WAIT
         with self._panel_lock:

@@ -480,21 +480,18 @@ def test_qf167_retry_rebook_spacing_and_redraw_ask_with_their_consequence(live, 
 
 
 # ------------------------------------------------------------------------------------------------ QF-197
-def test_qf197_a_replayed_next_free_slot_moves_each_booking_once(live, monkeypatch):
+def test_an_older_pages_next_free_slot_opens_the_page_of_times_and_moves_nothing(live, monkeypatch):
     _approved(live.chat)
     live.db.update_run("rev_a", "scheduled")
     reel = live.db.add_scheduled_post("rev_a", "reel", "2026-12-24T23:00:00+00:00", [])
     tiktok = live.db.add_scheduled_post("rev_a", "tiktok", "2026-12-25T01:00:00+00:00", [])
     _, episode = live.tap(f"cpost:{live.db.run_key('rev_a')}")
-    move = next(b for b in episode if b.startswith(f"movepost:{reel}:"))
-    live.tap(move)
+    assert f"v2.time:b{reel}" in episode and not [b for b in episode if b.startswith(("movepost:", "postnowask:"))]
     first = {p["id"]: p["due_at"] for p in live.db.list_scheduled_posts(("pending",))}
-    assert first[reel] != "2026-12-24T23:00:00+00:00"
-    text, _ = live.tap(move)                                                # the same tap again
-    assert {p["id"]: p["due_at"] for p in live.db.list_scheduled_posts(("pending",))} == first
-    assert "Already moved" in text and "Nothing was changed" in text
-    live.tap(f"movepost:{reel}")                                            # an older button without its time
-    assert {p["id"]: p["due_at"] for p in live.db.list_scheduled_posts(("pending",))} == first
+    for old in (f"movepost:{reel}:0123456789", f"movepost:{reel}"):         # with its time, and from before it had one
+        text, buttons = live.tap(old)
+        assert "Change time" in text and [b for b in buttons if b.startswith(f"v2.timeat:b{reel}:")]
+        assert {p["id"]: p["due_at"] for p in live.db.list_scheduled_posts(("pending",))} == first
     assert tiktok in first
 
 

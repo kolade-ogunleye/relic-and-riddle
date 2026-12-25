@@ -96,11 +96,11 @@ def test_slots_show_the_week_booked_and_free(db, tmp_path):
     assert long_labels(with_nav(buttons, parent_of("cslots"))) == []
 
 
-def test_post_now_and_cancel_ask_first(db, tmp_path):
+def test_a_new_time_and_cancel_ask_first(db, tmp_path):
     reel = _book(db, tmp_path)
     _, buttons = control.posting_episode(db, "run_p")
     flat = {b["callback_data"] for row in buttons for b in row}
-    assert f"postnowask:{db.run_key('run_p')}" in flat and f"cancelask:{reel}" in flat
+    assert f"v2.time:b{reel}" in flat and f"cancelask:{reel}" in flat
     assert not any(c.startswith(("postnow:", "cancelpost:")) for c in flat)       # never one tap
     text, rows = _h(db)("cancelask", str(reel))
     assert "Cancel this booking?" in text and rows[0][0]["callback_data"] == f"cancelpost:{reel}"

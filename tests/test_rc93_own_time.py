@@ -11,7 +11,7 @@ import test_qf73_topic_bank as qf73
 import test_rc92_replies as replies
 
 import main
-from src import audience, cadence, config, control, message_table, own_time, post_schedule, posting_view
+from src import audience, cadence, config, control, fb_text_post, message_table, own_time, post_schedule, posting_view
 
 coord = slots.coord                  # one approved run (r1), nothing booked
 rig = replies.rig                    # the bot with a review open
@@ -34,8 +34,12 @@ def alberta(monkeypatch):
 @pytest.mark.parametrize("words, day, clock", [
     ("tomorrow 15:30", 26, "15:30"), ("Sat 9 am", 26, "09:00"), ("26 Dec 18:00", 26, "18:00"),
     ("18:00 on 26 december", 26, "18:00"), ("Dec 27th at 6 PM", 27, "18:00"), ("today 23:15", 25, "23:15"),
-    ("21:00", 25, "21:00"), ("Friday 14:00", 25, "14:00"), ("fri 9:00", 32, "09:00"), ("2026-12-28 07:05", 28, "07:05"),
-    ("Mon 28 Dec 12 am", 28, "00:00"), ("sunday noon", 27, "12:00"), ("26 Dec 18:00 ABT", 26, "18:00"),
+    ("21:00", 25, "21:00"),
+    ("Friday 14:00", 25, "14:00"), ("fri 9:00", 32, "09:00"), ("2026-12-28 07:05", 28, "07:05"),
+    ("Mon 28 Dec 12 am", 28, "00:00"),
+    ("sunday noon", 27, "12:00"),
+    ("midnight", 26, "00:00"), ("Sat midnight", 27, "00:00"), ("31 Dec midnight", 32, "00:00"),
+    ("26 Dec 18:00 ABT", 26, "18:00"),
     ("in 1 hour", 25, "14:10"), ("in 90 min", 25, "14:40"), ("in 2 days", 27, "13:10"), ("2 Jan 18:00", 33, "18:00")])
 def test_plain_words_are_read_in_alberta_time(words, day, clock):
     at = own_time.read(words, NOW)
@@ -159,6 +163,18 @@ def test_no_star_for_a_small_lead_or_one_that_rests_on_the_best_post(db, evening
         _measured(db, n, 19, reach)
     assert audience.star_slots(db)["reel"] == {"measured": 5}
     assert own_time._star(db, "reel")[1] == "No star: no time did clearly better so far."
+
+
+def test_figures_that_are_not_there_yet_earn_no_star(db):
+    audience.ensure_schema(db)
+    for n in range(6):   # three of the morning's posts have only zeros: not measured yet
+        _measured(db, n, 8, 0 if n < 3 else 100, "carousel", **({"views": 0, "likes": 0} if n < 3 else {}))
+    for n in range(5):
+        _measured(db, n, 15, 100, "carousel")
+    assert audience.star_slots(db)["carousel"] == {"measured": 3}
+    for n in range(6, 8):   # nobody saw it, and the platform reported other figures: that is a measurement
+        _measured(db, n, 8, None, "carousel", views=0, likes=2)
+    assert audience.star_slots(db)["carousel"].get("measured", 5) == 5
 
 
 def test_reach_alone_is_not_the_score(db):
@@ -375,6 +391,7 @@ def test_undo_restores_every_row_and_goes_away_when_anything_else_moved_it(coord
     before, ref = rows(), f"b{post['id']}"
     at = datetime(2026, 12, 31, 5, tzinfo=ALBERTA)
     _confirm(db, ref, "Thu 31 Dec 5:00", TUESDAY)
+    assert own_time._said(datetime(2026, 12, 27, tzinfo=ALBERTA)).endswith("00:00 ABT (the night after Saturday)")
     tiktok = next(p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "tiktok")
     assert datetime.fromisoformat(tiktok["due_at"]) == post_schedule.tiktok_time(at)
     _, buttons = posting_view.posting_episode(db, "r1")
@@ -485,11 +502,90 @@ def test_a_carousel_never_goes_before_its_reel(coord):
     reel = datetime.fromisoformat(post["due_at"])
     before = (reel - timedelta(hours=1)).astimezone(ALBERTA)
     text, _ = _page(db, f"b{car['id']}", TUESDAY, "v2.timeat", f"{before:%d %b %H:%M}")
-    assert "can only follow it" in text
+    assert "Its Reel goes out" in text and "The carousel can follow it from" in text
     own_time.move(db, own_time._target(db, f"b{car['id']}"), reel + timedelta(hours=3))
     db.update_scheduled_post(post["id"], "pending", due_at=(reel + timedelta(days=1)).isoformat())   # its Reel moved on
     at = posting_view.carousel_outlook(db, TUESDAY)["plan"][car["id"]]
     assert at >= reel + timedelta(days=1) + post_schedule.carousel_gap()
+
+
+@pytest.mark.parametrize("late, slot", [(25, 55), (300, None)])
+def test_a_late_reel_keeps_its_carousel_waiting_and_a_very_late_one_says_where_it_went(
+        carousel_week, tmp_path, monkeypatch, late, slot):
+    """The Reel goes out `late` minutes after its time; its carousel's own time was 40 minutes after that time."""
+    db, base = carousel_week.db, carousel_week.monday - timedelta(minutes=1)
+    said = []
+    monkeypatch.setattr(main, "_notice", lambda owner, text, **item: said.append((item["key"], text)) or True)
+    db.update_scheduled_post(qf73._carousel(db, "r2")["id"], "cancelled")
+    reel = next(p for p in db.list_scheduled_posts(("published",), run_id="r0") if p["kind"] == "reel")
+    with db._conn() as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'pending', detail_json = NULL WHERE id = ?", (reel["id"],))
+        conn.execute("DELETE FROM publications WHERE run_id = 'r0'")
+    db.update_run("r0", "scheduled")
+    car = qf73._carousel(db, "r0")
+    ref = f"b{car['id']}"
+    near, _ = _page(db, ref, base - timedelta(hours=5), "v2.timeat",
+                    f"{(base + timedelta(minutes=20)).astimezone(ALBERTA):%d %b %Y %H:%M}")
+    assert "The carousel can follow it from" in near                  # too near to its Reel: refused at the choice
+    own_time.move(db, own_time._target(db, ref), base + timedelta(minutes=40))
+    posted_at = []
+    for minutes in range(0, 480, 5):
+        now = carousel_week.slot_now = base + timedelta(minutes=minutes)
+        if minutes == late:
+            db.update_run("r0", "published")
+            db.update_scheduled_post(reel["id"], "published", detail={"posted_at": now.astimezone(UTC).isoformat()})
+        carousel_week._post_carousel_if_due(now)
+        posted_at += [minutes] if len(carousel_week.posted) > len(posted_at) else []
+    news = [text for key, text in said if key.startswith("carousel-moved:")]
+    if slot:
+        assert posted_at == [slot] and news == []
+    else:
+        planned = posting_view.carousel_outlook(db, now)["plan"][car["id"]]
+        assert posted_at == [] and len(news) == 1 and "Subject 0 carousel moved from" in news[0]
+        assert f"to {own_time._short(planned, now)}: its Reel was not out in time" in news[0]
+
+
+def test_an_instagram_only_carousel_leaves_the_days_facebook_post_to_the_text(carousel_week):
+    db, monday = carousel_week.db, carousel_week.monday
+    r0, text_at = qf73._carousel(db, "r0"), _at(monday, 4, 14)
+    text = db.add_scheduled_post("r2", "fb_text", text_at.astimezone(UTC).isoformat(), [])
+    own_time.move(db, own_time._target(db, f"b{r0['id']}"), _at(monday, 4, 9))
+    taken = fb_text_post.feed_day_taken
+    outlook = posting_view.carousel_outlook(db, monday + timedelta(hours=1))
+    assert post_schedule.carousel_platforms(outlook["plan"][r0["id"]]) == ("instagram",)
+    db.update_scheduled_post(r0["id"], "published", detail={posting_view.SENT_TO: ["instagram"]})
+    assert taken(db, text_at.date(), exclude_id=text) is None
+    db.update_scheduled_post(r0["id"], "published", detail={})        # one that went to Facebook too is that post
+    assert "has a carousel" in taken(db, text_at.date(), exclude_id=text)
+
+
+def test_a_carousel_that_keeps_its_time_but_loses_facebook_is_named(carousel_week, monkeypatch, tmp_path):
+    db, monday = carousel_week.db, carousel_week.monday
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", list(config.WEEKDAYS))
+    _files(db, tmp_path)
+    reel = next(p for p in db.list_scheduled_posts(("published",), run_id="r2") if p["kind"] == "reel")
+    db.update_scheduled_post(reel["id"], "published",   # a day after r0's: each carousel has a day of its own
+                             detail={"posted_at": (monday + timedelta(days=1)).astimezone(UTC).isoformat()})
+    now, r2 = monday + timedelta(days=1, hours=2), qf73._carousel(db, "r2")["id"]
+    slot = posting_view.carousel_outlook(db, now)["plan"][r2]
+    target = own_time._target(db, f"b{qf73._carousel(db, 'r0')['id']}")
+    lines = own_time._effects(db, target, slot - timedelta(hours=4), now)
+    assert any("Subject 2 carousel keeps" in line and "goes to Instagram only" in line for line in lines), lines
+
+
+def test_the_operators_own_change_is_no_news(carousel_week, tmp_path, monkeypatch):
+    db, monday = carousel_week.db, carousel_week.monday
+    _files(db, tmp_path)
+    said, now = [], monday + timedelta(hours=1)
+    monkeypatch.setattr(main, "_notice", lambda owner, text, **item: said.append(item["key"]) or True)
+    carousel_week._post_carousel_if_due(now)
+    ref = f"b{qf73._carousel(db, 'r0')['id']}"
+    _confirm(db, ref, f"{_at(monday, 3, 7).astimezone(ALBERTA):%d %b %Y %H:%M}", now)
+    carousel_week._post_carousel_if_due(now)
+    from src.posting_view import booking_revision
+    _page(db, ref, now, "v2.timeundo", booking_revision(qf73._carousel(db, "r0")["due_at"]))
+    carousel_week._post_carousel_if_due(now)
+    assert not [key for key in said if key.startswith("carousel-moved:")]
 
 
 def _near_sensitive(db, monday):
@@ -503,13 +599,13 @@ def test_a_carousel_held_by_the_clear_day_rule_can_be_booked_against_it(carousel
     r0, now = qf73._carousel(db, "r0"), monday + timedelta(days=1)
     _near_sensitive(db, monday)
     text, buttons = _page(db, f"b{r0['id']}", now)
-    assert "against the clear-day rule" in text and buttons[0][0]["text"] == "⚡ Instantly"
+    assert "needs a free day between sensitive topics" in text and buttons[0][0]["text"] == "⚡ Instantly"
     marked = [b for row in buttons for b in row if b["text"].startswith("⚠️ ")]
     assert marked and all(len(b["text"]) <= 28 for b in marked)
     minutes = marked[0]["callback_data"].rpartition(":")[2]
     slot = datetime.fromtimestamp(int(minutes) * 60, UTC)
     text, said, _ = _confirm(db, f"b{r0['id']}", minutes, now)
-    assert "Against the clear-day rule" in text and "Booked" in said
+    assert "Sensitive topics need a free day between them, and here is none" in text and "Booked" in said
     assert "The Subject 1 Reel, " in text and "is then held for the same rule" in text   # what it costs, said first
     carousel_week.slot_now = slot + timedelta(minutes=1)
     carousel_week._post_carousel_if_due(carousel_week.slot_now)
@@ -608,7 +704,7 @@ def test_a_typed_time_reaches_the_page_that_asked_and_a_command_does_not(rig):
     db.set_setting("awaiting_reply", "")
     own_time.answer(db, "v2.timetype", f"b{post}", {})
     rig.say("/queue")
-    assert "Another time was waiting for your words" in replies._navigator(rig)[1]
+    assert "Own time was waiting for your words" in replies._navigator(rig)[1]
     own_time.answer(db, "v2.timetype", f"b{post}", {})
     rig.say("tomorrow 15:30")
     assert rig.ran[-1] == ("v2.timeat", f"b{post}:tomorrow 15:30")

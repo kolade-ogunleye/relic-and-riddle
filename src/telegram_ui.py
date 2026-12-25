@@ -27,7 +27,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
     "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
     # rc93: a post at your own day and time (src/own_time.py)
-    "v2.time": ("🕐", "Another time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
+    "v2.time": ("🕐", "Change time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
     "v2.timeat": ("🕐", "Post it then?", "cposts:"),
     "v2.timeok": ("🗓", "Episode", "cposts:"), "v2.timeundo": ("🗓", "Episode", "cposts:"),
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),

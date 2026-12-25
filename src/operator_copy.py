@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .credits import keep_attribution, keep_hashtags, without_credit_lines
+from .credits import keep_attribution, without_credit_lines
 
 KEY = "operator-copy:"      # setting: {"kept": {field: the operator's words}, "lost": {field: why}}
 REWRITTEN = "the text was written again"
@@ -42,12 +42,13 @@ def carry(db: Any, from_run: str | None, run_id: str) -> None:
 
 
 def _stands(words: str, text: Any) -> bool:
-    return " ".join(words.split()) in " ".join(str(text or "").split())
+    """Whether the whole field is the operator's, credit lines aside: words they took out are a correction too."""
+    return without_credit_lines(words).split() == without_credit_lines(str(text or "")).split()
 
 
 def put_in(db: Any, run_id: str, script: dict[str, Any]) -> dict[str, Any]:
     """`script` with the operator's words in place of its own; the same object when it has them all."""
-    new = {f: keep_attribution(script.get(f) or "", keep_hashtags(script.get(f) or "", words))
+    new = {f: keep_attribution(script.get(f) or "", words)
            for f, words in _record(db, run_id)["kept"].items() if not _stands(words, script.get(f))}
     return {**script, **new} if new else script
 

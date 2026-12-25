@@ -753,8 +753,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
-               "v2.time": "Another time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
-               "v2.timeok": "Book this time", "v2.timeundo": "Undo another time",
+               "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
                "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
@@ -5432,9 +5432,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
-            if verb == "move" and reel:   # the booking as this command read it (QF-197)
-                from .posting_view import booking_revision
-                return handle("movepost", f"{reel['id']}:{booking_revision(reel.get('due_at'))}")
+            if verb == "move" and reel:
+                return handle("v2.time", f"b{reel['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
             if verb == "retry":
@@ -5463,6 +5462,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             run_of = next((p["run_id"] for p in db.list_scheduled_posts(
                 ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
                 if p["id"] == post_id), None)
+            if command == "movepost" and any(p["id"] == post_id for p in db.list_scheduled_posts(("pending",))):
+                return handle("v2.time", f"b{post_id}")   # an older page's Next free slot: the page that has it now
             try:
                 if command == "movepost":
                     # QF-197: only from the time its button showed; an older button without it moves nothing
@@ -5475,7 +5476,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = posting_episode(db, run_of) if run_of else posting_panel(db)  # back to where it was
             if command == "movepost" and not revision and any(
                     b.get("callback_data", "").startswith("movepost:") for row in buttons for b in row):
-                result += " Use ⏭ Next free slot below to move it from its time now."
+                result += " Use ⏭ Book again below."
             return f"{result}\n\n{text}", buttons + [[HOME]]
         if command == "produce":
             if produce_batch is None:
@@ -5542,8 +5543,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if stale:
                     run = db.get_run(run_id) or {}
                     if run.get("status") == "scheduled":   # Post now of its booking, asked again as it is now
-                        return (f"⚡ Not posted. {stale} Open Post now again to confirm it as it is now.",
-                                [[{"text": "⚡ Post now", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
+                        return (f"⚡ Not posted. {stale} Open it again to confirm it as it is now.",
+                                [[{"text": "⚡ Instantly", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
                                  [HOME]])
                     again = _postable(run, db)   # offered again only where it can post
                     return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."

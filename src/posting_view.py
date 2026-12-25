@@ -328,7 +328,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
 
     Returns {"plan": {booking id: slot}, "over": the ids spacing is set aside for, "chosen": the ids Post anyway was
     chosen for (with or without spacing set aside), "now", "waits": {booking id: wait}, "refused": {booking id:
-    [(slot, spacing's reason), ...]}, "load": (the waiting carousels this plan looked at, those of them it gives a
+    [(slot, spacing's reason), ...]}, "own": the ids at the operator's own time,
+    "load": (the waiting carousels this plan looked at, those of them it gives a
     slot: load_line)}. A wait is given for a carousel spacing refused at a slot
     (in the plan, or earlier at its slot: its booking's "waiting_for"), one you chose to post anyway that gets no
     slot, one a carousel you chose to post anyway displaced (it would otherwise have taken that slot), and (QF-73b)
@@ -347,18 +348,17 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     over = {p["id"] for p in waiting if (p.get("detail") or {}).get("spacing_override")} | overrides
     chosen = over | ahead | {p["id"] for p in waiting if (p.get("detail") or {}).get("post_anyway")}
     out: dict[str, Any] = {"plan": {}, "waits": {}, "over": over, "chosen": chosen, "now": now, "refused": {},
-                           "load": (0, 0)}
+                           "load": (0, 0), "own": set()}
     if not waiting:
         return out
     runs = {p["id"]: db.get_run(p["run_id"]) or {} for p in waiting}
     plan: dict[int, datetime] = out["plan"]
-    for p in waiting:   # at your own time, while it is ahead, its Reel is out before it, and spacing allows it
-        at = post_schedule.own_at(p)
-        if at and at + SLOT_GRACE > now and reels[p["id"]][1] < at and (
-                at > now or runs[p["id"]].get("status") == "published") and (
-                p["id"] in over or post_schedule.AGAINST_RULE in p["detail"] or not _spacing_reason(db, p, at)):
+    for p in waiting:   # at your own time, or right after its late Reel, while spacing allows it
+        at = post_schedule.own_slot(p, reels[p["id"]][1], runs[p["id"]].get("status") == "published", now, SLOT_GRACE)
+        if at and (p["id"] in over or post_schedule.AGAINST_RULE in p["detail"] or not _spacing_reason(db, p, at)):
             plan[p["id"]] = at.astimezone(post_schedule.tz())
     own, everyone = dict(plan), waiting
+    out["own"] = set(own)
     waiting = [p for p in waiting if p["id"] not in own]
     # a carousel posted at an own time left no mark (carousel_posted_on): its booking says when
     gone = [t.astimezone(post_schedule.tz()) for p in db.list_scheduled_posts(("posting", "published", "unknown"))
@@ -815,11 +815,11 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 buttons += spacing_buttons(p, wait)
         elif p["status"] == "waiting":
             slot = plan.get(p["id"])
-            lines.append("  Slot: " + (e(_when(slot.isoformat())) + _own(p, slot) if slot else
+            lines.append("  Slot: " + (e(_when(slot.isoformat())) + _own(p, outlook) if slot else
                                        "the first carousel slot 48 h after its Reel posts (the waiting carousel whose "
                                        "deadline is earliest goes first)"))
         elif p.get("due_at"):
-            lines.append(f"  Slot: {e(_when(p['due_at']))}" + _own(p))
+            lines.append(f"  Slot: {e(_when(p['due_at']))}" + _own(p, outlook))
         if p["kind"] == "carousel" and p["status"] == "waiting" and post_schedule.carousel_reel(db, p)[0] != "waiting":
             buttons += own_time.buttons(db, p, run_id)
         if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
@@ -853,11 +853,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             new_version, again, (cancel, _details) = blocked_buttons(db, p)   # Details is this screen
             buttons += [new_version, again, [cancel]]
         if p["kind"] == "reel" and p["status"] == "pending":
-            buttons.append([{"text": "⚡ Post now", "callback_data": f"postnowask:{key}"}])
-            buttons.append([{"text": "⏭ Next free slot",   # bound to the time shown: a replay moves it once (QF-197)
-                             "callback_data": f"movepost:{p['id']}:{booking_revision(p.get('due_at'))}"},
-                            {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}])
-            buttons += own_time.buttons(db, p, run_id)
+            change, *undo = own_time.buttons(db, p, run_id)
+            buttons += [[*change, {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}], *undo]
         if p["kind"] in ("fb_text", "fb_photo") and p["status"] in ("pending", "unknown"):   # QF-151: its own card
             from .fb_text_post import lane_of
             lane = lane_of(p["kind"])
@@ -930,10 +927,12 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     return "\n".join(lines), buttons + [[{"text": "← Posting", "callback_data": "cposts:"}]]
 
 
-def _own(post: dict[str, Any], slot: datetime | None = None) -> str:
-    """After a post's time: that it is your own time (and still is, where the carousel plan gives the `slot`)."""
+def _own(post: dict[str, Any], outlook: dict[str, Any]) -> str:
+    """After a post's time: that it is your own time, or that it waits for its Reel's."""
     at = post_schedule.own_at(post)
-    return ", your own time" if at and slot in (None, at) else ""
+    if not at or (post["status"] == "waiting" and post["id"] not in outlook["own"]):
+        return ""
+    return ", your own time" if outlook["plan"].get(post["id"], at) == at else ", right after its late Reel"
 
 
 def reach_line(post: dict[str, Any], slot: datetime | None = None) -> str:
@@ -1039,7 +1038,7 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     no = [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]
     what = consent_words(db, run_id, now=True)
     if what is None:
-        return (f"⚡ <b>Post now?</b>\n{label}\n\nNo posting account is set up, so nothing can be posted now. "
+        return (f"⚡ <b>Post it now?</b>\n{label}\n\nNo posting account is set up, so nothing can be posted now. "
                 "Set one up first.", [no])
     data, why = _post_now_data(db, run_id, run)
     if data is None:   # nothing is offered (and no confirmation written) that could not post (TG G1 F8)
@@ -1049,7 +1048,7 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)} {advice}",
                     [[new_version_button(db, run_id)], no])
         return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)}", [no])
-    return (f"⚡ <b>Post now?</b>\n{label}\n\n{html.escape(what)} This can't be undone.",
+    return (f"⚡ <b>Post it now?</b>\n{label}\n\n{html.escape(what)} This can't be undone.",
             [[{"text": "✅ Yes, post it now", "callback_data": data}], no])
 
 
@@ -1102,7 +1101,7 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
 
 
 def booking_revision(due_at: Any) -> str:
-    """A booking's time as a button carries it (QF-197): Next free slot moves the booking only from that time."""
+    """A booking's time as a button carries it (QF-197): Book again and Undo act on the booking only from that time."""
     import hashlib
     return hashlib.sha256(str(due_at).encode("utf-8")).hexdigest()[:10]
 

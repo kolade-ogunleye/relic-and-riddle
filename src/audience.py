@@ -1068,9 +1068,13 @@ def star_slots(db) -> dict[str, dict[str, Any]]:
         for run, label, m in rows:
             if label not in {f"{p}{suffix}" for p in PLATFORM_NAMES} or not posted.get(run) or not m["measured"]:
                 continue
+            shown = m["views"] if m["reach"] is None else m["reach"]
+            if shown is None or (shown == 0 and not (m["views"] == 0 and any(
+                    m[k] for k in ("likes", "comments", "shares", "saves", "avg_s")))):
+                continue   # a zero is "not measured yet", unless zero views stand beside other figures
             kept = [m[k] for k in ("shares", "saves") if m[k] is not None]
             figures.setdefault(label, {})[run] = {k: v for k, v in (
-                ("reach", m["reach"] if m["reach"] is not None else m["views"]), ("watched", m["avg_s"]),
+                ("reach", shown), ("watched", m["avg_s"]),
                 ("kept", sum(kept) * 1000 / m["views"] if kept and m["views"] else None)) if v is not None}
         scores: dict[str, list[float]] = {}
         reach: dict[str, list[float]] = {}

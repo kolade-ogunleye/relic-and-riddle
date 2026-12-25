@@ -2990,36 +2990,29 @@ class PipelineCoordinator:
             f"; it is not offered for posting: {html.escape(why.rstrip('.'))}" if why else "") + "." + also
 
     def move_post(self, post_id: int, revision: str | None = None) -> str:
-        """Moves a Reel booking to the next free slot after its own; its TikTok moves with it. `revision`: the
-        booking's time as the button showed it (posting_view.booking_revision); a booking moved since (a replayed or
-        doubled Next free slot) is not moved again (QF-197: two identical taps moved it two slots)."""
+        """⏭ Book again: a Reel held at its slot is booked into the next free slot, its TikTok with it. `revision`: the
+        booking's time as the button showed it (posting_view.booking_revision), so a replayed or doubled tap books it
+        once (QF-197). A booked Reel's time is changed on its own page (src/own_time.py)."""
         post = next((p for p in self.db.list_scheduled_posts(("pending", "blocked"))
                      if p["id"] == int(post_id) and p["kind"] == "reel"), None)
         if post is None:
             return "⏭ That Reel booking is no longer pending."
         from src.posting_view import booking_revision
-        if revision is not None and booking_revision(post["due_at"]) != revision:
+        if post["status"] == "pending" or (revision is not None and booking_revision(post["due_at"]) != revision):
             return self._already_moved(post)
-        blocked = post["status"] == "blocked"
-        if blocked:
-            # r5: a Reel held at its slot is booked again only when what held it no longer does (a release that fixes
-            # it, lander ruling 2026-12-19), checked now with the checks its slot runs; else it stays as it is
-            why = self._rebook_problem(post)
-            if why:
-                return f"⏭ Not booked again: {html.escape(why)}"
-        try:
-            booked = post_schedule.booking_time(post["due_at"])
-        except ValueError:   # an unreadable or unplaceable time: Next free slot is its fix, booked from now (N2)
-            booked = None
+        # r5: booked again only when what held it no longer does (a release that fixes it, lander ruling 2026-12-19),
+        # checked now with the checks its slot runs; else it stays as it is
+        why = self._rebook_problem(post)
+        if why:
+            return f"⏭ Not booked again: {html.escape(why)}"
         now = datetime.now(UTC)
-        after = max(booked or now, now) + timedelta(minutes=1) if blocked else (booked or now) + timedelta(minutes=1)
+        after = max(post_schedule._parse(post["due_at"]) or now, now) + timedelta(minutes=1)
         with self._choosing_a_slot():
             slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
                 post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or ""))
             written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                                     expect=post.get("status"), expect_due=post["due_at"],
-                                     **({"detail": {"rebooked_from": "blocked", "was": post.get("detail") or {}}}
-                                        if blocked else {}))   # QF-69, QF-197: one move
+                                     expect="blocked", expect_due=post["due_at"],   # QF-69, QF-197: booked once
+                                     detail={"rebooked_from": "blocked", "was": post.get("detail") or {}})
         if not written:
             moved = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == post["id"]), None)
             return self._already_moved(moved) if moved else "⏭ That Reel booking is no longer pending."
@@ -3027,14 +3020,12 @@ class PipelineCoordinator:
             if other["kind"] in post_schedule.TIMED_FOLLOWERS:   # its TikTok moves with it
                 _write_booking(self.db, other["id"], "pending", expect=other.get("status"),
                                due_at=post_schedule.follower_time(other["kind"], slot).astimezone(UTC).isoformat())
-        lines = self._rebook_tiktok(post["run_id"], slot) if blocked else []
-        if blocked:
-            notifications.resolve(self.db, f"post-held:{post['id']}")   # its "Not posted" item: booked again now
-            if (self.db.get_run(post["run_id"]) or {}).get("status") in ("approved", "failed"):
-                self.db.update_run(post["run_id"], "scheduled")
-        verb = "booked again for" if blocked else "moved to"
-        return (f"⏭ {html.escape(self.db.run_label(post['run_id']))} {verb} {html.escape(post_schedule.fmt(slot))}."
-                + "".join(f"\n{html.escape(x)}" for x in lines))
+        lines = self._rebook_tiktok(post["run_id"], slot)
+        notifications.resolve(self.db, f"post-held:{post['id']}")   # its "Not posted" item: booked again now
+        if (self.db.get_run(post["run_id"]) or {}).get("status") in ("approved", "failed"):
+            self.db.update_run(post["run_id"], "scheduled")
+        return (f"⏭ {html.escape(self.db.run_label(post['run_id']))} booked again for "
+                f"{html.escape(post_schedule.fmt(slot))}." + "".join(f"\n{html.escape(x)}" for x in lines))
 
     REBOOKABLE = ("scheduled", "approved", "failed")   # the run statuses a held booking leaves (review F1)
     REEL_CHANNELS = ("upload-post", "instagram-graph", "facebook-page", "reel-retry")   # a Reel's publication rows
@@ -6578,7 +6569,7 @@ class PipelineCoordinator:
                 raise post_schedule.UnreadableBooking(post_schedule.UNREADABLE_BOOKING)
             if post["kind"] == "tiktok" and (self.db.get_run(post["run_id"]) or {}).get("status") != "published":
                 raise post_schedule.UnreadableBooking(
-                    "Its booked time is unreadable, so it is held: on Posting, its Reel's Next free slot books it "
+                    "Its booked time is unreadable, so it is held: on Posting, its Reel's Change time books it "
                     "again with the Reel, or Cancel TikTok removes it")
             from src.fb_text_post import LANES  # no Reel action is left for it, or it has none
             what = LANES[post["kind"]].noun if post["kind"] in LANES else "TikTok"
@@ -7840,10 +7831,10 @@ class PipelineCoordinator:
                     run=post["run_id"], replace=True, actions=self._episode_action(post["run_id"]))
         waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
         # rc93: one at your own time posts then, takes no slot and leaves no mark for the day (src/own_time.py)
-        chosen = {p["id"]: at for p in waiting if (at := post_schedule.own_at(p)) and at > now - MISSED_SLOT_GRACE}
-        due = [at for at in chosen.values() if at <= now]
-        plan = carousel_outlook(self.db, now, may_post=self._may_post)["plan"] if due else {}
-        slot = own = next((at for pid, at in chosen.items() if at in due and plan.get(pid) == at), None)
+        outlook = (carousel_outlook(self.db, now, may_post=self._may_post)
+                   if any(post_schedule.own_at(p) for p in waiting) else {"own": set()})
+        chosen = outlook["own"]
+        slot = own = next((outlook["plan"][pid] for pid in sorted(chosen) if outlook["plan"][pid] <= now), None)
         local = now.astimezone(post_schedule.tz())
         mark = self.db.get_setting("carousel_posted_on")
         slot = slot or next((s for s in cadence.carousel_slots(self.db)(local.date())
@@ -8085,8 +8076,8 @@ class PipelineCoordinator:
             raise fe.RecheckUnavailable("a run is using the checkers now; checked when it has finished")
         if not retry_now:
             if int(state.get("tries") or 0) >= self.RECHECK_MAX_TRIES:
-                raise fe.RecheckUnavailable(f"the checkers gave no verdict {state['tries']} times; tap Post now to try "
-                                            "once more")
+                raise fe.RecheckUnavailable(f"the checkers gave no verdict {state['tries']} times; choose Instantly "
+                                            "among its times on Posting to try once more")
             if float(state.get("next_at") or 0) > time.time():
                 raise fe.RecheckUnavailable(str(state.get("why") or "waiting before the next try"))
         from src import trace_check

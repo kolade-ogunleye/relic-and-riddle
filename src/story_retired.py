@@ -38,6 +38,9 @@ EDIT_REFUSED = ("âŒ Not changed: this text has lines for the Story pictures (â€
 _STAGED, _BEFORE, _JOURNAL = "stories_edit_new", "stories_edit_before", "stories_edit.json"   # rc90's edit of the set
 
 
+_PICTURE = re.compile(r"^story_\d[\w-]*\.(?:jpe?g|png)$")   # a Story picture's file name, as the audit gave it
+
+
 def about_story(row: Any) -> bool:
     """Whether a record an earlier release kept with a run (an audit finding, a hold, a figure note) is about its Story
     pictures: nothing they lack holds or marks a review any more."""
@@ -45,7 +48,7 @@ def about_story(row: Any) -> bool:
         return False
     surface = str(row.get("surface") or row.get("where") or "")
     return (str(row.get("type") or "").startswith(("story_", "missing_stories")) or row.get("deck") == "stories"
-            or surface.startswith("Story frame")
+            or surface.startswith("Story frame") or bool(_PICTURE.match(str(row.get("card") or "")))
             or row.get("type") == "text_contrast" and str(row.get("issue") or "").startswith("stories/"))
 
 

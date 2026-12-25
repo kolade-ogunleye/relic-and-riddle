@@ -60,6 +60,10 @@ def test_the_writer_is_asked_for_no_story():
     ({"deck": "stories", "surface": "slide 1"}, True), ({"surface": "Story frame 2", "drawn": "x"}, True),
     ({"type": "text_contrast", "issue": "stories/story_01.jpg: low"}, True),
     ({"type": "text_contrast", "issue": "carousel/slide_01.jpg: low"}, False),
+    ({"type": "blank_card", "card": "story_01_hook.jpg"}, True), ({"type": "corrupt_card", "card": "story_2.png"}, True),
+    ({"type": "non_standard_aspect_ratio", "card": "story_02_reveal.jpg"}, True),
+    ({"type": "non_standard_aspect_ratio", "slide": "carousel_slide_02.jpg"}, False),
+    ({"type": "blank_card", "card": "graphic_story_map.mp4"}, False), ({"type": "blank_card", "card": "story"}, False),
     ({"type": "other", "issue": "the story drags"}, False), ({"surface": "cover"}, False), ("story", False)])
 def test_a_finding_about_the_story_pictures_is_told_from_the_rest(row, about):
     assert story_retired.about_story(row) is about

@@ -1520,10 +1520,13 @@ def is_short_credit_line(line: str) -> bool:
 
 
 def without_short_lines(text: str) -> str:
-    """`text` without a short caption's credit line: an edit sent back with one is stored with its full credits, from
-    which the line is written again."""
+    """`text` without a short caption's credit line, also one changed by hand (a name taken out): an edit sent back with
+    one is stored with its full credits, from which the line is written again."""
+    from .beat_images import CREDIT_PREFIXES
     lines = (text or "").splitlines()
-    kept = [line for line in lines if not is_short_credit_line(line)]
+    kept = [line for line in lines if not (is_short_credit_line(line) or (
+        " | " not in line and not line.startswith(CREDIT_PREFIXES)
+        and re.match(r"📷.*(?:\(CC BY|Full credits:)", line.strip())))]
     return (text or "") if len(kept) == len(lines) else re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip()
 
 

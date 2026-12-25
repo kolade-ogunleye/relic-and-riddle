@@ -203,6 +203,102 @@ def test_what_gives_way_goes_in_order_and_never_in_the_middle():
     assert 1 <= len(fitted.hashtags) <= 3
 
 
+PAGE = "credits.example.org/stone-channel/stone-city"
+SIX = [photo(n, f"Photographer Number {n:02d}", url=BY + "4.0/") for n in range(5, 11)]
+TIGHT = ("Ancient skull surgery was far more sophisticated than we imagine. 🌿\n\nAcross Peru, trepanations appear to "
+         "have been most common in regions where weapons capable of producing skull fractures were utilized. Would "
+         "you have trusted a healer with a stone blade? 🏺\n\n#StoneCity #AncientMysteries #Archaeology")
+
+
+@pytest.mark.parametrize("photos, needed", [(SIX, []), ([*PHOTOS, *SIX], ["Ann Lee", "Kim Oh"])])
+def test_a_caption_that_does_not_name_everyone_has_the_address_itself(photos, needed):
+    """The trepanation sample: Facebook said "6 photographers (CC BY, cropped)", the address only in the comment."""
+    from src.short_caption import count
+    credit = _credit(photos)
+    people = [name for name, _ in credit.people]
+    text = _fit(TIGHT, credit).texts["reel.facebook_caption"]
+    assert count(text) <= 400 and "Across Peru" in text                              # the sentence is kept
+    assert not all(name in text for name in people) and text.endswith(f"Full credits: {PAGE}")
+    assert re.search(r" and \d+ more \(", text) and any(name in text for name in people)   # a name stays when it fits
+    assert all(name in text for name in needed)
+    easy = _fit("Hook.\n\nWould you go?", credit).texts["reel.facebook_caption"]      # room for all: no address
+    assert all(name in easy for name in people) and "Full credits" not in easy
+
+
+def test_no_name_at_all_only_together_with_the_address_and_hook_plus_question_comes_last():
+    credit = _credit(SIX)
+    assert credit.facebook_line(0, PAGE) == f"📷 6 photographers (CC BY, cropped). Full credits: {PAGE}"
+    assert credit.facebook_line(None, PAGE) == credit.line()
+    long = TIGHT.replace("were utilized", "were utilized over the many centuries that the practice lasted there")
+    said = _said(_fit(long, credit).texts["reel.facebook_caption"])
+    assert "Across Peru" not in said and said.endswith("stone blade? 🏺")
+
+
+def test_photos_whose_records_name_no_one_are_counted_as_photos_with_the_address_everywhere():
+    """The trepanation run itself: six photos on 4.0, each with the artist "Unknown"."""
+    credit = _credit([photo(n, "Unknown") for n in range(1, 7)])
+    fitted = _fit(TIGHT, credit)
+    assert not fitted.over
+    for text in fitted.texts.values():
+        assert text.endswith(f"📷 6 photos (CC BY, cropped). Full credits: {PAGE}")
+
+
+@pytest.mark.parametrize("name", ["Reel caption (Instagram)", "Facebook Reel text", "YouTube Short description",
+                                  "TikTok caption"])
+@pytest.mark.parametrize("photos", [SIX, [*PHOTOS, *SIX]])
+def test_the_gate_refuses_a_line_without_everyone_and_without_the_address(page_on, tmp_path, name, photos):
+    """Whatever built the text, and even with the address in the comment."""
+    from src.credits import credit_reach_problems
+    from src.short_caption import OnPage, credit_of
+    required = required_credits(_ledger(tmp_path, photos))
+    credit, address = credit_of(required), "https://" + PAGE
+    whole = page_on.page_html({"title": "S", "versions": [page_on.record_of("run_a", tmp_path)]})
+    page = page_on.Page.read(address, whole, "run_a")
+
+    def held(line):
+        text = f"Hook.\n\n{line}"
+        return credit_reach_problems({name: text}, required, on_page=OnPage(
+            page, credit, address, {text: f"Full credits: {address}"}))
+    for extra in range(credit.optional):
+        assert held(credit.line(extra)), extra
+        assert held(credit.line(extra, PAGE)) == []
+    assert held(credit.line()) == []
+    assert held(credit.line().replace("Photographer Number 07, ", ""))               # a name taken out by hand
+
+
+def test_a_name_taken_out_in_edit_text_comes_back(page_on, stone):
+    """Edit text: the line sent back without a name is dropped, and written again from the ledger's credits."""
+    from src.credits import keep_attribution, without_short_lines
+    db, run_dir, payload = stone
+    for line in ("📷 Ann Lee, Sam Roe (CC BY / BY-SA, cropped)", "📷 Ann Lee (CC BY)",
+                 f"📷 Ann Lee. Full credits: {PAGE}"):
+        edited = keep_attribution(payload["caption"], without_short_lines(f"New hook.\n\nWould you go?\n\n{line}"))
+        assert line not in edited
+        posted = publishable.card_record({**payload, "caption": edited}, db, run_dir=run_dir, topic_id="stone_city",
+                                         run_id="run_stone")
+        for label in ("reel.facebook_caption", "reel.caption", "short.description"):
+            assert all(n in posted["short_copy"]["copy"][label] for n in ("Ann Lee", "Sam Roe", "Kim Oh")), label
+
+
+def test_an_approved_facebook_text_that_names_not_everyone_is_never_posted_without_the_address(stone, web, page_on,
+                                                                                               monkeypatch):
+    db, run_dir, payload, record = _approved(stone, monkeypatch)
+    _publish(page_on, db)
+    _serve(web, page_on)
+    copy = dict(record["short_copy"]["copy"])
+    copy["reel.facebook_caption"] = copy["reel.facebook_caption"].replace("Ann Lee, Sam Roe, Kim Oh",
+                                                                          "Ann Lee, Kim Oh and 1 more")
+    assert copy != record["short_copy"]["copy"]
+    publishable.save_record(db, "run_stone", {**record, "short_copy": {**record["short_copy"], "copy": copy}})
+    env = _envelope(db, run_dir, payload)
+    assert env["credits"]["form"] == "full"
+
+
+def test_the_names_that_fit_are_the_shortest_in_the_order_of_the_photos():
+    credit = _credit([photo(1, "Someone With A Very Long Name From Far Away"), photo(2, "Zoe"), photo(3, "Al")])
+    assert credit.line(2).startswith("📷 Zoe, Al and 1 more (") and credit.line(1).startswith("📷 Al and 2 more (")
+
+
 def test_the_required_names_win_over_the_limit_and_are_said_to():
     old = [photo(n, f"Photographer Number {n:02d} of the Valley", "CC BY 3.0", BY + "3.0/") for n in range(5, 18)]
     fitted = _fit(CAPTION, _credit(old))

@@ -556,7 +556,7 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
         texts, over = dict(reel.texts), list(reel.over)
         whole = dict(texts)   # as posted: the carousel's with its credit line, which is what tells its two texts apart
         lengths = reel.lengths()
-        if credit:
+        if credit and said not in texts["reel.facebook_caption"]:   # everyone is named there: the address goes here
             said_first = [meta.get("first_comment"), f"Full credits: {address}"]
             texts[FACEBOOK_COMMENT] = "\n\n".join(t for t in said_first if t)
         if "carousel.instagram" in copy:
@@ -573,7 +573,7 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
                 over += deck.over
                 whole.update(deck.texts)
                 for label, text in deck.texts.items():
-                    line = shown.line(deck.extra, "" if "facebook" in label else said)
+                    line = (shown.facebook_line if "facebook" in label else shown.line)(deck.extra, said)
                     texts[label] = text.removesuffix("\n\n" + line) if line else text
         held = post_problems({**copy, **whole})
         if held:

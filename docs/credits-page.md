@@ -18,7 +18,9 @@ caption is exactly as before. `python main.py credits-pages status` says whether
    since the review) the captions with the full credits go out. A post is never held for the page, and never goes out
    without its credits.
 
-Facebook's texts name the photographers and the licences; the address is in Facebook's first comment. If that comment
+Facebook's texts name every photographer who needs a credit, with the licences, and the address is in Facebook's first
+comment. Where the names do not all fit, the caption itself has the address ("A, B and 3 more ... Full credits: ..."),
+on Facebook as everywhere else: a credit never rests on a comment. If that comment
 fails, the receipt says so, it is sent once more at once and then up to three times over seven hours. A comment whose
 outcome is not known is never sent again.
 

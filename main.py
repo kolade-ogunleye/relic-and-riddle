@@ -7075,13 +7075,14 @@ class PipelineCoordinator:
         said = credits_page.printed(address)
         for extra in range(credit.optional, -1, -1):   # as many of the names as fit; those that must stand always do
             texts = {p: "\n\n".join(t for t in (base[f"carousel.{p}"],
-                                               credit.line(extra, said if p == "instagram" else "")) if t)
+                                               (credit.line if p == "instagram" else credit.facebook_line)(extra, said))
+                                 if t)
                      for p in ("instagram", "facebook")}
             if all(short_caption.count(t) <= short_caption.limit_of(p) for p, t in texts.items()):
                 break
         if texts["instagram"] == texts["facebook"]:   # no credit line to tell them apart: never one text twice
             return None
-        comments = {"facebook": f"Full credits: {address}"} if credit else {}
+        comments = {"facebook": f"Full credits: {address}"} if credit and said not in texts["facebook"] else {}
         on_page = short_caption.OnPage(page, credit, address, {texts["facebook"]: comments.get("facebook", "")})
         if not all(credit_carried(item, text, on_page) for item in items for text in texts.values()):
             log.info("The carousel of %s is posted with its full credits: its credits page does not hold every photo "

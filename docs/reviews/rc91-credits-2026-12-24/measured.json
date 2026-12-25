@@ -11,8 +11,8 @@
    "within_400": 0
   },
   "after": {
-   "median": 353.0,
-   "worst": 440,
+   "median": 335.0,
+   "worst": 453,
    "within_400": 19,
    "limit": 400,
    "within_limit": 19
@@ -25,9 +25,9 @@
    "within_400": 0
   },
   "after": {
-   "median": 430.0,
-   "worst": 516,
-   "within_400": 5,
+   "median": 407.5,
+   "worst": 529,
+   "within_400": 8,
    "limit": 480,
    "within_limit": 19
   }
@@ -39,9 +39,9 @@
    "within_400": 0
   },
   "after": {
-   "median": 458.5,
-   "worst": 516,
-   "within_400": 5,
+   "median": 448.5,
+   "worst": 529,
+   "within_400": 7,
    "limit": 480,
    "within_limit": 19
   }

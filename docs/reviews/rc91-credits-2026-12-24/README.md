@@ -20,12 +20,15 @@ captions were written by the old, longer prompt and are cut by whole sentences o
 
 | Text | Limit | Median before | Median after | Worst before | Worst after | Within the limit | Within 400 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Facebook Reel | 400 | 1,940 | 353 | 2,101 | 440 | 19 of 20 | 19 of 20 |
-| Instagram Reel | 480, aim 400 | 1,938 | 430 | 2,098 | 516 | 19 of 20 | 5 of 20 |
-| YouTube Short | 480, aim 400 | 1,982 | 459 | 2,150 | 516 | 19 of 20 | 5 of 20 |
+| Facebook Reel | 400 | 1,940 | 335 | 2,101 | 453 | 19 of 20 | 19 of 20 |
+| Instagram Reel | 480, aim 400 | 1,938 | 408 | 2,098 | 529 | 19 of 20 | 8 of 20 |
+| YouTube Short | 480, aim 400 | 1,982 | 449 | 2,150 | 529 | 19 of 20 | 7 of 20 |
 
 Facebook's short text reads as Instagram's: hook, sentences, question last, and no title line. A post without a credit
 line has one hashtag fewer on Facebook, so that the two are not the same text.
+
+A caption that does not name everyone carries the page's address itself, on Facebook too, and the gate refuses one that
+does not. One sample credits "6 photos" without a name because the records of all six name no author.
 
 The one over the limit has four photographers on 2.0 and 3.0 whose recorded names include their home towns, and a music
 credit: the required names win and the card says by how much it is over. Two more runs were passed over because no short

@@ -276,8 +276,8 @@ def set_line(st: Statement, room: float) -> tuple[list[str], Any]:
 def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]], unrest: float | None = None) -> Any:
     """How much of the darkening each pixel takes: 1 on every word, falling away over half the frame to SHADE_REST,
     which the whole photograph takes. Light falling off a scene: it has no edge, no corner and no flat top to see. On a
-    flat, pale ground (`unrest` at the words' place: an open sky, a studio wall) there is no detail to hide it: more of it
-    is taken by the whole picture, which then only grows darker towards the words."""
+    flat, pale ground (`unrest` at the words' place: an open sky, a studio wall) there is no detail to hide it: more of
+    it is taken by the whole picture, which then only grows darker towards the words."""
     flat = 0.0 if unrest is None else min(1.0, max(0.0, (FLAT[1] - unrest) / (FLAT[1] - FLAT[0])))
     rest = SHADE_REST + (FLAT_REST - SHADE_REST) * flat
     m = Image.new("L", (size[0] // 8, size[1] // 8), 0)

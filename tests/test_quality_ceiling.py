@@ -32,7 +32,7 @@ def test_cinema_tone_curves_ffmpeg():
 
 
 def test_cover_depth_sandwich_style(tmp_path):
-    """Verify depth_sandwich is in COVER_STYLES and produces safe 9:16 and 1:1 crops."""
+    """Verify depth_sandwich is in COVER_STYLES and produces safe 9:16 and 3:4 (profile grid) crops."""
     assert "depth_sandwich" in COVER_STYLES
     hero = tmp_path / "hero_cover.jpg"
     Image.new("RGB", (1200, 1800), (85, 75, 65)).save(hero)
@@ -45,10 +45,10 @@ def test_cover_depth_sandwich_style(tmp_path):
         }
     }
     ve = VisualEngine()
-    c916, c11 = ve.generate_thumbnails(hero, copy, tmp_path / "ds", style="depth_sandwich")
-    assert c916.exists() and c11.exists()
+    c916, grid = ve.generate_thumbnails(hero, copy, tmp_path / "ds", style="depth_sandwich")
+    assert c916.exists() and grid.exists()
     assert Image.open(c916).size == (1080, 1920)
-    assert Image.open(c11).size == (1080, 1080)
+    assert Image.open(grid).size == (1080, 1440)
 
     # Safe crop vertical bands
     im_l = Image.open(c916).convert("L")

@@ -191,7 +191,7 @@ def test_badge_foot_is_the_photograph_or_ink_and_the_type_band_holds() -> None:
         plain = cover_design._shade(Image.new("RGBA", (1080, 1920), (150, 140, 120, 255)), 1000, 1920, 0.84, 100)
         assert foot > ink + 12 and foot > np.asarray(plain.convert("L"), dtype=np.float32)[1600:1900].mean() + 4
     else:
-        assert mode in ("photo_over_ink", "contain") and abs(foot - ink) < 2
+        assert mode in ("photo_over_ink", "contain", "upright") and abs(foot - ink) < 2
     assert all(e["contrast"] >= 4.5 for e in lay.elements if e.get("contrast") is not None)
     assert lay.problems() == []
 

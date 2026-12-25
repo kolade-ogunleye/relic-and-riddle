@@ -58,7 +58,7 @@ def test_real_renderer_writes_only_final_and_grid(tmp_path, legacy_variants):
     with Image.open(cover) as image:
         assert image.size == (1080, 1920)
     with Image.open(grid) as image:
-        assert image.size == (1080, 1080)
+        assert image.size == (1080, 1440)
     assert still_layout.load(cover)
     assert not list(output.glob("thumbnail_variant*"))
 

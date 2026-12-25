@@ -272,7 +272,7 @@ def test_a_one_line_deck_frame_reserves_no_second_heading_line(photos, facebook)
     gap = _ink(one.plates["body"][0], 1) - _ink(one.plates["heading"][-1], 3)
     gap_old = _ink(old.plates["body"][0], 1) - _ink(old.plates["heading"][-1], 3)
     assert gap == gap_old
-    bottom = PX(M.KEY_BOTTOM - M.KEY_GAP)
+    bottom = PX(M.key_line(facebook))
     assert max(_ink(p, 3) for p in one.plates["body"]) <= bottom
 
 
@@ -377,7 +377,8 @@ def test_the_diagram_takes_the_room_of_a_one_line_deck_frame(tmp_path, facebook)
     one = _diagram(tmp_path, "Not built", facebook, 1)
     two = _diagram(tmp_path, "Not built", facebook, 2)
     assert len(one.plates["heading"]) == 1
-    assert _art_h(one) > _art_h(two) * 1.15            # the line the deck does not use goes to the drawing
+    # the line the deck does not use goes to the drawing (1.15 of a lower room until rc92, whose text stands lower)
+    assert _art_h(one) > _art_h(two) * 1.1
     assert one.meta["baselines"]["kicker"] == M()._content_baselines(PX, facebook, 1)[0]
     for lay in (one, two):                              # the drawing stays clear of the kicker
         kicker_top = min(_ink(p, 1) for p in lay.plates["kicker"])

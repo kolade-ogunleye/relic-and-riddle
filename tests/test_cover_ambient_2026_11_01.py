@@ -25,7 +25,7 @@ def _banded_edge_source() -> Image.Image:
 
 
 def test_no_margin_of_extended_edge_columns_above_a_reviewed_photograph() -> None:
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     src = _banded_edge_source()
     focus = {"focus_box": [0.3, 0.3, 0.7, 0.7], "sha256": "t", "reviewed": "t"}
     im = cover_design.render_cover(Image.new("RGBA", (1080, 1920)), COPY, "badge", lay=lay,

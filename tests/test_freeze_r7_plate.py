@@ -97,8 +97,11 @@ def test_two_photographs_are_two_windows_on_the_gutter_token(tmp_path):
     p1 = _photo_file(tmp_path, "a.jpg", (200, 200, 200))
     p2 = _photo_file(tmp_path, "b.jpg", (200, 200, 200))
     out = multi_format.MultiFormatGenerator()._split_ground(p1, 1440, 1800, p2)
-    col = band_edge.luma_rows(out)[:700, 720]
-    gutter = int((col < 60).sum())
+    # one over the other or side by side, whichever shows more of the two (rc92): the ink between them on a line across
+    band = band_edge.luma_rows(out)[:1000]
+    row = band[700, :]
+    beside = (row[[200, 1240]] > 60).all() and row[720] < 60
+    gutter = int((row < 60).sum()) if beside else int((band[300:, 720] < 60).sum())
     assert gutter == multi_format.MultiFormatGenerator._px(1440)(brand_system.tok("plate.gutter"))
 
 

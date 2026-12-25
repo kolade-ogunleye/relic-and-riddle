@@ -14,7 +14,7 @@ def _draw(copy, monkeypatch):
     real = ImageDraw.ImageDraw.text
     monkeypatch.setattr(ImageDraw.ImageDraw, "text",
                         lambda self, xy, text, *a, **k: drawn.append(str(text)) or real(self, xy, text, *a, **k))
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     photo = Image.new("RGBA", (1600, 1200), (120, 110, 95, 255))
     out = render_cover(photo.resize((1080, 1920)), copy, "monument", lay=lay, source=photo)
     return out, lay, " ".join(drawn)
@@ -69,7 +69,7 @@ def test_discovery_eyebrow_is_the_system_kicker() -> None:
     from src import brand
     from src.cover_design import render_cover
     from src.still_layout import Layout
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     photo = Image.new("RGBA", (1600, 1200), (120, 110, 95, 255))
     out = render_cover(photo.resize((1080, 1920)), GUMBAZ, "badge", lay=lay, source=photo).convert("RGB")
     # round 7 (F20): the gold tab retired; the eyebrow is the system kicker (its gold lead rule, gold words) at its gate

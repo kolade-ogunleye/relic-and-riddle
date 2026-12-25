@@ -430,7 +430,7 @@ def test_lane_f_c4_disclosure_stands_inside_its_window(width):
     from src.video_composer import RECON_BADGE_LABEL
     x0 = round((1080 - width) / 2)
     box = [x0, 560, x0 + width, 1100]
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     lay.meta["composition"] = {"image_box": box}
     cd._provenance(_Image.new("RGB", (1080, 1920), (200, 190, 170)), lay)
     rec, ps = lay.meta["provenance"], lay.meta["plates"]["provenance"]
@@ -451,7 +451,7 @@ def test_lane_f_c4_disclosure_refuses_rather_than_overrun():
     from src import cover_design as cd
     from src.refusal import LayoutError
     from src.still_layout import Layout
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     lay.meta["composition"] = {"image_box": [440, 560, 640, 1100]}
     with pytest.raises(LayoutError):
         cd._provenance(_Image.new("RGB", (1080, 1920)), lay)

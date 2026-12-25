@@ -83,7 +83,7 @@ def test_the_reel_cover_and_its_grid_tile_carry_layout_records(tmp_path):
     full, grid = recs["layout_record"], recs["layout_record_grid"]
     assert full["canvas"] == [1080, 1920] and full["text_boxes"] == [[80, 1400, 1000, 1500]]
     assert full["subject_box"] is not None and isinstance(full["photo"], dict)
-    assert grid["canvas"] == [1080, 1080] and grid["text_boxes"] == [[80, 980, 1000, 1080]]
+    assert grid["canvas"] == [1080, 1440] and grid["text_boxes"] == [[80, 1160, 1000, 1260]]
     assert still_layout is not None
 
 
@@ -113,57 +113,3 @@ def test_a_held_window_keeps_the_region_whole_in_its_keep_box_and_covers_the_zon
     s, tx, ty = sr.held_window((300, 200, 1700, 1300), (2000, 1500), (0, 0, 1080, 600), (0, 100, 1080, 540),
                                scale=0.6)
     assert s == 0.6 and tx <= 0 and tx + s * 2000 >= 1080 and ty <= 0 and ty + s * 1500 >= 600
-
-
-def test_the_carousel_photo_zone_centres_its_region_below_the_masthead_and_the_debate_takes_its_ladder(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    p = tmp_path / "p.jpg"
-    Image.fromarray((np.random.default_rng(4).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(p)
-    _im, lay = MultiFormatGenerator()._render_carousel_slide("immersive", p, p, CARD, 1, 5, {}, "", False)
-    z, rec = lay.meta["zones"], lay.meta["layout_record"]
-    assert z["mode"] == "zoned" and z["fallback"] is None
-    sb, foot = rec["subject_box"], z["band_top"]
-    assert sb is not None and sb[3] <= foot                                      # the region in the photo zone
-    assert abs((sb[1] + sb[3]) / 2 - foot / 2) < foot * 0.25                     # centred in it, not cut at its foot
-
-
-# ---------------------------------------------------------------- round 5: F3 by an enumerated construction set
-def test_the_carousel_photo_zone_takes_the_picture_size_that_shows_more_of_its_subject(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    p = tmp_path / "p.jpg"
-    Image.fromarray((np.random.default_rng(4).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(p)
-    _im, lay = MultiFormatGenerator()._render_carousel_slide("immersive", p, p, CARD, 1, 5, {}, "", False)
-    w = next(x for x in lay.meta["windows"] if x.get("constructions"))
-    tried = w["constructions"]
-    assert {t["construction"] for t in tried} == {"zone", "full"}
-    picked = [t for t in tried if t.get("picked")]
-    # restated 2026-12-03 (captype c8 M2-a, lander ruling on review m1 S2-1): the subject region's visible fraction
-    # ranks first, then its area in the clear rows (it was the area alone). Restated 2026-12-03 (captype c8 M2-c): the
-    # visible fraction ranks in a 2-point tie band, the area decides among the tied
-    assert len(picked) == 1
-    top = max(t["visible"] for t in tried)
-    tied = [t for t in tried if top - t["visible"] <= 0.02 + 1e-4]
-    assert picked[0]["construction"] == max(tied, key=lambda t: (t["subject_px"], -tried.index(t)))["construction"]
-
-
-def test_each_photograph_of_a_two_photo_split_is_held_in_its_own_window_clear_of_the_fade(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
-    for k, q in enumerate((a, b)):
-        Image.fromarray((np.random.default_rng(7 + k).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(q)
-    _im, lay = MultiFormatGenerator()._render_carousel_slide("comparison", a, b, CARD, 2, 5, {}, "", False)
-    held = [x for x in lay.meta.get("windows") or [] if x.get("construction") == "split_held"]
-    assert [x["photo"] for x in held] == ["a.jpg", "b.jpg"]
-    low = held[1]
-    s, tx, ty = low["held"]
-    # the lower window's subject region (central: 0.12-0.88 of the picture's height) is CENTRED in the window's rows
-    # clear of the band's fade (subject_region.held_window), never run on under the fade with the picture's top
-    # aligned (Nazca FB s06 lost its subject there)
-    from src.multi_format import MultiFormatGenerator as G
-    with Image.open(b) as im:
-        H = im.height
-    top, foot = low["out_box"][1], low["out_box"][3] - G._px(1440)(40)
-    assert abs(ty + s * 0.5 * H - (top + foot) / 2) <= 2

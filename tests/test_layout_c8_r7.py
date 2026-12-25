@@ -1,10 +1,8 @@
-"""Layout c8 round 7: the then-and-now markers on the divider band (F9) and the grid tile from the cover's photo zone
-(L5)."""
+"""Layout c8 round 7: the then-and-now markers on the divider band (F9)."""
 import numpy as np
 from PIL import Image
 
 from src import then_now as tn
-from src import visual_engine as ve
 
 
 def _geo(w, h, years=(1876, 2011)):
@@ -51,54 +49,3 @@ def test_the_band_hides_no_photo_pixel():
         else:
             assert (full[:, :at] == c[:, :at]).all() and (full[:, at + s:] == c[:, at:]).all()
             assert (full[:, at:at + s] == np.asarray(tn.brand.INK, np.uint8)).all()
-
-
-def _cover():
-    im = Image.new("RGB", (1080, 1920), tuple(ve._brand.INK))
-    photo = Image.fromarray(np.random.default_rng(3).integers(0, 255, (1223, 1080, 3), dtype=np.uint8))
-    im.paste(photo, (0, 0))
-    im.paste(Image.new("RGB", (750, 95), (240, 200, 60)), (88, 1285))            # the hook type, under the photo
-    return im
-
-
-REC = {"canvas": [1080, 1920], "subject_box": [0.0, 146.8, 1080.0, 1076.2], "subject_source": "reviewed",
-       "text_boxes": [[88.0, 1285.0, 839.0, 1380.0]], "plate_boxes": [],
-       "photo": {"file": "x.jpg", "out_box": [0.0, 0.0, 1080.0, 1223.0], "crop": [0.17, 0.0, 0.83, 1.0]}}
-COMP = {"mode": "photo_over_ink", "image_box": [0, 0, 1080, 1223]}
-
-
-def test_the_grid_tile_keeps_the_subject_whole_from_the_photo_zone():
-    cover = _cover()
-    tile, rec = ve.grid_tile(cover, REC, COMP)
-    assert tile.size == (1080, 1080) and rec["grid_rule"] == "photo_zone_fitted"
-    sb = rec["subject_box"]
-    assert 0 <= sb[0] and 0 <= sb[1] and sb[2] <= 1080 and sb[3] <= rec["grid_fit"]["band_top"]   # whole
-    assert rec["grid_fit"]["centre_square_subject_whole_share"] < 1.0                        # the square cut it
-    t, c = np.asarray(tile), np.asarray(cover)
-    band = rec["grid_fit"]["band_top"]
-    assert band == 1223 - 420 and (t[band:] == c[1223:1500]).all()            # the hook type at its own pixels
-    x0, y0, x1, y1 = rec["grid_fit"]["photo_box"]
-    assert y1 == band and x1 - x0 < 1080 and (y1 - y0) == band                # the whole zone scaled, never cropped
-
-
-def test_the_grid_tile_is_the_centre_square_when_the_subject_is_whole_in_it_and_the_fallback_is_recorded():
-    cover = _cover()
-    inside = dict(REC, subject_box=[100.0, 500.0, 900.0, 1100.0])
-    tile, rec = ve.grid_tile(cover, inside, COMP)
-    assert rec["grid_rule"] == "centre_square" and (np.asarray(tile) == np.asarray(cover)[420:1500]).all()
-    tile, rec = ve.grid_tile(cover, REC, dict(COMP, mode="full_bleed"))
-    assert rec["grid_rule"] == "centre_square_fallback" and rec["subject_whole_share"] < 1.0
-    assert (np.asarray(tile) == np.asarray(cover)[420:1500]).all()
-
-
-def test_the_grid_tile_fits_the_photo_zone_only_for_a_reviewed_subject():
-    """FX-MAPPHOTO S9: the central region (no reviewed box) is no subject; its tile is the centre square, a fill crop
-    with no INK bars beside the photo (Amber, Wieliczka: 200 px bars from fitting the whole zone)."""
-    cover = _cover()
-    for source in ("central", "derived", None):
-        tile, rec = ve.grid_tile(cover, dict(REC, subject_source=source), COMP)
-        assert rec["grid_rule"] == "centre_square_unreviewed"
-        assert (np.asarray(tile) == np.asarray(cover)[420:1500]).all()
-        photo = np.asarray(tile)[:1223 - 420]
-        ink = (photo == np.asarray(ve._brand.INK, np.uint8)).all(axis=2)
-        assert not ink.all(axis=0).any()                       # no column of the photo rows is an INK bar

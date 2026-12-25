@@ -537,7 +537,7 @@ def test_the_photo_guard_takes_a_fit_photograph_the_run_already_has(tmp_path, mo
 def _cover(source: Image.Image, focus=None, style: str = "badge"):
     from src import still_layout
     from src.cover_design import render_cover
-    lay = still_layout.Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = still_layout.Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     copy = {"eyebrow": "DESERT ANOMALY", "line1": "SAHARA", "line2": "EYE", "tagline": "CARVED BY NATURE"}
     base = Image.new("RGBA", (1080, 1920), (0, 0, 0, 255))
     src = source.convert("RGBA")
@@ -583,14 +583,12 @@ def test_the_reel_cover_is_filled_with_the_photograph_or_stands_on_ink():
     assert lay.meta["composition"]["mode"] == "contain"
     assert any(t.get("shown_tile", 1.0) < pf.TILE_SHARE * t.get("shown", 0.0) for t in lay.meta["photo_fit"]["tried"])
     # an unreviewed PORTRAIT photograph stays whole (review of cycle 5, B2: a full-width band of a portrait cut the
-    # statue's head out of the profile tile): contained, once, on INK, with the reason recorded
+    # statue's head out of the profile tile), once, on INK
     tall = Image.fromarray(np.clip(with_subject(ground(1400, 2400), 0.5, 0.4, 0.2), 0, 255).astype(np.uint8))
     im, lay = _cover(tall)
-    assert lay.meta["composition"]["mode"] == "contain" and lay.meta["composition"]["source_box"] == [0, 0, 1400, 2400]
-    # changed pin (layout c8, 2026-12-01, lander rulings on layout c8 R3): an unreviewed portrait is judged by the
-    # cover ladder with its subject region (the conservative central region) instead of a blanket refusal; where no
-    # crop holds that region it stays contained, and the record names the region it was judged by
-    assert lay.meta["photo_fit"]["fit"] is False and lay.meta["photo_fit"]["subject_region"]["source"] == "central"
+    # changed pin (operator ruling, 2026-12-25): the upright layout draws it whole, and large (cover_design._upright)
+    comp = lay.meta["composition"]
+    assert comp["mode"] == "upright" and comp["source_box"] == [0, 0, 1400, 2400] and lay.meta["photo_fit"]["fit"]
     # an unreviewed wide one is not cut to a quarter of itself: it stands whole, once, on INK (the cycle-5 crop of a
     # 2:1 miniature showed its parchment and no ship)
     ends = Image.fromarray(np.clip(with_subject(with_subject(ground(3000, 1500), 0.15, 0.5, 0.3), 0.85, 0.5, 0.3, 2),
@@ -683,7 +681,7 @@ def test_a_hero_that_cannot_fill_the_cover_gives_way(tmp_path, monkeypatch):
     wide = save(tmp_path, "02_wide.png", with_subject(ground(2400, 1600), 0.5, 0.62, 0.22))
     tall = save(tmp_path, "03_tall.png", with_subject(ground(1400, 2400), 0.5, 0.4, 0.2))
     assert hero_photo.fills_cover(wide) and not hero_photo.fills_cover(pano)
-    assert not hero_photo.fills_cover(tall)          # an unreviewed portrait stands contained (cover_design._filled)
+    assert not hero_photo.fills_cover(tall)          # an unreviewed portrait (hero_photo.fills_cover)
     assert hero_photo.score(wide) is not None
 
 

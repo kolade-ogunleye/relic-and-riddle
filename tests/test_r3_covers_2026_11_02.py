@@ -39,7 +39,7 @@ def _photo(colour=(120, 110, 95), size=(1600, 1200)) -> Image.Image:
 
 
 def _cover(copy, style, figure=None, photo=None, focus=None, illustration=False):
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     photo = photo if photo is not None else _photo()
     out = render_cover(photo.resize((1080, 1920)), copy, style, lay=lay, source=photo, focus=focus, figure=figure,
                        illustration=illustration)

@@ -12,7 +12,7 @@ MEASURED = {"eyebrow": "ANCIENT ACOUSTICS", "line1": "THE 144-FOOT", "line2": "W
 
 
 def _layout(copy: dict) -> Layout:
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     photo = Image.new("RGBA", (1600, 1200), (120, 110, 95, 255))
     render_cover(photo.resize((1080, 1920)), copy, "monument", lay=lay, source=photo)
     return lay

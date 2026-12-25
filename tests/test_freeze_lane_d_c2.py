@@ -60,7 +60,10 @@ def test_both_copies_share_one_frame():
     g = MultiFormatGenerator()
     px = g._px(g.CAROUSEL_SIZE[0])
     for lines in (1, 2):
-        assert g._content_frame(px, True, lines) == g._content_frame(px, False, lines)
+        # one frame, on each copy's own text line (operator ruling, 2026-12-25: Facebook's stays in its grid square)
+        ig, fb = g._content_frame(px, False, lines), g._content_frame(px, True, lines)
+        drop = px(g.key_line(False)) - px(g.key_line(True))
+        assert {k: v - (0 if k == "heading_lines" else drop) for k, v in ig.items()} == fb
     cards = [{"heading": h, "body": "A body line of ordinary length for the slide."} for h in
              ["THE COVER", *REAL_HEADINGS[:5], "YOUR TAKE"]]
     arche = g.sequence_archetypes(cards)

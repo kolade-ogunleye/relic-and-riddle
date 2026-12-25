@@ -111,18 +111,17 @@ def _drawn_source(path: Path):
     return clean_hero(src, placement_focus(Path(path)))
 
 
-def fills_cover(path: Path, judged: bool = True) -> bool:
+def fills_cover(path: Path) -> bool:
     """Whether the photo fills the Reel cover at full width (freeze cycle 5; src/photo_fitness.py), judged on the
     photograph AS DRAWN (layout c8 review F2: after clean_hero) by the cover's own ladder (cover_design._filled).
-    `judged` (the pick's question, review F1): a portrait photograph without a trusted subject box never counts as
-    filling, since only a central stand-in would say where its subject is; `judged=False` answers what the cover
-    draws (it frames such a portrait about the central region). A photo that cannot fill goes out in the contained
-    window on INK: UNFIT_PENALTY. True when the photo cannot be read here (score() has already returned None)."""
-    from .cover_design import COVER_TYPE_TOP, _filled
+    An upright photo (cover_design.upright) is drawn whole in its own layout: a portrait counts only with a trusted
+    subject box (review F1), so the pick prefers the photos it did before that layout (2026-12-25). A photo that
+    does not fill: UNFIT_PENALTY. True when the photo cannot be read here (score() returned None)."""
+    from .cover_design import COVER_TYPE_TOP, _filled, upright
     try:
         src, focus = _drawn_source(Path(path))
-        if judged and focus is None and src.size[1] > src.size[0]:
-            return False
+        if upright(src.size):
+            return focus is not None or src.size[0] >= src.size[1]
         return _filled(src, focus, COVER_TYPE_TOP, None) is not None
     except (OSError, ValueError):
         return True
@@ -130,9 +129,9 @@ def fills_cover(path: Path, judged: bool = True) -> bool:
 
 def drawn_subject_area(path: Path) -> float | None:
     """The trusted subject's area as the Reel cover draws it (px on the 1080x1920 canvas): through the full-width
-    crop when the photo fills (cover_design._filled's composition), else through the contained window above the
-    type. None without a trusted subject box (review F1: never a central stand-in)."""
-    from .cover_design import COVER_TYPE_TOP, _filled
+    crop when the photo fills (cover_design._filled's composition), else as cover_design.upright_place sets it.
+    None without a trusted subject box (review F1: never a central stand-in)."""
+    from .cover_design import COVER_TYPE_TOP, UPRIGHT_FOOT, UPRIGHT_GAP, _filled, upright, upright_place
 
     class _Lay:
         meta: dict = {}
@@ -146,13 +145,13 @@ def drawn_subject_area(path: Path) -> float | None:
     fx0, fy0, fx1, fy1 = focus["focus_box"]
     lay = _Lay()
     lay.meta = {}
-    if _filled(src, focus, COVER_TYPE_TOP, lay) is not None and lay.meta.get("composition"):
+    if not upright(src.size) and _filled(src, focus, COVER_TYPE_TOP, lay) is not None and lay.meta.get("composition"):
         bx0, by0, bx1, by1 = lay.meta["composition"]["source_box"]
         k = 1080 / max(1e-9, bx1 - bx0)
         ix = max(0.0, min(fx1 * sw, bx1) - max(fx0 * sw, bx0))
         iy = max(0.0, min(fy1 * sh, by1) - max(fy0 * sh, by0))
         return ix * iy * k * k
-    k = min(1080 / sw, COVER_TYPE_TOP / sh)
+    k = upright_place(src.size, focus["focus_box"], UPRIGHT_FOOT - (1434 - COVER_TYPE_TOP) - UPRIGHT_GAP)[0]
     return (fx1 - fx0) * sw * (fy1 - fy0) * sh * k * k
 
 

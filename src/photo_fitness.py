@@ -377,6 +377,51 @@ def matte_mask(lum: np.ndarray, video: bool = False, fine: np.ndarray | None = N
     return mask
 
 
+MOUNT_STEP = 24           # 0-255, any channel: this far from a mount's own colour is not the mount
+MOUNT_MARGIN = 0.04       # of the picture: a mount shows at least this much on every side of its print
+
+
+def mount_box(clean: Image.Image) -> tuple[int, int, int, int] | None:
+    """The print on a photographed mount, in px of `clean`, or None: a rectangle with four straight sides standing in
+    one even field that runs round all of it (a small albumen print on its album sheet). An object on a plain ground is
+    none: its sides are not straight. Read at 256 px across; a caption or foxing on the mount does not end it."""
+    k = 256 / clean.width
+    small = clean.convert("RGB").resize((256, max(8, round(clean.height * k))), Image.Resampling.BOX)
+    a = np.asarray(small, np.float32)
+    h, w = a.shape[:2]
+    m = 8                                       # the sheet's own edge, a little over
+    if h < 6 * m:
+        return None
+    ring = np.concatenate([part.reshape(-1, 3) for part in (a[m:2 * m, m:-m], a[-2 * m:-m, m:-m], a[m:-m, m:2 * m],
+                                                            a[m:-m, -2 * m:-m])])
+    ground = np.median(ring, axis=0)
+    if (np.abs(ring - ground).max(axis=-1) > MOUNT_STEP).mean() > 0.05:
+        return None
+    other = np.abs(a - ground).max(axis=-1) > MOUNT_STEP
+    other[:m] = other[-m:] = other[:, :m] = other[:, -m:] = False
+    y0, y1 = _longest_run(other.mean(axis=1) > 0.15)
+    x0, x1 = _longest_run(other[y0:y1].mean(axis=0) > 0.3) if y1 - y0 >= 8 else (0, 0)
+    if x1 - x0 < 8:
+        return None
+    y0, y1 = _longest_run(other[:, x0:x1].mean(axis=1) > 0.3)
+    if y1 - y0 < 8:
+        return None
+    sides = (other[y0 + 2, x0:x1], other[y1 - 3, x0:x1], other[y0:y1, x0 + 2], other[y0:y1, x1 - 3])
+    outside = other.copy()
+    outside[y0:y1, x0:x1] = False
+    if (min(v.mean() for v in sides) < 0.8 or min(x0 / w, 1 - x1 / w, y0 / h, 1 - y1 / h) < MOUNT_MARGIN
+            or outside.sum() > 0.04 * (h * w - (y1 - y0) * (x1 - x0))):
+        return None
+    return round((x0 + 1) / k), round((y0 + 1) / k), round((x1 - 1) / k), round((y1 - 1) / k)
+
+
+def _longest_run(on: np.ndarray) -> tuple[int, int]:
+    """(start, end) of the longest run of True in `on`, (0, 0) when none is."""
+    edge = np.flatnonzero(np.diff(np.concatenate([[False], np.asarray(on, bool), [False]]).astype(np.int8)))
+    runs = [(int(p), int(q)) for p, q in zip(edge[::2], edge[1::2], strict=True)]
+    return max(runs, key=lambda r: r[1] - r[0], default=(0, 0))
+
+
 def largest_rectangle(ok: np.ndarray) -> tuple[int, int, int, int]:
     """The largest axis-aligned rectangle of True cells (x0, y0, x1, y1, end exclusive); the whole array when all of
     it is True, (0, 0, 0, 0) when none is."""

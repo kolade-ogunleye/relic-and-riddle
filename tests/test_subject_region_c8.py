@@ -107,22 +107,6 @@ def short_card(monkeypatch):
     monkeypatch.setattr(end_card, "dim_seconds", lambda *a, **k: 0.4)
 
 
-# ---------------------------------------------------------------- the Reel cover's record
-def test_an_unreviewed_portrait_cover_is_judged_by_its_subject_region_and_says_so(tmp_path):
-    from src import cover_design as cd
-
-    class Lay:
-        meta: dict = {}
-        protected: list = []
-    lay = Lay()
-    lay.meta, lay.protected = {}, []
-    src = Image.fromarray((np.random.default_rng(2).random((2000, 1500, 3)) * 200 + 20).astype("uint8"))
-    cd._filled(src, None, cd.COVER_TYPE_TOP, lay)
-    fit = lay.meta["photo_fit"]
-    assert fit["subject_region"]["source"] == "central"
-    assert [t["mode"] for t in fit.get("tried", [])]                   # the ladder judged it (no blanket refusal)
-
-
 @pytest.mark.parametrize("u0, u1", [(0.0, 1.0), (0.2, 0.4), (0.45, 0.55)])
 def test_the_prior_mean_is_a_mean(u0, u1):
     m = sr._prior_mean(sr.PRIOR_U, u0, u1)

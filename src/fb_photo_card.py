@@ -549,13 +549,17 @@ def render(path: Path, photo: str, overlay: str, subject: str) -> dict[str, Any]
     photo's credit at its foot. Every element's ratio is measured again on the saved JPEG and after a platform
     re-encode (multi_format._delivered_contrast). Returns the record; CardRefused when it has a problem."""
     from . import still_layout
-    from .multi_format import MultiFormatGenerator, _delivered_contrast, frame_credit
+    from .multi_format import MultiFormatGenerator, _delivered_contrast, _render_state, frame_credit
     gen = MultiFormatGenerator()
     card = {"heading": "", "body": overlay}
     credit = frame_credit(photo)
     shown = Path(photo)
-    im, lay, attempts = still_layout.drawn(lambda tight: gen._render_carousel_slide(
-        "immersive", shown, shown, card, 1, 2, {}, "", True, tight=tight, subject=subject))
+    _render_state.foot_credit = True     # the text leaves the credit its room at the foot
+    try:
+        im, lay, attempts = still_layout.drawn(lambda tight: gen._render_carousel_slide(
+            "immersive", shown, shown, card, 1, 2, {}, "", True, tight=tight, subject=subject))
+    finally:
+        _render_state.foot_credit = False
     margin = gen._px(im.size[0])(gen.MARGIN)
     place = "none"
     trials: list[dict[str, Any]] = []

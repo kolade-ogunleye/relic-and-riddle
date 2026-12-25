@@ -28,16 +28,15 @@ def test_a_framed_window_stands_on_one_ink_field_no_gutter_no_band(kind, style) 
     plate's value; freeze cycle 5 (PHOTO-07: one photograph three times in a tile) drew the bands out: a contained
     window stands on ONE INK field, and a photograph that fills the cover has no window at all."""
     photo = _ground(kind)
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     im = render_cover(photo.resize((1080, 1920)).convert("RGBA"), COPY, style, lay=lay, source=photo.convert("RGBA"))
     rgb = np.asarray(im.convert("RGB"), dtype=np.float32)
     plate = np.array(brand.INK, dtype=np.float32)
     comp = lay.meta["composition"]
-    if comp["mode"] == "contain":
+    if comp["mode"] in ("contain", "upright"):
         x0, y0, x1, y1 = comp["image_box"]
         # INK from the canvas top to the window, read beside the type's column (minimal sets its title above it)
         assert np.abs(rgb[:y0 - 1, :40] - plate).max() <= 1.5 and np.abs(rgb[:y0 - 1, 1040:] - plate).max() <= 1.5
-        assert np.abs(rgb[:400] - plate).max() <= 1.5              # and above the profile square: one field
         assert np.abs(rgb[1900:] - plate).max() <= 1.5
     else:
         assert style == "badge" and comp["mode"] in ("full_bleed", "photo_over_ink")

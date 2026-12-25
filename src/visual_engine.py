@@ -6,7 +6,7 @@ Scene sequencing and the delivered cover engine.
    A topic without its own media fails fast instead of borrowing another topic's imagery.
 2. Renders the final cover with bold display type in two formats:
    - 1080x1920 (9:16 Reel cover)
-   - 1080x1080 (1:1 Instagram profile-grid crop)
+   - 1080x1440 (3:4 Instagram profile-grid crop)
 """
 
 import logging
@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 # Brand tokens (src/brand.py, visual overhaul 2026-10-29): the one gold and the bone text every surface shares.
 from . import brand as _brand
-from . import host_state, unit_trace
+from . import host_state, safe_zones, unit_trace
 GOLD = _brand.rgba(_brand.GOLD)
 WHITE = _brand.rgba(_brand.BONE)
 # The styles a Reel cover can go out in (cover_selector.fitting; selection is fixed to one since QF-82). lower_third
@@ -45,11 +45,11 @@ class MissingAssetsError(FileNotFoundError):
 
 
 def cover_text_zone() -> Tuple[int, int, int, int]:
-    """Where a 9:16 cover's text and badges stay: the centre square both profile-grid crops keep
-    (safe_zones.cover_box), less 60 px at the sides and 20 px at the top and bottom."""
+    """Where a 9:16 cover's text and badges stay: the centre square every profile-grid crop keeps, over the grid
+    tile's own view count (safe_zones.cover_box), less 60 px at the sides and 20 px at the top."""
     from .safe_zones import cover_box
     x0, y0, x1, y1 = cover_box(VIDEO_WIDTH, VIDEO_HEIGHT)
-    return x0 + 60, y0 + 20, x1 - 60, y1 - 20
+    return x0 + 60, y0 + 20, x1 - 60, y1
 
 
 def _shift_record(rec: Dict[str, Any], dy: float, canvas: Tuple[int, int]) -> Dict[str, Any]:
@@ -77,7 +77,7 @@ def cover_layout_records(hero: Path, lay) -> Dict[str, Any]:
     """{"layout_record", "layout_record_grid"} of a Reel cover (layout c8 L4, panel ruling V1): the subject region of
     the hero (subject_region.region: reviewed, accepted, else central) through the cover's recorded composition
     (source_box of the drawn hero into image_box), the cover's text boxes; the grid tile's is the same cut to its
-    square (grid_crop). The drawn hero is the cleaned one (photo_hygiene.clean_hero): its source px are taken as the
+    3:4 crop (grid_crop). The drawn hero is the cleaned one (photo_hygiene.clean_hero): its source px are taken as the
     file's (a caption strip it cut shifts the box by that strip; recorded as the note)."""
     from . import subject_region as sr
     try:
@@ -95,63 +95,10 @@ def cover_layout_records(hero: Path, lay) -> Dict[str, Any]:
         full = sr.layout_record(subj, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, hero,
                                 clip=(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT),
                                 note="cover: the hero's source px taken as the file's (clean_hero)")
-        top = max(0, min(VIDEO_HEIGHT - VIDEO_WIDTH, VIDEO_HEIGHT // 2 - VIDEO_WIDTH // 2))
-        return {"layout_record": full, "layout_record_grid": _shift_record(full, top, (VIDEO_WIDTH, VIDEO_WIDTH))}
+        _, top, w, foot = safe_zones.grid_crop(VIDEO_WIDTH, VIDEO_HEIGHT)
+        return {"layout_record": full, "layout_record_grid": _shift_record(full, top, (w, foot - top))}
     except Exception as e:  # noqa: BLE001  a record, never a reason to lose the cover
         return {"layout_record": {"error": f"{type(e).__name__}: {e}"[:200]}}
-
-
-# Layout c8 round 7 (L5, lander ruling on round 3, 2026-12-01: the 1:1 grid tile cut the Aswan obelisk's tip, the
-# subject running above the centre square): the grid tile is built from the cover's photo zone where the centre
-# square would cut the subject. The subject is production's (cover_layout_records: subject_region.region through the
-# cover's composition; the central region where no box is reviewed), never a corpus-only box. When the subject lies
-# whole in the centre square, the tile is that square (unchanged). Else, on a cover whose photo zone ends inside the
-# square above an INK type band (photo_over_ink, contain), the tile keeps the square's rows from the photo zone's foot
-# down (the hook type at its own pixels, size and place) and scales the whole photo zone to fit the rows above,
-# never cropping inside it, bottom-set on INK so its fade still meets the band. The one ruled fallback (a full-bleed
-# cover, or type set on the photo zone): the centre square, recorded with the subject's whole share in it.
-# FX-MAPPHOTO S9 (2026-12-04, Fable pre-read): the fitted tile is drawn only for a REVIEWED subject box. The central
-# region (subject_region.CENTRAL, confidence 0) is not a subject: it always leaves the centre square, and fitting the
-# whole photo zone for it put 200 px INK bars beside the photo on the Amber and Wieliczka tiles. Without a reviewed
-# box the tile is the centre square, a fill crop (recorded "centre_square_unreviewed"); derived boxes never stand
-# (photo_subject.ACCEPT).
-def grid_tile(cover: Image.Image, rec: Dict[str, Any] | None, comp: Dict[str, Any] | None
-              ) -> Tuple[Image.Image, Dict[str, Any]]:
-    """(the 1:1 profile-grid tile of a 9:16 cover, its layout record with "grid_rule"): see the comment above."""
-    W = VIDEO_WIDTH
-    top = max(0, min(VIDEO_HEIGHT - W, VIDEO_HEIGHT // 2 - W // 2))
-    rec = rec if isinstance(rec, dict) and "subject_box" in rec else None
-    shifted = _shift_record(rec, top, (W, W)) if rec else {}
-    sb = (rec or {}).get("subject_box")
-    ib = (comp or {}).get("image_box")
-    square = cover.crop((0, top, W, top + W))
-    if not sb or not ib or (sb[1] >= top - 0.5 and sb[3] <= top + W + 0.5):
-        return square, {**shifted, "grid_rule": "centre_square"}
-    if (rec or {}).get("subject_source") != "reviewed":
-        return square, {**shifted, "grid_rule": "centre_square_unreviewed"}
-    whole = round(max(0.0, min(sb[3], top + W) - max(sb[1], top)) / max(1e-9, sb[3] - sb[1]), 3)
-    foot = int(round(ib[3]))
-    texts = (rec or {}).get("text_boxes") or []
-    if (comp or {}).get("mode") == "full_bleed" or not top < foot < top + W or any(b[1] < foot for b in texts):
-        return square, {**shifted, "grid_rule": "centre_square_fallback", "subject_whole_share": whole}
-    area = foot - top
-    zone = cover.crop(tuple(int(round(v)) for v in ib))
-    s = min(W / zone.width, area / zone.height)
-    w, h = max(1, round(zone.width * s)), max(1, round(zone.height * s))
-    x, y = (W - w) // 2, area - h
-    tile = Image.new("RGB", (W, W), tuple(_brand.INK))
-    tile.paste(zone.resize((w, h), Image.Resampling.LANCZOS), (x, y))
-    tile.paste(cover.crop((0, foot, W, top + W)), (0, area))
-
-    def mapped(b):
-        return [round(x + (b[0] - ib[0]) * s, 1), round(y + (b[1] - ib[1]) * s, 1),
-                round(x + (b[2] - ib[0]) * s, 1), round(y + (b[3] - ib[1]) * s, 1)]
-    out = {**shifted, "subject_box": mapped(sb), "grid_rule": "photo_zone_fitted",
-           "grid_fit": {"scale": round(s, 4), "photo_box": [x, y, x + w, y + h], "band_top": area,
-                        "centre_square_subject_whole_share": whole}}
-    if isinstance(rec.get("photo"), dict):
-        out["photo"] = {**rec["photo"], "out_box": mapped(rec["photo"]["out_box"])}
-    return tile, out
 
 
 def youtube_layout_record(hero: Path, meta: Dict[str, Any], plates) -> Dict[str, Any]:
@@ -173,9 +120,9 @@ def youtube_layout_record(hero: Path, meta: Dict[str, Any], plates) -> Dict[str,
 
 
 def grid_crop(cover: Image.Image) -> Image.Image:
-    """The 1:1 profile-grid copy of a 9:16 cover: its centre square."""
-    top = max(0, min(VIDEO_HEIGHT - VIDEO_WIDTH, VIDEO_HEIGHT // 2 - VIDEO_WIDTH // 2))
-    return cover.crop((0, top, VIDEO_WIDTH, top + VIDEO_WIDTH))
+    """The profile-grid copy of a 9:16 cover: its centre 3:4, which Instagram's grid has shown since January 2025
+    (safe_zones.grid_crop). Runs drawn before 2026-12-25 keep the 1:1 file they were approved with."""
+    return cover.crop(safe_zones.grid_crop(*cover.size))
 
 
 # Lane B cycle 3 (QF-101 closed as "no keep_rgb", lander decision under the operator's delegation, 2026-11-19): every
@@ -188,10 +135,11 @@ def grid_crop(cover: Image.Image) -> Image.Image:
 # instagram-graph-api/reference/ig-user/media ; Facebook: "Files can not exceed 10MB" (https://developers.facebook.com/
 # docs/graph-api/reference/page/photos/) and "Maximum thumbnail file size 10MB" for a reel cover
 # (https://developers.facebook.com/docs/graph-api/reference/video/thumbnails). "MB" is read as 8,000,000 bytes (the
-# stricter reading).
+# stricter reading). The Reel cover is also the YouTube Short's thumbnail (publisher.set_youtube_thumbnail), so it keeps
+# to YouTube's limit too: a cover over it is refused there, and detailed ones at quality 100 were (2026-12-25).
 COVER_SUBSAMPLING = 0                    # 4:4:4
 COVER_QUALITIES = tuple(range(100, 49, -5))   # highest first; never under 50
-COVER_LIMITS = {"youtube": 2 * 1024 * 1024, "reel": 8_000_000, "grid": 8_000_000}
+COVER_LIMITS = {"youtube": 2 * 1024 * 1024, "reel": 2 * 1024 * 1024, "grid": 8_000_000}
 
 
 def save_cover_jpeg(im: Image.Image, path: Path, surface: str) -> Dict[str, Any]:
@@ -243,10 +191,8 @@ def redraw_cover(path: Path, recipe: Dict[str, Any]) -> Dict[str, Any]:
     os.replace(tmp, path)
     from .cover_design import delivered_contrast
     delivered_contrast(lay, path)
-    if path.name == "thumbnail_cover.jpg":     # layout c8 r7 (L5): the tile from the photo zone (grid_tile)
-        recs = cover_layout_records(Path(recipe["hero"]), lay)
-        tile, _ = grid_tile(out, recs.get("layout_record"), lay.meta.get("composition"))
-        save_cover_jpeg(tile, path.with_name("thumbnail_profile_grid.jpg"), "grid")
+    if path.name == "thumbnail_cover.jpg":
+        save_cover_jpeg(grid_crop(out), path.with_name("thumbnail_profile_grid.jpg"), "grid")
     prior = still_layout.load(path) or {}
     return still_layout.save(path, lay, {**recipe, "focus": engine._hero_focus_reviewed, "encoding": encoding,
                                         "composition": lay.meta.get("composition"),
@@ -411,15 +357,15 @@ class VisualEngine:
     def generate_thumbnails(self, hero_image_path: Path, script_payload: Dict[str, Any], output_dir: Path,
                             style: str = "badge", variants: bool = False) -> Tuple[Path, Path]:
         """The delivered cover in `style` (one of RENDERABLE_STYLES) and its profile-grid tile, nothing else.
-        Every layout keeps its text inside the centre 1080x1080 square, which survives both the
-        1:1 and the 3:4 profile-grid crops, and draws every line of its copy (eyebrow, title, tagline).
+        Every layout keeps its text inside the centre 1080x1080 square, which every profile-grid crop shows clear
+        of its own view count, and draws every line of its copy (eyebrow, title, tagline).
         Each cover is measured and checked after drawing (still_layout); a failing one is drawn once
         more with the tighter fit. The A/B/C variant suite is no longer rendered (QF-82: the selector
         never chose from it); `variants` is accepted for older callers and ignored. Variant files an older run
         already holds are left as they are."""
         output_dir.mkdir(parents=True, exist_ok=True)
         out_916_path = output_dir / "thumbnail_cover.jpg"
-        out_1x1_path = output_dir / "thumbnail_profile_grid.jpg"
+        out_grid_path = output_dir / "thumbnail_profile_grid.jpg"
 
         raw = dict(script_payload.get("thumbnail", {}))
         if "badge" not in raw:
@@ -498,11 +444,7 @@ class VisualEngine:
             if self._tagline_fallback:
                 lay.meta.setdefault("tagline_fallback", self._tagline_fallback)
             out = out.convert("RGB")
-            # layout c8 L4 (panel ruling V1): the cover's and its grid tile's records; r7 (L5): the tile itself
-            recs = cover_layout_records(hero_image_path, lay)
-            tile, grid_rec = grid_tile(out, recs.get("layout_record"), lay.meta.get("composition"))
-            if "layout_record" in recs and "error" not in recs["layout_record"]:
-                recs["layout_record_grid"] = grid_rec
+            recs = cover_layout_records(hero_image_path, lay)   # layout c8 L4 (panel ruling V1)
             encoding = save_cover_jpeg(out, path, "reel")
             from .cover_design import delivered_contrast
             delivered_contrast(lay, path)
@@ -529,7 +471,6 @@ class VisualEngine:
             proof = lay.meta.get("grid_proof") or {}
             if proof and not proof.get("ok"):
                 log.warning("Cover %s (%s) at profile-grid size: %s", path.name, chosen, "; ".join(proof["fails"]))
-            self._grid_tile = tile
             return out
 
         from .refusal import LayoutError
@@ -567,10 +508,9 @@ class VisualEngine:
                     continue
             else:
                 raise
-        tile = getattr(self, "_grid_tile", None)
-        save_cover_jpeg(tile if tile is not None else grid_crop(final_916), out_1x1_path, "grid")
-        log.info("Covers generated (%s): %s, %s", chosen, out_916_path.name, out_1x1_path.name)
-        return out_916_path, out_1x1_path
+        save_cover_jpeg(grid_crop(final_916), out_grid_path, "grid")
+        log.info("Covers generated (%s): %s, %s", chosen, out_916_path.name, out_grid_path.name)
+        return out_916_path, out_grid_path
 
     def _grid_enforced(self, im, copy, style, out, lay, attempts):
         """(image, layout, attempts, style, record) for the delivered cover once the profile-grid proof has been

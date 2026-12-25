@@ -161,7 +161,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/motion.py` | AI motion for a still that opens the video (plan item 7): a few seconds of subtle, realistic movement generated from a REAL verified photo. |
 | `src/moving_text.py` | Text and sprites that move, at a fraction of a pixel: a moving word is its resting pixels under one transform, so it glides, stays crisp and runs into its rest without a step (rc90). |
 | `src/multi_format.py` | Companion assets derived from the Reel's script package: a 7-slide 4:5 carousel, posted on its own schedule, and companion_posting.json. |
-| `src/museum_sources.py` | Authoritative open-access image sources beyond Wikimedia Commons, each returning candidates in the same shape as commons.candidates() so ranking, the vision... |
+| `src/museum_sources.py` | The Metropolitan Museum of Art, the one picture source asked beside Wikimedia Commons, and the licence re-check of the Openverse photos a set already holds. |
 | `src/music.py` | Background music for each Reel, best source first: ElevenLabs Music on a paid plan, then an approved CC0 / CC BY library track, else the synthesized drone; rotation counts published uses only. |
 | `src/narrative_hedges.py` | The hedge rule's lexical parts (QF-16): one quantity matcher, the uncertainty markers, the automatic hedge's scope. |
 | `src/narrative_payoff.py` | Offline noun continuity between the opening and the stated payoff (QF-15). |

@@ -30,7 +30,7 @@ FILTERS = (
     "apad", "aresample", "asetpts", "asplit", "astats", "atrim", "blend", "boxblur", "color", "colorspace",
     "compand", "concat", "copy", "crop", "cue", "curves", "ebur128", "eq", "equalizer", "exposure", "fade", "field",
     "format", "fps", "geq", "highpass", "hstack", "hue", "identity", "life", "loop", "lowpass", "metadata",
-    "null", "overlay", "pad", "pan", "phase", "scale", "scroll", "segment", "select", "setparams", "setpts",
+    "null", "overlay", "pad", "pan", "phase", "scale", "scdet", "scroll", "segment", "select", "setparams", "setpts",
     "setsar", "settb", "sidechaincompress", "signature", "silencedetect", "split", "subtitles", "thumbnail",
     "tile", "tpad", "treble", "trim", "vignette", "volume", "xfade",
 )

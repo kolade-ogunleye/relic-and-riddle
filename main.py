@@ -5960,12 +5960,11 @@ class PipelineCoordinator:
                 "rules": file_inputs([Path("src/video_composer.py")])},
                 lambda rendered=render_words: [self.video_composer.export_subtitles_srt(rendered, master_mp4.with_suffix(".srt")),
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
-            # FX-MOTION round 3: a graphic whose beat needs a faster build is drawn at that speed (every frame a new
-            # drawing; cached per graphic and speed) and shown in its place; the plan's own records keep its name
-            render_scenes, drawn_faster = graphics.retime_for_beats(
-                scenes, render_durations, render_schedule["total"], payload, topic, run_dir / "graphics",
-                photo=hero_img, palette=payload.get("art_direction"))
-            payload["graphic_drawn_faster"] = drawn_faster
+            # rc92: each graphic is drawn for its beat (its exact length, every figure on its spoken word; cached per
+            # beat) and shown in its place; the plan's own records keep its name
+            render_scenes, payload["graphics_on_beats"] = graphics.draw_for_beats(
+                scenes, render_durations, render_schedule["total"], render_words, payload, topic,
+                run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"))
             render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),

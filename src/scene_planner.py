@@ -13,6 +13,7 @@ The result is one (image, duration) per beat for the video composer.
 import json
 import re
 from collections import Counter
+from collections.abc import Mapping
 import logging
 import threading
 import time
@@ -20,7 +21,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import commons, config, free_llm, graphic_match, prompt_fence
+from . import beat_cues, commons, config, free_llm, graphic_match, prompt_fence
+from .beat_cues import AFTER_WORDS, sentence_before
 from .config import FOOTAGE_MAX_SHARE
 from .llm import LLMError, claude_available, image_block, structured_call, task as llm_task
 from .models import ScenePlan
@@ -36,19 +38,69 @@ SYSTEM = """You are a documentary film editor. Choose the best picture for each 
 Some candidates are the channel's own animated graphics (a locator map, a timeline, a scale comparison). Use each at most once, on the beat it fits: the map where the place is introduced, the timeline where the dates are told, the scale graphic where the size is stated. They add information the photos can't, so use the ones that fit; don't open the video with one unless no photo makes a stronger hook."""
 
 
+SPAN_OPENERS = ("between", "from", "around", "about", "roughly", "nearly")
+
+
+def spoken_wholes(words: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
+    """The words no cut goes between (rc92): a number with its era ("400 BCE") and a span whole ("between 500 BC and
+    500 AD", "2,670 to 2,672"), each word but the last of such a phrase -> (its first word, its last). A graphic shows
+    only what its own beat says, so a span cut in two could never be shown."""
+    from .beat_cues import measured, numbers
+    text = [str(w["word"]) for w in words]
+    n = len(text)
+    is_number = [bool(re.search(r"\d", t)) and bool(numbers([(t, 0.0)])) for t in text]
+    era = [bool(re.match(r"(?:b\.?\s?c(?:\.?\s?e)?|a\.?\s?d|c\.?\s?e)\b", t.strip("(,"), re.IGNORECASE)) for t in text]
+    closes = [e or measured(t) for e, t in zip(era, text, strict=True)]      # "400 | BCE", "85 | meters"
+    plain = [t.lower().strip(".,;:()") for t in text]
+    out: dict[int, tuple[int, int]] = {}
+    for i in range(n):
+        if not is_number[i] or text[i].rstrip()[-1:] in ".!?" and not (i + 1 < n and era[i + 1]):
+            continue
+        first, last = (i - 1 if i and era[i - 1] else i), (i + 1 if i + 1 < n and closes[i + 1] else i)
+        between = "between" in plain[max(0, first - 3):first]
+        far = next((j for j in range(last + 1, min(n, last + 6)) if is_number[j]), None)
+        # "280 feet, or 85 meters": a figure and its conversion are one whole too
+        joined = far is not None and any(p in ("to", "until", "through", "or") or (p == "and" and between)
+                                         for p in plain[last + 1:far]) \
+            and not any(t.rstrip()[-1:] in ".!?;" and not era[last + 1 + k] for k, t in enumerate(text[last + 1:far]))
+        if joined and far is not None:
+            while first > max(0, i - 3) and plain[first - 1] in SPAN_OPENERS:
+                first -= 1
+            last = far + 1 if far + 1 < n and closes[far + 1] else far
+        for k in range(first, last):
+            out.setdefault(k, (first, last))
+    return out
+
+
+SPAN_BEAT_MOST = 1.2   # s: a beat may run this much past MAX_BEAT to end after a whole it holds, else it ends before it
+
+
 def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, Any]]:
     """Groups timed words into beats; each beat runs until the next beat starts. "word_span": the beat's words as
     [first, end) offsets into `words` (the voiceover's word timeline), which places a beat in its own sentence
     (picture_coverage.beat_sentences)."""
     beats: List[Dict[str, Any]] = []
     current: List[Dict[str, Any]] = []
+    wholes = spoken_wholes(words)
+    waiting = 0                   # a whole this beat waits for: its last word
     for i, w in enumerate(words):
+        if i in wholes and wholes[i][0] == i and current and i > waiting:
+            # the phrase does not fit in what is left of the beat: the beat ends before it, where it is long enough
+            last_ = words[wholes[i][1]]
+            if (last_["start"] + last_["dur"] - current[0]["start"] > MAX_BEAT + SPAN_BEAT_MOST
+                    and w["start"] - current[0]["start"] >= MIN_BEAT):
+                beats.append({"start": current[0]["start"], "text": " ".join(x["word"] for x in current),
+                              "word_span": [i - len(current), i]})
+                current = []
+            waiting = wholes[i][1]
         current.append(w)
         start = current[0]["start"]
         end = w["start"] + w["dur"]
         length = end - start
         pause = w["word"].rstrip()[-1:] in ".!?;:,—–"
         last = i == len(words) - 1
+        if i in wholes and not last:
+            continue
         if last or (length >= MIN_BEAT and pause and length >= TARGET_BEAT * 0.8) or length >= MAX_BEAT:
             beats.append({"start": start, "text": " ".join(x["word"] for x in current),
                           "word_span": [i + 1 - len(current), i + 1]})
@@ -63,6 +115,13 @@ def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, A
         beats[-2]["end"], beats[-2]["text"] = beats[-1]["end"], beats[-2]["text"] + " " + beats[-1]["text"]
         beats[-2]["word_span"] = [beats[-2]["word_span"][0], beats[-1]["word_span"][1]]
         beats.pop()
+    for b in beats:   # the beat's words and their times, and the two after it: what a graphic is cued by (beat_cues)
+        first, end = b["word_span"]
+        b["words"] = [(w["word"], w["start"]) for w in words[first:end]]
+        b["after"] = [w["word"] for w in words[end:end + AFTER_WORDS]]
+        b["before"] = list(sentence_before([str(w["word"]) for w in words], first))
+    if len(beats) > 1:
+        beats[1]["hook"] = beats[0]["text"]
     return beats
 
 
@@ -353,7 +412,7 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
             if at in locked:
                 # A chapter's authored start cannot move. The locator may use
                 # another actual naming beat, never overwrite the heading.
-                candidates = [(graphic_match.score(g, b.get("text", "")), i)
+                candidates = [(graphic_match.on_beat(g, b), i)
                               for i, b in enumerate(beats) if i > at and i not in locked]   # never before its words
                 candidates.sort(key=lambda item: (-item[0], item[1]))
                 at = (candidates[0][1] if candidates and candidates[0][0] >= graphic_match.THRESHOLD else None)
@@ -361,7 +420,7 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
                 locked[at] = g
                 placed.add(gi)
             break
-    pairs = sorted(((graphic_match.score(g, b.get("text", "")), idx, gi)
+    pairs = sorted(((graphic_match.on_beat(g, b), idx, gi)
                     for gi, g in enumerate(graphics) if Path(g).stem.startswith("graphic_") and gi not in placed
                     for idx, b in enumerate(beats) if idx > 0
                     and (not card_composition.is_card(g) or card_composition.matches(g, b))), reverse=True)
@@ -382,7 +441,8 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
     if len(beats) > 1 and 1 not in locked:
         for gi, g in enumerate(graphics):
             if (gi not in placed and not card_composition.is_card(g) and Path(g).stem.startswith("graphic_")
-                    and graphic_match.score(g, beats[0].get("text", "")) >= graphic_match.THRESHOLD):
+                    and graphic_match.score(g, beats[0].get("text", "")) >= graphic_match.THRESHOLD
+                    and graphic_match.carries(g, beats[1])):
                 locked[1] = g
                 break
     return locked
@@ -395,7 +455,12 @@ def map_beat(beats: List[Dict[str, Any]], graphic: Path) -> Optional[int]:
     beat names the place, or there is no beat after the hook."""
     if len(beats) < 2:
         return None
-    scored = [(graphic_match.score(graphic, b.get("text", "")), -idx) for idx, b in enumerate(beats)]
+    scored = [(graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats)]
+    if beats[1].get("words"):      # the hook names the place: the map follows it, where its words can be read there
+        named = beat_cues.place_said(graphic_match.place_of(graphic), beats[0]["text"])
+        if named and scored[1][0] >= graphic_match.THRESHOLD:
+            return 1
+        scored = scored[1:]
     best, neg = max(scored)
     if best < graphic_match.THRESHOLD:
         return None
@@ -406,12 +471,12 @@ def _is_map(p: Path) -> bool:
     return Path(p).stem.startswith("graphic_") and graphic_match.kind_of(p) == "map"
 
 
-def keep_if_it_matches(pick: Path, text: str, fallback: Path) -> Path:
+def keep_if_it_matches(pick: Path, beat: Mapping[str, Any], fallback: Path) -> Path:
     """An original graphic stays only on a beat that says what it shows; one that declares nothing
     to judge it by stays as chosen."""
     if not Path(pick).stem.startswith("graphic_") or not graphic_match.judgeable(pick):
         return pick
-    return pick if graphic_match.score(pick, text) >= graphic_match.THRESHOLD else fallback
+    return pick if graphic_match.on_beat(pick, beat) else fallback
 
 
 STORYBOARD_NOTES = "approved storyboard (matched by narration)"
@@ -663,7 +728,16 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
 
     # Hard-lock narrative-matching graphics to their corresponding spoken beats
     before = list(chosen)
-    locked = lock_narrative_graphics(beats, graphics)  # never beat 0: the opening shot is a picture (below)
+    # An approved storyboard's graphic stays on the operator's own beat while the narration there still says what it
+    # shows (its words, as it was approved); where it cannot be read in time the review card says so (draw_for_beats)
+    approved: dict[int, Path] = {}
+    for g in graphics if notes == STORYBOARD_NOTES else []:
+        at = [(graphic_match.on_beat(g, beats[k]), graphic_match.score(g, beats[k]["text"]), -k)
+              for k, i in enumerate(order) if k and options[i] == g]        # its sentence may be more than one beat
+        if g.stem.startswith("graphic_") and at and max(at)[1] >= graphic_match.THRESHOLD:
+            approved[-max(at)[2]] = g
+    locked = lock_narrative_graphics(beats, [g for g in graphics if g not in approved.values()])
+    locked = {**{k: g for k, g in locked.items() if k not in approved}, **approved}   # never beat 0 (below)
     for idx, g in locked.items():
         if idx < len(chosen) and (not pinned or idx not in pinned):
             chosen[idx] = g
@@ -678,7 +752,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     if stills:
         for k in range(len(chosen)):
             if k not in locked and (not pinned or k not in pinned) and k < len(beats):
-                chosen[k] = keep_if_it_matches(Path(chosen[k]), beats[k].get("text", ""), stills[k % len(stills)])
+                chosen[k] = keep_if_it_matches(Path(chosen[k]), beats[k], stills[k % len(stills)])
 
     # Verified pinned beats from a previous pass are preserved unconditionally
     if pinned:
@@ -993,7 +1067,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             graphic = next((g for g in pool if _is_graphic(Path(g)) and Path(g).stem.startswith("graphic_")
                             and picture_id(Path(g)) not in in_use
                             and graphic_match.judgeable(Path(g))  # one that declares nothing is never "what the line says"
-                            and graphic_match.score(Path(g), line) >= graphic_match.THRESHOLD), None)
+                            and graphic_match.on_beat(Path(g), beats[k])), None)
             if graphic is not None:
                 trial = list(out)
                 trial[k] = Path(graphic)
@@ -1080,7 +1154,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 for g in ([] if report["stopped"] else pool):
                     if (_is_graphic(Path(g)) and Path(g).stem.startswith("graphic_")
                             and picture_id(Path(g)) not in in_use
-                            and graphic_match.judgeable(Path(g))):   # it shows real declared content
+                            and graphic_match.judgeable(Path(g))   # it shows real declared content
+                            and graphic_match.carries(Path(g), beats[k])):
                         trial = list(out)
                         trial[k] = Path(g)
                         if _graphics_count(trial) <= MAX_GRAPHICS and _graphics_share(trial, durations) <= GRAPHICS_MAX_SHARE:
@@ -2295,7 +2370,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                 return pc.ARCHIVE_FILM, c
     for g in (pool if pc.MAP in tiers else []):
         gp = Path(g)
-        if not _is_map(gp) or picture_id(gp) in in_use or graphic_match.score(gp, line) < graphic_match.THRESHOLD:
+        if not _is_map(gp) or picture_id(gp) in in_use or not graphic_match.on_beat(gp, beat or {"text": line}):
             continue
         trial = list(out)
         trial[k] = gp
@@ -3013,7 +3088,9 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         clip = Path(scenes[k])
         if not clip.stem.startswith("graphic_"):
             continue
-        short = graphic_timing.short_by(clip, durations[k])
+        cued = (beats[k].get("words") and graphic_match.kind_of(clip) != "route"
+                and graphic_match.carries(clip, beats[k]))      # its beat carries it as it is
+        short = graphic_match.early(clip, beats[k]) if cued else graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue
         start = float(beats[k]["start"])
@@ -3036,6 +3113,8 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         left = short - earlier
         if left > 1e-6:
             moves.append({"beat": k + 1, "clip": clip.name, "cut": "kept", "short_s": round(left, 3)})
+            if cued:
+                continue            # its figure lands that much after its word
             log.info("Beat %d: %s needs %.2f s more to be read; no pause beside it is long enough (its cuts stay at "
                      "the lines' first words), so its build plays at the fastest speed.", k + 1, clip.name, left)
     return beats, durations, moves

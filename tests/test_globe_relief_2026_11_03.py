@@ -114,7 +114,7 @@ def _home_mask(place, home, w, h, span, lay=None):
 @pytest.mark.parametrize("case", [DERINKUYU, BIJAPUR], ids=["derinkuyu", "bijapur"])
 def test_home_relief_is_quiet_and_its_coast_has_no_teal(tmp_path, monkeypatch, case) -> None:
     place = _place(case)
-    st = _render_fast(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=1920, height=1080))
+    st = _render_fast(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=1920, height=1080))
     lay = json.loads(Path(str(tmp_path / "m.mp4") + ".layout.json").read_text(encoding="utf-8"))
     home = geo.find_country(case[2])
     hm = _home_mask(place, home, 1920, 1080, lay["span_close"], lay)
@@ -161,7 +161,7 @@ def test_framing_shares(case, size) -> None:
 @needs_geo
 def test_bijapur_globe_never_on_the_home_fill(tmp_path, monkeypatch) -> None:
     place = _place(BIJAPUR)
-    _render_fast(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=1080, height=1920))
+    _render_fast(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=1080, height=1920))
     lay = json.loads(Path(str(tmp_path / "m.mp4") + ".layout.json").read_text(encoding="utf-8"))
     if lay["globe"] is None:
         return

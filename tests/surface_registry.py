@@ -179,6 +179,10 @@ GRAPHIC_INPUTS: dict[str, Callable] = {
     "render_map": lambda ctx, out, size: __import__("src.graphics", fromlist=["x"]).render_map(
         {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey", "approximate": False}, out,
         width=size[0], height=size[1]),
+    # rc92: the locator map of the documentary and the carousel slide; on a Reel render_map draws src/map_card.py
+    "render_locator": lambda ctx, out, size: __import__("src.graphics", fromlist=["x"]).render_locator(
+        {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey", "approximate": False}, out,
+        width=size[0], height=size[1]),
     "render_timeline": lambda ctx, out, size: __import__("src.graphics", fromlist=["x"]).render_timeline(
         [{"year": 1300, "label": "The Knights of St John reach Rhodes", "approximate": True},
          {"year": 1522, "label": "Suleiman the Magnificent takes the city"},
@@ -332,6 +336,17 @@ def _timeline(n, photo=True):
         from src import graphics
         graphics.render_timeline(_timeline_of(n), ctx.tmp / f"tl{n}_{size[0]}.mp4", width=size[0], height=size[1],
                                  photo=ctx.flat if photo else None)
+    return go
+
+
+def _span():
+    """Two dates on the beat of a Reel that says them (src/span_card.py)."""
+    def go(ctx, size):
+        from src import beat_cues, graphics
+        with beat_cues.drawing(beat_cues.Plan(beat_cues.Beat(4.0), (0, 1), (0.5, 1.8))):
+            graphics.render_timeline([{"year": -500, "label": "The first lines are cut", "approximate": True},
+                                      {"year": 500, "label": "The last lines are cut", "approximate": True}],
+                                     ctx.tmp / "span.mp4", width=size[0], height=size[1], photo=ctx.flat)
     return go
 
 
@@ -496,7 +511,7 @@ def _on_world(job, world, place=None):
         out = ctx.tmp / f"{world.__name__}_{job}_{size[0]}.mp4"
         try:
             if place is not None:
-                graphics.render_map(place, out, width=size[0], height=size[1])
+                getattr(graphics, f"render_{job}")(place, out, width=size[0], height=size[1])
             else:
                 GRAPHIC_INPUTS[f"render_{job}"](ctx, out, size)
         finally:
@@ -555,7 +570,8 @@ def branches() -> dict[str, dict[str, Callable]]:
     counts = [n for n in range(2, graphics.TIMELINE_MAX_EVENTS + 2) if n != 5]
     out: dict[str, dict[str, Callable]] = {
         "graphics.render_timeline": {**{f"events={n}": _timeline(n) for n in counts},
-                                     "events=2.no_photo": _timeline(2, photo=False)},
+                                     "events=2.no_photo": _timeline(2, photo=False),
+                                     "span": _only("tall", _span())},
         "graphics.render_stat_cards": {
             "range": _stats([{"value": "10-20", "label": "Estimated hidden rooms"}]),
             "range_unit": _stats([{"value": "94-104 million years", "label": "Age of the rings"}], photo=True),
@@ -565,25 +581,31 @@ def branches() -> dict[str, dict[str, Callable]]:
         },
         "graphics.render_scale": {"height": _scale({"value": 144.0, "unit": "ft", "dimension": "height",
                                                     "subject": "A stone tower", "approximate": True})},
-        "graphics.render_map": {"coast": _on_world("map", _coast_geo),
-                                "thin_home": _on_world("map", _thin_geo, {"lat": 13.45, "lon": -15.3, "label": "Janjanbureh",
-                                                                          "country": "Gambia", "approximate": False}),
+        # rc92: the Reel's map is map_card's; the locator is the documentary's and, at the Reel's size, the slide's
+        "graphics.render_map": {"coast": _only("tall", _on_world("map", _coast_geo)),
+                                "long_home": _only("tall", _on_world("map", _long_home_geo, {
+                                    "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",
+                                    "country": "French Southern and Antarctic Lands", "approximate": False}))},
+        "graphics.render_locator": {"coast": _on_world("locator", _coast_geo),
+                                "thin_home": _on_world("locator", _thin_geo, {"lat": 13.45, "lon": -15.3,
+                                                                              "label": "Janjanbureh",
+                                                                              "country": "Gambia", "approximate": False}),
                                 # lane A cycle 2: a site with a recorded region draws its region line under the name
                                 # (graphics.with_region_line), a size site of its own
-                                "region": _on_world("map", _same_geo, {"lat": 38.3735, "lon": 34.7347,
+                                "region": _on_world("locator", _same_geo, {"lat": 38.3735, "lon": 34.7347,
                                                                        "label": "Derinkuyu", "region": "Cappadocia",
                                                                        "country": "Turkey", "approximate": False}),
                                 # maptokens MT2 (review S1-1): a region-fallback place (geo.is_region_fallback,
                                 # locate matched the topic's region): its area and "APPROX. LOCATION" under its name
-                                "approx": _on_world("map", _coast_geo, {"lat": 41.0, "lon": 35.0, "label": "Pontus",
+                                "approx": _on_world("locator", _coast_geo, {"lat": 41.0, "lon": 35.0, "label": "Pontus",
                                                                         "country": "Turkey", "approximate": True,
                                                                         "matched": "region"}),
                                 # lane A cycle 3 (final): a home name set on two rows, 9:16 only
-                                "long_home": _only("tall", _on_world("map", _long_home_geo, {
+                                "long_home": _only("tall", _on_world("locator", _long_home_geo, {
                                     "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",
                                     "country": "French Southern and Antarctic Lands", "approximate": False})),
                                 # freeze c8 maps16 round 3 (F1): the home's name short on its first delivered check
-                                "home_plate": _seeded(_on_world("map", _same_geo), {
+                                "home_plate": _seeded(_on_world("locator", _same_geo), {
                                     "country": (float("inf"), 4.43, "video_platform", 1)})},
         "graphics.render_route": {"coast": _on_world("route", _coast_geo)},
         "end_card.frames": {"credits_slots": _only("wide", _end_screen(credits=True, slot_frames=True)),

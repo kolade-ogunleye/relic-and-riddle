@@ -103,36 +103,15 @@ def test_ranges_take_a_closed_en_dash() -> None:
     assert graphics.figure_parts("94–104 MILLION YEARS AGO")["num"] == "94–104"
 
 
-@pytest.mark.parametrize("size", FORMATS)
-def test_no_displayed_figure_has_a_spaced_or_hyphen_range(tmp_path, monkeypatch, size) -> None:
+def test_no_displayed_figure_has_a_spaced_or_hyphen_range(tmp_path, monkeypatch) -> None:
+    # 16:9: the Reel's card (rc92) says a range as the voice does, "94 to 104" (tests/test_rc92_number_card.py)
     cards = [{"value": "94-104M years ago", "label": "Carbonatite rock cooling age"},
              {"value": "1404 - 1438", "label": "Written"}]
     st = _render(monkeypatch, lambda: graphics.render_stat_cards(cards, tmp_path / "n.mp4", _photo(tmp_path / "r.jpg"),
-                                                                 width=size[0], height=size[1]))
+                                                                 width=1920, height=1080))
     texts = [p.text for _, p in st["plates"]]
     assert "94–104" in texts
     assert not [t for t in texts if re.search(r"\d\s+[–-]\s*\d|\d\s*[–-]\s+\d|\d-\d", t)], texts
-
-
-def test_two_vertical_cards_share_one_figure_size(tmp_path, monkeypatch) -> None:
-    cards = [{"value": "about 1,200,000 tons", "label": "Rock removed by hand"},
-             {"value": "94-104M years ago", "label": "Carbonatite rock cooling age"}]
-    seen: list[int] = []
-    real = graphics._stat_clip
-
-    def spy(cards_, plans, *a, **k):
-        seen.extend(p["figure_px"] for p in plans)
-        return real(cards_, plans, *a, **k)
-    monkeypatch.setattr(graphics, "_stat_clip", spy)
-    _render(monkeypatch, lambda: graphics.render_stat_cards(cards, tmp_path / "n.mp4", _photo(tmp_path / "r.jpg")))
-    assert len(seen) == 2 and seen[0] == seen[1]
-
-
-def test_the_scrim_deepens_behind_a_bright_warm_block() -> None:
-    warm = Image.new("RGB", (400, 400), (205, 160, 80))
-    dark = Image.new("RGB", (400, 400), (40, 44, 52))
-    assert graphics.stat_scrim_target(warm, (0, 0, 400, 400)) < 0.2
-    assert graphics.stat_scrim_target(dark, (0, 0, 400, 400)) == pytest.approx(0.24)
 
 
 # ============================================================================ timeline
@@ -456,7 +435,7 @@ def test_locate_records_which_name_it_matched(monkeypatch, tmp_path) -> None:
 @pytest.mark.parametrize("size", FORMATS)
 def test_locator_draws_its_words_in_both_orientations(tmp_path, monkeypatch, fake_geo, size) -> None:
     place = {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey"}
-    st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=size[0], height=size[1]))
+    st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=size[0], height=size[1]))
     rows = dict(st["plates"])
     # lander ruling, 2026-12-08: the map's scale bar is removed (no figures, no .scale.json)
     assert not any(n.startswith("scale") for n in rows) and not (tmp_path / "m.mp4.scale.json").exists()
@@ -480,7 +459,7 @@ def test_locator_draws_its_words_in_both_orientations(tmp_path, monkeypatch, fak
 def test_a_region_fallback_is_drawn_as_an_area_and_says_so(tmp_path, monkeypatch, fake_geo) -> None:
     place = {"lat": 38.6, "lon": 34.8, "label": "Cappadocia", "country": "Turkey", "approximate": True,
              "matched": "region"}
-    st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4"))
+    st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4"))
     rows = dict(st["plates"])
     assert rows["approx"].text == "APPROX. LOCATION"
     arr = np.asarray(st["frames"][-1])

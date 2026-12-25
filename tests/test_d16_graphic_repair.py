@@ -66,7 +66,7 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     monkeypatch.setattr(main.beat_images, "source_gaps", lambda *a, **k: ([], []))
 
     def make_all(payload_, topic, work_dir, **k):
-        if k.get("retime"):
+        if k.get("beat"):
             return []
         clips = []
         for name in drawn:

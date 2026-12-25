@@ -58,9 +58,9 @@ def test_unmatched_graphic_becomes_a_photo_but_unjudgeable_one_stays(tmp_path):
         "timeline": [{"year": 1923, "label": "Abandoned"}]}})
     beats = [{"start": 0, "end": 3, "text": "A hidden city lay below the village."},
              {"start": 3, "end": 6, "text": "Its farmers kept pigeons for fertiliser."}]
-    assert sp.keep_if_it_matches(timeline, beats[1]["text"], photo) == photo
+    assert sp.keep_if_it_matches(timeline, beats[1], photo) == photo
     unknown = tmp_path / "graphic_other.mp4"  # no declared spec: nothing to judge it by
-    assert sp.keep_if_it_matches(unknown, beats[1]["text"], photo) == unknown
+    assert sp.keep_if_it_matches(unknown, beats[1], photo) == unknown
 
 
 def _storyboard_setup(tmp_path, sb_texts):

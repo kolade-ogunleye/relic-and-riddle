@@ -185,7 +185,7 @@ def test_the_scale_figure_and_its_conversion_are_the_figure_face_in_gold(tmp_pat
 
 
 def test_two_number_cards_keep_both_figures_gold_at_rest(tmp_path, plan_only):
-    rec = _record(graphics.render_stat_cards(TWO_CARDS, tmp_path / "n.mp4", width=1080, height=1920))
+    rec = _record(graphics.render_stat_cards(TWO_CARDS, tmp_path / "n.mp4", width=1920, height=1080))
     figure_family = graphics.figure_font(40).getname()[0]
     for text in ("3", "6", "1", ",", "0"):
         assert all(p.fill == tuple(brand.GOLD) and _family(p.font) == figure_family
@@ -197,8 +197,8 @@ def test_two_number_cards_keep_both_figures_gold_at_rest(tmp_path, plan_only):
 
 
 def test_a_number_cards_conversion_is_the_figure_face_in_gold(tmp_path, plan_only):
-    graphics.render_stat_cards([{"value": "280 FT (85 M)", "label": "Depth"}], tmp_path / "n.mp4", width=1080,
-                               height=1920)
+    graphics.render_stat_cards([{"value": "280 FT (85 M)", "label": "Depth"}], tmp_path / "n.mp4", width=1920,
+                               height=1080)
     sec = _plates_with(plan_only, "85 M")
     assert sec and all(p.fill == tuple(brand.GOLD) and _family(p.font) == graphics.figure_font(40).getname()[0]
                        for p in sec)

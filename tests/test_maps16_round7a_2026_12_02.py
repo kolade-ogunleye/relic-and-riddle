@@ -55,7 +55,7 @@ def test_with_no_legal_place_outside_the_disc_the_country_name_is_withheld_and_r
     monkeypatch.setattr(graphics, "HOME_ZOOM_MIN", 10.0)
     monkeypatch.setattr(graphics, "HOME_PANS", ())
     with pytest.raises(LayoutError, match="site name holds the marker's nearest place"):
-        _render_fast(monkeypatch, lambda: graphics.render_map(PLACE, tmp_path / "m.mp4", width=1080, height=1920))
+        _render_fast(monkeypatch, lambda: graphics.render_locator(PLACE, tmp_path / "m.mp4", width=1080, height=1920))
     assert "longer leader" in caplog.text          # the own-ground leader fired (the disc's only trigger)
     rows = [r for r in LAST_OMITTED if r["omitted"] == "the home's name TURKEY"]
     assert rows and graphics.SITE_NAME_DISC_DROP in str(rows[0]["reason"]), LAST_OMITTED

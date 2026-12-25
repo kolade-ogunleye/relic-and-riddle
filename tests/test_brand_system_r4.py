@@ -316,8 +316,8 @@ def test_every_observed_type_size_is_on_the_ladder_or_declared(observation):
     declared = json.loads(OBSERVED.read_text(encoding="utf-8"))
     new = {s: sorted(set(v) - set(declared.get(s, []))) for s, v in observed.items() if set(v) - set(declared.get(s, []))}
     gone = {s: sorted(set(v) - set(observed.get(s, []))) for s, v in declared.items() if set(v) - set(observed.get(s, []))}
-    assert new == {}, f"undeclared sizes (declare them in {OBSERVED.name} and SIZE_SITES, or port them): {new}"
-    assert gone == {}, f"declared sizes no longer made (remove them): {gone}"
+    assert (new, gone) == ({}, {}), (f"undeclared sizes (declare in {OBSERVED.name} and SIZE_SITES, or port): {new}; "
+                                     f"declared sizes no longer made (remove them): {gone}")
     declared_sites = set(brand_system.SIZE_SITES) | set(brand_system.RUNTIME_SIZE_SITES)
     assert set(observed) <= declared_sites, sorted(set(observed) - declared_sites)
     assert not set(brand_system.RUNTIME_SIZE_SITES) & set(brand_system.SIZE_SITES)   # each declared once

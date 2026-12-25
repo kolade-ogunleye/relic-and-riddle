@@ -18,7 +18,9 @@ TOTAL = WORDS[-1]["start"] + WORDS[-1]["dur"] + 0.3
 
 def _plan(graphic_beats, tmp_path):
     beats = segment_beats(WORDS, TOTAL)
-    scenes = [tmp_path / (f"graphic_{k}.mp4" if k in graphic_beats else f"photo_{k}.jpg") for k in range(len(beats))]
+    # rc92: a route, whose reading is still fitted to its beat; every other graphic is only given a beat that carries it
+    scenes = [tmp_path / (f"{k}/graphic_route.mp4" if k in graphic_beats else f"photo_{k}.jpg")
+              for k in range(len(beats))]
     return beats, scenes, [b["end"] - b["start"] for b in beats]
 
 

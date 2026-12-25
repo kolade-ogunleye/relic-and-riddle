@@ -53,7 +53,7 @@ def _drawn_scale(monkeypatch, drawn_against):
     import main
 
     def make_all(payload, topic, work_dir, **k):
-        if k.get("retime"):
+        if k.get("beat"):
             return []
         ref = reference_facts.selected_reference(payload.get("scale_fact"))
         if ref is None:

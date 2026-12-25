@@ -64,7 +64,7 @@ def test_tristan_is_drawn_and_named_tristan_da_cunha_never_saint_helena(country,
     place = {"lat": TRISTAN[1], "lon": TRISTAN[0], "country": country, "label": "Edinburgh of the Seven Seas",
              "approximate": False}
     with caplog.at_level(logging.INFO, logger=graphics.log.name):
-        _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4"), fps=1)
+        _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4"), fps=1)
     lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
     assert lay["country"] is not None and lay["country"]["text"] == "TRISTAN DA CUNHA"
     assert lay["span_close"] < 1.0                                           # framed on the island itself
@@ -79,7 +79,7 @@ def test_bikini_is_framed_with_its_countrys_nearest_ground(tmp_path, monkeypatch
     for w, h in ((1080, 1920), (1920, 1080)):
         caplog.clear()
         with caplog.at_level(logging.INFO, logger=graphics.log.name):
-            _render(monkeypatch, lambda w=w, h=h: graphics.render_map(place, tmp_path / "m.mp4", width=w, height=h),
+            _render(monkeypatch, lambda w=w, h=h: graphics.render_locator(place, tmp_path / "m.mp4", width=w, height=h),
                     fps=1)
         lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
         assert "too small to read; framed with its country's nearest ground" in caplog.text
@@ -159,7 +159,7 @@ def test_an_unknown_cpg_encoding_is_a_value_error() -> None:
 def test_schengen_16x9_frames_luxembourg_to_hold_its_name(tmp_path, monkeypatch, caplog) -> None:
     place = {"lat": 49.4697, "lon": 6.3622, "country": "Luxembourg", "label": "Schengen", "approximate": False}
     with caplog.at_level(logging.INFO, logger=graphics.log.name):
-        _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=1920, height=1080), fps=1)
+        _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=1920, height=1080), fps=1)
     lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
     assert lay["country"] is not None and lay["country"]["inside"]
     assert "framed closer" in caplog.text and "to hold its name in its fill" in caplog.text

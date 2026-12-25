@@ -285,7 +285,7 @@ def test_no_drawn_frame_shows_a_figure_other_than_the_final_one(tmp_path, monkey
     move = graphics.TextPlate.draw_moved
     monkeypatch.setattr(graphics.TextPlate, "draw_moved",
                         lambda self, *a, **k: (moved.append(self.text), move(self, *a, **k))[1])
-    _render(monkeypatch, lambda: graphics.render_stat_cards(CARDS, tmp_path / "n.mp4"))
+    _render(monkeypatch, lambda: graphics.render_stat_cards(CARDS, tmp_path / "n.mp4", None, 1920, 1080))
     # rc90: a moving figure is its resting plates moved; no glyph is drawn for a frame of its own
     digits = {t for t in moved if t.isdigit() or t in ",."}
     assert digits and digits <= set("1,200,000") | set("94104")
@@ -303,37 +303,6 @@ def test_range_dash_is_a_rule_wider_than_the_hyphen() -> None:
     assert one < nine                                                      # proportional digits
 
 
-def test_two_cards_step_the_first_back(tmp_path, monkeypatch) -> None:
-    st = _render(monkeypatch, lambda: graphics.render_stat_cards(CARDS, tmp_path / "n.mp4", _photo(tmp_path / "p.jpg")))
-    rows = st["plates"]
-    figs = [p for n, p in rows if n == "figure"]
-    # cycle 0 round 7 (F13, operator ruling 3): a stated quantity stays gold when its card steps back; the first card's
-    # words step back to stone (its figure was STONE before)
-    assert len(figs) == 2 and tuple(figs[0].fill) == tuple(figs[1].fill) == brand.GOLD
-    assert all(p.contrast >= brand.TEXT_CONTRAST for _n, p in rows)
-    # freeze lane A cycle 4 (deliberate, STAT_RESTORE): the first card's words step back to stone while the second
-    # card lands and holds, and come back to full for the held last frame, as the timeline's dates do (the poster and
-    # the contrast record drew one label role in two colours before). The step-back is visible during the hold: the
-    # first card is fully back from its step before the restore begins, and a frame in that window draws its label
-    # darker than the last frame does, the second card's at full
-    stepped = graphics.count_start(1) + 0.4
-    restore = graphics.STAT_RESTORE * graphics.CLIP_SECONDS
-    assert stepped < restore < graphics.CLIP_SECONDS - 0.5
-    labels = [p for n, p in rows if n == "label"]
-    assert labels and all(tuple(p.fill) == brand.BONE for p in labels)                # the held frame: all full
-    frames = st["frames"]
-    mid = frames[round((stepped + restore) / 2 * 4)]                                  # _render runs at 4 fps
-
-    def bright(im, box):
-        x0, y0, x1, y1 = (int(round(v)) for v in box)
-        return float(np.percentile(np.asarray(im.convert("L"))[y0:y1, x0:x1], 97))
-    # each card's label rows (a label may wrap): the first card's sit above the second card's figure
-    first = [p for p in labels if p.box[1] < figs[1].box[1]][0]
-    second = [p for p in labels if p.box[1] > figs[1].box[1]][0]
-    assert bright(mid, first.box) < bright(frames[-1], first.box) - 20               # stepped back in the hold
-    assert abs(bright(mid, second.box) - bright(frames[-1], second.box)) <= 12       # the landing card at full
-
-
 def test_spoken_scale() -> None:
     assert graphics.spoken_scale("ABOUT 1,200,000 TONS", "they moved 1.2 million tons") == "ABOUT 1.2 MILLION TONS"
     assert graphics.spoken_scale("about 1,200,000 tons", "about 1.2 million tons") == "about 1.2 million tons"
@@ -342,15 +311,6 @@ def test_spoken_scale() -> None:
     assert graphics.spoken_scale("1,200,000", "") == "1,200,000"
     parts = graphics.figure_parts("ABOUT 1.2 MILLION TONS")
     assert parts["num"] == "1.2" and parts["unit"] == "MILLION TONS"
-
-
-def test_gold_on_gold_gate_desaturates_only_a_warm_bright_band() -> None:
-    warm = Image.new("RGB", (200, 400), (214, 160, 70))
-    dark = Image.new("RGB", (200, 400), (30, 28, 26))
-    out = graphics.stat_hue_gate(warm, 150, 250, (0, 150, 200, 250), feather=40)
-    sat = lambda im: float(np.asarray(im.convert("HSV"))[180:220, :, 1].mean())
-    assert sat(out) < 0.75 * sat(warm)
-    assert graphics.stat_hue_gate(dark, 150, 250, (0, 150, 200, 250)) is dark
 
 
 def test_wide_single_card_sits_on_the_grid_over_the_timelines_ground(tmp_path, monkeypatch) -> None:
@@ -564,17 +524,6 @@ def test_section_words_rest_where_they_are_recorded(tmp_path, monkeypatch) -> No
         b = rows[name].box                                           # the recorded word is where the last frame has it
         patch = last[b[1]:b[3], b[0]:b[2]]
         assert (np.abs(patch - np.array(rows[name].fill, np.int16)).max(axis=2) <= 40).mean() > 0.12, name
-
-
-def test_gold_on_gold_gate_brings_an_ochre_band_under_the_warm_measure(tmp_path) -> None:
-    photo = Image.open(_photo(tmp_path / "p.jpg")).convert("RGB")
-    box = (100, 300, 900, 700)
-    out = graphics.stat_hue_gate(photo, 300, 700, box)
-    sat = float(np.asarray(out.crop(box).convert("HSV"))[..., 1].mean()) / 255
-    assert sat <= graphics.STAT_GROUND_SAT + 0.01
-    before = float(np.asarray(photo.crop(box).convert("HSV"))[..., 1].mean()) / 255
-    assert before - sat >= 0.3                                       # a visible change, not a 40 % nudge
-    assert graphics.stat_scrim_target(out, box) > graphics.stat_scrim_target(photo, box)   # no longer "warm"
 
 
 # ============================================================================ round-4 review 2 (2026-11-02)

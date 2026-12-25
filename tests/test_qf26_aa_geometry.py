@@ -184,7 +184,8 @@ def test_the_stat_cards_bars_and_rules_are_drawn_on_the_antialiased_path(tmp_pat
     monkeypatch.setattr(graphics, "VIDEO_FPS", 8)
     monkeypatch.setattr(graphics, "graded_frame", lambda frame, work, vignette=False: None)
     monkeypatch.setattr(graphics, "_encode", lambda frames, path, n, width=1080, height=1920: [*frames] and path)
-    graphics.render_stat_cards([{"value": "about 30-40 m", "label": "below the surface"}], tmp_path / "n.mp4")
+    graphics.render_stat_cards([{"value": "about 30-40 m", "label": "below the surface"}], tmp_path / "n.mp4", None,
+                               1920, 1080)
     assert boxes                                                   # the kicker's rule and the range's dash
     assert any(v != round(v) for b in boxes for v in b)            # the settling dash between whole pixels
 

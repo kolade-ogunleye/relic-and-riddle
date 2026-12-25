@@ -156,7 +156,7 @@ def test_number_card_fits_the_box_and_measures_on_the_graded_frame(tmp_path, mon
                                      narration="roughly 280 feet (85 m) down")
     rec = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     x0, y0, x1, y1 = safe_zones.graphics_box()
-    assert {e["name"] for e in rec["elements"]} >= {"prefix", "figure", "unit", "label", "secondary"}
+    assert {e["name"] for e in rec["elements"]} == {"figure", "label"}      # rc92: one statement, one line
     for e in rec["elements"]:
         assert x0 <= e["box"][0] and e["box"][2] <= x1 and e["box"][3] <= y1, e
         assert (e["graded"] if e["graded"] is not None else e["drawn"]) >= 4.5, e

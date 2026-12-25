@@ -265,6 +265,22 @@ def test_the_words_of_every_text_name_the_subject(topic, says, lead):
     assert _said(texts["reel.facebook_caption"]).startswith(f"{lead}: {says}" if lead else says)
 
 
+@pytest.mark.parametrize("subject, title, short", [
+    ("The Disappearance of the Amber Room", "The 6-Ton Amber Room That Vanished",
+     "The 6-Ton Amber Room That Vanished: Gilded"),
+    ("The Unfinished Obelisk of Aswan", "Why Aswan Kept Its Giant", "Why Aswan Kept Its Giant: Gilded"),
+    ("The Disappearance of the Amber Room", "The Palace Riddle", "Amber Room. The Palace Riddle: Gilded")])
+def test_the_subjects_name_opens_with_a_capital_and_stands_once(subject, title, short):
+    """Review 2, R2: "the Amber Room. The 6-Ton Amber Room ..." in 3 of 89 real runs."""
+    from src.short_caption import fit, reel_texts, subject_of
+    topic = subject_of({"title": subject})
+    assert topic.name in ("Amber Room", "Unfinished Obelisk of Aswan")
+    texts = fit("Gilded panels lined the walls.\n\nWould you go?\n\n#A #B", ["#A", "#B"], _credit(), PAGE,
+                reel_texts(title), subject=topic).texts
+    assert texts["reel.caption"].startswith(f"{topic.name}: Gilded")
+    assert texts["short.description"].startswith(short) and texts["short.description"].count(topic.name) <= 1
+
+
 def test_photos_whose_records_name_no_one_are_counted_as_photos_with_the_address_everywhere():
     """The trepanation run itself: six photos on 4.0, each with the artist "Unknown"."""
     credit = _credit([photo(n, "Unknown") for n in range(1, 7)])

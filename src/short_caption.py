@@ -205,8 +205,10 @@ def subject_of(topic: dict[str, Any] | None) -> Subject:
     place = str(((topic or {}).get("location") or {}).get("name") or "").strip()
     if len(name) > LEAD_MAX and place and re.search(rf"\b{re.escape(place)}\b", name):
         name = place                                                                    # "Wieliczka"
+    name = re.sub(r"^the\s+", "", name, flags=re.IGNORECASE)                            # "... of the Amber Room"
     if not name:
         return Subject()
+    name = name[:1].upper() + name[1:]
     common = common_words()
     names = [w for w in _content(subject_query(topic or {})) if w not in common]
     return Subject(name, tuple(names), tuple(_content(name) or words(name)))
@@ -308,6 +310,7 @@ class Form:
     disclosure: str
     line: str                      # the credit line
     lead: str = ""                 # the subject's name, where the kept words do not say it (Subject)
+    subject: Subject | None = None
 
     @property
     def opening(self) -> str:
@@ -331,7 +334,7 @@ def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, s
         # the Short opens on the title; where that passes the limit, on the hook with the question after it, else on
         # the question
         led = f"{label}: {form.hook}" if label and not form.hook.casefold().startswith(label.casefold()) else form.hook
-        if form.lead and form.lead.casefold() not in led.casefold():   # the title does not name the subject either
+        if form.lead and form.subject and form.subject.lead(led):   # the title does not name the subject either
             led = f"{form.lead}. {led}"
         shorts = [form.text(led, rest), form.text(form.opening, form.question, form.middle),
                   form.text(form.question, form.opening, form.middle)]
@@ -378,7 +381,8 @@ def fit(caption: str, hashtags: list[str], credit: Credit, address: str,
     def form(extra: int, kept: tuple[int, ...], tags: int) -> Fitted:
         middle = " ".join(body.middle[k] for k in kept)
         texts = make(Form(body.hook, middle, body.question, " ".join(hashtags[:tags]), disclosure,
-                          credit.line(extra, address), subject.lead(" ".join([body.hook, middle, body.question]))))
+                          credit.line(extra, address), subject.lead(" ".join([body.hook, middle, body.question])),
+                          subject))
         return Fitted(texts, hashtags[:tags], extra, [k for k, t in texts.items() if count(t) > limit_of(k)])
 
     # Facebook has one hashtag fewer, so Instagram keeps two while there are two

@@ -429,8 +429,10 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
 
     status = "ok, needs review" if len(images) >= MIN_SCENE_IMAGES else f"SHORT (need {MIN_SCENE_IMAGES})"
     print(f"  {topic['id']}: {len(images)} images, +{added} new [{status}]")
-    if commons_error is not None:   # the exit code and the 429 hold are as if it had not been caught
-        raise commons_error
+    if commons_error is not None:   # short of its pictures, the exit code and the 429 hold are as if it had not been
+        if len(images) < target_images or missing_essential - {record.get("title") for record in images}:   # caught
+            raise commons_error
+        cuts.append("a Commons request failed")   # full all the same: no failure, only a search that was not whole
     return len(images)
 
 

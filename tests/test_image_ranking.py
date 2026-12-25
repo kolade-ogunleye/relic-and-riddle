@@ -149,10 +149,12 @@ def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path)
 
 
 # ------------------------------------------------------------------ rc92: The Met, for what Commons leaves short
-def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, essential=None, name="t", fail=None):
+def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, essential=None, name="t", fail=None,
+               run=None):
     """A fetch over `open_photos` CC BY and `sa_photos` CC BY-SA photos on Commons and `met` objects at The Met for each
     search it is asked. Returns (titles in the set, the searches The Met was asked, in order with Commons' own).
-    `fail`: (n, error), Commons' n-th search raises it and so does every later one; the fetch must raise it too."""
+    `fail`: (n, error), Commons' n-th search raises it and so does every later one; the fetch must raise it too.
+    `run`: makes the fetch itself, with the topic's search spec."""
     import json
 
     from src import config
@@ -184,9 +186,12 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
             "exclude": ["boatman"]}
     if essential:
         spec["essential_images"] = {essential: "the only picture of it"}
-    with pytest.raises(type(fail[1])) if fail else contextlib.nullcontext():
-        fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, allow_sa=True, target_images=target,
-                          assets_dir=tmp_path)
+    if run:
+        run(spec)
+    with pytest.raises(type(fail[1])) if fail and not run else contextlib.nullcontext():
+        if not run:
+            fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, allow_sa=True, target_images=target,
+                              assets_dir=tmp_path)
     images = json.loads((tmp_path / name / "credits.json").read_text(encoding="utf-8"))["images"]
     return [i["title"] for i in images], asked
 
@@ -244,9 +249,45 @@ def test_a_commons_error_never_costs_a_set_the_mets_pictures(monkeypatch, tmp_pa
     assert "new [" in capsys.readouterr().out                         # the pass was finished: saved and told
 
 
+@pytest.mark.parametrize("caller", ["script", "bot"])
+def test_a_set_the_met_filled_is_no_failure_though_a_commons_request_failed(monkeypatch, tmp_path, capsys, caller):
+    """Review of rc92, round 2: the script said "short of images" of a full set (exit 2), and the bot's Fetch told the
+    operator it had failed and left the new pictures unchecked."""
+    checked = []
+
+    def run(spec):
+        topic = {"id": "t", "title": "Zhang Heng"}
+        real = fetch.fetch_topic
+        monkeypatch.setattr(fetch, "fetch_topic", lambda t, s, *a, **k: real(t, s, *a, **{
+            **k, "target_images": 9, "assets_dir": tmp_path}))
+        monkeypatch.setattr(fetch, "reconfirm_held", lambda *a, **k: None)
+        if caller == "script":
+            import json
+            (tmp_path / "image_queries.json").write_text(json.dumps({"t": spec}), encoding="utf-8")
+            monkeypatch.setattr("src.asset_pipeline.register_holds", lambda: None)
+            monkeypatch.setattr(fetch, "TOPICS_DIR", tmp_path)
+            monkeypatch.setattr(fetch, "PipelineDatabase", lambda: type("Db", (), {
+                "get_topic_by_id": staticmethod(lambda tid: topic)})())
+            monkeypatch.setattr("sys.argv", ["fetch_commons_images.py", "--topic-id", "t", "--allow-share-alike"])
+            assert fetch.main() == 0
+            return
+        from src import telegram_images
+        from src.db import PipelineDatabase
+        monkeypatch.setattr(telegram_images, "topic_for", lambda db, ref: topic)
+        monkeypatch.setattr(telegram_images, "topic_ref", lambda tid: tid)
+        monkeypatch.setattr(telegram_images, "_image_queries", lambda: {"t": spec})
+        monkeypatch.setattr("src.asset_pipeline.rate_limit_hold", lambda: None)
+        monkeypatch.setattr("src.image_review.screen_unchecked", lambda t, folder: checked.append(t["id"]))
+        assert telegram_images.fetch_images(PipelineDatabase(db_path=tmp_path / "t.db"), tmp_path, "t")[1] == 9
+    titles, _ = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=0, target=9, met=6,
+                           fail=(2, requests.ConnectionError("no route")), run=run)
+    assert len(titles) == 9 and checked == (["t"] if caller == "bot" else [])
+    assert "a Commons request failed" in capsys.readouterr().out      # the search itself was not whole
+
+
 def test_a_refused_picture_download_then_category_search_still_reaches_the_met(monkeypatch, tmp_path):
     """The hold itself, through the real client: Commons refuses a picture (429), its category search is then held, no
-    further request goes to a Wikimedia host, and The Met fills the set."""
+    further request goes to a Wikimedia host, and The Met gives what it has."""
     import json
     sent = []
 
@@ -279,7 +320,7 @@ def test_a_refused_picture_download_then_category_search_still_reaches_the_met(m
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     with pytest.raises(commons.RateLimited):
         fetch.fetch_topic({"id": "h", "title": "Zhang Heng"}, {"queries": ["Zhang Heng"], "keywords": ["zhang heng"],
-                          "exclude": ["boatman"]}, allow_sa=False, target_images=4, assets_dir=tmp_path)
+                          "exclude": ["boatman"]}, allow_sa=False, target_images=5, assets_dir=tmp_path)
     images = json.loads((tmp_path / "h" / "credits.json").read_text(encoding="utf-8"))["images"]
     assert len(images) == 4 and all(i["provider"] == "met" for i in images)
     assert sent == ["upload.wikimedia.org"]                           # one request met the 429; none after it

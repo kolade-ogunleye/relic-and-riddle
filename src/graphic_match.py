@@ -113,6 +113,11 @@ def terms(path: Path) -> Dict[str, int]:
     return weighted
 
 
+def place_of(path: Path) -> Mapping[str, Any]:
+    """The place a map declares it was drawn for ({} for none)."""
+    return _declaration(path).get("place") or {}
+
+
 def score(path: Path, text: str) -> int:
     said = tokens(text)
     return sum(w for t, w in terms(path).items() if t in said)

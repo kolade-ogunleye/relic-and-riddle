@@ -60,11 +60,13 @@ class Said:
 @dataclass(frozen=True)
 class Beat:
     """A graphic's time on screen: its seconds, its words as (word, start) on its own clock, the few words said after
-    its cut (an era or a unit: "400 | BCE") and the words of its sentence said before it began."""
+    its cut (an era or a unit: "400 | BCE"), the words of its sentence said before it began and, for the beat straight
+    after the hook alone, the hook's words: a place the hook names may lead on that beat."""
     seconds: float
     words: tuple[tuple[str, float], ...] = ()
     after: tuple[str, ...] = ()
     before: tuple[str, ...] = ()
+    hook: str = ""
 
     @classmethod
     def of(cls, beat: Mapping[str, Any]) -> Beat | None:
@@ -74,17 +76,17 @@ class Beat:
             return None
         start = float(beat["start"])
         return cls(float(beat["end"]) - start, tuple((str(w), float(t) - start) for w, t in said),
-                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()))
+                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()), str(beat.get("hook") or ""))
 
     @classmethod
-    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float) -> Beat:
-        """The beat of `seconds` from `start` of a narration's words (words.json)."""
+    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float, second: bool = False) -> Beat:
+        """The beat of `seconds` from `start` of a narration's words (words.json); `second`: the one after the hook."""
         end = start + seconds
         inside = [w for w in words if start - 1e-3 <= float(w["start"]) < end - 1e-3]
         spoken = [str(w["word"]) for w in words]
         first = sum(float(w["start"]) < start - 1e-3 for w in words)
         return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside),
-                   tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first))
+                   tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first), " ".join(spoken[:first]) if second else "")
 
 
 AFTER_WORDS = 4
@@ -440,7 +442,8 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
     if kind == "map":
         if not spec:
             return Plan(beat, why="its place is not known")
-        said = place_said(spec, " ".join(w for w, _t in beat.words))
+        said = place_said(spec, " ".join(w for w, _t in beat.words)) or (place_said(spec, beat.hook) if beat.hook
+                                                                         else None)
         if said is None:
             return Plan(beat, why="its beat does not name the place")
         under = () if said["level"] == "country" else ("region", "country")

@@ -115,6 +115,34 @@ def test_the_label_may_be_said_before_the_cut_in_the_same_sentence():
     assert beat_cues.said_at(cards[0]["value"], beat_cues.Beat.cut(words, 6.0, 2.0), cards[0]["label"]) is None
 
 
+# ------------------------------------------------------------------- 5. the map stands where its place is named, or next
+def _map_on(monkeypatch, place, text):
+    monkeypatch.setattr(graphic_match, "_declaration", lambda p: {"builder": "map", "place": place})
+    words = said(text)
+    beats = scene_planner.segment_beats(words, words[-1]["start"] + 0.6)
+    return scene_planner.map_beat(beats, Path("graphic_map.mp4")), beats
+
+
+ASWAN = {"label": "Unfinished Obelisk", "city": "Aswan", "region": "Upper Egypt", "country": "Egypt"}
+
+
+def test_a_place_the_hook_names_is_shown_on_the_next_beat(monkeypatch):
+    at, beats = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk of Aswan abandoned in its bed? Workers cut deep "
+                        "trenches around it by hand for months. Then they burned and wedged away the upper rock.")
+    assert at == 1 and "Aswan" in beats[0]["text"] and "Aswan" not in beats[1]["text"]
+    plan = beat_cues.plan("map", ASWAN, beat_cues.Beat.of(beats[1]))
+    assert plan.holds and plan.place == {"name": "Aswan", "level": "city"}
+
+
+def test_no_other_beat_takes_the_map_by_a_word_it_shares(monkeypatch):
+    at, _ = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk ever begun abandoned in its bed? Workers cut deep "
+                    "trenches around it by hand for months. Then they burned and wedged away the upper rock.")
+    assert at is None
+    at, _ = _map_on(monkeypatch, {"label": "Damascus Old City", "country": "Syria"}, "What gave the old blades their famous "
+                    "pattern for so long? Tiny bands refined the structure of Damascus steel, layer by layer in the forge.")
+    assert at is None
+
+
 # --------------------------------------------------------------------------- 9. a stored poster and the code that drew it
 def test_every_module_that_draws_a_graphic_is_in_its_stamp(monkeypatch):
     here = Path(graphics.__file__).parent

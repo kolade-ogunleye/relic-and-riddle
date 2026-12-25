@@ -21,7 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import commons, config, free_llm, graphic_match, prompt_fence
+from . import beat_cues, commons, config, free_llm, graphic_match, prompt_fence
 from .beat_cues import AFTER_WORDS, sentence_before
 from .config import FOOTAGE_MAX_SHARE
 from .llm import LLMError, claude_available, image_block, structured_call, task as llm_task
@@ -118,6 +118,8 @@ def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, A
         b["words"] = [(w["word"], w["start"]) for w in words[first:end]]
         b["after"] = [w["word"] for w in words[end:end + AFTER_WORDS]]
         b["before"] = list(sentence_before([str(w["word"]) for w in words], first))
+    if len(beats) > 1:
+        beats[1]["hook"] = beats[0]["text"]
     return beats
 
 
@@ -446,7 +448,10 @@ def map_beat(beats: List[Dict[str, Any]], graphic: Path) -> Optional[int]:
     if len(beats) < 2:
         return None
     scored = [(graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats)]
-    if beats[1].get("words"):      # a beat that does not say the place never takes the map: none follows the hook
+    if beats[1].get("words"):      # the hook names the place: the map follows it, where its words can be read there
+        named = beat_cues.place_said(graphic_match.place_of(graphic), beats[0]["text"])
+        if named and scored[1][0] >= graphic_match.THRESHOLD:
+            return 1
         scored = scored[1:]
     best, neg = max(scored)
     if best < graphic_match.THRESHOLD:

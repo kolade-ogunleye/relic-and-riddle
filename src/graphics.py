@@ -16993,7 +16993,7 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         if name is None:
             continue
         rec = graphic_timing.read(clip)
-        beat = beat_cues.Beat.cut(words, start, seconds)
+        beat = beat_cues.Beat.cut(words, start, seconds, second=index == 1)
         plan = beat_cues.plan(name, beat_spec(name, bound_to_facts(payload, topic), topic), beat, rec)
         row: dict[str, Any] = {"beat": index + 1, "clip": clip.name, "seconds": round(seconds, 3), "drawn": None}
         rows.append(row)

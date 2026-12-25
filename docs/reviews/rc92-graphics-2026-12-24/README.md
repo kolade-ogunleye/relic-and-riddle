@@ -52,7 +52,9 @@ about the pin by 1.4 s and drifts 1.2 % a second to the last frame.
 **Round 3**
 1. "Lazio, Italy" says less than Rome: the city now stands before the region where the name does not hold it.
 2. A topic whose place cannot be found stopped the render step. It keeps its clip.
-3. Nothing else seen on the eight maps, at full size, at 400 px and through their strips, that a change to this form
+3. A name too long for three rows (Port-aux-Francais) lost its map. It breaks after a hyphen, and one very long word
+   takes the place labels' face.
+4. Nothing else seen on the eight maps, at full size, at 400 px and through their strips, that a change to this form
    would mend; what is left is below. These are the author's own eyes, not an independent rating.
 
 ## What the beats are
@@ -73,7 +75,8 @@ Rule 1 of the reference (only what the beat says) leaves most figures to the pho
 ## Remaining defects
 
 - **Map:** the words still touch Sardinia on Italy's map; China's and Turkey's many lakes are busy (left as the product
-  has them); the lower third is quiet when the country lies high; the sea's name is small on a phone.
+  has them); the lower third is quiet when the country lies high; the line under the name is 34 px, about 13 px on a phone, and the
+  sea's name smaller still.
 - **Number:** the darkening is still a band across the frame, not only behind the words (release D); a unit that does not
   fit beside its figure goes small under it (Aswan's TONNES).
 - **Timeline:** still on its dark ground, and its first date leaves a long photograph before it (release C).

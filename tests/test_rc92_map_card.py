@@ -111,6 +111,14 @@ def test_the_line_names_each_part_once():
     assert got == ("Xi'an", "Shaanxi, Turkey")
 
 
+def test_a_long_name_breaks_after_its_hyphens_and_a_long_word_keeps_its_map():
+    lines, font, _line, _f = map_card.set_title("Port-aux-Francais", "France", 1080, 1920)
+    assert len(lines) == 2 and lines[0].endswith("-") and " " not in "".join(lines) and font.size >= 96
+    word = "Llanfairpwllgwyngyll"
+    lines, font, _line, _f = map_card.set_title(word, "", 1080, 1920)
+    assert lines == [word.upper()] and font.size < 96
+
+
 def test_the_camera_settles_and_never_stops():
     scale = [map_card.camera(i / 30) for i in range(180)]
     assert scale[0] == pytest.approx(1 / map_card.OPEN_WIDER, rel=0.03) and map_card.camera(map_card.SETTLE_S) == 1.0

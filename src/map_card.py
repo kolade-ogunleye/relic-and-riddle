@@ -123,19 +123,27 @@ def set_title(name: str, line: str, width: int, height: int) -> tuple[list[str],
     room = x1 - x0
     text = name.upper().replace("'", "\u2019")
     canvas = "tall"
-    tries = [("display_xl", px, 1) for px in role_sizes("display_xl", canvas, width)]
-    tries += [("display_m", px, rows) for rows in range(1, TITLE_ROWS + 1)
-              for px in role_sizes("display_m", canvas, width)]
-    for role, px, rows in tries:
+    tries = [(text, "display_xl", px, 1) for px in role_sizes("display_xl", canvas, width)]
+    # a name too long for a row breaks at its spaces, then after its hyphens (Port-aux-Francais)
+    tries += [(form, "display_m", px, rows) for form in dict.fromkeys((text, text.replace("-", "- ")))
+              for rows in range(1, TITLE_ROWS + 1) for px in role_sizes("display_m", canvas, width)]
+    lines: list[str] = []
+    font: Any = None
+    for form, role, px, rows in tries:
         size = round(px)
         try:
-            lines, font, _ = fit_text(probe, text, cast(str, brand.DISPLAY_FONT), size, room, rows, size, quiet=True,
+            lines, font, _ = fit_text(probe, form, cast(str, brand.DISPLAY_FONT), size, room, rows, size, quiet=True,
                                       role=role)
         except g.TextFitError:
             continue
+        lines = [ln.replace("- ", "-") for ln in lines]
         break
-    else:
-        raise g.refuse_map("map_title_refused", f"the name {name!r} does not set in {TITLE_ROWS} rows")
+    else:            # one word wider than the frame at the display face's least size: the place labels' own face
+        faces = map(g.place_font, g.site_steps(width, height))
+        font = next((f for f in faces if probe.textlength(text, font=f) <= room), None)
+        if font is None:
+            raise g.refuse_map("map_title_refused", f"the name {name!r} does not fit the frame at any size")
+        lines = [text]
     if not line:
         return lines, font, "", None
     for px in g.place_steps(width, height):

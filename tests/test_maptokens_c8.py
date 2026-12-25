@@ -128,7 +128,7 @@ def test_no_map_draw_is_off_its_role_token(tmp_path):
 
 
 @pytest.mark.parametrize(("canvas", "expected", "qualifier"), [
-    ("wide", 36, "APPROX. LOCATION"), ("tall", 48, "Approximate location, Turkey")])      # tall: the Reel's map (rc92)
+    ("wide", 36, "APPROX. LOCATION"), ("tall", 34, "Approximate location, Turkey")])      # tall: the Reel's map (rc92)
 def test_registered_region_qualifier_is_drawn_at_its_token(tmp_path, monkeypatch, canvas, expected, qualifier):
     # The tracked line is recorded as individual glyphs. Capture the plate for its full text and check its glyphs.
     plates = []

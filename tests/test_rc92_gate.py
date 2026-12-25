@@ -739,6 +739,7 @@ def test_a_run_that_meets_a_too_busy_search_still_makes_its_day(world, monkeypat
     _too_busy(world, monkeypatch, asked)
     coordinator.run_cycle(None, dry_run=True)
     assert made == [B] and asked == [A]
+    monkeypatch.setattr(main, "_wait_for_search", lambda owner, rests: None)   # its wait: tests/test_rc92_busy.py
     with pytest.raises(QueueEmpty, match="picture search was too busy just now"):
         coordinator.run_cycle(None, dry_run=True)
     assert asked == [A]                                                 # and no topic after it asks the resting search

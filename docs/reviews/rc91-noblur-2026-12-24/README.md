@@ -32,8 +32,10 @@ Then-and-now, photo callouts and comparators never called the blur, before or no
 
 - 89 runs of a copy of the development database: review evidence, approval state and the photos each carousel plan
   loads are the same in both trees (0 differ). 24 plans name blurred copies.
+- One of those carousels drawn by both trees (the photo match fixed, no model asked): 14 of 14 slides have the same
+  bytes; 7 of its photos are blurred copies.
 - Paid motion clip: a clip made from a blurred copy is placed on the still that copy was made from, on a resume and on
-  a new version. Synthetic tests; no kept run has such a clip. It still shows the faces blurred.
+  a new version. Synthetic tests; none of the clip records in the development runs names a blurred copy. It still shows the faces blurred.
 - The cache clean-up now also keeps a still that only a paid clip's record names (a run stopped before its provenance).
 
 ## Time

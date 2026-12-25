@@ -315,7 +315,7 @@ def referenced_files(output_dir: Path) -> set[str] | None:
         if _linked(run_dir):
             return None
         ledgers += [run_dir / "provenance.json", run_dir / "carousel_plan.json"]
-        # a run that stopped before its provenance: without the still a paid clip was made from, the clip is bought again
+        # a run stopped before its provenance: without the still a paid clip was made from, the clip is bought again
         clips = run_dir / "motion"
         ledgers += [f for f in (_files(clips) if not _linked(clips) else []) if f.name.endswith(".lineage.json")]
     for ledger in ledgers:

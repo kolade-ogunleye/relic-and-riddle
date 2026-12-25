@@ -192,7 +192,8 @@ def _offer(folder: Path, cand: dict) -> dict | None:
         except Exception as e:
             log.info("Film %s not taken: %s", cand["id"], e)
             return None
-        record = {k: v for k, v in cand.items() if k != "download_url"}
+        # what a found film shows is the operator's to say (decide), never the search's
+        record = {k: v for k, v in cand.items() if k not in ("download_url", "shows")}
         record.update(duration=round(info["duration"], 1), width=info["width"], height=info["height"],
                       fetched_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         with _film_lock(folder) as decided:
@@ -272,8 +273,9 @@ def revision(topic_id: str, items: list[tuple[Path, dict]]) -> str:
     return hashlib.sha256(json.dumps([topic_id, data], sort_keys=True).encode()).hexdigest()[:24]
 
 
-def choice_tag(stamp: str, number: int, use: bool) -> str:
-    """The revision binds each number to its file and rights, including when two records share an archive ID."""
+def choice_tag(stamp: str, number: int, use: bool | str) -> str:
+    """The revision binds each number to its file and rights, including when two records share an archive ID. `use`:
+    True, False (drop) or "real" (use it as real film: decide)."""
     action = json.dumps([stamp, number, use]).encode()
     return f"@{stamp}.{hashlib.sha256(action).hexdigest()[:16]}"
 
@@ -326,7 +328,8 @@ def card(assets_dir: Path, topic: dict, ask=None, key: str = "", *, items=None, 
         count = str(len(items)) if not total or total == len(items) else f"{start}–{start + len(items) - 1} of {total}"
         lines += ["", f"<b>Waiting for you</b> ({count})",
                   "Using a film records your approval as its worldwide rights basis. Check the licence, "
-                  "then copy and send your choice."]
+                  "then copy and send your choice. <b>Real film</b> only if it shows the real thing: any other is "
+                  "shown with the word RECONSTRUCTION."]
         for n, (path, r) in enumerate(items, start):
             who = ("community upload · uploader's licence" if r.get("community_upload")
                    else "held by " + ", ".join(r.get("collections") or [r.get("provider", "")]))
@@ -366,6 +369,7 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
             dropped = _drop_receipts(folder)[:2]
             still = sheet(visible, Path(temp) / "sheet.jpg", offset + 1) if with_sheet else None
         from .control import pager
+        from .footage import REAL, shows
         from .telegram_images import topic_callback
         choices = []
         for n, (_, record) in enumerate(visible, offset + 1):
@@ -375,9 +379,12 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
             if links:
                 choices.append(links)
             row = []
-            for verb in ("use", "drop") if complete(record) else ("drop",):
-                tag = choice_tag(stamp, n, verb == "use")
-                row.append({"text": f"Copy {verb.title()} {n}", "copy_text": {"text": f"/footage {key} {verb} {n} {tag}"}})
+            real = shows(record) == REAL   # said so already: Use is enough
+            verbs = ("drop",) if not complete(record) else ("use", "drop") if real else ("use", "real", "drop")
+            for verb in verbs:
+                tag = choice_tag(stamp, n, {"use": True, "drop": False}.get(verb, verb))
+                word = "Real film" if verb == "real" else verb.title()
+                row.append({"text": f"Copy {word} {n}", "copy_text": {"text": f"/footage {key} {verb} {n} {tag}"}})
             choices.append(row)
         choices += pager(f"filmlist:{key} ", page, pages)
         labels = undo_labels([receipt for _, receipt in dropped])
@@ -417,8 +424,11 @@ def undo_labels(receipts: list[dict]) -> list[str]:
     return labels
 
 
-def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use: bool) -> list[str] | None:
-    """Compare and apply a choice under the same lock. None means the displayed sheet is stale or unbound."""
+def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use: bool | str,
+           by: str = "") -> list[str] | None:
+    """Compare and apply a choice under the same lock. None means the displayed sheet is stale or unbound. `use` "real":
+    used, and recorded as real film by the operator (`by`, now), the only way a found film becomes real (rc92 review
+    M2); a plain use leaves what its record says, and one that says nothing is labelled RECONSTRUCTION."""
     folder = Path(assets_dir) / topic_id / "footage"
     with _film_lock(folder) as decided:
         items = _pending(folder / PENDING)
@@ -433,11 +443,12 @@ def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use:
             if expected != choice_tag(stamp, n, use):
                 return None
             selected[path] = record
-        return _decide(folder, decided, selected.items(), use, stamp)
+        return _decide(folder, decided, selected.items(), use, stamp, by)
 
 
-def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[str]:
+def _decide(folder: Path, decided: dict, items, use: bool | str, stamp: str, by: str = "") -> list[str]:
     """Persist the exact attestation and destination before moving any assets."""
+    from .footage import shows
     occupied = {p.stem.casefold() for p in folder.iterdir()} | RESERVED_STEMS
     done = []
     for path, record in items:
@@ -459,6 +470,10 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
                 ordinal += 1
                 target = f"{stem}-{ordinal}"
             occupied.add(target.casefold())
+            if use == "real":
+                record["shows"] = "real"
+            record["shows_decided"] = {"shows": shows(record), "by": by or "operator",
+                                       "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             record["check_note"] = "Found in an open archive; its licence checked; approved by the operator"
             record["sha256"] = sha256_file(path)   # the approval vouches for these bytes only (footage ingest)
             from .image_rights import basis

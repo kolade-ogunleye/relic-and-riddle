@@ -412,3 +412,57 @@ def test_one_licence_rule_at_the_cut_the_sheet_the_loader_the_plan_and_the_relea
     monkeypatch.setattr("src.picture_qa.ingest_problems", lambda p: [])
     loaded, records = footage.get_curated_footage("t", tmp_path / "work")
     assert (len(loaded) == 1) is ok and all(r["artist"] != "Curated Archive" for r in records)
+
+
+def _pending_film(folder: Path, **record) -> None:
+    _clip(folder / "footage" / "pending", {"id": "x1", "title": "Old Temple", "license": "Public domain",
+                                           "source_url": "https://archive.org/details/x", **record}, "01_x1.mp4")
+
+
+def test_the_film_sheet_offers_real_film_and_records_who_said_so_and_when(tmp_path):
+    """Review M2. Before: no choice on the sheet could make a found film real, and nothing said who had."""
+    from src.telegram_commands import normalise_command
+    _pending_film(tmp_path / "t")
+    with archive_film.review(tmp_path, {"id": "t", "title": "T"}, None, "1", False) as (text, choices, _still, _key):
+        copied = {b["text"]: b["copy_text"]["text"] for row in choices for b in row if "copy_text" in b}
+    assert list(copied) == ["Copy Use 1", "Copy Real film 1", "Copy Drop 1"] and "Real film" in text
+    command, args = normalise_command("footage", copied["Copy Real film 1"].removeprefix("/footage "))
+    assert command == "filmreal"
+    _topic, number, tag = args.split()
+    assert archive_film.decide(tmp_path, "t", [(int(number), tag)], True) is None      # the tag is this choice's only
+    assert archive_film.decide(tmp_path, "t", [(int(number), tag)], "real", "telegram:7") == ["Old Temple"]
+    record = json.loads(next((tmp_path / "t" / "footage").glob("x1*.json")).read_text(encoding="utf-8"))
+    assert record["shows"] == "real" and record["shows_decided"]["by"] == "telegram:7"
+    assert record["shows_decided"]["at"].endswith("Z") and record["shows_decided"]["shows"] == "real"
+
+
+def test_a_plain_use_never_makes_a_film_real_nor_does_the_search(tmp_path, monkeypatch):
+    _pending_film(tmp_path / "t")
+    items = archive_film.pending_list(tmp_path, "t")
+    stamp = archive_film.revision("t", items)
+    archive_film.decide(tmp_path, "t", [(1, archive_film.choice_tag(stamp, 1, True))], True)
+    record = json.loads(next((tmp_path / "t" / "footage").glob("x1*.json")).read_text(encoding="utf-8"))
+    assert footage.shows(record) == "reconstruction" and record["shows_decided"]["shows"] == "reconstruction"
+
+    def download(url, provider, dest, **k):
+        dest.write_bytes(b"film")
+    monkeypatch.setattr(footage, "download", download)
+    monkeypatch.setattr(footage, "probe", lambda p: {"duration": 9.0, "width": 640, "height": 480})
+    monkeypatch.setattr(archive_film.subprocess, "run", lambda *a, **k: None)
+    (tmp_path / "u" / "footage" / "pending").mkdir(parents=True)
+    found = archive_film._offer(tmp_path / "u" / "footage", {"id": "y", "title": "Y", "provider": "archive.org",
+                                                             "download_url": "https://archive.org/y", "shows": "real"})
+    assert "shows" not in found
+
+
+def test_the_bot_passes_who_chose_real_film(tmp_path, monkeypatch):
+    from src import control
+    seen = {}
+    monkeypatch.setattr(archive_film, "decide", lambda root, topic, picked, use, by: seen.update(
+        picked=picked, use=use, by=by) or ["Old Temple"])
+    from src.db import PipelineDatabase
+    db = PipelineDatabase(tmp_path / "p.db")
+    topic = db.list_all_topics()[0]
+    handler = control.make_command_handler(db, lambda: None, lambda *a, **k: None, assets_dir=tmp_path)
+    out = handler("filmreal", f"{topic['id']} 1 @a.b by:telegram:7")
+    assert seen == {"picked": [(1, "@a.b")], "use": "real", "by": "telegram:7"} and "real film" in str(out)

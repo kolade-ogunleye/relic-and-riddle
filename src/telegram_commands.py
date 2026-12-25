@@ -103,8 +103,9 @@ def normalise_command(command, args):
             return {"bump": "bump", "drop": "drop_topic", "requeue": "requeue", "undo": "undo", "next": "next", "add": "add"}[first], rest
     elif command == "footage" and words and "|" not in args:  # an upload's caption carries "|" and stays as it is
         action = words[1].lower() if len(words) > 1 else ""
-        if action in ("find", "use", "drop"):
-            return {"find": "filmfind", "use": "filmuse", "drop": "filmdrop"}[action], " ".join([words[0]] + words[2:])
+        if action in ("find", "use", "real", "drop"):
+            return {"find": "filmfind", "use": "filmuse", "real": "filmreal", "drop": "filmdrop"}[action], " ".join(
+                [words[0]] + words[2:])
         if len(words) == 1:
             return "filmlist", words[0]
     elif command == "render":

@@ -8402,6 +8402,8 @@ class TelegramApprovalBot:
                                     [[{"text": "❓ Help", "callback_data": "chelp:Everyday"}], [DONE_BUTTON]], fresh=True)
                 return
             command, args = normalise_command(command, args)  # an older name or a subcommand, as the handler knows it
+            if command == 'filmreal':   # who said a film is real goes into its record (archive_film.decide)
+                args = f"{args} by:telegram:{(msg.get('from') or {}).get('id', '')}"
         if command in {'start', 'dashboard'}:
             # Always a new panel at the bottom: after Telegram's "Clear history" the old one is no longer
             # visible to the operator, and editing it would leave an empty chat (and its START button) again.

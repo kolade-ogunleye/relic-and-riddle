@@ -129,15 +129,16 @@ def _at(x, y, wide=300, tall=130):
 def test_the_words_prefer_the_sea_then_the_country_whole_and_never_an_edge():
     land, home = MASK.copy(), MASK.copy()
     land[:, 60:] = home[60:180, 60:] = True                       # the sea at the left, the country among neighbours
-    here = (land, home)
-    sea, _ = map_card.lies_on(_at(100, 700), here, here, 8)
-    inside, ink = map_card.lies_on(_at(620, 800), here, here, 8)
-    neighbour, _ = map_card.lies_on(_at(620, 100), here, here, 8)
-    coast, _ = map_card.lies_on(_at(330, 800), here, here, 8)
-    assert sea < inside < neighbour and coast > inside + 10 and ink
-    opening = (land, MASK)                                        # the country is still small on the first frame
-    late, dark = map_card.lies_on(_at(620, 800), here, opening, 8)
-    assert not dark and late > inside
+    same = {1.8: (land, home)}
+    sea, _ = map_card.lies_on(_at(100, 700), (land, home), same, 8)
+    inside, wide = map_card.lies_on(_at(620, 800), (land, home), same, 8)
+    neighbour, _ = map_card.lies_on(_at(620, 100), (land, home), same, 8)
+    coast, _ = map_card.lies_on(_at(330, 800), (land, home), same, 8)
+    touch, _ = map_card.lies_on(_at(160, 800), (land, home), same, 8)
+    assert sea < inside < touch < coast < neighbour and wide == 1.8
+    late = {1.25: (land, home), 1.8: (land, MASK)}                # still small on the widest opening's first frame
+    assert map_card.lies_on(_at(620, 800), (land, home), late, 8) == (inside, 1.25)
+    assert map_card.lies_on(_at(620, 800), (land, home), {1.8: (land, MASK)}, 8)[1] == 0.0
 
 
 def test_the_pin_grows_on_its_own_spot():

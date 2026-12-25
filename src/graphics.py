@@ -1440,7 +1440,7 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
                 named: list[str] | None = None, polar: "PolarProjection | None" = None,
                 named_boxes: list[tuple[str, tuple[float, float, float, float]]] | None = None,
                 defer_loops: list["DeferredLoop"] | None = None, defer_px2: float = 0.0,
-                keep: frozenset[int] = frozenset(), home_calm: float = 0.0,
+                keep: frozenset[int] = frozenset(), home_fill: tuple[int, int, int] | None = None,
                 border_px: int = 3) -> Image.Image:
     """The map background: hillshaded land (the topic's country in warm gold, its relief quiet: relief_multiplier),
     an ink sea, thin borders, and neighbouring countries named at Natural Earth's label points.
@@ -1448,8 +1448,8 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
     transient: given, the names outside the close-up are not drawn into the base but added to it
     ({"name", "sprite": an L mask, "box": its base box}) for the frames to draw while wholly visible;
     the names drawn into the base are added with "sprite": None. A render's ReliefContext (_RELIEF_CTX) gives the
-    base's scale on the frame and the marker and plates the home relief fades under. `home_calm`: the home's fill taken
-    this share of the way to the other land's tone (the Reel's map: the country lit, the pin over it).
+    base's scale on the frame and the marker and plates the home relief fades under. `home_fill`: the home's own
+    fill in place of brand.HOME_TINT (the Reel's map: the country lit).
     `border_px`: a border's width on the base."""
     import cv2
     import numpy as np
@@ -1572,8 +1572,8 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
     homea = np.asarray(home_m, dtype=np.float32)[..., None] / 255.0
     shade = (RELIEF_NEIGHBOUR[0] + RELIEF_NEIGHBOUR[1] * hill)[..., None]
     land_rgb = np.array(brand.LAND_TINT, dtype=np.float32) * shade
-    home_tone = mix(brand.HOME_TINT, brand.LAND_TINT, home_calm) if home_calm else brand.HOME_TINT
-    home_rgb = np.array(home_tone, dtype=np.float32) * relief_multiplier(hill, homea[..., 0], ctx)[..., None]
+    home_rgb = (np.array(home_fill or brand.HOME_TINT, dtype=np.float32)
+                * relief_multiplier(hill, homea[..., 0], ctx)[..., None])
     rows = np.linspace(0, 1, bh, dtype=np.float32)[:, None, None]
     sea_rgb = np.array(brand.SEA_TOP, dtype=np.float32) * (1 - rows) + np.array(brand.SEA_DEEP, dtype=np.float32) * rows
     out = sea_rgb * (1 - land) + land_rgb * land * (1 - homea) + home_rgb * homea
@@ -17073,7 +17073,8 @@ def _lead_figure_left_out(rows: Sequence[Mapping[str, Any]], words: Sequence[Map
     value, label = str(cards[0].get("value") or ""), str(cards[0].get("label") or "")
     whole = beat_cues.Beat.cut(words, 0.0, 1e6)
     at = beat_cues.said_at(value, whole, label)
-    if at is None or any(r["clip"].startswith(("graphic_numbers", "graphic_scale", "graphic_section")) and not r.get("why")
+    drawn = ("graphic_numbers", "graphic_scale", "graphic_section")
+    if at is None or any(r["clip"].startswith(drawn) and not r.get("why")
                          and r["start"] <= at < r["start"] + r["seconds"] for r in rows):
         return ""
     st = statement_of(value, label)

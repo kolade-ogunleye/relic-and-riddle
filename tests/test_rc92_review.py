@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import beat_cues, figure_gate, graphic_match, graphics, multi_format, number_card, scene_planner
+from src import beat_cues, figure_gate, geo, graphic_match, graphics, map_card, multi_format, number_card, scene_planner
 
 TURKEY = {"label": "Derinkuyu", "country": "Turkey", "lat": 38.37, "lon": 34.73, "approximate": False}
 
@@ -30,7 +30,8 @@ def test_the_map_slide_draws_the_locator_never_the_reels_card(tmp_path, monkeypa
     with graphics.poster_only():
         graphics.render_map(TURKEY, clip, 1080, 1920)
     reel = clip.with_suffix(".jpg")
-    assert json.loads(Path(f"{clip}.layout.json").read_text("utf-8"))["form"] == "card" and graphics.poster_current(reel)
+    assert json.loads(Path(f"{clip}.layout.json").read_text("utf-8"))["form"] == "card"
+    assert graphics.poster_current(reel)
     Path(f"{clip}.lineage.json").write_text(json.dumps({"settings": {"inputs": {"place": TURKEY}}}), "utf-8")
     kind, poster = multi_format.diagram_poster(tmp_path)
     assert (kind, poster) == ("map", reel)
@@ -45,10 +46,11 @@ def test_the_map_slide_draws_the_locator_never_the_reels_card(tmp_path, monkeypa
     assert multi_format.current_poster(tmp_path, poster, {})[0] == slide
 
 
-# -------------------------------------------------------------------- 2. an approved storyboard's graphic is the operator's
+# --------------------------------------------------------------- 2. an approved storyboard's graphic is the operator's
 def _storyboard(tmp_path, monkeypatch, cards, lines, at):
     """plan_scenes over an approved storyboard whose line `at` shows the number card."""
-    monkeypatch.setattr(graphic_match, "_declaration", lambda p: {"builder": "numbers", "payload": {"stat_cards": cards}}
+    numbers = {"builder": "numbers", "payload": {"stat_cards": cards}}
+    monkeypatch.setattr(graphic_match, "_declaration", lambda p: numbers
                         if Path(p).stem == "graphic_numbers" else {})
     clip = tmp_path / "graphics" / "graphic_numbers.mp4"
     clip.parent.mkdir()
@@ -116,7 +118,7 @@ def test_the_label_may_be_said_before_the_cut_in_the_same_sentence():
     assert beat_cues.said_at(cards[0]["value"], beat_cues.Beat.cut(words, 6.0, 2.0), cards[0]["label"]) is None
 
 
-# ------------------------------------------------------------------- 5. the map stands where its place is named, or next
+# ----------------------------------------------------------------- 5. the map stands where its place is named, or next
 def _map_on(monkeypatch, place, text):
     monkeypatch.setattr(graphic_match, "_declaration", lambda p: {"builder": "map", "place": place})
     words = said(text)
@@ -128,23 +130,24 @@ ASWAN = {"label": "Unfinished Obelisk", "city": "Aswan", "region": "Upper Egypt"
 
 
 def test_a_place_the_hook_names_is_shown_on_the_next_beat(monkeypatch):
-    at, beats = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk of Aswan abandoned in its bed? Workers cut deep "
-                        "trenches around it by hand for months. Then they burned and wedged away the upper rock.")
+    at, beats = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk of Aswan abandoned in its bed? Workers cut "
+                        "deep trenches around it by hand for months. Then they burned and wedged away the upper rock.")
     assert at == 1 and "Aswan" in beats[0]["text"] and "Aswan" not in beats[1]["text"]
     plan = beat_cues.plan("map", ASWAN, beat_cues.Beat.of(beats[1]))
     assert plan.holds and plan.place == {"name": "Aswan", "level": "city"}
 
 
 def test_no_other_beat_takes_the_map_by_a_word_it_shares(monkeypatch):
-    at, _ = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk ever begun abandoned in its bed? Workers cut deep "
-                    "trenches around it by hand for months. Then they burned and wedged away the upper rock.")
+    at, _ = _map_on(monkeypatch, ASWAN, "Why was the greatest obelisk ever begun abandoned in its bed? Workers cut "
+                    "deep trenches around it by hand for months. Then they burned and wedged away the upper rock.")
     assert at is None
-    at, _ = _map_on(monkeypatch, {"label": "Damascus Old City", "country": "Syria"}, "What gave the old blades their famous "
-                    "pattern for so long? Tiny bands refined the structure of Damascus steel, layer by layer in the forge.")
+    old_city = {"label": "Damascus Old City", "country": "Syria"}
+    at, _ = _map_on(monkeypatch, old_city, "What gave the old blades their famous pattern for so long? Tiny bands "
+                    "refined the structure of Damascus steel, layer by layer in the forge.")
     assert at is None
 
 
-# ----------------------------------------------------------------------- 6. a figure that misses narrowly is still shown
+# --------------------------------------------------------------------- 6. a figure that misses narrowly is still shown
 def test_a_card_is_read_as_it_is_drawn_and_its_line_shortened_before_it_is_dropped():
     words = said("By one estimate the city extends to a depth of about 280 feet, far below", step=0.35)
     beat = beat_cues.Beat.cut(words, 0.0, 6.2)
@@ -176,7 +179,7 @@ def test_the_review_card_names_a_lead_figure_no_graphic_shows(tmp_path, monkeypa
     assert "scene_plan_note" not in shown
 
 
-# ---------------------------------------------------------------------------- 7. a clip is drawn whole once: for its beat
+# ------------------------------------------------------------------------- 7. a clip is drawn whole once: for its beat
 EVENTS = [{"year": -500, "approximate": True, "label": "Begins"}, {"year": 500, "approximate": True, "label": "Ends"},
           {"year": 1994, "approximate": False, "label": "Listed"}]
 PAYLOAD = {"stat_cards": [{"value": "72", "label": "Openwork stupas"}], "timeline": EVENTS, "narration_script": "x",
@@ -230,7 +233,7 @@ def test_a_graphic_whose_beat_draw_fails_is_drawn_whole_as_designed(tmp_path, mo
     assert len(asked) == 2 and asked[1] is None and scenes[0].parent.name == "retimed" and rows[0]["why"]
 
 
-# ------------------------------------------------------------------- 8. an uncertain figure is never drawn as a sure one
+# ----------------------------------------------------------------- 8. an uncertain figure is never drawn as a sure one
 @pytest.mark.parametrize(("line", "value", "drawn"), [
     ("It rises to perhaps 144 feet.", "144 ft", "About 144 ft"),
     ("It may be 144 feet tall.", "144 ft", "About 144 ft"),
@@ -246,7 +249,8 @@ def test_an_uncertain_word_reaches_the_card(line, value, drawn):
 
 
 def test_a_disputed_facts_figure_is_never_bare():
-    fact = {"statement": "It is 144 feet tall.", "hedge": "historians dispute whether it was 144 feet", "disputed": True}
+    fact = {"statement": "It is 144 feet tall.", "disputed": True,
+            "hedge": "historians dispute whether it was 144 feet"}
     evidence = figure_gate.stated_beside_graphics({"narration_script": "Look up.", "fact_sheet": {"facts": [fact]}})
     assert figure_gate.bind_hedge("144 ft", evidence) == "About 144 ft"
 
@@ -258,7 +262,7 @@ def test_an_uncertain_date_is_circa(line):
     assert drawn["timeline"][0]["approximate"]
 
 
-# --------------------------------------------------------------------------- 9. a stored poster and the code that drew it
+# ------------------------------------------------------------------------ 9. a stored poster and the code that drew it
 def test_every_module_that_draws_a_graphic_is_in_its_stamp(monkeypatch):
     here = Path(graphics.__file__).parent
     whole = graphics.drawing_code.__wrapped__()
@@ -266,3 +270,25 @@ def test_every_module_that_draws_a_graphic_is_in_its_stamp(monkeypatch):
     for name in ("map_card.py", "map_layers.py", "calm_place.py", "beat_cues.py", "number_card.py", "span_card.py"):
         monkeypatch.setattr(Path, "read_bytes", lambda f, n=name: read(f) + (b"#" if f == here / n else b""))
         assert graphics.drawing_code.__wrapped__() != whole, name
+
+
+# ----------------------------------------------------------------- 10. a country too small to see, a name not drawable
+def test_a_tiny_countrys_view_opens_until_land_and_sea_tell_where_it_is():
+    if not geo.available():
+        pytest.skip("Natural Earth is not on this machine")
+    with geo.detail_view():
+        for name, lat, lon in (("Vatican", 41.902, 12.453), ("Tuvalu", -8.52, 179.2)):
+            _place, home, _c = graphics.resolved_site({"label": "Site", "country": name, "lat": lat, "lon": lon})
+            span, *_ = map_card.span_for(lat, lon, home, 1080, 1920, False)
+            assert span >= map_card.TINY_OPENS, name
+        _place, home, _c = graphics.resolved_site(TURKEY)
+        assert map_card.span_for(TURKEY["lat"], TURKEY["lon"], home, 1080, 1920, False)[0] > 8
+
+
+@pytest.mark.parametrize(("label", "want"), [
+    ("Unfinished Obelisk", ("Unfinished Obelisk", "site")), ("\u0633\u0642\u0627\u0631\u0629", ("Aswan", "city")),
+    ("The Great Temple Complex of the Sacred Precinct of the Northern Quarries of Aswan", ("Aswan", "city"))])
+def test_a_name_that_cannot_be_drawn_gives_way_to_the_next_wider(label, want):
+    place = {**ASWAN, "label": label}
+    got = map_card.drawable(place, {"name": label, "level": "site"}, 1080, 1920)
+    assert (got["name"], got["level"]) == want

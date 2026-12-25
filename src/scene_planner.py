@@ -722,7 +722,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     before = list(chosen)
     # An approved storyboard's graphic stays on the operator's own beat while the narration there still says what it
     # shows (its words, as it was approved); where it cannot be read in time the review card says so (draw_for_beats)
-    approved: Dict[int, Path] = {}
+    approved: dict[int, Path] = {}
     for g in graphics if notes == STORYBOARD_NOTES else []:
         at = [(graphic_match.on_beat(g, beats[k]), graphic_match.score(g, beats[k]["text"]), -k)
               for k, i in enumerate(order) if k and options[i] == g]        # its sentence may be more than one beat

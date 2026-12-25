@@ -86,7 +86,8 @@ class Beat:
         spoken = [str(w["word"]) for w in words]
         first = sum(float(w["start"]) < start - 1e-3 for w in words)
         return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside),
-                   tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first), " ".join(spoken[:first]) if second else "")
+                   tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first),
+                   " ".join(spoken[:first]) if second else "")
 
 
 AFTER_WORDS = 4
@@ -403,7 +404,8 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
         # one figure a beat: the first said that the beat carries, read as it is drawn, its line whole before cut short
         from .number_card import shortened, statement_of
         cards = {k: statement_of(str(spec[k].get("value") or ""), str(spec[k].get("label") or "")) for _at, k in cued}
-        plans = [replace(_judged(beat, (k,), (_start(at),), _reading([(f"{st.text} {st.line}", _start(at))])), brief=brief)
+        plans = [replace(_judged(beat, (k,), (_start(at),), _reading([(f"{st.text} {st.line}", _start(at))])),
+                         brief=brief)
                  for brief in (False, True) for at, k in cued
                  if (st := shortened(cards[k]) if brief else cards[k]) is not None]
         return next((p for p in plans if p.holds), plans[0])

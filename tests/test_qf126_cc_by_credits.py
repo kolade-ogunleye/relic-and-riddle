@@ -409,7 +409,8 @@ def _recordless_carousel(tmp_path, images, ledger=True):
     return slides
 
 
-SHARE_ALIKE_LINE = "🎬 This video is licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/"
+SHARE_ALIKE_LINE = ("🎬 Our edit of the pictures: CC BY-SA 4.0, sound not included: "
+                    "https://creativecommons.org/licenses/by-sa/4.0/")
 SUMMARY = "📷 Images via Wikimedia Commons and partner archives: Ann Lee (CC BY 4.0) · adapted: cropped, with motion and text added"
 
 

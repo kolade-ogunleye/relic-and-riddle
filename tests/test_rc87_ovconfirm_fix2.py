@@ -24,7 +24,7 @@ STAMP = {"license_verified_at": "2026-12-21T00:00:00+00:00", "license_verificati
 
 @pytest.fixture(autouse=True)
 def share_alike(monkeypatch):
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # as where the held records are
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)   # as where the held records are
 
 
 @pytest.fixture

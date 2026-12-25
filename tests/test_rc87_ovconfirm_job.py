@@ -20,7 +20,7 @@ BY_SA, Commons, counts, held, page = source.BY_SA, source.Commons, source.counts
 
 @pytest.fixture(autouse=True)
 def share_alike(monkeypatch):
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # as where the 31 records are held
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda run_id=None: True)   # as where the 31 records are held
 
 
 def save_set(folder, images, **record):

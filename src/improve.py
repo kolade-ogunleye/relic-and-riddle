@@ -724,25 +724,13 @@ class _Rule(BaseModel):
     rule: str
 
 
-# Classes that record a choice you made in settings, not a defect (ledger audit, 2026-10-28: the
-# share-alike exclusion became "needs a fix" 17 times on production). Put to you as information, with
-# the lever that changes it; never as a fix to queue.
+# Classes no longer proposed: a rule of ours at work, never a defect. Findings an earlier release filed stay in the
+# ledger, and an open card of one says this. (Until rc92 a setting let share-alike pictures in.)
 POLICY_CLASSES = {
     "pictures.licence_excluded": (
-        "This is your licence policy at work, not a defect: Commons pictures under share-alike licences are "
-        "left out while IMAGES_ALLOW_SHARE_ALIKE is off. Nothing needs fixing. Turn that setting on only if you "
-        "accept share-alike terms for the pictures; otherwise this is just a count of what the policy excluded."),
+        "This is our licence rule at work, not a defect: pictures under share-alike licences are left out of new "
+        "videos. Nothing needs fixing."),
 }
-
-# Whether each policy still applies: findings made before the operator changed the setting (prod, 2026-10-28)
-# must not come back as a count of what it excludes.
-POLICY_IN_FORCE = {"pictures.licence_excluded": lambda: not _config().IMAGES_ALLOW_SHARE_ALIKE}
-
-
-def _config():
-    from . import config
-    return config
-
 
 # Gate classes and the sources that look at the same thing independently: when they found the same beat in
 # the same run, the gate held a real defect and the fix belongs upstream (production, release.visual_checks
@@ -790,8 +778,8 @@ def make_proposals(db) -> List[Dict[str, Any]]:
         klass = rec["klass"]
         if klass in open_classes:
             continue
-        if klass in POLICY_CLASSES and not POLICY_IN_FORCE.get(klass, lambda: True)():
-            continue  # the setting is now the other way: old counts describe a policy no longer in force
+        if klass in POLICY_CLASSES:
+            continue
         # Recurring means across runs (21 rejections in one run's drafts are one problem) and, for reports,
         # still-open ones (a report filed before reports were linked cannot be told apart, so it never counts).
         if klass.startswith("issue."):
@@ -813,10 +801,7 @@ def make_proposals(db) -> List[Dict[str, Any]]:
         times = f"{rec['count']}× in {rec['runs']} runs"
         title = (f"Writing rule for recurring '{klass}' ({times})" if change
                  else f"Recurring '{klass}' ({times}) needs a fix")
-        if klass in POLICY_CLASSES:
-            tier, rec["advice"] = "info", POLICY_CLASSES[klass]
-            title = f"'{klass}' ({times}): your settings at work, not a defect"
-        elif klass in CONFIRMING_SOURCES:
+        if klass in CONFIRMING_SOURCES:
             confirmed, runs = _gate_confirmations(db, klass)
             if confirmed:
                 rec["advice"] = GATE_CORRECT_ADVICE.format(confirmed=confirmed, runs=runs)

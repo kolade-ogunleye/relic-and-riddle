@@ -15,7 +15,9 @@ PROMPTS = {
     "source": "Send the public source page URL for this image, or tap I took this photo if it is your own.",
     "licence": ("Choose the image's licence below. It must match the source; use Cancel if rights are uncertain. "
                 "A photo marked only public domain is not used: a video needs proof it is free worldwide, so choose "
-                "CC0 when the source waives its rights."),
+                "CC0 when the source waives its rights.\n\nCC BY-SA (share-alike): we no longer use such photos on our own. "
+                "Choose it only if you want this one all the same: every post of a video that shows it must then offer "
+                "our edit of the pictures to everyone under CC BY-SA 4.0."),
     "licence_url": "Send the public URL that documents this image's licence.",
     "author": "Send the photographer/creator's name for attribution.",
 }
@@ -155,8 +157,8 @@ class ImageUpload:
             # can clear (ESA under CC BY-SA 3.0 IGO) is decided with the licence, when the image is added
             from .source_policy import refuse_blocked
             refuse_blocked({"source_url": value, "license": "CC BY-SA 3.0 IGO"})
-        if stage == "licence" and not license_allowed(value):
-            raise ValueError("Supported licences are PD, CC0 and CC BY (CC BY-SA when enabled); approval still requires human review")
+        if stage == "licence" and not license_allowed(value, allow_share_alike=True):   # named knowingly: PROMPTS
+            raise ValueError("Supported licences are PD, CC0, CC BY and CC BY-SA; approval still requires human review")
         if stage == "licence" and state["rights"].get("own_work"):
             if value not in OWN_WORK_LICENCES:
                 raise ValueError("For your own photo choose CC0 or CC BY 4.0")

@@ -76,13 +76,9 @@ def template_entries(path: Path) -> dict[str, tuple[str, list[str]]]:
     return out
 
 
-# An old name still read when the new one is unset (src/config.py); with both present the old one does nothing.
-ALIASES = {"BEAT_IMAGES_ALLOW_SHARE_ALIKE": "IMAGES_ALLOW_SHARE_ALIKE"}
-
-
 def repeated(path: Path) -> list[str]:
-    """Settings written more than once, or under an old name beside the new one, in plain words: the operator
-    turned on one of two IMAGES_ALLOW_SHARE_ALIKE lines and the other stayed in effect (prod, 2026-10-28).
+    """Settings written more than once, in plain words: the operator turned on one of two
+    lines of a setting and the other stayed in effect (prod, 2026-10-28).
     The first line is the one start-up reads. Secret values are never shown."""
     seen: dict[str, list[tuple[int, str]]] = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -94,9 +90,6 @@ def repeated(path: Path) -> list[str]:
         if len(lines) > 1:
             shown = "" if is_secret(name) else f"; in effect: {lines[0][1]}"
             notes.append(f"{name} is on lines {', '.join(str(n) for n, _ in lines)}: the first one counts{shown}")
-    for old, new in ALIASES.items():
-        if old in seen and new in seen:
-            notes.append(f"{old} (line {seen[old][0][0]}) does nothing while {new} is set")
     return notes
 
 

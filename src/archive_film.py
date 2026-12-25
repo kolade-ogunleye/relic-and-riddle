@@ -5,7 +5,7 @@ Real archive film for a topic, found where its rights are stated, held for the o
 (operator, 2026-10-28: Archive.org as a footage source; real film over AI motion).
 
   - Internet Archive: films whose own record carries an explicit open licence (public domain mark, CC0, CC BY;
-    CC BY-SA only where IMAGES_ALLOW_SHARE_ALIKE allows it). A collection is never enough: Prelinger's rights
+    CC BY-SA no longer, credits.license_allowed). A collection is never enough: Prelinger's rights
     page says "While some Prelinger films are in the public domain, many are not". Broadcast captures
     (tvarchive, tvnews) are never taken.
 

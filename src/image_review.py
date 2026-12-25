@@ -333,6 +333,11 @@ def needs_text(usable: int, need: int = MIN_SCENE_IMAGES) -> str:
 
 def rights_held_text(held: dict[str, int]) -> str:
     """'13 held back for rights (author unknown)'; with several reasons, each counted, most first ("" for none)."""
+    from .credits import SHARE_ALIKE_GAP
+    held = dict(held)
+    if n := held.pop(SHARE_ALIKE_GAP, 0):
+        said = "1 picture has" if n == 1 else f"{n} pictures have"
+        return ", ".join(filter(None, [f"{said} a licence we no longer use", rights_held_text(held)]))
     if not held:
         return ""
     reasons = (next(iter(held)) if len(held) == 1

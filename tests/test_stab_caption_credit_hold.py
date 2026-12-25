@@ -27,7 +27,8 @@ BODY = ("Beneath the old town a stair goes down eighteen levels. 🏛️\n\n"
         "Each level was cut by hand. Each was sealed with a rolling stone door.\n\n"
         "Would you go down to the lowest level?")
 TAGS = "#History #Archaeology #AncientWorld"
-NOTICE = "🎬 This video is licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/"
+NOTICE = ("🎬 Our edit of the pictures: CC BY-SA 4.0, sound not included: "
+          "https://creativecommons.org/licenses/by-sa/4.0/")
 BY_LINE = ("📷 CC BY 4.0 https://creativecommons.org/licenses/by/4.0 | Ann Lee: “File:Vault stair.jpg” "
            "https://commons.wikimedia.org/?curid=101 | “File:Stone door.jpg” https://commons.wikimedia.org/?curid=102")
 SA_LINE = ("📷 CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0 | Sam Roe: “File:Lower hall.jpg” "

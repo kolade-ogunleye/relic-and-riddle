@@ -97,6 +97,20 @@ def carousel_pair(day: date) -> list[datetime]:
     return [s for s in (slot - half for slot in slots) if s.date() == day] if half else [carousel_time(day)]
 
 
+class InstagramSlot(datetime):
+    """A carousel slot of a day whose Facebook grid an earlier carousel is: it goes to Instagram alone."""
+
+
+def second_of_day(slot: datetime, mark: str | None, planned: Iterable[datetime]) -> datetime:
+    """`slot`, as an InstagramSlot when an earlier carousel took a slot of its day (`mark`: carousel_mark) or is
+    planned (`planned`) in one: Facebook takes one non-Reel feed post a day, the first carousel's, whatever its slot."""
+    day = slot.date()
+    if any(s.date() == day and s < slot for s in planned) or (
+            mark and mark.startswith(f"{day} ") and mark < carousel_mark(slot)):
+        return InstagramSlot.combine(day, slot.timetz())
+    return slot
+
+
 def carousel_mark(slot: datetime) -> str:
     """What the setting carousel_posted_on holds once a carousel took `slot`: its day, or, of two, its time too."""
     return slot.date().isoformat() if slot == carousel_time(slot.date()) else slot.strftime("%Y-%m-%d %H:%M")
@@ -115,18 +129,16 @@ def carousel_platforms(day: date | str) -> tuple[str, ...]:
     () on a day that is not in CAROUSEL_DAYS; Instagram alone on a carousel day that is not in
     FACEBOOK_CAROUSEL_DAYS; both on the others, and on every carousel day while that setting is unset. Read from
     the settings each time: a booking keeps no platform of its own, so a change of the setting (a restart) applies
-    to every carousel still waiting, and nothing is booked again or moved. A day's second carousel (carousel_pair)
-    goes to Instagram alone: Facebook takes one non-Reel feed post a day."""
+    to every carousel still waiting, and nothing is booked again or moved. A day's second carousel (second_of_day)
+    goes to Instagram alone."""
+    second = isinstance(day, InstagramSlot)
     if isinstance(day, datetime):
-        at = day.astimezone(tz())
-        day = at.date()
-        if at in carousel_pair(day)[1:]:
-            return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")
+        day = day.astimezone(tz()).date()
     name = day if isinstance(day, str) else WEEKDAYS[day.weekday()]
     if name not in config.CAROUSEL_DAYS:
         return ()
     facebook = config.FACEBOOK_CAROUSEL_DAYS
-    if facebook is None or name in facebook:
+    if (facebook is None or name in facebook) and not second:
         return CAROUSEL_PLATFORMS
     return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")
 

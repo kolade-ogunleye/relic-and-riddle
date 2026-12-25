@@ -403,12 +403,30 @@ def test_a_day_of_two_reels_has_two_carousels_between_them_and_one_facebook_grid
     _two(sim)
     pair = cadence.carousel_slots(sim.db)(tuesday)
     assert pair == [et(8, 30, day=1), et(15, 30, day=1)]
-    assert ps.carousel_platforms(pair[0]) == ("instagram", "facebook")
-    assert ps.carousel_platforms(pair[1]) == ("instagram",)
-    assert ps.carousel_platforms(et(8, 30)) == ("instagram",)   # Monday is not a grid day
     first, second = (ps.carousel_mark(s) for s in pair)
+    both, one = ("instagram", "facebook"), ("instagram",)
+    for mark, planned, reach in ((None, [], (both, both)), (None, pair[:1], (both, one)), (first, [], (both, one)),
+                                 ("2027-01-04 15:30", [], (both, both))):
+        assert tuple(ps.carousel_platforms(ps.second_of_day(s, mark, planned)) for s in pair) == reach
+    assert ps.carousel_platforms(et(8, 30)) == one   # Monday is not a grid day
+    assert ps.second_of_day(pair[1], first, []) == pair[1]   # the same moment, for every plan and mark
     assert ps.carousel_taken(first, pair[0]) and not ps.carousel_taken(first, pair[1])
     assert ps.carousel_taken(second, pair[0]) and ps.carousel_taken("2027-01-05", pair[1])   # an earlier release's mark
+
+
+@pytest.mark.parametrize("hours, slot", [(1.0, "15:30"), (4.5, "08:30")])
+def test_facebook_grids_go_on_when_only_one_reel_a_day_is_made(tmp_path, monkeypatch, hours, slot):
+    """Two a day is on, no second episode is made, and each Reel posts at 12:00 (approved at 09:00) or, approved late, at
+    19:00: its carousel then always takes the same slot of a later day, and that day's grid goes to Facebook."""
+    s = Sim(tmp_path / "s", monkeypatch.setattr, ready=40, sensitive=0, days=14, decide=lambda d, n: (hours, "approve"))
+    monkeypatch.setattr(cadence, "plan_second", lambda *a, **k: None)
+    try:
+        s.run()
+        grids = [at_.astimezone(ET) for at_, on in s.carousels.values() if "facebook" in on]
+        assert s.problems() == [] and {f"{g:%a}" for g in grids} == {"Tue", "Wed", "Thu"} and len(grids) >= 4
+        assert {f"{g:%H:%M}" for g in grids} == {slot}
+    finally:
+        s.close()
 
 
 def test_back_at_one_a_day_a_carousel_still_keeps_off_a_reel_booked_at_its_time(sim):

@@ -368,6 +368,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     for slot in [s for n in range((last - day).days + 1) for s in slots(day + timedelta(days=n))]:
         if slot + SLOT_GRACE <= now or post_schedule.carousel_taken(taken, slot):
             continue
+        slot = post_schedule.second_of_day(slot, taken, plan.values())
         eligible = []
         feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
                     and "facebook" in post_schedule.carousel_platforms(slot))
@@ -2048,6 +2049,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         lines += ["", *unreadable]
     from . import cadence
     two, carousel_slots, free = cadence.two(db), cadence.carousel_slots(db), 0
+    mark = db.get_setting("carousel_posted_on")
     for i in range(7):
         day = start + timedelta(days=i)
         reel_at = post_schedule.reel_time(day)
@@ -2071,7 +2073,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
             state = "" if booked["status"] == "pending" else f" · {STATUS.get(booked['status'], booked['status'])}"
             label = html.escape(db.run_label(booked["run_id"]))
             rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
-        for car in carousel_slots(day):
+        for car in (post_schedule.second_of_day(c, mark, plan) for c in carousel_slots(day)):
             taken = waiting.get(plan.get(car))
             if taken:
                 rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}"

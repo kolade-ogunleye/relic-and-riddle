@@ -76,10 +76,8 @@ that reaches the museums saves up to 3 requests, about 3 seconds.
 
 - **OpenAlex.** A refusal for load is logged. It is asked once more after the wait it names (at most 90 seconds);
   otherwise it is left alone until the wait is over, at least 10 minutes. The refusal of 24 December is in the test.
-- **World Heritage List.** Read from UNESCO's open data service. The test holds its recorded answers for 3 sites. A
-  failed request, a missing page, a site twice or far fewer sites than before leave the old copy.
-  **To decide:** the service's `robots.txt` lists `/api/` among the paths crawlers should leave alone, although UNESCO
-  offers the API on the dataset's page. The change is one commit of its own and can be reverted alone.
+- **World Heritage List.** Left as it was. UNESCO's open data service answered well in a trial, but its `robots.txt`
+  asks software to leave `/api/` alone, so it is not used; the saved copy stays when a refresh fails.
 
 ## Tests that went
 
@@ -89,7 +87,7 @@ search and Flickr cases of `test_qf57_image_rights.py`, `test_image_ranking.py` 
 nightly film cases of `test_rc88_docadapt.py` and `test_doc_adaptive_length.py`, the key pickup cases of
 `test_qf77_provider_watch.py` and `test_env_reconcile.py`. The rules for a source that fails or answers with a bot
 challenge are tested on The Met and a stand-in. New: `test_removed_sources.py`, four Met cases in
-`test_image_ranking.py`, three OpenAlex cases in `test_free_engine.py`, the list's in `test_unesco_cache_2026_10_29.py`.
+`test_image_ranking.py`, three OpenAlex cases in `test_free_engine.py`.
 
 ## Not proven
 

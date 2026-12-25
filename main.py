@@ -11702,7 +11702,7 @@ def main(argv=None) -> int:
                 run_lock.release()
                 if status in (None, "failed", "paused") and not batch and not resume:
                     why = str(result.get("error") or result.get("reason") or "")
-                    say_run_not_begun(coordinator, bot, not manual, why, run_started)
+                    say_run_not_begun(coordinator, bot, not manual and not second, why, run_started)
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
@@ -11818,6 +11818,9 @@ def main(argv=None) -> int:
 
         def second_episode():
             """rc92: the day's second episode, when nothing else runs or waits to run (src/cadence.py)."""
+            from src import today
+            if today.waiting(coordinator.db):   # the day's first run waits for its turn: it goes first
+                return
             if (run_lock.locked() or batch_starting.is_set() or is_paused(coordinator.db) or daily_due_soon()
                     or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)
                     or (int(coordinator.db.get_setting("produce_remaining") or 0) and batch_live(coordinator.db))):

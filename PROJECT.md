@@ -160,6 +160,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/map_layers.py` | Hash-bound Natural Earth water and neutral ground for the map renderer. |
 | `src/masthead.py` | The masthead, one treatment for every surface that carries it (design-freeze cycle 0, src/brand_system.py): the gold diamond with its INK edge, then the... |
 | `src/media_budget.py` | Spend guard for pay-per-use media APIs (AI motion clips, AI illustrations) |
+| `src/message_table.py` | Every message the bot starts by itself, how loud it is and on which page it stands (rc92). |
 | `src/models.py` | Typed contracts shared by the script engine, fact checker, and renderers. |
 | `src/motion.py` | AI motion for a still that opens the video (plan item 7): a few seconds of subtle, realistic movement generated from a REAL verified photo. |
 | `src/moving_text.py` | Text and sprites that move, at a fraction of a pixel: a moving word is its resting pixels under one transform, so it glides, stays crisp and runs into its rest without a step (rc90). |
@@ -243,6 +244,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/telegram_ui.py` | One look for every operator screen (the 2026-10-25 overhaul). |
 | `src/then_now.py` | "Then and now": an old photograph of the site (1960 or earlier) and a recent one (2000 or later), revealed with a wipe, each labelled with the year its own... |
 | `src/timeline_dense.py` | Five-event timelines retain dates and words inside the existing safe box. |
+| `src/today.py` | Today's video, or why there is none, and whether everything is in order (rc92): one answer for Home, Status and the pinned card. |
 | `src/topic_engine.py` | Topic rotation and status tracking, backed by the SQLite database (src/db.py). |
 | `src/topic_intake.py` | The queue's gate (rc92): a topic is made once it has 9 usable, approved pictures and 6 proven facts; what every other one waits for, and the nightly search for its pictures. |
 | `src/topic_policy.py` | The topic bank's editorial policy (QF-73): sourced intake, hook and fact readiness, region balance, holds, and spacing between editorially sensitive topics. |

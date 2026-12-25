@@ -87,10 +87,10 @@ TIER1_DOMAINS = {"unesco.org", "whc.unesco.org", "britannica.com", "smithsonianm
                  "jstor.org", "nature.com", "science.org", "sciencedirect.com", "cambridge.org", "academic.oup.com",
                  "metmuseum.org", "britishmuseum.org", "louvre.fr", "worldhistory.org", "archaeology.org", "ktb.gov.tr",
                  "muze.gov.tr", "loc.gov", "nasa.gov", "springer.com", "tandfonline.com", "wiley.com", "pnas.org"}
-TIER2_DOMAINS = {"wikipedia.org", "wikidata.org", "history.com", "bbc.com", "bbc.co.uk", "nytimes.com", "theguardian.com", "reuters.com",
+TIER2_DOMAINS = {"wikipedia.org", "history.com", "bbc.com", "bbc.co.uk", "nytimes.com", "theguardian.com", "reuters.com",
                  "apnews.com", "newscientist.com", "livescience.com", "atlasobscura.com", "washingtonpost.com",
                  "independent.co.uk", "telegraph.co.uk", "cnn.com", "npr.org", "scientificamerican.com", "dailysabah.com",
-                 "hurriyetdailynews.com", "aa.com.tr", "ancient-origins.net"}
+                 "hurriyetdailynews.com", "aa.com.tr", "ancient-origins.net", "wikidata.org"}
 # ancient-origins.net is popular but sensational: listed so it can be demoted, not trusted.
 DEMOTED = {"ancient-origins.net"}
 

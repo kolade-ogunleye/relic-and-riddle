@@ -33,10 +33,12 @@ REVIEW_TIME = timedelta(hours=2)   # kept for your review, after the longest a r
 BOOKING_TIME = timedelta(minutes=10)   # from the end of the Undo time to the booking, with room
 RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days, from at least this many episodes
 
-# What is left must hold this many episodes for each day still to come, and two more: the second one itself, and a dear one
+# What is left must hold this many episodes for each day still to come, and two more: the second one and a dear one
 A_DAY, MORE = 1.2, 2
+COMPARE_DAYS, COMPARE_FROM = 14, 3   # days at two a day before its reach is compared, and Reels measured on each side
 
-STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2, "two", "ready", "at", "said"}
+STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2; "two", "since", "ready", "at", "unread", and what
+#                                    was "said" and "compared"}
 SECOND = "second_episode"          # the day's second episode: {"day", "topic", "slot", "at"}, or {"day", "why"}
 _OPEN = ("producing", "pending_approval", "approved", "regenerate")
 
@@ -85,23 +87,76 @@ def set_allowed(db: Any, most: str) -> None:
 def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
     """The nightly count of ready topics: two a day from TWO_FROM, one a day under ONE_UNDER, said when it changes."""
     from .notifications import say
-    from .topic_intake import state as intake
+    from .topic_intake import UNREADABLE, state as intake
     state, now = _setting(db, STATE), now or datetime.now(UTC)
     day = post_schedule.day_slots(now.astimezone(post_schedule.tz()).date())
     if state.get("allowed") == 1 or len(day) < 2:
         return
-    ready = sum(t.get("status") == "queued" and not t.get("hold") and intake(t).ready for t in db.list_all_topics())
-    before = state.get("two") is True
-    after = ready >= (ONE_UNDER if before else TWO_FROM)
-    db.set_setting(STATE, json.dumps({**state, "two": after, "ready": ready, "at": now.isoformat()}))
-    if after == before:
+    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
+    ready, unread = sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
+    if _setting(db, STATE).get("allowed") == 1:   # tapped while the topics were counted
         return
+    before = state.get("two") is True
+    # a record that could not be read tonight is no topic lost: two a day goes on until it can be
+    after = ready >= TWO_FROM or (before and ready + unread >= ONE_UNDER)
+    _change(db, two=after, ready=ready, at=now.isoformat())
+    if after == before:
+        if after:
+            _compare(db, notify, now)
+        return
+    _change(db, since=now.isoformat() if after else "")
     text = (f"🎬 <b>Two Reels a day from today</b>: {ready} topics are ready. It goes back to one a day under "
             f"{ONE_UNDER}." if after else
             f"🎬 <b>One Reel a day again</b>: {ready} topic{' is' if ready == 1 else 's are'} ready. Two a day come "
-            f"back at {TWO_FROM}. Nothing booked changes.")
+            f"back at {TWO_FROM}. Booked Reels keep their times.") + moved(db)
     say(notify, text, group="info", key="reels-per-day", replace=True,
         actions=[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}])
+
+
+def moved(db: Any) -> str:
+    """Said when one or two a day changes: the waiting carousels take other slots then ("": none waits)."""
+    n = sum(p["kind"] == "carousel" for p in db.list_scheduled_posts(("waiting",)))
+    who = "carousel moves" if n == 1 else "carousels move"
+    return f" {n} waiting {who} to other times: Slots shows them." if n else ""
+
+
+def _compare(db: Any, notify: Callable[..., Any], now: datetime) -> None:
+    """The project's rule: more often only while the reach of each post holds. After COMPARE_DAYS at two a day, once
+    and quietly, how reach and watch time compare with the days before, each Reel one day after it posted. It is for
+    you to read: nothing switches by it."""
+    from statistics import median
+
+    from . import audience
+    from .notifications import say
+    state = _setting(db, STATE)
+    since = post_schedule._parse(state.get("since"))
+    span = timedelta(days=COMPARE_DAYS)
+    if since is None or state.get("compared") == state["since"] or now < since + span + timedelta(days=2):
+        return
+    audience.ensure_schema(db)
+    posted = audience.published_at(db)
+    found: dict[tuple[str, bool], list[dict[str, Any]]] = {}
+    for run, platform, metrics in _query(db, "SELECT m.run_id, m.platform, m.metrics_json FROM audience_metrics m JOIN "
+                                         "runs r ON r.run_id = m.run_id WHERE m.snapshot = '1d' AND r.content_format = "
+                                         "'reel' AND m.platform IN ('instagram', 'facebook', 'youtube')"):
+        at = posted.get(run)
+        if at and since - span <= at < since + span:
+            found.setdefault((platform, at >= since), []).append(audience.measures(json.loads(metrics), None))
+    lines = []
+    for platform in ("instagram", "facebook", "youtube"):
+        parts = []
+        for key, name, unit in (("reach", "reach", ""), ("avg_s", "watched", " s")):
+            was, is_ = ([m[key] for m in found.get((platform, two), []) if m[key] is not None] for two in (False, True))
+            if len(was) >= COMPARE_FROM and len(is_) >= COMPARE_FROM:
+                before, after = (audience.compact(median(v), unit) for v in (was, is_))
+                parts.append(f"{name} {before} before, {after} now")
+        if parts:
+            lines.append(f"• {audience.PLATFORM_NAMES[platform]}: " + "; ".join(parts))
+    _change(db, compared=state["since"])
+    say(notify, f"🎬 <b>{COMPARE_DAYS} days at two Reels a day</b>, against the {COMPARE_DAYS} before. The middle "
+                "Reel, one day after it posted:\n\n" + ("\n".join(lines) or "Too few Reels were measured to compare.")
+        + "\n\nTwo a day is worth it only while each Reel's reach holds.", group="info", key="reels-compared",
+        silent=True, replace=True, actions=[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}])
 
 
 # ------------------------------------------------------------------ the slots
@@ -185,11 +240,11 @@ def plan_second(db: Any, notify: Callable[..., Any], quota: Callable[[], Any], n
     first = _query(db, "SELECT topic_id FROM runs WHERE created_at >= ?", (daily.isoformat(),))
     if now < daily or not first:
         return None
-    # An open review, and an approved Reel that is not booked yet (your Undo time, then its booking), each still need one
-    # of today's slots, and only one that a booking made after the Undo time still reaches; the last is the second's.
+    # An open review, and an approved Reel that is not booked yet (your Undo time, then its booking), each still need
+    # one of today's slots that a booking made after the Undo time still reaches; the last one is the second's.
     unbooked = [r[0] for r in _query(db, "SELECT a.topic_id FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE "
-                "a.decision = 'approved' AND r.status IN ('pending_approval', 'approved') AND NOT EXISTS (SELECT 1 FROM "
-                "scheduled_posts p WHERE p.run_id = a.run_id AND p.kind = 'reel')")]
+                "a.decision = 'approved' AND r.status IN ('pending_approval', 'approved') AND NOT EXISTS (SELECT 1 "
+                "FROM scheduled_posts p WHERE p.run_id = a.run_id AND p.kind = 'reel')")]
     bookable = now + timedelta(minutes=config.REVIEW_UNDO_MINUTES) + BOOKING_TIME
     free, held = [], {post_schedule.TWO_A_DAY, *_moments(db.list_scheduled_posts(("pending",)))}
     while slot := post_schedule.free_slot(today, bookable, held):
@@ -203,6 +258,9 @@ def plan_second(db: Any, notify: Callable[..., Any], quota: Callable[[], Any], n
     if slot - now < timedelta(minutes=config.RUN_DEADLINE_MINUTES) + REVIEW_TIME:
         return None
     why = _too_dear(db, quota, now)
+    unread = today.isoformat() if why is None else ""
+    if _setting(db, STATE).get("unread", "") != unread:
+        _change(db, unread=unread)
     if why is None:
         return None   # not known now: asked again at the next pass
     if why:
@@ -214,7 +272,8 @@ def plan_second(db: Any, notify: Callable[..., Any], quota: Callable[[], Any], n
         and due.astimezone(post_schedule.tz()).date() == today}
     topic = _topic(db, [t for t in (db.get_topic_by_id(o) for o in others if o) if t], slot)
     if not topic:
-        _skip(db, today, "no ready topic is of another region and theme than today's first Reel")
+        _skip(db, today, "no ready topic fits beside today's other Reels (it needs another region and theme, and a "
+                         "sensitive topic a clear day from another sensitive one)")
         return None
     return {"topic": topic["id"], "slot": slot.isoformat()}
 
@@ -226,7 +285,7 @@ def _skip(db: Any, today: date, why: str, notify: Callable[..., Any] | None = No
     said = f"{today:%Y-%m} {why.split(':')[0]}"
     if notify and state.get("said") != said:   # once a month for each cap; the screen says it every day
         from .notifications import say
-        db.set_setting(STATE, json.dumps({**state, "said": said}))
+        _change(db, said=said)
         say(notify, f"🎬 <b>No second episode for now</b>: {why}. The first one of each day goes on as usual.",
             group="info", key="second-episode", replace=True,
             actions=[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}])
@@ -289,7 +348,8 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
     if voice:
         each = _query(db, "SELECT COALESCE(SUM(units), 0) FROM media_usage WHERE provider LIKE 'elevenlabs%' AND "
                           "created_at >= ?", (since,))[0][0] / episodes
-        days = max(0, math.ceil((float(voice.get("resets") or 0) - now.timestamp()) / 86400))
+        resets = float(voice.get("resets") or now.timestamp() + 31 * 86400)   # not said: as far off as it can be
+        days = max(0, math.ceil((resets - now.timestamp()) / 86400))
         free = int(voice.get("limit") or 0) - int(voice.get("used") or 0)
         need = each * (A_DAY * days + MORE)
         if each and free < need:
@@ -312,6 +372,9 @@ def screen(db: Any) -> tuple[str, list[list[dict[str, str]]]]:
             lines.append(f"Last count: {state.get('ready')} ready ({show(state['at'], '%a %d %b %H:%M %Z')}).")
         if second.get("day") == _today(datetime.now(UTC)).isoformat() and second.get("why"):
             lines += ["", f"No second episode today: {second['why']}."]
+        elif state.get("unread") == _today(datetime.now(UTC)).isoformat():
+            lines += ["", "No second episode yet today: the voice plan cannot be read. It is asked again every 10 "
+                          "minutes."]
     row = [{"text": ("✅ " if most == n else "") + words, "callback_data": f"v2.reelset:{n}"}
            for n, words in ((1, "One a day"), (2, "Up to two"))]
     return "\n".join(lines), [row]

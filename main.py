@@ -718,7 +718,9 @@ class PipelineCoordinator:
             # rc92: the next one waits for its pictures, so the choice looks for them (it was started without any)
             from src import topic_intake
             choose = held or (next_t and not topic_intake.pictures(next_t["id"]).ready)
-            then = ("The next topic that can be made without research starts now." if held and next_t else
+            then = ("The day's second episode is not made; the next one starts with tomorrow's daily run."
+                    if cadence.is_second(self.db, tid) else
+                    "The next topic that can be made without research starts now." if held and next_t else
                     "The next topic whose pictures can be made ready starts now." if choose else
                     f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
                     if next_t and next_t["id"] != tid else "No other topic is ready to render now.")

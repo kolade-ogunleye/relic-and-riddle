@@ -5168,9 +5168,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
         if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
             from . import cadence
+            before = cadence.two(db)
             if command == "v2.reelset":
                 cadence.set_allowed(db, args.strip())
             text, buttons = cadence.screen(db)
+            if before and not cadence.two(db):
+                text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now

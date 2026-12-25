@@ -76,7 +76,7 @@ def test_two_a_day_starts_at_14_ready_topics_and_ends_under_7_each_said_once(sim
     assert seen == [False, False, True, True, True, True, False, False, False, True]
     said = [t for _, key, t in sim.said if key == "reels-per-day"]
     assert ["Two Reels" in t for t in said] == [True, False, True]
-    assert "only" not in said[1] and "6 topics are ready" in said[1] and "Nothing booked changes" in said[1]
+    assert "6 topics are ready" in said[1] and "Booked Reels keep their times" in said[1]
 
 
 def test_your_switch_holds_one_a_day_and_nothing_else(sim):
@@ -112,6 +112,70 @@ def test_posting_times_too_close_for_two_reels_keep_one_a_day(sim, monkeypatch):
     monkeypatch.setattr(config, "REEL_POST_TIMES", ["12:00", "13:00"])
     cadence.check(sim.db, sim._say)
     assert not cadence.two(sim.db) and ps.day_slots(DAY) == [ps.reel_time(DAY)]
+
+
+def test_a_night_whose_picture_records_cannot_be_read_does_not_end_two_a_day(sim, monkeypatch):
+    from src import topic_intake
+    cadence.check(sim.db, sim._say)
+    monkeypatch.setattr(topic_intake, "state", lambda t: topic_intake.Intake(topic_intake.UNREADABLE))
+    cadence.check(sim.db, sim._say)
+    assert cadence.two(sim.db) and len(sim.said) == 1
+    _two(sim, False)
+    cadence.check(sim.db, sim._say)
+    assert not cadence.two(sim.db)            # nor does it begin on what nobody could read
+
+
+def test_one_a_day_tapped_while_the_topics_are_counted_holds(sim, monkeypatch):
+    from src import topic_intake
+    count = topic_intake.state
+
+    def slow(t):
+        cadence.set_allowed(sim.db, "1")
+        return count(t)
+    monkeypatch.setattr(topic_intake, "state", slow)
+    cadence.check(sim.db, sim._say)
+    assert not cadence.two(sim.db) and cadence._setting(sim.db, cadence.STATE)["allowed"] == 1 and not sim.said
+
+
+def test_the_switch_says_that_waiting_carousels_move(sim):
+    first = _first(sim)
+    _approve(sim, first)
+    cadence.check(sim.db, sim._say)
+    assert "1 waiting carousel moves to other times" in sim.said[-1][2]
+    handler = control.make_command_handler(sim.db, lambda: None, lambda *a: "")
+    assert "1 waiting carousel moves" in handler("v2.reelset", "1")[0]
+    assert "waiting carousel" not in handler("v2.reelset", "1")[0]   # nothing changed this time
+
+
+def _measured(s, n, day, reach, seconds):
+    from src import audience
+    audience.ensure_schema(s.db)
+    when = (START + timedelta(days=day, hours=12)).astimezone(UTC).isoformat()
+    s.db.create_run(f"m{n}", f"t{40 + n}")
+    s.db.record_publication(f"t{40 + n}", f"m{n}", "upload-post:reel", "published", {})
+    with s.db._conn() as conn:
+        conn.execute("UPDATE publications SET created_at = ? WHERE run_id = ?", (when, f"m{n}"))
+        conn.execute("INSERT INTO audience_metrics (run_id, platform, snapshot, source, metrics_json, fetched_at) "
+                     "VALUES (?, 'instagram', '1d', 'test', ?, ?)",
+                     (f"m{n}", json.dumps({"reach": reach, "ig_reels_avg_watch_time": seconds * 1000}), when))
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_after_14_days_at_two_a_day_reach_and_watch_time_are_compared_once(sim, measured):
+    Clock.at = at(3)
+    cadence.check(sim.db, sim._say)
+    if measured:
+        for n in range(3):
+            _measured(sim, n, -5 - n, 900, 12)
+            _measured(sim, 10 + n, 2 + n, 600, 9)
+    for day in range(1, 25):
+        Clock.at = at(3, day=day)
+        cadence.check(sim.db, sim._say)
+        assert len(sim.said) == (1 if day < 16 else 2)
+    text = sim.said[-1][2]
+    assert ("Instagram: reach 900 before, 600 now; watched 12 s before, 9 s now" in text if measured else
+            "Too few Reels were measured" in text)
+    assert cadence.two(sim.db)                # it only tells
 
 
 # ------------------------------------------------------------------------------------------------ the slots
@@ -299,7 +363,8 @@ def test_the_second_topic_is_of_another_region_and_theme_and_never_a_second_sens
     monkeypatch.setattr(sim.db, "get_topic_by_id", lambda i: {**get(i), "sensitivity": ["deaths"]})
     assert rank({**other, "sensitivity": ["war"]}, other)["topic"] == ranked[1]["id"]
     assert rank(same_region) is None
-    assert "another region" in cadence.screen(sim.db)[0] and not sim.said   # shown, never a message
+    text = cadence.screen(sim.db)[0]
+    assert "another region and theme, and a sensitive topic a clear day" in text and not sim.said   # shown only
 
 
 def test_a_second_episode_without_facts_makes_no_third_topic(db, tmp_path, monkeypatch):
@@ -314,10 +379,13 @@ def test_a_second_episode_without_facts_makes_no_third_topic(db, tmp_path, monke
         raise FactStarvedTopicError("only 2 facts")
     monkeypatch.setattr(asset_pipeline, "first_ready", lambda topics, *a, **k: topics[0])
     monkeypatch.setattr(topic_intake, "pictures", lambda *a: topic_intake.Intake(topic_intake.IN))
+    said = []
+    monkeypatch.setattr(main, "_notice", lambda owner, text, **k: said.append(text))
     coordinator = _coordinator(db, tmp_path, monkeypatch, produce)
     cadence.claim(db, {"topic": "01_topic", "slot": et(19).isoformat()})
     assert coordinator.run_cycle("01_topic", dry_run=True, named=True)["status"] == "skipped"
     assert made == ["01_topic"]
+    assert "The day's second episode is not made" in said[-1] and "No other topic" not in said[-1]
     db.set_setting(cadence.SECOND, "{}")      # any other run goes on to the next topic, as before
     db.requeue_topic("01_topic")
     coordinator.run_cycle("01_topic", dry_run=True, named=True)
@@ -392,9 +460,12 @@ def test_the_voice_plan_is_counted_and_an_unreadable_one_is_asked_again(sim):
     _spent(sim, "media_usage", 1, 0, provider="elevenlabs-music", units=6000)   # 2,200 credits an episode
     plan = {"used": 0, "limit": 2200 * 14, "resets": (Clock.at + timedelta(days=10)).timestamp()}
     assert cadence.plan_second(sim.db, sim._say, lambda: None) is None and not sim.said
+    assert "the voice plan cannot be read" in cadence.screen(sim.db)[0]
     assert cadence.plan_second(sim.db, sim._say, lambda: plan)                  # 1.2 for each of ten days, and 2
     assert cadence.plan_second(sim.db, sim._say, lambda: {**plan, "used": 1}) is None
     assert "voice plan" in sim.said[0][2]
+    month = {**plan, "resets": None}          # no date given: a whole month is kept for
+    assert "of the 31 days" in cadence._too_dear(sim.db, lambda: month, Clock.at)
 
 
 def test_with_a_cap_and_no_record_of_costs_there_is_no_second_episode_yet(sim, monkeypatch):
@@ -426,9 +497,10 @@ def test_a_day_of_two_reels_has_two_carousels_between_them_and_one_facebook_grid
 
 @pytest.mark.parametrize("hours, slot", [(1.0, "15:30"), (4.5, "08:30")])
 def test_facebook_grids_go_on_when_only_one_reel_a_day_is_made(tmp_path, monkeypatch, hours, slot):
-    """Two a day is on, no second episode is made, and each Reel posts at 12:00 (approved at 09:00) or, approved late, at
-    19:00: its carousel then always takes the same slot of a later day, and that day's grid goes to Facebook."""
-    s = Sim(tmp_path / "s", monkeypatch.setattr, ready=40, sensitive=0, days=14, decide=lambda d, n: (hours, "approve"))
+    """Two a day is on, no second episode is made, and each Reel posts at 12:00 (approved at 09:00) or, approved late,
+    at 19:00: its carousel then always takes the same slot of a later day, and that day's grid goes to Facebook."""
+    s = Sim(tmp_path / "s", monkeypatch.setattr, ready=40, sensitive=0, days=14,
+            decide=lambda d, n: (hours, "approve"))
     monkeypatch.setattr(cadence, "plan_second", lambda *a, **k: None)
     try:
         s.run()

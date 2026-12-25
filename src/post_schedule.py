@@ -3,9 +3,10 @@ src/post_schedule.py
 ====================
 When each kind of post goes out (POST_TIMEZONE, US Eastern by default).
 
-  Reels      one a day, alternating between REEL_POST_TIMES (12:00 / 19:00)
-  Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together; to Instagram
-             and, on FACEBOOK_CAROUSEL_DAYS (unset: every carousel day), Facebook (carousel_platforms)
+  Reels      one a day, alternating between REEL_POST_TIMES (12:00 / 19:00); or two, one at each (src/cadence.py)
+  Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together; with two Reels a
+             day two of them, half-way between the Reels (carousel_pair); to Instagram and, on
+             FACEBOOK_CAROUSEL_DAYS (unset: every carousel day), Facebook (carousel_platforms)
   TikTok     TIKTOK_OFFSET_MINUTES after that day's Reel (its cross-post, QF-152), on the Reel's day
 
 All times are timezone-aware; the database stores them in UTC.

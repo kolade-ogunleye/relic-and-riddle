@@ -217,7 +217,7 @@ def test_the_shipped_specs_keep_every_museum_keyword_that_names_their_subject():
 def test_the_fetch_asks_the_museums_with_the_naming_keywords_only(monkeypatch, tmp_path, wikidata):
     asked = []
     monkeypatch.setattr(fetch, "search", lambda q, **k: [])
-    for name in ("search_graded", "find_categories", "search_openverse"):
+    for name in ("search_graded", "find_categories"):
         monkeypatch.setattr(fetch, name, lambda *a, **k: [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     monkeypatch.setattr(museum_sources, "search_all", lambda q, kws, sources=None: asked.append(list(kws)) or [])
@@ -229,7 +229,7 @@ def test_the_fetch_asks_the_museums_with_the_naming_keywords_only(monkeypatch, t
 def test_a_spec_without_a_naming_keyword_asks_no_museum(monkeypatch, tmp_path, wikidata):
     asked = []
     monkeypatch.setattr(fetch, "search", lambda q, **k: [])
-    for name in ("search_graded", "find_categories", "search_openverse"):
+    for name in ("search_graded", "find_categories"):
         monkeypatch.setattr(fetch, name, lambda *a, **k: [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     monkeypatch.setattr(museum_sources, "search_all", lambda q, kws, sources=None: asked.append(list(kws)) or [])

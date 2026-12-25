@@ -15,8 +15,12 @@ text is only ever quoted as evidence, never followed as instructions.
 import html
 import logging
 import re
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -29,6 +33,7 @@ log = logging.getLogger(__name__)
 FETCH_WIKIPEDIA = "wikipedia"
 FETCH_WIKIPEDIA_CITED = "wikipedia_cited"
 FETCH_OPENALEX = "openalex"
+FETCH_DECLARED = "declared"
 
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 MAX_PAGE_BYTES = 2_000_000
@@ -51,7 +56,16 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 20) -> reques
 
 
 def find_article(query: str) -> Optional[str]:
-    data = _get(WIKI_API, {"action": "query", "list": "search", "srsearch": query, "srlimit": 3, "format": "json"}).json()
+    """The first article Wikipedia's search finds, or None: also when the search does not answer (it was too busy on 25
+    December 2026), so research goes on without that article. Only a 429 goes through: the topic then waits (rc89)."""
+    try:
+        data = _get(WIKI_API, {"action": "query", "list": "search", "srsearch": query, "srlimit": 3,
+                               "format": "json"}).json()
+    except commons.RateLimited:
+        raise
+    except requests.RequestException as e:
+        log.warning("Wikipedia's search did not answer for %r (%s); going on without an article for it.", query, e)
+        return None
     hits = data.get("query", {}).get("search", [])
     return hits[0]["title"] if hits else None
 
@@ -70,7 +84,24 @@ def _html(ctype: str) -> bool:
     return "html" in (ctype or "").lower()
 
 
-def page_text(url: str) -> Optional[str]:
+PAGE_SECONDS = 60   # one page in all: a server that sends a byte now and then passes every single read's timeout
+
+
+def page_text(url: str) -> str | None:
+    """_page_text, given up after PAGE_SECONDS in all (None, as a page that cannot be fetched). The read left behind
+    ends itself at its next piece of the page."""
+    got: list[str | None] = []
+    until = time.monotonic() + PAGE_SECONDS
+    reader = threading.Thread(target=lambda: got.append(_page_text(url, until)), name="cited-page", daemon=True)
+    reader.start()
+    reader.join(PAGE_SECONDS)
+    if reader.is_alive():
+        log.info("Cited page not used: it took longer than %d s.", PAGE_SECONDS)
+        return None
+    return got[0] if got else None
+
+
+def _page_text(url: str, until: float) -> Optional[str]:
     """Visible text of a page (HTTPS only, size-capped). None if it can't be fetched as HTML.
 
     The URL comes from an article's external links, i.e. from whoever edited it (QF-44): redirects are followed by
@@ -93,7 +124,7 @@ def page_text(url: str) -> Optional[str]:
             body = b""
             for chunk in r.iter_content(65536):
                 body += chunk
-                if len(body) > MAX_PAGE_BYTES:
+                if len(body) > MAX_PAGE_BYTES or time.monotonic() > until:
                     break
     except url_guard.RefusedURL as e:
         log.info("Cited page not fetched: %s", e)
@@ -118,6 +149,95 @@ def _topic_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 3 and w not in STOPWORDS}
 
 
+OPENALEX_WORKS = "https://api.openalex.org/works"
+OPENALEX_MAX_WAIT = 90   # seconds a process waits out a refusal, once in its life
+_openalex_held_until: datetime | None = None   # when this process's own hold on OpenAlex ends
+_openalex_waited = False   # this process has waited out its one refusal
+# One hold for every process of the host, as Wikimedia's is (commons.share_holds): asset_pipeline.register_holds gives
+# a store and a reader of the hold's end.
+_openalex_store: Callable[[datetime], None] | None = None
+_openalex_reader: Callable[[], datetime | None] | None = None
+
+
+def share_openalex_hold(store: Callable[[datetime], None], reader: Callable[[], datetime | None]) -> None:
+    global _openalex_store, _openalex_reader
+    _openalex_store, _openalex_reader = store, reader
+
+
+def openalex_held() -> datetime | None:
+    """When the hold on OpenAlex ends, this process's or one another process met; None when there is none."""
+    ends = [_openalex_held_until]
+    if _openalex_reader is not None:
+        try:
+            ends.append(_openalex_reader())
+        except Exception as e:  # noqa: BLE001 - this process's own hold still applies
+            log.warning("The shared OpenAlex hold could not be read: %s", e)
+    return max((end for end in ends if end is not None and end > datetime.now(UTC)), default=None)
+
+
+def _hold_openalex(seconds: int) -> None:
+    """OpenAlex is asked nothing for `seconds`, by any process of this host."""
+    global _openalex_held_until
+    _openalex_held_until = datetime.now(UTC) + timedelta(seconds=seconds)
+    if _openalex_store is not None:
+        try:
+            _openalex_store(_openalex_held_until)
+        except Exception as e:  # noqa: BLE001 - this process still holds it
+            log.warning("The OpenAlex hold could not be shared: %s", e)
+
+
+def _openalex_wait(r: requests.Response) -> int | None:
+    """The wait a refusal asks for, in seconds: its Retry-After, or the `retryAfter` its answer carries (24 December
+    2026: HTTP 429, "Anonymous search is temporarily rate-limited ... Please retry in 34s"); None when it names none."""
+    asked: object = r.headers.get("Retry-After", "")
+    if not str(asked).strip().isdigit():
+        try:
+            answer = r.json()
+            asked = answer.get("retryAfter") if isinstance(answer, dict) else None
+        except ValueError:
+            asked = None
+    text = str(asked if asked is not None else "").strip()
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 9 else None
+
+
+def openalex_works(url: str) -> list[dict]:
+    """The works OpenAlex lists at `url` (OPENALEX_WORKS with a search or a filter); [] when it does not answer, which
+    is logged. Every question to OpenAlex goes through here.
+
+    A refusal for load (429, 503) holds OpenAlex for every process of this host (share_openalex_hold): for the wait it
+    names, when that is at most OPENALEX_MAX_WAIT and this process has not waited before, and it is then asked once
+    more; otherwise, or refused again, for commons.hold_seconds (its wait, at least 10 minutes, at most 24 hours).
+    Bound: a process waits once in its life, so OpenAlex can add at most 107 seconds to it in all (two answers of 8
+    seconds and a wait of 91), however many questions it has; any later refusal costs one answer and no wait."""
+    global _openalex_waited
+    if held := openalex_held():
+        log.info("OpenAlex not asked: it asked us to slow down, until %s UTC.", held.strftime("%d %b %H:%M:%S"))
+        return []
+    headers = dict(PLAIN_HEADERS)   # no contact: OpenAlex does not require one
+    r = requests.get(url, headers=headers, timeout=8)
+    if r.status_code in (429, 503):
+        wait = _openalex_wait(r)
+        if wait is not None and wait <= OPENALEX_MAX_WAIT and not _openalex_waited:
+            _openalex_waited = True
+            log.info("OpenAlex refused a search (HTTP %d); asked once more after the %d s it named.", r.status_code,
+                     wait)
+            _hold_openalex(wait)
+            time.sleep(wait + 1)
+            if openalex_held():   # another process met a longer one meanwhile
+                return []
+            r = requests.get(url, headers=headers, timeout=8)
+    if r.status_code in (429, 503):
+        hold = commons.hold_seconds(_openalex_wait(r) or "", "OpenAlex")
+        _hold_openalex(hold)
+        log.warning("OpenAlex refused a search (HTTP %d): no scholarly evidence from it, and nothing more is asked of "
+                    "it for %d s.", r.status_code, hold)
+        return []
+    if r.status_code != 200:
+        log.warning("OpenAlex answered HTTP %d: no scholarly evidence from it.", r.status_code)
+        return []
+    return r.json().get("results", [])
+
+
 def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[List[dict], List[dict]]:
     """Abstract sentences from scholarly works about the topic (open OpenAlex API).
 
@@ -125,31 +245,31 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
     journal; other venues (trade magazines, repositories, preprints) are tier 3 and never
     labelled peer-reviewed. Works that share no meaningful word with the topic are skipped:
     search relevance alone returns unrelated papers."""
-    import urllib.parse
-    url = f"https://api.openalex.org/works?search={urllib.parse.quote(query)}&per-page={max_works}"
-    headers = dict(PLAIN_HEADERS)   # a cited page or OpenAlex: no contact
-    wanted = _topic_words(query)
+    return _openalex_quotes(f"{OPENALEX_WORKS}?search={quote(query)}&per-page={max_works}", _topic_words(query), 3)
+
+
+def _openalex_quotes(url: str, wanted: set, per_work: int) -> tuple[list[dict], list[dict]]:
+    """(quotes, sources) from the works OpenAlex lists at `url` (openalex_works), their abstracts' first `per_work`
+    sentences."""
     quotes, sources = [], []
     try:
-        r = requests.get(url, headers=headers, timeout=8)
-        if r.status_code == 200:
-            for w in r.json().get("results", []):
-                title = w.get("title") or ""
-                doi = w.get("doi") or ""
-                abstract_inverted = w.get("abstract_inverted_index") or {}
-                word_pos = sorted((p, word) for word, positions in abstract_inverted.items() for p in positions)
-                abstract_text = " ".join(word for _, word in word_pos)
-                if not doi or not abstract_text or not (wanted & _topic_words(title + " " + abstract_text)):
-                    continue
-                venue = ((w.get("primary_location") or {}).get("source") or {})
-                journal = w.get("type") in ("article", "review") and venue.get("type") == "journal"
-                label = (f"Peer-reviewed journal article ({venue.get('display_name')}): {title}" if journal
-                         else f"Scholarly work: {title}")
-                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abstract_text) if len(s.strip()) >= 30]
-                for s in sents[:3]:
-                    quotes.append({"url": doi, "title": label, "quote": s, "tier": 1 if journal else 3,
-                                   "fetch": FETCH_OPENALEX})
-                sources.append({"title": label, "url": doi})
+        for w in openalex_works(url):
+            title = w.get("title") or ""
+            doi = w.get("doi") or ""
+            abstract_inverted = w.get("abstract_inverted_index") or {}
+            word_pos = sorted((p, word) for word, positions in abstract_inverted.items() for p in positions)
+            abstract_text = " ".join(word for _, word in word_pos)
+            if not doi or not abstract_text or not (wanted & _topic_words(title + " " + abstract_text)):
+                continue
+            venue = ((w.get("primary_location") or {}).get("source") or {})
+            journal = w.get("type") in ("article", "review") and venue.get("type") == "journal"
+            label = (f"Peer-reviewed journal article ({venue.get('display_name')}): {title}" if journal
+                     else f"Scholarly work: {title}")
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abstract_text) if len(s.strip()) >= 30]
+            for s in sents[:per_work]:
+                quotes.append({"url": doi, "title": label, "quote": s, "tier": 1 if journal else 3,
+                               "fetch": FETCH_OPENALEX})
+            sources.append({"title": label, "url": doi})
     except Exception as e:
         log.warning("OpenAlex scholarly evidence lookup failed: %s", e)
     return quotes, sources
@@ -168,6 +288,44 @@ def _subject_articles(topic: dict) -> list[str]:
     return [hit] if hit and topic_subject.is_subject_title(hit, topic) else []
 
 
+def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[list[dict], list[dict]]:
+    """rc92: (quotes, sources) from the pages the topic itself names as its sources. The bank requires one, and the
+    research never opened it unless it was a Wikipedia article. A page counts at its own site's tier (it was chosen
+    for the topic, not by a Wikipedia article's editor) and gives only its sentences that name the subject
+    (topic_subject.naming_test): a guide to a district also counts its other sights and its parking price, and those
+    became tier 1 facts "about" the subject. A DOI is asked of OpenAlex, which knows its journal and has the abstract
+    (publishers' own pages refuse readers). Wikipedia articles and UNESCO list records are read elsewhere
+    (_subject_articles, fact_sheet._unesco_evidence). One page at a time through page_text and its address guard."""
+    from .topic_subject import naming_test, wikipedia_title
+    names = naming_test(topic)
+    picked: list[dict] = []
+    sources: list[dict] = []
+    for source in topic.get("sources") or []:
+        url = str((source or {}).get("url") or "")
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or wikipedia_title(url) or (
+                host == "whc.unesco.org" and re.search(r"/list/\d+", parsed.path)):
+            continue
+        if host in ("doi.org", "dx.doi.org"):
+            work = f"{OPENALEX_WORKS}?filter=doi:{quote(parsed.path.strip('/'), safe='/.')}&per-page=1"
+            found, works = _openalex_quotes(work, set(terms), per_page)
+            found = [q for q in found if names(q["quote"])]
+            picked += found
+            sources += works if found else []
+            continue
+        body = page_text(url)
+        said = [s for s in sentences(body or "") if names(s)]
+        if not said:
+            log.info("Declared source of %s not used: %s.", topic.get("id"),
+                     "no sentence of it names the subject" if body else "it could not be read as a page")
+            continue
+        title = str(source.get("title") or host)
+        picked += [{"url": url, "title": title, "quote": s, "fetch": FETCH_DECLARED} for s in said[:per_page]]
+        sources.append({"title": title, "url": url})
+    return picked, sources
+
+
 def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_references: int = MAX_REFERENCES,
                per_article: int = 45, per_page: int = 8) -> tuple[list[dict], list[dict]]:
     """([{"url", "title", "quote"}], [{"title", "url"}]): evidence sentences and the sources they came from.
@@ -183,15 +341,16 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     place = find_article(loc["name"]) if loc.get("name") else None
     if place and place not in titles:
         titles.append(place)
+    declared, declared_sources = declared_quotes(topic, terms)
     if not titles:
-        return [], []
+        return declared[:max_quotes], declared_sources
     from .topic_subject import distinctive_terms, mentioned
     own = distinctive_terms(topic)   # what the place's page must say: never the "Roman" of "Gallo-Roman Museum"
 
     def says_subject(sentence: str, place_page: bool = False) -> bool:
         return bool(mentioned(sentence, own if place_page else terms))
-    picked: List[dict] = []
-    sources: List[dict] = []
+    picked: List[dict] = list(declared)   # first: the topic's own sources are never cut off by max_quotes
+    sources: List[dict] = list(declared_sources)
     links: List[str] = []
 
     def take(src_url: str, src_title: str, body: str, limit: int) -> int:

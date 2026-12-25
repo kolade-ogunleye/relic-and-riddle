@@ -622,7 +622,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                     item.query, lambda: commons.topic_anchor(topic, elsewhere, photos=_pool_records(topic),
                                                              aliases=_other_names(topic)),
                     list(item.keywords), limit=30, max_wait=60)
-            except commons.RateLimited as e:   # rc89: held; the museums below are still asked
+            except requests.RequestException as e:   # held (rc89), too busy (rc92): the museums below are still asked
                 log.info("Beat %d: Commons not searched (%s).", item.beat, e)
                 results, tried = [], []
             broad = (getattr(item, "broad", None) or "").strip()
@@ -633,7 +633,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                 have = {r.get("pageid") or r.get("title") for r in results if isinstance(r, dict)}
                 try:
                     broader = commons.search(broad, limit=30, max_wait=60)
-                except commons.RateLimited:   # held, as above
+                except requests.RequestException:   # as above
                     broader = []
                 extra = [r for r in broader
                          if not isinstance(r, dict) or (r.get("pageid") or r.get("title")) not in have]

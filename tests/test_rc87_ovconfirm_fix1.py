@@ -66,17 +66,6 @@ def test_f1_a_page_named_by_title_is_compared_the_same_way(monkeypatch):
     assert museums.reconfirm_openverse([record])["confirmed"] == 1 and record["license_verified_at"]
 
 
-@pytest.mark.parametrize("link", ["https://commons.wikimedia.org/wiki/File:Site_view_1.jpg",
-                                  "https://commons.wikimedia.org/w/index.php?curid=1001"])
-def test_f1_a_new_search_still_compares_the_whole_address(monkeypatch, link):
-    # must not change (green before this round too): a search result is held to the address its source states, whole
-    Commons(monkeypatch, [api_page(1, "CC BY 4.0")])
-    item = {"foreign_landing_url": link, "url": file_url("Site_view_1.jpg")}
-    assert museums._verify_openverse_source(item) is None
-    whole = {**item, "url": file_url("Site_view_1.jpg") + API_QUERY}
-    assert museums._verify_openverse_source(whole)["license"] == "CC BY 4.0"
-
-
 def test_f1_one_stripping_for_the_line_search_and_the_re_confirm():
     from src import beat_images
     row = {"title": "T", "source_url": "https://example.org/page",
@@ -501,9 +490,8 @@ def test_f5_a_photo_another_rights_check_still_holds_is_not_counted_and_keeps_th
 
 def test_f5_photos_that_could_not_be_checked_are_said_so(monkeypatch, capsys, tmp_path):
     from tests.test_rc87_ovconfirm_job import save_set
-    monkeypatch.setattr(config, "FLICKR_API_KEY", "", raising=False)
-    monkeypatch.setattr(museums, "_get", lambda *a, **k: pytest.fail("nothing can be asked without a key"))
-    images = [held(1, "CC BY 2.0", source_url="https://www.flickr.com/photos/someone/123/",     # no key
+    monkeypatch.setattr(museums, "_get", lambda *a, **k: pytest.fail("only Commons is asked"))
+    images = [held(1, "CC BY 2.0", source_url="https://www.flickr.com/photos/someone/123/",     # another site
                    download_url="https://live.staticflickr.com/12/123_secret.jpg"),
               held(2, source_url="https://photos.example.org/item/2"),                           # another aggregator
               held(3, download_url=file_url("Site_view_3_(cropped).jpg")),                       # another address

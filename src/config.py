@@ -304,19 +304,11 @@ GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 # monthly cap in USD (0 = never): light = photo review and sound plan; heavy = writing and fact checks.
 PAID_FALLBACK_LIGHT_MONTHLY_USD = float(os.getenv("PAID_FALLBACK_LIGHT_MONTHLY_USD") or 0)
 PAID_FALLBACK_HEAVY_MONTHLY_USD = float(os.getenv("PAID_FALLBACK_HEAVY_MONTHLY_USD") or 0)
-SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()  # api.data.gov key (free); masked in logs
-# Europeana (European museums, libraries and archives; free key from pro.europeana.eu). Unset: the source is off
-# (the public demo key is for trying the API, not for a pipeline). Masked in logs.
+# The keys of photo sources removed in rc92 (the Smithsonian, Europeana, Flickr): nothing uses them. Read only so that
+# a log line never shows one while an environment's .env still holds it (ops.SecretMasker).
+SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()
 EUROPEANA_API_KEY = (os.getenv("EUROPEANA_API_KEY") or "").strip()
-# rc88 (lander ruling R1, named in fix round 2): what kind of key EUROPEANA_API_KEY is. "project" (its terms allow
-# production use) lets the automated nightly intake (the documentary's photo refresh and film search) ask Europeana;
-# "personal" (the default, and any other value) keeps it to archive.org and the other sources. The operator's own
-# Fetch and Find film, and a run's line search, use the key as before.
-EUROPEANA_KEY_KIND = (os.getenv("EUROPEANA_KEY_KIND") or "personal").strip().lower()
-
-
-def europeana_project_key() -> bool:
-    return EUROPEANA_KEY_KIND == "project"
+FLICKR_API_KEY = (os.getenv("FLICKR_API_KEY") or "").strip()
 # Archive film is often a whole reel (Prelinger's "Father Nile (Egypt)", 1931: 86 MB); only a 6 s segment is kept
 ARCHIVE_FILM_MAX_MB = max(20, int(os.getenv("ARCHIVE_FILM_MAX_MB") or 250))
 # Wikimedia's User-Agent policy: a contact (URL or email) for the bot, or requests may be throttled/blocked.
@@ -580,18 +572,9 @@ POST_SCHEDULING = os.getenv("POST_SCHEDULING", "true").lower() in ("true", "1", 
 REEL_POST_TIMES = [t.strip() for t in os.getenv("REEL_POST_TIMES", "12:00,19:00").split(",") if t.strip()]
 # Topic bank editorial policy (QF-73). A topic with a "sensitivity" list (deaths, human remains, war, living sacred
 # practice...) is never published within SENSITIVE_TOPIC_GAP_DAYS audience-calendar days (POST_TIMEZONE) of another
-# sensitive topic: 1 keeps at least one clear day between them. Nightly at TOPIC_PROPOSAL_TIME (DEFAULT_TIMEZONE),
-# when fewer than TOPIC_QUEUE_FLOOR topics are queued, research proposes TOPIC_NIGHTLY_PROPOSALS ideas for your
-# Add (existing provider budgets; nothing joins the bank without you). The bank lint refuses a region group holding
+# sensitive topic: 1 keeps at least one clear day between them. The bank lint refuses a region group holding
 # more than TOPIC_REGION_MAX_SHARE of the topics.
 SENSITIVE_TOPIC_GAP_DAYS = max(1, int(os.getenv("SENSITIVE_TOPIC_GAP_DAYS") or 1))
-TOPIC_QUEUE_FLOOR = max(0, int(os.getenv("TOPIC_QUEUE_FLOOR") or 14))
-TOPIC_NIGHTLY_PROPOSALS = max(1, int(os.getenv("TOPIC_NIGHTLY_PROPOSALS") or 3))
-TOPIC_PROPOSAL_TIME = os.getenv("TOPIC_PROPOSAL_TIME", "03:30")
-# The nightly research starts at most this many times per calendar week (ISO week, DEFAULT_TIMEZONE): 1 is the
-# weekly run it replaced, so research spend does not rise (QF-73). Research you start yourself is not counted.
-# Raising it raises spend: the operator's decision. 0 turns the nightly research off.
-TOPIC_RESEARCH_RUNS_PER_WEEK = max(0, int(os.getenv("TOPIC_RESEARCH_RUNS_PER_WEEK") or 1))
 TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
 # Anniversary calendar (src/anniversaries.py): a topic whose verified anniversary falls this many audience-calendar
 # days ahead (POST_TIMEZONE) is made first, so its Reel is reviewed and booked for the day itself.
@@ -1021,15 +1004,6 @@ BACKUP_STATUS_FILE = BASE_DIR / (os.getenv("BACKUP_STATUS_FILE") or "data/backup
 # The fallback cascade under a line no photo shows (src/scene_planner.fit_to_lines, src/picture_coverage.py).
 PICTURE_CASCADE = os.getenv("PICTURE_CASCADE", "true").lower() in ("true", "1", "yes")
 DETAIL_CROP_MIN_WIDTH = int(os.getenv("DETAIL_CROP_MIN_WIDTH", "600"))  # px of the source a punch-in keeps, at least
-# Topic image gate: distinct approved authoritative photos a topic needs before it is produced ahead of others.
-TOPIC_MIN_AUTHORITATIVE_IMAGES = int(os.getenv("TOPIC_MIN_AUTHORITATIVE_IMAGES", "8"))
-# Further open-access sources (src/museum_sources.py). Openverse and the Art Institute are off by default: their API
-# parameters could not be checked against the official documentation from the development container (2026-11-02);
-# enable after a live check. The Library of Congress is on by default (operator decision 2026-11-03; off until then).
-MUSEUM_OPENVERSE_ENABLED = os.getenv("MUSEUM_OPENVERSE_ENABLED", "false").lower() in ("true", "1", "yes")
-FLICKR_API_KEY = os.getenv("FLICKR_API_KEY", "")  # optional; verifies Openverse Flickr results at their source
-MUSEUM_LOC_ENABLED = os.getenv("MUSEUM_LOC_ENABLED", "true").lower() in ("true", "1", "yes")
-MUSEUM_ARTIC_ENABLED = os.getenv("MUSEUM_ARTIC_ENABLED", "false").lower() in ("true", "1", "yes")
 # <<< Picture coverage ------------------------------------------------------------------------------------------
 
 # >>> Illustration tier (2026-11-02): labelled illustrations for lines no authoritative photo shows -----------------

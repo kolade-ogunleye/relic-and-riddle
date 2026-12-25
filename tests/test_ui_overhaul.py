@@ -83,7 +83,7 @@ def test_poll_once_rbac_audit_logging(tmp_path, monkeypatch):
     assert logs[0]["user_id"] == "123"
 
 
-def test_queue_readiness_badges_and_render_button(tmp_path):
+def test_queue_readiness_badges_and_render_button(tmp_path, proven_facts):
     bank_file = tmp_path / "topic_bank.json"
     bank_file.write_text(json.dumps({"topics": [
         {"id": "01_ready", "title": "Ready Topic", "hook": "h1", "location": {"name": "L1", "country": "C1"}},
@@ -95,27 +95,10 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
     assets_dir = tmp_path / "assets"
     assets_dir.mkdir()
 
-    # Topic 1: Ready to Render (reviewed=True, enough distinct usable photos: QF-58's floor is
-    # config.MIN_SCENE_IMAGES distinct photos that show the topic)
-    from src import config
-    d1 = assets_dir / "01_ready"
-    d1.mkdir()
-    from src.credits import save_credits
-    n_ready = max(6, config.MIN_SCENE_IMAGES)
-    ok = {"shows_topic": "yes", "usable": True, "safe": True, "quality": 3, "depiction": "original"}
-    imgs1 = [{"file": f"img{i}.jpg", "title": f"T{i}", "license": "CC0",
-              "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": dict(ok)}
-             for i in range(n_ready)]
-    for i in range(n_ready):
-        (d1 / f"img{i}.jpg").write_text(f"dummy {i}")
-    save_credits(d1, {"reviewed": True, "images": imgs1})
-
-    # Topic 2: Needs Image Review (reviewed=False, 6 images)
-    d2 = assets_dir / "02_review"
-    d2.mkdir()
-    for i in range(6):
-        (d2 / f"img{i}.jpg").write_text("dummy")
-    save_credits(d2, {"reviewed": False, "images": imgs1})
+    # rc92: real pictures, as the Queue counts what the video can open (these were text files named .jpg)
+    from test_r3_fixes_b import _photo_set
+    _photo_set(assets_dir / "01_ready", 9)
+    _photo_set(assets_dir / "02_review", 6, reviewed=False)
 
     # Topic 3 has no assets yet (Script Ready)
 
@@ -125,8 +108,8 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
 
     q_res = h("queue", "")
     assert "🟢 Ready to render" in q_res
-    assert "🟡 Needs image review" in q_res
-    assert "🔵 Script Ready" in q_res
+    assert "⏳ Has 6, needs at least 9 usable pictures" in q_res
+    assert "⏳ Pictures not looked for yet" in q_res
 
     # One-tap render #1 button triggers render
     qrender_res, q_buttons = h("qrender", "01_ready")   # the queue comes back with its buttons

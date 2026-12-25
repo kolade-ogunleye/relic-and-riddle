@@ -120,10 +120,8 @@ def _picks(coord, monkeypatch):
     """The production daily slot's selection (run_cycle with no topic named: ranked_topics, then the first topic
     with a usable photo pool); returns the topics its runs were made of."""
     import src.asset_pipeline as assets
-    import src.topic_engine as topics
     made = []
     monkeypatch.setattr(assets, "first_ready", lambda ranked, skipped=None: ranked[0] if ranked else None)
-    monkeypatch.setattr(topics, "demote_thin", lambda ranked: (ranked, []))
 
     def produce(topic, run_id, *a, **k):
         made.append(topic["id"])

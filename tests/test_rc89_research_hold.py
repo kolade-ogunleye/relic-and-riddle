@@ -14,7 +14,7 @@ import pytest
 from tests.test_rc_llmfail_2026_12_07 import _coordinator
 
 import main
-from src import asset_pipeline, commons, config, control, fact_sheet, free_llm, notifications, topic_engine
+from src import asset_pipeline, commons, config, control, fact_sheet, free_llm, notifications, topic_intake
 from src.local_time import until_words
 
 A, B = "01_topic", "02_topic"
@@ -28,7 +28,9 @@ def held(db, tmp_path, monkeypatch):
     monkeypatch.setattr(free_llm, "enabled", lambda: True)
     monkeypatch.setattr("src.script_engine._ready", lambda: True)
     monkeypatch.setattr(ap, "first_ready", lambda ranked, skipped=None: next(iter(ranked), None))
-    monkeypatch.setattr(topic_engine, "demote_thin", lambda ranked: (ranked, []))
+    ready = topic_intake.Intake(topic_intake.IN, 9, 9)   # both in the queue: what is tested is the hold's own order
+    monkeypatch.setattr(topic_intake, "pictures", lambda tid, assets_dir=None: ready)
+    monkeypatch.setattr(topic_intake, "state", lambda topic, *a, **k: ready)
     monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
     with db._conn() as conn:
         conn.execute("UPDATE topics SET status = 'published' WHERE id NOT IN (?, ?)", (A, B))
@@ -448,7 +450,8 @@ def test_a_batch_stops_with_one_item_that_says_until_when(held, db):
 @pytest.mark.parametrize("running", [True, False])
 def test_the_nightly_prebuild_is_one_log_line_and_no_item(held, db, monkeypatch, caplog, running):
     held.saved.clear()
-    monkeypatch.setattr(main, "prebuild_candidates", lambda db_, n: [db.get_topic_by_id(A), db.get_topic_by_id(B)])
+    monkeypatch.setattr(main, "prebuild_candidates", lambda db_, n, waiting=0: [
+        db.get_topic_by_id(A), db.get_topic_by_id(B)])
     if running:
         held.hold(24)
     with caplog.at_level("INFO"):

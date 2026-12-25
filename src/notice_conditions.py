@@ -61,7 +61,7 @@ def current(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)),
-                       (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "photos")),
+                       (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "low-queue")),
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
@@ -208,18 +208,18 @@ def _queue(db) -> list[dict[str, Any]]:
                     "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
                                 else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
                     + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
+        out.append({"key": PREFIX + "low-queue", "keep": True})   # neither ended nor rung by it
     elif queued:
-        ready_sets = control.ready_pools(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
-        if ready_sets is None:   # still being counted (QF-115): the item stays as it was until they are
-            out.append({"key": PREFIX + "photos", "keep": True})
-        elif ready_sets < len(queued) and ready_sets < 3:
-            # the ready ones production will not pick now are said (r5): never read as startable
-            held = control.held_ready(db, queued, db.topic_holds(), startable=False)
-            said = f"; {held} of them {'is' if held == 1 else 'are'} held (Queue says why)." if held else "."
-            body = f"Only {ready_sets} of {len(queued)} queued topics have photos ready{said}"
-            out.append({"key": PREFIX + "photos", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo sets not ready",
-                        "subject": "", "body": body,
-                        "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}]})
+        states = control.intakes(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
+        if states is None:   # still being counted (QF-115): the item stays as it was until they are
+            out.append({"key": PREFIX + "low-queue", "keep": True})
+        elif low := control.low_queue(db, states, db.topic_holds()):
+            # rc92: the one message about the queue, while there is time; no waiting topic has one of its own
+            out.append({"key": PREFIX + "low-queue", "section": notes.NEEDS, "emoji": "📋",
+                        "title": "The queue is running empty", "subject": "", "count": 1,
+                        "body": low + " One episode is made a day. Queue says what each waiting topic needs.",
+                        "actions": [{"text": "📋 Queue", "callback_data": "qrefresh:"},
+                                    {"text": "💡 Ideas", "callback_data": "cideas:"}]})
     return out
 
 
@@ -493,12 +493,13 @@ _EVENT_PATTERNS = ("not-ready:%", "gate:%", "autoapprove-illustration:%", "autoa
                    "missed:%", notes.VERSION_WAIT + "%")
 _DECIDED_OUT = (None, "", "pending", "timeout")   # an approval still waiting: a timed-out review waits too (QF-70)
 _IN_REVIEW = ("producing", "pending_approval", "timeout")   # a run on its way to, or in, its review
-_EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped")
+_EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped")
 
 
 def resolve_events(db) -> int:
     """Closes the open event items whose cause is gone: a topic's "not started" once its photo set is ready, the
-    nightly "Photo sets not ready" once every set it named is, "No topic is ready" and "Today's run was skipped" once
+    nightly "Photo sets not ready" and "Topics moved back" of a release before rc92,
+    "No topic is ready" and "Today's run was skipped" once
     the selector picks a topic whose photo set is ready, a run's release-gate block once the run is no longer stopped,
     an auto-approve refusal once its review is decided (never a timeout) or the run left review, an unlicensed-voice
     block once the run left it, and a run's "booked later" (missed:<run>) once its Reel is no longer booked (posted,
@@ -511,7 +512,7 @@ def resolve_events(db) -> int:
             (*_EVENT_PATTERNS, *_EVENT_KEYS))]
     gone: list[str] = []
     topics = {t["id"]: t for t in db.list_all_topics()} if any(
-        k.startswith("not-ready:") or k == "photos-not-ready" for k in open_keys) else {}
+        k.startswith("not-ready:") for k in open_keys) else {}
 
     def ready(ids: list[str]) -> bool:
         named = [topics[i] for i in ids if i in topics]
@@ -528,11 +529,8 @@ def resolve_events(db) -> int:
                 emoji, title, subject, body = notes.parse(not_ready_text(topics[ref], not_ready_reason(ref)))
                 notes.post(db, item["section"], key, title, body, emoji=emoji, subject=subject,
                            actions=NOT_READY_ACTIONS, replace=True, ring=False, keep_time=True)
-        elif key == "photos-not-ready":
-            try:
-                done = ready([str(i) for i in json.loads(db.get_setting("photos-not-ready-topics") or "[]")])
-            except (TypeError, ValueError):
-                done = False
+        elif key in ("photos-not-ready", "photos-moved-back"):
+            done = True   # rc92: no longer sent (a waiting topic is on Queue); one from before the update closes
         elif key in ("queue-empty", "run-skipped"):
             try:   # the selector's own answer (QF-194); a refusal (QueueEmpty) or a failed read keeps the item
                 ranked = db.ranked_topics()

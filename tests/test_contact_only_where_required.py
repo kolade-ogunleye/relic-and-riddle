@@ -24,7 +24,7 @@ def test_wikimedia_hosts_get_the_contact(commons, url):
     assert CONTACT in commons.headers_for(url)["User-Agent"]
 
 
-@pytest.mark.parametrize("url", ["https://api.europeana.eu/record/v2/search.json", "https://collectionapi.metmuseum.org/x",
+@pytest.mark.parametrize("url", ["https://collectionapi.metmuseum.org/x",
                                  "https://images-api.nasa.gov/search", "https://api.openalex.org/works",
                                  "https://www.loc.gov/photos/", "https://notwikimedia.org/x", "https://wikimedia.org.evil.example/x",
                                  "https://live.staticflickr.com/a.jpg", "", "not a url"])
@@ -35,7 +35,7 @@ def test_other_hosts_get_no_contact(commons, url):
 
 def test_museum_sources_send_no_contact(monkeypatch):
     from src import commons, museum_sources
-    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Smithsonian, Europeana, LoC, Openverse, AIC
+    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # The Met
     sent = {}
 
     class Reply:
@@ -51,8 +51,8 @@ def test_museum_sources_send_no_contact(monkeypatch):
 
     monkeypatch.setattr(museum_sources.requests, "get", fake_get)
     monkeypatch.setattr(museum_sources, "PAUSE", 0)
-    museum_sources._get("https://api.europeana.eu/record/v2/search.json", headers={"X-Api-Key": "k"})
-    assert sent["headers"]["User-Agent"] == commons.PLAIN_HEADERS["User-Agent"] and sent["headers"]["X-Api-Key"] == "k"
+    museum_sources._get("https://collectionapi.metmuseum.org/x")
+    assert sent["headers"]["User-Agent"] == commons.PLAIN_HEADERS["User-Agent"]
 
 
 def test_archive_org_gets_no_contact():
@@ -80,8 +80,7 @@ class _Stop:
 
 @pytest.mark.parametrize("url,provider", [("https://images.metmuseum.org/x.jpg", "met"),
                                           ("https://images-assets.nasa.gov/x.jpg", "nasa"),
-                                          ("https://live.staticflickr.com/x.jpg", "openverse"),
-                                          ("https://tile.loc.gov/x.jpg", "loc")])
+                                          ("https://live.staticflickr.com/x.jpg", "openverse")])
 def test_image_downloads_from_museum_hosts_send_no_contact(commons, monkeypatch, tmp_path, url, provider):
     # Review of 3d24ef05 (S1): the photo download path (download_jpeg -> _get) sent the contact to every host.
     sent = []

@@ -2,14 +2,12 @@
 src/archive_film.py
 ===================
 Real archive film for a topic, found where its rights are stated, held for the operator's approval
-(operator, 2026-10-28: Archive.org and Europeana as footage sources; real film over AI motion).
+(operator, 2026-10-28: Archive.org as a footage source; real film over AI motion).
 
   - Internet Archive: films whose own record carries an explicit open licence (public domain mark, CC0, CC BY;
     never CC BY-SA: footage.clip_licence_problem). A collection is never enough: Prelinger's rights
     page says "While some Prelinger films are in the public domain, many are not". Broadcast captures
     (tvarchive, tvnews) are never taken.
-  - Europeana: video whose holder's rights statement is open and whose record links to a file, not a viewing
-    page (most Europeana video is in copyright or educational-only: ERT's Antikythera films are InC-EDU).
 
 Found films are downloaded (HTTPS from the archive's own hosts, size-capped) into assets/<topic>/footage/pending/
 with a still and their rights record. Nothing is used until the operator sends a choice from its film sheet. Approved
@@ -35,7 +33,7 @@ from . import config
 from .atomic_files import write_json
 from .commons import hold_seconds
 from .credits import KEPT_UNDO_HOURS, license_allowed, normalize, sha256_file
-from .museum_sources import europeana_search, open_licence
+from .museum_sources import open_licence
 from .publication_lock import publication_lock
 
 log = logging.getLogger(__name__)
@@ -67,8 +65,8 @@ RESERVED_STEMS = {"decisions", "reversals", "pending", "curated_footage", DROPPE
 
 
 # rc88: after archive.org answers 429, this process asks it nothing more for a while (commons.hold_seconds: at least
-# RATE_LIMIT_HOLD, or its Retry-After, capped): the search stops there, and the next query, film or nightly topic does
-# not go round it.
+# RATE_LIMIT_HOLD, or its Retry-After, capped): the search stops there, and the next query or film does not
+# go round it.
 _held_until = 0.0   # time.monotonic() the hold ends
 
 
@@ -152,14 +150,6 @@ def archive_candidates(query: str, keywords: List[str], limit: int = 6) -> Tuple
     return usable, ask
 
 
-def europeana_candidates(query: str, keywords: List[str]) -> List[dict]:
-    out = []
-    for c in europeana_search(query, limit=6, media_type="VIDEO"):
-        if license_allowed(c.get("license", ""), False) and _relevant(f"{c['title']} {c['description']}", keywords):
-            out.append({**c, "provider": "europeana", "id": "eu-" + re.sub(r"\W+", "-", c["source_url"])[-60:]})
-    return out
-
-
 def _decisions(folder: Path) -> dict:
     try:
         return json.loads((folder / DECISIONS).read_text(encoding="utf-8"))
@@ -182,7 +172,7 @@ def _offer(folder: Path, cand: dict) -> dict | None:
     with tempfile.TemporaryDirectory(dir=pending) as stage:
         clip = Path(stage) / "film.mp4"
         try:
-            download(cand["download_url"], "archive" if cand["provider"] == "archive.org" else "europeana", clip,
+            download(cand["download_url"], "archive", clip,
                      max_bytes=config.ARCHIVE_FILM_MAX_MB * 1_000_000)
             info = probe(clip)
             at = max(1.0, info["duration"] * 0.35)
@@ -211,18 +201,10 @@ def _offer(folder: Path, cand: dict) -> dict | None:
         return record
 
 
-def pending_mb(assets_dir: Path, topic_id: str) -> float:
-    """What the topic's films waiting for a choice take on disk (MB: each segment, its still and record)."""
-    folder = Path(assets_dir) / topic_id / "footage" / PENDING
-    return sum(p.stat().st_size for p in folder.iterdir() if p.is_file()) / 1e6 if folder.is_dir() else 0.0
-
-
-def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clips: int = 4,
-         europeana: bool = True, max_pending_mb: float | None = None) -> Dict[str, Any]:
+def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clips: int = 4) -> Dict[str, Any]:
     """Searches with the topic's curated queries and keywords, downloads up to max_clips new films into the pending
-    folder (a still and a rights record beside each), and returns {"saved": [...], "ask": [...]}. The nightly intake
-    (rc88) asks Europeana only with a project key (`europeana`) and stops once the pending films reach
-    `max_pending_mb` (one segment may pass it); the operator's Find film asks as before."""
+    folder (a still and a rights record beside each), and returns {"saved": [...], "ask": [...]}. Only the
+    film sheet's Find film asks for it (rc92): nothing searches for film on its own."""
     folder = Path(assets_dir) / topic["id"] / "footage"
     pending = folder / PENDING
     pending.mkdir(parents=True, exist_ok=True)
@@ -233,14 +215,10 @@ def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clip
     for query in (spec.get("queries") or [topic.get("title", "")])[:4]:
         if rate_limited():   # rc88: a 429 stops the whole search, not only its query
             break
-        if max_pending_mb is not None and (len(saved) >= max_clips
-                                           or pending_mb(assets_dir, topic["id"]) >= max_pending_mb):
-            break   # the nightly intake's cap is reached: no further query is asked
         usable, asks = archive_candidates(query, keywords)
         ask += [a for a in asks if a["source_url"] not in {x["source_url"] for x in ask}]
-        for cand in usable + (europeana_candidates(query, keywords) if europeana else []):
-            if len(saved) >= max_clips or rate_limited() or (
-                    max_pending_mb is not None and pending_mb(assets_dir, topic["id"]) >= max_pending_mb):
+        for cand in usable:
+            if len(saved) >= max_clips or rate_limited():
                 break
             if cand["id"] in seen or cand["id"] in have:
                 continue  # already offered, used or rejected: never fetched twice

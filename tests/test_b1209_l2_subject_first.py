@@ -74,6 +74,7 @@ def wiki(monkeypatch):
     bodies = {**SUBJECT_BODY, **place_body}
     found = {"Gallo-Roman Museum of Tongeren": "Gallo-Roman Museum, Tongeren", "Mount Li Tumulus": "Tumulus"}
     monkeypatch.setattr(free_evidence, "find_article", lambda q: found.get(q))
+    monkeypatch.setattr(free_evidence, "page_text", lambda url: None)   # its own declared pages do not answer (rc92)
     monkeypatch.setattr(free_evidence, "article", lambda t: (f"https://en.wikipedia.org/wiki/{t.replace(' ', '_')}",
                                                              bodies[t], []))
     monkeypatch.setattr(free_evidence, "fetch_openalex_scholarly_evidence", lambda q, max_works=3: ([], []))

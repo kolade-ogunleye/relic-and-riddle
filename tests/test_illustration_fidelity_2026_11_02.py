@@ -135,13 +135,11 @@ def test_find_references_takes_only_open_licences_whose_title_names_the_subject(
     assert image_gen.subject_terms("The Pharos of Alexandria rose.") == ["pharos", "alexandria"]
 
 
-def test_museum_references_need_an_open_licence_a_naming_title_and_worldwide_loc_rights(tmp_path, monkeypatch):
+def test_museum_references_need_an_open_licence_and_a_naming_title(tmp_path, monkeypatch):
     from src import museum_sources as ms
     found = [
         {"title": "Pharos of Alexandria, model (The Met 1)", "license": "CC0", "download_url": "https://m/1.jpg",
          "provider": "met", "source_url": "https://met/1"},
-        {"title": "Pharos of Alexandria (Library of Congress)", "license": "Public domain", "download_url": "https://l/2.jpg",
-         "provider": "loc", "description": "Rights: No known restrictions on publication in the U.S. Use elsewhere may be restricted."},
         {"title": "Lighthouse at night (Europeana, X)", "license": "CC BY 4.0", "download_url": "https://e/3.jpg",
          "provider": "europeana"},
         {"title": "Pharos of Alexandria engraving (Europeana, Y)", "license": "CC BY-NC 4.0",
@@ -158,7 +156,7 @@ def test_museum_references_need_an_open_licence_a_naming_title_and_worldwide_loc
     refs, why = image_gen.find_references("The Pharos of Alexandria rose over the harbour.", TOPIC, [], tmp_path,
                                           remote=True)
     assert why == "" and fetched == ["https://m/1.jpg"] and refs[0]["source"] == "met" and refs[0]["licence"] == "CC0"
-    assert "loc" in asked["s"] and asked["q"] == "pharos alexandria"
+    assert asked == {"q": "pharos alexandria", "s": None}   # every museum source
 
 
 # ------------------------------------------------------------------ 2. the reference goes into the request

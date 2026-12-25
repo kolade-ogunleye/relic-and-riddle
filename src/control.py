@@ -25,7 +25,7 @@ from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UN
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config
+from . import anniversaries, config, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -404,6 +404,16 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
     return topic_id, u_tag, decomp
 
 
+# What an added topic is told (rc92): it is not queued yet, and what makes it so
+JOINS = (f"⏳ It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
+         "nightly check looks for them.")
+
+
+def _added_buttons(topic_id: str) -> list[list[dict[str, str]]]:
+    return [[{"text": "🔎 Find its pictures now", "callback_data": f"fetchimages:{topic_ref(topic_id)}"}],
+            [{"text": "📋 Queue", "callback_data": "qrefresh:"}, HOME]]
+
+
 def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
     """The /add reply's lines on the new topic (QF-73): the source it was added with, whether it has a concrete fact
     yet, and that its sensitivity is unassessed (it is spaced as sensitive until someone assesses it)."""
@@ -469,9 +479,9 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
             if d.name in holds:
                 held.append(f"{label} · {html.escape(holds[d.name])}")
         elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
-            from .image_review import rights_held_text
+            from .image_review import needs_text, rights_held_text
             rights = rights_held_text(r["rights_held"])   # its own name: `held` is the list above (rc86 A2)
-            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {rights}" if rights else ""))
+            short.append(f"{label} · {needs_text(r['usable'])}" + (f" · {rights}" if rights else ""))
         elif n >= MIN_SCENE_IMAGES:
             review.append(label)
         else:
@@ -483,7 +493,7 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
     if review:
         lines += ["", "<b>To review</b> · <code>/photos N review</code>"] + shown_and_more(review)
     if short:
-        lines += ["", f"<b>Short of {MIN_SCENE_IMAGES} photos a video can use</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
+        lines += ["", f"<b>Short of at least {MIN_SCENE_IMAGES} usable pictures</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
     if unreadable:
         lines += ["", f"<b>Photo credits unreadable</b> · {len(unreadable)}"] + shown_and_more(unreadable)
     if documentary:
@@ -571,7 +581,7 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
         lines.append(html.escape(rights_held_text(r["rights_held"])) + ": a video may not use them. "
                      "Upload or fetch photos whose author and licence are recorded.")
     # The count the run checks, and what is short (production 2026-10-28: "2 Topic, 4 Context" failed at start).
-    lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else f"Short for a video (need {MIN_SCENE_IMAGES}): ")
+    lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else "Short for a video: ")
                  + html.escape(readiness_text(images)) + ".")
     doc = documentary_photos(topic_dir.name, images)
     if doc:   # a documentary candidate: what its 16:9 documentary needs at its target length
@@ -1194,6 +1204,7 @@ def card_checks_line(totals: dict[str, Any] | None, name: Callable[[str], str] |
 # credits.json path -> (mtime, ready, startable): ready by pool_ready; startable also when a run's start would make it
 # ready (asset_pipeline.pool_readiness "pending": its unchecked photos are screened first)
 _READY_CACHE: Dict[str, Tuple[float, bool, bool]] = {}
+_SEEN: dict[str, tuple[float, topic_intake.Intake]] = {}   # the same sets' pictures as the intake gate judges them
 # QF-115: the sets not counted yet are counted in the background; a dashboard waits for them only
 # DASHBOARD_POOL_COUNT_WAIT_SECONDS and otherwise says it is counting, then is drawn again (when_pools_counted).
 COUNTING_POOLS = "counting photo sets…"
@@ -1222,10 +1233,10 @@ def _counted(t: dict[str, Any], assets_dir: Path | None = None, startable: bool 
 
 
 def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
-    from .asset_pipeline import pool_readiness
     key, stamp = _ready_key(t, assets_dir)
-    r = pool_readiness(t["id"], assets_dir)
-    cached = _READY_CACHE[key] = (stamp, bool(r["ready"]), bool(r["ready"] or r["pending"]))
+    seen = topic_intake.pictures(t["id"], assets_dir)
+    _SEEN[key] = (stamp, seen)
+    cached = _READY_CACHE[key] = (stamp, seen.ready and not seen.pending, seen.ready)
     return cached[1]
 
 
@@ -1322,6 +1333,53 @@ def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float 
     return sum(bool(_counted(t, assets_dir)) for t in topics)
 
 
+def intakes(db: PipelineDatabase, topics: list[dict[str, Any]], wait: float | None = None,
+            assets_dir: Path | None = None) -> dict[str, topic_intake.Intake] | None:
+    """{topic id: whether it is in the queue, or what it waits for} (topic_intake.state) from the sets the screens
+    keep counted; None while they are still being counted (ready_pools)."""
+    if ready_pools(db, topics, wait=wait, assets_dir=assets_dir) is None:
+        return None
+    out = {}
+    for t in topics:
+        try:
+            key, stamp = _ready_key(t, assets_dir)
+            kept = _SEEN.get(key)
+        except OSError:
+            kept, stamp = None, -1.0
+        out[t["id"]] = topic_intake.state(t, assets_dir, seen=kept[1] if kept and kept[0] == stamp else None)
+    return out
+
+
+def known_intakes(db: PipelineDatabase, topics: list[dict[str, Any]],
+                  assets_dir: Path | None = None) -> dict[str, topic_intake.Intake]:
+    """intakes() when every set is counted already, else {}: never counts, never waits."""
+    if any(_counted(t, assets_dir) is None for t in topics):
+        return {}
+    return intakes(db, topics, wait=0, assets_dir=assets_dir) or {}
+
+
+def next_topic(db: PipelineDatabase, assets_dir: Path | None = None) -> dict[str, Any]:
+    """The topic the next episode is chosen from first, as run_cycle orders them (topic_intake.in_order), once the
+    sets are counted; before that production's own order. Raises QueueEmpty as ranked_topics does."""
+    first = db.get_next_topic()
+    known = known_intakes(db, ranked := db.ranked_topics(), assets_dir)
+    return topic_intake.in_order([first] + [t for t in ranked if t["id"] != first["id"]], known)[0] if known else first
+
+
+def queue_counts(states: dict[str, topic_intake.Intake] | None) -> str:
+    """'1 ready · 18 waiting', the one count of the queue every screen gives."""
+    if states is None:
+        return COUNTING_POOLS
+    ready = sum(s.ready for s in states.values())
+    return f"{ready} ready · {len(states) - ready} waiting"
+
+
+def intake_note(db: PipelineDatabase, topic_id: str, assets_dir: Path | None = None) -> str:
+    """What a topic just added or put back waits for, in one sentence, or "" when it is in the queue."""
+    s = topic_intake.state(db.get_topic_by_id(topic_id) or {"id": topic_id}, assets_dir)
+    return "" if s.ready else f"⏳ It waits: {html.escape(s.why[:1].lower() + s.why[1:])}. It joins the queue by itself."
+
+
 def render_offer(db: PipelineDatabase, assets_dir: Path | None = None) -> tuple[dict[str, Any] | None, bool]:
     """(the topic a one-tap Render offers, whether a set ahead of it is still being counted). The topic is the first
     in production order whose photo set a run can start on: ready now, or approved with unchecked photos that the
@@ -1337,6 +1395,7 @@ def render_offer(db: PipelineDatabase, assets_dir: Path | None = None) -> tuple[
         ranked = db.ranked_topics()
     except (QueueEmpty, IndexError):
         return None, False
+    ranked = topic_intake.in_order(ranked, known_intakes(db, ranked, assets_dir))   # rc92: the queue's own first
     for i, t in enumerate(ranked):
         try:
             known = _counted(t, assets_dir, startable=True)
@@ -1386,12 +1445,31 @@ def making_line(db, active: dict) -> str:
             f"{active.get('total_steps', 5)}")
 
 
-def queue_line(queued: int, ready: int | None, held: int = 0) -> str:
-    """The dashboard's queue line; while the photo sets are being counted, it says so (QF-115). `held` of the ready
-    ones production will not pick now (db.topic_holds): said, so "3 with photos ready" never stands beside "No topic
-    has its photos ready to render" (r5, 2026-12-19)."""
-    return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready"
-                                             + (f" ({held} held: Queue says why)" if held and ready else ""))
+def queue_line(states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
+    """The dashboard's queue line (queue_counts); while the photo sets are being counted, it says so (QF-115). The
+    ready ones production will not pick now (db.topic_holds) are said, so "3 ready" never stands beside "No topic has
+    its photos ready to render" (r5, 2026-12-19)."""
+    held = sum(s.ready and t in holds for t, s in (states or {}).items())
+    return f"📋 Queue: {queue_counts(states)}" + (f" ({held} held: Queue says why)" if held else "")
+
+
+LOW_QUEUE_KEY = "cond:low-queue"   # the item's key (notice_conditions.PREFIX + "low-queue")
+
+
+def low_queue(db: PipelineDatabase, states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
+    """The warning that the queue runs empty, from LOW_QUEUE ready topics down, and once said until LOW_QUEUE_OVER are
+    ready; "" above that, when none is queued, or while the sets are still being counted."""
+    ready = [t for t, s in (states or {}).items() if s.ready]
+    if not states or len(ready) >= topic_intake.LOW_QUEUE_OVER:
+        return ""
+    if len(ready) > topic_intake.LOW_QUEUE:
+        from .notifications import has_open
+        if not has_open(db, LOW_QUEUE_KEY):
+            return ""
+    held = sum(t in holds for t in ready)
+    head = ("No topic is ready to be made" if not ready else "Only 1 topic is ready to be made" if len(ready) == 1 else
+            f"Only {len(ready)} topics are ready to be made")
+    return head + (f" ({held} held: Queue says why)" if held else "") + "."
 
 
 def held_ready(db: PipelineDatabase, topics: list[dict[str, Any]], holds: dict[str, str],
@@ -1470,7 +1548,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     state, upcoming = schedule_state(db, next_run)
     lines = ["📊 <b>Status</b>", state, "", "<b>Production</b>", f"• Next run: {e(upcoming)}"]
     try:
-        nxt = db.get_next_topic()
+        nxt = next_topic(db)
         if nxt:
             serial = {t["id"]: i for i, t in enumerate(db.list_all_topics(), 1)}.get(nxt["id"], 1)
             lines.append(f"• Next topic: <b>{serial}. {e(nxt['title'])}</b>")
@@ -1523,8 +1601,8 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
 
     topics = db.list_all_topics()
     published = sum(1 for t in topics if t.get("times_published", 0) > 0)
-    queued = sum(1 for t in topics if t.get("status") == "queued")
-    lines += ["", f"<b>Topics</b> · {queued} queued · {published} published · {len(topics)} total"]
+    queued = intakes(db, [t for t in topics if t.get("status") == "queued"], wait=count_wait())
+    lines += ["", f"<b>Topics</b> · {queue_counts(queued)} · {published} published · {len(topics)} total"]
 
     lines += ["", "<b>Budgets and voices this month</b>"]
     lines += [f"• {line.replace(' this month', '')}"
@@ -1678,11 +1756,11 @@ def render_options(db, args: str) -> Tuple[List[str], str]:
     return extra, ""
 
 
-def _next_topic_or_none(db) -> dict[str, Any] | None:
-    """The topic production would make next, or None for an empty queue (ranked_topics()[0] raises then)."""
+def _next_topic_or_none(db, assets_dir: Path | None = None) -> dict[str, Any] | None:
+    """The topic production would make next, or None for an empty queue (next_topic raises then)."""
     from .db import QueueEmpty
     try:
-        return db.get_next_topic()
+        return next_topic(db, assets_dir)
     except (QueueEmpty, IndexError):
         return None
 
@@ -2803,7 +2881,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     paused = is_paused(db)
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
-    ready = ready_pools(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
+    states = intakes(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
     holds = db.topic_holds()   # queued topics production will not pick now, and why
     pending, timed_out = reviews_waiting(db)
     try:
@@ -2815,7 +2893,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     account_problems = accounts.cached(db).get("problems") or []
     next_t = None
     try:
-        next_t = db.get_next_topic()
+        next_t = next_topic(db, assets_dir)
     except Exception:
         pass
     next_serial = next((i for i, t in enumerate(topics, 1) if next_t and t["id"] == next_t["id"]), None)
@@ -2837,10 +2915,8 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         needs.append("⚠️ " + e(account_problems[0]))
     from . import provider_status
     needs += provider_status.dashboard_lines()  # a provider shut by a limit or cap, said here not only in the log
-    if queued and ready is not None and ready < len(queued) and ready < 3:
-        held = held_ready(db, queued, holds, assets_dir, startable=False)   # said, so never read as startable
-        needs.append(f"🖼 Only {ready} queued topic(s) have photos ready"
-                     + (f" ({held} held: Queue says why)" if held else ""))
+    if low := low_queue(db, states, holds):   # rc92: said while there is still time to add ideas or pictures
+        needs.append("📋 " + low)
     # a failed run's reason in its words (UI-01h): its item offers Re-render, not Edit
     from .hold_advice import FAILED, for_surface
     recent = db.list_recent_runs(limit=1)
@@ -2898,13 +2974,13 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                  + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
     if active:
         lines.append(making_line(db, active))
-    lines.append(queue_line(len(queued), ready, held_ready(db, queued, holds, assets_dir, startable=False)))
+    lines.append(queue_line(states, holds))
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
         if offer and offer["id"] != next_t["id"]:   # Render now names the first topic whose photos are ready
             lines.append(offer_line(offer, offer_serial, assets_dir))
-        elif offer_counting and ready is not None:   # (the queue line says it when the queued sets are counted)
+        elif offer_counting and states is not None:   # (the queue line says it when the queued sets are counted)
             lines.append(f"🖼 Render: {COUNTING_POOLS}")
         elif not offer and not offer_counting and not active:
             lines.append("🖼 " + no_offer_words(held_ready(db, queued, holds, assets_dir)))
@@ -3051,9 +3127,9 @@ def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
     """'next free Reel slot Wed 28 Oct 17:00 MDT · still to post: 3 carousels, from 3 episodes'. The slot is the
     first one with no Reel in it; what waits is counted apart, by kind: "next Reel slot ... 3 episode(s) booked"
     read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
-    from . import post_schedule
+    from . import cadence, post_schedule
     try:
-        taken = post_schedule.booked_reel_days(booked)
+        taken = cadence.taken(db, booked)
         slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
     except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
         return still_to_post(booked)
@@ -3461,6 +3537,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                       starting: Optional[str] = None) -> Tuple[str, List[Dict[str, str]]]:
         busy = busy_topic(starting)
         holds = db.topic_holds()   # what production will not pick now, and why (the ranking's own reading)
+        # rc92: which topics are in the queue, and what each other one waits for (None while the sets are counted)
+        states = intakes(db, [t for t in db.list_all_topics() if t.get("status") == "queued"], wait=count_wait(),
+                         assets_dir=assets_dir)
+
+        def _waits(topic_id: str) -> bool:
+            return bool(states and topic_id in states and not states[topic_id].ready)
 
         def _readiness(topic_id: str) -> str:
             if topic_id == busy:
@@ -3471,6 +3553,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return _photos(topic_id)
 
         def _photos(topic_id: str) -> str:
+            if _waits(topic_id) and states:
+                return "⏳ " + states[topic_id].why
+            backed = states[topic_id].authority if states and topic_id in states else ""
+            return _set_label(topic_id) + (f" · {backed}" if backed else "")
+
+        def _set_label(topic_id: str) -> str:
             try:
                 td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
                 if td.exists():
@@ -3486,7 +3574,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         return f"🟢 Ready to render · {r['unchecked']} photos get their check first" + doc
                     held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
                     if cr.get("reviewed") or r["rights_short"]:
-                        return (f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
+                        from .image_review import needs_text
+                        return (f"🟠 {needs_text(r['usable']).capitalize()}"
                                 + (f" · {held} held back for rights" if held else ""))
                     elif imgs:
                         return "🟡 Needs image review"
@@ -3501,7 +3590,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         requeueable = [t for t in topics if t.get("status") in RESTORABLE_STATUSES or t["id"] in stale]
         next_t = None
         try:
-            next_t = db.get_next_topic()
+            next_t = next_topic(db, assets_dir)
         except Exception:
             pass
         topic_serial = {t["id"]: i for i, t in enumerate(topics, 1)}
@@ -3511,7 +3600,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             line = anniversaries.card_line(topic, day)
             return f"\n    {line}" if line else ""
 
-        lines = [f"📋 <b>Queue</b> · {len(queued)} queued", ""]
+        lines = ["📋 <b>Queue</b> · " + (queue_counts(states) if states is not None else
+                                          f"{len(queued)} topics · {COUNTING_POOLS}"), ""]
         limit = max(5, len(queued)) if show_all else 5  # /queue all: every topic on one page
         page = max(0, min(page, max(0, (len(queued)-2)//limit)))
         lines[0] += f" · page {page+1} of {max(1, (max(0,len(queued)-1)+limit-1)//limit)}"
@@ -3538,10 +3628,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     # the labels' own reading of the held sets, so the line and the labels agree
                     held_n = sum(t["id"] in holds and _photos(t["id"]).startswith("🟢") for t in queued)
                     lines.append(f"🖼 <i>{no_offer_words(held_n)}</i>\n")
-            remaining = [t for t in queued if t["id"] != next_t["id"]]
+            remaining = sorted((t for t in queued if t["id"] != next_t["id"]), key=lambda t: _waits(t["id"]))
             if remaining:
-                lines.append("<b>Other queued topics</b>")
+                n_waiting = sum(_waits(t["id"]) for t in queued)
+                heading = None
                 for t in remaining[page*limit:(page+1)*limit]:
+                    under = (f"<b>Waiting</b> · {n_waiting}" if _waits(t["id"]) else
+                             f"<b>In the queue</b> · {len(queued) - n_waiting}")
+                    if under != heading:   # each page says which part of the list it shows
+                        lines.append(("\n" if heading else "") + under)
+                        heading = under
                     s = topic_serial.get(t['id'], '')
                     p_badge = " [🚀 Priority]" if t.get("priority", 0) > 0 else ""
                     rb = _readiness(t['id'])
@@ -3552,7 +3648,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # topic by number was offered during a render, a topic its review wait or an outage held, and one
             # already next after the render, where Bump changes nothing)
             try:
-                rank = {t["id"]: i for i, t in enumerate(db.ranked_topics())}
+                rank = {t["id"]: i for i, t in enumerate(topic_intake.in_order(db.ranked_topics(), states or {}))}
             except Exception:
                 rank = {}
             in_line = sorted((t for t in remaining if t["id"] in rank), key=lambda t: rank[t["id"]])
@@ -3978,7 +4074,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             typed = ref.startswith("#") or command == "qretry"
             move_to_front = False
             ref = ref.lstrip("#")
-            current = _next_topic_or_none(db)
+            current = _next_topic_or_none(db, assets_dir)
             topics = db.list_all_topics()
 
             def refused(why: str):
@@ -4055,7 +4151,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not db.bump_topic(args):
                 return "Queue changed; this item cannot be bumped.", [[HOME]]
             q_text, q_buttons = render_queue_text_and_buttons()
-            return f"🚀 Bumped topic to #1 in queue!\n\n{q_text}", q_buttons
+            waits = intake_note(db, args, assets_dir)
+            return ("🚀 Bumped: the next run takes it first." + (f"\n{waits}" if waits else "") + f"\n\n{q_text}",
+                    q_buttons)
         if command == "qdrop":
             t_obj = db.get_topic_by_id(args)
             if not db.archive_topics([args], f"Drop of {t_obj['title'] if t_obj else args}"):
@@ -4072,7 +4170,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             serial = {t["id"]: i for i, t in enumerate(topics, 1)}
             # Bump leaves out the topic already next (by rank, not the first in the bank: it dropped #7 and
             # offered #28, already next: review, 2026-10-25)
-            nxt = db.get_next_topic() if verb == "bump" else None
+            nxt = _next_topic_or_none(db, assets_dir) if verb == "bump" else None
             queued = [t for t in topics if t.get("status") == "queued" and not (nxt and t["id"] == nxt["id"])]
             if not queued:
                 return "📋 Nothing in the queue to " + verb + ".", [[{"text": "← Queue", "callback_data": "qrefresh:"}], [HOME]]
@@ -4460,8 +4558,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append(f"Last stage update: {show_time(active_prog.get('updated_at'), '%H:%M:%S %Z') if active_prog.get('updated_at') else 'unknown'}")
             return "\n".join(lines)
         if command in ("ideas", "cideas"):
+            from . import free_llm
             text = ("💡 <b>Ideas</b>\n\nResearch new ones, browse UNESCO marvels, or decide on ideas "
-                    "already waiting (each has Add/Skip).")
+                    "already waiting (each has Add/Skip).\n\n<i>" + (
+                        "Research is switched off: the monthly limit for heavy AI tasks is $0."
+                        if config.PAID_FALLBACK_HEAVY_MONTHLY_USD <= 0 and not free_llm.claude_engine() else
+                        "Research runs only when you press it. One press costs about $0.10, inside the monthly AI "
+                        "limit.") + "</i>")
             started = running_job(db, "topic-research")
             research = ({"text": "🧰 Research running: Jobs", "callback_data": "jobs:"} if started else
                         {"text": "🔬 Research 3 new ideas", "callback_data": "cpropose:"})
@@ -4823,7 +4926,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                      + (f" · {doc}" if doc else "")
                      for n, t, count, mark, doc in shown]
             text = ("🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
-                    + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ too few a video can use (need {MIN_SCENE_IMAGES}) {counts['⛔']}\n\n"
+                    + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ fewer than at least {MIN_SCENE_IMAGES} usable pictures {counts['⛔']}\n\n"
                     + "\n".join(lines))
             numbers = [{"text": str(n), "callback_data": f"{'imagehelp' if count is None else 'review'}:{topic_ref(t['id'])}"}
                        for n, t, count, _, _ in shown]
@@ -4896,6 +4999,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 spec = topic_proposer.set_subject_page(topic["id"], page, found, previous=previous)
             except ValueError as refused:
                 return f"📖 <b>Subject page not set</b>\n{html.escape(str(refused))}{named}", back
+            topic_intake.release_hold(topic["id"], assets_dir)   # rc92: the nightly check may look for its pictures now
             page = spec["wikidata_title"]   # as Wikipedia writes it
             label = str(found.get("label") or "")
             item = f" ({label})" if label and label.casefold() != page.casefold() else ""
@@ -5065,6 +5169,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
             text, buttons = slots_screen(db, int(args) if args.strip().isdigit() else 0)
+            return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
+        if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
+            from . import cadence
+            before = cadence.two(db)
+            if command == "v2.reelset":
+                cadence.set_allowed(db, args.strip())
+            text, buttons = cadence.screen(db)
+            if before and not cadence.two(db):
+                text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
@@ -5251,7 +5364,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
                         "many queued topics back to back, each to review. Nothing was started.")
             try:
-                current = db.get_next_topic()
+                current = next_topic(db, assets_dir)
             except Exception:
                 current = None
             with start_lock:   # never a batch's first episode on top of a Render that is starting (QF-173 F4)
@@ -5338,7 +5451,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "tadd":
             from . import topic_proposer
             topic_id = topic_proposer.add(db, args)
-            return f"➕ Added <code>{html.escape(topic_id)}</code>. Open <code>/photos</code> to fetch or upload its photos."
+            return (f"➕ Added <code>{html.escape(topic_id)}</code>. {JOINS}", _added_buttons(topic_id))
         if command == "tskip":
             from . import topic_proposer
             topic_proposer.skip(db, args)
@@ -5377,7 +5490,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "status":
             return status_text(db, next_run(), voice_quota())
         if command == "next":
-            t = db.get_next_topic()
+            t = next_topic(db, assets_dir)
             serial = {x["id"]: i for i, x in enumerate(db.list_all_topics(), 1)}.get(t["id"], 1)
             return (f"🎯 <b>Next topic:</b> {serial}. {html.escape(t['title'])}",
                     [[{"text": "📋 Queue", "callback_data": "qrefresh:"}], [HOME]])
@@ -5479,7 +5592,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # topic by its ID, never its list number: a saved caption sent after the list was renumbered wrote another
             # topic's clip (TG-G3 review). A number typed from the current list still works.
             try:
-                nxt = db.get_next_topic()
+                nxt = next_topic(db, assets_dir)
             except Exception:
                 nxt = None
             example, named = (nxt["id"], f" (here: {html.escape(nxt['title'])})") if nxt else ("topic_id", "")
@@ -5552,7 +5665,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             "not post, you then choose Retry Reel or Back to queue.",
                             [upload_question(db.run_key(unanswered)), [HOME]])
                 return "This item cannot be requeued from its current state.", [[HOME]]
-            return f"🔄 Topic <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) restored to the queue."
+            waits = intake_note(db, match["id"], assets_dir)
+            return (f"🔄 Topic <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) restored"
+                    + (f".\n{waits}" if waits else " to the queue."))
         if command == "alerts":
             limit = 10
             if args.strip().isdigit():
@@ -5606,10 +5721,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return f"⚠️ {html.escape(str(e))}.\nTopic was not added."
             arch_lines = [f"  • <b>{arch_name.capitalize()}:</b> {html.escape(arch_q)}" for arch_name, arch_q in decomp.get("archetypes", {}).items()]
             arch_summary = "\n" + "\n".join(arch_lines) if arch_lines else ""
-            return (f"➕ Added <b>{html.escape(title)}</b> (<code>{html.escape(topic_id)}</code>) to topic queue!{u_tag}\n"
+            return (f"➕ Added <b>{html.escape(title)}</b> (<code>{html.escape(topic_id)}</code>). {JOINS}{u_tag}\n"
                     + _added_topic_notes(db, topic_id) +
                     f"🎬 <b>Documentary Shot Archetypes:</b>{arch_summary}\n\n"
-                    f"Open <code>/photos {html.escape(topic_id)}</code> to fetch, upload or review photos.")
+                    f"Open <code>/photos {html.escape(topic_id)}</code> to upload or review photos.",
+                    _added_buttons(topic_id))
         if command in ("discover", "discoverpanel"):
             from .unesco import UNESCOEngine
             from . import topic_proposer
@@ -5678,7 +5794,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if "Duplicate detected" in err_str:
                     return f"ℹ️ <b>{html.escape(site.site)}</b> is already queued in the topic bank."
                 return f"⚠️ {html.escape(err_str)}"
-            added = (f"➕ Added UNESCO Marvel <b>{html.escape(site.site)}</b> (<code>{html.escape(topic_id)}</code>) to queue!{u_tag}\n\n"
+            added = (f"➕ Added UNESCO Marvel <b>{html.escape(site.site)}</b> (<code>{html.escape(topic_id)}</code>). {JOINS}{u_tag}\n\n"
                      f"Open <code>/photos {html.escape(topic_id)}</code> to fetch, upload or review photos.")
             if place:  # from the panel: the next marvel moves into this place
                 text, buttons = handle("discoverpanel", place)

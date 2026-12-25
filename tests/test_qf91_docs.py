@@ -124,7 +124,7 @@ def test_project_md_indexes_every_module():
 @pytest.mark.parametrize("stale, current, path", [
     ("Reels at 12:00 and 19:00", "one Reel a day, alternating between 12:00 and 19:00", "README.md"),
     ("2.5D parallax", "pan-and-zoom", "README.md"),
-    ("Only clips the operator supplies", "archive film from the Internet Archive and Europeana", "README.md"),
+    ("Only clips the operator supplies", "archive film from the Internet Archive", "README.md"),
     ("it reports and repairs nothing.", "for up to two corrected\n> renders (three passes) before review",
      "docs/implementation-status.md"),
     ("for one corrected render", "for up to two corrected renders (three passes)", "README.md"),

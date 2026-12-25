@@ -253,9 +253,9 @@ def anniversary_slot(topic: dict[str, Any] | None, now: datetime, taken_days: An
     """The slot of the topic's own verified anniversary day (anniversaries.booking_day) when that day is free and its
     slot still ahead: the slot next_safe_slot tries first; else None."""
     from .anniversaries import booking_day
-    from .post_schedule import LEAD, reel_time
+    from .post_schedule import free_slot
     day = booking_day(topic, now)
-    return reel_time(day) if day and day not in set(taken_days) and reel_time(day) >= now + LEAD else None
+    return free_slot(day, now, taken_days) if day else None
 
 
 def next_safe_slot(db: Any, topic_id: str, now: datetime, taken_days: Any, *, run_id: str = "") -> datetime:
@@ -295,47 +295,11 @@ def selection_problem(conn: Any, topic: dict[str, Any], now: datetime | None = N
     now = now or datetime.now(UTC)
     if not config.POST_SCHEDULING:
         return topic_problem(conn, topic["id"], now)
-    from .post_schedule import booked_reel_days, next_reel_slot
-    taken = booked_reel_days(dict(r) for r in conn.execute(
-        "SELECT kind, due_at FROM scheduled_posts WHERE status = 'pending'").fetchall())
+    from . import cadence
+    from .post_schedule import next_reel_slot
+    taken = cadence.taken(conn, [dict(r) for r in conn.execute(
+        "SELECT kind, due_at FROM scheduled_posts WHERE status = 'pending'").fetchall()], topic["id"])
     first = anniversary_slot(topic, now, taken)
     if first is not None and not topic_problem(conn, topic["id"], first):
         return ""
     return topic_problem(conn, topic["id"], next_reel_slot(now, taken))
-
-
-def queued_count(db: Any) -> int:
-    """Topics production can still pick: queued and not on hold."""
-    return sum(t.get("status") == "queued" and not t.get("hold") for t in db.list_all_topics())
-
-
-RESEARCH_WEEK_KEY = "topic_research_nightly_week"
-
-
-def research_week(now: datetime | None = None) -> str:
-    """The calendar week (ISO, config.TIMEZONE) the nightly research budget counts in, e.g. "2026-W46"."""
-    from zoneinfo import ZoneInfo
-    year, week, _ = (now or datetime.now(UTC)).astimezone(ZoneInfo(config.TIMEZONE)).isocalendar()
-    return f"{year}-W{week:02d}"
-
-
-def research_runs_this_week(db: Any, now: datetime | None = None) -> int:
-    try:
-        record = json.loads(db.get_setting(RESEARCH_WEEK_KEY) or "{}")
-    except ValueError:
-        record = {}
-    return int(record.get("runs") or 0) if record.get("week") == research_week(now) else 0
-
-
-def nightly_proposals(db: Any, trigger: Any, now: datetime | None = None) -> Any:
-    """The nightly job: research proposes config.TOPIC_NIGHTLY_PROPOSALS ideas (the trigger's own job, budgets and
-    human Add) only when fewer than config.TOPIC_QUEUE_FLOOR topics are queued, and at most
-    config.TOPIC_RESEARCH_RUNS_PER_WEEK times a calendar week (the weekly run it replaced: spend does not rise). A
-    run counts when it is started, whatever it finds."""
-    if queued_count(db) >= config.TOPIC_QUEUE_FLOOR:
-        return None
-    used = research_runs_this_week(db, now)
-    if used >= config.TOPIC_RESEARCH_RUNS_PER_WEEK:
-        return None
-    db.set_setting(RESEARCH_WEEK_KEY, json.dumps({"week": research_week(now), "runs": used + 1}))
-    return trigger()

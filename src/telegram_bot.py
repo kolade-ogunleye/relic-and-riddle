@@ -7952,7 +7952,7 @@ class TelegramApprovalBot:
                     if action == 'fetchimages':
                         self.edit_message_any(msg_id, '🖼 Fetching images. You can keep using the bot.', is_media=is_media, buttons=[[DONE_BUTTON]])
                     elif action == 'filmfind':
-                        self.edit_message_any(msg_id, '🎞 Searching the Internet Archive and Europeana for openly licensed film. '
+                        self.edit_message_any(msg_id, '🎞 Searching the Internet Archive for openly licensed film. '
                                               'You can keep using the bot.', is_media=is_media, buttons=[[DONE_BUTTON]])
                     try:
                         self._run_panel_command(command_handler, action, target, msg_id, is_media, revision)

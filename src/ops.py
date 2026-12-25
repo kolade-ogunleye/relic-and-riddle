@@ -65,8 +65,7 @@ class SecretMasker:
 
     @property
     def sensitive_tokens(self):
-        # Read at each use, not once at start: a credential taken from .env while the daemon runs
-        # (env_sync.pick_up_credentials) is masked from its first log line
+        # Read at each use, not once at start: a credential set while the process runs is masked from then on
         tokens = [v for v in (getattr(config, n, "") for n in self.SECRET_NAMES) if is_configured(v) and len(v) > 4]
         # the record key is masked whatever it holds (review 2026-11-03, round 4: a short or "your_" key was shown):
         # such a key is never used to sign (record_signing.MIN_KEY_BYTES), but it is still not printed

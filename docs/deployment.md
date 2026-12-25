@@ -839,6 +839,11 @@ never written on its own: the bot lists it under "Yours to decide" with both val
 it, `python scripts/env_reconcile.py --apply --include-changes NAME` (name only the ones you want); edit nothing
 else, then restart with the block above, since settings are read at start.
 
+**One or two Reels a day (rc92).** There is no setting in `.env`: 🗓 Slots, 🎬 Reels a day in the bot allows one, or up
+to two (as installed). Two a day start by themselves at 14 ready topics, counted each night, and end under 7. Both
+`REEL_POST_TIMES` then hold a Reel, and the day's two carousels post between them, the first to Facebook too on its
+days. Bookings are ordinary rows: installing the release moves none, and a rollback reads and posts them.
+
 **`FACEBOOK_CAROUSEL_DAYS` (rc86).** Carousels post on `CAROUSEL_DAYS` to Instagram and Facebook; Facebook text
 posts and photo cards keep off every day a carousel goes to Facebook, one non-Reel Facebook feed post a day. With
 `FACEBOOK_CAROUSEL_DAYS` set, a carousel whose slot is on a carousel day outside it goes to Instagram only, and

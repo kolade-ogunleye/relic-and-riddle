@@ -28,7 +28,7 @@ GROUPS = {
         ("covers", "Preview a video's cover and profile-grid tile · 4"),
         ("music", "Documentary music · find · review · library"),
         ("footage", "Archive film and your clips · 4 · 4 find · [Open the topic’s film sheet to check the source and licence, "
-                    "then copy and send a Use or Drop choice. Find searches the Internet Archive and Europeana. To upload your own, send the clip "
+                    "then copy and send a Use or Drop choice. Find searches the Internet Archive. To upload your own, send the clip "
                     "with the caption /footage 4 | source: URL | licence: CC BY 4.0 | licence_url: URL, up to 20 MB]"),
     ],
     "Diagnostics": [
@@ -118,6 +118,8 @@ def normalise_command(command, args):
         return "history", rest
     elif command == "posts" and first == "slots":
         return "cslots", rest
+    elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
+        return ("v2.reelset" if rest else "v2.reels"), rest
     elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
     elif command == "photos":

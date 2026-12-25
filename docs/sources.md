@@ -58,7 +58,21 @@ https://www.nasa.gov/nasa-brand-center/images-and-media/
 - NASA media "generally are not subject to copyright in the United States".
 - The NASA insignia and logotype are *not* public domain, and nothing may imply NASA endorsement.
 - Third-party material inside NASA media is not covered; clear it with the rights holder.
-- **For us:** use only NASA-produced items. Skip any with logos or third-party credits.
+- **For us:** use only NASA-produced items. Skip any with logos or third-party credits. NASA is not searched since
+  rc92 (one picture found in 94 searches); a photo already held keeps its rights record.
+
+## Picture and film sources (rc92, 2026-12-24)
+Measured over 60 development and 34 production episodes, 17 topic fetches and 77 line searches
+(`docs/reviews/rc92-sources-2026-12-24/README.md`).
+- **Wikimedia Commons** leads. **The Met** (CC0 objects, no key) is asked for what Commons leaves short.
+- **Internet Archive** film: only from the film sheet's Find film, never on its own.
+- **Removed:** Library of Congress (every search met a bot challenge), Art Institute of Chicago (never on; its pictures
+  are too small), Openverse pictures with the Flickr check (all its pictures were Commons files), Europeana (a personal
+  key's terms do not cover production), Smithsonian, NASA. No episode used a picture of their own. A picture already
+  held from one of them keeps its licence, credit and checks (`tests/test_removed_sources.py`).
+- Openverse **music** (`scripts/fetch_music.py`) is a separate tool, run by hand.
+- **OpenAlex** (scholarly abstracts, no key): a refusal for load is logged and its wait respected
+  (`src/free_evidence.py`).
 
 ## ElevenLabs
 https://elevenlabs.io/pricing

@@ -41,7 +41,7 @@ def _hero(kind, size, focus_box):
 ])
 def test_a_photograph_fills_its_window_or_stands_whole_on_ink(kind, style, size, focus_box) -> None:
     photo = _hero(kind, size, focus_box)
-    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    lay = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     im = render_cover(photo.resize((1080, 1920)).convert("RGBA"), COPY, style, lay=lay, source=photo.convert("RGBA"),
                       focus={"focus_box": list(focus_box), "sha256": "x", "reviewed": "test"})
     comp = lay.meta["composition"]
@@ -57,6 +57,11 @@ def test_a_photograph_fills_its_window_or_stands_whole_on_ink(kind, style, size,
             assert np.abs(np.diff(a[4:120, 40:1040, 0], axis=1)).mean() > 20
         if comp["mode"] == "photo_over_ink":
             assert np.abs(a[1900:, :] - ink).max() <= 2                           # INK under it, to the foot
+    elif comp["mode"] == "upright":   # 2026-12-25: at or under 1.2 wide to high, the feature whole over the type
+        assert size[0] <= 1.2 * size[1] and style == "badge" and comp["upscale"] <= 2.0
+        px0, py0, px1, py1 = comp["protected_box"]
+        assert px0 >= 0 and px1 <= 1080 and py0 >= 240 and py1 <= min(e["box"][1] for e in lay.elements)
+        assert np.abs(a[1900:, :] - ink).max() <= 2
     else:
         assert comp["mode"] == "contain" and lay.meta["photo_fit"]["fit"] is False
         x0, y0, x1, y1 = comp["image_box"]
@@ -66,6 +71,6 @@ def test_a_photograph_fills_its_window_or_stands_whole_on_ink(kind, style, size,
 
 def test_no_cover_draws_a_masthead_band() -> None:
     # Operator ruling 2 (2026-11-16): no masthead on a Reel cover, so no band is cut or eased for one.
-    probe = Layout("cover", (1080, 1920), (60, 440, 1020, 1480))
+    probe = Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
     _brand(None, probe, grid_delivery=True)
     assert probe.meta["masthead"]["shown"] is False

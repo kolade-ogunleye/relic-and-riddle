@@ -20,8 +20,11 @@ Reference frame 1080x1920 (9:16). Figures and their sources (Reels re-read 2026-
     static profile.
   Their union is the shared organic Reel rectangle (113, 288)-(848, 1370), approved 2026-11-09
   (decision QF-24/QF-87 layout).
-- Instagram profile grid: 3:4 since January 2025 (the centre 1080x1440 of a 9:16 cover). The older 1:1 crop
-  (centre 1080x1080) is kept as the stricter bound for cover text, as it already was.
+- Instagram profile grid: 3:4 since January 2025 (the centre 1080x1440 of a 9:16 cover, y 240-1680); Facebook's
+  Reels tab shows the whole 9:16. Both draw a view count over the tile's lower left corner. No platform publishes its
+  size: at 129 pt a tile, a 14 pt mark on 8 pt of padding covers about y 1496-1613 of the 3:4 tile and y 1736-1853 of
+  the 9:16 one (an estimate, 2026-12-25). The centre square (y 420-1500) keeps cover text over both, so it stays the
+  bound for the text; the photograph may use the rest.
 - Carousel 4:5 (1440x1800 since 2026-10-28, laid out in 1080-wide design px): shown whole in both feeds; the
   profile grid shows its centre 3:4 (1013x1350 at 1080), so the 80 px side margins the slides keep are enough.
 
@@ -122,7 +125,7 @@ def graphics_box(width: int = REFERENCE_WIDTH, height: int = REFERENCE_HEIGHT, g
 
 
 def cover_box(width: int = REFERENCE_WIDTH, height: int = REFERENCE_HEIGHT) -> Tuple[int, int, int, int]:
-    """Where a 9:16 cover may put text: the centre square, which both profile-grid crops (1:1 and 3:4) keep."""
+    """Where a 9:16 cover may put text: the centre square, which every profile grid shows clear of its own marks."""
     side = min(width, height)
     return 0, (height - side) // 2, width, (height + side) // 2
 

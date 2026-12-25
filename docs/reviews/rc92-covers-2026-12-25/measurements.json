@@ -1,0 +1,5335 @@
+{
+ "summary": {
+  "covers": 153,
+  "photos": 51,
+  "min_contrast_after": 8.78,
+  "grid_fails": 0,
+  "layout_problems": 0,
+  "type_foot_max": 1500,
+  "groups": [
+   {
+    "group": "very thin (shape under 0.55)",
+    "covers": 15,
+    "zone_before": 0.143,
+    "zone_after": 0.343,
+    "photo_in_tile_before": 1.0,
+    "photo_in_tile_after": 0.994,
+    "area_ratio": 2.616
+   },
+   {
+    "group": "upright (0.55 to 0.95)",
+    "covers": 72,
+    "zone_before": 0.266,
+    "zone_after": 0.65,
+    "photo_in_tile_before": 1.0,
+    "photo_in_tile_after": 0.98,
+    "area_ratio": 2.727
+   },
+   {
+    "group": "nearly square (0.95 to 1.2)",
+    "covers": 30,
+    "zone_before": 0.872,
+    "zone_after": 0.864,
+    "photo_in_tile_before": 0.74,
+    "photo_in_tile_after": 0.994,
+    "area_ratio": 1.09
+   },
+   {
+    "group": "wide, no fit crop (whole)",
+    "covers": 23,
+    "zone_before": 0.451,
+    "zone_after": 0.673,
+    "photo_in_tile_before": 1.0,
+    "photo_in_tile_after": 1.0,
+    "area_ratio": 1.613
+   },
+   {
+    "group": "wide, full width (as before)",
+    "covers": 13,
+    "zone_before": 1.0,
+    "zone_after": 1.0,
+    "photo_in_tile_before": 0.57,
+    "photo_in_tile_after": 0.57,
+    "area_ratio": 1.0
+   }
+  ],
+  "switch": {
+   "near_square_subject_share_in_tile_old": [
+    {
+     "p": "antikythera_mechanism/09",
+     "a": 0.979,
+     "cover": 1.0,
+     "tile": 0.859,
+     "whole_zone": 0.827
+    },
+    {
+     "p": "roman_dodecahedra/16",
+     "a": 1.0,
+     "cover": 1.0,
+     "tile": 0.81,
+     "whole_zone": 0.889
+    },
+    {
+     "p": "roman_dodecahedra/03",
+     "a": 1.121,
+     "cover": 0.961,
+     "tile": 0.777,
+     "whole_zone": 0.906
+    },
+    {
+     "p": "nazca_lines_runway_paradox/04",
+     "a": 1.15,
+     "cover": 0.994,
+     "tile": 0.93,
+     "whole_zone": 0.883
+    },
+    {
+     "p": "trepanation_miracle/10",
+     "a": 1.186,
+     "cover": 1.0,
+     "tile": 0.85,
+     "whole_zone": 0.856
+    },
+    {
+     "p": "singing_colossi_of_memnon/04",
+     "a": 1.218,
+     "cover": 1.0,
+     "tile": 0.791,
+     "whole_zone": 0.834
+    },
+    {
+     "p": "trepanation_miracle/07",
+     "a": 1.233,
+     "cover": 0.833,
+     "tile": 0.645,
+     "whole_zone": 0.823
+    },
+    {
+     "p": "angkor/01",
+     "a": 1.25,
+     "cover": 1.0,
+     "tile": 0.82,
+     "whole_zone": 0.812
+    },
+    {
+     "p": "singing_colossi_of_memnon/02",
+     "a": 1.256,
+     "cover": 1.0,
+     "tile": 0.928,
+     "whole_zone": 0.808
+    },
+    {
+     "p": "roman_self_healing_concrete/03",
+     "a": 1.269,
+     "cover": 0.927,
+     "tile": 0.788,
+     "whole_zone": 0.8
+    }
+   ]
+  }
+ },
+ "covers": [
+  {
+   "photo": "amber_room_heist_05",
+   "lines": 1,
+   "shape": 1.06,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.859,
+   "old_kept": 0.657,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    40,
+    314,
+    1040,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "amber_room_heist_05",
+   "lines": 2,
+   "shape": 1.06,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.895,
+   "old_kept": 0.682,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    57,
+    240,
+    1024,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "amber_room_heist_05",
+   "lines": 3,
+   "shape": 1.06,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.922,
+   "old_kept": 0.676,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "new_box": [
+    42,
+    240,
+    1038,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "angkor_01",
+   "lines": 1,
+   "shape": 1.25,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.571,
+   "new_kept": 0.571,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1215
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1215
+   ],
+   "plain_top": null,
+   "type": [
+    1225,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.78
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "angkor_01",
+   "lines": 2,
+   "shape": 1.25,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.608,
+   "new_kept": 0.608,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "plain_top": null,
+   "type": [
+    1126,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "angkor_01",
+   "lines": 3,
+   "shape": 1.25,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.634,
+   "new_kept": 0.634,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "plain_top": null,
+   "type": [
+    1063,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "angkor_10",
+   "lines": 1,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.321,
+   "new_zone": 0.873,
+   "old_kept": 1.0,
+   "new_kept": 0.809,
+   "old_box": [
+    291,
+    528,
+    788,
+    1191
+   ],
+   "new_box": [
+    69,
+    0,
+    1012,
+    1257
+   ],
+   "plain_top": 0.581,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "angkor_10",
+   "lines": 2,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.252,
+   "new_zone": 0.796,
+   "old_kept": 1.0,
+   "new_kept": 0.791,
+   "old_box": [
+    333,
+    528,
+    747,
+    1080
+   ],
+   "new_box": [
+    110,
+    0,
+    970,
+    1146
+   ],
+   "plain_top": 0.581,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "angkor_10",
+   "lines": 3,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.273,
+   "new_zone": 0.819,
+   "old_kept": 1.0,
+   "new_kept": 0.797,
+   "old_box": [
+    320,
+    528,
+    760,
+    1114
+   ],
+   "new_box": [
+    98,
+    0,
+    983,
+    1180
+   ],
+   "plain_top": 0.581,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "antikythera_mechanism_01",
+   "lines": 1,
+   "shape": 0.901,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.381,
+   "new_zone": 0.844,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    244,
+    528,
+    836,
+    1185
+   ],
+   "new_box": [
+    85,
+    240,
+    996,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "antikythera_mechanism_01",
+   "lines": 2,
+   "shape": 0.901,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.307,
+   "new_zone": 0.761,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    288,
+    528,
+    791,
+    1086
+   ],
+   "new_box": [
+    129,
+    240,
+    951,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "antikythera_mechanism_01",
+   "lines": 3,
+   "shape": 0.901,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.261,
+   "new_zone": 0.708,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    317,
+    528,
+    763,
+    1023
+   ],
+   "new_box": [
+    158,
+    240,
+    923,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "antikythera_mechanism_09",
+   "lines": 1,
+   "shape": 0.979,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.419,
+   "new_zone": 0.922,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    215,
+    528,
+    864,
+    1191
+   ],
+   "new_box": [
+    42,
+    240,
+    1038,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "antikythera_mechanism_09",
+   "lines": 2,
+   "shape": 0.979,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.333,
+   "new_zone": 0.827,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    267,
+    528,
+    813,
+    1086
+   ],
+   "new_box": [
+    93,
+    240,
+    986,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "antikythera_mechanism_09",
+   "lines": 3,
+   "shape": 0.979,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.356,
+   "new_zone": 0.852,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    253,
+    528,
+    827,
+    1114
+   ],
+   "new_box": [
+    80,
+    240,
+    1000,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "camp_century_nuclear_ice_city_05",
+   "lines": 1,
+   "shape": 0.819,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.351,
+   "new_zone": 0.771,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    268,
+    528,
+    811,
+    1191
+   ],
+   "new_box": [
+    123,
+    240,
+    956,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "camp_century_nuclear_ice_city_05",
+   "lines": 2,
+   "shape": 0.819,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.275,
+   "new_zone": 0.687,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    314,
+    528,
+    766,
+    1080
+   ],
+   "new_box": [
+    169,
+    240,
+    911,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "camp_century_nuclear_ice_city_05",
+   "lines": 3,
+   "shape": 0.819,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.298,
+   "new_zone": 0.713,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    300,
+    528,
+    780,
+    1114
+   ],
+   "new_box": [
+    155,
+    240,
+    925,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "claw_of_archimedes_19",
+   "lines": 1,
+   "shape": 0.626,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.268,
+   "new_zone": 0.59,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    332,
+    528,
+    747,
+    1191
+   ],
+   "new_box": [
+    221,
+    240,
+    858,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "claw_of_archimedes_19",
+   "lines": 2,
+   "shape": 0.626,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.211,
+   "new_zone": 0.526,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    367,
+    528,
+    713,
+    1080
+   ],
+   "new_box": [
+    256,
+    240,
+    824,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "claw_of_archimedes_19",
+   "lines": 3,
+   "shape": 0.626,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.228,
+   "new_zone": 0.545,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    356,
+    528,
+    723,
+    1114
+   ],
+   "new_box": [
+    246,
+    240,
+    835,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "damascus_steel_nanotubes_14",
+   "lines": 1,
+   "shape": 0.714,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.306,
+   "new_zone": 0.672,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    303,
+    528,
+    777,
+    1191
+   ],
+   "new_box": [
+    177,
+    240,
+    903,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "damascus_steel_nanotubes_14",
+   "lines": 2,
+   "shape": 0.714,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.244,
+   "new_zone": 0.603,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    340,
+    528,
+    739,
+    1086
+   ],
+   "new_box": [
+    214,
+    240,
+    865,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "damascus_steel_nanotubes_14",
+   "lines": 3,
+   "shape": 0.714,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.26,
+   "new_zone": 0.621,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    330,
+    528,
+    749,
+    1114
+   ],
+   "new_box": [
+    204,
+    240,
+    875,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "derinkuyu_underground_city_02",
+   "lines": 1,
+   "shape": 1.29,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.551,
+   "new_kept": 0.551,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "plain_top": null,
+   "type": [
+    1231,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "derinkuyu_underground_city_02",
+   "lines": 2,
+   "shape": 1.29,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.589,
+   "new_kept": 0.589,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "plain_top": null,
+   "type": [
+    1126,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "derinkuyu_underground_city_02",
+   "lines": 3,
+   "shape": 1.29,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.373,
+   "new_zone": 0.986,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    221,
+    528,
+    859,
+    1023
+   ],
+   "new_box": [
+    0,
+    252,
+    1080,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "derinkuyu_underground_city_22",
+   "lines": 1,
+   "shape": 1.333,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.571,
+   "new_zone": 0.796,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    98,
+    528,
+    982,
+    1191
+   ],
+   "new_box": [
+    0,
+    447,
+    1080,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "derinkuyu_underground_city_22",
+   "lines": 2,
+   "shape": 1.333,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.454,
+   "new_zone": 0.888,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    168,
+    528,
+    912,
+    1086
+   ],
+   "new_box": [
+    0,
+    342,
+    1080,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "derinkuyu_underground_city_22",
+   "lines": 3,
+   "shape": 1.333,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.386,
+   "new_zone": 0.954,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    210,
+    528,
+    870,
+    1023
+   ],
+   "new_box": [
+    0,
+    279,
+    1080,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "dyatlov_pass_incident_05",
+   "lines": 1,
+   "shape": 0.603,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.255,
+   "new_zone": 0.565,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    342,
+    528,
+    738,
+    1185
+   ],
+   "new_box": [
+    235,
+    240,
+    845,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "dyatlov_pass_incident_05",
+   "lines": 2,
+   "shape": 0.603,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.206,
+   "new_zone": 0.509,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    371,
+    528,
+    708,
+    1086
+   ],
+   "new_box": [
+    265,
+    240,
+    815,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "dyatlov_pass_incident_05",
+   "lines": 3,
+   "shape": 0.603,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.175,
+   "new_zone": 0.474,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    390,
+    528,
+    689,
+    1023
+   ],
+   "new_box": [
+    284,
+    240,
+    796,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_01",
+   "lines": 1,
+   "shape": 1.368,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.579,
+   "new_zone": 0.781,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    90,
+    528,
+    989,
+    1185
+   ],
+   "new_box": [
+    0,
+    461,
+    1080,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_01",
+   "lines": 2,
+   "shape": 1.368,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.459,
+   "new_zone": 0.872,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    162,
+    528,
+    917,
+    1080
+   ],
+   "new_box": [
+    0,
+    356,
+    1080,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_01",
+   "lines": 3,
+   "shape": 1.368,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.498,
+   "new_zone": 0.84,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    139,
+    528,
+    941,
+    1114
+   ],
+   "new_box": [
+    0,
+    390,
+    1080,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_03",
+   "lines": 1,
+   "shape": 0.278,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.119,
+   "new_zone": 0.262,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    448,
+    528,
+    632,
+    1191
+   ],
+   "new_box": [
+    399,
+    240,
+    682,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_03",
+   "lines": 2,
+   "shape": 0.278,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.095,
+   "new_zone": 0.234,
+   "old_kept": 1.0,
+   "new_kept": 0.998,
+   "old_box": [
+    462,
+    528,
+    617,
+    1086
+   ],
+   "new_box": [
+    413,
+    240,
+    666,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_03",
+   "lines": 3,
+   "shape": 0.278,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.081,
+   "new_zone": 0.219,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    471,
+    528,
+    609,
+    1023
+   ],
+   "new_box": [
+    422,
+    240,
+    658,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_04",
+   "lines": 1,
+   "shape": 0.234,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.1,
+   "new_zone": 0.222,
+   "old_kept": 1.0,
+   "new_kept": 0.994,
+   "old_box": [
+    462,
+    528,
+    617,
+    1191
+   ],
+   "new_box": [
+    420,
+    232,
+    660,
+    1257
+   ],
+   "plain_top": 0.007,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_04",
+   "lines": 2,
+   "shape": 0.234,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.078,
+   "new_zone": 0.197,
+   "old_kept": 1.0,
+   "new_kept": 0.99,
+   "old_box": [
+    475,
+    528,
+    604,
+    1080
+   ],
+   "new_box": [
+    433,
+    233,
+    646,
+    1146
+   ],
+   "plain_top": 0.007,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "flannan_isle_lighthouse_disappearance_04",
+   "lines": 3,
+   "shape": 0.234,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.085,
+   "new_zone": 0.205,
+   "old_kept": 1.0,
+   "new_kept": 0.99,
+   "old_box": [
+    471,
+    528,
+    608,
+    1114
+   ],
+   "new_box": [
+    429,
+    233,
+    650,
+    1180
+   ],
+   "plain_top": 0.007,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "gobekli_tepe_enclosure_d_05",
+   "lines": 1,
+   "shape": 1.333,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.533,
+   "new_kept": 0.533,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "plain_top": null,
+   "type": [
+    1231,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "gobekli_tepe_enclosure_d_05",
+   "lines": 2,
+   "shape": 1.333,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.454,
+   "new_zone": 0.888,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    168,
+    528,
+    912,
+    1086
+   ],
+   "new_box": [
+    0,
+    342,
+    1080,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "gobekli_tepe_enclosure_d_05",
+   "lines": 3,
+   "shape": 1.333,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.386,
+   "new_zone": 0.954,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    210,
+    528,
+    870,
+    1023
+   ],
+   "new_box": [
+    0,
+    279,
+    1080,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "gol_gumbaz_whispering_gallery_22",
+   "lines": 1,
+   "shape": 2.222,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.511,
+   "new_zone": 0.478,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    616,
+    1080,
+    1102
+   ],
+   "new_box": [
+    0,
+    771,
+    1080,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "gol_gumbaz_whispering_gallery_22",
+   "lines": 2,
+   "shape": 2.222,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.574,
+   "new_zone": 0.533,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    564,
+    1080,
+    1050
+   ],
+   "new_box": [
+    0,
+    666,
+    1080,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "gol_gumbaz_whispering_gallery_22",
+   "lines": 3,
+   "shape": 2.222,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.621,
+   "new_zone": 0.572,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    532,
+    1080,
+    1018
+   ],
+   "new_box": [
+    0,
+    603,
+    1080,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "great_wall_of_gorgan_22",
+   "lines": 1,
+   "shape": 0.803,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.343,
+   "new_zone": 0.756,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    274,
+    528,
+    806,
+    1191
+   ],
+   "new_box": [
+    132,
+    240,
+    949,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "great_wall_of_gorgan_22",
+   "lines": 2,
+   "shape": 0.803,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.274,
+   "new_zone": 0.678,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    316,
+    528,
+    764,
+    1086
+   ],
+   "new_box": [
+    174,
+    240,
+    906,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "great_wall_of_gorgan_22",
+   "lines": 3,
+   "shape": 0.803,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.232,
+   "new_zone": 0.631,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    341,
+    528,
+    738,
+    1023
+   ],
+   "new_box": [
+    199,
+    240,
+    881,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "kailasa_temple_monolith_10",
+   "lines": 1,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.317,
+   "new_zone": 0.702,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    293,
+    528,
+    786,
+    1185
+   ],
+   "new_box": [
+    161,
+    240,
+    919,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "kailasa_temple_monolith_10",
+   "lines": 2,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.255,
+   "new_zone": 0.633,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    331,
+    528,
+    749,
+    1086
+   ],
+   "new_box": [
+    198,
+    240,
+    882,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "kailasa_temple_monolith_10",
+   "lines": 3,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.217,
+   "new_zone": 0.59,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    354,
+    528,
+    725,
+    1023
+   ],
+   "new_box": [
+    222,
+    240,
+    859,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lalibela_02",
+   "lines": 1,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.317,
+   "new_zone": 0.702,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    293,
+    528,
+    786,
+    1185
+   ],
+   "new_box": [
+    161,
+    240,
+    919,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lalibela_02",
+   "lines": 2,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.252,
+   "new_zone": 0.63,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    333,
+    528,
+    747,
+    1080
+   ],
+   "new_box": [
+    200,
+    240,
+    880,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lalibela_02",
+   "lines": 3,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.273,
+   "new_zone": 0.653,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    320,
+    528,
+    760,
+    1114
+   ],
+   "new_box": [
+    188,
+    240,
+    893,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lycurgus_cup_nanotech_05",
+   "lines": 1,
+   "shape": 0.745,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.319,
+   "new_zone": 0.76,
+   "old_kept": 1.0,
+   "new_kept": 0.924,
+   "old_box": [
+    293,
+    528,
+    787,
+    1191
+   ],
+   "new_box": [
+    130,
+    156,
+    951,
+    1257
+   ],
+   "plain_top": 0.076,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lycurgus_cup_nanotech_05",
+   "lines": 2,
+   "shape": 0.745,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.254,
+   "new_zone": 0.681,
+   "old_kept": 1.0,
+   "new_kept": 0.924,
+   "old_box": [
+    332,
+    528,
+    748,
+    1086
+   ],
+   "new_box": [
+    172,
+    165,
+    908,
+    1152
+   ],
+   "plain_top": 0.076,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lycurgus_cup_nanotech_05",
+   "lines": 3,
+   "shape": 0.745,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.216,
+   "new_zone": 0.634,
+   "old_kept": 1.0,
+   "new_kept": 0.924,
+   "old_box": [
+    355,
+    528,
+    724,
+    1023
+   ],
+   "new_box": [
+    197,
+    170,
+    882,
+    1089
+   ],
+   "plain_top": 0.076,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lycurgus_cup_nanotech_16",
+   "lines": 1,
+   "shape": 0.667,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.282,
+   "new_zone": 0.648,
+   "old_kept": 1.0,
+   "new_kept": 0.963,
+   "old_box": [
+    321,
+    528,
+    759,
+    1185
+   ],
+   "new_box": [
+    190,
+    201,
+    890,
+    1251
+   ],
+   "plain_top": 0.037,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lycurgus_cup_nanotech_16",
+   "lines": 2,
+   "shape": 0.667,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.224,
+   "new_zone": 0.581,
+   "old_kept": 1.0,
+   "new_kept": 0.962,
+   "old_box": [
+    356,
+    528,
+    724,
+    1080
+   ],
+   "new_box": [
+    226,
+    205,
+    853,
+    1146
+   ],
+   "plain_top": 0.037,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "lycurgus_cup_nanotech_16",
+   "lines": 3,
+   "shape": 0.667,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.243,
+   "new_zone": 0.603,
+   "old_kept": 1.0,
+   "new_kept": 0.963,
+   "old_box": [
+    344,
+    528,
+    735,
+    1114
+   ],
+   "new_box": [
+    215,
+    204,
+    866,
+    1180
+   ],
+   "plain_top": 0.037,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "monte_alban_02",
+   "lines": 1,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.321,
+   "new_zone": 0.706,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    291,
+    528,
+    788,
+    1191
+   ],
+   "new_box": [
+    159,
+    240,
+    922,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "monte_alban_02",
+   "lines": 2,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.255,
+   "new_zone": 0.633,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    331,
+    528,
+    749,
+    1086
+   ],
+   "new_box": [
+    198,
+    240,
+    882,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "monte_alban_02",
+   "lines": 3,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.217,
+   "new_zone": 0.59,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    354,
+    528,
+    725,
+    1023
+   ],
+   "new_box": [
+    222,
+    240,
+    859,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "nazca_lines_runway_paradox_04",
+   "lines": 1,
+   "shape": 1.15,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.792,
+   "old_kept": 0.618,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    40,
+    387,
+    1040,
+    1257
+   ],
+   "plain_top": 0.146,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "nazca_lines_runway_paradox_04",
+   "lines": 2,
+   "shape": 1.15,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.883,
+   "old_kept": 0.661,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    40,
+    282,
+    1040,
+    1152
+   ],
+   "plain_top": 0.146,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "nazca_lines_runway_paradox_04",
+   "lines": 3,
+   "shape": 1.15,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.926,
+   "old_kept": 0.689,
+   "new_kept": 0.976,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "new_box": [
+    40,
+    219,
+    1040,
+    1089
+   ],
+   "plain_top": 0.146,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "nazca_lines_runway_paradox_10",
+   "lines": 1,
+   "shape": 1.494,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.632,
+   "new_zone": 0.715,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    49,
+    528,
+    1030,
+    1185
+   ],
+   "new_box": [
+    0,
+    528,
+    1080,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "nazca_lines_runway_paradox_10",
+   "lines": 2,
+   "shape": 1.494,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.509,
+   "new_zone": 0.793,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    123,
+    528,
+    957,
+    1086
+   ],
+   "new_box": [
+    0,
+    429,
+    1080,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "nazca_lines_runway_paradox_10",
+   "lines": 3,
+   "shape": 1.494,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.53,
+   "new_kept": 0.53,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "plain_top": null,
+   "type": [
+    1063,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "piri_reis_1513_map_21",
+   "lines": 1,
+   "shape": 0.674,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.285,
+   "new_zone": 0.631,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    318,
+    528,
+    761,
+    1185
+   ],
+   "new_box": [
+    199,
+    240,
+    880,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "piri_reis_1513_map_21",
+   "lines": 2,
+   "shape": 0.674,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.23,
+   "new_zone": 0.569,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    352,
+    528,
+    728,
+    1086
+   ],
+   "new_box": [
+    233,
+    240,
+    848,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "piri_reis_1513_map_21",
+   "lines": 3,
+   "shape": 0.674,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.245,
+   "new_zone": 0.586,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    342,
+    528,
+    737,
+    1114
+   ],
+   "new_box": [
+    223,
+    240,
+    856,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "piri_reis_1513_map_31",
+   "lines": 1,
+   "shape": 0.707,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.303,
+   "new_zone": 0.666,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    305,
+    528,
+    774,
+    1191
+   ],
+   "new_box": [
+    180,
+    240,
+    899,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "piri_reis_1513_map_31",
+   "lines": 2,
+   "shape": 0.707,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.241,
+   "new_zone": 0.597,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    342,
+    528,
+    737,
+    1086
+   ],
+   "new_box": [
+    217,
+    240,
+    862,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "piri_reis_1513_map_31",
+   "lines": 3,
+   "shape": 0.707,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.205,
+   "new_zone": 0.556,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    365,
+    528,
+    715,
+    1023
+   ],
+   "new_box": [
+    240,
+    240,
+    841,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "richat_structure_sahara_eye_17",
+   "lines": 1,
+   "shape": 3.477,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.327,
+   "new_zone": 0.306,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    704,
+    1080,
+    1015
+   ],
+   "new_box": [
+    0,
+    946,
+    1080,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "richat_structure_sahara_eye_17",
+   "lines": 2,
+   "shape": 3.477,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.368,
+   "new_zone": 0.341,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    651,
+    1080,
+    962
+   ],
+   "new_box": [
+    0,
+    841,
+    1080,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "richat_structure_sahara_eye_17",
+   "lines": 3,
+   "shape": 3.477,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.356,
+   "new_zone": 0.331,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    665,
+    1080,
+    976
+   ],
+   "new_box": [
+    0,
+    869,
+    1080,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_03",
+   "lines": 1,
+   "shape": 1.121,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.817,
+   "old_kept": 0.637,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1215
+   ],
+   "new_box": [
+    40,
+    359,
+    1040,
+    1251
+   ],
+   "plain_top": 0.055,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_03",
+   "lines": 2,
+   "shape": 1.121,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.906,
+   "old_kept": 0.678,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    40,
+    260,
+    1040,
+    1152
+   ],
+   "plain_top": 0.055,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_03",
+   "lines": 3,
+   "shape": 1.121,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.926,
+   "old_kept": 0.707,
+   "new_kept": 0.951,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "new_box": [
+    40,
+    197,
+    1040,
+    1089
+   ],
+   "plain_top": 0.055,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_07",
+   "lines": 1,
+   "shape": 0.492,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.21,
+   "new_zone": 0.474,
+   "old_kept": 1.0,
+   "new_kept": 0.978,
+   "old_box": [
+    377,
+    528,
+    703,
+    1191
+   ],
+   "new_box": [
+    284,
+    217,
+    796,
+    1257
+   ],
+   "plain_top": 0.022,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_07",
+   "lines": 2,
+   "shape": 0.492,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.168,
+   "new_zone": 0.425,
+   "old_kept": 1.0,
+   "new_kept": 0.978,
+   "old_box": [
+    402,
+    528,
+    677,
+    1086
+   ],
+   "new_box": [
+    310,
+    219,
+    769,
+    1152
+   ],
+   "plain_top": 0.022,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_07",
+   "lines": 3,
+   "shape": 0.492,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.143,
+   "new_zone": 0.395,
+   "old_kept": 1.0,
+   "new_kept": 0.977,
+   "old_box": [
+    418,
+    528,
+    662,
+    1023
+   ],
+   "new_box": [
+    326,
+    221,
+    753,
+    1089
+   ],
+   "plain_top": 0.022,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_16",
+   "lines": 1,
+   "shape": 1.0,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.916,
+   "old_kept": 0.713,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1215
+   ],
+   "new_box": [
+    40,
+    251,
+    1040,
+    1251
+   ],
+   "plain_top": 0.05,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_16",
+   "lines": 2,
+   "shape": 1.0,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.889,
+   "old_kept": 0.76,
+   "new_kept": 0.949,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    60,
+    192,
+    1020,
+    1152
+   ],
+   "plain_top": 0.05,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_dodecahedra_16",
+   "lines": 3,
+   "shape": 1.0,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.828,
+   "old_kept": 0.753,
+   "new_kept": 0.95,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "new_box": [
+    93,
+    195,
+    987,
+    1089
+   ],
+   "plain_top": 0.05,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_02",
+   "lines": 1,
+   "shape": 1.0,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.916,
+   "old_kept": 0.713,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1215
+   ],
+   "new_box": [
+    40,
+    251,
+    1040,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_02",
+   "lines": 2,
+   "shape": 1.0,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.839,
+   "old_kept": 0.763,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1110
+   ],
+   "new_box": [
+    87,
+    240,
+    993,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_02",
+   "lines": 3,
+   "shape": 1.0,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.87,
+   "old_kept": 0.746,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "new_box": [
+    70,
+    240,
+    1010,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_05",
+   "lines": 1,
+   "shape": 1.169,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.784,
+   "old_kept": 0.61,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1215
+   ],
+   "new_box": [
+    40,
+    395,
+    1040,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_05",
+   "lines": 2,
+   "shape": 1.169,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.869,
+   "old_kept": 0.65,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    40,
+    296,
+    1040,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_05",
+   "lines": 3,
+   "shape": 1.169,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.843,
+   "old_kept": 0.638,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "new_box": [
+    40,
+    324,
+    1040,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_11",
+   "lines": 1,
+   "shape": 0.486,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.208,
+   "new_zone": 0.457,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    379,
+    528,
+    701,
+    1191
+   ],
+   "new_box": [
+    293,
+    240,
+    787,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_11",
+   "lines": 2,
+   "shape": 0.486,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.163,
+   "new_zone": 0.407,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    406,
+    528,
+    674,
+    1080
+   ],
+   "new_box": [
+    320,
+    240,
+    760,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_11",
+   "lines": 3,
+   "shape": 0.486,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.177,
+   "new_zone": 0.423,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    397,
+    528,
+    682,
+    1114
+   ],
+   "new_box": [
+    312,
+    240,
+    769,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_21",
+   "lines": 1,
+   "shape": 0.462,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.196,
+   "new_zone": 0.432,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    388,
+    528,
+    692,
+    1185
+   ],
+   "new_box": [
+    306,
+    240,
+    773,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_21",
+   "lines": 2,
+   "shape": 0.462,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.158,
+   "new_zone": 0.39,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    411,
+    528,
+    669,
+    1086
+   ],
+   "new_box": [
+    329,
+    240,
+    750,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_21",
+   "lines": 3,
+   "shape": 0.462,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.168,
+   "new_zone": 0.402,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    404,
+    528,
+    675,
+    1114
+   ],
+   "new_box": [
+    323,
+    240,
+    757,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_23",
+   "lines": 1,
+   "shape": 1.144,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.796,
+   "old_kept": 0.621,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    40,
+    383,
+    1040,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_23",
+   "lines": 2,
+   "shape": 1.144,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.893,
+   "old_kept": 0.666,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1110
+   ],
+   "new_box": [
+    40,
+    272,
+    1040,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "roman_self_healing_concrete_23",
+   "lines": 3,
+   "shape": 1.144,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.861,
+   "old_kept": 0.652,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "new_box": [
+    40,
+    306,
+    1040,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_01",
+   "lines": 1,
+   "shape": 0.62,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.263,
+   "new_zone": 0.651,
+   "old_kept": 1.0,
+   "new_kept": 0.891,
+   "old_box": [
+    336,
+    528,
+    744,
+    1185
+   ],
+   "new_box": [
+    188,
+    117,
+    891,
+    1251
+   ],
+   "plain_top": 0.108,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_01",
+   "lines": 2,
+   "shape": 0.62,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.211,
+   "new_zone": 0.587,
+   "old_kept": 1.0,
+   "new_kept": 0.891,
+   "old_box": [
+    367,
+    528,
+    713,
+    1086
+   ],
+   "new_box": [
+    223,
+    129,
+    857,
+    1152
+   ],
+   "plain_top": 0.108,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_01",
+   "lines": 3,
+   "shape": 0.62,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.18,
+   "new_zone": 0.547,
+   "old_kept": 1.0,
+   "new_kept": 0.892,
+   "old_box": [
+    386,
+    528,
+    693,
+    1023
+   ],
+   "new_box": [
+    245,
+    137,
+    836,
+    1089
+   ],
+   "plain_top": 0.108,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_04",
+   "lines": 1,
+   "shape": 1.218,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.584,
+   "new_kept": 0.584,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "plain_top": null,
+   "type": [
+    1231,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_04",
+   "lines": 2,
+   "shape": 1.218,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.624,
+   "new_kept": 0.624,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "plain_top": null,
+   "type": [
+    1126,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_04",
+   "lines": 3,
+   "shape": 1.218,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.613,
+   "new_kept": 0.613,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "plain_top": null,
+   "type": [
+    1154,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_08",
+   "lines": 1,
+   "shape": 0.661,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.283,
+   "new_zone": 0.622,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    321,
+    528,
+    759,
+    1191
+   ],
+   "new_box": [
+    204,
+    240,
+    876,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_08",
+   "lines": 2,
+   "shape": 0.661,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.222,
+   "new_zone": 0.555,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    357,
+    528,
+    722,
+    1080
+   ],
+   "new_box": [
+    241,
+    240,
+    840,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_08",
+   "lines": 3,
+   "shape": 0.661,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.24,
+   "new_zone": 0.575,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    346,
+    528,
+    733,
+    1114
+   ],
+   "new_box": [
+    230,
+    240,
+    851,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_19",
+   "lines": 1,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.321,
+   "new_zone": 0.706,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    291,
+    528,
+    788,
+    1191
+   ],
+   "new_box": [
+    159,
+    240,
+    922,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_19",
+   "lines": 2,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.255,
+   "new_zone": 0.633,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    331,
+    528,
+    749,
+    1086
+   ],
+   "new_box": [
+    198,
+    240,
+    882,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_19",
+   "lines": 3,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.217,
+   "new_zone": 0.59,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    354,
+    528,
+    725,
+    1023
+   ],
+   "new_box": [
+    222,
+    240,
+    859,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_28",
+   "lines": 1,
+   "shape": 0.667,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.285,
+   "new_zone": 0.654,
+   "old_kept": 1.0,
+   "new_kept": 0.96,
+   "old_box": [
+    319,
+    528,
+    761,
+    1191
+   ],
+   "new_box": [
+    187,
+    198,
+    893,
+    1257
+   ],
+   "plain_top": 0.04,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_28",
+   "lines": 2,
+   "shape": 0.667,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.227,
+   "new_zone": 0.586,
+   "old_kept": 1.0,
+   "new_kept": 0.96,
+   "old_box": [
+    354,
+    528,
+    726,
+    1086
+   ],
+   "new_box": [
+    223,
+    202,
+    856,
+    1152
+   ],
+   "plain_top": 0.04,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "singing_colossi_of_memnon_28",
+   "lines": 3,
+   "shape": 0.667,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.243,
+   "new_zone": 0.605,
+   "old_kept": 1.0,
+   "new_kept": 0.961,
+   "old_box": [
+    344,
+    528,
+    735,
+    1114
+   ],
+   "new_box": [
+    214,
+    201,
+    867,
+    1180
+   ],
+   "plain_top": 0.04,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "toxic_rivers_first_emperor_01",
+   "lines": 1,
+   "shape": 0.699,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.3,
+   "new_zone": 0.658,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    308,
+    528,
+    772,
+    1191
+   ],
+   "new_box": [
+    184,
+    240,
+    895,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "toxic_rivers_first_emperor_01",
+   "lines": 2,
+   "shape": 0.699,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.238,
+   "new_zone": 0.591,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    345,
+    528,
+    735,
+    1086
+   ],
+   "new_box": [
+    221,
+    240,
+    859,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "toxic_rivers_first_emperor_01",
+   "lines": 3,
+   "shape": 0.699,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.255,
+   "new_zone": 0.608,
+   "old_kept": 1.0,
+   "new_kept": 0.999,
+   "old_box": [
+    335,
+    528,
+    745,
+    1114
+   ],
+   "new_box": [
+    211,
+    240,
+    868,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_06",
+   "lines": 1,
+   "shape": 4.208,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.272,
+   "new_zone": 0.254,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    728,
+    1080,
+    985
+   ],
+   "new_box": [
+    0,
+    994,
+    1080,
+    1251
+   ],
+   "plain_top": 0.128,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_06",
+   "lines": 2,
+   "shape": 4.208,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.304,
+   "new_zone": 0.282,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    678,
+    1080,
+    935
+   ],
+   "new_box": [
+    0,
+    895,
+    1080,
+    1152
+   ],
+   "plain_top": 0.128,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_06",
+   "lines": 3,
+   "shape": 4.208,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.294,
+   "new_zone": 0.273,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    0,
+    692,
+    1080,
+    949
+   ],
+   "new_box": [
+    0,
+    923,
+    1080,
+    1180
+   ],
+   "plain_top": 0.128,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_07",
+   "lines": 1,
+   "shape": 1.411,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.504,
+   "new_kept": 0.504,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "plain_top": null,
+   "type": [
+    1231,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_07",
+   "lines": 2,
+   "shape": 1.411,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.54,
+   "new_kept": 0.54,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1110
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1110
+   ],
+   "plain_top": null,
+   "type": [
+    1120,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_07",
+   "lines": 3,
+   "shape": 1.411,
+   "old": "photo_over_ink",
+   "new": "photo_over_ink",
+   "old_zone": 1.0,
+   "new_zone": 1.0,
+   "old_kept": 0.529,
+   "new_kept": 0.529,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "new_box": [
+    0,
+    0,
+    1080,
+    1144
+   ],
+   "plain_top": null,
+   "type": [
+    1154,
+    1434
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_10",
+   "lines": 1,
+   "shape": 1.186,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.768,
+   "old_kept": 0.599,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1221
+   ],
+   "new_box": [
+    40,
+    414,
+    1040,
+    1257
+   ],
+   "plain_top": 0.068,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_10",
+   "lines": 2,
+   "shape": 1.186,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.856,
+   "old_kept": 0.64,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1116
+   ],
+   "new_box": [
+    40,
+    309,
+    1040,
+    1152
+   ],
+   "plain_top": 0.068,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_10",
+   "lines": 3,
+   "shape": 1.186,
+   "old": "photo_over_ink",
+   "new": "upright",
+   "old_zone": 1.0,
+   "new_zone": 0.919,
+   "old_kept": 0.668,
+   "new_kept": 1.0,
+   "old_box": [
+    0,
+    0,
+    1080,
+    1053
+   ],
+   "new_box": [
+    40,
+    246,
+    1040,
+    1089
+   ],
+   "plain_top": 0.068,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_14",
+   "lines": 1,
+   "shape": 0.751,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.321,
+   "new_zone": 0.722,
+   "old_kept": 1.0,
+   "new_kept": 0.978,
+   "old_box": [
+    291,
+    528,
+    789,
+    1191
+   ],
+   "new_box": [
+    150,
+    218,
+    930,
+    1257
+   ],
+   "plain_top": 0.021,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_14",
+   "lines": 2,
+   "shape": 0.751,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.256,
+   "new_zone": 0.648,
+   "old_kept": 1.0,
+   "new_kept": 0.979,
+   "old_box": [
+    330,
+    528,
+    749,
+    1086
+   ],
+   "new_box": [
+    190,
+    220,
+    890,
+    1152
+   ],
+   "plain_top": 0.021,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "trepanation_miracle_14",
+   "lines": 3,
+   "shape": 0.751,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.273,
+   "new_zone": 0.668,
+   "old_kept": 1.0,
+   "new_kept": 0.978,
+   "old_box": [
+    320,
+    528,
+    760,
+    1114
+   ],
+   "new_box": [
+    179,
+    220,
+    900,
+    1180
+   ],
+   "plain_top": 0.021,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "tunguska_event_1908_12",
+   "lines": 1,
+   "shape": 0.993,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.425,
+   "new_zone": 0.917,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    210,
+    528,
+    869,
+    1191
+   ],
+   "new_box": [
+    40,
+    250,
+    1040,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "tunguska_event_1908_12",
+   "lines": 2,
+   "shape": 0.993,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.338,
+   "new_zone": 0.839,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    263,
+    528,
+    817,
+    1086
+   ],
+   "new_box": [
+    87,
+    240,
+    993,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "tunguska_event_1908_12",
+   "lines": 3,
+   "shape": 0.993,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.288,
+   "new_zone": 0.781,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    294,
+    528,
+    786,
+    1023
+   ],
+   "new_box": [
+    118,
+    240,
+    961,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "tunguska_event_1908_14",
+   "lines": 1,
+   "shape": 0.77,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.33,
+   "new_zone": 0.726,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    284,
+    528,
+    795,
+    1191
+   ],
+   "new_box": [
+    148,
+    240,
+    932,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "tunguska_event_1908_14",
+   "lines": 2,
+   "shape": 0.77,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.263,
+   "new_zone": 0.651,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    325,
+    528,
+    755,
+    1086
+   ],
+   "new_box": [
+    189,
+    240,
+    892,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "tunguska_event_1908_14",
+   "lines": 3,
+   "shape": 0.77,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.223,
+   "new_zone": 0.606,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    349,
+    528,
+    730,
+    1023
+   ],
+   "new_box": [
+    213,
+    240,
+    867,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "voynich_manuscript_01",
+   "lines": 1,
+   "shape": 0.759,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.325,
+   "new_zone": 0.715,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    288,
+    528,
+    791,
+    1191
+   ],
+   "new_box": [
+    154,
+    240,
+    926,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "voynich_manuscript_01",
+   "lines": 2,
+   "shape": 0.759,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.258,
+   "new_zone": 0.641,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    328,
+    528,
+    751,
+    1086
+   ],
+   "new_box": [
+    194,
+    240,
+    886,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "voynich_manuscript_01",
+   "lines": 3,
+   "shape": 0.759,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.22,
+   "new_zone": 0.596,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    352,
+    528,
+    728,
+    1023
+   ],
+   "new_box": [
+    218,
+    240,
+    862,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "voynich_manuscript_12",
+   "lines": 1,
+   "shape": 1.286,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.551,
+   "new_zone": 0.826,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    113,
+    528,
+    966,
+    1191
+   ],
+   "new_box": [
+    0,
+    417,
+    1080,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "voynich_manuscript_12",
+   "lines": 2,
+   "shape": 1.286,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.432,
+   "new_zone": 0.927,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    185,
+    528,
+    895,
+    1080
+   ],
+   "new_box": [
+    0,
+    306,
+    1080,
+    1146
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1186,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "voynich_manuscript_12",
+   "lines": 3,
+   "shape": 1.286,
+   "old": "contain",
+   "new": "contain",
+   "old_zone": 0.468,
+   "new_zone": 0.894,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    163,
+    528,
+    917,
+    1114
+   ],
+   "new_box": [
+    0,
+    340,
+    1080,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "wieliczka_salt_mine_05",
+   "lines": 1,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.321,
+   "new_zone": 0.706,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    291,
+    528,
+    788,
+    1191
+   ],
+   "new_box": [
+    159,
+    240,
+    922,
+    1257
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1297,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "wieliczka_salt_mine_05",
+   "lines": 2,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.255,
+   "new_zone": 0.633,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    331,
+    528,
+    749,
+    1086
+   ],
+   "new_box": [
+    198,
+    240,
+    882,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "wieliczka_salt_mine_05",
+   "lines": 3,
+   "shape": 0.75,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.217,
+   "new_zone": 0.59,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    354,
+    528,
+    725,
+    1023
+   ],
+   "new_box": [
+    222,
+    240,
+    859,
+    1089
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1129,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "zhang_heng_seismoscope_01",
+   "lines": 1,
+   "shape": 0.838,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.354,
+   "new_zone": 0.784,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    265,
+    528,
+    815,
+    1185
+   ],
+   "new_box": [
+    117,
+    240,
+    964,
+    1251
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1291,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "zhang_heng_seismoscope_01",
+   "lines": 2,
+   "shape": 0.838,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.285,
+   "new_zone": 0.707,
+   "old_kept": 1.0,
+   "new_kept": 1.0,
+   "old_box": [
+    306,
+    528,
+    773,
+    1086
+   ],
+   "new_box": [
+    158,
+    240,
+    922,
+    1152
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1192,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  },
+  {
+   "photo": "zhang_heng_seismoscope_01",
+   "lines": 3,
+   "shape": 0.838,
+   "old": "contain",
+   "new": "upright",
+   "old_zone": 0.305,
+   "new_zone": 0.73,
+   "old_kept": 1.0,
+   "new_kept": 1.001,
+   "old_box": [
+    294,
+    528,
+    785,
+    1114
+   ],
+   "new_box": [
+    146,
+    240,
+    934,
+    1180
+   ],
+   "plain_top": 0.0,
+   "type": [
+    1220,
+    1500
+   ],
+   "contrast": [
+    8.96,
+    8.96
+   ],
+   "grid_ok": true,
+   "problems": []
+  }
+ ]
+}

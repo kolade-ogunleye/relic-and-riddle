@@ -244,7 +244,8 @@ def harness_recipe_truth(recipe: dict[str, Any]) -> list[dict[str, Any]] | None:
 def frames_from_still_layout(path: Path, root: Path) -> list[Frame]:
     """Each still of a still_layout.json (carousel slides, covers) as a Frame, with its truth from its
     recipe (None when it has no recipe or its renderer has no truth reader: a coverage finding, never a pass); a
-    cover's profile-grid tile (visual_engine.grid_crop: the cover's centre square) as a frame of its own."""
+    cover's profile-grid tile (visual_engine.grid_crop: its centre 3:4; the centre square before 2026-12-25) as a
+    frame of its own."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     out = []
     for still, rec in sorted(data.items()):
@@ -263,8 +264,10 @@ def frames_from_still_layout(path: Path, root: Path) -> list[Frame]:
         out.append(frame)
         grid = image.with_name("thumbnail_profile_grid.jpg")
         if still == "thumbnail_cover.jpg" and grid.is_file() and grid.name not in data:
-            top = (size[1] - size[0]) // 2
-            out.append(Frame(name=_rel(grid, root), kind="still", size=(size[0], size[0]), deliverable="grid",
+            with Image.open(grid) as tile:
+                height = round(tile.height * size[0] / tile.width)
+            top = (size[1] - height) // 2
+            out.append(Frame(name=_rel(grid, root), kind="still", size=(size[0], height), deliverable="grid",
                              image=grid, expect=expect,
                              elements=[{**e, "box": [e["box"][0], e["box"][1] - top, e["box"][2], e["box"][3] - top]}
                                        for e in frame.elements if e.get("box")],

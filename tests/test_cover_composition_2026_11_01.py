@@ -54,24 +54,24 @@ def _assert_complete_photo(cover, grid, size, centers):
     record = still_layout.load(cover)
     assert record is not None and not record["problems"]
     composition = record["recipe"]["composition"]
-    assert composition["mode"] == "contain"
+    assert composition["mode"] in ("contain", "upright")
     assert tuple(composition["source_size"]) == size
     assert composition["source_box"] == [0, 0, *size]
     x0, y0, x1, y1 = composition["image_box"]
-    # Independent of the renderer's crop helpers: this exact square is delivered.
-    assert 0 <= x0 < x1 <= 1080 and 420 <= y0 < y1 <= 1500
+    # Independent of the renderer's crop helpers: this exact 3:4 tile is delivered.
+    assert 0 <= x0 < x1 <= 1080 and 240 <= y0 < y1 <= 1500
     width, height = size
     # A one-pixel rounding difference is allowed; stretching the source is not.
     assert abs((x1 - x0) / width - (y1 - y0) / height) <= max(1 / width, 1 / height)
     for element in record["elements"]:
         if element.get("font"):
             assert not still_layout.intersects(tuple(element["box"]), (x0, y0, x1, y1)), element
-    with Image.open(cover) as portrait, Image.open(grid) as square:
-        assert portrait.size == (1080, 1920) and square.size == (1080, 1080)
+    with Image.open(cover) as portrait, Image.open(grid) as tile:
+        assert portrait.size == (1080, 1920) and tile.size == (1080, 1440)
         for (sx, sy), expected in zip(centers, MARKERS):
             px = round(x0 + sx * (x1 - x0) / width)
             py = round(y0 + sy * (y1 - y0) / height)
-            for image, offset in ((portrait, 0), (square, 420)):
+            for image, offset in ((portrait, 0), (tile, 240)):
                 patch = np.asarray(image.convert("RGB").crop((px - 2, py - offset - 2, px + 3, py - offset + 3)))
                 actual = np.median(patch, axis=(0, 1))
                 # Markers sit far from boundaries: JPEG should only introduce a

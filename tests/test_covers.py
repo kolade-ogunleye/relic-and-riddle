@@ -12,10 +12,10 @@ def test_every_cover_style_renders_both_formats(tmp_path):
     Image.new("RGB", (1600, 2400), (90, 80, 70)).save(hero)
     outputs = set()
     for style in COVER_STYLES:
-        c916, c11 = VisualEngine().generate_thumbnails(hero, COPY, tmp_path / style, style=style)
-        assert Image.open(c916).size == (1080, 1920) and Image.open(c11).size == (1080, 1080)
+        c916, c34 = VisualEngine().generate_thumbnails(hero, COPY, tmp_path / style, style=style)
+        assert Image.open(c916).size == (1080, 1920) and Image.open(c34).size == (1080, 1440)
         outputs.add(Image.open(c916).tobytes())
-        # Text stays inside the centre square (safe_zones.cover_box), which both profile-grid crops keep.
+        # Text stays inside the centre square (safe_zones.cover_box), which every profile-grid crop keeps.
         from src.safe_zones import cover_box
         im = Image.open(c916).convert("L")
         _, sq_top, _, sq_bottom = cover_box()
@@ -54,9 +54,9 @@ def test_cover_generation_omits_unused_variant_suite(tmp_path):
         ]
     }
     engine = VisualEngine()
-    cover_916, grid_1x1 = engine.generate_thumbnails(hero, payload, tmp_path)
+    cover_916, grid = engine.generate_thumbnails(hero, payload, tmp_path)
     assert cover_916.exists() and Image.open(cover_916).size == (1080, 1920)
-    assert grid_1x1.exists() and Image.open(grid_1x1).size == (1080, 1080)
+    assert grid.exists() and Image.open(grid).size == (1080, 1440)
 
     var_a = tmp_path / "thumbnail_variant_a_blueprint.jpg"
     var_b = tmp_path / "thumbnail_variant_b_intrigue.jpg"

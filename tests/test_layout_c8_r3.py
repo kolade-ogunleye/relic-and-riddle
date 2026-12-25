@@ -83,7 +83,7 @@ def test_the_reel_cover_and_its_grid_tile_carry_layout_records(tmp_path):
     full, grid = recs["layout_record"], recs["layout_record_grid"]
     assert full["canvas"] == [1080, 1920] and full["text_boxes"] == [[80, 1400, 1000, 1500]]
     assert full["subject_box"] is not None and isinstance(full["photo"], dict)
-    assert grid["canvas"] == [1080, 1080] and grid["text_boxes"] == [[80, 980, 1000, 1080]]
+    assert grid["canvas"] == [1080, 1440] and grid["text_boxes"] == [[80, 1160, 1000, 1260]]
     assert still_layout is not None
 
 

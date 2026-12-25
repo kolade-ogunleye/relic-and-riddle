@@ -1413,9 +1413,9 @@ class QualityAuditor:
 
     def audit_thumbnails(self, cover_path: Optional[Path], grid_path: Optional[Path],
                          payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Audits video cover (9:16) and profile grid thumbnail (1:1) for dimensions, profile crop safety, and contrast,
-        then looks at the cover with its own words (still_vision; informational: a title across the very detail it
-        names, seen on a Damascus cover 2026-10-25, is fixed by choosing another layout in Covers)."""
+        """Audits video cover (9:16) and profile grid thumbnail (3:4; 1:1 before 2026-12-25) for dimensions,
+        crop safety and contrast, then looks at the cover with its own words (still_vision; informational: a title
+        across the very detail it names, seen on a Damascus cover 2026-10-25, is fixed by choosing another layout)."""
         issues: List[Dict[str, Any]] = []
         score = 100
         audited = 0
@@ -1449,11 +1449,11 @@ class QualityAuditor:
             try:
                 with Image.open(grid_path) as im:
                     w, h = im.size
-                    if abs((w / h) - 1.0) > 0.05:
+                    if min(abs(w / h - 3 / 4), abs(w / h - 1.0)) > 0.05:
                         issues.append({
                             "type": "invalid_grid_ratio",
                             "severity": "major",
-                            "issue": f"Grid thumbnail ({grid_path.name}): non-1:1 aspect ratio ({w}x{h})",
+                            "issue": f"Grid thumbnail ({grid_path.name}): neither 3:4 nor 1:1 ({w}x{h})",
                         })
                         score -= 20
                     stat = ImageStat.Stat(im.convert("L"))

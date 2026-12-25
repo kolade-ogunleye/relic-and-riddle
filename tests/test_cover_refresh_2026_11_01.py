@@ -58,13 +58,13 @@ def _assert_delivered_text(path, layout):
 
 
 def _assert_profile_crop(cover, grid):
-    with Image.open(cover) as portrait, Image.open(grid) as square:
-        assert portrait.size == (1080, 1920) and square.size == (1080, 1080)
-        # Cropping at y=420 shifts JPEG's 8px blocks by four pixels. Compare at
+    with Image.open(cover) as portrait, Image.open(grid) as tile:
+        assert portrait.size == (1080, 1920) and tile.size == (1080, 1440)
+        # Two JPEG passes: compare at
         # phone size so high-frequency compression noise is not mistaken for a
         # changed composition. The crop coordinates are independent of the renderer.
-        reference = portrait.crop((0, 420, 1080, 1500)).resize((360, 360), Image.Resampling.LANCZOS)
-        actual = square.resize((360, 360), Image.Resampling.LANCZOS)
+        reference = portrait.crop((0, 240, 1080, 1680)).resize((360, 480), Image.Resampling.LANCZOS)
+        actual = tile.resize((360, 480), Image.Resampling.LANCZOS)
         assert np.abs(np.asarray(reference, dtype=float) - np.asarray(actual, dtype=float)).mean() < 1.25
 
 

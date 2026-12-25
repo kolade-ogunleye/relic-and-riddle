@@ -754,9 +754,9 @@ def cover_order(src, analysis, top=COVER_TYPE_TOP):
 
 
 def _filled(source, focus, top, lay):
-    """The Reel cover's photograph at full width, by the photo-fitness ladder (src/photo_fitness.py; freeze cycle 5,
-    PHOTO-01: the Richat cover's photograph stopped short of the frame's top and the rest was its own edge, extended
-    and blurred): (canvas, mode), or None when no crop of the photograph is fit.
+    """A wide photograph (not `upright`) at the Reel cover's full width, by the photo-fitness ladder
+    (src/photo_fitness.py; freeze cycle 5, PHOTO-01: the Richat cover's photograph stopped short of the frame's top
+    and the rest was its own edge, extended and blurred): (canvas, mode), or None when no crop of the photograph is fit.
 
     1. "full_bleed": the photograph fills the whole 1080x1920 canvas (its subject in view between the profile
        square's top and the type); the caller shades the type's band on the photograph itself.
@@ -764,8 +764,8 @@ def _filled(source, focus, top, lay):
        the type sits on (the carousel's photo-over-ink split: one system), over COVER_INK_FADE px by smoothstep.
     Each is a real crop of the photograph inside its own content, within photo_fitness.UPSCALE_MAX; a reviewed
     feature (`focus`) is whole in view (photo_fitness.FOCUS_KEEP), else the crop keeps what the photograph offers
-    (SUBJECT_KEEP, DENSITY_MIN, FLAT_MAX). Neither fit: None, recorded in lay.meta["photo_fit"], and the cover takes
-    the contained window on INK (_photograph). Never a pad, a stretched row or a blurred field."""
+    (SUBJECT_KEEP, DENSITY_MIN, FLAT_MAX). Neither fit: None, recorded in lay.meta["photo_fit"], and the cover shows
+    the photograph whole on INK (_upright). Never a pad, a stretched row or a blurred field."""
     import math
 
     from . import photo_fitness as pf
@@ -777,21 +777,6 @@ def _filled(source, focus, top, lay):
     if focus:
         fx0, fy0, fx1, fy1 = focus["focus_box"]
         fbox = (fx0 * sw, fy0 * sh, fx1 * sw, fy1 * sh)
-    region_focus = None
-    if fbox is None and sh > sw:
-        # An unreviewed PORTRAIT photograph (review of cycle 5, B2: a full-width crop keeps a band of its height, and
-        # nothing said which band holds the subject; it stood contained, the small inset on INK panel 9 flagged on
-        # the bright Aswan and near-white Antikythera covers). Layout c8: the photograph's subject REGION says it
-        # (subject_region: reviewed or accepted box, else the conservative central region, the labelled subjects'
-        # median extent). The ladder judges each full-width window with the region as its subject, held whole
-        # (SUBJECT_WHOLE) in the window's hold: where it fits, the photograph runs edge to edge and the type stands
-        # on its known ground (the INK field of photo_over_ink, or full_bleed's shade); where it does not, the
-        # cover stays contained, recorded.
-        from . import subject_region as _sr
-        rec_r = _sr.central()
-        rb = rec_r["box"]
-        fbox = (rb[0] * sw, rb[1] * sh, rb[2] * sw, rb[3] * sh)
-        region_focus = {k: rec_r[k] for k in ("source", "confidence", "box")}
     analysis = pf.analyse(src, fbox)
     foot = min(1920, int(top) - COVER_INK_CLEAR)
     tried = []
@@ -804,8 +789,7 @@ def _filled(source, focus, top, lay):
     else:
         if lay is not None:
             lay.meta["photo_fit"] = {"fit": False, "tried": tried, "layout": "contain",
-                                     "reason": pf.reason(tried[-1], "the Reel cover's full-width photograph"),
-                                     **({"subject_region": region_focus} if region_focus else {})}
+                                     "reason": pf.reason(tried[-1], "the Reel cover's full-width photograph")}
         return None
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(pf.crop(src, rec["box"], size).convert("RGBA"), (0, 0))
@@ -814,12 +798,11 @@ def _filled(source, focus, top, lay):
     bx0, by0, bx1, by1 = rec["box"]
     k = size[0] / (bx1 - bx0)
     if lay is not None:
-        lay.meta["photo_fit"] = {"fit": True, "layout": mode, "tried": tried,
-                                 **({"subject_region": region_focus} if region_focus else {})}
+        lay.meta["photo_fit"] = {"fit": True, "layout": mode, "tried": tried}
         comp = {"version": DESIGN_VERSION, "mode": mode, "source_size": [sw, sh],
                 "source_box": [round(v, 1) for v in rec["box"]], "image_box": [0, 0, size[0], size[1]],
                 "upscale": rec["upscale"], "source_coverage": 1.0, "full_width": True}
-        if fbox is not None and region_focus is None:
+        if fbox is not None:
             protected = [max(0, math.floor((fbox[0] - bx0) * k)), max(0, math.floor((fbox[1] - by0) * k)),
                          min(size[0], math.ceil((fbox[2] - bx0) * k)), min(size[1], math.ceil((fbox[3] - by0) * k))]
             if rec.get("held", 1.0) < pf.FOCUS_KEEP and window.hold is not None:
@@ -831,6 +814,111 @@ def _filled(source, focus, top, lay):
                          "reviewed": focus.get("reviewed", ""), "source_sha256": focus.get("sha256", "")})
         lay.meta["composition"] = comp
     return im, mode
+
+
+# The upright cover (operator ruling, 2026-12-25: an upright photograph stood as a small inset with black above and
+# beside it; "it's better if the entire subject is visible where feasible, but it should just about take the entire
+# space; some margin is reasonable"). The whole photograph is set as large as it goes between the top of the 3:4
+# profile grid and the type; the type stands UPRIGHT_FOOT less a wide cover's 1434 lower to make the room, and still
+# ends inside the centre square. Measurements and the switch point: docs/reviews/rc92-covers-2026-12-25/.
+UPRIGHT_MAX = 1.2           # width / height: at or under this a photograph is upright; over it, wide (_filled)
+UPRIGHT_TOP = 240           # the 3:4 profile grid shows the cover from here (CROP_34)
+UPRIGHT_FOOT = 1500         # the type's foot: over the grid tile's own view count, inside the centre square
+UPRIGHT_GAP = 40            # px of INK between the photograph (or its reviewed subject) and the type
+UPRIGHT_SIDE = 40           # px of INK at each side, at least, beside a photograph that does not run off the frame
+PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (at 256 px wide) is under this is plain
+PLAIN_KEEP = 0.02           # of the height: this much plain field stays inside the grid over the first detail
+
+
+def upright(size):
+    """Whether a photograph of `size` (as the cover draws it) takes the upright layout."""
+    return size[0] <= UPRIGHT_MAX * size[1]
+
+
+def plain_top(source):
+    """The share (0-1) of the photograph's height, from its top edge, that holds nothing but an even field (a clear
+    sky, bare paper, a studio ground): the room it may run up above the profile grid. Measured on neighbouring
+    pixels alone, any edge in any column ends it, so it says nothing about what or where the subject is."""
+    import numpy as np
+    g = source.convert("L")
+    g = np.asarray(g.resize((256, max(8, round(256 * g.height / g.width))), Image.Resampling.BOX), dtype=np.float32)
+    step = np.maximum(np.abs(np.diff(g[1:], axis=1)).max(axis=1), np.abs(np.diff(g, axis=0)).max(axis=1))
+    busy = np.flatnonzero(step >= PLAIN_EDGE)
+    rows = int(busy[0]) if len(busy) else 0     # a photograph with no edge at all says nothing about its room
+    return max(0.0, rows / g.shape[0] - PLAIN_KEEP)
+
+
+def upright_place(size, focus_box, foot, room=0.0, enlarge=True):
+    """(scale, x, y) of an upright photograph of `size` on the 1080x1920 cover, its zone ending at `foot`.
+
+    Unreviewed: the whole photograph between UPRIGHT_TOP and `foot`, its plain top (`room`, plain_top) running up above
+    the zone, never past the canvas. With a reviewed subject (`focus_box`, 0-1): larger, as long as the whole subject
+    stays in the zone, the photograph running on to the frame's edges; never over photo_fitness.UPSCALE_MAX unless the
+    whole photograph needs it. `enlarge` False: an essential photograph, never over its own pixels."""
+    from .photo_fitness import UPSCALE_MAX
+    sw, sh = size
+    zone, wide = foot - UPRIGHT_TOP, 1080 - 2 * UPRIGHT_SIDE if upright(size) else 1080
+    whole = min(wide / sw, zone / (sh * (1 - room)), foot / sh)
+    if not enlarge:
+        whole = min(whole, 1.0)
+    x0, y0, x1, y1 = focus_box or (0.0, 0.0, 1.0, 1.0)
+    s = max(whole, min(zone / ((y1 - y0) * sh), wide / ((x1 - x0) * sw), UPSCALE_MAX)) if focus_box else whole
+    for _ in range(2):          # no sliver of INK beside or over it: off the frame, or the side margin (each may
+        if wide < sw * s < 1080:                        # bring the other about)
+            s = wide / sw
+        if 0.5 < foot - y1 * sh * s < UPRIGHT_SIDE:
+            s = (foot - UPRIGHT_SIDE) / (y1 * sh)
+    w = sw * s
+    x = (1080 - w) / 2 if w < wide + 1 else min(0.0, max(1080 - w, 540 - (x0 + x1) / 2 * w))
+    y = foot - y1 * sh * s      # the subject's foot on the zone's
+    if focus_box:               # but no INK over the photograph while it has more of itself to show there
+        y = max(min(y, UPRIGHT_TOP), foot - sh * s)
+    return s, round(x), round(y)
+
+
+def _upright(source, focus, foot, end, lay):
+    """The upright photograph (or a wide one no full-width crop of which is fit) on INK, as upright_place sets it, and
+    what a reviewed one runs on to under its subject fading out between `foot` and `end`, above the type."""
+    from . import photo_fitness as pf
+    src = ImageOps.exif_transpose(source)
+    essential = bool(source.info.get("essential_full_image"))
+    sw, sh = src.size
+    box = focus["focus_box"] if focus and not essential else None
+    room = 0.0 if box else plain_top(src)
+    s, x, y = upright_place((sw, sh), box, foot, room, enlarge=not essential)
+    photo = src.convert("RGBA").resize((max(1, round(sw * s)), max(1, round(sh * s))), Image.Resampling.LANCZOS)
+    im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
+    im.paste(photo, (x, y))
+    shown = [max(0, x), max(0, y), min(1080, x + photo.width), min(end, y + photo.height)]
+    if y + photo.height > foot:
+        im = _shade(im, end, 1920, strength=1.0, feather=end - foot, colour=brand.INK)
+    if lay is None:
+        return im
+    mode = "upright" if upright(src.size) else "contain"
+    kx, ky = photo.width / sw, photo.height / sh
+    comp = {"version": DESIGN_VERSION, "mode": mode, "source_size": [sw, sh], "image_box": shown,
+            "source_box": [round((shown[0] - x) / kx, 1), round((shown[1] - y) / ky, 1),
+                           round((shown[2] - x) / kx, 1), round((shown[3] - y) / ky, 1)],
+            "zone": [UPRIGHT_SIDE, UPRIGHT_TOP, 1080 - UPRIGHT_SIDE, foot], "upscale": round(s, 3),
+            "plain_top": round(room, 3)}
+    if box:
+        held = [max(0, round(x + box[0] * sw * s)), round(y + box[1] * sh * s),
+                min(1080, round(x + box[2] * sw * s)), round(y + box[3] * sh * s)]
+        lay.protected.append({"name": "reviewed photographic feature", "box": held})
+        comp.update({"focus_box": box, "protected_box": held, "reviewed": focus.get("reviewed", ""),
+                     "source_sha256": focus.get("sha256", "")})
+    else:
+        lay.protected.append({"name": "photograph", "box": shown})
+    lay.meta["composition"] = comp
+    if lay.meta.get("photo_fit") is not None:
+        return im               # a wide photograph: why no full-width crop of it is fit (_filled)
+    share = pf.analyse(src.convert("RGB")).matte_share
+    problems = ["matte"] if share > pf.MATTE_MAX else []
+    why = (pf.reason({"problems": problems}, "the cover's whole photograph") if problems
+           else "the photograph stands whole between the profile grid's top and the type")
+    lay.meta["photo_fit"] = {"fit": not problems, "layout": mode, "tried": [], "matte": round(share, 4),
+                             "problems": problems, "reason": why}
+    return im
 
 
 BADGE_FOOT = (40, 0.6, 220)   # Discovery: 40 px under the deck the shade eases from 0.84 to 0.6 over 220 px
@@ -1868,10 +1956,10 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
         lay.shortened = shortened
     # Round 7 (F20): one kicker on every style: the system kicker (no gold tab: it was a second kicker treatment)
     height = _height(rows)
-    if style == "badge" or (focus and style == "lower_third"):
+    if (style == "badge" and not upright(source.size)) or (focus and style == "lower_third"):
         # Freeze cycle 5 (PHOTO-01 / PHOTO-07): the photograph fills its window with its own pixels or it is not
-        # full-bleed (_filled: the photo-fitness ladder). A cover that cannot be filled falls through to the
-        # contained window on a clean INK field below; nothing is padded, feathered into a blur or repeated.
+        # full-bleed (_filled: the photo-fitness ladder). A cover that cannot be filled shows the
+        # photograph whole on a clean INK field below; nothing is padded, feathered into a blur or repeated.
         top = 1434 - height
         placed = _filled(source, focus, top, lay)
         if placed is not None:
@@ -1882,6 +1970,10 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
                             if style == "badge" else None)
             im = _brand(im, lay, grid_delivery=True)
             return _paint(im, rows, margin, top, False, lay)
+    if style == "badge":     # an upright photograph, or a wide one no full-width crop of which is fit: whole
+        top = UPRIGHT_FOOT - height
+        im = _brand(_upright(source, focus, top - UPRIGHT_GAP, top - COVER_INK_CLEAR, lay), lay, grid_delivery=True)
+        return _paint(im, rows, margin, top, False, lay)
     # The contained window: the photograph appears once, whole, on a flat INK field (paper: inside its card). Freeze
     # cycle 5 (PHOTO-07: the darkened copy of the same photograph ran on above and below its own inset, one picture
     # three times in a tile): no continuation of the photograph outside its window.
@@ -1914,8 +2006,7 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
         aperture = (margin, SANDWICH_WINDOW_TOP, 1080 - margin, top - gap)
     else:
         top = 1434 - height
-        image_margin = 0 if style == "badge" else 48
-        aperture = (image_margin, 528, 1080 - image_margin, top - 40)
+        aperture = (48, 528, 1032, top - 40)
     if paper and focus:
         im = _window(im, source, aperture, focus, lay)
     else:

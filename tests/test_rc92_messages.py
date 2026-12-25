@@ -520,6 +520,41 @@ def test_off_while_paused_or_with_a_run_begun_since_misses_nothing(layout):
     assert "no-video" not in _back(layout, nine - 600, nine + 1800)
 
 
+@pytest.mark.parametrize("before", [5, 25 * 60, 70 * 60])
+def test_power_lost_after_the_start_and_before_the_run_is_on_record_rings(layout, before):
+    """Review B1: the daily run had begun to get ready; nothing of it was on record, so nothing was said."""
+    nine = NOON - 4 * 3600
+    items = _back(layout, nine + before, nine + before + 30)     # also when the bot was back within a minute
+    assert items["no-video"]["push_pending"] and "while the video was being prepared" in items["no-video"]["body"]
+    notes.close_key(layout.db, "no-video", notes.DISMISSED)
+    assert "no-video" not in _back(layout, nine + before + 60, nine + before + 1200)   # on record now: said once
+
+
+def test_a_start_that_was_refused_is_not_said_again(layout, monkeypatch):
+    from src.operator_jobs import record_not_started
+    nine = time.time() - 1800
+    at = datetime.fromtimestamp(nine, UTC).strftime("%H:%M")
+    layout.db.set_setting(today.SCHEDULE_KEY, json.dumps({"time": at, "timezone": "UTC"}))
+    record_not_started(layout.db, "Run", "no topic is ready")
+    assert "no-video" not in _back(layout, nine + 600, nine + 1500)
+
+
+@pytest.mark.parametrize("status", ["pending_approval", "scheduled", "failed"])
+def test_a_video_made_earlier_that_day_is_the_days_video(layout, status):
+    """Review M3: made at 06:00 and waiting for the review, while "No video today" rang."""
+    nine = NOON - 4 * 3600
+    _run(layout.db, "r1", status, made=nine - 3 * 3600)
+    assert ("no-video" in _back(layout, nine - 600, nine + 1800)) == (status == "failed")
+
+
+def test_a_lost_start_rings_also_beside_an_unanswered_outage(layout):
+    nine = NOON - 4 * 3600
+    notes.post(layout.db, notes.NEEDS, notes.SERVICE_KEY, "Back online", "Check Posting.")
+    from src.layout_repost import STOPPED_KEY
+    layout.db.set_setting(STOPPED_KEY, json.dumps({"at": nine - 600, "planned": True}))
+    assert "no-video" in _back(layout, None, nine + 1800)
+
+
 def test_a_bot_that_cannot_know_asks_for_a_look_as_before(layout):
     layout.db.set_setting(today.SCHEDULE_KEY, "")
     items = _back(layout, NOON - 3600, NOON)

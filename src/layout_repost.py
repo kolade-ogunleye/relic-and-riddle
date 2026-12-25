@@ -756,7 +756,8 @@ class Repost:
         from .local_time import show
         from .operator_jobs import record_not_started
         from .telegram_images import topic_ref
-        off = f"the bot was off from {show(since, '%H:%M %Z')} to {show(now, '%H:%M %Z')}"
+        off = (f"the bot was off from {show(since, '%H:%M %Z')} to {show(now, '%H:%M %Z')}" if due.timestamp() >= since
+               else f"the bot stopped at {show(since, '%H:%M %Z')}, while the video was being prepared")
         record_not_started(self.db, "Daily run", off)
         same_day = show(due.timestamp(), "%Y%m%d") == show(now, "%Y%m%d")
         day = "today" if same_day else f"on {show(due.timestamp(), '%A')}"
@@ -768,9 +769,16 @@ class Repost:
             offer, number = {}, 0
         actions = ([{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
                    if number else []) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
-        notes.say(self.bot.notify, f"⛔ <b>No video {day}</b>\n\n{off[:1].upper() + off[1:]}, when it was due "
-                  f"({show(due.timestamp(), '%H:%M %Z')}). Nothing began.", group="needs", key="no-video", replace=True,
+        notes.say(self.bot.notify, f"⛔ <b>No video {day}</b>\n\n{off[:1].upper() + off[1:]}. It was due at "
+                  f"{show(due.timestamp(), '%H:%M %Z')}, and nothing was made.", group="needs", key="no-video", replace=True,
                   matter=show(due.timestamp(), "%Y-%m-%d"), actions=actions)
+
+    def _look_for_a_lost_start(self, since: float, now: float) -> None:
+        """The timetable against what is on record (rc92): a daily run that got lost is the message, and it rings."""
+        from . import today
+        from .control import is_paused
+        if not is_paused(self.db) and (due := today.missed_start(self.db, since, now)):
+            self._say_no_video(due, since, now)
 
     def back(self, last_poll: float | None) -> None:
         """At start: the service-state item says the bot is back and how long it was down. A planned stop rings
@@ -783,6 +791,8 @@ class Repost:
         now = self.layout.clock()
         stopped = _json(self.db, STOPPED_KEY, {}) or {}
         since = float(stopped.get("at") or last_poll or 0)
+        if since:
+            self._look_for_a_lost_start(since, now)   # first: also after a short stop, and with a request open
         managed = None if stopped.get("planned") else managed_stop(since, now)
         if managed:   # the operator's stop through a launcher (it ends the worker without a signal): said as that
             stopped = dict(stopped, planned=True)
@@ -807,15 +817,11 @@ class Repost:
                                 f"{_managed_words(managed, since) if managed else ''} {OUTAGE_STILL}")
             self.db.set_setting(STOPPED_KEY, "")
             return
-        # rc92: the timetable against what began. Off over the daily run's time and no run since: that is the message,
-        # and it rings. Nothing missed: "Back online" only waits. A bot with no timetable on record cannot tell, so an
-        # outage asks for a look as before. A post that was due meanwhile is the posting's own message (_reschedule).
+        # rc92: a daily run that got lost has rung by itself (_look_for_a_lost_start), so "Back online" only waits. A bot
+        # with no timetable on record cannot tell, so an outage asks for a look as before. A post that was due meanwhile
+        # is the posting's own message (_reschedule).
         from . import today
-        from .control import is_paused
-        due = today.missed_between(self.db, since, now)
         known = today.due_time(self.db, now) is not None
-        if due and not is_paused(self.db) and not today.began_since(self.db, due.timestamp()):
-            self._say_no_video(due, since, now)
         needs = (unplanned_long and not known) or asked   # an unanswered request stays Needs you, with its button
         # Said through the senders' path (notifications.say, bot.notify: UI-01a); a Needs-you item rings, info does not
         notes.say(self.bot.notify, "🟢 <b>Back online</b>\n\n" + f"Was down {said}."

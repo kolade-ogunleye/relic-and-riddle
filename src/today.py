@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SCHEDULE_KEY = "daemon_schedule"   # the daily run's time (main.DAEMON_SCHEDULE_KEY); empty on a bot with none
 START_GRACE = timedelta(minutes=10)   # a daily run may take this long to show
+# At most, from a daily start to its run's record: the checks, the pictures, and a wait for a busy Commons (35 min)
+PREPARING = timedelta(hours=2)
 MADE = {"approved": "was approved", "scheduled": "was approved and booked", "publishing": "is being posted",
         "published": "went out", "simulated": "was approved; nothing is posted on a dry run",
         "publish_unknown": "was sent; look at Posting whether it went out", "rejected": "was made and you rejected it",
@@ -51,6 +53,25 @@ def missed_between(db, since: float, until: float) -> datetime | None:
 def began_since(db, at: float) -> bool:
     """Whether a run was begun since `at` (its daily run, or one you started)."""
     return bool(_runs(db, at))
+
+
+def made_on(db, due: datetime) -> bool:
+    """Whether the day of this daily run has its video: a run of that day reached your review, or went on from there."""
+    from .local_time import local
+    day = local(due.timestamp()).date()
+    start = local(due.timestamp()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return any(r["status"] == "pending_approval" or r["status"] in MADE for r in _runs(db, start)
+               if local(datetime.fromisoformat(str(r["created_at"])).timestamp()).date() == day)
+
+
+def missed_start(db, since: float, until: float) -> datetime | None:
+    """The last daily run that got lost while the bot was off (`since` to `until`), or None. Lost: it was due with the
+    bot off, or shortly before it went off, and there is neither a run begun since nor a start on record that was
+    refused (each of those has its own message), nor another video of that day."""
+    due = missed_between(db, since - PREPARING.total_seconds(), until)
+    if due is None or began_since(db, due.timestamp()) or _not_started(db, due.timestamp()) or made_on(db, due):
+        return None
+    return due
 
 
 def _runs(db, day_start: float) -> list[dict[str, Any]]:

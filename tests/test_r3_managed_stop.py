@@ -52,7 +52,7 @@ def test_a_managed_restart_says_back_online_without_the_unclean_shutdown_warning
     bot.layout.repost.back(last_poll)
     item = _service(db)
     assert item["title"] == "Back online" and item["section"] == "info"
-    assert "without a clean shutdown" not in item["body"] and item["body"].startswith("Was down 40 min")
+    assert "stopped by itself" not in item["body"] and item["body"].startswith("Was down 40 min")
     assert "Stopped by the operator (scripts/windows_runtime.ps1 -Action Stop)." in item["body"]
     assert "had not answered" not in item["body"]
     assert not path.exists()                 # read once
@@ -82,7 +82,7 @@ def test_a_receipt_that_names_no_stop_action_is_not_a_managed_stop(db, monkeypat
     path = _receipt(last_poll + 30, action=action)
     clock[0] += 40 * 60
     bot.layout.repost.back(last_poll)
-    assert "without a clean shutdown" in _service(db)["body"] and not path.exists()
+    assert "It stopped by itself" in _service(db)["body"] and not path.exists()
 
 
 def test_without_a_receipt_a_kill_is_still_an_unclean_outage(db, monkeypatch):
@@ -93,7 +93,7 @@ def test_without_a_receipt_a_kill_is_still_an_unclean_outage(db, monkeypatch):
     clock[0] += 40 * 60
     bot.layout.repost.back(last_poll)
     item = _service(db)
-    assert item["section"] == "needs" and "without a clean shutdown" in item["body"]
+    assert item["section"] == "needs" and "It stopped by itself" in item["body"]
 
 
 @pytest.mark.parametrize("offset", [-3600, +3600])
@@ -107,7 +107,7 @@ def test_a_receipt_from_another_stop_is_not_taken_for_this_one(db, monkeypatch, 
     path = _receipt(last_poll + offset)
     clock[0] += 2 * 3600
     bot.layout.repost.back(last_poll)
-    assert "without a clean shutdown" in _service(db)["body"] and not path.exists()
+    assert "It stopped by itself" in _service(db)["body"] and not path.exists()
 
 
 def test_an_unreadable_receipt_is_no_managed_stop(monkeypatch, tmp_path):

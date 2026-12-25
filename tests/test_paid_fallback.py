@@ -1,5 +1,7 @@
 """When the free Gemini quota runs out, a capped task class may use the billed key; spend is recorded
 and the cap holds."""
+from datetime import date
+
 import pytest
 
 from src import config, free_llm, gemini
@@ -24,7 +26,16 @@ def keys(monkeypatch, tmp_path):
         gemini._set_usage(1_000_000, 100_000)  # $0.75 + $0.375
         return "ok"
     monkeypatch.setattr(gemini, "structured", fake)
+    monkeypatch.setattr(free_llm, "_today", lambda: date(2026, 12, 31))
     return calls, db
+
+
+def test_from_2027_the_cap_counts_the_doubled_price(keys, monkeypatch):
+    calls, db = keys
+    monkeypatch.setattr(free_llm, "_today", lambda: date(2027, 1, 1))
+    assert free_llm.structured("s", "p", object, task_class="light") == "ok"
+    assert free_llm._paid_spend("light") == pytest.approx(2.25)   # $1.50 + $0.75
+    assert free_llm.paid_price("gemini-3.7-flash") == (1.5, 7.5)
 
 
 def test_light_task_falls_back_and_records_spend(keys):

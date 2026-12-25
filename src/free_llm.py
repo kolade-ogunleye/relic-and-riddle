@@ -27,6 +27,7 @@ import logging
 import random
 import re
 import time
+from datetime import UTC, date, datetime
 from typing import Type, TypeVar
 
 from pydantic import BaseModel
@@ -83,9 +84,23 @@ def available() -> bool:
     return config.is_configured(config.GEMINI_FREE_API_KEY)
 
 
-# Paid-tier prices, USD per million tokens (input, output), from the Gemini pricing page (through 2026).
-# A model not listed is priced as the writer model.
+# Paid-tier prices, USD per million tokens (input, output), from the Gemini pricing page (read 2026-12-24).
+# A model not listed is priced as the writer model. The introductory prices of 3.7 and 3.8 Flash end with 2026.
 PAID_PRICES = {"gemini-3.8-flash": (0.75, 3.75)}
+PAID_PRICES_FROM_2027 = {"gemini-3.8-flash": (1.50, 7.50)}
+PRICE_RISE = date(2027, 1, 1)
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
+def paid_price(model: str) -> tuple[float, float]:
+    """(input, output) in USD per million tokens on today's date: what the spending caps count."""
+    prices = PAID_PRICES_FROM_2027 if _today() >= PRICE_RISE else PAID_PRICES
+    return prices.get(model, prices["gemini-3.8-flash"])
+
+
 ALLOW_PAID_FALLBACK = True  # evals switch this off: a test should never spend
 # Free quota only for the calls made inside free_only(), on this thread: the improvement loop's rule draft runs
 # beside a production run, and switching the module-wide flag off for it would take the paid fallback away
@@ -344,7 +359,7 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
     from . import provider_status
     provider_status.clear("gemini-billed")  # a billed call went through: a depleted-credit notice is over
     tokens_in, tokens_out = gemini.last_usage()
-    price_in, price_out = PAID_PRICES.get(model, PAID_PRICES["gemini-3.8-flash"])
+    price_in, price_out = paid_price(model)
     cost = round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 6)
     from .db import PipelineDatabase
     PipelineDatabase().record_llm_usage(f"{model} (paid fallback)", tokens_in, tokens_out, 0, cost,

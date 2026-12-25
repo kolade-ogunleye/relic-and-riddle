@@ -228,7 +228,7 @@ Also waiting
 [ ℹ️ Info (1) ]
 
 --- What the lock screen shows
-🔴 LIVE · 🔔 3 need you · newest: The queue is…
+🔴 LIVE · 🔔 The queue is running empty, and 2 more
 
 --- Home
 🔴 LIVE BOT · posts for real
@@ -249,7 +249,7 @@ This month
 
 Last 7 days
 🩺 1 run(s) · 1 reached review · 0 failed · card checks: no runs ended
-💓 Last heartbeat Fri 07:59 ABT
+💓 Last heartbeat Fri 08:18 ABT
 [ 🎬 Reviews (1) ]
 [ 📋 Queue | 🗓 Posting ]
 [ 🖼 Pictures | 🎵 Music ]
@@ -345,10 +345,14 @@ review holds about 20 characters fewer than before; what does not fit goes to th
 | B5 | The daily run waits for its turn. The latest start is the slot it was for less a run of full length, and never into the next day |
 | M1 | A stop is written over the last failure; a new batch answers the last one's message |
 | M2 | A refusal that is an answer like any other is read by the handler's own word, its sign, or its first lines. When in doubt the command stays |
+| B6 (phone test) | A deleted ring leaves nothing on the lock screen, so the ring line stays until its matters are opened, decided, put away or solved, or a newer ring replaces it. One stands at a time and names the newest and how many others still wait. It is on record, so a restart still takes it away; before Telegram's 48 hours are over it is sent again without a sound, and one that can no longer be deleted becomes "✅ Opened or done". `PUSH_ALERT_SECONDS` is gone |
 | L1 to L4 | The caption without the bot's lines; a changed message is answered; "runs aren't posted"; a long plain text goes in two |
 
 The rings of the forecast do not hold the two new ones (a run without a record, the queue at none): the live bot's
 counts do not name them. Each is a day that ended in silence before.
+
+**A cost of B6:** the line goes when the review is opened, and that moves the chat under it, so Approve waits its three
+seconds from then, as after any message under the review.
 
 ## Unproven until seen on a phone
 

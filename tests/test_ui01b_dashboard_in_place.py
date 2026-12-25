@@ -14,7 +14,6 @@ from src import config
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 class FakeTelegram:

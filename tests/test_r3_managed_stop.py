@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def clean_chat(monkeypatch):
     """tests/test_ui01f_repost.py's layout settings."""
     from src import telegram_bot
-    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("PUSH_ALERT_SECONDS", 8.0), ("REVIEW_UNDO_MINUTES", 10.0),
+    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("REVIEW_UNDO_MINUTES", 10.0),
                         ("REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0), ("LAYOUT_REPOST_IDLE_HOURS", 30.0),
                         ("LAYOUT_REPOST_FORCE_HOURS", 40.0), ("LAYOUT_IDLE_MINUTES", 10.0)):
         monkeypatch.setattr(config, name, value, raising=False)

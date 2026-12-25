@@ -29,7 +29,6 @@ RUN_CYCLE = main.PipelineCoordinator.run_cycle   # the real one, before a daemon
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 def screens(text_for):

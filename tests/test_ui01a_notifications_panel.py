@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)   # the parent has no switch
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 def notes():
@@ -341,24 +340,6 @@ def test_the_pin_service_line_is_deleted_when_it_arrives(db, monkeypatch):
     assert 102 in fake.deleted
 
 
-def test_an_alert_is_deleted_after_its_seconds_even_by_another_process(db, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    from src.telegram_layout import Layout
-    clock = [10_000.0]
-    bot.layout.clock = lambda: clock[0]
-    monkeypatch.setattr("threading.Timer.start", lambda self: None)   # the timer's job is done by the next tick
-    bot.notify("⏰ <b>Review timed out</b> · Petra", group="needs")
-    alert = max(fake.messages)
-    assert alert not in fake.deleted
-    clock[0] += 7.9
-    bot.layout.delete_due_alerts()
-    assert alert not in fake.deleted
-    later = Layout(bot)                     # a restart: the deletion was recorded, not kept in memory
-    later.clock = lambda: clock[0] + 0.2
-    later.delete_due_alerts()
-    assert alert in fake.deleted
-
-
 def test_alerts_coalesce_within_a_minute_and_info_never_rings(db, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     clock = [20_000.0]
@@ -375,14 +356,16 @@ def test_alerts_coalesce_within_a_minute_and_info_never_rings(db, monkeypatch):
     clock[0] += 60
     bot.layout.tick(force=True)
     alerts = [d["text"] for d in fake.sends() if "reply_markup" not in d]
-    assert alerts[1] == "🔔 3 need you · newest: Review waiting" and len(alerts[1]) <= 40
+    assert alerts[1] == "🔔 Review waiting, and 2 more" and len(alerts[1]) <= 40
 
 
 def test_alert_lines_fit_a_lock_screen():
     from src.telegram_layout import alert_text
     one = alert_text([{"id": 1, "title": "Render failed", "subject": "Petra's Treasury: The Tomb With No Name",
-                       "updated_at": 1.0}], 1)
+                       "updated_at": 1.0}])
     assert one.startswith("🔔 Render failed · Petra") and len(one) <= 40
+    many = alert_text([{"id": 1, "title": "Render failed", "subject": "Petra's Treasury", "updated_at": 1.0}], 11)
+    assert many.startswith("🔔 Render failed") and many.endswith(", and 11 more") and len(many) <= 40
 
 
 def test_a_second_process_only_writes_rows_while_the_renderer_holds_the_lease(db, monkeypatch):
@@ -665,7 +648,6 @@ def test_the_switch_restores_the_earlier_chat(db, monkeypatch):
 def test_settings_are_documented():
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
     assert re.search(r"^TELEGRAM_CLEAN_CHAT=false$", example, re.MULTILINE)   # off until the on-device acceptance
-    assert re.search(r"^PUSH_ALERT_SECONDS=8$", example, re.MULTILINE)
     assert json.dumps(config.TELEGRAM_CLEAN_CHAT) in ("true", "false")
 
 

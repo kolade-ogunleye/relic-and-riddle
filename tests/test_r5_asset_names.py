@@ -40,7 +40,6 @@ SET = [("02_commons.jpg", "File:Walls of the old city.jpg", None),
 def clean_chat(monkeypatch):   # production's chat: the review panel, the notifications panel (as ui01e's tests)
     from src import telegram_bot
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0, raising=False)
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})

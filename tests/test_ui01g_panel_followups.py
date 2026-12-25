@@ -38,7 +38,6 @@ T0 = 1_900_000_000.0                 # the simulated clock's start
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0, raising=False)
     monkeypatch.setattr(config, "LAYOUT_REPOST_IDLE_HOURS", 30.0, raising=False)

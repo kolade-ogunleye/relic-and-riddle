@@ -22,7 +22,6 @@ NOW = T0 + 600
 def clean_chat(monkeypatch):
     from src import config
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
 
 
 def render(db, now=NOW):
@@ -1041,7 +1040,7 @@ def _dodecahedra_and_toxic(db, now):
 
 
 def _agree(db, now):
-    """The header, needs_count, the push alert's count and the open entry all say the same."""
+    """The header, needs_count and the open entry all say the same; the ring line counts what it rings for."""
     from src.telegram_layout import alert_text
     n = notes()
     text, _ = render(db, now)
@@ -1051,8 +1050,8 @@ def _agree(db, now):
     assert len(st["needs"]) == count
     waiting = n.pending_pushes(db)
     assert not {i["id"] for i in waiting} & {i["id"] for i in st["info"] if i.get("replaced_by")}
-    if len(waiting) > 1:
-        assert alert_text(waiting, count).startswith(f"🔔 {max(count, len(waiting))} ")
+    if len(waiting) > 1:   # rc92: the newest by name, and how many others
+        assert alert_text(waiting).endswith(f", and {len(waiting) - 1} more")
     return count
 
 

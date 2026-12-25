@@ -747,22 +747,6 @@ def test_drain_waits_for_a_nudge_deletion_already_in_flight(db, monkeypatch):
     assert [m for m, _ in wire.delivered].count("deleteMessage") == 1
 
 
-def test_drain_waits_for_an_alert_deletion_already_in_flight(db, monkeypatch):
-    from src import notifications as notes
-    bot, wire = _plain_bot(db, monkeypatch)
-    flight = _InFlight(bot, monkeypatch)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 0.05, raising=False)
-    notes.post(db, notes.NEEDS, "k", "Needs item")
-    bot.layout.tick(force=True)                                        # rings: the alert's deletion timer starts
-    (timer,) = flight.made
-    assert flight.entered.wait(30)
-    bot.drain()
-    assert not timer.is_alive() and flight.open == 0 and not bot.layout._timers
-    sent = len(wire.delivered)
-    timer.join(30)
-    assert len(wire.delivered) == sent
-
-
 def test_the_layouts_stand_in_timers_of_other_tests_are_left_alone_by_the_drain(db, monkeypatch):
     """The UI-01 files give the layout a timer that never starts (no cancel, no thread): the drain passes it by."""
     bot, _wire = _plain_bot(db, monkeypatch)

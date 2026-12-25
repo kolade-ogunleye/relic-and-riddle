@@ -12,8 +12,11 @@ notifications panel at the top, the dashboard under it, then the temporary panel
   needs the panel drawn takes the lease for that moment (a CLI run alone).
 - **The panel** is drawn by editing it (2 s debounce, at most one edit every 3 s); it is sent only when it is
   missing, and then the panels below it are sent again after it, so the order holds (the ordered rebuild).
-- **Push alerts**: a Needs-you item that should ring sends one line with sound, at most one a minute (more join
-  the next one), deleted after PUSH_ALERT_SECONDS. The deletion is recorded, so a restart still makes it.
+- **The ring line** (rc92): a Needs-you item that should ring sends one line with sound, at most one a minute (more
+  join the next one). It stays, also on the lock screen, until its matters are opened, decided, put away or solved, or
+  a newer ring replaces it; one stands in the chat at a time and names every matter that still waits. It is on record
+  (RING_KEY), so a restart still takes it away, and it is sent again without a sound before Telegram's 48 hours for
+  deleting a message are over.
 
 Lock order (one order, so the dashboard and the layout can never wait on each other):
   Layout._rebuild_lock  ->  TelegramApprovalBot._dashboard_lock  ->  Layout._lock
@@ -54,7 +57,15 @@ DEBOUNCE_SECONDS = 2.0      # writes this close together are one edit
 EDIT_GAP_SECONDS = 3.0      # the panel is edited at most this often
 ALERT_GAP_SECONDS = 60.0    # at most one push alert a minute; items inside the window join the next
 ALERT_LIMIT = 40            # a lock screen shows a line this long whole
-ALERTS_KEY = "push-alerts"  # [{"id": message id, "until": epoch}]: alerts to delete
+ALERTS_KEY = "push-alerts"  # [{"id": message id, "until": epoch}]: short-lived messages to delete
+RING_KEY = "ring-line"      # {"id": message id, "at": epoch, "items": [the notifications it still stands for]}
+RING_OPENED_KEY = "ring-opened"   # {notification id: the ring (its pushed_at) after which it was opened}
+RING_RENEW_SECONDS = 46 * 3600   # Telegram lets a bot delete its own message for 48 h
+RING_RETRY_SECONDS = 60.0
+# The buttons that name a run first: what they open is about that run (qpage:2 is a page, not run 2)
+RUN_BUTTONS = {"chist", "cprog", "resend", "rerender", "newversion", "reject", "regen", "postreal", "promote", "pubok",
+               "pubno", "retryreel", "retrypost", "simpub"}
+RING_DONE = "✅ Opened or done"   # what a line that Telegram no longer deletes says instead
 LAST_ALERT_KEY = "push-last"
 NOTIFICATIONS = "notifications"
 DASHBOARD = "dashboard"
@@ -187,6 +198,7 @@ class Layout:
         self.db = bot.db
         self.owner = owner
         self._lock = threading.RLock()          # innermost (see the lock order above)
+        self._opened_lock = threading.Lock()    # what the operator opened (ring_opened)
         self._inline = threading.local()        # D-13: a tick a sender runs in its own thread (kick, no renderer)
         self._rebuild_lock = threading.RLock()  # outermost: one ordered rebuild at a time
         self._rebuild_due = False                # the panel went missing while _lock was held
@@ -300,6 +312,7 @@ class Layout:
             snap = notes.snapshot(self.db)   # N2: the pin and the alert of one tick from one read of the runs
             self.draw_notifications(now, force=force, snap=snap)
             self.push(now, snap=snap)
+            self.tend_ring(now, snap)
             self.delete_due_alerts(now)
         self.repair()
         asked = getattr(self.bot, "draw_asked_dashboard", None)
@@ -577,26 +590,136 @@ class Layout:
         waiting = notes.pending_pushes(self.db, snap)
         if not waiting or now - float(self.db.get_setting(LAST_ALERT_KEY) or 0) < ALERT_GAP_SECONDS:
             return None
-        text = alert_text(waiting, notes.needs_count(self.db, now, snap=snap))
-        text = f"{self._tag()} · {text}" if self._tag() else text   # rc92: the lock screen says which bot rings
-        try:
-            result = self.bot._api("sendMessage", data={"chat_id": self.bot.chat_id, "text": text,
-                                                        "disable_web_page_preview": "true"})
-        except Exception as e:  # noqa: BLE001 - the panel still shows the item
-            log.warning("Could not send the push alert: %s", e)
+        standing = [i for i in self._ring_items(snap, now) if i["id"] not in {w["id"] for w in waiting}]
+        old = self._ring()
+        mid = self._send_ring(alert_text(waiting, len(standing)), [i["id"] for i in standing + waiting], now)
+        if mid is None:
             return None
         notes.clear_pushes(self.db, [i["id"] for i in waiting])
         self.db.set_setting(LAST_ALERT_KEY, str(now))
-        mid = result.get("message_id") if isinstance(result, dict) else None
-        if mid:
-            due = self._due_alerts() + [{"id": int(mid), "until": now + float(config.PUSH_ALERT_SECONDS)}]
-            self.db.set_setting(ALERTS_KEY, json.dumps(due))
-            timer = self.timer(float(config.PUSH_ALERT_SECONDS) + 0.2, self._delete_alerts_later)
-            timer.daemon = True
-            timer.start()
-            # the finished ones are dropped as a new one is kept (one alert a minute at most: a short set)
-            self._timers = {t for t in self._timers if getattr(t, "is_alive", lambda: True)()} | {timer}
+        self._take_down(old.get("id"))   # the newer line names what the old one still stood for
         return mid
+
+    def _ring(self) -> dict[str, Any]:
+        try:
+            value = json.loads(self.db.get_setting(RING_KEY) or "{}")
+        except ValueError:
+            value = {}
+        return value if isinstance(value, dict) else {}
+
+    def _ring_items(self, snap: dict | None, now: float) -> list[dict[str, Any]]:
+        """The matters the ring line still stands for: open, needing you, not put aside with Later, not replaced by a
+        newer run, and not opened since they rang (ring_opened)."""
+        ids = self._ring().get("items") or []
+        if not ids:
+            return []
+        snap, opened = snap or notes.snapshot(self.db), self._opened()
+        return [i for i in notes.open_items(self.db) if i["id"] in ids and i["section"] == notes.NEEDS
+                and not float(i.get("parked_until") or 0) > now and not notes.replaced_by(i, snap)
+                and opened.get(str(i["id"])) != i["pushed_at"]]
+
+    def _opened(self) -> dict[str, Any]:
+        try:
+            value = json.loads(self.db.get_setting(RING_OPENED_KEY) or "{}")
+        except ValueError:
+            value = {}
+        return value if isinstance(value, dict) else {}
+
+    def _send_ring(self, line: str, items: list[int], now: float, silent: bool = False) -> int | None:
+        text = f"{self._tag()} · {line}" if self._tag() else line   # the lock screen says which bot rings
+        data = {"chat_id": self.bot.chat_id, "text": text, "disable_web_page_preview": "true"}
+        try:
+            result = self.bot._api("sendMessage", data=data | ({"disable_notification": "true"} if silent else {}))
+        except Exception as e:  # noqa: BLE001 - the pinned card still shows the item
+            log.warning("Could not send the ring line: %s", e)
+            return None
+        mid = result.get("message_id") if isinstance(result, dict) else None
+        if not mid:
+            return None
+        self.db.set_setting(RING_KEY, json.dumps({"id": int(mid), "at": now, "items": items}))
+        # kept from the gap sweep; and a release before this one deletes it then, after a step back
+        with self._lock:
+            due = self._due_alerts() + [{"id": int(mid), "until": now + RING_RENEW_SECONDS + 3600}]
+            self.db.set_setting(ALERTS_KEY, json.dumps(due))
+        return int(mid)
+
+    def _take_down(self, mid: int | None) -> bool:
+        """Takes a ring line out of the chat. One that Telegram no longer deletes (older than 48 hours) is changed to a
+        quiet word instead. False: neither could be done now, so it is asked again."""
+        from .telegram_bot import TelegramTransient
+        if not mid:
+            return True
+        try:
+            self.bot._api("deleteMessage", data={"chat_id": self.bot.chat_id, "message_id": int(mid)})
+        except Exception as e:  # noqa: BLE001 - a line left in the chat never stops the renderer
+            if isinstance(e, TelegramTransient) or "rate-limited" in str(e):
+                return False
+            if "not found" not in str(e).lower():
+                try:
+                    self.bot._api("editMessageText", data={"chat_id": self.bot.chat_id, "message_id": int(mid),
+                                                           "text": RING_DONE})
+                except Exception as again:  # noqa: BLE001 - gone, or not to be changed either: nothing more to do
+                    log.info("The ring line %s could not be taken away: %s; %s", mid, e, again)
+        self.db.set_setting(ALERTS_KEY, json.dumps([a for a in self._due_alerts() if a["id"] != int(mid)]))
+        return True
+
+    def tend_ring(self, now: float, snap: dict | None = None) -> None:
+        """Every tick: the ring line goes when none of its matters waits any more, names what is left when some do, and
+        is sent again without a sound before it is too old to be deleted."""
+        ring = self._ring()
+        if not ring.get("id") or now < float(ring.get("retry") or 0):
+            return
+        live = self._ring_items(snap, now)
+        ids = [i["id"] for i in live]
+        if not live:
+            if self._take_down(ring["id"]):
+                self.db.set_setting(RING_KEY, "")
+            else:
+                self.db.set_setting(RING_KEY, json.dumps({**ring, "items": [], "retry": now + RING_RETRY_SECONDS}))
+            return
+        newest = max(live, key=lambda i: (float(i["pushed_at"] or 0), i["id"]))
+        line = alert_text([newest], len(live) - 1)
+        if now - float(ring.get("at") or now) >= RING_RENEW_SECONDS:
+            if self._send_ring(line, ids, now, silent=True):
+                self._take_down(ring["id"])
+            else:
+                self.db.set_setting(RING_KEY, json.dumps({**ring, "retry": now + RING_RETRY_SECONDS}))
+        elif set(ids) != set(ring.get("items") or []):
+            try:   # an edit does not ring
+                self.bot._api("editMessageText", data={
+                    "chat_id": self.bot.chat_id, "message_id": int(ring["id"]), "disable_web_page_preview": "true",
+                    "text": f"{self._tag()} · {line}" if self._tag() else line})
+                self.db.set_setting(RING_KEY, json.dumps({"id": ring["id"], "at": ring.get("at"), "items": ids}))
+            except Exception as e:  # noqa: BLE001 - it still names one too many; the next try corrects it
+                log.debug("The ring line was not corrected: %s", e)
+                self.db.set_setting(RING_KEY, json.dumps({**ring, "retry": now + RING_RETRY_SECONDS}))
+
+    def ring_opened(self, data: str) -> None:
+        """A tap or a typed command opened something: the matters it is about are taken off the ring line, which goes
+        at the next tick once none is left. A matter is opened by its own line on the pinned card, by a button it
+        carries wherever that button stands (Home, the navigator), by any button that names its run, and a waiting
+        review by any button of the reviews."""
+        ids = self._ring().get("items") or []
+        if not ids:
+            return
+        action, _, rest = data.partition(":")
+        first = rest.partition(":")[0]
+        reviews = action.startswith(("rv", "v2.")) or action in ("creviews", "reviewpick", "approve")
+
+        def about(item: dict[str, Any]) -> bool:
+            if action == "n":
+                return first == str(item["id"])
+            if data in {a.get("callback_data") for a in item.get("actions") or []}:
+                return True
+            if reviews and item["dedupe_key"] == notes.REVIEWS_KEY:
+                return True
+            return (reviews or action in RUN_BUTTONS) and bool(item.get("run_id")) and (
+                first == str(self.db.run_key(item["run_id"])))
+        with self._opened_lock:   # its own: the renderer's lock is held while Telegram answers, and a tap never waits
+            opened = {str(i["id"]): i["pushed_at"] for i in notes.open_items(self.db) if i["id"] in ids and about(i)}
+            if opened:
+                kept = list({**self._opened(), **opened}.items())[-50:]
+                self.db.set_setting(RING_OPENED_KEY, json.dumps(dict(kept)))
 
     def cancel_timers(self, wait: float = 5.0) -> list:
         """The bot's drain (shutdown): the debounced draw and the alerts' deletion timers are cancelled; what they
@@ -609,13 +732,6 @@ class Layout:
             if not timers:
                 return running
             running += stop_timers(list(timers), deadline - time.monotonic())
-
-    def _delete_alerts_later(self) -> None:
-        try:
-            with self._lock:
-                self.delete_due_alerts(self.clock())
-        except Exception as e:  # noqa: BLE001 - the next tick deletes it
-            log.debug("Alert deletion deferred: %s", e)
 
     def keep_until(self, message_id: int, until: float) -> None:
         """A short-lived message of the bot's own (Edit text's full caption, QF-175): kept from the gap sweep and
@@ -643,16 +759,12 @@ class Layout:
         return len(due)
 
 
-def alert_text(waiting: list[dict[str, Any]], needs: int) -> str:
-    """One line of at most 40 characters: '🔔 Render failed · Göbekli Tepe', or for several at once
-    '🔔 3 need you · newest: Review waiting'."""
+def alert_text(waiting: list[dict[str, Any]], more: int = 0) -> str:
+    """One line of at most 40 characters: '🔔 Render failed · Göbekli Tepe'. For several, the newest and how many others
+    wait: '🔔 Review waiting · Aswan, and 1 more' (`more`: those that already stood in the chat's line)."""
     newest = max(waiting, key=lambda i: (float(i["updated_at"]), i["id"]))
-    if len(waiting) == 1:
-        line = newest.get("alert") or newest["title"] + (f" · {newest['subject']}" if newest.get("subject") else "")
-        if line.startswith("⏰ "):   # the review reminder: "⏰ Review closes 16:40 · <title>" (design §9)
-            return notes.clip(line, ALERT_LIMIT)
-        return "🔔 " + notes.clip(line, ALERT_LIMIT - 2)
-    count = max(needs, len(waiting))
-    lead = f"🔔 {count} {'needs' if count == 1 else 'need'} you · newest: "
-    newest_name = (newest.get("alert") or newest["title"]).removeprefix("⏰ ").partition(" · ")[0]
-    return lead + notes.clip(newest_name, max(8, ALERT_LIMIT - len(lead)))
+    more += len(waiting) - 1
+    line = newest.get("alert") or newest["title"] + (f" · {newest['subject']}" if newest.get("subject") else "")
+    lead = "" if line.startswith("⏰ ") else "🔔 "   # the review reminder: "⏰ Review closes 16:40 · <title>"
+    tail = f", and {more} more" if more else ""
+    return lead + notes.clip(line, ALERT_LIMIT - len(lead) - len(tail)) + tail

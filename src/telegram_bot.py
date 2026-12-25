@@ -2341,6 +2341,7 @@ class TelegramApprovalBot:
         self._dashboard_touched = time.time()   # the operator is using the dashboard (its return home waits)
         self._panel_first()                     # before the lock (telegram_layout's lock order)
         if typed:   # rc92: under what was typed; a tap on another card moves nothing
+            self._ring_opened(screen or "")
             self.come_down()
         stored = self.db.get_setting("telegram_dashboard_id")
         shown = self._current_panel(int(stored)) if stored and stored.isdigit() else None
@@ -7651,7 +7652,17 @@ class TelegramApprovalBot:
                                        status='denied' if not ok else 'ignored' if ignored else 'allowed')
         except Exception as ea:  # noqa: BLE001 - the tap is still acted on
             log.debug('Could not record callback audit: %s', ea)
+        if ok and not ignored:
+            self._ring_opened(cq.get('data', ''))
         return ok
+
+    def _ring_opened(self, data: str) -> None:
+        """rc92: what was opened no longer needs its ring line in the chat. Never in the way of the tap."""
+        if clean_chat():
+            try:
+                self.layout.ring_opened(str(data or ''))
+            except Exception as e:  # noqa: BLE001 - the line then goes when the matter ends
+                log.debug('The ring line was not settled: %s', e)
 
     def _end_typed_wait(self, tapped: Any = None) -> None:
         """rc86 A20: a bare /ask or /issue waits for the operator's next message; any other command or any button

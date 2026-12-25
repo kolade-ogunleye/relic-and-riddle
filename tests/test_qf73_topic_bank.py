@@ -1112,7 +1112,6 @@ def _clean_desk(carousel_week, monkeypatch, other="booked"):
     """Review 4's probe with the coordinator's real _alert writing to a bot over UI-01a's fake Bot API."""
     import test_ui01a_notifications_panel as ui01a
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
     db, monday = _spaced_probe(carousel_week, other)
     del carousel_week._alert   # the class's own: notifications.say(telegram_bot.notify, ...)
     bot, fake = ui01a.make_bot(db, monkeypatch)
@@ -1285,7 +1284,7 @@ def test_the_review_panel_shows_the_sensitivity_chip_and_the_waiting_line(sensit
 
     from src import publishable, telegram_bot, topic_proposer
     from src.notifications import plain
-    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("PUSH_ALERT_SECONDS", 8.0), ("REVIEW_UNDO_MINUTES", 10.0),
+    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("REVIEW_UNDO_MINUTES", 10.0),
                         ("REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0)):
         monkeypatch.setattr(config, name, value, raising=False)
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})

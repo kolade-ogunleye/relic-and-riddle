@@ -482,7 +482,6 @@ def panel_review(db, tmp_path, monkeypatch, voice):
     from tests import test_ui01e_review_panel as panel
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     monkeypatch.setattr(config, "VOICE_REQUIRE_LICENSED", True)
-    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
     monkeypatch.setattr(config, "REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0, raising=False)
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})
@@ -1390,7 +1389,7 @@ def test_the_review_panel_shows_the_voice_flag_and_the_sensitivity_chip_together
          "sources": [{"url": "https://source.example/record"}], "region_group": "sample",
          "sensitivity": ["Human remains"] if i == 0 else []} for i in range(2)]}), encoding="utf-8")
     db = PipelineDatabase(tmp_path / "sample.db", bank)
-    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("PUSH_ALERT_SECONDS", 8.0), ("REVIEW_UNDO_MINUTES", 10.0),
+    for name, value in (("TELEGRAM_CLEAN_CHAT", True), ("REVIEW_UNDO_MINUTES", 10.0),
                         ("REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0), ("VOICE_REQUIRE_LICENSED", gate)):
         monkeypatch.setattr(config, name, value, raising=False)
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})

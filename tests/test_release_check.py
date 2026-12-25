@@ -145,15 +145,19 @@ def test_an_upscaler_model_that_is_missing_or_different_fails_the_native_step(tm
 
 
 def test_every_file_the_manifest_marks_required_is_checked_by_its_sha256(tmp_path):
-    """Review L4: tools/yunet.onnx, the face detector of the privacy blur, is required in tools/MANIFEST.json."""
+    """Review L4, on a made-up manifest: this release marks none of its files required."""
     check = _check()
-    assert "missing: tools/yunet.onnx (tools/MANIFEST.json)" in check.model_problems(ROOT, tmp_path)
-    face = tmp_path / "tools" / "yunet.onnx"
-    face.parent.mkdir(parents=True)
-    face.write_bytes(b"not the detector")
-    assert "differs from tools/MANIFEST.json: tools/yunet.onnx" in check.model_problems(ROOT, tmp_path)
-    # optional, unprovisioned files are not required
-    assert not [p for p in check.model_problems(ROOT, tmp_path) if "u2net" in p or "vulkan" in p]
+    code, app = tmp_path / "code", tmp_path / "app"
+    (code / "tools").mkdir(parents=True)
+    (code / "tools" / "MANIFEST.json").write_text(json.dumps({"files": [
+        {"file": "tools/needed.onnx", "sha256": "0" * 64, "required": True},
+        {"file": "tools/optional.onnx", "sha256": "0" * 64, "required": False}]}), encoding="utf-8")
+    assert check.model_problems(code, app) == ["missing: tools/needed.onnx (tools/MANIFEST.json)"]
+    (app / "tools").mkdir(parents=True)
+    (app / "tools" / "needed.onnx").write_bytes(b"not the file")
+    assert check.model_problems(code, app) == ["differs from tools/MANIFEST.json: tools/needed.onnx"]
+    # the visual critic's face model and the unprovisioned files are not asked for: no run needs them
+    assert [p for p in check.model_problems(ROOT, app) if check.UPSCALER_MODEL not in p] == []
 
 
 def test_the_native_step_runs_before_the_imports_so_a_missing_library_is_named(tmp_path):

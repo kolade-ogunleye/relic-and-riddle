@@ -54,9 +54,6 @@ TAIL = """
 
 ## Bundled with a dependency or the host
 
-- Haar cascade `haarcascade_frontalface_alt2.xml` (the face blur's fallback detector, `src/privacy.py`): shipped
-  inside `opencv-python-headless` (`cv2.data`), created by Rainer Lienhart, under the Intel License Agreement For
-  Open Source Computer Vision Library (BSD-style; the text is the file's own header).
 - Tesseract OCR (optional text screen, `src/image_quarantine.py`, `src/image_gen.py`): not installed by the project
   and not a dependency; when an operator installs it, it is Apache-2.0 (tesseract-ocr), with `pytesseract`
   Apache-2.0. Without it the text screen rejects every candidate, as logged.

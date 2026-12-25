@@ -315,8 +315,8 @@ def font_problems(code_root: Path) -> list[str]:
 
 
 def model_problems(code_root: Path, app_root: Path) -> list[str]:
-    """The upscaler model and every file tools/MANIFEST.json marks required (the face detector tools/yunet.onnx, for
-    the privacy blur), each present under the application root with its recorded sha256."""
+    """The upscaler model and every file tools/MANIFEST.json marks required, each present under the
+    application root with its recorded sha256."""
     files = json.loads((code_root / "tools" / "MANIFEST.json").read_text(encoding="utf-8"))["files"]
     problems = []
     for entry in files:

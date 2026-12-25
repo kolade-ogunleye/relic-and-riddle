@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src import beat_images, colour_balance, commons, privacy, upscale
+from src import beat_images, colour_balance, commons, upscale
 
 
 def pattern(path, size=(96, 96)):
@@ -61,24 +61,6 @@ def test_upscale_output_is_lossless_and_is_not_deleted_as_backend_temporary(tmp_
     result = upscale._try_backend("cpu_lanczos_polish", source, output)
     assert result == output and output.is_file() and output.suffix == ".png"
     assert np.array_equal(pixels(output), expected)
-
-
-def test_privacy_keeps_nonface_pixels_exactly(tmp_path, monkeypatch):
-    source = pattern(tmp_path / "source.jpg")
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
-    monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "privacy")
-    monkeypatch.setattr(privacy, "is_artwork", lambda path: False)
-    monkeypatch.setattr(privacy, "looks_like_art", lambda path: False)
-
-    def detect(image, **kwargs):
-        kwargs["status"]["complete"] = True
-        return [(30, 30, 20, 20)]
-
-    monkeypatch.setattr(privacy, "detect_human_faces", detect)
-    expected = privacy.blur_faces_on_image(privacy.cv2.imread(str(source)), [(30, 30, 20, 20)])
-    output = privacy.anonymize_media(source)
-    assert output.suffix == ".png"
-    assert np.array_equal(privacy.cv2.imread(str(output)), expected)
 
 
 def test_motion_anchor_is_png_even_when_legacy_caller_requests_jpeg(tmp_path):

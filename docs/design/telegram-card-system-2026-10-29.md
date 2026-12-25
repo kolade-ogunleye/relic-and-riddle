@@ -1193,7 +1193,7 @@ HR
 BTN  [Approve set](S)
 BTN  [Fetch more](P)                [Remove a photo](D)     (→ reply “3” via force_reply prompt)
 BTN  [‹ Pictures](L)                [🏠 Studio](L)
-F    Faces: prominent living faces left out; no identifiable child; historical subjects never blurred
+F    Faces: prominent living faces left out; no identifiable child
 ```
 
 ### 7.11 Status and health `[rich]` · 🏛️ Studio

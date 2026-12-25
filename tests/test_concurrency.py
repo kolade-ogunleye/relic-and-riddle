@@ -4,14 +4,13 @@ tests/test_concurrency.py
 Parallel and de-duplicated stages must produce exactly what the sequential code did.
 """
 
-import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from src import encoding, parallax, privacy, video_qa
+from src import encoding, parallax, video_qa
 from src.video_composer import VideoComposer
 from src.video_qa import QualityAuditor
 
@@ -30,38 +29,6 @@ def test_encoder_probe_runs_once_under_concurrent_first_use(monkeypatch):
         results = list(pool.map(lambda _: encoding.get_video_encoder(), range(8)))
     assert len(calls) == 1
     assert all(r == results[0] for r in results) and results[0][1] == "h264_nvenc"
-
-
-def test_anonymize_all_checks_each_file_once_and_keeps_order(monkeypatch, tmp_path):
-    seen, lock = [], threading.Lock()
-
-    def fake(path, output_path=None):
-        with lock:
-            seen.append(Path(path))
-        time.sleep(0.01)
-        return Path(str(path) + ".safe")
-    monkeypatch.setattr(privacy, "anonymize_media", fake)
-    a, b, c = tmp_path / "a.jpg", tmp_path / "b.jpg", tmp_path / "c.jpg"
-    out = privacy.anonymize_all([a, b, a, c, a])  # the hero repeats a scene
-    assert out == [Path(str(p) + ".safe") for p in (a, b, a, c, a)]
-    assert sorted(seen) == sorted([a, b, c])
-
-
-def test_parallel_face_checks_share_detectors_safely():
-    # The shared YuNet/cascade objects are only used under the detector lock.
-    import inspect
-    for fn, call in ((privacy.detect_human_faces, "yunet.detect"), (privacy._refind, "detector.detect")):
-        src = inspect.getsource(fn)
-        assert "_DETECTOR_LOCK" in src and src.index("_DETECTOR_LOCK") < src.index(call)
-
-
-def test_vision_post_retries_rate_limits_instead_of_reporting_no_faces(monkeypatch):
-    import requests
-    replies = iter([SimpleNamespace(status_code=429, headers={"Retry-After": "0"}),
-                    SimpleNamespace(status_code=200, headers={})])
-    monkeypatch.setattr(requests, "post", lambda *a, **k: next(replies))
-    monkeypatch.setattr(privacy.time, "sleep", lambda s: None)
-    assert privacy._post_vision("https://example.invalid", {}, timeout=1).status_code == 200
 
 
 def test_certify_audits_the_master_once(monkeypatch, tmp_path):
@@ -212,24 +179,3 @@ def test_failed_bed_waits_for_image_prep_before_reporting(db, monkeypatch, tmp_p
     # No image writer outlives the failed run (a new /run could otherwise share its caches).
     assert events == ["prep done", "failure reported"]
     assert db.get_run("r5")["status"] == "failed"
-
-
-@pytest.mark.parametrize("status", [200, 400, 403])
-def test_vision_post_is_unchanged_for_non_transient_replies(monkeypatch, status):
-    # Only 429/5xx (which previously fell through to "no faces found") are retried;
-    # every other reply is returned after exactly one call, as before.
-    import requests
-    calls = []
-    monkeypatch.setattr(requests, "post", lambda *a, **k: calls.append(1) or SimpleNamespace(status_code=status, headers={}))
-    monkeypatch.setattr(privacy.time, "sleep", lambda s: pytest.fail("no wait expected"))
-    assert privacy._post_vision("https://example.invalid", {}, timeout=1).status_code == status
-    assert len(calls) == 1
-
-
-def test_vision_post_gives_up_after_bounded_retries(monkeypatch):
-    import requests
-    calls = []
-    monkeypatch.setattr(requests, "post", lambda *a, **k: calls.append(1) or SimpleNamespace(status_code=503, headers={}))
-    monkeypatch.setattr(privacy.time, "sleep", lambda s: None)
-    assert privacy._post_vision("https://example.invalid", {}, timeout=1).status_code == 503  # same final reply as before
-    assert len(calls) == 3

@@ -23,7 +23,8 @@ finding 9: drawable() once deleted glyphs while the records still held the signe
   for them (plate_overrun) and the Reel box, a face libass never resolved (the same pixels as a family that cannot
   exist: glyph_fallback, the QF-133 badge case), a character the resolved face lacks, and caption words that are not the
   narration's. The encoded master is decoded at caption times: position, ratio and faces after composition.
-- Faces: the pipeline's YuNet model (tools/yunet.onnx) through onnx_session's DirectML path, or the CPU.
+- Faces (text laid over one is a finding): the YuNet model (tools/yunet.onnx) through onnx_session's DirectML path, or
+  the CPU.
 
 It never writes into the render set it reads: outputs go to a report folder outside the set, temporary files to the
 system temp folder.
@@ -54,9 +55,9 @@ from .config import BASE_DIR, FONTS_DIR
 CLASSES = ("coverage", "text_identity", "record_mismatch", "text_cut", "safe_zone", "overlap", "plate_overrun", "glyph_fallback",
            "contrast", "mark_contrast", "face_overlap")
 NONTEXT_MIN = 3.0          # graphics.NONTEXT_MIN (WCAG 1.4.11); the tests assert they are equal
-FACE_MODEL = BASE_DIR / "tools" / "yunet.onnx"   # the pipeline's face model (privacy.MODEL_PATH)
+FACE_MODEL = BASE_DIR / "tools" / "yunet.onnx"   # the face model: this check is its only user
 FACE_INPUT = 640           # the model's fixed input side
-FACE_SCORE = 0.6           # a face for this check (the privacy blur keeps 0.5: it favours recall)
+FACE_SCORE = 0.6           # a face for this check
 FACE_NMS = 0.3
 FACE_MIN_PX = 24           # smaller detections (frame px) are not judged
 FACE_SHARE = 0.02          # text over at least this share of a face's box is a finding (round 3: was 0.10)
@@ -1282,7 +1283,7 @@ def record_findings(f: Frame, verified: set[str]) -> list[dict[str, Any]]:
 
 # ------------------------------------------------------------------------------------------------ faces (GPU)
 class FaceDetector:
-    """YuNet (the pipeline's tools/yunet.onnx; opencv_zoo face_detection_yunet_2023mar, MIT) through ONNX Runtime: on
+    """YuNet (tools/yunet.onnx; opencv_zoo face_detection_yunet_2023mar, MIT) through ONNX Runtime: on
     the DirectML adapter onnx_session picks (device "auto" or an adapter index) or on the CPU (device "cpu"). The
     frame is letterboxed into the model's 640 x 640 input; boxes are decoded as OpenCV's FaceDetectorYN decodes them."""
 

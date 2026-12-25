@@ -92,7 +92,7 @@ def test_crowded_photos_rank_last_and_are_flagged_to_the_planner(monkeypatch, tm
     images = load_credits(tmp_path)["images"]
     assert images[-1]["file"] == "01_commons.jpg"
     sp._folder_credits.cache_clear()
-    assert "faces blurred" in sp._photo_caption(tmp_path / "01_commons.jpg")
+    assert "prominent visitors" in sp._photo_caption(tmp_path / "01_commons.jpg")
 
 
 def test_an_unchanged_pool_is_not_sent_again(monkeypatch, tmp_path):

@@ -545,9 +545,9 @@ def test_a_music_download_whose_library_write_failed_can_be_retried(tmp_path, mo
 
 @pytest.mark.parametrize("shape", ["list", "dict"])
 def test_every_pool_reader_reads_a_legacy_list_shaped_record(tmp_path, shape):
-    """The record's legacy bare-list shape: load_credits and ai_label found the photo's credit, privacy, video QA
+    """The record's legacy bare-list shape: load_credits and ai_label found the photo's credit, video QA
     and the scene planner did not (the planner raised on .get). One reader (credits.pool_images) serves them all."""
-    from src import ai_label, multi_format, privacy, scene_planner, video_qa
+    from src import ai_label, multi_format, scene_planner, video_qa
     folder = tmp_path / "pool"
     folder.mkdir()
     Image.new("RGB", (48, 36)).save(folder / "a.png")
@@ -557,7 +557,6 @@ def test_every_pool_reader_reads_a_legacy_list_shaped_record(tmp_path, shape):
                                          encoding="utf-8")
     scene_planner._folder_credits.cache_clear()
     assert credits.load_credits(folder)["images"] == [row]
-    assert privacy._source_record(folder / "a.png") == row
     assert video_qa._photo_record(folder / "a.png") == row
     assert scene_planner._folder_credits(str(folder)) == (row,)
     assert ai_label._credited(folder / "a.png") and multi_format.photo_credit(folder / "a.png") == row

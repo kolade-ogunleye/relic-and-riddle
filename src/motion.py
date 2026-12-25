@@ -756,16 +756,20 @@ def animatable(photo: Path) -> bool:
 
 def _same_picture(scene: Path, photo: Path) -> bool:
     """Whether a clip made of `photo` moves `scene`: the same file, or a copy with the same bytes made from the same
-    source (rc89: a new detector writes a photo's blurred copy under a new name, and a clip paid for was bought again
-    although no pixel had changed). A copy made from another file is not the same: its credit would not be."""
+    source (a clip paid for is not bought again because its photo's copy has a new name). A copy made from another file
+    is not the same: its credit would not be. Releases until rc90 made the clip from a copy of the scene with faces
+    blurred: that clip is paid for and moves the scene it was made for."""
     if scene.resolve() == photo.resolve():
         return True
     from .credits import sha256_file
     from .lineage import made_from, sidecar
     try:
-        sources = json.loads(sidecar(photo).read_text(encoding="utf-8"))["sources"]
+        record = json.loads(sidecar(photo).read_text(encoding="utf-8"))
+        sources = record["sources"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
+    if record.get("operation") == "face_blur" and made_from(photo, scene):
+        return True
     return (len(sources) == 1 and bool(digest := sha256_file(photo)) and digest == sha256_file(scene)
             and made_from(scene, sources[0]["path"]))
 

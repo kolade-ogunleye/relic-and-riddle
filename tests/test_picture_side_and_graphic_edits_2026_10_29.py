@@ -225,7 +225,6 @@ def test_the_render_offers_the_photos_found_before_the_voice_under_their_line(wo
     world.add_reserve("A rock-cut stone door", "File:Derinkuyu door.jpg")  # shows nothing asked: not recorded
     world.check(_payload())
     monkeypatch.setattr(main, "ensure_resolution", lambda p: p)
-    monkeypatch.setattr(main.privacy, "anonymize_all", lambda paths: list(paths))
     monkeypatch.setattr(beat_images, "without_burned_in_text", lambda photos, subject, minimum: list(photos))
     beats = [{"text": HOOK + " " + SHAFT}, {"text": "More than 600 secret entrances descend approximately"},
              {"text": "280 feet (85 m) underground. " + STABLES}]

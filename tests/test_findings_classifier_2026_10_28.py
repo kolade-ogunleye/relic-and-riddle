@@ -71,10 +71,6 @@ QA_TEXTS = [
      "million'.", "video.text_mismatch"),
     ("The graphic on screen states '29 bronze gears visible today', whereas the spoken narration says 30.",
      "video.text_mismatch"),
-    ("Automated face-blur circles are applied over the historical manuscript illustration, obscuring the figures' "
-     "heads.", "video.face_blur"),
-    ("Multiple automated face-detection blur circles cover all human faces across the manuscript illumination.",
-     "video.face_blur"),
     ("The visual displays an informational museum text placard cropped awkwardly, which is visually unengaging and "
      "hard to read behind the caption.", "video.picture_text"),
     ("The narration repeats the phrase 'By one estimate' which was already spoken in beat 3.", "script.repetition"),
@@ -222,6 +218,14 @@ def test_old_misfiled_rows_are_refiled_and_passed_claims_retired(db, tmp_path):
     assert "5 findings" in improve.digest_text(db)
 
 
+def test_an_old_face_blur_finding_is_retired(db):
+    """Filed by a release that blurred faces: kept, never counted, and never refiled as a picture-quality problem."""
+    rid = _run(db, "run_blur")
+    improve.record(db, "video.face_blur", "Automated face-blur circles obscure the figures.", "qa", run_id=rid)
+    assert improve.reclassify_ledger(db) == 1 and improve.reclassify_ledger(db) == 0
+    assert improve.recurring(db, min_count=1) == []
+
+
 def test_an_old_self_healing_row_for_a_repaired_beat_is_retired(db, tmp_path):
     rid = _run(db, "run_fixed")
     (tmp_path / "output" / rid).mkdir(parents=True)
@@ -234,13 +238,13 @@ def test_an_old_self_healing_row_for_a_repaired_beat_is_retired(db, tmp_path):
 
 def test_the_same_finding_twice_in_one_run_is_one_row(db, tmp_path):
     rid = _run(db, "run_dup")
-    text = "An automated face-blur circle obscures the figure's head in the manuscript illustration."
+    text = "A dark patch obscures the figure's head in the manuscript illustration."
     (tmp_path / "qa_report.json").write_text(json.dumps({"issues": [{"beat": 3, "issue": text}, {"beat": 5, "issue": text}]}))
     assert improve.collect_run(db, rid, tmp_path, {}) == 1
     assert improve.collect_run(db, rid, tmp_path, {}) == 0  # collected again: nothing new
     improve.record(db, "issue.bot", "same words", "issue:a")
     improve.record(db, "issue.bot", "same words", "issue:b")  # reports without a run are each kept
-    assert {r["klass"]: r["count"] for r in improve.recurring(db, min_count=1)} == {"video.face_blur": 1, "issue.bot": 2}
+    assert {r["klass"]: r["count"] for r in improve.recurring(db, min_count=1)} == {"video.picture_quality": 1, "issue.bot": 2}
 
 
 # --------------------------------------------------------------- 7. the eval: free only, restored, logged

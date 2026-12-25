@@ -29,7 +29,6 @@ from src import (
     media_budget,
     motion,
     music,
-    privacy,
     run_cost,
     telegram_ui,
 )
@@ -467,7 +466,7 @@ def test_all_usage_paths_write_run_id_stage_and_tts_characters_offline(tmp_path,
             llm.structured_call("sys", "usr", _TinySchema)
         with llm.task("trace_check"):
             free_llm.structured("sys", "usr", _TinySchema, role="checker", task_class="light")
-        db.record_llm_usage("claude-haiku-4-5", 10, 5, 0, 0.004, task=privacy.AMBIGUOUS_TASK)
+        db.record_llm_usage("claude-haiku-4-5", 10, 5, 0, 0.004, task="picture_check")
         engine.generate_narration(narration_text, vo_out, licensed_only=True, allow_paid=True)
         image_gen.generate_image("archival bronze gear")
         music.music_for(
@@ -996,7 +995,7 @@ def test_reconciliation_null_row_between_run_start_and_last_attributed_row_is_le
         # Leaks: one between runs.created_at and first attributed row, one between first and last attributed rows.
         conn.execute(
             llm_sql,
-            ("m", 10, 10, 0, 0.02, f"{month}-03T10:00:30+00:00", "privacy:ambiguous-face", None, None),
+            ("m", 10, 10, 0, 0.02, f"{month}-03T10:00:30+00:00", "picture_check", None, None),
         )
         conn.execute(
             media_sql, ("ai-images", "leak_mid.png", 0.03, f"{month}-03T10:02:30+00:00", None, None, None)
@@ -1054,63 +1053,6 @@ def test_reconciliation_null_row_after_last_attributed_row_review_wait_is_outsid
     assert res["leak_over_1pct"] is False
     assert res["mismatch_over_1pct"] is False
     assert res["ok"] is True
-
-
-def test_anonymize_all_propagates_run_id_across_worker_pool(db, tmp_path, monkeypatch):
-    """privacy.anonymize_all carries active run_id and stage='checks' into its ThreadPoolExecutor workers."""
-    monkeypatch.setattr("src.db.PipelineDatabase", lambda *a, **k: db)
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
-    monkeypatch.setattr(privacy, "MAX_PARALLEL_IMAGES", 3)
-    monkeypatch.setattr(privacy, "is_artwork", lambda p: False)
-    monkeypatch.setattr(privacy, "looks_like_art", lambda p: True)
-    monkeypatch.setattr(privacy, "cloud_verify", lambda: False)
-    monkeypatch.setattr(privacy, "ambiguous_cloud", lambda: True)
-    monkeypatch.setattr(privacy, "_cache_path", lambda p: tmp_path / "cache" / f"{Path(p).stem}_blur.png")
-    monkeypatch.setattr(
-        privacy,
-        "_get_yunet",
-        lambda w, h: SimpleNamespace(detect=lambda img: (1, [[30.0, 30.0, 50.0, 60.0, 0.91]])),
-    )
-    monkeypatch.setattr(privacy, "_face_geometry", lambda box, w, h: box)
-    monkeypatch.setattr(privacy, "_local_verdict", lambda img, box, score: True)
-    monkeypatch.setattr(privacy, "_further_faces", lambda *_: ([], True))
-    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-billed", raising=False)
-    monkeypatch.setattr(config, "GEMINI_MODEL", "gemini-3.8-flash", raising=False)
-
-    seen_worker_ctxs: list[tuple[str | None, str | None]] = []
-
-    def fake_post_vision(url, body, timeout=15, key=""):
-        seen_worker_ctxs.append((run_cost.current_run_id(), run_cost.current_stage()))
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {
-                "usageMetadata": {"promptTokenCount": 400, "candidatesTokenCount": 20},
-                "candidates": [{"content": {"parts": [{"text": '{"is_living_human": false}'}]}}],
-            },
-        )
-
-    monkeypatch.setattr(privacy, "_post_vision", fake_post_vision)
-
-    paths = []
-    for idx in range(3):
-        p = tmp_path / f"scene_{idx}.jpg"
-        Image.new("RGB", (240, 180), (40 + idx * 30, 90, 140)).save(p)
-        paths.append(p)
-
-    with run_cost.run_context("run_priv_pool"):
-        out = privacy.anonymize_all(paths)
-
-    assert len(out) == 3
-    assert len(seen_worker_ctxs) == 3
-    assert set(seen_worker_ctxs) == {("run_priv_pool", "checks")}
-
-    with db._conn() as conn:
-        rows = [dict(r) for r in conn.execute("SELECT task, run_id, stage, cost_usd FROM llm_usage").fetchall()]
-    assert len(rows) == 3
-    assert all(r["task"] == privacy.AMBIGUOUS_TASK for r in rows)
-    assert all(r["run_id"] == "run_priv_pool" for r in rows)
-    assert all(r["stage"] == "checks" for r in rows)
-    assert all(r["cost_usd"] > 0.0 for r in rows)
 
 
 def test_submit_with_context_does_not_leak_unrelated_contextvars():

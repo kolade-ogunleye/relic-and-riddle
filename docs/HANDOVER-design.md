@@ -140,10 +140,8 @@ resumes after Phase 4b, on the post-QF code. No design is frozen.
 - Dependencies approved: Shapely, pyproj, fontTools and the addendum list; ruff 0.17.3 as a dev tool. QF-09: edge-tts
   and pip-audit stay runtime dependencies; requirements.txt stays the production install source and must match a
   hashed uv.lock checked in CI; only ruff goes in a dev group; the deployer is unchanged.
-- Privacy (QF-50): local face verification by default; ambiguous art crops go to the Gemini paid tier only with
-  `FACE_VERIFY_CLOUD_AMBIGUOUS=true` (off until the operator confirms paid billing and Google's data-processing terms;
-  fails closed); the origin/main test `test_kailasa_stone_carving_not_blurred` was changed with written approval (the
-  photo's two living visitors are blurred).
+- Privacy: photos are shown as their source published them; no face is looked for or blurred (owner's decision,
+  2026-12-24, which replaces QF-50; `docs/privacy.md`).
 - Process: landing one row at a time with the full suite (no batching), at `-n 12 --dist worksteal`; later phases may
   build while earlier rows land, landing in ledger order. No Defender exclusion (measured 2-3% of CPU).
 

@@ -2,7 +2,8 @@
 
 What personal data Relic & Riddle keeps, why, for how long, who processes it and how it is deleted. The
 four tables below cover the four main stores that can hold personal data: the Telegram activity log (`audit_log`),
-the audience tables (`audience_*`), the face-privacy cache (`cache/privacy`) and the topic photo library
+the audience tables (`audience_*`), the prepared photo copies (`cache/upscaled`, `cache/colour_balance`,
+`cache/text_crop`, and `cache/privacy` from releases until rc90) and the topic photo library
 (`assets/**`). Keep the retention column in step with `PipelineDatabase.RETENTION_DAYS` in `src/db.py`.
 
 The tables do not list every place. Three smaller ones hold the operator's own data, are part of the audit trail
@@ -17,67 +18,32 @@ and are not deleted automatically (`PipelineDatabase.prune_history` leaves appro
 - the operator's `/issue` reports: the issues table and the files in `docs/issues` (`src/config.py:37`);
 - `approvals.decided_by`: the Telegram user id that decided a review (`src/db.py:1131`).
 
-## Faces in photos
+## People in photos
 
-Photos from Wikimedia Commons and museum collections can show living visitors. Before any render, every
-photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`, and so does the photo of a Facebook
-photo card (`src/fb_photo_card.py`). A dated photograph whose record only mentions an artwork ("a man with some
-manuscripts") is not artwork and is checked:
+Photos are shown as published by their source. Wikimedia Commons and museum photos can show visitors and other people
+who can be recognised; no photo is checked for faces and none is altered for them, in any format (owner's decision,
+2026-12-24; releases until rc90 blurred faces). What is done to a photo is an upscale, a colour balance and a crop.
 
-- **Default, `FACE_VERIFY_CLOUD=false`:** everything runs on this machine. A photo that is not bright is also looked
-  at with its brightest parts brought to white (YuNet's score falls with the light). YuNet (OpenCV) proposes faces, face geometry trims each
-  box to a head, and a box is blurred when YuNet's score is at least 0.55, the face is at least 0.3 % of the
-  photo's shorter side (smaller, it is at most 9 px across in any frame: not identifiable), a box over a tenth of
-  the shorter side scores at least 0.70, it is not a printed letter on a light page, a box 64 px wide or more is
-  found again when it is looked at once more at two sizes, each also mirrored (foliage and other textures are
-  not), and its likeness is at least 0.25 (a wide box found again at 0.50 or more needs none). The likeness (`privacy._likeness`) is YuNet's mean score over eight
-  small close-ups of the box plus how far the box's colour is from its surroundings'. That first pass keeps the
-  50 surest boxes before it merges those on one face, so the photo is looked at again: at half size, 640 px
-  long, with the light evened, and at twice the size around the sure faces. A box found there is blurred when its likeness is at
-  least 0.90 (0.70 when YuNet scored it 0.80), or, beside such a sure face and alike in size, 0.55 (0.50 when
-  YuNet scored it 0.55). In a photo whose record names statues,
-  reliefs, coins or paintings (`privacy.looks_like_art`), a box of those further passes is kept only when its
-  colour, or that of the boxes around it, stands out from what surrounds them: rows of carved heads do not, visitors
-  do; in a monochrome photo colour cannot tell and every box is kept. Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
-  photos are still blurred. The cascade detector stands in only when YuNet cannot run. What the check still misses
-  (measured in `docs/reviews/rc89-privacy-2026-12-23`): faces turned well away, hidden by a camera or a hat, or
-  too blurred to be told from the background; an operator who sees one in a review card rejects the picture. The
-  check cannot tell a carved, painted or stained-glass face from a living one: those are blurred too unless the
-  photo's source record marks it as artwork. The face check itself sends no photo or face crop off the machine
-  unless one of the next two settings is on. That holds for the face check only: other checks send photos to AI
-  models on every run, on Google's unpaid tier first (see "What leaves the machine besides the face check").
-- **`FACE_THOROUGH_CHECK` (on by default):** the further passes described above, for crowds and for small, dim and
-  very large faces. They add about 3 minutes to the first run that sees a topic's photos. `false` leaves the first
-  pass alone, which misses about half the faces of a crowd; a photo already checked thoroughly keeps that answer, and
-  one checked quickly is checked again once the setting is back on.
-- **`FACE_VERIFY_CLOUD_AMBIGUOUS=true` (with `FACE_VERIFY_CLOUD=false`; off by default):** in an art-like
-  photo (its source record names a relief, carving, statue, stained glass, gilding and the like:
-  `privacy.looks_like_art`), each face the local check keeps is one it cannot tell from a carved or painted
-  face. Only those face crops (the padded face box, never the whole photo) are sent to Google Gemini with
-  `GEMINI_API_KEY`, and only Gemini is asked (no Claude fallback). The face check never reads
-  `GEMINI_FREE_API_KEY`, but the code cannot tell which tier a key is on: turn this on only once the operator has
-  confirmed that the project of `GEMINI_API_KEY` has billing on (Google's paid tier). When the setting is off, the
-  key is missing, or the call fails, the face is blurred and nothing is sent (fail closed). Every request that went
-  out is recorded in `llm_usage` (task `privacy:ambiguous-face`, model `<GEMINI_MODEL> (face check)`, tokens and
-  cost in USD), and each photo's count and cost are logged with the photo, so a run's photo set adds up to the
-  run's cost.
-- **`FACE_VERIFY_CLOUD=true`:** the whole photo (up to 3072 px) and each candidate face crop are also sent
-  to Google Gemini with `GEMINI_API_KEY` (the face check never reads `GEMINI_FREE_API_KEY`; that the key's
-  project is on the paid tier is the operator's to confirm, the code does not check it) and, if Gemini
-  cannot answer, to Anthropic Claude with `ANTHROPIC_API_KEY`. Both are processors under their API terms and data
-  processing addenda. Turn this on only once both are accepted for this account.
+A Creative Commons or public-domain licence covers the photographer's copyright. It does not clear the rights of the
+people shown: privacy, publicity and data-protection rights are theirs, and the source's licence page says nothing
+about them. Three things lower the risk, none removes it: the pool review sets aside photos whose main subject is an
+identifiable private person (`safe` in `src/image_review.py`), it ranks photos with prominent visitors last, and the
+operator sees every picture before approving.
 
-Google's terms say paid-tier prompts and responses are processed under its Data Processing Addendum for
-Products Where Google is a Data Processor. Accepting that addendum (and Anthropic's, for
-`FACE_VERIFY_CLOUD=true`) for this account is the operator's responsibility; whether it is in place
-[UNVERIFIED: not checkable from the repository].
+**When someone asks to be removed:**
 
-Every face that is kept is blurred (soft focus, its detail destroyed) before composition; the blur itself
-always runs locally. `FACE_PRIVACY_ENABLED=false` turns the whole step off.
+1. **Contact line.** The request reaches the operator through the contact shown on the channel's profiles or a comment
+   or message on the post. That a contact line is on every profile is the operator's to keep up [UNVERIFIED: not
+   checkable from the repository]. Answer it, and note which post and which photo it is about.
+2. **Pause the post.** One not yet posted: ⏹ Cancel booking on its Posting page (or `/pause`, which holds everything).
+   One already posted: hide or delete it on each platform; the bot deletes nothing there.
+3. **Replace the photo.** Remove it from its topic (`/photos <topic>`, then drop it: it is never fetched again), then
+   make a new version of any run that shows it and approve that one. If the person asks for erasure, delete too the photo's
+   Undo archive (`assets/<topic>/.photo-drop-*.zip`) and its prepared copies (table 4).
 
-## What leaves the machine besides the face check
+## What leaves the machine
 
-The face check is one model call among many. On every run, photos, rendered frames, scripts, fact sheets and the
+On every run, photos, rendered frames, scripts, fact sheets and the
 operator's own questions go to AI models and media services. Most calls go through `src/free_llm.py`, which asks
 these keys in this order ("the model chain" below):
 
@@ -103,19 +69,18 @@ Google's terms for the unpaid tier (Gemini API Additional Terms of Service, effe
 2026-12-11) say: "Google uses the content you submit to the Services and any generated responses to provide,
 improve, and develop" its products; "human reviewers may read, annotate, and process your API input and output";
 and "Do not submit sensitive, confidential, or personal information to the Unpaid Services." A request the unpaid
-key refuses (quota) has still been sent to it. Photos in `assets/**` "may show identifiable people before
-blurring" (table 1), and the pool review and the picture check send them before the blur. Whether photos may go
+key refuses (quota) has still been sent to it. Photos in `assets/**` may show identifiable people (table 1), and they are sent as they are. Whether photos may go
 to the unpaid tier at all is the operator's decision; this section records what the code does today.
 
 | What is sent | To whom, on which key | When | Code |
 |---|---|---|---|
-| Pool review: every photo of a topic's pool, whole, at 768 px, as fetched (before any blur), with its archive caption (which can name the photographer) | The model chain, full chain | Whenever a topic's photos are fetched or reviewed again; no setting turns it off | `src/image_review.py:115-135` |
-| Picture check: a photo fetched for one line, a reference photo, or a crop, at 512 px or more, before the blur, with the search words or the narration line | Unpaid key, then the billed key; Claude with `CLAUDE_FALLBACK=true` | `PICTURE_VISION_CHECK=true` (the default) | `src/beat_images.py:143-178` |
+| Pool review: every photo of a topic's pool, whole, at 768 px, as fetched, with its archive caption (which can name the photographer) | The model chain, full chain | Whenever a topic's photos are fetched or reviewed again; no setting turns it off | `src/image_review.py:115-135` |
+| Picture check: a photo fetched for one line, a reference photo, or a crop, at 512 px or more, with the search words or the narration line | Unpaid key, then the billed key; Claude with `CLAUDE_FALLBACK=true` | `PICTURE_VISION_CHECK=true` (the default) | `src/beat_images.py:143-178` |
 | Crop choice: a strip of lettered crops of one photo at 1024 px, with the narration line | Unpaid key, then the billed key | `PICTURE_VISION_CHECK=true` | `src/beat_images.py:411-429`, from `src/parallax.py:160` |
 | Feature locator: a whole photo at 1024 px, with the feature's name and the line | Unpaid key, then the billed key | When a line names a feature a detail crop could show | `src/picture_coverage.py:181-191` |
-| Scene plan: every candidate still (512 px; on a run, the blurred copies) with captions and the narration | The model chain, full chain | Every run without an approved storyboard for the same narration; carousels (`src/multi_format.py:2576-2590`; whether a carousel's stills are the blurred copies was not traced) | `src/scene_planner.py:566-593`; on a run the plan's candidates are blurred first at `main.py:3457` and `:4418`, the reserve stills at `:4134` |
+| Scene plan: every candidate still (512 px) with captions and the narration | The model chain, full chain | Every run without an approved storyboard for the same narration; carousels (`src/multi_format.py:2576-2590`) | `src/scene_planner.py:566-593` |
 | Still check: each made still (cover, cards) at 768 px with its words | Unpaid key, then the billed key | `STILL_VISION_CHECK=true` (the default) | `src/still_vision.py:78-99` |
-| Video check: one frame per beat of the rendered video (after the blur), the opening frame and the cover, at 768 px, with the narration | The model chain, full chain | Every render (`main.py:4741`) | `src/video_qa.py:469-501` |
+| Video check: one frame per beat of the rendered video, the opening frame and the cover, at 768 px, with the narration | The model chain, full chain | Every render (`main.py:4741`) | `src/video_qa.py:469-501` |
 | Then/now pairs: an archive photo and recent photos of the same place, at 768 and 512 px | The model chain, full chain | When a topic has a then/now pair to verify | `src/then_now.py:67-79`, `:170-180` |
 | Photo labels: whole photos and crops around a labelled point | The model chain, full chain | `CALLOUTS_ENABLED=true` (off by default) | `src/callouts.py:273-299`, `:2879-2968` |
 | Facebook photo card: the one chosen photo at 768 px with its caption and the fact | The model chain, full chain | `FB_PHOTO_CARDS=true` (off by default) | `src/fb_photo_card.py:269-288` |
@@ -133,8 +98,8 @@ to the unpaid tier at all is the operator's decision; this section records what 
 | The operator's words typed with a Regenerate ("Their words: ..."), and the reason chosen | In the writer's prompt when the reason concerns the script, and in the scene-plan prompt when it concerns the pictures: the model chain, full chain, unpaid key first | The regenerated run | Stored at `src/improve.py:572-577`; `main.py:3131-3137` (writer), `main.py:4438-4441` then `src/scene_planner.py:576,592` (scene plan) |
 | Examples of a recurring problem, to draft a writing rule | The unpaid key (and the spare unpaid key if permitted); Groq's free plan with `GROQ_LIGHT_FALLBACK=true`; never a billed key | The improvement cycle, on the free engine | `src/improve.py:862-876`, `src/free_llm.py:256-264` |
 
-Local only, nothing sent: the face detector and the blur (default settings), the camera moves (`src/parallax.py`
-itself) and the visual critic (`src/visual_critic.py`).
+Local only, nothing sent: the camera moves (`src/parallax.py` itself) and the visual critic (`src/visual_critic.py`, a
+check run by hand on test renders; its face model finds text laid over a face).
 
 ## 1. Purpose
 
@@ -142,8 +107,8 @@ itself) and the visual critic (`src/visual_critic.py`).
 |---|---|---|
 | `audit_log` (SQLite) | Telegram user id and username of the operator or anyone who wrote to the bot, the command or button pressed (approvals included), allowed/denied, time | Security: who approved, rejected or tried a command; investigating a denied or disputed action |
 | `audience_*` (SQLite: `audience_metrics`, `audience_media_ids`, `audience_sources`) | None about individual viewers: per-post platform totals (views, reach, watch time, shares), the platform's id of our own post, each source's outcome with API messages (credentials redacted) | Measuring how our own videos did; the weekly digest, `/analytics` and the audit findings |
-| `cache/privacy` (files) | Blurred copies of photos (faces already de-identified), and an empty `.nofaces` file for each photo in which no face was found; with `FACE_VERIFY_CLOUD=true`, a face crop exists for seconds while Claude is asked, then is deleted; an ambiguous crop sent with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` is never written to disk | Not re-checking an unchanged photo on every run |
-| `assets/**` (files) | Third-party photos that may show identifiable people before blurring; `credits.json` with photographers' names, licences and source pages | The topic's picture pool and the attribution every licence requires |
+| `cache/upscaled`, `cache/colour_balance`, `cache/text_crop`, `cache/privacy` (files) | Prepared copies of photos, which show the same people as the photo; in `cache/privacy`, copies with faces blurred that releases until rc90 made (nothing writes there now) | Not preparing an unchanged photo on every run; a run, booking or paid clip made with a copy keeps using it |
+| `assets/**` (files) | Third-party photos that may show identifiable people; `credits.json` with photographers' names, licences and source pages | The topic's picture pool and the attribution every licence requires |
 
 ## 2. Retention
 
@@ -151,7 +116,7 @@ itself) and the visual critic (`src/visual_critic.py`).
 |---|---|---|
 | `audit_log` | 90 days | `PipelineDatabase.prune_history()` (the nightly improvement cycle in `main.py`) |
 | `audience_*` | `audience_metrics` and `audience_media_ids` 730 days; `audience_sources` 90 days. A post older than 730 days is not measured again | `PipelineDatabase.prune_history()`; `audience.due_snapshots()` |
-| `cache/privacy` | Until the photo's content or path, the detector version or the verifier changes (then the photo is checked again and a new copy is made beside the old one, which an already booked post keeps using); stale copies until the cache is cleared. Ambiguous face crops sent to Gemini: held in memory only for the request here; at Google, if the project of `GEMINI_API_KEY` is on the paid tier (the code does not check it), "logged for a limited period of time" for abuse monitoring only and not used to improve Google's products (Gemini API Additional Terms, Paid Services, read 2026-11-05; no number of days is stated); on an unpaid project the unpaid-tier terms quoted above apply instead | Cache key in `privacy._cache_path`; Google's terms for the crops |
+| `cache/upscaled`, `cache/colour_balance`, `cache/text_crop`, `cache/privacy` | While a kept run or a booked carousel names the copy; after that, until the operator runs `python -m src.retention --apply --caches`, which frees copies unchanged for `CACHE_RETENTION_DAYS` | `retention.free_caches` |
 | `assets/**` | As long as the topic is in the library | Operator |
 
 Encrypted backup snapshots (`docs/backup.md`) contain the database and `assets/`; a pruned or deleted row
@@ -163,15 +128,13 @@ stays in older snapshots until those snapshots are removed.
 |---|---|---|---|
 | `audit_log` | Telegram | Always (the bot is how the operator works) | The messages and button presses themselves, before they are logged here |
 | `audience_*` | Meta (Instagram/Facebook Graph), Upload-Post, YouTube | When audience collection is configured | Our own post ids and access tokens; they return totals, nothing about viewers |
-| `cache/privacy` | Google Gemini (`GEMINI_API_KEY`; the code checks only that the key is set, not its tier: `privacy._detect_faces_cognitive_gemini`, `privacy._is_living_human_candidate`) and Anthropic Claude | Only with `FACE_VERIFY_CLOUD=true` | Whole photos and face crops for face detection and verification |
-| `cache/privacy` | Google (Gemini API, `GEMINI_API_KEY`; the paid tier only if the operator has confirmed billing on its project, the code does not check: `privacy._ambiguous_cloud_verdict`) | Only with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` and `FACE_VERIFY_CLOUD=false` | The face crops the local check cannot tell from art, in art-like photos; never the whole photo |
-| `cache/privacy` | None | Default (`FACE_VERIFY_CLOUD=false`) | Nothing from the face check: its detection, verification and blur run locally. The blurred copies are what the scene plan sends (next rows) |
-| `assets/**` | Wikimedia Commons and museum APIs (sources), the publishing platforms (blurred frames in the published video) | When a topic is fetched or a video is published | Search queries; the published video |
-| `assets/**` | Google (Gemini API, unpaid tier, `GEMINI_FREE_API_KEY`) | Every topic fetch and every run: the pool review always, the other picture checks by their settings | Whole photos before the blur (pool review, picture check), crops, blurred stills and rendered frames, with archive captions; see "What leaves the machine besides the face check" |
+| `cache/upscaled`, `cache/colour_balance`, `cache/text_crop`, `cache/privacy` | As `assets/**` (next rows) | As `assets/**` | The copies a run shows are what its scene plan and checks send |
+| `assets/**` | Wikimedia Commons and museum APIs (sources), the publishing platforms (frames of them in the published video) | When a topic is fetched or a video is published | Search queries; the published video |
+| `assets/**` | Google (Gemini API, unpaid tier, `GEMINI_FREE_API_KEY`) | Every topic fetch and every run: the pool review always, the other picture checks by their settings | Whole photos (pool review, picture check), crops, prepared stills and rendered frames, with archive captions; see "What leaves the machine" |
 | `assets/**` | Google (Gemini API, billed `GEMINI_API_KEY`) | When the unpaid key refuses or is overloaded and the monthly cap allows; always for an illustration request | The same pictures; reference photos for an illustration |
 | `assets/**` | Anthropic Claude; OpenAI | Only with `CLAUDE_FALLBACK=true` / `OPENAI_FALLBACK=true` (both off by default), or `SCRIPT_ENGINE=claude` | The pictures of a call the tiers before could not answer |
 | `assets/**` | Kling | With `KLING_API_KEY` set and `MOTION_MAX_CLIPS` above 0 | The opening still |
-| `assets/**` | Telegram | Every review; each `/photos` review of a topic's pool | The review video, cover and cards sent to the operator's chat; for `/photos`, a contact sheet of the pool's photos as fetched, not blurred (`src/control.py:3287-3312`) |
+| `assets/**` | Telegram | Every review; each `/photos` review of a topic's pool | The review video, cover and cards sent to the operator's chat; for `/photos`, a contact sheet of the pool's photos as fetched (`src/control.py:3287-3312`) |
 | `audit_log` | Google (Gemini API, unpaid tier first, then the billed key within its cap); Groq with `GROQ_LIGHT_FALLBACK=true`; Anthropic Claude on `SCRIPT_ENGINE=claude` | Each `/ask` and `/issue`; each Regenerate with typed words (there also Claude and OpenAI when their fallbacks are on) | The operator's typed question or report; for `/ask`, the run's or studio's records with it; the words typed with a Regenerate, in the next run's writer or scene-plan prompt |
 
 ## 4. Deletion
@@ -180,5 +143,5 @@ stays in older snapshots until those snapshots are removed.
 |---|---|---|
 | `audit_log` | Automatic after 90 days; at once: `DELETE FROM audit_log WHERE user_id = ?` | Delete their rows by Telegram user id |
 | `audience_*` | Automatic per the retention above; at once: `DELETE FROM audience_metrics WHERE run_id = ?` (and the other two tables) | Not applicable: no viewer data is stored |
-| `cache/privacy` | Delete the folder; it is rebuilt from `assets/` on the next run | Delete the folder, then remove the source photo from `assets/` |
+| `cache/upscaled`, `cache/colour_balance`, `cache/text_crop`, `cache/privacy` | Delete the photo's copies. All but `cache/privacy` are made again from `assets/` when needed; a run or booking that names a deleted copy must be made again | Delete the photo's copies in all four, then remove the source photo from `assets/` |
 | `assets/**` | Remove the photo and its `credits.json` record, or the topic folder | Remove the photo and re-render any unpublished run that used it; a published video is taken down on the platforms |

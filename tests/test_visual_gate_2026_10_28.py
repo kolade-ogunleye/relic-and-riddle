@@ -179,16 +179,16 @@ def _composition(tmp_path):
 def test_each_beat_says_how_its_picture_was_made(tmp_path):
     scenes = _composition(tmp_path)
     tags = [video_qa.beat_tag(s) for s in scenes]
-    assert "privacy blurs applied over present-day faces" in tags[0]
+    assert "softened on purpose" in tags[0]   # a picture made by a release until rc90
     assert 'not shown on screen, may be wrong): "The Pantheon in Rome, with visitors"' in tags[0]
-    assert "AI motion" in tags[1] and "Amber Room 1917" in tags[1] and "privacy" not in tags[1]
+    assert "AI motion" in tags[1] and "Amber Room 1917" in tags[1] and "softened" not in tags[1]
     assert tags[2] == ' [real archive film "Pompeii And Vesuvius" (1950); a wide shot shown whole, fitted over a blurred, darkened copy of itself]'
     assert tags[3] == " [our own graphic: numbers card]"
-    assert "Dome interior of the Pantheon" in tags[4] and "privacy" not in tags[4] and "AI motion" not in tags[4]
+    assert "Dome interior of the Pantheon" in tags[4] and "softened" not in tags[4] and "AI motion" not in tags[4]
     assert "fitted" not in tags[5] and "Harbour" in tags[5]       # a vertical clip fills the frame
     assert tags[6] == ""                                          # nothing recorded: nothing claimed
-    # Only the privacy-blurred beat says so, and only the wide film says it is fitted.
-    assert [i for i, t in enumerate(tags) if "privacy" in t] == [0]
+    # Only the beat with blurred faces says so, and only the wide film says it is fitted.
+    assert [i for i, t in enumerate(tags) if "softened" in t] == [0]
     assert [i for i, t in enumerate(tags) if "fitted over a blurred" in t] == [2]
 
 
@@ -209,12 +209,12 @@ def test_the_judge_gets_the_tags_and_is_still_asked_for_real_defects(tmp_path, m
     Image.new("RGB", (8, 8)).save(cover)
     report = video_qa.review_render(tmp_path / "master.mp4", beats, cover, tmp_path, scenes)
     texts = [c["text"] for c in sent["content"] if c.get("type") == "text"]
-    assert texts[0].startswith("Beat 1 [real archive picture") and "privacy blurs" in texts[0] and texts[0].endswith('narration: "line 1"')
+    assert texts[0].startswith("Beat 1 [real archive picture") and "softened on purpose" in texts[0] and texts[0].endswith('narration: "line 1"')
     assert texts[2].startswith("Beat 3 [real archive film") and "fitted over a blurred" in texts[2]
     assert texts[3] == 'Beat 4 [our own graphic: numbers card] narration: "line 4"'
     assert texts[6] == 'Beat 7 narration: "line 7"'
     system = sent["system"]
-    assert "not defects in themselves" in system and "privacy" in system and "visually jarring" in system
+    assert "not defects in themselves" in system and "blurs over present-day" not in system
     for still_found in ("does not match or contradicts the narration", "upside-down", "placard", "cut off"):
         assert still_found in system
     # The graphic's backdrop finding is not counted; the real defect is kept.

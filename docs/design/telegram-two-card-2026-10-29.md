@@ -87,8 +87,7 @@ Telegram has no drawing primitives in messages or rich blocks (confirmed by abse
 Confirmations (Approve & Post, Reject, Regenerate, long or paid Cancel job); ♻️ Restorable and 📮 Posted queue
 screens; dashboard limits with "+N more"; "Last run failed" clearing when handled; per-release counting for
 proposals and the self-audit (a proposal whose findings all predate the release closes itself); privacy at photo
-selection (prominent living faces left out, never an identifiable child, light blur only on small background faces,
-historical subjects never blurred).
+selection (prominent living faces left out, never an identifiable child).
 
 ## 8. Plan
 

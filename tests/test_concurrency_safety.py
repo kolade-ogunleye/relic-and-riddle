@@ -1,16 +1,4 @@
 """Native objects used by parallel stages are never shared between threads (audit, 2026-10-23)."""
-import threading
-
-
-def test_each_thread_gets_its_own_face_detector():
-    # Face blurring runs images in parallel; one shared OpenCV detector is not thread-safe.
-    from src import privacy
-    seen = []
-    t = threading.Thread(target=lambda: seen.append(privacy._get_cascade()))
-    t.start(); t.join()
-    mine = privacy._get_cascade()
-    assert mine is privacy._get_cascade()  # reused within a thread
-    assert seen and seen[0] is not mine     # not shared across threads (kept alive, so no id reuse)
 
 
 def test_a_hung_ffmpeg_ends_the_render_with_an_error(monkeypatch):

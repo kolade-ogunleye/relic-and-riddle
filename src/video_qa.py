@@ -47,8 +47,7 @@ islands, not stray marks, glitches or artefacts. Still report any mark on a map 
 letter fragment, a cut-off word, a line crossing a name, or a bar, tick or line standing without its words.
 A beat may also say how its picture was made. These treatments are intended and are not defects in themselves:
 archive film shown whole, fitted over a blurred, darkened copy of itself (the soft bands around it are the design);
-soft blurs over present-day people's faces, applied for privacy (report one only if it is visually jarring, and
-then as minor); a slow camera move or AI motion on a still photo; an old photo's own grain, tint or soft focus.
+a slow camera move or AI motion on a still photo; an old photo's own grain, tint or soft focus.
 They never excuse a real defect: still report a picture that does not match or contradicts the narration, an
 upside-down or mirrored picture, a placard, label or printed text in the picture, captions cut off or overlapping,
 watermarks and glitches.
@@ -82,7 +81,7 @@ def _lineage_chain(asset: Path, depth: int = 6) -> Tuple[List[Dict[str, Any]], P
 
 
 def _photo_record(image: Path) -> Dict[str, Any]:
-    """The photo's own credit record (its folder's credits.json, as the privacy check reads it), or {}."""
+    """The photo's own credit record (its folder's credits.json), or {}."""
     for credits in (image.parent / "credits.json", image.parent.parent / "credits.json"):
         from .credits import pool_images
         for record in pool_images(credits):
@@ -98,10 +97,8 @@ def _clip(text: str, limit: int = 110) -> str:
 
 def beat_tag(asset: Any) -> str:
     """How a beat's picture was made, for the vision check, from what the pipeline already recorded: the
-    graphic's name, the footage clip's credit record, and the scene's lineage (privacy blur, AI motion, the
-    original photo's archive caption). Our own treatments were reported as defects: a privacy blur as "a grey
-    oval patch" (production, Amber Room, 2026-10-27), blurred visitors' faces as "fingers blocking the lens"
-    (development, Roman concrete, 2026-10-28). Empty when nothing is known."""
+    graphic's name, the footage clip's credit record, and the scene's lineage (AI motion, the original
+    photo's archive caption). Our own treatments were reported as defects. Empty when nothing is known."""
     if not asset:
         return ""
     path = Path(str(asset))
@@ -134,11 +131,8 @@ def beat_tag(asset: Any) -> str:
         parts.append("a detail (punch-in) of one of the documentary's own photos")
     if "ai_motion" in operations:
         parts.append("AI motion animating a real photo")
-    blurs = [r for r in records if r.get("operation") == "face_blur"]
-    if blurs:
-        count = (blurs[0].get("settings") or {}).get("faces")
-        parts.append(f"{count} privacy blur(s) applied over present-day faces" if isinstance(count, int) and count > 0
-                     else "privacy blurs applied over present-day faces")
+    if "face_blur" in operations:   # a clip paid for before rc91 was made from a copy with faces blurred
+        parts.append("faces of present-day people softened on purpose when this clip was made")
     if original.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         record = _photo_record(original)
         caption = record.get("description") or str(record.get("title") or "").removeprefix("File:").rsplit(".", 1)[0]

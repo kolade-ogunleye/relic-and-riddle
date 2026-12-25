@@ -28,7 +28,6 @@ receipts are that module's. What is the card's own:
                figure the fact signs) and a 40-90 word caption in F1 structure that never repeats the overlay word
                for word; the overlay is held to the figure gate as drawn, the caption to every text post rule; both
                go through the two fact checks together
-  privacy      the card is drawn from privacy.anonymize_media's copy of the photo: living faces are blurred
   card         drawn by the carousel's immersive slide (multi_format, the system's photo zone, ink ground and type
                roles: Facebook's copy, the subject in the kicker), the photo's credit set at its foot
                (multi_format.frame_credit: its lines and licence string; a CC BY-SA photo makes a CC BY-SA card), its
@@ -544,11 +543,10 @@ def render(path: Path, photo: str, overlay: str, subject: str) -> dict[str, Any]
     re-encode (multi_format._delivered_contrast). Returns the record; CardRefused when it has a problem."""
     from . import still_layout
     from .multi_format import MultiFormatGenerator, _delivered_contrast, frame_credit
-    from .privacy import anonymize_media
     gen = MultiFormatGenerator()
     card = {"heading": "", "body": overlay}
     credit = frame_credit(photo)
-    shown = anonymize_media(Path(photo))   # living faces blurred, as in every render; the credit is the photo's
+    shown = Path(photo)
     im, lay, attempts = still_layout.drawn(lambda tight: gen._render_carousel_slide(
         "immersive", shown, shown, card, 1, 2, {}, "", True, tight=tight, subject=subject))
     margin = gen._px(im.size[0])(gen.MARGIN)

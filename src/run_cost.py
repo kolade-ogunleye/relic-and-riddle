@@ -70,7 +70,7 @@ STAGE_MAP: dict[str, str] = {
     "paid-fallback:heavy": "writer",
     "openai-fallback:heavy": "writer",
     "writer": "writer",
-    # checks: verification, pre-voice matching, vision/video QA, privacy
+    # checks: verification, pre-voice matching, vision/video QA
     "fact_check": "checks",
     "second_check": "checks",
     "trace_check": "checks",
@@ -91,7 +91,6 @@ STAGE_MAP: dict[str, str] = {
     "then_now_check": "checks",
     "then_now_viewpoint": "checks",
     "photo_callout_verify": "checks",
-    "privacy:ambiguous-face": "checks",
     "paid-fallback:light": "checks",
     "openai-fallback:light": "checks",
     "checks": "checks",

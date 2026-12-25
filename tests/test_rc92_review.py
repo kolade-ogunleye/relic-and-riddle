@@ -240,6 +240,8 @@ def test_a_graphic_whose_beat_draw_fails_is_drawn_whole_as_designed(tmp_path, mo
     ("It may be 144 feet tall.", "144 ft", "About 144 ft"),
     ("It is said to be 144 feet tall.", "144 ft", "About 144 ft"),
     ("They came as early as 500 BC.", "500 BC", "As early as 500 BC"),
+    ("It cost about $1.2 million to build.", "$1.2 million", "About $1.2 million"),
+    ("It is worth over $142 million today.", "$142 million", "Over $142 million"),
     ("In May 144 feet of wall fell.", "144 ft", "144 ft"),
     ("It held fewer than 500 graves.", "fewer than 500 graves", "fewer than 500 graves"),
     ("It held more than 500 graves.", "500+ graves", "500+ graves"),
@@ -354,6 +356,9 @@ def test_the_length_cards_words_are_the_narrations(subject, line, label):
 @pytest.mark.parametrize(("subject", "line", "kind"), [
     ("Dome diameter", "The dome measures 137 feet.", "diameter"), ("Dome", "The dome is 137 feet across.", "diameter"),
     ("Nave", "The nave is about 137 feet wide.", "width"), ("Wall", "It runs on for 137 feet.", ""),
+    ("Shaft", "The shaft falls about 137 feet across four levels.", ""), ("Long Meg", "She stands 137 feet high.", ""),
+    ("Long Barrow", "It is 137 feet from floor to roof.", ""), ("Dome", "It is 137 feet across, by one count.", "diameter"),
+    ("Dome", "It is 137 feet in diameter and still whole.", "diameter"), ("Road", "It took 137 feet long ago.", ""),
     ("Tower", "The tower is 137 feet tall and 20 feet wide.", ""), ("Shaft", "The shaft goes 137 feet down.", "")])
 def test_a_measure_along_the_ground_is_known_whatever_it_was_filed_as(subject, line, kind):
     fact = {**OBELISK, "dimension": "height", "subject": subject}

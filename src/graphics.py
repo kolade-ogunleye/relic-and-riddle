@@ -16974,46 +16974,47 @@ def _subject_name(topic: Mapping[str, Any]) -> str:
     return "the " + title[4:] if title.startswith("The ") else title
 
 
-# a measure along the ground, by the words that say it, and what its number card calls it
-ALONG = {"length": ("length", "long", "stretch", "stretches", "runs"), "width": ("width", "wide", "breadth", "broad"),
-         "diameter": ("diameter", "across", "circumference")}
-UPRIGHT = ("tall", "high", "height", "deep", "depth", "below", "down", "above")
+# what a scale fact's subject calls a measure along the ground, and what stands straight after its unit when it is one
+ALONG = {"length": ("length",), "width": ("width", "breadth"), "diameter": ("diameter", "circumference")}
+_AFTER_UNIT = {"long": "length", "wide": "width", "broad": "width", "across": "diameter", "in length": "length",
+               "in width": "width", "in diameter": "diameter", "in circumference": "diameter"}
 MEASURED_WORD = {"length": "Long", "width": "Wide", "diameter": "Across"}
 
 
-def _measured_sentences(fact: Mapping[str, Any], narration: str) -> list[str]:
-    """The narration's sentences that say the fact's size."""
-    try:
-        size = float(fact["value"])
-    except (KeyError, TypeError, ValueError):
-        return []
-    return [line for line in re.split(r"(?<=[.!?])\s+", narration or "") if any(
-        math.isclose(n.value, size) for n in beat_cues.numbers([(w, 0.0) for w in line.split()]))]
+def _along_after(line: str, size: float) -> str:
+    """The measure along the ground that ends the phrase after the size and its unit ("137 feet long.", "144 feet across,
+    by one estimate"), else "": "falls 180 feet across four levels" and "Long Meg" say none."""
+    words = line.split()
+    for k in range(len(words)):
+        n = next(iter(beat_cues.numbers([(words[k], 0.0)])), None)
+        if n is None or not math.isclose(n.value, size):
+            continue
+        rest = words[k + 1:] if beat_cues.measured(words[k + 1] if k + 1 < len(words) else "") else []
+        for take in (1, 2):
+            said = " ".join(rest[1:1 + take])
+            kind = _AFTER_UNIT.get(said.lower().strip(" .,;:!?)"))
+            if kind and (said[-1:] in ".,;:!?)" or len(rest) == 1 + take or rest[1 + take].lower() in ("and", "but")):
+                return kind
+    return ""
 
 
 def lies(fact: Any, narration: str = "") -> str:
     """What a scale fact measures along the ground ("length", "width", "diameter"), "" for a height or a depth: such a
     measure is never set beside a standing landmark, whose ruler measures heights (operator, 2026-12-25: the Aswan
-    obelisk lying at Liberty's foot). Read from its dimension, from its subject ("Dome diameter") and from the words
-    straight after its number in the narration ("144 feet across"), whatever it was filed as."""
+    obelisk lying at Liberty's foot). A fact filed as a height or a depth is one unless its subject says otherwise ("Dome
+    diameter"), or the narration does straight after its unit ("144 feet across.")."""
     if not isinstance(fact, Mapping):
         return ""
     filed = str(fact.get("dimension") or "height").strip().lower()
-    if filed in ALONG:
-        return filed
+    if filed not in ("height", "depth"):
+        return filed if filed in ALONG else "length"
     subject = set(re.findall(r"[a-z]+", str(fact.get("subject") or "").lower()))
-    for kind, words in ALONG.items():
-        if subject & set(words[:2]) and not subject & set(UPRIGHT):
-            return kind
-    for line in _measured_sentences(fact, narration):
-        size = float(fact["value"])
-        for n in beat_cues.numbers([(w, 0.0) for w in line.split()]):
-            after = [w.lower().strip(".,;:") for w in n.then[:3]]
-            if math.isclose(n.value, size) and not set(after) & set(UPRIGHT):
-                kind = next((k for k, words in ALONG.items() for w in after if w in words[:2]), "")
-                if kind:
-                    return kind
-    return "" if filed in ("height", "depth") else "length"
+    named = next((kind for kind, words in ALONG.items() if subject & set(words)), "")
+    try:
+        return named or next((kind for line in re.split(r"(?<=[.!?])\s+", narration or "")
+                              if (kind := _along_after(line, float(fact["value"])))), "")
+    except (KeyError, TypeError, ValueError):
+        return named
 
 
 def _as_named(subject: str, narration: str) -> str:

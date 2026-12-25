@@ -64,7 +64,10 @@ A Reel ends on a one-second loop bridge that holds the last picture and fades in
 December neither word was drawn on it. Now the badge stands on every bridge frame that shows its picture (a labelled first
 picture's from the frame it starts to show). Two different words cannot share the corner: then no bridge is drawn.
 The release looks for each word on the master's own frames (`src/label_frames.py`); the composition record says only which
-picture is on which frames. A master made before this has no such record, and its bridge is not checked.
+picture is on which frames. It takes the letters' and the plate's pixels from the badge as libass draws it from the
+composer's own file, so the two cannot drift apart. Measured through the delivery encode, both words, 9:16 and 16:9, ten
+pictures: the letters are lighter than the plate by 183 to 225 (of 255) for the word asked for, 70 to 125 for the other
+word, -53 to 36 for none; the threshold is 154. A master made before this has no such record, and its bridge is not checked.
 
 ## Share-alike
 

@@ -72,7 +72,10 @@ empty top were smaller than before the change: the plain top and the mount go. 6
 
 ## Weak slides that remain
 
-- An upright photograph still has some ink beside it, and loses a standing figure's legs. A reviewed subject box
-  would settle it.
+- The foot goes first, so some upright photographs lose their subject (independent review, M2): what stands at the foot
+  of the picture, as the skulls and the Archimedes print do. It is the price of whole heads on the others. Reviewed
+  subject boxes settle it, in a later release.
+- An upright photograph still has some ink beside it, and loses a standing figure's legs.
+- A panorama has some ink above it, and the chisel, whole, much of it.
 - A very narrow photograph (a window, 0.23 to 0.33) stays a third of the width or less.
 - Facebook's collage still cuts the top 180 px of a photograph that starts at the slide's top.

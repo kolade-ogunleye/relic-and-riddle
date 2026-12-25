@@ -9,7 +9,7 @@ only: 60 development runs and 33 of the 34 runs of the production sample (one ha
 | Source | Now |
 | --- | --- |
 | Wikimedia Commons | asked first, for every set and every line |
-| The Met | for a set: once, after every Commons search, when the set is under its target. For a line: as before, when Commons has nothing |
+| The Met | for a set: once, for what Commons' open licences leave short of the target, before Commons' share-alike pictures (lander ruling, 25 December), so none takes the place of a CC0 one. For a line: as before, when Commons has nothing |
 | Internet Archive film | only the film sheet's Find film |
 | Library of Congress, Art Institute, Europeana (pictures and film), Smithsonian, NASA, Openverse pictures and the Flickr check | gone |
 
@@ -52,8 +52,8 @@ Medians; the longest in brackets. Commons' own time is the same before and after
 
 | One fetch | Before | After | Saved |
 | --- | --- | --- | --- |
-| Commons fills the set | 85 s (161 s) | 0 s | 85 s |
-| Commons leaves it short | 85 s (161 s) | 52 s (129 s) | 32 s |
+| Commons' open licences fill the set | 85 s (161 s) | 0 s | 85 s |
+| They leave it short | 85 s (161 s) | 52 s (129 s) | 32 s |
 | Short, and share-alike pictures allowed (two passes) | 169 s (321 s) | 52 s (129 s) | 116 s |
 
 Most sets are still under the target of 20 (47 of 53), so the second and third rows are the usual ones. A line search
@@ -74,8 +74,9 @@ that reaches the museums saves up to 3 requests, about 3 seconds.
 
 ## The two repairs
 
-- **OpenAlex.** A refusal for load is logged. It is asked once more after the wait it names (at most 90 seconds);
-  otherwise it is left alone until the wait is over, at least 10 minutes. The refusal of 24 December is in the test.
+- **OpenAlex.** A refusal for load is logged and holds OpenAlex for every process of the host, apart from Wikimedia's
+  hold. A process waits out one refusal in its life (at most 107 seconds in all); any other holds it for the wait it
+  asks, at least 10 minutes. The refusal of 24 December is in the test.
 - **World Heritage List.** Left as it was. UNESCO's open data service answered well in a trial, but its `robots.txt`
   asks software to leave `/api/` alone, so it is not used; the saved copy stays when a refresh fails.
 
@@ -97,3 +98,12 @@ challenge are tested on The Met and a stand-in. New: `test_removed_sources.py`, 
 - The open data service's answer to a request for the whole list: only single-site answers are on record. The first
   refresh is due around 6 January; a failure keeps the old copy.
 - Real clock time of a fetch. The figures count one second for each request, the client's own pause.
+
+## After the independent review (25 December)
+
+- **A failed Commons request cost a set The Met's pictures.** A 429 or a lost connection after the first searches ended
+  the fetch before The Met was asked: fewer pictures than rc91 in 31 of the reviewer's 71 cases. The Met is now asked,
+  the set saved, and the error raised as before, so its exit code and
+  hold follow. In the same 71 cases the set now never has fewer pictures than with rc91.
+- **A set another writer holds at the second pass** has had The Met: it is asked in the first.
+- **A search says when it was cut short:** a Commons picture no answer came for, the download cap, a busy second pass.

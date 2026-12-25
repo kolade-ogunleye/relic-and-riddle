@@ -897,13 +897,15 @@ def _upright(source, focus, foot, end, lay):
     """The upright photograph (or a wide one no full-width crop of which is fit) on INK, as upright_place sets it, and
     what a reviewed one runs on to under its subject fading out between `foot` and `end`, above the type."""
     from . import photo_fitness as pf
-    src = ImageOps.exif_transpose(source)
+    src = ImageOps.exif_transpose(source).convert("RGBA")
+    ground = Image.new("RGBA", src.size, brand.INK + (255,))
+    src = Image.alpha_composite(ground, src)        # a cut-out stands on the cover's ground, not on its hidden pixels
     essential = bool(source.info.get("essential_full_image"))
     sw, sh = src.size
     box = focus["focus_box"] if focus and not essential else None
     room = 0.0 if box else plain_top(src)
     s, x, y = upright_place((sw, sh), box, foot, room, enlarge=not essential)
-    photo = src.convert("RGBA").resize((max(1, round(sw * s)), max(1, round(sh * s))), Image.Resampling.LANCZOS)
+    photo = src.resize((max(1, round(sw * s)), max(1, round(sh * s))), Image.Resampling.LANCZOS)
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(photo, (x, y))
     shown = [max(0, x), max(0, y), min(1080, x + photo.width), min(end, y + photo.height)]

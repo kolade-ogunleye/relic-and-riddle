@@ -129,6 +129,15 @@ def test_an_essential_photograph_is_never_enlarged(tmp_path):
     assert (x1 - x0, y1 - y0) == (300, 500)
 
 
+def test_a_transparent_picture_stands_on_the_covers_ground():
+    src = Image.new("RGBA", (1000, 1500), (250, 40, 40, 0))                          # hidden red
+    src.paste((200, 200, 190, 255), (300, 300, 700, 1300))
+    lay = still_layout.Layout("cover", (1080, 1920), (60, 440, 1020, 1500))
+    im = cd.render_cover(Image.new("RGBA", (1080, 1920)), COPY, "badge", lay=lay, source=src).convert("RGB")
+    x0, y0, x1, _y1 = lay.meta["composition"]["image_box"]
+    assert im.getpixel((x0 + 20, y0 + 20)) == cd.brand.INK and im.getpixel(((x0 + x1) // 2, 700))[1] > 150
+
+
 def test_the_ai_label_stays_on_the_upright_photograph(tmp_path):
     src = Image.open(_photo(tmp_path / "art.png", (1000, 1500))).convert("RGB")
     lay = still_layout.Layout("cover", (1080, 1920), (60, 440, 1020, 1500))

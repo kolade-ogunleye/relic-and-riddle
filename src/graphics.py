@@ -357,7 +357,8 @@ def drawing_code() -> str:
     here = Path(__file__).parent
     h = hashlib.sha256()
     for name in ("graphics.py", "brand.py", "brand_system.py", "typography.py", "figures.py", "raster.py",
-                 "moving_text.py"):
+                 "moving_text.py", "beat_cues.py", "calm_place.py", "map_card.py", "map_layers.py", "number_card.py",
+                 "span_card.py"):
         f = here / name
         h.update(name.encode("ascii") + (f.read_bytes() if f.is_file() else b""))
     for f in landmark_files():

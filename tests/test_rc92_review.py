@@ -42,3 +42,13 @@ def test_the_map_slide_draws_the_locator_never_the_reels_card(tmp_path, monkeypa
         assert im.size == (1080, 1920)
     monkeypatch.setattr(graphics, "render_locator", lambda *a, **k: pytest.fail("drawn once, then kept"))
     assert multi_format.current_poster(tmp_path, poster, {})[0] == slide
+
+
+# --------------------------------------------------------------------------- 9. a stored poster and the code that drew it
+def test_every_module_that_draws_a_graphic_is_in_its_stamp(monkeypatch):
+    here = Path(graphics.__file__).parent
+    whole = graphics.drawing_code.__wrapped__()
+    read = Path.read_bytes
+    for name in ("map_card.py", "map_layers.py", "calm_place.py", "beat_cues.py", "number_card.py", "span_card.py"):
+        monkeypatch.setattr(Path, "read_bytes", lambda f, n=name: read(f) + (b"#" if f == here / n else b""))
+        assert graphics.drawing_code.__wrapped__() != whole, name

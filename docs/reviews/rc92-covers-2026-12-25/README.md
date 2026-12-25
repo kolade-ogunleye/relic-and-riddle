@@ -49,8 +49,8 @@ and the audit takes both.
 ## Stress set
 
 The figures are of the first version (b50d43b2). Since then a nearly square photograph runs edge to edge where it fits and
-`plain_top` is stricter, so some photographs with a hazy sky stand a little smaller. The 28 pairs of
-`near-square.jpg` pass the same checks (lowest contrast 8.77:1).
+`plain_top` is stricter, so some photographs with a hazy sky stand a little smaller: 48 of the 153 covers changed. All 153
+were drawn again with the final code: lowest contrast 8.78:1, no grid-proof failure, no layout problem.
 
 51 photographs from the development pools (shape 0.23 to 3.05: thin windows, squares, white paper, black grounds, small
 print, faces, subjects low and high), each with a one, two and three-line headline from real runs: 153 covers, drawn with
@@ -79,8 +79,7 @@ nearly square photographs (two Pantheon domes, the Amber Room) that had run edge
 a frame of ink. `near-square.jpg` shows every pool photograph of that shape where the full width fits, framed over edge to
 edge, whole and in the grid. Edge to edge was better on each at or under 1.2. From 1.2 to 1.25 it was tried too and not
 kept: the photograph is then low enough to leave a black band over it, and the full-width cover from the top is better.
-Of the three, both domes now run edge to edge at the headline lengths they were rated with; the Amber Room under its
-three-line headline does not (16 % of it would leave the tile) and keeps its frame.
+All three now run edge to edge under the headlines they were rated with.
 
 ## The raters' next step: fit the subject, not the file
 

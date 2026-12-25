@@ -1603,7 +1603,7 @@
    "E501": 1
   },
   "tests/test_orchestrator.py": {
-   "E501": 8
+   "E501": 7
   },
   "tests/test_paid_asset_reuse.py": {
    "E401": 1,

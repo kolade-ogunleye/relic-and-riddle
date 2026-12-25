@@ -161,10 +161,11 @@ def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):
         conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = 'run_53'",
                      ((datetime.now(UTC) - timedelta(minutes=10)).isoformat(),))
     items = {i["run"]: i for i in notice_conditions._late(db)}
-    assert set(items) == {"run_53", "run_54"}
-    assert [items[r]["actions"][0]["text"] for r in ("run_53", "run_54")] == ["Make again", "Make again"]
+    assert set(items) == {"run_53"} and items["run_53"]["actions"][0]["text"] == "Make again"
+    # rc92: you rejected #54 yourself, so no message rings for it; its Make again stands in the lists
+    assert {r["run_id"] for r in control.rerenderable_runs(db)} == {"run_53", "run_54"}
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", first, "--regenerate-from", "run_53"]})
-    assert [i["run"] for i in notice_conditions._late(db)] == ["run_54"]   # queued: its own item, not Make again
+    assert notice_conditions._late(db) == []                            # queued: its own item, not Make again
     assert [i["run"] for i in notice_conditions._queued(db)] == ["run_53"]
 
 

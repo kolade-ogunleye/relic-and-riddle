@@ -9,6 +9,7 @@ import json
 import pytest
 
 from src import control, notifications
+from src.telegram_images import topic_ref
 from tests.test_tg_g4_fix import SyncPool, _pool
 from tests.test_ui01b_dashboard_in_place import clean_chat as clean_chat
 from tests.test_ui01b_dashboard_in_place import make_bot
@@ -37,8 +38,7 @@ def _rows(db):
 @pytest.mark.parametrize(("data", "words"), [
     ("imgok:{none}", "This topic has no fetched images; open /photos to fetch or upload"),      # no set
     ("imgok:~deadbeefdeadbeefdead:deadbeef", "No unique fetched image set; open /photos"),      # a set that is gone
-    ("keep:{none} @deadbeef 1", "This topic has no fetched images; open /photos to fetch or upload"),
-    ("drop:nosuchtopic @deadbeef 1", "This topic has no fetched images; open /photos to fetch or upload"),
+    ("photoundo:nosuchtopic:deadbeef", "Use a topic number or ID from /photos"),
 ])
 def test_a_refused_photo_action_answers_on_the_navigator_and_files_no_item(db, tmp_path, monkeypatch, data, words):
     bot, wire, handle, panel, has_set, none = _rig(db, monkeypatch, tmp_path)
@@ -56,10 +56,19 @@ def test_a_refused_photo_action_answers_on_the_navigator_and_files_no_item(db, t
 def test_a_stale_tap_on_a_set_that_exists_still_offers_the_current_set(db, tmp_path, monkeypatch):
     """The answer the refused ones now sit beside (itself unchanged by this row), on the same navigator."""
     bot, wire, handle, panel, has_set, none = _rig(db, monkeypatch, tmp_path)
-    _tap(bot, handle, panel, f"keep:{none} @deadbeef 1")
+    _tap(bot, handle, panel, f"imgok:{none}")
     assert wire.messages[panel]["text"].startswith("🤔 That is no longer here.")    # base: "the photo sheet"
-    _tap(bot, handle, panel, f"drop:{has_set} @deadbeef 1")
+    _tap(bot, handle, panel, f"imgok:{topic_ref(has_set)}:deadbeef")
     assert wire.messages[panel]["text"].startswith("These photos changed. Open the current set.")
+
+
+def test_keep_and_drop_are_typed_and_no_button_runs_them(db, tmp_path, monkeypatch):
+    """No screen draws a button with these codes, so rc92's safe approval counts such a tap among the old ones: the set
+    stays as it is and Home opens. Typed (/photos N keep 2), they work and refuse as before."""
+    bot, wire, _handle, panel, has_set, _none = _rig(db, monkeypatch, tmp_path)
+    for data in (f"keep:{has_set} @deadbeef 1", f"drop:{has_set} @deadbeef 1"):
+        _tap(bot, lambda *a: pytest.fail("handed on as a command"), panel, data)
+        assert "RELIC" in wire.messages[panel]["text"]
 
 
 def test_a_refused_screen_button_is_answered_there_with_no_back_to_itself(db, tmp_path, monkeypatch):

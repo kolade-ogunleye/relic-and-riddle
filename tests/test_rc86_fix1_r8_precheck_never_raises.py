@@ -53,9 +53,10 @@ def _said(make_update, check, db, monkeypatch):
 def test_a_refusal_raised_by_the_check_is_the_one_answer_to_a_typed_command(db, monkeypatch):
     seen, answers, screens, fake, dash = _said(lambda dash: _typed(), _ambiguous, db, monkeypatch)
     assert seen == []                                                 # no job, nothing run
-    assert screens.count("🤔 Ambiguous topic ID") == 1 and screens[-1] == "🤔 Ambiguous topic ID"
-    assert fake.messages[dash]["text"] == "🤔 Ambiguous topic ID"     # exactly 1 answer, in plain words
-    assert 7700 in fake.deleted
+    said = "🤔 Ambiguous topic ID\nNothing was done."                 # rc92: and it says that nothing was done
+    assert screens.count(said) == 1 and screens[-1] == said           # exactly 1 answer, in plain words
+    shown = {m: d["text"] for m, d in fake.messages.items() if m not in fake.deleted}
+    assert said in shown.values() and 7700 not in fake.deleted        # rc92: refused words stay, to be sent again
 
 
 def test_a_refusal_raised_by_the_check_is_the_one_answer_to_a_tap(db, monkeypatch):

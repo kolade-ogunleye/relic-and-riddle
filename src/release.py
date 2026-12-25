@@ -195,6 +195,7 @@ def write_release_report(run, dry_run=False):
                                                       script=payload.get("narration_script") if kind == "voice" else None) if audio else (
                 False, "Required audio is absent from provenance")
             add(key + "_rights", ok, evidence, review=True)
+        checks.extend(clip_licence_check(data))
         checks.append(music_content_id_check(data, master.parent, deep_dive=profile.name == "deep_dive_16x9"))
     try:
         composition = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
@@ -280,6 +281,8 @@ def write_release_report(run, dry_run=False):
     on_screen = ai_label_on_screen_check(master)
     if on_screen is not None:
         checks.append(on_screen)
+    checks.extend(screen_label_check(master))
+    checks.extend(clip_length_check(master))
     status ="fail" if any(c["status"] == "fail" for c in checks) else (
         "needs_review" if any(c["status"] == "needs_review" for c in checks) else "pass")
     # 1.1: the report carries the picture measurement (QF-10); a 1.0 report was written by the gate before it.
@@ -525,12 +528,69 @@ def ai_label_on_screen_check(master: Path) -> dict | None:
         return {"name": "ai_label_on_screen", "status": "needs_review", "detail": held}
     if not untraced:
         return {"name": "ai_label_on_screen", "status": "pass",
-                "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to real media."}
+                "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to media "
+                          "that is not."}
     return {"name": "ai_label_on_screen", "status": "needs_review",
             "detail": [f"{u.get('scene')}: not shown to be AI-made or real, so it is shown without the AI-GENERATED "
                        f"label ({_untraced_why(str(u.get('scene')), str(u.get('why')))})" if isinstance(u, dict) else
                        f"{u}: not shown to be AI-made or real, so it is shown without the AI-GENERATED label"
                        for u in untraced]}
+
+
+def clip_licence_check(data: dict) -> list[dict]:
+    """rc92: a video showing a film clip whose rights do not let it be used is held (footage.clip_licence_problem). []
+    when it shows none."""
+    from .footage import clip_licence_problem
+    found = [(str(a.get("title") or "A clip"), why) for a in data.get("assets") or []
+             if Path(str(a.get("path"))).stem.startswith("footage_") for why in [clip_licence_problem(a)] if why]
+    return [{"name": "clip_licence", "status": "needs_review",
+             "detail": [f"{t}: {why}." for t, why in found]}] if found else []
+
+
+def screen_label_check(master: Path) -> list[dict]:
+    """rc92: every picture that needs a word on screen (AI-GENERATED, RECONSTRUCTION) shows it on every frame it is on,
+    the loop bridge's second included, read from the master's frames (label_frames). A master composed before rc92 (no
+    "scene_frames") is held only for a film clip that is not shown to be real: it went out unlabelled; its AI pictures
+    are ai_label_on_screen_check's. [] when nothing needs a word."""
+    from . import label_frames
+    try:
+        composition = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
+        spans, scenes = composition.get("scene_frames"), [str(s) for s in composition.get("scenes") or []]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []   # composition_inputs fails it
+    found = {"name": "screen_labels", "status": "needs_review"}
+    if not isinstance(spans, list):
+        bare = sorted({Path(s).name for s in scenes if Path(s).stem.startswith("footage_")
+                       and label_frames.word_for(s) == "RECONSTRUCTION"})
+        return [{**found, "detail": [f"{', '.join(bare)}: not recorded as real film, and shown without the word "
+                                     "RECONSTRUCTION. " + hold_advice.AI_LABEL_RERENDER]}] if bare else []
+    need = [[Path(s).name, a, z, w] for s, a, z in spans for w in [label_frames.word_for(s)] if w]
+    if not need:
+        return []
+    digest = sha256_file(master)
+    missing = label_frames.reused(Path(master).parent / "release_report.json", digest, need)
+    try:
+        missing = label_frames.unlabelled(master, spans) if missing is None else missing
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return [{**found, "detail": [f"The words on screen could not be checked: {e}"]}]
+    return [{**found, "status": "needs_review" if missing else "pass",
+             "measurement": {"master_sha256": digest, "need": need, "unlabelled": missing},
+             "detail": [f"{m['scene']}: shown without the word {m['word']} on {m['count']} frame(s), from "
+                        f"{m['frames'][0] / 30:.2f} s to {m['frames'][1] / 30:.2f} s. {hold_advice.AI_LABEL_RERENDER}"
+                        for m in missing] or "Every AI-made picture and every reconstruction carries its word on "
+                                             "every frame it is on."}]
+
+
+def clip_length_check(master: Path) -> list[dict]:
+    """rc92: a film clip held past its end stands still on its last frame (the composer records it). [] when none."""
+    try:
+        record = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
+        frozen = record.get("clips_frozen")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [{"name": "clip_length", "status": "needs_review",
+             "detail": [f"{', '.join(map(str, frozen))}: shorter than its time on screen, so its last frame stands "
+                        "still."]}] if frozen else []
 
 
 def _readable_ledger(ledger: Path) -> dict | None:
@@ -1018,7 +1078,8 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "font_rights": "Font rights", "image_attribution": "Photo credits", "description_attribution": "Photo credits",
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
-                "ai_label_on_screen": "On-screen AI label",
+                "ai_label_on_screen": "On-screen AI label", "screen_labels": "Labels on screen",
+                "clip_length": "Clip length", "clip_licence": "Clip licence",
                 "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",

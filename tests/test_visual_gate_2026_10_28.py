@@ -165,10 +165,12 @@ def _composition(tmp_path):
     film = run / "footage" / "footage_01.mp4"
     film.write_bytes(b"film")
     film.with_suffix(".json").write_text(json.dumps({"title": "Pompeii And Vesuvius", "year": "1950",
-                                                     "width": 640, "height": 480}), encoding="utf-8")
+                                                     "width": 640, "height": 480, "shows": "real",
+                                                     "framing": "window"}), encoding="utf-8")
     tall = run / "footage" / "footage_02.mp4"
     tall.write_bytes(b"tall film")
-    tall.with_suffix(".json").write_text(json.dumps({"title": "Harbour", "width": 1080, "height": 1920}), encoding="utf-8")
+    tall.with_suffix(".json").write_text(json.dumps({"title": "Harbour", "width": 1080, "height": 1920,
+                                                     "framing": "full"}), encoding="utf-8")
     graphic = _graphic(run, "graphic_numbers.mp4", {"payload": {}})
     scene5 = run / "parallax" / "scene_05.mp4"
     scene5.write_bytes(b"clip 5")
@@ -182,14 +184,16 @@ def test_each_beat_says_how_its_picture_was_made(tmp_path):
     assert "softened on purpose" in tags[0]   # a picture made by a release until rc90
     assert 'not shown on screen, may be wrong): "The Pantheon in Rome, with visitors"' in tags[0]
     assert "AI motion" in tags[1] and "Amber Room 1917" in tags[1] and "softened" not in tags[1]
-    assert tags[2] == ' [real archive film "Pompeii And Vesuvius" (1950); a wide shot shown whole, fitted over a blurred, darkened copy of itself]'
+    # re-stated for rc92: real only by its own record, and on a plain ground
+    assert tags[2] == (' [real archive film "Pompeii And Vesuvius" (1950); a wide shot shown whole, as a window on the '
+                       "channel's plain dark ground]")
     assert tags[3] == " [our own graphic: numbers card]"
     assert "Dome interior of the Pantheon" in tags[4] and "softened" not in tags[4] and "AI motion" not in tags[4]
-    assert "fitted" not in tags[5] and "Harbour" in tags[5]       # a vertical clip fills the frame
+    assert "window" not in tags[5] and "reconstruction clip" in tags[5] and "Harbour" in tags[5]       # a vertical clip fills the frame
     assert tags[6] == ""                                          # nothing recorded: nothing claimed
-    # Only the beat with blurred faces says so, and only the wide film says it is fitted.
+    # Only the beat with blurred faces says so, and only the wide film says it is a window.
     assert [i for i, t in enumerate(tags) if "softened" in t] == [0]
-    assert [i for i, t in enumerate(tags) if "fitted over a blurred" in t] == [2]
+    assert [i for i, t in enumerate(tags) if "as a window on" in t] == [2]
 
 
 def test_the_judge_gets_the_tags_and_is_still_asked_for_real_defects(tmp_path, monkeypatch):
@@ -210,7 +214,7 @@ def test_the_judge_gets_the_tags_and_is_still_asked_for_real_defects(tmp_path, m
     report = video_qa.review_render(tmp_path / "master.mp4", beats, cover, tmp_path, scenes)
     texts = [c["text"] for c in sent["content"] if c.get("type") == "text"]
     assert texts[0].startswith("Beat 1 [real archive picture") and "softened on purpose" in texts[0] and texts[0].endswith('narration: "line 1"')
-    assert texts[2].startswith("Beat 3 [real archive film") and "fitted over a blurred" in texts[2]
+    assert texts[2].startswith("Beat 3 [real archive film") and "as a window on" in texts[2]
     assert texts[3] == 'Beat 4 [our own graphic: numbers card] narration: "line 4"'
     assert texts[6] == 'Beat 7 narration: "line 7"'
     system = sent["system"]

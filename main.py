@@ -5751,6 +5751,13 @@ class PipelineCoordinator:
                     payload["graphic_beats"] = [*(r for r in payload["graphic_beats"] if r.get("attempt") != attempt),
                                                 *split_numbers(origin, [r for r in payload["graphic_beats"]
                                                                         if r.get("attempt") == attempt])]
+                from src.scene_planner import place_clips_again
+                scenes, clips_out = place_clips_again(beats, scenes, durations, scene_media, plan_trace)
+                if clips_out:   # rc92: judged on the beats as they now are; the pictures and credits are the new ones
+                    used_footage = [c for c in used_footage if Path(c["file"]) in scenes]
+                    used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
+                                                         used_footage, scenes)
+                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
@@ -5809,7 +5816,7 @@ class PipelineCoordinator:
                     )
             payload["footage_credits"] = used_footage
             # follow-up ruling (freeze c6 opfb): each clip says what its own record makes it (footage.footage_kind)
-            payload["footage_note"] = (f"🎥 {len(used_footage)} footage clip(s): "
+            payload["footage_note"] = (f"🎥 {len(used_footage)} film clip(s): "
                                        + "; ".join(f"{footage.footage_kind(c)}, {c['provider']}: {c['source_url']}"
                                                    for c in used_footage)) if used_footage else ""
             # Freeze c6 opfb (F3): a curated clip offered and not placed says why (this attempt's plan; no model call)
@@ -5821,6 +5828,8 @@ class PipelineCoordinator:
             if unused_footage:
                 payload["footage_note"] = "\n".join(n for n in (payload["footage_note"],
                                                                 footage.unused_note(unused_footage)) if n)
+            left_out = footage.left_out_note(run_dir / "footage")   # rc92: a clip never loaded says why too
+            payload["footage_note"] = "\n".join(n for n in (payload["footage_note"], left_out) if n)
             # A reference image of a named subject shown as its exact photo (src/scene_planner._show_reference) is
             # credited like any beat image (reliable depiction, 2026-11-02).
             on_screen = {str(Path(p)) for p in scenes}
@@ -5916,6 +5925,7 @@ class PipelineCoordinator:
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),
                              "media": file_inputs([*render_scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
+                             "film_clips": footage.render_facts(render_scenes),   # rc92: its record draws its word
                              "durations": render_durations, "emphasis": payload.get("emphasis_words"), "end_card": card_key,
                              "loop_follow_overlay": follow_requested(),   # QF-83 (clean loop 2026-11-28): drawn into the master
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master

@@ -5,7 +5,7 @@ Real archive film for a topic, found where its rights are stated, held for the o
 (operator, 2026-10-28: Archive.org and Europeana as footage sources; real film over AI motion).
 
   - Internet Archive: films whose own record carries an explicit open licence (public domain mark, CC0, CC BY;
-    CC BY-SA only where IMAGES_ALLOW_SHARE_ALIKE allows it). A collection is never enough: Prelinger's rights
+    never CC BY-SA: footage.clip_licence_problem). A collection is never enough: Prelinger's rights
     page says "While some Prelinger films are in the public domain, many are not". Broadcast captures
     (tvarchive, tvnews) are never taken.
   - Europeana: video whose holder's rights statement is open and whose record links to a file, not a viewing
@@ -122,7 +122,8 @@ def archive_candidates(query: str, keywords: List[str], limit: int = 6) -> Tuple
         # ("First Spaceship On Venus", 1960, matched Tunguska on its description: 2026-10-28)
         subjects = meta.get("subject") if isinstance(meta.get("subject"), list) else [meta.get("subject") or ""]
         text = " ".join([str(meta.get("title", ""))] + [str(s) for s in subjects])
-        if collections & BROADCAST or not rights or not license_allowed(rights[0]) or not _relevant(text, keywords):
+        if (collections & BROADCAST or not rights or not license_allowed(rights[0], False)
+                or not _relevant(text, keywords)):
             continue  # confirmed from the item's own record, not the search index
         from .source_policy import blocked_source
         if blocked_source({"license": rights[0], "source_url": f"https://archive.org/details/{doc['identifier']}",
@@ -154,7 +155,7 @@ def archive_candidates(query: str, keywords: List[str], limit: int = 6) -> Tuple
 def europeana_candidates(query: str, keywords: List[str]) -> List[dict]:
     out = []
     for c in europeana_search(query, limit=6, media_type="VIDEO"):
-        if _relevant(f"{c['title']} {c['description']}", keywords):
+        if license_allowed(c.get("license", ""), False) and _relevant(f"{c['title']} {c['description']}", keywords):
             out.append({**c, "provider": "europeana", "id": "eu-" + re.sub(r"\W+", "-", c["source_url"])[-60:]})
     return out
 
@@ -191,7 +192,8 @@ def _offer(folder: Path, cand: dict) -> dict | None:
         except Exception as e:
             log.info("Film %s not taken: %s", cand["id"], e)
             return None
-        record = {k: v for k, v in cand.items() if k != "download_url"}
+        # what a found film shows is the operator's to say (decide), never the search's
+        record = {k: v for k, v in cand.items() if k not in ("download_url", "shows")}
         record.update(duration=round(info["duration"], 1), width=info["width"], height=info["height"],
                       fetched_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         with _film_lock(folder) as decided:
@@ -259,9 +261,12 @@ def _pending(folder: Path) -> list[tuple[Path, dict]]:
     out = []
     for p in sorted(folder.glob("*.mp4")) if folder.is_dir() else []:
         try:
-            out.append((p, json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))))
+            record = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if isinstance(record, dict) and "clip_id" in record:   # a hand-cut clip (footage.GUARD says why)
+            record = {"id": record["clip_id"], **{k: v for k, v in record.items() if k != "clip_id"}}
+        out.append((p, record))
     return out
 
 
@@ -271,8 +276,9 @@ def revision(topic_id: str, items: list[tuple[Path, dict]]) -> str:
     return hashlib.sha256(json.dumps([topic_id, data], sort_keys=True).encode()).hexdigest()[:24]
 
 
-def choice_tag(stamp: str, number: int, use: bool) -> str:
-    """The revision binds each number to its file and rights, including when two records share an archive ID."""
+def choice_tag(stamp: str, number: int, use: bool | str) -> str:
+    """The revision binds each number to its file and rights, including when two records share an archive ID. `use`:
+    True, False (drop) or "real" (use it as real film: decide)."""
     action = json.dumps([stamp, number, use]).encode()
     return f"@{stamp}.{hashlib.sha256(action).hexdigest()[:16]}"
 
@@ -325,19 +331,20 @@ def card(assets_dir: Path, topic: dict, ask=None, key: str = "", *, items=None, 
         count = str(len(items)) if not total or total == len(items) else f"{start}–{start + len(items) - 1} of {total}"
         lines += ["", f"<b>Waiting for you</b> ({count})",
                   "Using a film records your approval as its worldwide rights basis. Check the licence, "
-                  "then copy and send your choice."]
+                  "then copy and send your choice. <b>Real film</b> only if it shows the real thing: any other is "
+                  "shown with the word RECONSTRUCTION."]
         for n, (path, r) in enumerate(items, start):
             who = ("community upload · uploader's licence" if r.get("community_upload")
                    else "held by " + ", ".join(r.get("collections") or [r.get("provider", "")]))
             still = "" if path.with_suffix(".jpg").is_file() else " · no still"
             year = f" · {field(r['year'], 4)}" if r.get("year") else ""
             if not complete(r):   # shown and held: its neighbours stay actionable (TG-G3 review)
-                missing = ", ".join(k for k in REQUIRED if not str(r.get(k) or "").strip())
-                lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: its record has no "
-                             f"{field(missing, 40)}; it can only be dropped")
+                lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: "
+                             f"{field(held_because(r), 260)}; it can only be dropped")
                 continue
             lines.append(f"{n}. <b>{field(r['title'], 55)}</b> · {field(r['license'], 30)}{still}\n"
-                         f"Record {field(r['id'], 40)}{year} · {r.get('duration', 0):.0f} s · {field(who, 45)}")
+                         f"Record {field(r['id'], 40)}{year} · {r.get('duration', 0):.0f} s · {field(who, 45)}\n"
+                         f"{field(clip_words(r), 230)}")
     else:
         lines += ["", "No film is waiting."]
     lines += ["", f"<b>In use</b>: {len(in_use)} clip(s) (muted, at most {int(config.FOOTAGE_MAX_SHARE * 100)}% of a video, credited)"]
@@ -365,6 +372,7 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
             dropped = _drop_receipts(folder)[:2]
             still = sheet(visible, Path(temp) / "sheet.jpg", offset + 1) if with_sheet else None
         from .control import pager
+        from .footage import REAL, shows
         from .telegram_images import topic_callback
         choices = []
         for n, (_, record) in enumerate(visible, offset + 1):
@@ -374,9 +382,12 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
             if links:
                 choices.append(links)
             row = []
-            for verb in ("use", "drop") if complete(record) else ("drop",):
-                tag = choice_tag(stamp, n, verb == "use")
-                row.append({"text": f"Copy {verb.title()} {n}", "copy_text": {"text": f"/footage {key} {verb} {n} {tag}"}})
+            real = shows(record) == REAL   # said so already: Use is enough
+            verbs = ("drop",) if not complete(record) else ("use", "drop") if real else ("use", "real", "drop")
+            for verb in verbs:
+                tag = choice_tag(stamp, n, {"use": True, "drop": False}.get(verb, verb))
+                word = "Real film" if verb == "real" else verb.title()
+                row.append({"text": f"Copy {word} {n}", "copy_text": {"text": f"/footage {key} {verb} {n} {tag}"}})
             choices.append(row)
         choices += pager(f"filmlist:{key} ", page, pages)
         labels = undo_labels([receipt for _, receipt in dropped])
@@ -416,8 +427,11 @@ def undo_labels(receipts: list[dict]) -> list[str]:
     return labels
 
 
-def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use: bool) -> list[str] | None:
-    """Compare and apply a choice under the same lock. None means the displayed sheet is stale or unbound."""
+def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use: bool | str,
+           by: str = "") -> list[str] | None:
+    """Compare and apply a choice under the same lock. None means the displayed sheet is stale or unbound. `use` "real":
+    used, and recorded as real film by the operator (`by`, now), the only way a found film becomes real (rc92 review
+    M2); a plain use leaves what its record says, and one that says nothing is labelled RECONSTRUCTION."""
     folder = Path(assets_dir) / topic_id / "footage"
     with _film_lock(folder) as decided:
         items = _pending(folder / PENDING)
@@ -432,11 +446,12 @@ def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use:
             if expected != choice_tag(stamp, n, use):
                 return None
             selected[path] = record
-        return _decide(folder, decided, selected.items(), use, stamp)
+        return _decide(folder, decided, selected.items(), use, stamp, by)
 
 
-def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[str]:
+def _decide(folder: Path, decided: dict, items, use: bool | str, stamp: str, by: str = "") -> list[str]:
     """Persist the exact attestation and destination before moving any assets."""
+    from .footage import guarded, shows
     occupied = {p.stem.casefold() for p in folder.iterdir()} | RESERVED_STEMS
     done = []
     for path, record in items:
@@ -458,8 +473,12 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
                 ordinal += 1
                 target = f"{stem}-{ordinal}"
             occupied.add(target.casefold())
+            if use == "real":
+                record["shows"] = "real"
+            record["shows_decided"] = {"shows": shows(record), "by": by or "operator",
+                                       "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             record["check_note"] = "Found in an open archive; its licence checked; approved by the operator"
-            record["sha256"] = sha256_file(path)   # the approval vouches for these bytes only (footage ingest)
+            record["sha256"] = guarded(record, sha256_file(path))   # it vouches for these bytes only
             from .image_rights import basis
             record["worldwide_basis"] = basis(
                 "archive-film-operator-approved",
@@ -480,9 +499,34 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
 REQUIRED = ("id", "title", "license", "source_url")
 
 
+def held_because(record: dict) -> str:
+    """Why a pending film cannot be approved, "" when it can: what its card and its attestation need is missing, or its
+    rights do not let a clip be used (footage.clip_licence_problem)."""
+    from .footage import clip_licence_problem
+    missing = [k for k in REQUIRED if not str(record.get(k) or "").strip()]
+    return f"its record has no {', '.join(missing)}" if missing else clip_licence_problem(record)
+
+
 def complete(record: dict) -> bool:
-    """Whether a pending film's rights record has what its card and its attestation need."""
-    return isinstance(record, dict) and all(str(record.get(k) or "").strip() for k in REQUIRED)
+    return isinstance(record, dict) and not held_because(record)
+
+
+def clip_words(record: dict) -> str:
+    """What the sheet says of a film beside its rights: real or a reconstruction, the part of the original,
+    and the checks that could not run or have not (src/clips.py)."""
+    from .footage import REAL, shows
+    said = ["real film" if shows(record) == REAL else "not recorded as real: labelled RECONSTRUCTION"]
+    part = record.get("segment")
+    if isinstance(part, dict):
+        at, seconds = part.get("start_s"), part.get("seconds")
+        said.append(f"{at:g} to {at + seconds:g} s of the original" if all(
+            isinstance(x, (int, float)) for x in (at, seconds)) else "which part of the original is not recorded")
+        named = " or ".join(map(str, record.get("line_names") or [])) or "nothing yet"
+        said.append("shows the subject" if record.get("match") == "strong" else f"context, under a line naming {named}")
+    checks = record.get("checks")
+    said += [f"not checked: {what}" for what, result in (checks.items() if isinstance(checks, dict) else ())
+             if result != "passed"]
+    return " · ".join(said)
 
 
 def _keep_receipt(folder: Path, film_id: str, tx: dict, path: Path, rights: Path, still: Path) -> None:

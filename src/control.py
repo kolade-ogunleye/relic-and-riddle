@@ -5389,7 +5389,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "resume":
             db.set_setting(PAUSED_KEY, "false")
             return f"▶️ Scheduled runs and posts resumed. Next: {html.escape(next_run() or 'not scheduled')}"
-        if command in ("filmlist", "filmfind", "filmuse", "filmdrop", "filmundo"):
+        if command in ("filmlist", "filmfind", "filmuse", "filmreal", "filmdrop", "filmundo"):
             # Archive film (src/archive_film.py): found where its licence is stated, used only once approved
             from . import archive_film
             from .telegram_bot import safe_html_truncate
@@ -5429,16 +5429,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 done, said = archive_film.undo_decision(assets_dir, topic["id"], numbers[0] if numbers else "")
                 note = (f"↩️ Back on the sheet: {safe_html_truncate(html.escape(said), 85)}" if done
                         else html.escape(said)) + "\n\n"
-            elif command in ("filmuse", "filmdrop"):
+            elif command in ("filmuse", "filmreal", "filmdrop"):
+                by = next((x[3:] for x in numbers if x.startswith("by:")), "")
+                numbers = [x for x in numbers if not x.startswith("by:")]
                 pairs = zip(numbers[::2], numbers[1::2], strict=False)
                 picked = [(int(n), tag) for n, tag in pairs if re.fullmatch("[0-9]{1,6}", n)]
                 done = archive_film.decide(assets_dir, topic["id"], picked if len(picked) * 2 == len(numbers) else [],
-                                           command == "filmuse")
+                                           "real" if command == "filmreal" else command == "filmuse", by)
                 if done is None:
                     note = "Choose again from the current film sheet.\n\n"
                 elif done:
                     titles = safe_html_truncate(", ".join(map(html.escape, done)), 85)
-                    note = ("✅ In use: " if command == "filmuse" else "🗑 Dropped: ") + titles + "\n\n"
+                    note = ("✅ In use as real film: " if command == "filmreal" else
+                            "✅ In use: " if command == "filmuse" else "🗑 Dropped: ") + titles + "\n\n"
                 else:
                     note = "No film by those numbers.\n\n"
             page = int(numbers[0]) if command == "filmlist" and numbers and re.fullmatch("[0-9]{1,6}", numbers[0]) else 0
@@ -5486,7 +5489,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
                     f"Send the video file to this chat (up to 20 MB) with this caption, the topic first{named}:\n"
                     f"<code>{html.escape(form)}</code>\n\n"
-                    "<i>Without its source, licence and licence URL the release gate holds any video using it. Links "
+                    "Add <code>| shows: real</code> when it films the real thing; without it the clip is shown "
+                    "with the word RECONSTRUCTION.\n\n"
+                    "<i>Without its source, licence, licence URL and author it is not used. Links "
                     "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",
                     [[{"text": "📎 Copy the caption", "copy_text": {"text": form}}], [HOME]])
         if command == "queue":

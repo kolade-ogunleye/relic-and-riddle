@@ -88,7 +88,8 @@ def test_found_films_wait_for_the_operator_then_are_used_or_dropped_for_good(arc
 
 def test_the_credit_names_the_archive():
     from src.footage import credit_line
-    line = credit_line([{"provider": "archive.org", "artist": "AV Geeks", "license": "Public domain"}])
+    line = credit_line([{"provider": "archive.org", "artist": "AV Geeks", "license": "Public domain",
+                         "shows": "real"}])   # rc92: only film recorded as real is called footage
     assert line == "🎥 Footage: AV Geeks (Public domain) via the Internet Archive"
 
 
@@ -110,7 +111,10 @@ def test_downloads_stay_on_the_archives_hosts():
 def test_a_wide_shot_is_shown_whole_and_a_vertical_one_fills_the_frame():
     """Archive film is 4:3 at 640x480: filling the frame kept a 270 px strip blown up four times (2026-10-28)."""
     from src.footage import FILL, frame_filter
-    assert frame_filter({"width": 640, "height": 480})[0] == "-filter_complex"
-    assert "overlay" in frame_filter({"width": 1920, "height": 1080})[1] and "boxblur" in frame_filter({"width": 1920, "height": 1080})[1]
+    # re-stated for rc92: on the brand's plain ground, not over a blurred copy of itself
+    for size, height in (((640, 480), 810), ((1920, 1080), 608)):
+        kind, graph = frame_filter(dict(zip(("width", "height"), size, strict=True)))
+        assert kind == "-vf" and f"scale=1080:{height}:" in graph and "pad=1080:1920:0:" in graph
+        assert "blur" not in graph
     assert frame_filter({"width": 1080, "height": 1920}) == ["-vf", FILL]
     assert frame_filter({"width": 0, "height": 0}) == ["-vf", FILL]

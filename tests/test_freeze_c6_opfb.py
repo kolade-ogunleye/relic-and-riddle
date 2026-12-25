@@ -81,7 +81,8 @@ def _plan_fixture(tmp_path, monkeypatch, picks, notes, n_clips=1):
         c = tmp_path / f"footage_{k + 1:02d}.mp4"
         c.write_bytes(b"0")
         Image.new("RGB", (10, 10)).save(c.with_suffix(".jpg"))
-        c.with_suffix(".json").write_text(json.dumps({"place_specific": True}), encoding="utf-8")
+        c.with_suffix(".json").write_text(json.dumps({"place_specific": True, "license": "Public domain"}),
+                                          encoding="utf-8")
         clips.append(c)
     beats = [{"start": i * 3.0, "end": (i + 1) * 3.0, "text": t}
              for i, t in enumerate(("Why does Roman concrete endure", "At the Pantheon in Rome",
@@ -328,7 +329,7 @@ def test_the_console_reports_a_review_drawing_of_a_blocked_dry_run(tmp_path, cur
 
 
 # ------------------------------------------------------------------------------------------------ follow-up (review)
-def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=False, clip=None):
+def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=False, clip=None, composed=None):
     """The production call (_render_approve_publish) on fixtures, as tests/test_qf81_lazy_carousels.py drives it."""
     import main
     from main import PipelineCoordinator
@@ -351,7 +352,8 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
     if clip:
         monkeypatch.setattr(main.footage, "source", lambda *a, **k: ([clip["file"]], [clip]))
         monkeypatch.setattr(main.footage, "probe", lambda p: {"duration": 6.0})
-    monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="", **k: ([beat_img], [3.0], "n"))
+    monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="", **k: (
+        [beat_img] if composed is None else [Path(clip["file"])], [3.0], "n"))
     monkeypatch.setattr("src.scene_planner.last_footage_trace", lambda: {
         "offered": [str(clip["file"])] if clip else [], "planned": True, "notes": "Opened on the dome.",
         "picked": {}, "replaced": [], "image": {}})
@@ -368,7 +370,8 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
         return []
     monkeypatch.setattr(main.graphics, "make_all", graphics_make_all)
     monkeypatch.setattr(coord.multiformat_gen, "generate_carousel_sequence", lambda *a, **k: [])
-    monkeypatch.setattr(coord.video_composer, "compose_video", lambda *a, **k: None)
+    monkeypatch.setattr(coord.video_composer, "compose_video",
+                        lambda scenes, *a, **k: composed.extend(scenes) if composed is not None else None)
     monkeypatch.setattr(coord.video_composer, "make_review_proxy", lambda m, o: o)
     monkeypatch.setattr(coord, "publish_run", lambda run_id, dry_run, previous_status: {"status": "simulated"})
     db.create_run("fu1", "01_topic")
@@ -386,13 +389,59 @@ def test_a_run_records_its_unplaced_curated_clip_on_its_payload_and_card(db, mon
     clip_file.write_bytes(b"0")
     clip = {"file": str(clip_file), "id": "PompeiiAndVesuvius", "title": "Pompeii And Vesuvius", "duration": 505.7,
             "provider": "archive.org", "source_url": "https://archive.org/details/PompeiiAndVesuvius",
-            "place_specific": False, "description": "An eruption of Mt Vesuvius"}
+            "place_specific": False, "shows": "real", "description": "An eruption of Mt Vesuvius"}
     _, payload = _make_run(db, monkeypatch, tmp_path, curated_payload, clip=clip)
     recs = payload["footage_unused"]
     assert [r["id"] for r in recs] == ["PompeiiAndVesuvius"] and recs[0]["offered"] is True
     assert recs[0]["kind"] == "archival footage related to the topic"
     assert recs[0]["reason"].startswith("the planner returned no placement for it")
     assert "Curated clip(s) not used: Pompeii And Vesuvius" in payload["footage_note"]
+
+
+@pytest.mark.parametrize("seconds, stays", [(2.0, False), (4.0, True)])
+def test_a_run_judges_its_clips_again_on_the_beats_it_composes(db, monkeypatch, tmp_path, curated_payload, seconds,
+                                                               stays):
+    """rc92 review M1, at the production call. Before: a 2 s clip on a line that had grown to 3 s was composed."""
+    import json
+    record = {"title": "Old Temple", "license": "Public domain", "shows": "real", "provider": "archive.org",
+              "source_url": "https://archive.org/details/x", "artist": "Ann", "seconds": seconds}
+    clip_file = tmp_path / "work" / "footage_01.mp4"
+    clip_file.parent.mkdir(parents=True)
+    clip_file.write_bytes(b"0")
+    clip_file.with_suffix(".json").write_text(json.dumps(record), encoding="utf-8")
+    composed = []
+    _, payload = _make_run(db, monkeypatch, tmp_path, curated_payload, clip={**record, "file": str(clip_file)},
+                           composed=composed)
+    assert (clip_file in composed) is stays and bool(payload["footage_credits"]) is stays
+
+
+def test_a_clips_changed_record_is_a_new_render(db, monkeypatch, tmp_path, curated_payload):
+    """rc92 delta review F3, at the production call. Before: a clip recorded as real after a render (or the other way)
+    left the render's inputs as they were, and the earlier master was taken again with the wrong word."""
+    import json
+
+    from src.checkpoints import Checkpoints
+    asked = []
+    real = Checkpoints.reusable
+    monkeypatch.setattr(Checkpoints, "reusable", lambda self, stage, inputs: (
+        asked.append(json.dumps(inputs, sort_keys=True, default=str)) if stage == "master" else None)
+        or real(self, stage, inputs))
+    clip_file = tmp_path / "work" / "footage_01.mp4"
+    clip_file.parent.mkdir(parents=True)
+    clip_file.write_bytes(b"0")
+    record = {"title": "Old Temple", "license": "CC BY 4.0", "artist": "Ann Example", "provider": "commons",
+              "license_url": "https://creativecommons.org/licenses/by/4.0/", "source_url": "https://x.org/a",
+              "seconds": 6.0}
+    changes = ({}, {}, {"shows": "real"}, {"license": "CC BY 3.0", "license_url":
+                                           "https://creativecommons.org/licenses/by/3.0/"}, {"artist": "Bo Example"})
+    from src import footage
+    for change in changes:
+        clip_file.with_suffix(".json").write_text(json.dumps({**record, **change}), encoding="utf-8")
+        asked.append(json.dumps(footage.render_facts([clip_file, tmp_path / "s.jpg"])))
+    assert asked[0] == asked[1] and len(set(asked)) == 4
+    asked.clear()
+    _make_run(db, monkeypatch, tmp_path, curated_payload, clip={**record, "file": str(clip_file)}, composed=[])
+    assert '"film_clips": [{"artist": "Bo Example", "clip": "footage_01.mp4"' in asked[0]
 
 
 def test_a_finished_run_seals_the_posters_its_graphics_drew_after_the_plan(db, monkeypatch, tmp_path, curated_payload):
@@ -453,8 +502,8 @@ def test_a_curated_clip_is_of_the_site_only_when_its_record_says_so(tmp_path, mo
     assets, work = tmp_path / "assets", tmp_path / "work"
     d = assets / "t" / "footage"
     d.mkdir(parents=True)
-    for name, rec in (("generic", {"title": "G", "license": "Public domain"}),
-                      ("site", {"title": "S", "license": "Public domain", "place_specific": True})):
+    for name, rec in (("generic", {"title": "G", "license": "Public domain", "shows": "real"}),   # rc92: said real
+                      ("site", {"title": "S", "license": "Public domain", "place_specific": True, "shows": "real"})):
         (d / f"{name}.mp4").write_bytes(b"0")
         (d / f"{name}.json").write_text(json.dumps(rec), encoding="utf-8")
     monkeypatch.setattr(footage.config, "ASSETS_DIR", assets)

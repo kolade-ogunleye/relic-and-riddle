@@ -238,7 +238,7 @@ def record_of(run_id: str, run_dir: Path) -> dict[str, Any]:
     for records, changes in groups:
         for record in records:
             if isinstance(record, dict) and record.get("license"):
-                entry = photo_entry(record, changes)
+                entry = photo_entry(record, record.get("changes") or changes)   # a film clip states its own
                 photos.setdefault(_same_photo(entry), entry)
     music = [music_entry(t) for t in _bed_record(data, Path(run_dir)).get("sources") or []
              if isinstance(t, dict) and t.get("title")]
@@ -303,7 +303,8 @@ def page_html(episode: dict[str, Any]) -> str:
         if version["share_alike"]:
             before, after = SHARE_ALIKE_WORDS.split(SHARE_ALIKE[0], 1)
             main.append(f"<p>{_e(before)}{_link(SHARE_ALIKE[1], SHARE_ALIKE[0])}{_e(after)}</p>\n")
-        for kind, name in (("photos", "Photos"), ("music", "Music")):
+        clips = any("sound removed" in p["changes"] for p in version["photos"])   # footage.CLIP_CHANGES
+        for kind, name in (("photos", "Photos and film clips" if clips else "Photos"), ("music", "Music")):
             if version[kind]:
                 main.append(f'<h3>{name}</h3>\n<ul class="credits {kind}">\n'
                             + "".join(_credit_html(e) for e in version[kind]) + "</ul>\n")
@@ -411,13 +412,15 @@ class Page:
             return False
         record = item.get("record") or {}
         if item["kind"] == "image":
-            return any(_holds(shown, photo_entry(record)) for shown in self.section["photos"])
+            changes = record.get("changes")   # a film clip's own, stated as it is
+            return any(_holds(shown, photo_entry(record)) and changes in (None, shown["changes"])
+                       for shown in self.section["photos"])
         if item["kind"] == "music":
             return any(_holds(shown, music_entry(record)) for shown in self.section["music"])
         if item["kind"] == "share_alike":
             words = _squash("".join(self.section.get("words") or []))
             return SHARE_ALIKE[1] in self.section["links"] and SHARE_ALIKE_WORDS in words
-        return item["kind"] == "adapted" and all(p.get("changes") for p in self.section["photos"])
+        return item["kind"] in ("adapted", "clips_adapted") and all(p.get("changes") for p in self.section["photos"])
 
     def missing(self, required: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [item for item in required if not self.carries(item)]

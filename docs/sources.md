@@ -76,6 +76,13 @@ The table in `src/voice_licence.py` records, per provider and tier, whether a na
 - **Azure Speech:** Microsoft Product Terms, Microsoft Azure, Service Specific Terms, "Text-to-Speech (TTS) Services" (https://www.microsoft.com/licensing/terms/productoffering/MicrosoftAzure/MCA; the section loads only in a browser): "For Customers of the paid tier TTS Service only, Customer may use the audio output of prebuilt neural voices generated using the TTS Service, including for commercial purposes." So the free F0 tier is not licensed. The paid Standard tier S0 is, for prebuilt neural voices only (`NARRATOR_VOICE` is one; a custom voice has other terms), and only when the operator declares it with `AZURE_SPEECH_TIER=S0` after checking the resource in the Azure portal.
 - **edge-tts:** an unofficial client of Microsoft Edge's read-aloud service. No Microsoft page grants output rights for it, so it is never licensed: test runs only.
 
+## Film clips under CC BY-SA: never used (ruling, 2026-12-25)
+- ZDF's leaflet on its Creative Commons clips says a new work made with a CC BY-SA 4.0 clip must be published under CC BY-SA
+  4.0 (https://presseportal.zdf.de/fileadmin/zdf_upload/Wissenswertes/210114_creative-commons-clips.pdf). That covers the
+  whole video, sound included, and our voice, music and sound effects cannot go out under it.
+- So `footage.clip_licence_problem` refuses such a clip and says why; no setting allows one. CC BY 4.0 clips can be used,
+  with the makers always named.
+
 ## Google Veo 3.1 (Gemini API): retired, not used
 > Removed from the pipeline on 2026-10-20: Google shuts down the Veo 3.1 Preview models on
 > 2026-10-22. Kept as a record of what was checked.

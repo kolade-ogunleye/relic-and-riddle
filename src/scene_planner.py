@@ -296,11 +296,17 @@ def _clip_label(p: Path) -> str:
         meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = {}
+    from .footage import REAL, shows
+    context = "; only under a line that names " + " or ".join(map(str, meta["line_names"])) if (
+        meta.get("match") == "context" and meta.get("line_names")) else ""
+    if shows(meta) != REAL:   # rc92: never offered as footage
+        return ("video clip of a RECONSTRUCTION (computer-made or staged, labelled so on screen): never for a line "
+                f"about what can be seen today{context}; use at most once")
     # Lander ruling (follow-up of freeze c6 opfb): only a clip whose own record says so is "of the actual site"
     if meta.get("place_specific") is True:
-        return "real video footage of the actual site, use at most once"
+        return f"real video footage of the actual site{context}, use at most once"
     return ("archival footage related to the topic, not the actual site: only for atmosphere, never where the "
-            "narration names the place; use at most once")
+            f"narration names the place{context}; use at most once")
 
 
 MAX_GRAPHICS, GRAPHICS_MAX_SHARE = 3, 0.35
@@ -691,6 +697,14 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
         chosen = open_on_scale(chosen, stills, pinned)
 
     _track_footage(trace, before, chosen, "the opening shot is a photograph")
+    # rc92: a clip never freezes past its end, and a context clip stands only under a line that names its place or time
+    from .footage import clip_record, placement_problem
+    before = list(chosen)
+    for k, p in enumerate(chosen):
+        if _is_footage(p) and stills and placement_problem(clip_record(p), beats[k].get("text", ""), durations[k]):
+            chosen[k] = stills[k % len(stills)]
+    _track_footage(trace, before, chosen, "a clip as long as its line, a context clip under a line that names its "
+                                          "place or time")
     # Footage supports the narration, never dominates it (Meta's originality rules): over the
     # cap, the latest footage picks become photos.
     before = list(chosen)
@@ -2026,6 +2040,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     `subject`, located and confirmed by two vision checks (picture_coverage.located_crop), never once the checks
     stopped. (tier, asset) or None; no model call but the located crop's."""
     from . import picture_coverage as pc
+    from .footage import clip_record, placement_problem
     in_use = {picture_id(p) for p in out}
     tiers = set(only) if only is not None else {pc.DETAIL_CROP, pc.ARCHIVE_FILM, pc.MAP}
     if work_dir is not None and "located_crop" in tiers and subject and not stopped:
@@ -2060,7 +2075,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
             c = Path(clip)
             if not (c.stem.startswith("footage_") and is_video(c)) or picture_id(c) in in_use:
                 continue
-            if not words & _clip_words(c):
+            if not words & _clip_words(c) or placement_problem(
+                    clip_record(c), line, float(durations[k]) if k < len(durations) else MAX_BEAT):
                 continue
             trial = list(out)
             trial[k] = c
@@ -2177,7 +2193,7 @@ def no_picture_issues(fit: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen.add(line)
         how = {"held": "the previous related shot is held", "held_over": "the previous related shot is held",
                "graphic": "one of our graphics is shown", "related": "a related photo of what it names is shown",
-               "detail_crop": "a detail of one of the topic's photos is shown", "archive_film": "archive film is shown",
+               "detail_crop": "a detail of one of the topic's photos is shown", "archive_film": "a film clip is shown",
                "map": "the locator map is shown", "generated_art": "a labelled reconstruction is shown",
                "stand_in": STAND_IN_NOTE}.get(u.get("fallback"), "its planned photo stayed")
         rows.append({"type": "picture_line", "card": "Pictures", "severity": "info", "beat": u.get("beat"),
@@ -2205,7 +2221,7 @@ def fit_note(report: Dict[str, Any]) -> str:
                "graphic": "one of our graphics is shown instead",
                "related": f"a related photo of what it names is shown instead ({u.get('related', 'a photo')})",
                "detail_crop": f"a detail of one of the topic's photos is shown instead ({u.get('filled_by', 'a crop')})",
-               "archive_film": f"archive film is shown instead ({u.get('filled_by', 'a clip')})",
+               "archive_film": f"a film clip is shown instead ({u.get('filled_by', 'a clip')})",
                "map": "the locator map is shown instead",
                "generated_art": "a labelled illustration is shown instead"}.get(
             u.get("fallback"), f"its planned photo stays: {u.get('picture', 'its photo')}")
@@ -2447,6 +2463,11 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
     def seconds(k: int) -> float:
         return sum(durations[i] for i in run(k)) if keys[k] is not None else 0.0
 
+    def room(k: int, more: float) -> bool:   # a film clip takes no more time than it runs (rc92 review M1)
+        from .footage import SEGMENT_SECONDS, clip_record
+        return not _is_footage(scenes[k]) or durations[k] + more <= float(
+            clip_record(scenes[k]).get("seconds") or SEGMENT_SECONDS) + 1e-6
+
     def spoken(k: int) -> tuple[float, float] | None:
         start, end = float(beats[k].get("start", 0.0)), float(beats[k].get("end", 0.0))
         inside = [w for w in words if start - 1e-6 <= float(w["start"]) < end - 1e-6]
@@ -2465,14 +2486,14 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
         if excess > 1e-6:
             said_end, said_start = spoken(b), spoken(a)
             if (b + 1 < n and said_end and float(beats[b]["end"]) - excess >= said_end[1] + HOLD_CUT_MARGIN
-                    and seconds(b + 1) + excess <= limit + 1e-6 and durations[b] - excess > 0):
+                    and seconds(b + 1) + excess <= limit + 1e-6 and durations[b] - excess > 0 and room(b + 1, excess)):
                 durations[b] -= excess
                 durations[b + 1] += excess
                 beats[b]["end"] = float(beats[b]["end"]) - excess
                 beats[b + 1]["start"] = float(beats[b + 1]["start"]) - excess
                 moves.append({"beat": b + 1, "cut": "earlier", "seconds": round(excess, 3)})
             elif (a > 0 and said_start and float(beats[a]["start"]) + excess <= said_start[0] - HOLD_CUT_MARGIN
-                  and seconds(a - 1) + excess <= limit + 1e-6 and durations[a] - excess > 0):
+                  and seconds(a - 1) + excess <= limit + 1e-6 and durations[a] - excess > 0 and room(a - 1, excess)):
                 durations[a] -= excess
                 durations[a - 1] += excess
                 beats[a]["start"] = float(beats[a]["start"]) + excess
@@ -2480,6 +2501,30 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
                 moves.append({"beat": a + 1, "cut": "later", "seconds": round(excess, 3)})
         k = b + 1
     return beats, durations, moves
+
+
+def place_clips_again(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], stills: list[Path],
+                      trace: dict[str, Any] | None = None) -> tuple[list[Path], list[int]]:
+    """The scenes with every film clip judged once more (footage.placement_problem) on the beats the video will have:
+    cuts move and lines join after the plan (rc92 review M1). One that may no longer stand there gives way to a photo
+    not yet shown, else the one shown furthest from it. Returns (scenes, the beats changed, from 0); `trace`
+    (last_footage_trace) records each."""
+    from .footage import clip_record, placement_problem
+    out, changed = [Path(s) for s in scenes], []
+    photos = [Path(s) for s in stills if not is_video(Path(s))]
+    for k, clip in enumerate(out):
+        why = placement_problem(clip_record(clip), str(beats[k].get("text") or ""), float(durations[k])) if (
+            _is_footage(clip)) else ""
+        if not why or not photos:
+            continue
+        shown = [picture_id(s) for s in out]
+        fresh = next((p for p in photos if picture_id(p) not in shown), None)
+        out[k] = fresh or max(photos, key=lambda p: min(abs(k - i) for i, s in enumerate(shown) if s == picture_id(p)))
+        changed.append(k)
+        log.info("Beat %d: the film clip %s gives way to a photo: %s.", k + 1, clip.name, why)
+        if trace is not None:
+            trace.setdefault("replaced", []).append({"file": str(clip), "beat": k + 1, "step": why})
+    return out, changed
 
 
 def _spoken(words: list[dict[str, Any]], start: float, end: float) -> list[int]:

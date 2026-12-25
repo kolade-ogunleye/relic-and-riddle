@@ -151,13 +151,16 @@ def credit_of(required: list[dict[str, Any]], our_edit: str = OUR_EDIT) -> Credi
             continue
         licence = sanitise_credit_text(record.get("license"))
         licences.add(licence_family(licence))
-        name, needed = named_author(record), names_needed(licence)
+        # a film clip's makers are always named (rc92: ZDF asks it of its CC BY 4.0 clips too)
+        name, needed = named_author(record), names_needed(licence) or bool(record.get("changes"))
         if name:
             key = name.casefold()
             people[key] = (people.get(key, (name, False))[0], needed or people.get(key, (name, False))[1])
         elif needed:
             out.problem = out.problem or (f"the record of a photo on {licence} names no author, and the short line "
-                                          "must name everyone whose photo is on a licence older than 4.0")
+                                          "must name everyone whose photo is on a licence older than 4.0"
+                                          if not record.get("changes") else
+                                          f"the record of a film clip on {licence} names no maker")
         else:
             out.unnamed += 1
     out.people = list(people.values())

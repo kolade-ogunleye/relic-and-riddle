@@ -92,8 +92,8 @@ _SIGN = re.compile(r"(?:(?:US|C|A)?\$|[\u00a3\u20ac\u00a5\u20b9]|\bA\.?D\.?|\bCE
                    r"[+\-\u2212\u2013\u00b1])\s*$", re.IGNORECASE)
 _KNOWN = _ESTIMATE | {"approximate", "nearly", "almost", "over", "under", "more", "less", "fewer", "than", "at",
                       "least", "most", "up", "to", "as", "early", "late", "many", "much", "no", "just", "well",
-                      "perhaps", "probably", "possibly", "likely", "maybe", "only", "exactly", "between", "from", "by", ">", "<",
-                      "~", "\u2248", "\u2265", "\u2264"}
+                      "perhaps", "probably", "possibly", "likely", "maybe", "only", "exactly", "between", "from",
+                      "by", ">", "<", "~", "\u2248", "\u2265", "\u2264"}
 
 
 def _before(pre: str) -> tuple[str, str]:

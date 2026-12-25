@@ -387,17 +387,19 @@ SHARE_ALIKE_WHY = ("a video made with it must itself be published under CC BY-SA
 def clip_licence_problem(record: Any) -> str:
     """Why a film clip's rights do not let it be used, "" when they do: the one rule of the cut, the film sheet, the
     loader, the planner and the release. The whole licence name must be CC BY with its version (a country code may
-    follow), CC0 or public domain; a CC BY clip also needs that licence's own address and its maker's name."""
+    follow), CC0 or public domain, the last two without another licence's address (/licenses/...); a CC BY clip also
+    needs that licence's own address and its maker's name."""
     from .credits import _names_someone, named_author
     record = record if isinstance(record, dict) else {}
     licence, address = (" ".join(str(record.get(k) or "").split()) for k in ("license", "license_url"))
-    if _FREE.fullmatch(licence):
+    if _FREE.fullmatch(licence) and "/licenses/" not in address.casefold():
         return ""
     said = _CC_BY.fullmatch(licence)
     alike = any(re.search(r"by[\W_]*sa\b|share[\W_]*alike", x, re.IGNORECASE) for x in (licence, address))
     if not said or alike:
         why = f": {SHARE_ALIKE_WHY}" if alike else ""
-        return (f"its licence is {licence or 'not recorded'}{f' ({address})' if said else ''}{why}. "
+        named = f" ({address})" if address and (said or _FREE.fullmatch(licence)) else ""
+        return (f"its licence is {licence or 'not recorded'}{named}{why}. "
                 "A CC BY 4.0, CC0 or public-domain clip can be used")
     linked = _BY_ADDRESS.fullmatch(address)
     if not linked or linked.group(1) != said.group(1)[:3]:

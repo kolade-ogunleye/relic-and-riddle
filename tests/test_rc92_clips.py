@@ -380,6 +380,11 @@ CC = "https://creativecommons.org/licenses/"
     ({}, True), ({"license": "CC BY 3.0 DE", "license_url": CC + "by/3.0/de/deed.en"}, True),
     ({"license": "cc by 4.0"}, True), ({"license": "CC0", "license_url": "", "artist": ""}, True),
     ({"license": "Public domain", "license_url": "", "artist": ""}, True),
+    ({"license": "CC0", "license_url": "https://creativecommons.org/publicdomain/zero/1.0/"}, True),
+    ({"license": "Public domain", "license_url": "http://creativecommons.org/publicdomain/mark/1.0/"}, True),
+    ({"license": "CC0", "license_url": CC + "by-nc/4.0/"}, False),                 # delta review F2: both were accepted
+    ({"license": "Public domain", "license_url": CC + "by-sa/4.0/"}, False),
+    ({"license": "CC0", "license_url": "HTTPS://CREATIVECOMMONS.ORG/LICENSES/BY-ND/4.0/"}, False),
     ({"license": "CC BY-NC 4.0", "license_url": CC + "by-nc/4.0/"}, False),
     ({"license": "CC BY-ND 4.0", "license_url": CC + "by-nd/4.0/"}, False),
     ({"license": "cc-by-sa-4.0", "license_url": CC + "by-sa/4.0/"}, False),

@@ -10469,6 +10469,7 @@ def said_by_its_run(db, since: float) -> bool:
     """Whether a run was made since `since` whose own message tells how it ended. A topic set aside for too few facts is
     none: its message only says that the next topic starts."""
     from src import today
+    since -= 0.001   # a record keeps microseconds: one made in the same instant would read as made before it
     return any(not notifications.has_key(db, f"fact-starved-next:{run['run_id']}")
                for run in today.runs_since(db, since))
 

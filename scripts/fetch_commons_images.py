@@ -109,12 +109,10 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     still missing afterwards: a video that uses one must itself be released under CC BY-SA, so most
     videos should not need one. Returns the topic's image count.
 
-    Commons leads: The Met is asked only once every Commons search is made, the CC BY-SA ones included, and the set
-    is still short of `target_images` (rc92: it was asked beside every Commons search, in both passes, at a second or
-    more for each object, and none of its pictures from the last 17 fetches is in a set).
-
-    A Commons request that fails (a 429, no answer) does not cost the set The Met's pictures: they are asked for and
-    saved, and then the error is raised.
+    The order: Commons' open licences, then The Met (CC0) for what they leave short of `target_images`, then Commons'
+    CC BY-SA, so a share-alike picture never takes the place of a CC0 one (lander ruling, 2026-12-25). The Met is asked
+    once a fetch (rc92), in the first pass, so a set that is busy at the second has had it. A Commons request that
+    fails does not cost the set The Met's pictures either: they are asked for and saved, and then the error is raised.
 
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
@@ -130,7 +128,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     museums = None
     try:
         with fetch_session(topic["id"]) as museums:
-            count = _fetch_pass(topic, spec, False, target_images, assets_dir, more=allow_sa, **mode)
+            count = _fetch_pass(topic, spec, False, target_images, assets_dir, **mode)
             if allow_sa and count < target_images:
                 try:
                     count = _fetch_pass(topic, spec, True, target_images, assets_dir, **mode)
@@ -145,8 +143,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
 
 
 def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, downloads: dict | None = None, more: bool = False) -> int:
-    """`more`: another Commons pass follows if this one leaves the set short, so The Met is not asked yet."""
+                assets_dir: Optional[Path] = None, downloads: dict | None = None) -> int:
     from src.operator_jobs import checkpoint
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
@@ -155,11 +152,11 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
     # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
     with pool_lock(topic_dir, wait=120):
-        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads, more)
+        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, downloads)
 
 
 def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
-                       checkpoint, downloads: dict | None = None, more: bool = False) -> int:
+                       checkpoint, downloads: dict | None = None) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
     essential_titles = spec.get("essential_images") or {}
@@ -372,17 +369,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
     except requests.RequestException as e:   # a 429 or no answer: raised again below, once The Met was asked and the set
         commons_error = e                    # saved. Commons is asked nothing more here (commons._get keeps its hold)
 
-    # 3. The Met, for what Commons left short (fetch_topic): the hand-written searches, not the Wikidata identity ones,
-    # inside the topic's fetch session: once it fails it is not asked again in this fetch.
+    # 3. The Met, for what Commons' open licences left short, before its CC BY-SA pass (fetch_topic): the hand-written
+    # searches, not the Wikidata identity ones, inside the topic's fetch session (once it fails it is not asked again).
     still_missing = missing_essential - {record.get("title") for record in images}
     short = len(images) < target_images
-    more = more and commons_error is None   # no other Commons pass follows a failed one
-    if spec.get("museums", True) and museum_keywords and not capped() and (still_missing or (short and not more)):
+    if not allow_sa and spec.get("museums", True) and museum_keywords and (still_missing or short) and not capped():
         from src.museum_sources import fetch_session, search_all
         ranked_lists = []
         with fetch_session(topic["id"]):
             for q in searches:
-                if q in still_missing or (short and not more and q in curated):
+                if q in still_missing or (short and q in curated):
                     checkpoint()
                     ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
         admit(ranked_lists)

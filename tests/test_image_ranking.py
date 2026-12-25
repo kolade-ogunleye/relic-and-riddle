@@ -194,16 +194,32 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
 def test_the_met_is_not_asked_when_commons_fills_the_set(monkeypatch, tmp_path):
     titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=3, sa_photos=2, target=3)
     assert len(titles) == 3 and {who for who, _ in asked} == {"commons"}
-    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=4, name="u")
-    assert len(titles) == 4 and {who for who, _ in asked} == {"commons"}   # filled by the CC BY-SA pass
 
 
-def test_the_met_is_asked_once_after_every_commons_search_for_what_is_left(monkeypatch, tmp_path):
-    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=1, target=6)
+def test_the_met_comes_after_commons_open_licences_and_before_its_share_alike(monkeypatch, tmp_path):
+    """Lander ruling, 2026-12-25: a CC BY-SA picture never takes the place of a CC0 one."""
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=4)
     who = [name for name, _ in asked]
     assert [q for name, q in asked if name == "met"] == ["Zhang Heng", "seismoscope"]      # each search once
-    assert "commons" not in who[who.index("met"):]                                         # after all of Commons'
-    assert len(titles) == 6 and sum("The Met" in t for t in titles) == 3                   # three photos were missing
+    assert who == ["commons", "commons", "met", "met"]                                     # filled: no share-alike pass
+    assert len(titles) == 4 and sum("The Met" in t for t in titles) == 2
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=6, met=1, name="u")
+    assert len(titles) == 6 and sum("The Met" in t for t in titles) == 2                   # CC BY-SA only fills the rest
+    assert [name for name, _ in asked].count("met") == 2
+
+
+def test_a_set_that_is_busy_at_the_second_pass_has_had_the_met(monkeypatch, tmp_path, capsys):
+    taken, real = [], fetch.pool_lock
+
+    def lock(*args, **kwargs):
+        taken.append(args)
+        if len(taken) == 2:
+            raise fetch.PoolBusy("another writer")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(fetch, "pool_lock", lock)
+    titles, _ = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=3, target=6, met=1)
+    assert len(titles) == 4 and sum("The Met" in t for t in titles) == 2
+    assert "the CC BY-SA pass was skipped" in capsys.readouterr().out
 
 
 def test_a_topic_commons_has_nothing_for_is_filled_from_the_met(monkeypatch, tmp_path):

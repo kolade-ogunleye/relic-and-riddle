@@ -4102,7 +4102,9 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     poster = Path(poster)
     kind0 = poster.stem.replace("graphic_", "", 1)
     drawn_for_slide = room is not None and kind0 == "scale"
-    if not drawn_for_slide and not boosts and graphics.poster_current(poster):
+    # rc92: the Reel's map is its own card (map_card); a slide's is the locator, drawn for it here, never the Reel's
+    reel_map = kind0 == MAP_KIND and REDRAWN_DIR not in poster.parts
+    if not drawn_for_slide and not boosts and not reel_map and graphics.poster_current(poster):
         return poster, "stored poster drawn under the active brand by this code"
     kind = poster.stem.replace("graphic_", "", 1)
     field, renderer = _DIAGRAM_FIELDS.get(kind, (None, None))
@@ -4162,7 +4164,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
                 # freeze cycle 7 (M1): a slide's own ground raised these labels' targets (map_slide_short)
                 tok_b = graphics._LABEL_BOOST.set(dict(boosts) if boosts else None)
                 try:
-                    made = graphics.render_map(spec, out, width=size[0], height=size[1])
+                    made = graphics.render_locator(spec, out, size[0], size[1])
                 finally:
                     graphics._LABEL_BOOST.reset(tok_b)
             elif floor is not None:

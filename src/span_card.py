@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 DATE_PX = (128, 84)        # px: a date, at the most and at the least
 LABEL_PX = (50, 44)
+INTERVAL_CAP = 150         # px: the interval's digits, larger than a date's
 BAR_W, BAR_CASE = 14, 4    # px: the bar, and the dark casing that carries it on a bright photograph
 NODE_R = 15
 COLUMN = 62                # px from the bar's middle to the words
@@ -64,7 +65,7 @@ def render(events: Sequence[Mapping[str, Any]], out: Path, photo: Path | None, w
                        LABEL_PX[0], room, 2, LABEL_PX[1], weight=700, quiet=True, role="label")[:2] for e in events]
     gap = g.gap_text(dict(events[0]), dict(events[1])).removesuffix(" LATER")
     words = nc.statement_of(gap, "") if gap else None
-    rows, tall, _px = nc.set_statement(words, room) if words else ([], 0.0, 0.0)
+    rows, tall, _px = nc.set_statement(words, room, INTERVAL_CAP) if words else ([], 0.0, 0.0)
     cap = cap_height(f_date)
 
     # one column: date, label, interval, date, label; every height from the first date's cap top

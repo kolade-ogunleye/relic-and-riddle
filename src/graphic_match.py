@@ -131,16 +131,29 @@ def on_beat(path: Path, beat: Mapping[str, Any]) -> int:
     return said if said >= THRESHOLD and carries(path, beat) else 0
 
 
-def carries(path: Path, beat: Mapping[str, Any]) -> bool:
-    """Whether the beat says what the graphic shows, in time for it to be read (beat_cues.plan). A beat with no word
-    times (the documentary's cuts) and a graphic that declares no spec are not judged here: True."""
+def _plan(path: Path, beat: Mapping[str, Any]) -> Any:
+    """beat_cues.plan of the graphic on the beat, or None where either says nothing to judge by."""
     from . import beat_cues, graphic_timing
     cut, inputs = beat_cues.Beat.of(beat), _declaration(path)
     kind = inputs.get("builder")
     if cut is None or not kind:
-        return True
+        return None
     spec = inputs.get("place") if kind == "map" else (inputs.get("payload") or {}).get(SPEC_KEYS.get(kind, ""))
-    plan = beat_cues.plan(kind, spec, cut, graphic_timing.read(path))
+    return beat_cues.plan(kind, spec, cut, graphic_timing.read(path))
+
+
+def early(path: Path, beat: Mapping[str, Any]) -> float:
+    """How much earlier (s) the beat must begin for the graphic's figure to be in on its word (beat_cues.Plan)."""
+    plan = _plan(path, beat)
+    return plan.early if plan is not None and plan.holds else 0.0
+
+
+def carries(path: Path, beat: Mapping[str, Any]) -> bool:
+    """Whether the beat says what the graphic shows, in time for it to be read (beat_cues.plan). A beat with no word
+    times (the documentary's cuts) and a graphic that declares no spec are not judged here: True."""
+    plan = _plan(path, beat)
+    if plan is None:
+        return True
     if not plan.holds:
         log.info("%s is not for the beat %r: %s.", Path(path).name, str(beat.get("text") or "")[:60], plan.why)
     return plan.holds

@@ -318,7 +318,7 @@ UNSURE_WORDS = 8       # how far before a figure its uncertain word may stand in
 
 def _hedge_read(text: str, disputed: bool = False) -> list[figures.Figure]:
     """The figures of a text, with the hedges the figure parser does not know: "perhaps 144 feet" and a disputed fact's
-    bare figure are approximate, "as early as 500 BC" keeps its words."""
+    bare figure are approximate (a span says its doubt itself), "as early as 500 BC" keeps its words."""
     out = []
     for f in figures.parse(text):
         if not f.hedge:
@@ -326,7 +326,7 @@ def _hedge_read(text: str, disputed: bool = False) -> list[figures.Figure]:
             early = _AS_EARLY.search(clause)
             if early:
                 f = replace(f, hedge=f"AS {early.group(1).upper()} AS")
-            elif disputed or _UNSURE.search(" ".join(clause.split()[-UNSURE_WORDS:]) + " x"):
+            elif disputed and not f.hi or _UNSURE.search(" ".join(clause.split()[-UNSURE_WORDS:]) + " x"):
                 f = replace(f, hedge="ABOUT")
         out.append(f)
     return out
@@ -366,7 +366,7 @@ def bind_hedge(value: str, evidence: list[list[figures.Figure]]) -> str | None:
     if not hedge:
         return value
     own = figures.hedge_direction(hedge) or hedge.upper() in ("NEARLY", "ALMOST", "AS EARLY AS", "AS LATE AS")
-    bound = f"{hedge.capitalize() if own else 'About'} {value}"
+    bound = f"{hedge.capitalize() if own or hedge.upper() == 'ESTIMATED' else 'About'} {value}"
     if hedge.startswith("AS "):           # a hedge the parser below does not read: it is the signed one, in its words
         return bound
     return None if any("hedge" in f for source in evidence for f in figure_faults(bound, source)) else bound

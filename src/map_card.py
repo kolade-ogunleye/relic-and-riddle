@@ -44,7 +44,7 @@ from .typography import TextPlate, cap_height, fit_text, plan_text
 log = logging.getLogger(__name__)
 
 SETTLE_S = 1.4          # s: the camera's move is over
-OPEN_WIDER = 1.8        # the first frame shows this many times the resting view
+OPEN_WIDER = 1.5        # the first frame shows this many times the resting view
 OPEN_COUNTRY = 1.12     # and where the words stand on the country itself: they are on it from the first frame
 DRIFT_RATE = 0.035      # of the view a second: a push the eye can see, to the last frame
 BASE_PER_PX = 1.18      # base px per frame px at rest (the push samples past 1:1)
@@ -55,7 +55,7 @@ LINE_IN = (0.15, 0.4)
 SEA_IN = (0.9, 1.3)
 AREA_IN = (0.35, 0.9)
 HOME_LIT = 0.50         # the lit country's fill, this far from the map's own tone to the brand's gold
-SHADE = (0.10, 0.62)    # INK behind the words: at least, and at its deepest
+SHADE = (0.0, 0.62)     # the light taken down behind the words: none on a dark sea, and at its deepest
 SHADE_LUMA = 60.0       # the luma (of 255) the shade brings the brightest ground behind the words to
 THIN_PX = 9             # px: a light line narrower than this is a border or a coast's edge, taken out behind the words
 SHADE_SOFT = 62         # px: how softly the light falls back past them; no edge, no box

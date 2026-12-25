@@ -134,7 +134,7 @@ def test_the_words_prefer_the_sea_then_the_country_whole_and_never_an_edge():
     inside, wide = map_card.lies_on(_at(620, 800), (land, home), same, 8)
     neighbour, _ = map_card.lies_on(_at(620, 100), (land, home), same, 8)
     coast, _ = map_card.lies_on(_at(330, 800), (land, home), same, 8)
-    touch, _ = map_card.lies_on(_at(160, 800), (land, home), same, 8)
+    touch, _ = map_card.lies_on(_at(170, 800), (land, home), same, 8)
     assert sea < inside < touch < coast < neighbour and wide == 1.8
     late = {1.25: (land, home), 1.8: (land, MASK)}                # still small on the widest opening's first frame
     assert map_card.lies_on(_at(620, 800), (land, home), late, 8) == (inside, 1.25)

@@ -33,6 +33,8 @@ from .narrative_hedges import _MULTIPLES, _SCALES, _SMALL
 
 LEAD_S = 0.10          # s: a figure starts to show this long before its spoken word
 ENTER_S = 0.25         # s: and is fully in this long after it starts (the rule's ceiling is 0.3)
+NUMBER_IN_S = 8 / 30    # s: a number card's figure comes in over this and is in on its word
+NUMBER_HOLD_S = 2.2    # s: and stands at least this long after it
 LATE_S = 1.2           # s: a figure said in the beat's last LATE_S is not shown (the last word's rest)
 WORD_SAID_BY = 1.0     # s: a spelled number's words are one number while each follows the last within this
 _ERA_BC = re.compile(r"^b\.?\s?c", re.IGNORECASE)
@@ -205,9 +207,26 @@ def _nouns(text: str) -> set[str]:
     return out
 
 
+def measured(word: str) -> bool:
+    """Whether a word is a unit of measure ("meters", "feet,")."""
+    from .graphic_match import _stem
+    low = re.sub(r"[^a-z%]", "", word.lower())
+    return len(low) > 1 and low != "in" and bool({low, _stem(low)} & (_UNITS.keys() | set(_UNITS.values())))
+
+
 def _pieces_text(text: str) -> str:
     from .unesco import _fold
     return re.sub(r"\d[\d,.]*(?:st|nd|rd|th|bn|k)?\b", " ", str(_fold(text)).lower())
+
+
+_SIDES = ({"external", "outer", "exterior", "outside"}, {"internal", "inner", "interior", "inside"})
+
+
+def _same_side(label: str, beat: Beat) -> bool:
+    """Whether a card about an outer or an inner measure stands on a line that speaks of that side: an outside diameter
+    has no place on a line about a whisper crossing the dome."""
+    said = {re.sub(r"[^a-z]", "", w.lower()) for w in [*beat.before, *(w for w, _t in beat.words), *beat.after]}
+    return all(side & said for side in _SIDES if side & set(re.findall(r"[a-z]+", label.lower())))
 
 
 def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
@@ -217,6 +236,8 @@ def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
     A number alone is no fact ("180 ft" is not "180 rooms"): with the card's `label` the mention taken is the one its
     own unit follows, or, for a value without a unit, the one nearest a telling word of the label in its sentence."""
     text = re.sub(r"\([^)]*\)", " ", text)
+    if label is not None and not _same_side(label, beat):
+        return None
     shown = numbers([(w, 0.0) for w in text.split()])
     said = numbers(beat.words, beat.after)
     unit = _nouns(text) if label is not None else set()
@@ -365,6 +386,7 @@ class Plan:
     brief: bool = False    # its words cut short to be read in the beat: a span without its dates' labels, a number's
     #                        line without its last phrase
     place: Mapping[str, str] | None = None     # a map's: what of its place the beat names (place_said)
+    early: float = 0.0     # s: how much earlier its beat must begin for its figure to be in on its word
     shift: float = 0.0     # s: how far a scale's or a section's design clock is moved, so its figure meets its word
 
     @property
@@ -405,8 +427,11 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
         # one figure a beat: the first said that the beat carries, read as it is drawn, its line whole before cut short
         from .number_card import shortened, statement_of
         cards = {k: statement_of(str(spec[k].get("value") or ""), str(spec[k].get("label") or "")) for _at, k in cued}
-        plans = [replace(_judged(beat, (k,), (_start(at),), _reading([(f"{st.text} {st.line}", _start(at))])),
-                         brief=brief)
+        plans = [replace(_judged(beat, (k,), (max(0.0, at - NUMBER_IN_S),),
+                                 _reading([(f"{st.text} {st.line}", max(0.0, at - NUMBER_IN_S))])),
+                         brief=brief, early=max(0.0, NUMBER_IN_S - at)) if at <= beat.seconds - NUMBER_HOLD_S else
+                 Plan(beat, why=f"its figure is said {at:.2f} s into a {beat.seconds:.2f} s beat: too late to stand "
+                                f"{NUMBER_HOLD_S:g} s")
                  for brief in (False, True) for at, k in cued
                  if (st := shortened(cards[k]) if brief else cards[k]) is not None]
         return next((p for p in plans if p.holds), plans[0])

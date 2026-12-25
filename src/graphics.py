@@ -16965,6 +16965,15 @@ GRAPHIC_STEMS = {"numbers": "numbers", "cross-section": "section", "route": "rou
                  "timeline": "timeline", "scale": "scale"}   # make_all's graphic names -> graphic_<stem>.mp4
 
 
+def _subject_name(topic: Mapping[str, Any]) -> str:
+    """What the topic is about, by name: its place's where the title says it too (never a museum's), else its own."""
+    title = str(topic.get("title") or "").split(":")[0].strip()
+    place = str((topic.get("location") or {}).get("name") or "").strip()
+    if place and set(place.lower().split()) <= set(title.lower().split()):
+        return place
+    return "the " + title[4:] if title.startswith("The ") else title
+
+
 def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[str, Any]:
     """The payload with every figure and date its graphics draw bound to its signed statement's hedge
     (figure_gate.bind_hedge): a figure the facts give as an estimate is drawn as one ("ABOUT", "c."), or left out."""
@@ -16975,14 +16984,19 @@ def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[st
     evidence = figure_gate.stated_beside_graphics({**payload, "fact_sheet": sheet})
     out = dict(payload)
     if payload.get("stat_cards"):
+        from .number_card import plain_words
         cards = []
+        facts = [f for f in (sheet.get("facts") if isinstance(sheet, Mapping) else None) or []
+                 if isinstance(f, Mapping)]
+        said = [*re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")),
+                *(str(f.get("hedge") or f.get("statement") or "") for f in facts)]
         for card in payload["stat_cards"]:
             value = figure_gate.bind_hedge(str(card.get("value") or ""), evidence)
             if value is None:
                 log.warning("Number card %r left out: its signed figure's hedge cannot be drawn with it.",
                             card.get("value"))
                 continue
-            cards.append({**card, "value": value})
+            cards.append(plain_words({**card, "value": value}, said, _subject_name(topic)))
         out["stat_cards"] = cards
     if payload.get("timeline"):
         out["timeline"] = [e if e.get("approximate") else

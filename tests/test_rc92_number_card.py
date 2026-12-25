@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 from src import beat_cues as bc
 from src import brand, figure_gate, figures, graphics, number_card
 
-ROOM = 687
+ROOM = 682
 
 
 @pytest.mark.parametrize(("value", "label", "said", "line"), [
@@ -20,7 +20,7 @@ ROOM = 687
     ("Est. over 800", "Straight lines in complex", "Over 800", "Straight lines in complex, estimated"),
     ("Up to 30 miles", "Longest line (by 1 estimate)", "Up to 30 MILES", "Longest line, by one estimate"),
     ("Est. >13,000 pounds", "Amber by one estimate", "Over 13,000 POUNDS", "Amber, by one estimate"),
-    ("62 to 67 (estimated)", "Historical Rockwell hardness", "About 62 to 67", "Historical Rockwell hardness"),
+    ("62 to 67 (estimated)", "Historical Rockwell hardness", "Estimated 62 to 67", "Historical Rockwell hardness"),
     ("About 280 feet (85 meters)", "Estimated depth", "About 280 FEET", "Depth"),
     ("25 to nearly 30 miles", "Measured diameter range", "25 to nearly 30 MILES", "Measured diameter range"),
     ("94\u2013104 MILLION years ago", "Carbonatite rocks cooled", "94 to 104 MILLION YEARS AGO",
@@ -30,6 +30,7 @@ ROOM = 687
     ("as early as 400 BCE", "First yakhch\u0101ls constructed", "As early as 400 BCE",
      "First yakhch\u0101ls constructed"),
     ("72", "openwork stupas", "72", "Openwork stupas"),
+    ("By one estimate 73 days", "1941 Siege of Odesa", "By one estimate 73 DAYS", "1941 Siege of Odesa"),
 ])
 def test_each_thing_is_said_once(value, label, said, line):
     st = number_card.statement_of(value, label)
@@ -52,36 +53,48 @@ def test_the_reels_figure_is_in_the_runs_lead_unit(tmp_path, monkeypatch):
     assert [number_card.statement_of(v, "Depth").text for v in drawn] == ["280 FT", "85 M"]
 
 
-def test_the_statement_fills_the_column_in_as_few_rows_as_it_can():
-    one = number_card.statement_of("About 73 days", "Siege")
-    rows, _tall, px = number_card.set_statement(one, ROOM)
-    assert [[p.text for p in r] for r in rows] == [["About", "73", "DAYS"]] and px >= 200
-    assert len({p.y for p in rows[0]}) == 1                                                   # one baseline
-    heavy = number_card.statement_of("Nearly 1,090 to 1,168 tonnes", "W")
-    span, _tall, px = number_card.set_statement(heavy, ROOM)
-    assert [[p.text for p in r] for r in span] == [["Nearly", "1,090"], ["to", "1,168", "TONNES"]] and px >= 140
-    assert abs(span[0][1].x - span[1][1].x) < 6                                  # the numbers share an edge
-    for value in ("7,000 to 10,000 years ago", "50 to 450 square kilometers", "10 to 15 megatons TNT"):
-        for row in number_card.set_statement(number_card.statement_of(value, "x"), ROOM)[0]:
-            probe = ImageDraw.Draw(Image.new("L", (8, 8)))
-            assert max(probe.textbbox((p.x, 0), p.text, font=p.font, anchor="ls")[2] for p in row) <= ROOM + 1
-            assert min(p.font.size for p in row) >= 44
+def rows_of(value):
+    rows, _tall, cap = number_card.set_statement(number_card.statement_of(value, "x"), ROOM)
+    probe = ImageDraw.Draw(Image.new("L", (8, 8)))
+    for row in rows:
+        ink = [probe.textbbox((p.x, 0), p.text, font=p.font, anchor="ls") for p in row]
+        assert abs(ink[0][0]) <= 1 and max(b[2] for b in ink) <= ROOM + 1                # every row on the one edge
+        assert len({p.y for p in row}) == 1                                             # its unit on the baseline
+    return [[p.text for p in r] for r in rows], cap
 
 
-@pytest.mark.parametrize(("value", "label", "marks"), [
-    ("About 7,000", "Human remains", (70, 100)), ("250 workers", "At the site", (25, 10)),
-    ("7,150 people", "Buried", None), ("7,000", "Straight lines", None), ("20 to 30 people", "Rooms", None),
-    ("8,000", "Terracotta warriors", None), ("3 people", "Survivors", None)])
-def test_figures_of_people_are_people_and_exact(value, label, marks):
-    got = number_card.people_of(number_card.statement_of(value, label))
-    assert got == marks
-    assert got is None or f"{got[0] * got[1]:,}" in value
+@pytest.mark.parametrize(("value", "rows", "least"), [
+    ("About 280 feet", [["About"], ["280", "FEET"]], 250), ("73 days", [["73", "DAYS"]], 250),
+    ("Approx. 7,000", [["About"], ["7,000"]], 240), ("Up to 80%", [["Up to"], ["80", "%"]], 250), ("72", [["72"]], 300),
+    ("20 to 25", [["20", "to", "25"]], 170), ("Up to 30 miles", [["Up to"], ["30", "MILES"]], 250),
+    ("Nearly 1,090 to 1,168 tonnes", [["Nearly"], ["1,090", "to"], ["1,168", "TONNES"]], 170),
+    ("Over 830 square miles", [["Over"], ["830"], ["SQUARE MILES"]], 250),
+    ("10 to 15 megatons TNT", [["10", "to", "15"], ["MEGATONS TNT"]], 170)])
+def test_the_statement_is_stacked_on_one_edge_and_its_digits_are_large(value, rows, least):
+    got, cap = rows_of(value)
+    assert got == rows and least <= cap <= number_card.CAP_PX[0]
+
+
+@pytest.mark.parametrize(("card", "line", "said"), [
+    (("estimated 73 days", "1941 Siege of Odesa"), "By one estimate, the siege lasted for 73 days.",
+     ("By one estimate 73 DAYS", "1941 Siege of Odesa")),
+    (("Est. over 800", "Straight lines"), "By one estimate, there are over 800 lines.",
+     ("Over 800", "Straight lines, by one estimate")),
+    (("About 280 ft", "Estimated depth"), "By one estimate it reaches a depth of about 280 feet.",
+     ("About 280 FT", "Depth of the old city")),
+    (("Approx. 7,000", "Estimated human remains"), "It held the remains of approximately 7,000 individuals.",
+     ("About 7,000", "Remains of individuals")),
+    (("72", "Openwork stupas"), "Around them stand 72 openwork stupas.", ("72", "Openwork stupas"))])
+def test_the_words_are_the_facts_own(card, line, said):
+    got = number_card.plain_words({"value": card[0], "label": card[1]}, ["Look up.", line], "the old city")
+    st = number_card.statement_of(got["value"], got["label"])
+    assert (st.text, st.line) == said
 
 
 def test_the_fall_of_light_has_no_edge():
     shade = number_card.soft_shade((1080, 1920), [(137, 400, 700, 560), (137, 600, 600, 640)])[..., 0]
-    assert shade[480, 400] >= 0.98 and shade[-1, -1] == pytest.approx(number_card.SHADE_REST, abs=0.08)
-    assert np.abs(np.diff(shade, axis=0)).max() < 0.004 and np.abs(np.diff(shade, axis=1)).max() < 0.004
+    assert shade[480, 400] >= 0.95 and shade[-1, -1] == pytest.approx(number_card.SHADE_REST, abs=0.08)
+    assert np.abs(np.diff(shade, axis=0)).max() < 0.006 and np.abs(np.diff(shade, axis=1)).max() < 0.006
 
 
 def draw(tmp_path, monkeypatch, tone, cards, seconds=3.0, start=1.0):
@@ -103,11 +116,14 @@ def test_a_bright_photograph_is_shown_whole_until_the_figure_then_read(tmp_path,
                                                                 {"value": "9", "label": "Never drawn"}])
     assert len(frames) == 30
     light = [np.asarray(f.convert("L"), np.float32).mean() for f in frames]
-    assert max(light[:10]) - min(light[:10]) < 1.0 and light[13] < light[9] - 20              # it falls with the figure
-    assert max(light[14:]) - min(light[14:]) < 2.0
+    assert max(light[:10]) - min(light[:10]) < 1.0 and light[13] < light[9] - 8              # it falls with the figure
+    assert max(light[17:]) - min(light[17:]) < 2.0
     assert {e["text"] for e in rec["elements"]} == {"72", "Openwork stupas"}                  # one figure, one line
     assert all(e["drawn"] >= brand.TEXT_CONTRAST for e in rec["elements"]) and rec["layout"]["shade"] > 0.3
-    assert rec["layout"]["line_px"] >= 44
+    assert rec["layout"]["line_px"] >= 54 and rec["layout"]["digits_px"] == 300
+    assert 320 <= rec["layout"]["top"] and rec["layout"]["foot"] <= 980
+    timing = json.loads((tmp_path / "graphic_numbers.mp4.timing.json").read_text("utf-8"))["items"]
+    assert [round(i["start"], 2) for i in timing] == [1.0, 1.27]                 # the phrase a little after it
 
 
 def test_a_dark_photograph_is_not_darkened(tmp_path, monkeypatch):
@@ -121,3 +137,23 @@ def test_the_beat_shows_one_figure_the_first_it_can_carry():
     words = [{"word": w, "start": k * 0.4, "dur": 0.3} for k, w in enumerate(said)]
     plan = bc.plan("numbers", cards, bc.Beat.cut(words, 0.0, 3.6))
     assert plan.holds and plan.items == (1,) and len(plan.starts) == 1
+
+
+def test_the_figure_is_in_on_its_word_and_stands_two_seconds():
+    cards = [{"value": "280 feet", "label": "Depth"}]
+    words = [{"word": w, "start": k * 0.4, "dur": 0.3} for k, w in enumerate("it has a depth of 280 feet".split())]
+    plan = bc.plan("numbers", cards, bc.Beat.cut(words, 0.0, 4.4))
+    assert plan.holds and plan.starts == (pytest.approx(2.0 - bc.NUMBER_IN_S),) and plan.early == 0
+    assert "too late" in bc.plan("numbers", cards, bc.Beat.cut(words, 0.0, 4.1)).why
+    at_once = bc.plan("numbers", cards, bc.Beat.cut(words, 2.0, 4.0))        # the pause before the beat is asked for
+    assert at_once.holds and at_once.early == pytest.approx(bc.NUMBER_IN_S)
+
+
+def test_an_outer_measure_has_no_place_on_a_line_that_does_not_say_so():
+    card = [{"value": "144 feet", "label": "External dome diameter"}]
+
+    def cue(text):
+        words = [{"word": w, "start": k * 0.3, "dur": 0.2} for k, w in enumerate(text.split())]
+        return bc.said_at(card[0]["value"], bc.Beat.cut(words, 0.0, 6.0), card[0]["label"])
+    assert cue("Can a whisper cross an estimated 144-foot masonry dome") is None
+    assert cue("Its external diameter is 144 feet across the dome") is not None

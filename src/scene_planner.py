@@ -45,26 +45,28 @@ def spoken_wholes(words: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
     """The words no cut goes between (rc92): a number with its era ("400 BCE") and a span whole ("between 500 BC and
     500 AD", "2,670 to 2,672"), each word but the last of such a phrase -> (its first word, its last). A graphic shows
     only what its own beat says, so a span cut in two could never be shown."""
-    from .beat_cues import numbers
+    from .beat_cues import measured, numbers
     text = [str(w["word"]) for w in words]
     n = len(text)
     is_number = [bool(re.search(r"\d", t)) and bool(numbers([(t, 0.0)])) for t in text]
     era = [bool(re.match(r"(?:b\.?\s?c(?:\.?\s?e)?|a\.?\s?d|c\.?\s?e)\b", t.strip("(,"), re.IGNORECASE)) for t in text]
+    closes = [e or measured(t) for e, t in zip(era, text, strict=True)]      # "400 | BCE", "85 | meters"
     plain = [t.lower().strip(".,;:()") for t in text]
     out: dict[int, tuple[int, int]] = {}
     for i in range(n):
         if not is_number[i] or text[i].rstrip()[-1:] in ".!?" and not (i + 1 < n and era[i + 1]):
             continue
-        first, last = (i - 1 if i and era[i - 1] else i), (i + 1 if i + 1 < n and era[i + 1] else i)
+        first, last = (i - 1 if i and era[i - 1] else i), (i + 1 if i + 1 < n and closes[i + 1] else i)
         between = "between" in plain[max(0, first - 3):first]
         far = next((j for j in range(last + 1, min(n, last + 6)) if is_number[j]), None)
-        joined = far is not None and any(p in ("to", "until", "through") or (p == "and" and between)
+        # "280 feet, or 85 meters": a figure and its conversion are one whole too
+        joined = far is not None and any(p in ("to", "until", "through", "or") or (p == "and" and between)
                                          for p in plain[last + 1:far]) \
             and not any(t.rstrip()[-1:] in ".!?;" and not era[last + 1 + k] for k, t in enumerate(text[last + 1:far]))
         if joined and far is not None:
             while first > max(0, i - 3) and plain[first - 1] in SPAN_OPENERS:
                 first -= 1
-            last = far + 1 if far + 1 < n and era[far + 1] else far
+            last = far + 1 if far + 1 < n and closes[far + 1] else far
         for k in range(first, last):
             out.setdefault(k, (first, last))
     return out
@@ -2833,7 +2835,7 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
             continue
         cued = (beats[k].get("words") and graphic_match.kind_of(clip) != "route"
                 and graphic_match.carries(clip, beats[k]))      # its beat carries it as it is
-        short = 0.0 if cued else graphic_timing.short_by(clip, durations[k])
+        short = graphic_match.early(clip, beats[k]) if cued else graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue
         start = float(beats[k]["start"])
@@ -2856,6 +2858,8 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         left = short - earlier
         if left > 1e-6:
             moves.append({"beat": k + 1, "clip": clip.name, "cut": "kept", "short_s": round(left, 3)})
+            if cued:
+                continue            # its figure lands that much after its word
             log.info("Beat %d: %s needs %.2f s more to be read; no pause beside it is long enough (its cuts stay at "
                      "the lines' first words), so its build plays at the fastest speed.", k + 1, clip.name, left)
     return beats, durations, moves

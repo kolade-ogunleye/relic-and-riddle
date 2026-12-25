@@ -62,13 +62,13 @@ CARD = [{"value": "73 days", "label": "Siege"}]
 
 def test_a_figure_starts_a_tenth_before_its_word():
     plan = bc.plan("numbers", CARD, beat("and it lasted for 73 days before the city fell to them", 5.0))
-    assert plan.holds and plan.items == (0,) and plan.starts == (pytest.approx(1.6 - bc.LEAD_S),)
+    assert plan.holds and plan.items == (0,) and plan.starts == (pytest.approx(1.6 - bc.NUMBER_IN_S),)
     assert bc.ENTER_S <= 0.3
 
 
 @pytest.mark.parametrize(("text", "seconds", "why"), [
     ("and it lasted for a very long time in all", 4.4, "not said"),
-    ("and in the end the whole siege took them 73 days", 4.4, "last 1.2 s"),
+    ("and in the end the whole siege took them 73 days", 4.4, "too late"),
 ])
 def test_a_figure_unsaid_or_said_too_late_leaves_the_photograph(text, seconds, why):
     plan = bc.plan("numbers", CARD, beat(text, seconds))
@@ -77,7 +77,7 @@ def test_a_figure_unsaid_or_said_too_late_leaves_the_photograph(text, seconds, w
 
 def test_words_that_cannot_be_read_leave_the_photograph():
     long = [{"value": "73 days", "label": "The siege of the city by an army of a great many thousand soldiers"}]
-    assert "read by" in bc.plan("numbers", long, beat("it took 73 days to end", 3.0)).why
+    assert "read by" in bc.plan("numbers", long, beat("it took 73 days to end", 3.4)).why
 
 
 EVENTS = [{"year": -500, "approximate": True, "label": "Begins"}, {"year": 500, "approximate": True, "label": "Ends"},
@@ -103,6 +103,7 @@ def test_a_span_is_said_in_one_sentence_and_loses_its_labels_before_its_beat():
 @pytest.mark.parametrize(("text", "whole"), [
     ("lines were scraped here by hand long ago between 500 BC and 500 AD. Then", "between 500 BC and 500 AD."),
     ("surveys of the walls and terraces record between 2,670 and 2,672 relief panels", "between 2,670 and 2,672"),
+    ("the city goes down to a depth of 280 feet, or 85 meters. Beneath it lies", "280 feet, or 85 meters."),
     ("the desert engineers built their ice houses as early as 400 BCE to store ice", "400 BCE"),
     ("it was used by many people from around 4000 B.C. to 2500 B.C. Inside is", "from around 4000 B.C. to 2500 B.C."),
 ])
@@ -240,15 +241,16 @@ def test_each_graphic_is_drawn_for_its_beat(tmp_path, monkeypatch):
     assert scenes[1].name == "graphic_numbers.beat2.mp4" and scenes[0].name == "a.jpg"
     word_at = next(w["start"] for w in words if w["word"] == "73") - 2.0
     cue = rows[0]["cues"][0]
-    assert abs(cue["start"] - (word_at - bc.LEAD_S)) < 1e-6 and cue["in"] - cue["start"] <= 0.3
+    assert abs(cue["start"] - (word_at - bc.NUMBER_IN_S)) < 1e-3 and cue["in"] - cue["start"] <= 0.3
     record = json.loads((tmp_path / "retimed" / "graphic_numbers.beat2.mp4.derivation.json").read_text("utf-8"))
     assert record["operation"] == "retimed_draw"
 
 
-def test_a_beat_the_operator_chose_that_cannot_carry_it_keeps_the_designed_clip(tmp_path, monkeypatch):
+def test_a_beat_the_operator_chose_that_cannot_carry_it_shows_the_drawing_as_designed(tmp_path, monkeypatch):
     clip = tmp_path / "graphic_numbers.mp4"
     clip.write_bytes(b"x")
-    monkeypatch.setattr(graphics, "make_all", lambda *a, **k: pytest.fail("drawn"))
-    scenes, rows = graphics.draw_for_beats([tmp_path / "a.jpg", clip], [2.0, 3.0], 5.0, said("no figure is said here"),
-                                           {"stat_cards": CARD}, {}, tmp_path)
-    assert scenes[1] == clip and "not said" in rows[0]["why"]
+    asked = []
+    monkeypatch.setattr(graphics, "make_all", lambda *a, beat, **k: asked.append(beat) or [])
+    _scenes, rows = graphics.draw_for_beats([tmp_path / "a.jpg", clip], [2.0, 3.0], 5.0, said("no figure is said here"),
+                                            {"stat_cards": CARD}, {}, tmp_path)
+    assert [b[:3] for b in asked] == [("numbers", 2, None)] and rows[0]["why"]

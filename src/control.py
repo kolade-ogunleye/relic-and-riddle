@@ -753,6 +753,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "v2.time": "Another time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.timeok": "Book this time", "v2.timeundo": "Undo another time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
                "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
@@ -5296,6 +5298,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = cadence.screen(db)
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
+            return text, buttons + [[HOME]]
+        if command.startswith("v2.time"):   # rc93: a post at your own day and time (src/own_time.py)
+            from .own_time import answer
+            text, buttons = answer(db, command, args, run_actions or {})
             return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now

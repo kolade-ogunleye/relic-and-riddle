@@ -48,8 +48,10 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     from src.posting_view import booking_revision
     due = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel)["due_at"]
     tiktok = next(p["id"] for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "tiktok")
+    carousel = next(p["id"] for p in db.list_scheduled_posts(("waiting",)))
     assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}:{booking_revision(due)}",
-                         f"cancelask:{reel}", f"cancelask:{tiktok}", "cposts:"]
+                         f"cancelask:{reel}", f"v2.time:b{reel}", f"v2.time:b{carousel}", f"cancelask:{tiktok}",
+                         "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
     assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting (1)" for row in dash for b in row)
     h = make_command_handler(db, lambda: None, lambda: "")

@@ -809,12 +809,13 @@ class PipelineDatabase:
                 raise KeyError(f"Unknown run '{run_id}'")
 
     def claim_publication(self, run_id: str, booking: int | None = None,
-                          settings: dict[str, str] | None = None) -> bool:
+                          settings: dict[str, str] | None = None, due: str | None = None) -> bool:
         """Only one caller may initiate an upload for a finished run. A run a human rejected (or
         sent back for regeneration) can never be claimed, whatever code path asks.
         `booking`: the scheduled post this upload makes; the claim holds only while it is still open, in the same
         transaction (QF-69): a cancel and a claim are serialized, so either the cancel wins (nothing is uploaded) or
         the claim does (the run is publishing and the cancel is refused).
+        `due`: the booking's time as its slot read it; one moved since is not claimed (rc93).
         `settings`: written with the claim, in the same transaction (short_upload.claim_mark: whose Short this Reel's
         is, known before its upload begins)."""
         with self._conn() as conn:
@@ -822,8 +823,9 @@ class PipelineDatabase:
             conn.execute("BEGIN IMMEDIATE")
             if booking is not None:
                 marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
-                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks})",
-                                (int(booking), *self.OPEN_BOOKING_STATUSES)).fetchone() is None:
+                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
+                                "AND due_at = COALESCE(?, due_at)",
+                                (int(booking), *self.OPEN_BOOKING_STATUSES, due)).fetchone() is None:
                     return False
             from .topic_policy import topic_problem
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -1768,14 +1770,15 @@ class PipelineDatabase:
 
     # --------------------------------------------------------- scheduled posts
     def add_scheduled_post(self, run_id: str, kind: str, due_at: Optional[str], files: List[str],
-                           status: str = "pending") -> int:
+                           status: str = "pending", detail: dict[str, Any] | None = None) -> int:
         now = _now()
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._check_topic_booking(conn, run_id, kind, due_at, status)
             cur = conn.execute("""
-            INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, status, json.dumps(files), now, now))
+            INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, status, json.dumps(files),
+                                                 json.dumps(detail) if detail else None, now, now))
             return cur.lastrowid
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
@@ -1791,7 +1794,7 @@ class PipelineDatabase:
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and row["status"] != expect):
                 return False if expect is not None else None
-            if expect_due is not None and row["due_at"] != expect_due:   # QF-197: moved since the caller read it
+            if expect_due is not None and (row["due_at"] or "") != expect_due:   # QF-197: moved since it was read
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
@@ -1866,13 +1869,14 @@ class PipelineDatabase:
                                (json.dumps({"reason": reason}), _now(), int(post_id), *self.OPEN_BOOKING_STATUSES))
             return cur.rowcount == 1
 
-    def booking_open(self, post_id: int) -> bool:
+    def booking_open(self, post_id: int, due: str | None = None) -> bool:
         """True while the booking has not been cancelled, posted or settled (QF-69: the poster checks it under the
-        run's upload lock, so a booking cancelled after the pass read it is never posted)."""
+        run's upload lock, so a booking cancelled after the pass read it is never posted), nor moved from `due`."""
         marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
         with self._conn() as conn:
-            return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks})",
-                                (int(post_id), *self.OPEN_BOOKING_STATUSES)).fetchone() is not None
+            return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
+                                "AND (? IS NULL OR due_at = ?)",
+                                (int(post_id), *self.OPEN_BOOKING_STATUSES, due, due)).fetchone() is not None
 
     def list_scheduled_posts(self, statuses: tuple = ("pending", "waiting"), run_id: Optional[str] = None) -> List[Dict[str, Any]]:
         q = f"SELECT * FROM scheduled_posts WHERE status IN ({','.join('?' * len(statuses))})"

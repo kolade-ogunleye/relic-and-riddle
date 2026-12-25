@@ -1803,7 +1803,8 @@ class ReviewPanel:
         if waiting == (INPUT, deadline):
             return
         if waiting and waiting[0] != INPUT and float(waiting[1]) > self.clock():
-            text = (f"⌨️ /{_e(waiting[0])} is no longer waiting for your text: the review panel asked for it "
+            from .own_time import waits_for
+            text = (f"⌨️ {_e(waits_for(waiting[0]))} is no longer waiting for your text: the review panel asked for it "
                     "instead.")
             from .telegram_ui import HOME
             self._later(lambda: self.bot.show_dashboard(text, [[HOME]]))   # never a screen with no way home

@@ -297,8 +297,9 @@ def selection_problem(conn: Any, topic: dict[str, Any], now: datetime | None = N
         return topic_problem(conn, topic["id"], now)
     from . import cadence
     from .post_schedule import next_reel_slot
-    taken = cadence.taken(conn, [dict(r) for r in conn.execute(
-        "SELECT kind, due_at FROM scheduled_posts WHERE status = 'pending'").fetchall()], topic["id"])
+    booked = conn.execute("SELECT kind, due_at, detail_json FROM scheduled_posts WHERE status = 'pending'").fetchall()
+    taken = cadence.taken(conn, [{"kind": r[0], "due_at": r[1], "detail": json.loads(r[2] or "{}")} for r in booked],
+                          topic["id"])
     first = anniversary_slot(topic, now, taken)
     if first is not None and not topic_problem(conn, topic["id"], first):
         return ""

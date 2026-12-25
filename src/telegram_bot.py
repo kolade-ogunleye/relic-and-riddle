@@ -2023,7 +2023,8 @@ class TelegramApprovalBot:
         if review:
             self.review.passed_by(command)
         if review or other or waits_for_file:
-            what = ("The review" if review else f"/{waiting[0]}" if other else "The picture upload")
+            from .own_time import waits_for
+            what = ("The review" if review else waits_for(waiting[0]) if other else "The picture upload")
             left = "It still waits." if review or (waits_for_file and not other) else "Send it again to start over."
             said = f"✋ {html.escape(str(what))} was waiting for your words. Nothing was sent to it. {left}"
             self._lead = (said, time.time())
@@ -2512,6 +2513,18 @@ class TelegramApprovalBot:
             return key if owned and marker else None
         # An old marker cannot prove which revision of an actual approval was shown.
         return None if self.db.get_approval(self.db.resolve_run(key)) else key
+
+    def _own_time_wait(self, reply: dict | None) -> str | None:
+        """The post whose 🕐 Another time page waits for a typed time (own_time.WAIT), taken by this message; None
+        when none waits, or the message replies to another card than the dashboard."""
+        from .own_time import WAIT
+        with self._panel_lock:
+            waiting = self._awaiting
+            if not waiting or waiting[0] != WAIT or waiting[1] <= time.time() or (
+                    reply and not self._is_dashboard(reply.get("message_id"))):
+                return None
+            self._awaiting = None
+        return waiting[2]
 
     def _fb_text_edit(self, reply: dict | None) -> str | None:
         """The "<post>@<revision>" of the Facebook text post whose open Edit text prompt `reply` answers
@@ -7680,8 +7693,9 @@ class TelegramApprovalBot:
         if tapped is not None and clean_chat() and waiting[1] > time.time():
             try:   # which panel it was is read in here too (fix round 2): a failed read never costs the tap either
                 if not self._is_dashboard(tapped):
-                    self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: "
-                                        "you tapped a button instead. Send the command again to start over.",
+                    from .own_time import waits_for
+                    self.show_dashboard(f"⌨️ {html.escape(waits_for(waiting[0]))} is no longer waiting for your "
+                                        "text: you tapped a button instead. Open it again to start over.",
                                         [[DONE_BUTTON]])
             except Exception as e:  # noqa: BLE001 - rc86 fix round 1, R5: the tap (an Approve, say) is still dispatched
                 log.warning("Could not say that /%s stopped waiting for text: %s", waiting[0], _MASKER.mask(str(e)))
@@ -8614,7 +8628,8 @@ class TelegramApprovalBot:
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
         remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
-        if not text.startswith('/') and not reply_to:
+        own_time_of = None if text.startswith('/') else self._own_time_wait(reply_to)
+        if not text.startswith('/') and not reply_to and own_time_of is None:
             from .review_panel import INPUT
             with self._panel_lock:
                 waiting = self._awaiting
@@ -8663,6 +8678,9 @@ class TelegramApprovalBot:
                     self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                     return
             audit_payload = text
+        elif own_time_of is not None:   # rc93: the day and time a post is to go out (src/own_time.py)
+            command, args = 'v2.timeat', f'{own_time_of}:{text}'
+            audit_payload = f'v2.timeat:{own_time_of}:{text[:80]}'
         elif (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
             command = 'fbtextset'

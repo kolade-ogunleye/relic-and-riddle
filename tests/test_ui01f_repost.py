@@ -450,6 +450,10 @@ def test_a_failing_re_post_backs_off_and_says_so_once(db, tmp_path, monkeypatch)
     monkeypatch.setattr(bot, "_api", real)                # Telegram takes the copy again: the item closes
     bot.layout.clock = lambda: t0 + 420
     bot.layout.tick()
+    sent = [(m, d["text"]) for m, d in chat.calls if m == "sendMessage" and "disable_notification" not in d]
+    assert len(sent) == 1 and "🔔" in sent[0][1]          # it rang once, for this one item
+    bot.layout.clock = lambda: t0 + 421
+    bot.layout.tick()                                     # rc92: the line that rang for it goes with it, a second later
     assert slots(db, bot) == sorted(slots(db, bot)) and chat.live() == sorted(slots(db, bot))
     assert not [i for i in notifications.open_items(db) if i["dedupe_key"] == RETRY_ITEM_KEY]
 

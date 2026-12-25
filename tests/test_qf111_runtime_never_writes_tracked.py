@@ -374,10 +374,9 @@ def test_the_notice_names_only_shipped_changes_that_can_matter_here(checkout, mo
     _seed(library, [cleared, {"file": "cc_by.mp3", "title": "CC BY", "reviewed": True, "license": "by"}])
     monkeypatch.setattr(music, "real_run_track", lambda track: bool(track.get("cleared")), raising=False)
     in_play = {"odessa_like", "queued_topic"}
-    said, resolved = [], []
+    said = []
     owner = SimpleNamespace(_alert=lambda text, **item: said.append(text),
                             db=SimpleNamespace(topic_in_play=lambda topic: topic in in_play))
-    monkeypatch.setattr(main.notifications, "resolve", lambda db, *keys: resolved.extend(keys))
     warned = []
     monkeypatch.setattr(main.log, "warning", lambda msg, *a: warned.append(msg % a if a else msg))
     changed = main.warn_shipped_changes(owner)
@@ -387,7 +386,8 @@ def test_the_notice_names_only_shipped_changes_that_can_matter_here(checkout, mo
     assert len(said) == 1 and "assets/queued_topic/credits.json" in said[0]
     for quiet in ("archived_topic", "odessa_like", "library.json"):
         assert quiet not in said[0]
-    # a shipped change to a track this host's real runs play is said; with nothing that matters the item is answered
+    # a shipped change to a track this host's real runs play is said; with nothing that matters nothing is
+    # (rc92: the line stands in What happened only, so no open item is left to be answered)
     _seed(library, [dict(cleared, title="A (corrected)")])
     said.clear()
     main.warn_shipped_changes(owner)
@@ -396,7 +396,7 @@ def test_the_notice_names_only_shipped_changes_that_can_matter_here(checkout, mo
     _seed(library, [cleared])
     said.clear()
     main.warn_shipped_changes(owner)
-    assert said == [] and "shipped-changed" in resolved
+    assert said == []
 
 
 def test_a_topic_is_in_play_while_queued_or_while_a_run_of_it_can_still_post(tmp_path):

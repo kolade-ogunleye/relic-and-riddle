@@ -56,7 +56,16 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 20) -> reques
 
 
 def find_article(query: str) -> Optional[str]:
-    data = _get(WIKI_API, {"action": "query", "list": "search", "srsearch": query, "srlimit": 3, "format": "json"}).json()
+    """The first article Wikipedia's search finds, or None: also when the search does not answer (it was too busy on 25
+    December 2026), so research goes on without that article. Only a 429 goes through: the topic then waits (rc89)."""
+    try:
+        data = _get(WIKI_API, {"action": "query", "list": "search", "srsearch": query, "srlimit": 3,
+                               "format": "json"}).json()
+    except commons.RateLimited:
+        raise
+    except requests.RequestException as e:
+        log.warning("Wikipedia's search did not answer for %r (%s); going on without an article for it.", query, e)
+        return None
     hits = data.get("query", {}).get("search", [])
     return hits[0]["title"] if hits else None
 

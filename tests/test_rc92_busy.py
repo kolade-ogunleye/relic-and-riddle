@@ -1,0 +1,146 @@
+"""A Wikimedia search that is too busy (Commons, 25 December 2026: HTTP 200 with "cirrussearch-too-busy-error") raises from
+commons._get since 87b6283a. No run, review or post may fail for it: every caller is held to that here, over the real
+client and a stand-in network."""
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+import requests
+from tests.test_rc92_gate import A, B, _run, world  # noqa: F401
+
+import main
+from src import (
+    asset_pipeline as ap,
+    commons,
+    config,
+    credits,
+    fact_sheet,
+    free_evidence,
+    geo,
+    image_rights,
+    photo_queries,
+    then_now,
+)
+from src.db import QueueEmpty
+
+BUSY = {"error": {"code": "cirrussearch-too-busy-error", "info": "Search is currently too busy."}}
+
+
+class Answer:
+    status_code, ok, headers = 200, True, {"Content-Type": "application/json; charset=utf-8"}
+
+    def __init__(self, body):
+        self.body, self.text = body, json.dumps(body)
+
+    def json(self):
+        return self.body
+
+    def raise_for_status(self):
+        return None
+
+    def close(self):
+        return None
+
+
+@pytest.fixture
+def net(monkeypatch):
+    """Every Wikimedia API question is answered "too busy" (`searches`: only the searches, the others found nothing); no
+    time passes."""
+    state = SimpleNamespace(asked=[], searches=False)
+
+    def get(url, params=None, **k):
+        state.asked.append((url, dict(params or {})))
+        busy = commons._searches(params) or not state.searches
+        return Answer(BUSY if busy else {"query": {"pages": {"1": {
+            "title": "Topic 1", "extract": "Topic 1 was built in 1450 by twelve masons in one winter. " * 3}}}})
+    monkeypatch.setattr(commons.requests, "get", get)
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    monkeypatch.setattr(commons, "_search_rests_until", {})
+    monkeypatch.setattr(commons, "_ANCHORS", {})
+    return state
+
+
+TOPIC = {"id": "t", "title": "Pavlopetri", "location": {"name": "Pavlopetri", "country": "Greece"}, "sources": []}
+
+
+def _beat_images(tmp_path):
+    from src import beat_images
+    item = SimpleNamespace(beat=1, query="Pavlopetri harbour", keywords=["pavlopetri"], place="", broad="A harbour",
+                           outside_topic=True, caption="", subject="", shows="")
+    return beat_images._download([item], TOPIC, tmp_path, set(), "b")[0]
+
+
+def _then_now(tmp_path):
+    return then_now.source(TOPIC, tmp_path) or []
+
+
+def _reconfirm(tmp_path):
+    from src import museum_sources
+    return museum_sources._commons_pages(titles="File:A.jpg")
+
+
+CALLERS = {
+    "research: the article search": (lambda t: free_evidence.find_article("Pavlopetri"), None),
+    "research: every quote": (lambda t: free_evidence.quotes_for(TOPIC, ["pavlopetri"]), ([], [])),
+    "the category search": (lambda t: commons.find_categories("Pavlopetri"), []),
+    "the anchor of a widened search": (lambda t: commons.topic_anchor(TOPIC), None),
+    "a line's pictures": (_beat_images, []),
+    "then and now": (_then_now, []),
+    "the map's place": (lambda t: geo.locate(TOPIC), None),
+    "a photo search's subject": (lambda t: photo_queries.entity_anchor({"qid": "Q1"}), {}),
+    "a subject page's names": (lambda t: "unchecked" in photo_queries.subject_names("Pavlopetri"), True),
+    "a credit's short link": (lambda t: credits.find_page_ids(t, [{
+        "source_url": "https://commons.wikimedia.org/wiki/File:A.jpg", "license": "CC BY 4.0", "artist": "A"}],
+        commons.file_page_ids), 0),
+    "a photo's authors": (lambda t: image_rights.creator_qids_from_sdc(987654321), None),
+}
+
+
+@pytest.mark.parametrize("name", CALLERS)
+def test_no_caller_of_the_wikimedia_client_fails_for_a_busy_search(net, monkeypatch, tmp_path, name):
+    monkeypatch.setattr("src.free_llm.ready", lambda: True)
+    monkeypatch.setattr(geo, "available", lambda: True)
+    monkeypatch.setattr(geo, "_load_cache", lambda: {})
+    monkeypatch.setattr(free_evidence, "fetch_openalex_scholarly_evidence", lambda *a, **k: ([], []))
+    monkeypatch.setattr("src.museum_sources.cached_search", lambda *a, **k: [])
+    call, expected = CALLERS[name]
+    got = call(tmp_path)
+    assert net.asked, "it asked nothing, so this proves nothing"
+    assert got == expected
+
+
+def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):  # noqa: F811
+    from src import telegram_images
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {A: {
+        "queries": ["Topic 1"], "keywords": ["topic"], "exclude": ["film"], "museums": False}})
+    with pytest.raises(ValueError, match="search is too busy just now. What was found is kept. Fetch again in"):
+        telegram_images.fetch_images(world.db, world.assets, A)
+
+
+def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch):  # noqa: F811
+    """The review's case: the real research of a real run. The place's article is optional and looked up by a search; it
+    raised, the run failed, its topic was set aside and no other topic was tried."""
+    from src.script_engine import ScriptEngine
+    net.searches = True
+    world.pictures(A)
+    monkeypatch.setattr("src.free_llm.enabled", lambda: True)
+    monkeypatch.setattr("src.script_engine._ready", lambda: True)
+    monkeypatch.setattr(free_evidence, "fetch_openalex_scholarly_evidence", lambda *a, **k: ([], []))
+    drafted, made = [], []
+
+    def draft(system, prompt, *a, **k):
+        drafted.append("Topic 1 was built in 1450" in prompt)
+        raise fact_sheet.FactStarvedTopicError("the model was reached")
+    monkeypatch.setattr(fact_sheet.free_llm, "call", draft)
+
+    def produce(topic, run_id, *a, **k):
+        engine = ScriptEngine.__new__(ScriptEngine)
+        engine._sheets, engine._starved, engine._report = {}, {}, lambda *a: None
+        engine._sheet({**topic, "sources": [{"title": "Topic 1", "url": "https://en.wikipedia.org/wiki/Topic_1"}]})
+        made.append(topic["id"])
+        return {"status": "simulated", "run_id": run_id, "topic_id": topic["id"]}
+    coordinator = _run(world, monkeypatch, [])
+    coordinator._produce_and_publish = produce
+    assert coordinator.run_cycle(None, dry_run=True)["status"] == "simulated"
+    assert made == [A] and drafted == [True]                    # the subject's own article was read

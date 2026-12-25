@@ -1072,3 +1072,28 @@ def test_edit_text_offers_the_whole_caption_and_both_forms_are_made_from_it(ston
     assert again["short_copy"] == posted["short_copy"]
     assert again["copy"]["reel.caption"].split() == posted["copy"]["reel.caption"].split()
     assert _text_to_edit({"copy": {}}, payload) == ""                                # off: as before
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_edit_text_keeps_the_operators_own_photo_line_while_short_captions_are_off(stone, page_on, monkeypatch, on):
+    """Review 2, R4: "📷 Photos: Ann (CC BY 4.0)" was dropped with the feature off."""
+    import main
+    db, _, payload = stone
+    monkeypatch.setattr(config, "CREDITS_PAGE_BASE_URL", BASE if on else "")
+    _send(db, monkeypatch, payload)
+    assert ("short_copy" in publishable.load_record(db, "run_stone")) is on
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db, seen = db, []
+
+    class Checked(Exception):
+        pass
+
+    def check(new, topic, approved=None):
+        seen.append(new["caption"])
+        raise Checked
+    monkeypatch.setattr(coordinator, "_verify_final_copy", check, raising=False)
+    coordinator.topic_engine = type("Topics", (), {"get_topic_by_id": staticmethod(db.get_topic_by_id)})
+    own = "📷 Photos: Ann (CC BY 4.0)"
+    with pytest.raises(Checked):
+        coordinator._edit_copy("run_stone", {"caption": f"A new hook.\n\nWould you go?\n\n{own}"}, None)
+    assert (own in seen[0].splitlines()) is not on and "📷 Ann Lee | " in seen[0]

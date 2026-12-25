@@ -2221,10 +2221,13 @@ class PipelineCoordinator:
         payload = dict(run["script_payload"])
         old = {f: payload.get(f, "") for f in changes if f not in stories}
         old.update({f: story_edit.value(payload, f) for f in changes if f in stories})
+        from src import publishable
         from src.credits import keep_attribution, keep_hashtags, without_short_lines
+        shortened = bool(publishable.shown_record(self.db, run_id).get(publishable.SHORT_COPY))
         for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
             if f in changes:
-                changes[f] = without_short_lines(changes[f])   # rc91: the one credit line is the pipeline's own
+                if shortened:   # rc91: a short caption's one credit line is the pipeline's own
+                    changes[f] = without_short_lines(changes[f])
                 changes[f] = keep_attribution(old[f], keep_hashtags(old[f], changes[f]))
         # The edit card's template carries every field: what comes back unchanged is not an edit.
         def same(a, b):  # spacing and blank lines are not edits

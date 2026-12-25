@@ -209,6 +209,27 @@ def test_an_ended_story_booking_offers_no_action_and_a_stale_tap_posts_nothing(d
     assert isinstance(reply, str) and "posted." not in reply and _row(db, post)[0] == status
 
 
+@pytest.mark.parametrize("carousel", [True, False])
+def test_past_story_views_are_in_no_carousel_total(db, carousel):
+    from src import audience, control
+    now = datetime.now(UTC)
+    db.create_run("run_m", db.list_all_topics()[0]["id"])
+    db.update_run("run_m", "published", script_payload={"title": "The harbour wall"})
+    audience.ensure_schema(db)
+    rows = [("instagram_story1", "story", 300)] + ([("instagram_carousel", "1d", 40)] if carousel else [])
+    with db._conn() as conn:
+        for platform, snapshot, views in rows:
+            conn.execute("INSERT INTO audience_metrics (run_id, platform, snapshot, source, metrics_json, fetched_at) "
+                         "VALUES ('run_m', ?, ?, 'instagram-graph', ?, ?)",
+                         (platform, snapshot, json.dumps({"views": views}), now.isoformat()))
+    text, _ = control.analytics_overview(db, now)
+    line = next(x for x in text.split("\n") if "<b>Carousels</b>" in x)
+    assert ("1 of 1 measured, 40 views" in line) if carousel else line.endswith("no data yet"), line
+    page, _ = control.analytics_platform(db, "carousels", now=now)
+    assert "story 1" in page and "300" in page                             # its own row stays, under its own name
+    assert ("1 video measured" in page) is carousel
+
+
 # ------------------------------------------------------------------ an edit rc90 left half way
 @pytest.mark.parametrize("kept", [True, False])
 def test_a_half_made_story_edit_is_finished(db, tmp_path, kept):

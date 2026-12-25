@@ -2007,8 +2007,9 @@ def analytics_overview(db: PipelineDatabase, now: Optional[datetime] = None, not
         else:
             rows.append(f"{icon} <b>{name}</b> {arrow} {_plural(len(recent), 'video')}: {_totals_line(cells(recent, key))}"
                         + (f" · {unmeasured} without figures" if unmeasured else ""))
-    extras = [m for v in month for snaps in v["extras"].values() if (found := audience.latest(snaps)) for m in [found[1]]]
-    tried = sum(len(v["extras"]) for v in month)
+    carousels = [snaps for v in month for k, snaps in v["extras"].items() if not audience.past_story(k)]
+    extras = [found[1] for snaps in carousels if (found := audience.latest(snaps))]
+    tried = len(carousels)
     _, extra_name, extra_icon = audience.EXTRAS
     rows.append(f"{extra_icon} <b>{html.escape(extra_name)}</b>: " + (
         f"{len(extras)} of {tried} measured, {_totals_line(extras)}" if extras else
@@ -2063,13 +2064,13 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
     page = min(max(0, page), pages - 1)
     shown = videos[page * ANALYTICS_PAGE:(page + 1) * ANALYTICS_PAGE]
     trend = None if extras else audience.trend(videos, channel)
-    def has_figures(v: dict[str, Any]) -> bool:
-        groups = v["extras"].values() if extras else [v["channels"][channel]]
-        return any(audience.latest(s) for s in groups)
-    measured = sum(1 for v in videos if has_figures(v))
+    # the rows each video is counted by: a past Story post is listed below, in no count of the carousels
+    groups = [g for v in videos if (g := [s for k, s in v["extras"].items() if not audience.past_story(k)]
+                                    if extras else [v["channels"][channel]])]
+    measured = sum(1 for g in groups if any(audience.latest(s) for s in g))
     # QF-223: a post checked without figures is not a measured one
-    counted = (f"{_plural(len(videos), 'video')} measured" if measured == len(videos)
-               else f"{len(videos)} checked · {measured} measured")
+    counted = ("Past Story posts only" if not groups else f"{_plural(measured, 'video')} measured"
+               if measured == len(groups) else f"{len(groups)} checked · {measured} measured")
     summary = (f"{counted}, newest first" +
                (f"; page {page + 1} of {pages}" if pages > 1 else "") +
                ("" if extras else f"\nTrend of the newest: {trend or '—'}" +

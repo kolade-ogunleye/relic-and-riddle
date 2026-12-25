@@ -1100,6 +1100,12 @@ def channel_of(label: str, content_format: Optional[str]) -> str:
     return {"instagram": "ig", "facebook": "fb"}.get(label, label)
 
 
+def past_story(label: str) -> bool:
+    """Whether a stored platform label is a past Story post's ("instagram_story2"): shown under its own name, in no
+    total of the carousels."""
+    return "_story" in label
+
+
 def compact(value: Any, unit: str = "") -> str:
     """121, 1.2k, 13k, 1.4M; '—' for no number."""
     if not isinstance(value, (int, float)):

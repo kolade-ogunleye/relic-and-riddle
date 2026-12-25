@@ -576,6 +576,18 @@ def test_the_undo_window_ends_on_the_card_and_the_card_leaves_later_only_when_no
     assert c.mid in c.fake.deleted and c.bot.review.message() is None
 
 
+@pytest.mark.parametrize("page", ["scr", "pst", "chk", "pic", "cov"])
+def test_an_approved_card_left_on_another_page_leaves_too(chat, db, page):
+    c = chat("one")
+    c.after(4).tap(APPROVE)
+    c.after(3).tap(f"rvt:{db.run_key('one')}:{page}")
+    db.update_run("one", "published")
+    c.after(3600).bot.review.tick(c.now())
+    assert c.bot.review.message() == c.mid                                # it leaves 5 minutes after its Undo ended
+    c.after(301).bot.review.tick(c.now())
+    assert c.bot.review.message() is None and c.mid in c.fake.deleted
+
+
 def test_a_card_whose_post_went_out_says_so(chat, db):
     c = chat("one", "two")
     c.after(4).tap(APPROVE)

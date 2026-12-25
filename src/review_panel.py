@@ -2253,7 +2253,7 @@ class ReviewPanel:
             changed = True
         if self.message() and (changed or view.get("run") not in self.pager(view)):
             self.draw(view=view)
-        elif self.message() and self.approved(view) and not view.get("face") and (view.get("tab") or "sum") == "sum":
+        elif self.message() and self.approved(view) and view.get("face") in (None, "", "car"):   # on any of its pages
             stands = self._stands(view)
             ended = stands[0] in ("over", "out", "back") and (view.get("ended") or now)
             if stands != view.get("stands") or ended != (view.get("ended") or False):

@@ -192,6 +192,18 @@ def test_the_crop_look_passes_a_part_of_the_topic_over_a_chart_and_bare_ground(t
     assert report["crop_summary"]["beats"] == [{"beat": 3, "crop": out[2].name, "looked": 3, "passed": True}]
 
 
+def test_a_crop_with_words_in_the_photo_itself_does_not_pass(tmp_path, monkeypatch):
+    """A satellite picture with its caption burned in passed the look (last review of rc92-beatfill)."""
+    from src import beat_images
+    crop = tmp_path / "crop.png"
+    Image.new("RGB", (60, 80)).save(crop)
+    monkeypatch.setattr(beat_images, "picture_look", lambda *a, **k: {
+        "checked": True, "shows": True, "burned_in_text": True, "reason": "a caption"})
+    cache: dict = {}
+    assert pc.crop_look(crop, "The crater", cache, tmp_path)["fits"] is False
+    assert [v["fits"] for v in cache.values()] == [False]
+
+
 def test_with_no_crop_passing_or_no_look_today_s_crop_stands(tmp_path, monkeypatch):
     """A run that finishes today never stops for this lane: when every crop is refused, the model cannot look, the
     checks stopped or the run's cap is spent, the first crop by detail (today's) is planned, as before."""

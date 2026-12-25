@@ -337,10 +337,11 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path) ->
     if not look.get("checked"):
         return {"failed": True}
     reason = str(look.get("reason") or "")
+    fits = bool(look["shows"]) and not look.get("burned_in_text")   # words in the photo itself: as crop_shows
     if not look.get("invalid"):
-        cache[key] = {"fits": bool(look["shows"]), "reason": reason, "file": Path(crop).name, "line": "crop tier",
+        cache[key] = {"fits": fits, "reason": reason, "file": Path(crop).name, "line": "crop tier",
                       "v": beat_images.FIT_VERSION}
-    return {"fits": bool(look["shows"]), "reason": reason, "cached": False}
+    return {"fits": fits, "reason": reason, "cached": False}
 
 
 def count_crop_look(run_dir: Path) -> None:

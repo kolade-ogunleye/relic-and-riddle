@@ -71,10 +71,6 @@ def service_message(msg: dict[str, Any] | None) -> bool:
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
                  "filmfind", "fbtextset", "photosubject"}
-# Buttons on cards from earlier releases. They get an explicit answer and never run old behaviour.
-RETIRED_ACTIONS = {"done": "Closed",
-                   "umore": "This card is from an earlier version. Open /ideas for UNESCO marvels.",
-                   "umoredone": "This card is from an earlier version. Open /ideas for UNESCO marvels."}
 
 from .telegram_ui import HOME as DONE_BUTTON
 from .telegram_ui import hourglass  # 🏠 Dashboard: one home button everywhere (2026-10-25 overhaul)
@@ -127,7 +123,8 @@ REASON_CARD_MINUTES = 30
 REGEN_DETAIL_SECONDS = 90
 # A tap that starts work or posts, delivered with an outage's backlog (QF-189). Telegram gives a callback no time, so
 # a tap made just after the restart can arrive in the same batch: the words hold for both.
-OFFLINE_TAP = "This tap came in with the backlog from while the bot was offline: tap it again if you still want it"
+OFFLINE_TAP = ("Nothing was done: this tap came in with the backlog from while the bot was offline. "
+               "Tap it again if you still want it.")
 UPDATES_PER_BATCH = 100   # getUpdates' default (and largest) batch: a full one means more are waiting
 CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
 STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
@@ -228,20 +225,22 @@ CHANGED_REVIEW_TEXT = "This review changed since this card was drawn, so nothing
 # 2**63 - 1, so a longer one overflowed before the tap was answered (QF-220).
 MAX_CALLBACK_DIGITS = 18
 _LONG_NUMBER = re.compile(rf"(?<![0-9A-Za-z])[0-9]{{{MAX_CALLBACK_DIGITS + 1},}}(?![0-9A-Za-z])")
-EXPIRED_BUTTON = ("This button has expired: what it pointed to is no longer kept, so nothing was done. "
-                  "Send /start for the current screen.")
-UNKNOWN_BUTTON = "This button points to nothing that exists, so nothing was done. Send /start for the current screen."
+OLD_BUTTON = "That button is old. Nothing was done."
+# Approve counts only while the bot has been listening: after a start, or this long without an answer from Telegram,
+# every Approve drawn before gets a new number (_heard_from_telegram). A long poll answers within about 25 s.
+SILENCE_SECONDS = 45.0
 
 
-def unusable_callback(data: str) -> str | None:
-    """Why a tap's data cannot address anything, said as its answer, or None (QF-220): a reference whose record is
-    gone (telegram_state.decode gives "expired:"), or a number longer than any key or id."""
-    if data.startswith("expired:"):
-        return EXPIRED_BUTTON
+def old_button(data: str) -> bool:
+    """Whether a tap's data is no button of this release (rc92): a code it does not draw or answer
+    (telegram_ui.BUTTONS), a button of a review layout that is not in use here, a reference whose record is gone
+    (telegram_state.decode gives "expired:"), or a number longer than any key or id (QF-220)."""
+    from .telegram_ui import BUTTONS, PANEL_KINDS
+    action = data.partition(":")[0]
+    if action not in BUTTONS or (action == "approve" if clean_chat() else action in PANEL_KINDS):
+        return True
     # a field of digits other than 0-9 ("²", "٣"): str.isdigit() accepts it and int() then fails or misreads it
-    if _LONG_NUMBER.search(data) or any(f.isdigit() and not f.isascii() for f in re.split(r"[:,|]", data)):
-        return UNKNOWN_BUTTON
-    return None
+    return bool(_LONG_NUMBER.search(data)) or any(f.isdigit() and not f.isascii() for f in re.split(r"[:,|]", data))
 
 
 class TelegramAdmissionFailed(RuntimeError):
@@ -444,6 +443,7 @@ def v2_card_decision(db: Any, run_id: str, approval: dict[str, Any]) -> bool:
     return _review_pair(db, run_id, approval.get("telegram_message_id")) is not None
 
 
+OLD_APPROVE = {"rva", "approve"}   # Approve as earlier releases drew it: in the clean chat it opens its review
 V2_ONLY_ACTIONS = {"keepit", "undoappr", "undorej", "rejres"}   # buttons only the V2 review card carries
 
 
@@ -2823,6 +2823,8 @@ class TelegramApprovalBot:
                 resp = _post(f"{self.base_url}/{method}", timeout=timeout, **kwargs)
             except requests.RequestException as e:  # its message carries the URL, and so the token
                 interrupted = isinstance(e, (requests.ConnectionError, requests.Timeout))
+                if interrupted:   # it may have arrived: the chat may have moved
+                    self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if retry_edit and attempt < 2 and interrupted:
                     ambiguous = True
                     for stream, position in streams:
@@ -2834,7 +2836,9 @@ class TelegramApprovalBot:
                          else TelegramTransient if interrupted else RuntimeError)
                 raise error(f"Telegram {method} failed: {_MASKER.mask(str(e))}") from None
             try:
-                return self._api_answer(method, resp, kwargs, attempt)
+                answer = self._api_answer(method, resp, kwargs, attempt)
+                self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
+                return answer
             except _Retry:
                 continue
             except TelegramRateLimited:
@@ -2842,12 +2846,87 @@ class TelegramApprovalBot:
                     raise uncertain(f"Telegram {method} failed after an interrupted attempt: rate-limited") from None
                 raise
             except RuntimeError as e:
+                # a 5xx: it may have been done. A 429 was not, but it is the same error here: one more wait at most
+                if isinstance(e, (TelegramTransient, TelegramEditUncertain)):
+                    self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
                     raise uncertain(f"{e} (after an interrupted attempt)") from None
                 raise
         if ambiguous:
             raise uncertain(f"Telegram {method} failed after an interrupted attempt: still rate-limited")
         raise RuntimeError(f"Telegram {method} failed: still rate-limited")
+
+    _chat_moved_at = 0.0
+
+    def _chat_moved(self, method: str, data: dict[str, Any]) -> None:
+        """rc92: notes when the bot last moved what the operator sees around the review card: a message sent (they
+        arrive under it), a message deleted, an edit of a message below it, whose height may change. Its own drawings
+        are noted with it (ReviewPanel shown_at), and an edit above it is not counted: Telegram's apps keep the
+        message on the screen where it is. A send or a deletion is noted in the database too, so the process that
+        reads the taps sees those of a run's own process (its progress panel, sent under the review). Another
+        process's edits are not: the progress panel is redrawn every minute at the same height, and each redraw would
+        hold back an honest tap."""
+        if method.startswith("editMessage"):
+            from .telegram_layout import slot_message
+            card = slot_message(self.db, "review") if clean_chat() else None
+            try:
+                moved = bool(card) and int(data.get("message_id") or 0) > int(card)
+            except (TypeError, ValueError):
+                moved = False
+        else:
+            moved = method.startswith("deleteMessage") or (method.startswith("send") and method != "sendChatAction")
+            if moved and clean_chat():
+                from .review_panel import CHAT_MOVED
+                try:
+                    self.db.set_setting(CHAT_MOVED, repr(time.time()))
+                except (sqlite3.Error, AttributeError) as e:   # Telegram did it: its answer is never lost for this
+                    log.warning("Could not note that the chat moved: %s", e)
+        if moved:
+            self._chat_moved_at = time.time()
+
+    _heard_at: float | None = None
+
+    def _heard_from_telegram(self, received: float) -> None:
+        """rc92: Telegram answered a poll. After a start, or more than SILENCE_SECONDS without an answer, taps made
+        meanwhile arrive now, and Telegram does not say when they were made. So the number an Approve must carry
+        changes before any of them is read: they carry the old one and are only answered "Not approved yet". The card
+        is drawn again with the new number. Every other button counts as before."""
+        last = self._heard_at
+        if last is not None and 0 <= received - last <= SILENCE_SECONDS:
+            self._heard_at = received
+            return
+        import secrets
+
+        from .review_panel import APPROVE_NUMBER
+        self.db.set_setting(APPROVE_NUMBER, secrets.token_hex(3))
+        self._heard_at = received   # only once the number is saved: until then the next poll must change it
+        self._queue_navigation(self.review.renumber)
+
+    def _answer_old_button(self, cq: dict[str, Any]) -> bool:
+        """An old or unknown button (old_button): written as ignored, answered OLD_BUTTON, and its page opened: the
+        review it was on, the panel it was on, else the dashboard. Nothing it named is run. False for any other."""
+        data = str(cq.get("data") or "")
+        if not old_button(data):
+            return False
+        self._audit_tap(cq, ignored=True)
+        self._answer_callback(cq["id"], OLD_BUTTON)
+        if _ITEM_ACTION.get() is not None:   # a notification's own old button: its page says so
+            self._item_outcome(False, OLD_BUTTON)
+            return True
+        from .telegram_layout import NOTIFICATIONS, slot_message
+        action, _, rest = data.partition(":")
+        tapped = self._current_panel((cq.get("message") or {}).get("message_id"))
+        if clean_chat():
+            run_id = self.db.resolve_run(rest.partition(":")[0]) if action in OLD_APPROVE else None
+            if run_id and self.review.show(run_id):
+                return True
+            if tapped and tapped == self.review.message() and self.review.refresh():
+                return True
+            if tapped and tapped == slot_message(self.db, NOTIFICATIONS):
+                self.layout.redraw()
+                return True
+        self.show_dashboard()
+        return True
 
     def _keeps_dashboard_keyboard(self, method: str, data: dict) -> bool:
         """rc-dashfix's guard, drop-only: it never adds or changes buttons. It reads only the LIVE dashboard message
@@ -3454,11 +3533,13 @@ class TelegramApprovalBot:
         """The run's review is in the chat again: the items that asked for its Resend are done (QF-192: closed by the
         acknowledged delivery, never by the tap)."""
         from . import notifications as notes
-        for key in (f"undelivered:{run_id}", f"review-lost:{run_id}"):
+        for key in (f"undelivered:{run_id}", f"review-lost:{run_id}", f"redraw-refused:{run_id}"):
             notes.close_key(self.db, key, notes.RESOLVED)
         review_video_done(self.db, run_id)   # D-05: the card "Preparing the review video" promised is here
 
-    def _review_undelivered(self, run_id, reason, *, revision=None) -> None:
+    def _review_undelivered(self, run_id, reason, *, revision=None, key="undelivered") -> None:
+        """The item that offers Resend for review. `key`: "undelivered" ends the run's wait (_delivery_failed: no card
+        is in the chat); "redraw-refused" does not (the card is there, only its redrawing is refused)."""
         from . import notifications as notes
         if revision is not None:
             current = self.db.get_approval(run_id) or {}
@@ -3466,7 +3547,7 @@ class TelegramApprovalBot:
                 return
         notes.say(self.notify, f"⚠️ <b>Review not delivered</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                   "Approval is unavailable until the review is delivered.\n" + html.escape(plain_reason(reason, 300)),
-                  group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
+                  group="needs", key=f"{key}:{run_id}", run=run_id, replace=True,
                   subject=self.db.run_label(run_id),
                   buttons=[{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}])
 
@@ -3849,10 +3930,17 @@ class TelegramApprovalBot:
         except Exception as e:  # noqa: BLE001 - the toast was said; the review stays in Reviews with Resend
             log.warning("Resend not offered on the card of %s: %s", run_id, _MASKER.mask(str(e)))
 
+    @staticmethod
+    def _closed_words(existing: str) -> str:
+        """A decision on a review that takes none any more."""
+        said = {"approved": "it is already approved", "rejected": "it is already rejected",
+                "regenerate": "a new version was already asked for"}.get(existing, "its time is over")
+        return f"Nothing was changed: {said}."
+
     def _undo_refusal(self, run_id: str, decision: str, fresh: bool) -> str:
         """Why an Undo did nothing, in plain words."""
         if undo_minutes() <= 0:
-            return "Undo is turned off."
+            return "Nothing was undone: Undo is turned off."
         if not fresh:
             return "Not undone: this copy changed or is not verified. Resend it for review."
         approval = self.db.get_approval(run_id) or {}
@@ -4451,7 +4539,7 @@ class TelegramApprovalBot:
             with publication_lock(self.db.db_path, resolved or "unknown-review"):
                 return self._handle_callback_locked(cq, resolved, action, target)
         except ValueError:
-            self._answer_callback(cq["id"], "Review is busy or incomplete. Refresh before deciding.")
+            self._answer_callback(cq["id"], "Nothing was decided: this review is busy. Try again in a moment.")
             return None
 
     def _handle_callback_locked(self, cq, run_id, action, target) -> Optional[str]:
@@ -4474,7 +4562,8 @@ class TelegramApprovalBot:
         if not v2_card and not _legacy_layout(self.db, run_id, msg):
             # A V2 pair whose record cannot be read (an ID or the list lost): its unqualified Reject must not fall
             # back to the legacy card's immediate Reject (TG G1 review, S1-8). A fresh delivery restores the controls.
-            self._refuse_on_card(cq, run_id, "This review's card could not be verified. Resend it for review.")
+            self._refuse_on_card(cq, run_id, "Nothing was decided: this card could not be verified. "
+                                 "Resend it for review.")
             return None
         legacy_rev = None if v2_card or not qualifier or action in V2_ONLY_ACTIONS else qualifier
         if (v2_card and not config.TELEGRAM_CARDS_V2) or (not v2_card and (action in V2_ONLY_ACTIONS
@@ -4546,16 +4635,18 @@ class TelegramApprovalBot:
             from . import improve
             if reason not in improve.REASONS:   # a chip of the retired 7-reason set: not a decision
                 self._restore_v2_controls(run_id, msg_id, key, revision)
-                self._answer_callback(cq["id"], "That reason is no longer offered. Tap Reject again.")
+                self._answer_callback(cq["id"], "Nothing was rejected: that reason is no longer offered. "
+                                      "Tap Reject again.")
                 return None
             if not card_matches(self.db, run_id, msg_id):
-                self._refuse_on_card(cq, run_id, "This copy is not verified or changed. Resend it for review.")
+                self._refuse_on_card(cq, run_id, "Nothing was rejected: this copy is not verified or changed. "
+                                     "Resend it for review.")
                 return None
             applied = self.db.decide_telegram_review(run_id, msg_id, "rejected", f"telegram:{user_id}",
                                                      revision=revision, until=prompt["until"])
             if not applied:
                 existing = (self.db.get_approval(run_id) or {}).get("decision", "unknown")
-                self._answer_callback(cq["id"], f"⚠️ Expired/Closed ({existing})")
+                self._answer_callback(cq["id"], self._closed_words(existing))
                 return existing
             label = improve.REASONS[reason]
             improve.record_reason(self.db, run_id, reason, "rejected")   # the ledger the live card's chips feed
@@ -4610,18 +4701,20 @@ class TelegramApprovalBot:
             return "undone"
 
         if not approval:
-            self._answer_callback(cq["id"], "Unknown run.")
+            self._answer_callback(cq["id"], "Nothing was decided: that review is not known.")
             return None
 
         if not card_matches(self.db, run_id, msg_id):
-            self._refuse_on_card(cq, run_id, "This copy is not verified or changed. Resend it for review.")
+            self._refuse_on_card(cq, run_id, "Nothing was decided: this copy is not verified or changed. "
+                                 "Resend it for review.")
             return None
         decision = ACTIONS[action]
         if decision == "approved":
             hold = ReviewEvidence.load(self.db, run_id).hold
             if hold:
                 from .review_evidence import MADE_BEFORE_HOLD
-                self._refuse_on_card(cq, run_id, hold + ("" if hold == MADE_BEFORE_HOLD else ". Resend it for review."))
+                self._refuse_on_card(cq, run_id, "Not approved. " + hold
+                                     + ("" if hold == MADE_BEFORE_HOLD else ". Resend it for review."))
                 return None
         if decision == "regenerate":
             # rc86 A1: refused before it is decided, as on the review panel: the card keeps its buttons
@@ -4635,7 +4728,7 @@ class TelegramApprovalBot:
         applied = self.db.decide_telegram_review(run_id, msg_id, decision, f"telegram:{user_id}", revision=revision)
         if not applied:
             existing = (self.db.get_approval(run_id) or {}).get("decision", "unknown")
-            self._answer_callback(cq["id"], f"⚠️ Expired/Closed ({existing})")
+            self._answer_callback(cq["id"], self._closed_words(existing))
             self._queue_navigation(lambda: self._strip_buttons(msg.get("message_id")))
             return existing
 
@@ -4995,7 +5088,7 @@ class TelegramApprovalBot:
             seen(self.db, mid, chat_scope(self))
         if update.get("message") and mid:
             recent = self.__dict__.setdefault("_recent_ids", {})
-            recent[int(mid)] = time.time()
+            recent[int(mid)] = self._chat_moved_at = time.time()   # it arrived under the review card
             for old in [k for k, at in recent.items() if time.time() - at > 120]:
                 recent.pop(old, None)
         sender = (update.get("message") or update.get("callback_query") or {}).get("from") or {}
@@ -7311,7 +7404,7 @@ class TelegramApprovalBot:
             handler = make_command_handler(
                 self.db, lambda: None, lambda *a, **k: Outcome(self.STANDALONE_RUN, done=False),
                 send_photo=self.send_photo,
-                send_audio=self.send_audio, delete_message=self.delete_message,
+                send_audio=self.send_audio,
                 send_message=lambda text, buttons=None: self.notify(text, buttons=buttons, record_alert=False,
                                                                     group="studio"),
                 run_actions=dict(getattr(self, "standalone_actions", None) or {}))
@@ -7484,9 +7577,9 @@ class TelegramApprovalBot:
                               self._last_progress_edit, self._last_progress_step, self._progress_start_time):
                     while len(cache) > 512:
                         cache.pop(next(iter(cache)))
-        # Updates that arrived while the bot was down are processed, not skipped: an Approve tap
-        # during a restart must not be lost (decisions are first-wins, so a replay is harmless).
-        # Only commands older than STALE_COMMAND_SECONDS are dropped, so a day-old /run doesn't fire.
+        # Updates that arrived while the bot was down are processed, not skipped, but an Approve among them does not
+        # count (_heard_from_telegram): its card is drawn again and asks for the tap. Only commands older than
+        # STALE_COMMAND_SECONDS are dropped, so a day-old /run doesn't fire.
         from .review_panel import REVIEW_ACTIONS
         from .telegram_layout import NOTE_ACTIONS, PROGRESS_ACTIONS
         clean = config.TELEGRAM_CLEAN_CHAT and self.is_configured()
@@ -7503,6 +7596,9 @@ class TelegramApprovalBot:
         if self._offset is not None:
             data["offset"] = self._offset
         updates = self._api("getUpdates", timeout=timeout + 10, data=data)
+        received = time.time()
+        if clean:
+            self._heard_from_telegram(received)
         from .telegram_state import admit, decode, settle
         bot_id = self.bot_token.split(":")[0]
         if not getattr(self, "_inbox_checked", False):   # once a process: taps an earlier process never finished
@@ -7540,13 +7636,9 @@ class TelegramApprovalBot:
                     continue
                 if cq:
                     cq["data"] = decode(self.db, cq.get("data", ""))
-                    unusable = unusable_callback(cq["data"])
-                    if unusable:   # QF-220: answered truthfully, before any lookup
-                        self._answer_callback(cq["id"], unusable)
-                        continue
-                    if not cq["data"].strip():   # rc86 A19: no data: written as ignored, nothing run
-                        self._audit_tap(cq, ignored=True)
-                        self._answer_callback(cq["id"], UNKNOWN_BUTTON)
+                    cq["_received"] = received
+                    if old_button(cq["data"]):   # before any lookup or typed wait: it does nothing (rc92)
+                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._answer_old_button(tap))
                         continue
                     if offline and self._stale_tap(cq["data"]):
                         # A Render, Fetch or Research tap made while the bot was down for a day must not fire
@@ -7609,7 +7701,7 @@ class TelegramApprovalBot:
                         continue
                     if action in JOB_TAPS:  # decided here, before the screen is queued (U-09); it then says so
                         cq["_jobtap"] = self.job_tap(action, cq["data"].partition(":")[2], message.get("message_id"))
-                    if action not in RETIRED_ACTIONS:  # those answer with their own explanation
+                    if action != "done":   # it answers "Closed"
                         self._answer_callback(cq["id"], "Request received")
                     handed = True
                     if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
@@ -7663,10 +7755,9 @@ class TelegramApprovalBot:
             chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
             data_str = cq.get('data', '')
             action, _, target = data_str.partition(':')
-            self._audit_tap(cq, ignored=not data_str.strip())
-            if not data_str.strip():   # rc86 A19: a button with no data runs nothing ("Unknown command /")
-                self._answer_callback(cq['id'], UNKNOWN_BUTTON)
+            if self._answer_old_button(cq):   # never handed on as a typed command (rc92); no data at all is one too
                 return
+            self._audit_tap(cq)
             from .review_panel import REVIEW_ACTIONS
             if action in REVIEW_ACTIONS and clean_chat():
                 self.review.tap(cq, command_handler)
@@ -7691,16 +7782,11 @@ class TelegramApprovalBot:
                 self._run_command(command_handler, 'covers', target, self._typed_panel(f'ccov:{target}'),
                                   retry=('Covers', f'ccov:{target}'))
                 return
-            if action in RETIRED_ACTIONS:
-                # Buttons on cards sent by earlier releases: answer explicitly, never run old behaviour.
+            if action == 'done':
                 msg_id = (cq.get('message') or {}).get('message_id')
-                if action == 'done' and msg_id:
+                if msg_id:
                     self.delete_message(msg_id)
-                    self._answer_callback(cq['id'], 'Closed')
-                else:
-                    if msg_id:
-                        self._strip_buttons(msg_id)
-                    self._answer_callback(cq['id'], RETIRED_ACTIONS[action])
+                self._answer_callback(cq['id'], 'Closed')
                 return
             if action not in ACTIONS and not (action in PROPOSAL_DECISIONS and clean_chat()):
                 self._answer_callback(cq['id'], 'Working')   # a proposal's decision answers with its own words
@@ -7816,19 +7902,6 @@ class TelegramApprovalBot:
                                        extra=None)
                     self.show_navigation_panel(msg_id, note + text, buttons, is_media)
                     self._answer_callback(cq['id'], 'Updated')
-                    return
-                if action == 'done':
-                    if msg_id:
-                        self.delete_message(msg_id)
-                    self._answer_callback(cq['id'], 'Closed')
-                    return
-                if action == 'expired':  # a button too old to remember (its long data was pruned)
-                    self._answer_callback(cq['id'], 'That button has expired; here is the Dashboard')
-                    if msg_id:
-                        from .control import dashboard_text_and_buttons
-                        from .config import ASSETS_DIR
-                        dash_text, dash_buttons = dashboard_text_and_buttons(self.db, getattr(self, 'next_run_func', lambda: None)(), assets_dir=ASSETS_DIR)
-                        self.show_navigation_panel(msg_id, dash_text, is_media=is_media, buttons=dash_buttons)
                     return
                 if action == 'rerender':
                     # One message per run (operator, 2026-10-25: a Re-render left the dashboard, a notice and a

@@ -484,7 +484,7 @@ def test_mcancel_navigation_and_umoredone_cleanup(db, monkeypatch):
     bot.drain()
     assert 77 not in deleted_ids
 
-    # 2. Buttons from earlier releases get an explicit answer, never their old behaviour
+    # 2. Buttons of earlier releases do nothing and say so (rc92)
     calls = []
     retired = {"id": "q2", "data": "umoredone:", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 78}}
     monkeypatch.setattr(bot, "_api", lambda m, **kw: calls.append((m, kw.get("data", {}))) or (
@@ -493,7 +493,7 @@ def test_mcancel_navigation_and_umoredone_cleanup(db, monkeypatch):
     bot.poll_once(lambda a, t: ran.append(a) or "x")
     bot.drain()
     assert ran == []                                                     # the old handler never runs
-    assert any(m == "answerCallbackQuery" and "earlier version" in d.get("text", "") for m, d in calls)
+    assert ("answerCallbackQuery", "That button is old. Nothing was done.") in [(m, d.get("text")) for m, d in calls]
 
 
 def test_extended_deletion_and_inplace_transform(db, monkeypatch):

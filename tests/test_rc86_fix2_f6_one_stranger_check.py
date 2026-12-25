@@ -62,9 +62,9 @@ def test_a_tap_is_dispatched_when_the_dashboard_s_record_cannot_be_read(db, monk
         raise RuntimeError("database is locked")
     monkeypatch.setattr(bot, "_is_dashboard", unreadable)
     rows = len(_rows(db))
-    tap("rva:1:0.s.x", mid=4242)                                      # Approve & post, on the review panel
-    assert reviewed == ["rva:1:0.s.x"]                                # dispatched 1 of 1 (the tip: 0)
-    assert _rows(db)[rows:] == [("callback_query", "rva:1:0.s.x", "allowed")]
+    tap("v2.ok:1:0.s.x", mid=4242)                                      # Approve & post, on the review panel
+    assert reviewed == ["v2.ok:1:0.s.x"]                                # dispatched 1 of 1 (the tip: 0)
+    assert _rows(db)[rows:] == [("callback_query", "v2.ok:1:0.s.x", "allowed")]
     assert bot._awaiting is None                                      # the wait still ended
     assert any("stopped waiting for text" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
 

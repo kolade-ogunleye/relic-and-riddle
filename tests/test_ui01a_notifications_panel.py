@@ -929,7 +929,7 @@ def test_a_long_reply_to_a_tap_is_a_dashboard_line_not_a_message(db, monkeypatch
     dashboard = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
     long = "📝 Thanks, noted. " + "The new version reads these words at its script and picture steps. " * 4
     sends = len(fake.sends())
-    cq = {"id": "cq-long", "from": {"id": 7}, "data": "whytext:r1 more",
+    cq = {"id": "cq-long", "from": {"id": 7}, "data": "requeue:01_topic",
           "message": {"message_id": dashboard, "chat": {"id": 100}}}
     bot._process_update({"callback_query": cq}, lambda a, b: long)
     assert fake.sends()[sends:] == []

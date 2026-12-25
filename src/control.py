@@ -718,7 +718,9 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
-               "rva": "Approve & post", "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
+               "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
+               "rva": "Approve & post (older button)",
+               "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
                "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
@@ -3407,10 +3409,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          run_actions: Optional[dict] = None,
                          produce_batch: Optional[Callable[[int], str]] = None,
                          send_audio: Optional[SendPhoto] = None,
-                         send_message: Optional[Callable[[str, Optional[list]], Any]] = None,
-                         delete_message: Optional[Callable[[int], bool]] = None) -> Callable[[str, str], str]:
-    active_proposal_msg_ids: List[int] = []
-
+                         send_message: Optional[Callable[[str, Optional[list]], Any]] = None
+                         ) -> Callable[[str, str], str]:
     start_lock = threading.Lock()   # a Render's or a batch's start: busy check, launch and record as one step
 
     def already_making() -> str:
@@ -5322,17 +5322,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # now, Post for real and Make a new version too)
                 return on_episode(db, run_id, result)
             return result
-        if command == "tdone":
-            cleared = 0
-            if delete_message is not None:
-                for mid in list(active_proposal_msg_ids):
-                    try:
-                        if delete_message(mid):
-                            cleared += 1
-                    except Exception:
-                        pass
-            active_proposal_msg_ids.clear()
-            return f"✖ Topic proposals ended. Cleared {cleared} card(s) from chat." if cleared else "✖ Topic proposals ended."
         if command == "proposals":
             return handle("cprop", args)
         if command in ("propose", "cpropose"):

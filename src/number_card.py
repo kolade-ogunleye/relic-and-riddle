@@ -128,7 +128,8 @@ def statement_of(value: str, label: str) -> Statement:
     line = " ".join(_BY_ONE.sub(" ", label).split()).strip(" ,")
     if hedge:
         line = re.sub(r"^(?:est\.?|estimated)\s+", "", line, flags=re.IGNORECASE)
-    if hedge not in ("About", "Estimated", "By one estimate") and (beside or by_one) \
+    own = hedge != "By one estimate" and bool(_BY_ONE.search(label))      # the phrase says it itself
+    if (own or hedge not in ("About", "Estimated", "By one estimate") and (beside or by_one)) \
             and not re.search(r"\bestimated?\b", line, re.IGNORECASE):
         line += ", by one estimate" if by_one else ", estimated"
     return Statement(hedge, lo.upper(), to, hi.upper(), unit.upper(), line[:1].upper() + line[1:])

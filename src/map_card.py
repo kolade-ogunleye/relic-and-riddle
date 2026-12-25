@@ -68,6 +68,7 @@ ON_NEIGHBOUR, ON_HOME, IN_HOME = 140.0, 60.0, 2.0     # IN_HOME: wholly inside i
 ON_A_COAST = 160.0       # and for words half on land and half off it, on an island's or a border's edge
 TOUCHES = 14.0          # and for the least touch of a coast or a border
 INSIDE = 0.993          # of the words' box in the lit country (its lakes are not)
+LAKE_LUMA = 95.0        # of 255: darker than any shadow of the lit country's relief
 CALM_ENOUGH = 6.0       # a place this calm is taken at the largest type; else smaller type is tried for a better one
 # other framings of the country, as a share of its own, and what each costs the picture (as calm_place counts unrest):
 # taken only where it leaves the words so much calmer a place
@@ -318,6 +319,13 @@ def lies_on(title: Title, rest: tuple[Any, Any], opening: Mapping[float, tuple[A
     lit, ground = float(rest[1][part].mean()), float(rest[0][part].mean())
     edge = max(lit * (1 - lit), ground * (1 - ground))      # a quarter at half and half
     return (ground - lit) * ON_NEIGHBOUR + lit * ON_HOME + edge * ON_A_COAST + (TOUCHES if edge > 0.001 else 0.0), 0.0
+
+
+def lake_under(frames: Sequence[Any], box: Sequence[float]) -> bool:
+    """Whether water passes under the words' box on any of the frames: a dark patch in the lit country."""
+    x0, y0, x1, y1 = (max(0, int(v)) for v in box)
+    return any(float(np.percentile(f[y0:y1, x0:x1] @ np.array([0.2126, 0.7152, 0.0722]), 0.2)) < LAKE_LUMA
+               for f in frames)
 
 
 def seen(ground: Any, span: float, x: float, width: int, height: int) -> float:
@@ -616,8 +624,15 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     down = {p: height * j for j, p in enumerate(pins)}
     for p in pins:
         strips.paste(Image.fromarray(ground.frame(1.0, p)), (0, down[p]))
+    # a lake is ground to the land's masks and dark on the map: ink on the country stands where none passes under it
+    ends = camera((g.clip_frames() - 1) / VIDEO_FPS, OPEN_COUNTRY)
+    lit_views = {p: [ground.frame(s, p) for s in (camera(0.0, OPEN_COUNTRY), 1.0, ends)] for p in pins
+                 if any(inside and v.pin == p for tried, stands in zip(tries, costs, strict=True)
+                        for v, (_c, inside) in zip(tried, stands, strict=True))}
     chosen: tuple[float, View] | None = None
-    for tried, stands in zip(tries, costs, strict=True):
+    for tried, plain in zip(tries, costs, strict=True):
+        stands = [(ON_HOME, 0.0) if inside and lake_under(lit_views[v.pin], v.title.box) else (cost, inside)
+                  for v, (cost, inside) in zip(tried, plain, strict=True)]
         at, unrest = calmest(strips, [(v.title.box[0], v.title.box[1] + down[v.pin], v.title.box[2],
                                        v.title.box[3] + down[v.pin]) for v in tried],
                              [cost for cost, _in in stands])

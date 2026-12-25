@@ -141,6 +141,14 @@ def test_the_words_prefer_the_sea_then_the_country_whole_and_never_an_edge():
     assert map_card.lies_on(_at(620, 800), (land, home), {1.8: (land, MASK)}, 8)[1] == 0.0
 
 
+def test_a_lake_under_the_words_is_seen():
+    lit = np.full((400, 400, 3), (214, 170, 74), np.uint8)
+    lake = lit.copy()
+    lake[100:120, 200:210] = brand.SEA
+    assert not map_card.lake_under([lit, lit], (50, 50, 350, 200))
+    assert map_card.lake_under([lit, lake], (50, 50, 350, 200)) and not map_card.lake_under([lake], (50, 200, 350, 300))
+
+
 def test_the_pin_grows_on_its_own_spot():
     poses = [map_card.pin_grown(i / 30) for i in range(40)]
     assert all(p.drop == 0 and p.visible for p in poses) and poses[0].sx < 0.6 and poses[0].alpha > 0

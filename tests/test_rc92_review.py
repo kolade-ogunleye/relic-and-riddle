@@ -295,3 +295,42 @@ def test_a_name_that_cannot_be_drawn_gives_way_to_the_next_wider(label, want):
     place = {**ASWAN, "label": label}
     got = map_card.drawable(place, {"name": label, "level": "site"}, 1080, 1920)
     assert (got["name"], got["level"]) == want
+
+
+# ------------------------------------------------- the operator, 2026-12-25: a length is never set against a height
+OBELISK = {"value": 137, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}
+STRETCHES = ("Look at it lying there in its own bed of rock. By one estimate, the monolithic monument stretches about "
+             "137 feet along the quarry floor, and nobody ever raised it from there.")
+
+
+def test_a_length_is_a_number_card_and_never_stands_beside_a_landmark(tmp_path, monkeypatch):
+    payload = {"narration_script": STRETCHES, "scale_fact": OBELISK}
+    drawn = graphics.bound_to_facts(payload, {})
+    assert drawn["scale_fact"] is None and payload["scale_fact"] == OBELISK
+    st = number_card.statement_of(drawn["stat_cards"][0]["value"], drawn["stat_cards"][0]["label"])
+    assert (st.text, st.line) == ("About 137 FT", "Long, by one estimate")
+    made = []
+    monkeypatch.setattr(graphics, "render_scale", lambda *a, **k: pytest.fail("a length beside a landmark"))
+    monkeypatch.setattr(graphics, "render_stat_cards", lambda cards, out, *a, **k: made.append(cards))
+    monkeypatch.setattr("src.card_composition.make_all", lambda *a, **k: [])
+    graphics.make_all(payload, {}, tmp_path)
+    graphics.make_all(payload, {}, tmp_path, width=1920, height=1080)                     # the documentary too
+    assert len(made) == 2 and made[0][0]["value"] == "about 137 ft"
+
+
+@pytest.mark.parametrize(("dimension", "lying"), [
+    ("height", False), ("depth", False), ("length", True), ("width", True), ("diameter", True)])
+def test_heights_and_depths_keep_their_scale(dimension, lying):
+    fact = {**OBELISK, "dimension": dimension}
+    assert (graphics.bound_to_facts({"scale_fact": fact}, {}).get("scale_fact") is None) == lying
+
+
+def test_a_length_a_card_already_gives_is_not_given_twice():
+    cards = [{"value": "Roughly 137–138 ft", "label": "Estimated completed length"}]
+    assert len(graphics.bound_to_facts({"scale_fact": OBELISK, "stat_cards": cards}, {})["stat_cards"]) == 1
+
+
+def test_the_review_card_says_what_became_of_the_length(tmp_path):
+    payload = {"narration_script": STRETCHES, "scale_fact": OBELISK}
+    graphics.draw_for_beats([tmp_path / "a.jpg"], [9.0], 9.0, said(STRETCHES), payload, {}, tmp_path)
+    assert "137 ft is a length" in payload["scene_plan_note"] and "a photo stands there" in payload["scene_plan_note"]

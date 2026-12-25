@@ -16974,6 +16974,33 @@ def _subject_name(topic: Mapping[str, Any]) -> str:
     return "the " + title[4:] if title.startswith("The ") else title
 
 
+MEASURED_WORD = {"length": "long", "width": "wide", "diameter": "across"}
+
+
+def lies(fact: Any) -> bool:
+    """Whether a scale fact measures along the ground (a length, a width, a diameter): never set beside a standing
+    landmark, whose ruler measures heights (operator, 2026-12-25: the Aswan obelisk lying at Liberty's foot)."""
+    measured = str(fact.get("dimension") or "height").strip().lower() if isinstance(fact, Mapping) else "height"
+    return measured not in ("height", "depth")
+
+
+def _length_card(fact: Mapping[str, Any], cards: Sequence[Mapping[str, Any]], said: Sequence[str]
+                 ) -> list[dict[str, Any]]:
+    """The number card a length is shown as in place of the scale: [] where a card already gives it."""
+    size = float(fact["value"])
+    if any(math.isclose(n.value, size) for c in cards
+           for n in beat_cues.numbers([(w, 0.0) for w in str(c.get("value") or "").split()])):
+        return []
+    dim = str(fact.get("dimension") or "").strip().lower()
+    unsure = any("by one estimate" in line.lower() and any(math.isclose(n.value, size) for n in beat_cues.numbers(
+        [(w, 0.0) for w in line.split()])) for line in said)
+    subject = str(fact.get("subject") or "").strip()
+    label = (f"{MEASURED_WORD.get(dim, dim)} (by one estimate)" if unsure or not subject else
+             f"{dim} of the {subject[:1].lower()}{subject[1:]}")
+    return [{"value": f"{'about ' if fact.get('approximate') else ''}{size:,.10g} {fact.get('unit') or 'ft'}",
+             "label": label if unsure or subject else MEASURED_WORD.get(dim, dim)}]
+
+
 def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[str, Any]:
     """The payload with every figure and date its graphics draw bound to its signed statement's hedge
     (figure_gate.bind_hedge): a figure the facts give as an estimate is drawn as one ("ABOUT", "c."), or left out."""
@@ -16982,14 +17009,18 @@ def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[st
     if not isinstance(sheet, Mapping):
         sheet = fact_sheet.load(str(topic.get("id") or ""), max_age_days=36500) if topic.get("id") else None
     evidence = figure_gate.stated_beside_graphics({**payload, "fact_sheet": sheet})
+    from .number_card import plain_words
+    facts = [f for f in (sheet.get("facts") if isinstance(sheet, Mapping) else None) or []
+             if isinstance(f, Mapping)]
+    said = [*re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")),
+            *(str(f.get("hedge") or f.get("statement") or "") for f in facts)]
+    if lies(payload.get("scale_fact")):
+        own = list(payload.get("stat_cards") or [])
+        payload = {**payload, "scale_fact": None,
+                   "stat_cards": [*own, *_length_card(payload["scale_fact"], own, said)]}
     out = dict(payload)
     if payload.get("stat_cards"):
-        from .number_card import plain_words
         cards = []
-        facts = [f for f in (sheet.get("facts") if isinstance(sheet, Mapping) else None) or []
-                 if isinstance(f, Mapping)]
-        said = [*re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")),
-                *(str(f.get("hedge") or f.get("statement") or "") for f in facts)]
         for card in payload["stat_cards"]:
             value = figure_gate.bind_hedge(str(card.get("value") or ""), evidence)
             if value is None:
@@ -17067,6 +17098,13 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         scenes[index] = got[0]
         row.update({"drawn": got[0].name, "speed": speed,
                     "cues": beat_cues.landings(plan, graphic_timing.read(got[0])) if held else []})
+    if lies(payload.get("scale_fact")):
+        size = payload["scale_fact"]
+        shown = any(r["clip"].startswith("graphic_numbers") and not r.get("why") for r in rows)
+        payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), (
+            f"📏 Graphic: {float(size['value']):,.10g} {size.get('unit') or 'ft'} is a {size.get('dimension')}, so it "
+            "is not set beside a standing landmark (a storyboard's scale graphic too). "
+            + ("A number card is shown." if shown else "No beat holds its number: a photo stands there."))]))
     lead = "" if unread else _lead_figure_left_out(rows, words, payload, topic)
     if lead:
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), lead]))
@@ -17175,7 +17213,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     if drawn.get("timeline"):
         jobs.append(("timeline", lambda: render_timeline(drawn["timeline"], out_of("timeline"), width=width,
                                                          height=height, photo=photo)))
-    if payload.get("scale_fact"):
+    if drawn.get("scale_fact"):
         from .visual_engine import evidence_figures   # freeze cycle 7 (M4): a derived figure only where signed
         signed_ev = evidence_figures(payload)
         jobs.append(("scale", lambda: render_scale(drawn["scale_fact"], out_of("scale"), width=width,

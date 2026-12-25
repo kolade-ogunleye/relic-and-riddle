@@ -292,7 +292,7 @@ def test_the_made_up_env_is_one_the_code_starts_with_and_this_switch_keeps_out(t
 
 
 def test_the_made_up_env_never_replaces_or_removes_a_file_it_did_not_write(tmp_path):
-    (tmp_path / ".env.example").write_text("A=1\n", encoding="utf-8")
+    (tmp_path / ".env.example").write_text("A=1\nB=2\n", encoding="utf-8")
     (tmp_path / ".env").write_text("A=kept\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         made_up_env.write(tmp_path)

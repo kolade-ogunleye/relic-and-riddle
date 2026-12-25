@@ -1431,7 +1431,8 @@ class MetaPublisher:
             other = shown if short.copy else {**shown, **(record[publishable.SHORT_COPY].get("copy") or {})}
             forms = {"credits": {"form": "short" if short.copy else "full", "why": short.why,
                                  "address": record[publishable.SHORT_COPY].get("address") if short.copy else "",
-                                 "page": short.on_page.page.section if short.copy else None},
+                                 "page": short.on_page.page.section if short.copy else None,
+                                 "our_edit": short.on_page.credit.our_edit if short.copy else ""},
                      "other_form": {**metadata, publishable.APPROVED_COPY: other}}
         return {
             **forms,

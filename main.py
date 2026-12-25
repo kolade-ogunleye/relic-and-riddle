@@ -6924,7 +6924,8 @@ class PipelineCoordinator:
             return None
         items = [{"kind": "image", "line": asset_attribution(r), "record": r} for r in records if asset_attribution(r)]
         items += [{"kind": "share_alike", "line": "", "record": None}] if CAROUSEL_SHARE_ALIKE in slide_lines else []
-        credit, address = short_caption.credit_of(items), now.on_page.address
+        ours = short_caption.OUR_EDIT if record[publishable.SHORT_COPY].get(publishable.OUR_EDIT_SAID) else ""
+        credit, address = short_caption.credit_of(items, ours), now.on_page.address
         try:
             page = credits_page.live(address, run_id) if items else now.on_page.page
         except credits_page.PageProblem as e:

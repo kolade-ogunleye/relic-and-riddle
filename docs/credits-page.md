@@ -26,6 +26,11 @@ the subject, its name opens the caption ("Gol Gumbaz: ...").
 
 Edit text offers the whole stored caption without its credits. Both forms of the post are made from what is sent back.
 
+With a share-alike picture (CC BY-SA) the post also offers our own edit of the pictures under CC BY-SA 4.0, never the
+sound: the terms of our voice and music providers do not let us pass it on. The line then reads "(CC BY / BY-SA, cropped;
+picture edit BY-SA 4.0)", the full captions have the whole sentence, and the page says what is and is not covered.
+A post approved with the earlier sentence ("This video is licensed CC BY-SA 4.0") goes out as it was approved.
+
 An approval made by an earlier release has no short captions and posts exactly what was approved. After a rollback to
 such a release, a card from this one posts its full credits, since only that form is read. The documentary keeps its
 description credits.

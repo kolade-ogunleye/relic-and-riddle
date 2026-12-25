@@ -57,6 +57,13 @@ VIDEO_CHANGES = "Cropped, with motion and text added in the video; cropped, with
 DRAWN_CHANGES = "Used as a reference for a drawn illustration, which was then cropped, with motion and text added."
 PICTURE_CHANGES = "Cropped, with text added in picture posts."
 SHARE_ALIKE = ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/")
+# What we offer when a share-alike picture is used, whole (rc92): our edit of the pictures, never the sound, which our
+# voice and music providers' terms do not let us pass on. The licence's name is the link.
+SHARE_ALIKE_WORDS = (
+    "Our edit of the pictures in this video (crops, movement, layout, maps and text) is licensed CC BY-SA 4.0. The "
+    "slides of its picture posts are licensed the same way. Each photo and clip keeps its own licence, listed below. "
+    "The voice, music and sound effects are not covered by this licence and keep their own terms. Our name and logo "
+    "are not covered either.")
 OWN_PHOTO = "Our own photograph"
 FRESH_SECONDS, FAILED_SECONDS = 120, 30     # how long one reading of a live page is relied on
 MAX_BYTES = 4 * 1024 * 1024
@@ -294,8 +301,8 @@ def page_html(episode: dict[str, Any]) -> str:
         main.append(f'<section id="{_e(version["id"])}">\n<h2>Version of {_e(version["date"] or "an unrecorded date")}'
                     "</h2>\n")
         if version["share_alike"]:
-            main.append("<p>This episode's video and picture posts are licensed "
-                        f"{_link(SHARE_ALIKE[1], SHARE_ALIKE[0])}.</p>\n")
+            before, after = SHARE_ALIKE_WORDS.split(SHARE_ALIKE[0], 1)
+            main.append(f"<p>{_e(before)}{_link(SHARE_ALIKE[1], SHARE_ALIKE[0])}{_e(after)}</p>\n")
         for kind, name in (("photos", "Photos"), ("music", "Music")):
             if version[kind]:
                 main.append(f'<h3>{name}</h3>\n<ul class="credits {kind}">\n'
@@ -335,7 +342,8 @@ class _Reader(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         said = {k: v or "" for k, v in attrs}
         if tag == "section":
-            self._section = self.sections.setdefault(said.get("id", ""), {"photos": [], "music": [], "links": []})
+            self._section = self.sections.setdefault(said.get("id", ""), {"photos": [], "music": [], "links": [],
+                                                                           "words": []})
         elif self._section is None:
             return
         elif tag == "ul":
@@ -370,6 +378,8 @@ class _Reader(HTMLParser):
             self._label += data
         elif self._into and self._item is not None:
             self._item[self._into] = self._item.get(self._into, "") + data
+        elif self._section is not None and self._item is None:
+            self._section["words"].append(data)
 
 
 def _holds(shown: dict[str, str], entry: dict[str, str]) -> bool:
@@ -405,7 +415,8 @@ class Page:
         if item["kind"] == "music":
             return any(_holds(shown, music_entry(record)) for shown in self.section["music"])
         if item["kind"] == "share_alike":
-            return SHARE_ALIKE[1] in self.section["links"]
+            words = _squash("".join(self.section.get("words") or []))
+            return SHARE_ALIKE[1] in self.section["links"] and SHARE_ALIKE_WORDS in words
         return item["kind"] == "adapted" and all(p.get("changes") for p in self.section["photos"])
 
     def missing(self, required: list[dict[str, Any]]) -> list[dict[str, Any]]:

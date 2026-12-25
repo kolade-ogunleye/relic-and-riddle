@@ -410,7 +410,9 @@ def test_the_unlicensed_post_names_its_resend_and_then_the_reviews_regenerate(db
 PRODUCERS = ("src/release.py", "src/credits.py", "src/picture_qa.py", "src/audio_qa.py", "src/video_qa.py",
              "src/colour_vision.py")
 # Text in them that is not a check's detail: the answer to "review clear-flash" when the master cannot be cleared.
-NOT_A_CHECK = {"so it cannot be cleared: re-render it without that flashing."}
+# And the words a licence covers (rc92): "our edit of the pictures" is our work, not a thing to do.
+NOT_A_CHECK = {"so it cannot be cleared: re-render it without that flashing.", "Our edit of the pictures: ",
+               "; picture edit BY-SA 4"}
 
 
 def test_the_advice_table_covers_every_remedy_its_producers_write():

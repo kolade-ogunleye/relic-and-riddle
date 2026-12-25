@@ -66,6 +66,7 @@ APPROVED_COPY = "approved_copy"
 # rc91: the same post as short captions with one credit line (short_copy), shown on the card beside "copy" and approved
 # with it. It is posted only while the credits page it names is live and complete (short_copy_now); else "copy" is.
 SHORT_COPY = "short_copy"
+OUR_EDIT_SAID = "our_edit_said"   # its lines name the licence of our own edit (rc92); a card without it is earlier
 COPY_SOURCES = PUBLISHABLE_FIELDS + ("location", "meta_topic_categories", "narration_script", "delivery_profile",
                                      "topic_id")
 HASHTAGS_MIN, HASHTAGS_MAX = 3, 5    # Instagram allows at most 5 per post
@@ -534,7 +535,7 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
     (the card is then exactly as before). `meta`, `copy`: the envelope's metadata and the card's full copy. The page is
     written here as it will be published and read back: a page that would not hold every credit is no page."""
     from . import credits_page, short_caption
-    from .credits import asset_attribution
+    from .credits import asset_attribution, is_share_alike
     from .publisher import ILLUSTRATION_DISCLOSURE, used_illustrations
     deck_problem = ""
     if not credits_page.enabled():
@@ -564,6 +565,8 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
             # written at the slot, for the photos they do show (main._carousel_request)
             pictures = [{"kind": "image", "line": asset_attribution(r), "record": r}
                         for r in credits_page.picture_records(Path(run_dir)) if asset_attribution(r)]
+            if any(is_share_alike(i["record"].get("license") or "") for i in pictures):
+                pictures.append({"kind": "share_alike", "line": "", "record": None})
             shown = short_caption.credit_of(pictures)
             deck_problem = shown.problem
             if not deck_problem:
@@ -580,6 +583,7 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
     except Exception as e:  # noqa: BLE001 - a card without short captions, never no card
         return {"problem": str(e) or type(e).__name__}
     return {"copy": texts, "address": address, "line": credit.line(reel.extra, said), "lengths": lengths, "over": over,
+            OUR_EDIT_SAID: True,
             **({"carousel_problem": deck_problem} if deck_problem else {})}
 
 
@@ -632,7 +636,7 @@ def short_copy_now(record: dict[str, Any] | None, run_id: str, run_dir: Path) ->
         missing = page.missing(required)
         if missing:
             return ShortNow(why=f"the credits page does not hold {len(missing)} of {len(required)} credits yet")
-        credit = short_caption.credit_of(required)
+        credit = short_caption.credit_of(required, short_caption.OUR_EDIT if short.get(OUR_EDIT_SAID) else "")
     except Exception as e:  # noqa: BLE001 - whatever the page or its reader does, the post goes out with full credits
         return ShortNow(why=str(e) or type(e).__name__)
     copy = {**record["copy"], **{k: str(v) for k, v in short["copy"].items()}} if record else {}
@@ -651,7 +655,8 @@ def on_page_of(envelope: dict[str, Any], run_dir: Path) -> Any:
     if held.get("form") != "short":
         return None
     page = credits_page.Page(str(held["address"]), held.get("page"))
-    return short_caption.OnPage(page, short_caption.credit_of(_ledger_credits(run_dir)), page.address)
+    credit = short_caption.credit_of(_ledger_credits(run_dir), str(held.get("our_edit") or ""))
+    return short_caption.OnPage(page, credit, page.address)
 
 
 def posted_copy(record: dict[str, Any] | None, copy: Any) -> bool:

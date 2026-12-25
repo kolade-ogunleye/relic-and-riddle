@@ -241,6 +241,7 @@ def test_the_round_6_fills_and_a_thin_casing_are_refused_at_configure_time():
 
 def test_the_neighbour_fill_is_on_the_warm_palette():
     import colorsys
+
     from src import brand
     r, g, b = brand.DEFAULT_BRAND.colour("LAND_TINT")
     h, s, _v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
@@ -250,6 +251,7 @@ def test_the_neighbour_fill_is_on_the_warm_palette():
 # --------------------------------------------------------------------------- SYS-A-5 / SYS-S2-1: one never-end rule
 def test_a_wrapped_label_never_ends_a_line_on_a_never_end_word_where_a_ruled_break_holds():
     from PIL import Image, ImageDraw
+
     from src import heading, typography
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     font = typography.get_font("Montserrat", 40, weight=800)
@@ -358,6 +360,7 @@ def test_one_heading_sets_two_fields_as_one_lockup():
 # --------------------------------------------------------------------------- SYS-B-4 part 3: the YouTube figure row
 def test_the_gate_reads_the_youtube_figure_row_as_one_statement(tmp_path):
     import json
+
     from src import figure_gate
     qa = {"elements": [{"name": "figure", "text": "137–138", "box": [96, 300, 600, 500]},
                        {"name": "figure_unit", "text": "FT", "box": [620, 420, 700, 500]},
@@ -464,11 +467,11 @@ def test_no_brands_hand_off_line_points_at_a_place():
 def test_the_composer_records_the_loop_seams_inputs_and_the_bridge_rebuilds_from_them(tmp_path):
     import json
     import math
-    from types import SimpleNamespace
 
     from PIL import Image
 
-    from src import end_card, video_composer as vc
+    from src import end_card
+    from src import video_composer as vc
     from src.still_camera import frame_count, motion_for
     W, H = 1080, 1920
     scenes = [tmp_path / "motion_01.mp4", tmp_path / "scene_02.jpg", tmp_path / "scene_03.jpg"]

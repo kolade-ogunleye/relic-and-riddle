@@ -9,8 +9,16 @@ import pytest
 from src import publishable, script_engine
 from src.bait_check import ASK, CLICKBAIT, SHOUTING, bait_findings, strip_bait
 from src.models import ScriptPackage
-from src.platform_copy import (FACEBOOK, INSTAGRAM, TIKTOK, YOUTUBE_SHORT, check_distinct, identical_pairs,
-                               platform_captions, split_caption)
+from src.platform_copy import (
+    FACEBOOK,
+    INSTAGRAM,
+    TIKTOK,
+    YOUTUBE_SHORT,
+    check_distinct,
+    identical_pairs,
+    platform_captions,
+    split_caption,
+)
 from src.publisher import _caption_for, reel_fields, tiktok_fields, youtube_short_fields
 
 CREDIT = "📷 Images via Wikimedia Commons: NASA/ESA HUBBLE TEAM (CC BY 4.0)"
@@ -323,7 +331,8 @@ def review(tmp_path):
 
     from src.db import PipelineDatabase
     from src.telegram_state import initialize, put, review_fingerprint
-    from tests.test_qf43_publishable_card import PAYLOAD as Q43, TOPIC as Q43_TOPIC
+    from tests.test_qf43_publishable_card import PAYLOAD as Q43
+    from tests.test_qf43_publishable_card import TOPIC as Q43_TOPIC
     bank = tmp_path / "topic_bank.json"
     bank.write_text(json.dumps({"topics": [Q43_TOPIC]}), encoding="utf-8")
     db = PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
@@ -452,6 +461,7 @@ def test_card_names_removed_sentences_and_shows_each_text_word_for_word():
 
 def test_an_unknown_platform_name_is_warned_at_start_up(monkeypatch, caplog):
     import importlib
+
     from src import config
     monkeypatch.setenv("ENGAGEMENT_ASK_PLATFORMS", "youtub")
     with caplog.at_level("WARNING"):

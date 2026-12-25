@@ -7,10 +7,9 @@ each traced on their own to a different fact (dancers / war prisoners), with not
 deterministic copy checks now read the whole copy (fixture below: the first pair's shape). Review round 1 ruling: they
 are advisory, a named note on the review card with each sentence quoted; they never refuse a draft or the final copy
 (the attribution check gave 5 false findings in 75 real payloads before it was narrowed)."""
-import html
 
 from src import trace_check as tc
-from src.telegram_bot import V2_NOTE_KEYS, TelegramApprovalBot
+from tests.telegram_stand_in import card_text
 
 SHEET = {"facts": [
     {"id": "F1", "statement": "Monte Albán was founded around 500 BC by the Zapotecs as their capital in the Oaxaca "
@@ -71,9 +70,8 @@ def test_the_check_never_refuses_on_them_and_the_review_card_names_them(monkeypa
                            "(narration): no verified fact says the Olmec lived there; “On a levelled mountaintop in "
                            "Oaxaca, the Danzantes show dancers frozen mid-step.” (caption): another reading"), note
     assert tc.copy_check_note({"narration_script": CORRECTED_NARRATION, "caption": CORRECTED_CAPTION}, sheet) == ""
-    card = html.unescape(TelegramApprovalBot._card_with_note(dict(payload, copy_check_note=note), "r", None, ""))
+    card = card_text(dict(payload, copy_check_note=note))
     assert "Copy check:" in card and "Olmec settlers once inhabited this mountaintop" in card, card
-    assert "copy_check_note" in V2_NOTE_KEYS   # the V2 review panel lists it with the run's notes
 
 
 def test_an_attribution_the_facts_give_or_a_question_or_a_reading_passes():
@@ -143,5 +141,5 @@ def test_a_long_list_of_findings_never_crowds_the_card():
     assert len(tc.unsupported_attributions(tc.surfaces(payload), SHEET)) == 13
     note = tc.copy_check_note(payload, SHEET)
     assert note.count("no verified fact says") == 3 and "; and 10 more. Check these before you approve" in note
-    card = TelegramApprovalBot._card_with_note(dict(payload, copy_check_note=note), "r", None, "")
+    card = card_text(dict(payload, copy_check_note=note))
     assert "[shortened:" not in card and shown_len(card) <= 4400, shown_len(card)

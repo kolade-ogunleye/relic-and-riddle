@@ -13,7 +13,8 @@ import types
 import pytest
 import requests
 
-from src import config, provider_watch
+from src import config, provider_watch, review_card
+from tests.telegram_stand_in import card_text
 
 # ------------------------------------------------------------------ 1. Upload-Post probe
 
@@ -396,27 +397,12 @@ def test_the_change_line_uses_display_names():
 @pytest.mark.parametrize("voice", [{"provider": "azure", "licensed": True},          # the QF-127 overclaim shown
                                    {"provider": "elevenlabs", "licensed": True}])    # the saved voice note shown
 def test_the_live_card_shows_the_change_line_whatever_the_voice_line(db, tmp_path, monkeypatch, voice):
-    from src.telegram_bot import TelegramApprovalBot
     from tests.test_qf127_voice_licence_gate import FLAG, old_master
     payload = old_master(db, tmp_path, monkeypatch, voice)
     payload["voice_provider_review"] = CHANGE
-    card = TelegramApprovalBot.format_card_text(payload, "r1")
-    assert CHANGE_LINE in card and card.count("Listen before approving") == 1
-    assert (FLAG in card) is (voice["provider"] == "azure")
-
-
-def test_the_v2_findings_keep_the_change_line_beside_the_overclaim(db, tmp_path, monkeypatch):
-    from src.voice_licence import overclaim_flag
-    from tests.test_ui02_receipt_and_v2_card import fixture_run, offline_bot
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    bot, _ = offline_bot(db, monkeypatch)
-    root, payload, report = fixture_run(db, tmp_path, monkeypatch)
-    payload["voice_provider_review"] = CHANGE
-    blocks = bot._v2_review_plan(root.name, payload, report, root)["blocks"]
-    findings = next(b for b in blocks if b.get("summary", "").startswith("🔎 Findings"))
-    said = [item["blocks"][0]["text"] for item in findings["blocks"][0]["items"]]
-    flag = overclaim_flag({"provider": "azure", "licensed": True})
-    assert flag in said and provider_watch.voice_change_line(CHANGE) in said   # the real run is an Azure overclaim
+    card = card_text(payload, "r1")
+    assert review_card.plain_text(CHANGE_LINE) in card and card.count("Listen before approving") == 1
+    assert (FLAG in card.lower()) is (voice["provider"] == "azure")
 
 
 def test_the_review_panel_keeps_the_change_line_beside_the_overclaim(db, tmp_path, monkeypatch):

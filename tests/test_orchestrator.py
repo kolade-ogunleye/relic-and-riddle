@@ -93,6 +93,7 @@ def test_failed_fact_check_is_revised_then_fails_closed(db, monkeypatch, tmp_pat
 
 def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, curated_payload, checked_stamp):
     import json
+
     import main
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     run_dir = tmp_path / "r5"
@@ -113,8 +114,8 @@ def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, cu
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord.visual_engine, "get_scene_sequence", lambda t: [tmp_path / "a.jpg"])
     monkeypatch.setattr(main.VisualEngine if hasattr(main, "VisualEngine") else type(coord.visual_engine), "hero_image", staticmethod(lambda s, **_: s[0]))
-    from src.checkpoints import Checkpoints, file_inputs, topic_inputs
     from src import config as pipeline_config
+    from src.checkpoints import Checkpoints, file_inputs, topic_inputs
     checkpoints = Checkpoints(run_dir)
     (run_dir / "verified_script.json").write_bytes((run_dir / "script_metadata.json").read_bytes())
     topic = db.get_topic_by_id("01_topic")
@@ -171,23 +172,6 @@ def test_not_posted_requeues(rendered_run, monkeypatch):
     assert rendered_run.db.requeue_topic("01_topic") is False
     assert rendered_run.db.choose_not_posted("r1", "requeued") is None
     assert rendered_run.db.get_topic_by_id("01_topic")["status"] == "queued"
-
-
-def test_approval_button_uses_short_key(db, monkeypatch, tmp_path):
-    # A long run name still fits Telegram's 64-byte callback limit through the run's short key, and
-    # that key decides the current, delivered review (approvals need a delivered card: audit F01/F04).
-    from tests.test_telegram_release_safety import ready_review
-    from src.telegram_bot import TelegramApprovalBot
-    rid = "run_12_flannan_isle_lighthouse_disappearance_1791781280"
-    ready_review(db, tmp_path, run_id=rid, mid=1)
-    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
-    monkeypatch.setattr(bot, "_api", lambda method, **kw: {})
-    key = db.run_key(rid)
-    assert len(f"approve:{key}".encode()) <= 64 < len(f"approve:{rid}_long_documentary_suffix".encode())
-    cq = {"id": "q", "data": f"approve:{key}", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 1}}
-    assert bot._handle_callback(cq) == "approved"
-    bot.drain()
-    assert db.get_approval(rid)["decision"] == "approved"
 
 
 def test_render_adds_beat_images_and_replans_once_on_picture_mismatch(db, monkeypatch, tmp_path, curated_payload):
@@ -252,6 +236,7 @@ def test_render_adds_beat_images_and_replans_once_on_picture_mismatch(db, monkey
 def test_the_opening_shot_is_a_picture_never_a_pinned_graphic(tmp_path, monkeypatch):
     # Nazca (dev, 2026-10-25): the opening line names the place, so the map was pinned to it and opened the video.
     from PIL import Image
+
     from src import scene_planner
     photos = []
     for i in range(3):

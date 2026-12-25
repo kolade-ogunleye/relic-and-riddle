@@ -110,20 +110,3 @@ def test_no_operator_clock_time_is_formatted_without_its_zone():
                 if any("%Z" not in f for f in fmts) and "show_labelled" not in call.group(0):
                     bare.append(f"{path.name}:{n}")
     assert not bare, bare
-
-
-def test_the_compact_slot_line_says_its_zone_once():
-    """rc83's compact slot line (r5 review F1) already says the zone, once, on the slot: rc84 item 1 adds no second
-    label to its close; with no slot to carry it, the close says it."""
-    from datetime import UTC, datetime, timedelta
-
-    from src.telegram_bot import _compact_schedule_line
-    slot = datetime.now(UTC) + timedelta(days=1)
-    closes = slot - timedelta(hours=2)
-    zone = r"(?:ABT|MST|MDT)"
-    both = _compact_schedule_line({"posting": "live"}, slot, closes)
-    assert len(re.findall(zone, both)) == 1, both
-    assert re.search(r"Slot:</b> [A-Z][a-z]{2} \d\d:\d\d " + zone + r" · <b>closes</b> [A-Z][a-z]{2} \d\d:\d\d\n$",
-                     both), both
-    held = _compact_schedule_line({"posting": "live", "scheduling_hold": "the Reel before it"}, slot, closes)
-    assert re.search(r"closes</b> [A-Z][a-z]{2} \d\d:\d\d " + zone + r"\n$", held), held

@@ -26,7 +26,6 @@ from src import (
     lineage,
     reconstruction,
     scene_planner,
-    telegram_bot,
 )
 from src import picture_coverage as pc
 from src import prevoice_lines as pl
@@ -448,46 +447,6 @@ def test_the_planner_falls_through_and_records_why_when_no_reference_exists(worl
     row = pc.coverage(_beats(lines), out, report)[1]
     assert "reference" in row["illustration_skipped"] and "illustration" not in row
     assert searched == ["antikythera"]   # the museums were asked (faked) for the named subject before giving up
-
-
-def test_the_planner_passes_the_approved_reference_and_the_card_lists_it(world, monkeypatch):
-    run = world / "run"
-    lines = ["The aqueduct strides across the valley.", NAMED] + FILL[:10]
-    run.mkdir()
-    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": [
-        {"sentence": NAMED, "kind": "unshown", "visual": pc.NAMED_SUBJECT}]}), encoding="utf-8")
-    topic_dir = world / "topic"
-    ref = _photo(topic_dir / "fragment.jpg")
-    (topic_dir / "credits.json").write_text(json.dumps({"images": [{
-        "file": "fragment.jpg", "title": "Antikythera mechanism, fragment A", "license": "CC BY 4.0",
-        "license_url": "https://creativecommons.org/licenses/by/4.0/", "source_url": "https://commons/x",
-        "artist": "Jane Doe", "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}]}), encoding="utf-8")
-    got = {}
-
-    def fake_illustrate(line, spec, work_dir, aspect="9:16", budget=None, others=(), references=(), visual=None, **k):
-        got.update(refs=list(references), visual=visual)
-        p = Path(work_dir) / "gap_gen_fake.jpg"
-        _engraving((54, 96)).save(p)
-        return p, {"model": "fake", "calls": 1, "references": list(references)}
-    monkeypatch.setattr(image_gen, "illustrate_beat", fake_illustrate)
-    photos = _plain(world / "x", len(lines)) + [ref]
-    out, report = scene_planner.fit_to_lines(_beats(lines), photos, photos, "Antikythera", topic=TOPIC, work_dir=run)
-    assert out[1].name == "gap_gen_fake.jpg" and got["visual"] == pc.NAMED_SUBJECT
-    assert [Path(r["path"]).name for r in got["refs"]] == ["fragment.jpg"] and got["refs"][0]["licence"] == "CC BY 4.0"
-    gen = report["generated"][0]
-    assert gen["references"][0]["title"] == "Antikythera mechanism, fragment A" and gen["path"].endswith("gap_gen_fake.jpg")
-    row = pc.coverage(_beats(lines), out, report)[1]
-    assert row["illustration"]["references"][0]["licence"] == "CC BY 4.0"
-    # the review card: the beat, its narrated line, the illustration and its reference
-    note = image_gen.review_note(report["generated"])
-    assert "Archival Reconstructions (1)" in note and NAMED[:40] in note and "gap_gen_fake.jpg" in note
-    assert "Antikythera mechanism, fragment A (CC BY 4.0" in note and "never auto-approved" in note
-    card = telegram_bot.TelegramApprovalBot._card_text({"title": "T", "narration_script": NAMED,
-                                                        "reconstruction_note": note}, "r1", None, None)
-    assert "fragment A" in card and "never auto-approved" in card
-    albums = telegram_bot.illustration_review_items({"picture_fit": {"generated": report["generated"]}}, run)
-    assert [Path(i["path"]).name for i in albums[0]] == ["gap_gen_fake.jpg", "fragment.jpg"]
-    assert "needs your approval" in albums[0][0]["caption"] and "CC BY 4.0" in albums[0][1]["caption"]
 
 
 # ------------------------------------------------------------------ 6. never auto-approved

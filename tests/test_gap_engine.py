@@ -4,14 +4,13 @@ tests/test_gap_engine.py
 Comprehensive verification suite for Phase 2.5: Generative Gap-Filling Subsystem & Precision Cartography.
 """
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-import json
-import pytest
 
-from src import config, geo, graphic_match, graphics, prevoice_lines
+from src import graphic_match, prevoice_lines
 from src.video_composer import VideoComposer
-
+from tests.telegram_stand_in import card_text
 
 # ---------------------------------------------------------------------------
 # 1. Pre-Voice Classification & Modern Scientific Override
@@ -216,7 +215,7 @@ def test_video_qa_reconstruction_beat_tag_and_filtering(tmp_path):
 
 def test_telegram_card_and_ledger_reconstruction_note():
     """Verifies that telegram_bot renders reconstruction_note and improve records finding."""
-    from src import improve, telegram_bot
+    from src import improve
     
     improve._buffer.clear()
     
@@ -228,15 +227,12 @@ def test_telegram_card_and_ledger_reconstruction_note():
         "picture_fit": {"judged": 4, "cached": 0, "swapped": 0, "graphic": 0, "generated": [{"beat": 2, "line": "nanoparticles"}], "held": 0, "unshown": [], "stopped": None}
     }
     
-    card_text = telegram_bot.TelegramApprovalBot._card_text(
-        script_payload=script_payload,
-        run_id="run_test_reconstruction_123",
-        release=None,
-        cap=None
+    card_words = card_text(
+        script_payload, "run_test_reconstruction_123"
     )
     
-    assert "Archival Reconstructions" in card_text
-    assert "nanoparticles scattering" in card_text
+    assert "Archival Reconstructions" in card_words
+    assert "nanoparticles scattering" in card_words
 
 
 # ---------------------------------------------------------------------------

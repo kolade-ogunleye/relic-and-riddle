@@ -5,13 +5,11 @@ The 2026-10-23 UI review: one heading and label style, line breaks where text wa
 action, words never cut mid-word, and every published text visible on the review card.
 """
 
-import json
-
 import pytest
 
 from src import control
-from src.telegram_bot import CARD_PAGE_LIMIT, TelegramApprovalBot, _tg_len
 from src.telegram_presentation import format_html
+from tests.telegram_stand_in import card_text
 
 
 def test_a_leading_emoji_stays_outside_the_bold_heading():
@@ -62,18 +60,8 @@ def test_every_run_status_has_an_icon(db):
     assert "🔄 Regenerated" in control.status_text(db, None, None)
 
 
-def test_the_review_card_shows_the_captions_without_costing_the_narration():
-    narration = " ".join(["word"] * 140)
-    payload = {"title": "T", "narration_script": narration, "first_comment": "Q?",
-               "caption": "Opening line. " + "More caption text. " * 150, "carousel_caption": "Swipe."}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert narration in card and "shortened:" not in card          # the narration is whole
-    assert "<b>Caption:</b>" in card and "(full text: Edit)" in card
-    assert _tg_len(card) <= CARD_PAGE_LIMIT
-
-
 def test_a_short_caption_is_shown_whole():
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "A short caption.",
+    card = card_text({"title": "T", "narration_script": "x", "caption": "A short caption.",
                                                  "carousel_caption": "Swipe."}, "run_x")
     assert "A short caption." in card and "Swipe." in card and "(full text: Edit)" not in card
 
@@ -88,18 +76,6 @@ def test_a_failed_run_is_named_on_the_dashboard_with_its_whole_reason_folded(db)
     text, _ = control.dashboard_text_and_buttons(db)
     assert "❌ <b>Last run failed</b>\n  • " in text   # the run on its own line (2026-10-25)
     assert f"<blockquote expandable>{reason}</blockquote>" in text      # whole, without the exception name
-
-
-def test_the_card_caption_leaves_the_hashtags_to_their_own_line():
-    # Operator, 2026-10-25: hashtags showed twice, in the caption and on their own line.
-    from src.telegram_bot import without_hashtags
-    caption = "Gears in a shipwreck.\nWhat else was lost?\n\n#history #antikythera #archaeology\nPhoto: Wikimedia (CC BY)"
-    assert without_hashtags(caption) == "Gears in a shipwreck.\nWhat else was lost?\n\nPhoto: Wikimedia (CC BY)"
-    assert without_hashtags("Lost at sea. #history #greece") == "Lost at sea."
-    assert without_hashtags("The #1 mystery of the sea.") == "The #1 mystery of the sea."       # inside a sentence
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "A line. #one #two",
-                                                 "hashtags": ["#one", "#two"], "carousel_caption": "Swipe. #one"}, "run_x")
-    assert card.count("#one") == 1 and "<b>Hashtags:</b>" in card
 
 
 def test_the_dashboard_offers_one_action_per_topic(db, tmp_path, monkeypatch):
@@ -137,7 +113,6 @@ def day_after_the_reel(monkeypatch):
 def test_posting_groups_an_episodes_posts_with_their_own_times_and_links(db, day_after_the_reel):
     # Operator, 2026-10-25: no date or countdown for the carousel, the Stories showed the Reel's YouTube
     # link, a fixed Stories post kept its old error, and posts of one run were not grouped.
-    import json as _json
     topic = db.list_all_topics()[0]["id"]
     db.create_run("run_k", topic)
     reel = db.add_scheduled_post("run_k", "reel", "2026-10-24T23:00:00+00:00", [])
@@ -163,6 +138,7 @@ def test_posting_groups_an_episodes_posts_with_their_own_times_and_links(db, day
 def test_a_repeated_photo_is_framed_as_a_new_shot():
     # Operator, 2026-10-25: beat 8 reused beat 1's photo with the same frame.
     import numpy as np
+
     from src.parallax import repeat_crop
     rng = np.random.default_rng(1)
     rgb = (rng.random((400, 300, 3)) * 255).astype("uint8")

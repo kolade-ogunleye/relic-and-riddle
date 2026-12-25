@@ -40,7 +40,7 @@ OUTAGE_HOLD_PREFIX = "outage-hold:"
 # Why production will not pick a queued topic now (PipelineDatabase.topic_holds): its review timed out, its review is
 # undecided, a provider outage stopped its run, or an editorial hold or sensitive spacing (topic_policy.topic_problem)
 HOLD_TIMEOUT, HOLD_REVIEW, HOLD_OUTAGE, HOLD_EDITORIAL = "timeout", "review", "outage", "editorial"
-HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review timed out · Resend or Reject it (Reviews)",
+HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review timed out · open it again or reject it (Reviews)",
               HOLD_REVIEW: "Held: its review waits for your decision (Reviews)",
               HOLD_OUTAGE: "Waits for 🔁 Try again on its stopped run (Notifications)"}
 # A review decision the worker is about to act on (its decision time), and the decisions a card's Undo may reopen
@@ -75,6 +75,27 @@ def short_title(title: str) -> str:
     name = re.split(r":| \(", str(title or ""))[0].strip()
     name = re.sub(r"^(the|a|an) ", "", name, flags=re.IGNORECASE)
     return re.sub(r"^(mystery|secret|story|legend|riddle|enigma) of (the )?", "", name, flags=re.IGNORECASE) or name
+
+
+def name_within(name: str, room: int, place: str = "") -> str:
+    """A short title in `room` characters, still naming the thing: whole when it fits, else its place when the title holds
+    it ("Singing Colossi of Memnon": "Colossi of Memnon"), else what stands after "of" ("Underground City of Derinkuyu":
+    "Derinkuyu") or before it when a year does ("Piri Reis Map of 1513"), else without a first word of measure or
+    colour ("4th-Century Lycurgus Cup", "Unsolved Voynich Manuscript"). Only when none fits is it cut, at a word."""
+    name = " ".join(str(name or "").split())
+    head, of, tail = name.partition(" of ")
+    tail = re.sub(r"^(the|a|an) ", "", tail, flags=re.IGNORECASE)
+    first, _, rest = name.partition(" ")
+    options = [name, place if place and place.casefold() in name.casefold() else "",
+               (head if re.fullmatch(r"[\d,]+( (BC|AD|BCE|CE))?", tail) else tail) if of else "",
+               rest if first[:1].isdigit() or first.casefold() in ("ancient", "unsolved", "lost", "mysterious") else ""]
+    fitting = next((o for o in options if o and len(o) <= room), None)
+    if fitting:
+        return fitting
+    shortest = min((o for o in options if o), key=len, default="")
+    kept = shortest[:max(1, room - 1)]
+    whole = kept.rsplit(" ", 1)[0] if " " in kept and shortest[len(kept):len(kept) + 1] != " " else kept
+    return (whole if len(kept) - len(whole) < 6 else kept).rstrip(" ,;:&-") + "…"
 
 
 def _now() -> str:
@@ -552,7 +573,7 @@ class PipelineDatabase:
                 raise QueueEmpty("Every topic left waits for 🔁 Try again on a run a provider outage stopped "
                                  "(its item in Notifications).")
             if kinds:  # not empty: what is left waits for a decision on a timed-out (stale) review
-                raise QueueEmpty("Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
+                raise QueueEmpty("Every topic left waits for a timed-out review: open it again or reject it (Reviews).")
             if set_aside:
                 raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "
                                  "rejected or short of sources) can be restored from Queue.")
@@ -1158,6 +1179,11 @@ class PipelineDatabase:
         """A run's short name: its short title, else its place, else its topic (run_names)."""
         names = self.run_names(run_id)
         return (names[0] or names[1] or self.get_run(run_id)["topic_id"]) if names else run_id
+
+    def run_name_within(self, run_id: str, room: int) -> str:
+        """A run's short name where it must fit (a button, the lock screen): name_within."""
+        names = self.run_names(run_id)
+        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else run_id[:room]
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

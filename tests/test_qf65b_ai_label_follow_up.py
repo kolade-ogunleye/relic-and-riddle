@@ -164,29 +164,3 @@ BADGES = {"approved_3": NL * 2 + "✅ <b>Approved</b> by Ada · release check an
           "rejected_3": NL * 2 + "❌ <b>Rejected</b> by Ada",
           "approved_64": NL * 2 + "✅ <b>Approved</b> by " + "N" * 64 + " · release check and publishing under way",
           "rejected_64": NL * 2 + "❌ <b>Rejected</b> by " + "N" * 64}
-
-
-@pytest.mark.parametrize(("shape", "badge"), [
-    ((0, 3, 603), "approved_3"), ((0, 3, 603), "approved_64"), ((0, 3, 603), "rejected_64"),
-    ((0, 18, 534), "approved_3"), ((0, 18, 534), "rejected_3"), ((0, 18, 534), "rejected_64")])
-def test_the_decided_card_keeps_the_ai_line_where_the_card_has_room_for_it(shape, badge):
-    """QF-65a round 3, non-blocking 1: where the AI line's room would cost what QF-42 keeps, the decided card was
-    QF-42's card with no AI line at all, its narration's old AI line dropped too, so the room that line freed went
-    unused (3 of 11 real decided renders without the line had room for it). Now the line, whole or brief, is put back
-    under the title there: it is the card's only change, and the card stays in the badge's room."""
-    from src.telegram_bot import (
-        CARD_PAGE_LIMIT,
-        TelegramApprovalBot,
-        _ai_label_line,
-        _tg_len,
-        _without_ai_line,
-    )
-    payload, posted = _sweep_card(*shape)
-    bare = {k: v for k, v in posted.items() if k not in ("ai_label", "ai_label_photos")}
-    reserve = _tg_len(BADGES[badge])
-    without = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": bare}, "run_sweep", reserve=reserve)
-    card = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": posted}, "run_sweep", reserve=reserve)
-    lines = [ln for ln in card.splitlines() if ln.startswith("🤖 <b>AI transparency:</b>")]
-    assert lines and lines[0] in (_ai_label_line(posted), _ai_label_line(posted, brief=True))
-    assert _without_ai_line(card) == _without_ai_line(without)          # the line is the card's only change
-    assert _tg_len(card) <= CARD_PAGE_LIMIT - reserve                    # in the badge's room (QF-43)

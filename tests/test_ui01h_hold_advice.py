@@ -28,8 +28,8 @@ DEV_RUNS = ROOT / "tests" / "fixtures" / "qf126b" / "dev_runs.json"
 # offer them.
 REMEDIES = {
     "Edit": (r"\bEdit\b", {"Edit text"}),
-    "Regenerate": (r"\bRegenerate\b", {"Regenerate"}),
-    "re-send": (r"\b(?:[Rr]e-send|Resend)\b", {"Resend for review", "Resend review card"}),
+    "New version": (r"(?-i:\bNew version\b)", {"New version"}),
+    "Open it again": (r"(?-i:\bOpen it again\b)", {"Open it again"}),
     "Reject": (r"\bReject\b", {"Reject"}),
     "Re-render": (r"\bRe-render\b", {"Re-render"}),
     "Make again": (r"\bMake again\b", {"Make again"}),
@@ -39,8 +39,8 @@ REMEDIES = {
     "Retry": (r"\bRetry\b", {"Retry", "Retry Reel"}),
     "Back to the queue": (r"\bBack to the queue\b", {"Back to the queue"}),
 }
-REVIEW_BUTTONS = {"Edit text", "Regenerate", "Reject"}            # the review panel's remedies (its Summary face)
-BRINGS_THE_REVIEW = {"Resend review card", "Resend for review", "Make a new version"}
+REVIEW_BUTTONS = {"Edit text", "New version", "Reject"}            # the open review's remedies
+BRINGS_THE_REVIEW = {"Open it again", "Make a new version"}
 
 
 def bare(label):
@@ -251,16 +251,8 @@ def review_surfaces(w, monkeypatch, run_id, holds):
     (root / "release_report.json").write_text(json.dumps(report), encoding="utf-8")
     release._ui01e_reports[str(root)] = report
     mid = panel.deliver(w.bot, w.db, root, payload, run_id)
-    summary, labels = panel.caption(w.fake, mid), [b for row in panel.labels(w.fake, mid) for b in row]
-    key = w.db.run_key(run_id)
-    panel.tap(w.bot, f"rvt:{key}:chk", mid)
-    pages = [panel.caption(w.fake, mid)]
-    for n in range(2, 10):
-        if not any(b["callback_data"] == f"rvi:{key}:{n}" for row in panel.rows(w.fake, mid) for b in row):
-            break
-        panel.tap(w.bot, f"rvi:{key}:{n}", mid)
-        pages.append(panel.caption(w.fake, mid))
-    return {"review Summary": (summary, labels), "review Checks": ("\n".join(pages), labels)}
+    labels = [b for row in panel.labels(w.fake, mid) for b in row]
+    return {"review video": (panel.caption(w.fake, mid), labels), "review card": (panel.card(w.bot), labels)}
 
 
 def _surfaces(w, monkeypatch, n, holds):
@@ -280,9 +272,9 @@ def test_every_hold_reason_names_only_remedies_its_surface_offers_and_says_what_
         missing = unoffered(flat(text), labels)
         if missing:
             wrong.append((surface, sorted(missing), labels, flat(text)[-400:]))
-        # nothing the operator needs is lost: what was found is said on every surface (the review's Summary lists
-        # it among its notes when there is room, Checks in full)
-        assert fact_of(hold[1])[:40] in flat(text) or surface == "review Summary", (surface, fact_of(hold[1]))
+        # nothing the operator needs is lost: what was found is said on every surface (the words under the
+        # review's video are cut short, its card has all of it)
+        assert fact_of(hold[1])[:40] in flat(text) or surface == "review video", (surface, fact_of(hold[1]))
     assert not wrong, wrong
 
 
@@ -403,7 +395,7 @@ def test_the_unlicensed_post_names_its_resend_and_then_the_reviews_regenerate(db
     assert coord.publish_run("ui02")["status"] == "blocked_unlicensed"
     text, item = sent[0]
     labels = [b["text"] for b in item["buttons"]]
-    assert "Regenerate" in text and not unoffered(flat(text), labels), (labels, flat(text))
+    assert "New version" in text and not unoffered(flat(text), labels), (labels, flat(text))
 
 
 # Every module whose text becomes a blocking check's detail (release.write_release_report and what it calls).

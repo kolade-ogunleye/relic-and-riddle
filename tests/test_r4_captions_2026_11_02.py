@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from src.config import (
-    CAPTION_CUT_MIN_FRAMES,
     CAPTION_CUT_SNAP_FRAMES,
     CAPTION_FIRST_FRAME_WHOLE_S,
     VIDEO_FPS,

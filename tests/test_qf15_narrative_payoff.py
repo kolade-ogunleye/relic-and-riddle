@@ -15,6 +15,7 @@ import main
 from src import improve, prevoice_lines, script_library
 from src import script_engine as engine
 from src.models import ScriptCore, ScriptPackage
+from tests.telegram_stand_in import card_text
 from tests.test_pictures_every_line_2026_10_29 import world  # noqa: F401 - the pictures fixture
 
 CLOSING = "That is where the story began."
@@ -202,12 +203,11 @@ def test_a_payoff_naming_no_opening_noun_gets_one_edit_then_ships_flagged(monkey
 
 def test_the_payoff_flag_is_on_the_review_card_and_never_published(curated_payload):
     from src import probe, publishable
-    from src.telegram_bot import TelegramApprovalBot
     unlinked = draft(curated_payload, curated_payload["hook_sentence"], UNLINKED)
     note = engine.payoff_note(unlinked.narration_script, unlinked.payoff_sentence)
     payload = {"title": "T", "narration_script": unlinked.narration_script, "caption": "c", "payoff_note": note}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "<b>Weak payoff:</b>" in card and "Judge whether it answers the opening" in card
+    card = card_text(payload, "run_x")
+    assert "Weak payoff:" in card and "Judge whether it answers the opening" in card
     assert "payoff_note" not in publishable.ENVELOPE_FIELDS and "payoff_note" not in publishable.PUBLISHABLE_FIELDS
     assert "payoff_note" in probe.NOTE_KEYS
     assert engine.payoff_note(curated_payload["narration_script"], curated_payload["payoff_sentence"]) == ""

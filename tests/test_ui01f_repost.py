@@ -1,7 +1,7 @@
 """UI-01f: the layout is re-posted in order before 48 h and nothing else stays (design
 docs/design/telegram-clean-chat-2026-11-11.md §5.2, §5.3, §5.5, §6.3 path B, §7.2, §7.3, §7.5, §13; mock-up 13).
 
-The ordered rebuild posts every panel again top to bottom, silently (the review from its file ids, the
+The ordered rebuild posts every panel again top to bottom, silently (the
 notifications panel pinned again), swaps, then deletes the old copies in one call; an interrupted rebuild leaves no
 duplicate; the 30 h idle / 40 h forced age rule; a copy that cannot be deleted is tombstoned once; the gap sweep
 deletes everything that is not a panel; the reconcile at start; the migration of the earlier layout; stop and back.
@@ -70,21 +70,21 @@ def make_bot(db, monkeypatch):
 
 
 def full_layout(db, tmp_path, monkeypatch):
-    """Notifications, dashboard, a progress panel and the review panel, in that order."""
+    """Notifications, dashboard and a progress panel, in that order; a review waits, and lies nowhere in the chat."""
     bot, chat = make_bot(db, monkeypatch)
     topic = db.list_all_topics()[0]["id"]
     db.create_run("prog", topic)
     db.update_run("prog", "producing", script_payload={"title": "Petra", "topic_id": topic})
     bot.send_progress_card("prog", "Petra")
     root, payload = a_review(db, tmp_path, monkeypatch, "rev")
-    deliver(bot, db, root, payload, "rev")
+    deliver(bot, db, root, payload, "rev", open_=False)
     return bot, chat
 
 
 def slots(db, bot):
     from src.telegram_layout import slot_message
     return [slot_message(db, "notifications"), int(db.get_setting("telegram_dashboard_id")),
-            slot_message(db, "progress:prog"), slot_message(db, "review")]
+            slot_message(db, "progress:prog")]
 
 
 # ------------------------------------------------------------------------------------------------ the rebuild
@@ -98,17 +98,14 @@ def test_the_rebuild_posts_every_panel_again_in_order_and_deletes_the_old_copies
     new = slots(db, bot)
     assert sent and new == sorted(new) and min(new) > max(old)              # the same order, below the old
     sends = [(m, d) for m, d in chat.calls if m.startswith("send")]
-    assert [m for m, _ in sends] == ["sendMessage", "sendMessage", "sendMessage", "sendVideo"]
+    assert [m for m, _ in sends] == ["sendMessage"] * 3
     assert all(d.get("disable_notification") == "true" for _, d in sends)  # silent
-    assert chat.uploads == []                                                # the review from its file ids
-    assert sends[-1][1]["video"] == bot.review.record("rev")["video_id"]
     assert chat.pinned[-1] == new[0]                                         # pinned again
     bulk = [d for m, d in chat.calls if m == "deleteMessages"]
     assert json.loads(bulk[0]["message_ids"]) == old                          # the old copies in one call
     assert chat.live() == sorted(new)                                         # nothing else in the chat
     for o, n in zip(old, new):
         assert bot._current_panel(o) == n                                     # a tap on an old copy acts on the new
-    assert (db.get_approval("rev") or {})["telegram_message_id"] == new[3]  # the review decides from the new copy
     assert json.loads(db.get_setting("active_progress"))["message_id"] == new[2]
 
 
@@ -124,7 +121,7 @@ def test_the_rebuild_never_calls_show_dashboard_and_only_the_renderer_rebuilds(d
 
 
 def test_a_rebuild_beside_a_dashboard_tap_and_a_review_page_turn_never_deadlocks(db, tmp_path, monkeypatch):
-    """Round 2's lock order (telegram_layout: _rebuild_lock -> _dashboard_lock -> Layout._lock -> the review panel's
+    """rc93: thread C opens the waiting review. Round 2's lock order (telegram_layout: _rebuild_lock -> _dashboard_lock -> Layout._lock -> the review panel's
     lock), with real threads: thread A re-posts the layout and is held inside the send of the dashboard's copy;
     thread B draws the dashboard (a tap) and thread C turns the review panel's page meanwhile. All three finish,
     one copy per panel stays, and the tap and the page turn land on the new copies, not on the old ones."""
@@ -143,12 +140,10 @@ def test_a_rebuild_beside_a_dashboard_tap_and_a_review_page_turn_never_deadlocks
                 assert release.wait(10)
         return chat(method, timeout, **kw)
     monkeypatch.setattr(bot, "_api", api)
-    key = db.run_key("rev")
     work = {
         "rebuild": lambda: bot.layout.rebuild(),
         "tap": lambda: bot.show_dashboard("🏛️ <b>Dashboard</b> · tapped", [[{"text": "x", "callback_data": "cdash:"}]]),
-        "page": lambda: bot.review.tap({"id": "qp", "data": f"rvt:{key}:scr", "from": {"id": 7},
-                                        "message": {"message_id": old[3], "chat": {"id": 100}}}),
+        "page": lambda: bot.review.open("rev"),
     }
     threads = {name: threading.Thread(target=fn, name=name, daemon=True) for name, fn in work.items()}
     threads["rebuild"].start()
@@ -161,10 +156,9 @@ def test_a_rebuild_beside_a_dashboard_tap_and_a_review_page_turn_never_deadlocks
         t.join(10)
     assert not [name for name, t in threads.items() if t.is_alive()]        # no deadlock
     new = slots(db, bot)
-    assert new == sorted(new) and not set(new) & set(old) and chat.live() == sorted(new)
-    assert "tapped" in chat.messages[new[1]]["text"]                          # the tap drew the new dashboard
-    assert bot.review.view()["tab"] == "scr"
-    assert chat.messages[new[3]]["caption"].startswith("<b>🎬 Review 1 of 1 · Script</b>")   # the new review copy
+    assert not set(new) & set(old)
+    assert bot.review.message() == new[1] and chat.live() == sorted({*new, bot.review.video_message()})   # opened last
+
 
 
 def test_a_re_post_is_never_started_under_the_dashboard_lock_or_the_layouts_lock(db, tmp_path, monkeypatch):
@@ -186,7 +180,7 @@ def test_a_re_post_is_never_started_under_the_dashboard_lock_or_the_layouts_lock
     bot.show_dashboard("🏛️ <b>Dashboard</b> · home", [[{"text": "x", "callback_data": "cdash:"}]])
     assert held == [("dashboard", False, False)]                              # path B, after the lock was released
     new = slots(db, bot)
-    assert new[0] == old[0] and new[1] > old[3] and new == sorted(new) and chat.live() == sorted(new)
+    assert new[0] == old[0] and new[1] > old[2] and new == sorted(new) and chat.live() == sorted(new)
     assert chat.messages[new[1]]["text"].startswith("🏛️ <b>Dashboard</b> · home")
     monkeypatch.setattr(bot.layout.repost, "due", lambda now: True)          # the age rule, on the renderer's tick
     held.clear()
@@ -213,12 +207,12 @@ def test_an_interrupted_rebuild_leaves_one_copy_per_panel(db, tmp_path, monkeypa
     with pytest.raises(KeyboardInterrupt):
         bot.layout.rebuild()
     assert slots(db, bot) == old                                              # the rows still point at the old copies
-    assert len(chat.live()) == 6                                              # two half-sent copies are in the chat
+    assert len(chat.live()) == 5                                              # two half-sent copies are in the chat
     monkeypatch.setattr(Repost, "_copy", real)
     bot.layout._repost = None                                                 # the next renderer
     assert bot.layout.repost.reconcile() == "notifications"
     new = slots(db, bot)
-    assert chat.live() == sorted(new) and len(new) == 4 and not set(new) & set(old)
+    assert chat.live() == sorted(new) and len(new) == 3 and not set(new) & set(old)
 
 
 # ------------------------------------------------------------------------------------------------ the age rule
@@ -235,10 +229,7 @@ def test_thirty_hours_waits_for_an_idle_moment_and_forty_hours_forces_it(db, tmp
     assert repost.due(sent + 31 * hour)
     bot._awaiting = ("rvin", sent + 32 * hour)                                # but an input waits
     assert not repost.due(sent + 31 * hour)
-    view = bot.review.view()
     bot._awaiting = None
-    bot.review._save({**view, "opened": sent + 31 * hour - 60})               # a review page opened a minute ago
-    assert not repost.due(sent + 31 * hour)
     assert repost.due(sent + 40 * hour)                                       # forced at 40 h, whatever happens
     monkeypatch.setattr(bot.layout, "clock", lambda: sent + 40 * hour)
     old = slots(db, bot)
@@ -291,7 +282,7 @@ def test_leaving_a_media_screen_reposts_the_dashboard_and_the_panels_below_in_or
     bot._record_kind(old[1], media=True)                                      # the dashboard shows a contact sheet
     assert bot.show_navigation_panel(old[1], "🖼 <b>Pictures</b>", [[{"text": "🏠 Dashboard", "callback_data": "cdash:"}]])
     new = slots(db, bot)
-    assert new[0] == old[0] and new[1] > old[3] and new == sorted(new)        # dashboard, progress, review again
+    assert new[0] == old[0] and new[1] > old[2] and new == sorted(new)        # dashboard and progress again
     assert chat.messages[new[1]]["text"].startswith("🖼 <b>Pictures</b>") and chat.live() == sorted(new)
 
 
@@ -313,7 +304,7 @@ def test_the_first_start_cleans_the_earlier_layout_and_moves_reviews_into_the_pa
     for t in threading.enumerate():   # a review video made again is sent from its own thread (TG G1 round 3b)
         if t.name == "review-video":
             t.join(10)
-    assert result["posted"] >= 2 and bot.review.pager() == ["waiting"]
+    assert result["posted"] >= 2 and bot.review.waiting() == ["waiting"]
     assert set(legacy[1:]) <= chat.deleted
     item = [i for i in notifications.recent(db) if i["dedupe_key"] == "old-messages"]   # rc92: in What happened
     assert item and "Clear history" in item[0]["body"]                         # the one it could not remove
@@ -392,7 +383,7 @@ def test_a_worker_never_sends_a_dashboard_it_asks_the_renderer_to_draw_it(db, tm
     # a worker whose dashboard edit finds the message gone does not send one either
     chat.deleted.add(new[1])
     worker.show_dashboard("🏛️ again", [[{"text": "x", "callback_data": "cdash:"}]])
-    assert len([1 for m, _ in chat.calls if m.startswith("send")]) == sends + 3   # only the renderer's re-post
+    assert len([1 for m, _ in chat.calls if m.startswith("send")]) == sends + 2   # only the renderer's re-post
 
 
 def test_a_renderer_whose_media_re_post_fails_keeps_the_dashboard_where_it_is(db, tmp_path, monkeypatch):
@@ -474,50 +465,6 @@ def test_a_rate_limited_re_post_waits_for_telegrams_retry_after_even_at_start(db
     assert bot.layout.rebuild(urgent=True) is None        # /start too waits for Telegram's own retry_after
     bot.layout.clock = lambda: t0 + 601
     assert bot.layout.rebuild(urgent=True) is not None
-
-
-def test_a_review_panel_with_an_empty_pager_is_closed_not_copied(db, tmp_path, monkeypatch):
-    bot, chat = full_layout(db, tmp_path, monkeypatch)
-    old = slots(db, bot)
-    db.update_run("rev", "timeout")
-    with db._conn() as conn:
-        conn.execute("UPDATE approvals SET decision='timeout' WHERE run_id='rev'")
-    assert bot.review.pager() == []
-    sent = bot.layout.repost.rebuild()
-    assert sent is not None and "review" not in sent
-    from src.telegram_layout import slot_message
-    assert slot_message(db, "review") is None and old[3] in chat.deleted
-    live = [slot_message(db, "notifications"), int(db.get_setting("telegram_dashboard_id")),
-            slot_message(db, "progress:prog")]
-    assert chat.live() == sorted(live)
-
-
-def test_a_review_delivered_during_a_re_post_shows_on_the_new_copy(db, tmp_path, monkeypatch):
-    """Review 1 (UI-01f non-blocking 1): the new copy said "Review 1 of 1" with no Next while two were waiting."""
-    import threading
-    bot, chat = full_layout(db, tmp_path, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "rev2")
-    real = bot.layout.repost._swap
-    threads: list[threading.Thread] = []
-
-    def swap(plan, sent):
-        # The delivery starts mid-swap and waits on the layout lock the re-post holds; joining it here could only
-        # time out, and the thread then finished after the test, sometimes past its teardown (CI: the real-API guard)
-        t = threading.Thread(target=lambda: deliver(bot, db, root, payload, "rev2"), daemon=True)
-        threads.append(t)
-        t.start()
-        t.join(0.5)
-        return real(plan, sent)
-    monkeypatch.setattr(bot.layout.repost, "_swap", swap)
-    bot.layout.rebuild()
-    for t in threads:   # the delivery ends inside the test, with its fakes still in place
-        t.join(30)
-        assert not t.is_alive()
-    from src.telegram_layout import slot_message
-    mid = slot_message(db, "review")
-    keyboard = json.loads(chat.messages[mid].get("reply_markup") or "{}").get("inline_keyboard", [])
-    assert (chat.messages[mid].get("caption") or "").startswith("<b>🎬 Review 1 of 2</b>")
-    assert any("▶" in b["text"] for row in keyboard for b in row)
 
 
 def test_the_migration_turns_the_earlier_chats_notices_into_items_before_deleting_them(db, tmp_path, monkeypatch):

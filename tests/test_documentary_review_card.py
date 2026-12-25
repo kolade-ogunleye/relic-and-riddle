@@ -3,7 +3,7 @@
 from PIL import Image
 
 from src import scene_planner
-from src.telegram_bot import CARD_PAGE_LIMIT, TelegramApprovalBot, _tg_len
+from tests.telegram_stand_in import card_text
 
 
 def _payload(words: int) -> dict:
@@ -12,17 +12,10 @@ def _payload(words: int) -> dict:
             "location": {"name": "Ouadane", "country": "Mauritania"}, "delivery_profile": "deep_dive_16x9"}
 
 
-def test_long_narration_is_shortened_inside_the_collapsible_quote():
-    text = TelegramApprovalBot.format_card_text(_payload(900), "run_x_long")
-    assert _tg_len(text) <= CARD_PAGE_LIMIT  # never paged as plain text
-    assert "<blockquote expandable>" in text and "all 900 words" in text
-    assert "📍 <i>Ouadane, Mauritania</i>" in text and "<b>Tags:</b> geology, Sahara" in text
-
-
 def test_short_narration_is_shown_whole_and_a_missing_place_leaves_no_stray_comma():
     payload = _payload(40)
     payload["location"] = {}
-    text = TelegramApprovalBot.format_card_text(payload, "run_x")
+    text = card_text(payload, "run_x")
     assert "shortened" not in text and "📍" not in text
 
 

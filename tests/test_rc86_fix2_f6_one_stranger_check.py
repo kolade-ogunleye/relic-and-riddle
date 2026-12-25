@@ -4,7 +4,7 @@ Fix round 1 (R3) put one gate, `_refuse_stranger`, first in `poll_once` and in `
 the operator's and a message is the operator's or Telegram's own service line. The checks behind it could no longer
 be met: five "Not authorized." answers, fourteen `_authorized(` calls, `is_auth` and its uses, and a second caller of
 `_audit_stranger` (the second review reached none of them with 26 stranger cases). They are deleted, so the gate is
-the one place that decides; the guards in `_handle_callback`, `_busy` and `_leave_unanswered` stay (those are entered
+the one place that decides; the guards in `_busy` and `_leave_unanswered` stay (those are entered
 directly too). Also the review's optional 2: which panel a tap was on is read inside the guard that keeps the tap."""
 import ast
 import inspect
@@ -27,7 +27,7 @@ def _past_the_gate(method) -> str:
     return source[source.index("_refuse_stranger("):]
 
 
-@pytest.mark.parametrize("name", ["poll_once", "_process_update"])
+@pytest.mark.parametrize("name", ["poll_once", "_process_asked"])
 def test_nothing_past_the_gate_checks_the_sender_again(name):
     """The acceptance, counted in the source (the tip: 5 "Not authorized.", 14 `_authorized(`, 11 `is_auth`)."""
     rest = _past_the_gate(getattr(TelegramApprovalBot, name))
@@ -45,8 +45,8 @@ def test_the_gate_is_the_only_caller_of_the_stranger_audit_and_the_direct_entrie
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 calls.setdefault(node.func.attr, set()).add(function.name)
     assert calls["_audit_stranger"] == {"_refuse_stranger"}           # the tip: and _process_update
-    assert {"_handle_callback", "_busy", "_leave_unanswered", "_refuse_stranger", "_audit_tap"} <= calls["_authorized"]
-    assert {"poll_once", "_process_update"} <= calls["_refuse_stranger"]
+    assert {"_busy", "_leave_unanswered", "_refuse_stranger", "_audit_tap"} <= calls["_authorized"]
+    assert {"poll_once", "_process_asked"} <= calls["_refuse_stranger"]
 
 
 def test_a_tap_is_dispatched_when_the_dashboard_s_record_cannot_be_read(db, monkeypatch, caplog):

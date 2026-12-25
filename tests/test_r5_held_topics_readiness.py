@@ -11,7 +11,8 @@ import json
 import pytest
 import test_r3_fixes_b as fixes_b
 
-from src import control, db as db_module
+from src import control
+from src import db as db_module
 from src.db import OUTAGE_HOLD_PREFIX, RUN_OUTAGE_PREFIX
 
 assets = fixes_b.assets

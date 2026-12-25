@@ -18,10 +18,11 @@ import re
 from pathlib import Path
 
 import pytest
+import test_ui01e_review_panel as ui01e
 from PIL import Image
 
-import test_ui01e_review_panel as ui01e
 from src import config, scene_planner
+from tests.telegram_stand_in import card_text
 
 # This file's own scan: a photo of the set by its file (NN_commons...), or a host's absolute path
 FILE_NAME = re.compile(r"\b\d{1,3}_commons[\w-]*\.[a-z]{3,4}\b", re.I)
@@ -117,17 +118,7 @@ def review(db, tmp_path, monkeypatch):
 
 def test_checks_names_every_photo_as_photos_does_and_shows_no_file_or_path(review):
     bot, fake, mid, payload, report, named = review
-    key = bot.db.run_key("run_r5_names")
-    ui01e.tap(bot, f"rvt:{key}:chk", mid)
-    pages, seen = [], set()
-    for n in range(1, 12):   # every page of Checks, through its own pager
-        caption = fake.messages[mid].get("caption") or ""
-        if caption in seen:
-            break
-        seen.add(caption)
-        pages.append(caption)
-        ui01e.tap(bot, f"rvi:{key}:{n + 1}", mid)
-    text = html.unescape("\n".join(pages))
+    text = ui01e.card(bot)
     assert "Pictures checked against their lines" in text and "Carousel slide 1" in text   # the leaky lines are here
     assert leaks(text) == [], leaks(text)
     # Named as /photos names them: the crop and the cached copy by the photo they were made from
@@ -140,8 +131,7 @@ def test_the_review_summary_and_the_review_card_show_no_file_or_path(review):
     bot, fake, mid, payload, report, named = review
     summary = html.unescape(fake.messages[mid].get("caption") or "")
     assert leaks(summary) == [], leaks(summary)
-    from src.telegram_bot import TelegramApprovalBot
-    card = html.unescape(TelegramApprovalBot.format_card_text(payload, "run_r5_names", report))
+    card = html.unescape(card_text(payload, "run_r5_names", report))
     assert "Pictures checked against their lines" in card
     assert leaks(card) == [], leaks(card)
     assert named["26_commons.jpg"] in card
@@ -149,6 +139,7 @@ def test_the_review_summary_and_the_review_card_show_no_file_or_path(review):
 
 def test_a_notice_and_a_dashboard_screen_name_no_file_or_host_path(db, tmp_path, monkeypatch):
     import test_ui01a_notifications_panel as ui01a
+
     from src import notifications
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     bot, fake = ui01a.make_bot(db, monkeypatch)

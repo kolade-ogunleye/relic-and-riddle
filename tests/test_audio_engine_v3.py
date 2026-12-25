@@ -10,14 +10,12 @@ Tests:
 5. End-to-end ambient bed generation with adaptive 4-stem scoring.
 """
 
-from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from scipy import signal
 
 from src.audio_engine import AudioEngine
-from src.foley_engine import FoleyEngine, EFFECT_CATEGORIES
+from src.foley_engine import FoleyEngine
 from src.stem_composer import StemComposer
 from src.voice_prosody import VoiceProsody
 

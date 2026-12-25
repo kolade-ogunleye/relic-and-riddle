@@ -119,6 +119,7 @@ def test_progress_with_step_history_is_weighted_and_honest_about_slow_steps(step
 
 def test_each_step_length_is_recorded_and_used_for_the_next_run(db, monkeypatch):
     import time as clock
+
     from src import db as db_module
     now = [1000.0]
     monkeypatch.setattr(db_module.time, "time", lambda: now[0])
@@ -397,6 +398,7 @@ def test_typed_propose_shows_the_research_not_an_empty_completed(db):
 def test_covers_skip_runs_without_covers_and_preview_when_nothing_is_in_review(db, monkeypatch, tmp_path):
     import os
     import time
+
     from PIL import Image
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     older = tmp_path / "run_old_topic_1"
@@ -475,6 +477,7 @@ def test_publishing_waits_briefly_for_the_approval_tap_but_never_runs_twice(tmp_
     import sys
     import threading
     from pathlib import Path
+
     from src.publication_lock import publication_lock
     db = tmp_path / "p.db"
     # The holder keeps the lock until this test closes its input, never for a length of real time: a holder that

@@ -74,7 +74,7 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             "• Narration and the words in the video are part of it: use Regenerate for those.")
+             "• Narration and the words in the video are part of it: use New version for those.")
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
@@ -740,7 +740,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "cancel": "Cancel review", "rsn": "Reason", "cprog": "Refresh progress", "qrender": "Render",
                "qretry": "Try again",
                "qdoc": "Render with documentary", "qrefresh": "Refresh queue", "qbump": "Bump", "qdrop": "Drop",
-               "resend": "Resend review", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
+               "resend": "Open the review again", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
                "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
                "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Next free slot / Book again",
                "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book missing posts again", "ytthumb": "Set the YouTube thumbnail",
@@ -755,11 +755,11 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
-               "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
+               "rvr": "Reject", "rvg": "New version", "rvk": "Keep it", "rvs": "Reason",
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
                "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
-               "rvshow": "Show review", "np": "Notifications page", "nall": "Dismiss all info",
+               "rvshow": "Open the review", "v2.wake": "Show Approve again", "np": "Notifications page", "nall": "Dismiss all info",
                "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
                # rc86 A4: what was typed to the review panel, by what it was for (never its words)
                "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note"}
@@ -2997,7 +2997,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + "\n".join(f"  • {e(db.run_label(p['run_id']))}" for p in pending[:3])
                      + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else ""))
     if timed_out:  # their topics wait for this decision instead of being made again
-        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · resend it from Reviews to decide it\n"
+        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · open it from Reviews to decide it\n"
                      + "\n".join(f"  • {e(db.run_label(r['run_id']))}" for r in timed_out[:2]))
     if waiting_proposals:
         needs.append(f"🧭 <b>{len(waiting_proposals)} improvement proposal(s)</b> — /improve")
@@ -3136,7 +3136,10 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     # review and post, then the material, then the health of the whole. Ideas live under Queue, Covers and
     # uploads under Pictures, accounts, jobs, alerts and the digest under Status.
     from .telegram_ui import counted
-    reviews_btn = {"text": counted("🎬 Reviews", waiting_reviews), "callback_data": "creviews:"}
+    reviews_btn = {"text": "🎬 Reviews", "callback_data": "creviews:"}
+    if waiting_reviews:   # rc93: the one that closes first opens in one tap
+        reviews_btn = {"text": "🎬 Open the review (1)" if waiting_reviews == 1 else
+                       f"🎬 Open the first ({waiting_reviews})", "callback_data": "rvshow:"}
     if waiting_reviews:  # what needs you leads: Reviews heads the first row while any wait
         row1.insert(0, reviews_btn)
         buttons = [row1]
@@ -4545,22 +4548,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     style_name = "Forensic Blueprint" if var_letter == "a" else "Discovery Intrigue" if var_letter == "b" else "Cinematic Minimal"
                     action_word = "locked" if command == "covlock" else "selected and locked"
                     locked = f"✅ Cover {action_word}: <b>Variant {var_letter.upper()} ({style_name})</b>"
-                    # The review in the chat shows the new cover and can be approved at once: its cover photo is
-                    # replaced in place and the same card bound to the new copy. Resending the whole review (rc72)
-                    # put a second card in the chat (prod, 2026-10-29); it stays the fallback, and replaces the
-                    # earlier card. A resend that fails says what it always said.
-                    refresh = (run_actions or {}).get("cover")
-                    if refresh is not None:
-                        try:
-                            if refresh(r_name):
-                                return f"{locked}. The review card above now shows it; approve from there."
-                        except Exception as e:
-                            log.warning("Review card not updated in place after the cover lock for %s: %s", r_name, e)
+                    # The review is recorded again with the new cover, and can then be opened and approved
                     resend = (run_actions or {}).get("resend")
                     if resend is not None:
                         try:
                             resend(r_name)   # queues the send (the review wait sends the card)
-                            return f"{locked}. The review card is being sent again with it, below."
+                            return f"{locked}. The review shows it when you open it next."
                         except Exception as e:
                             log.warning("Review card not re-sent after the cover lock for %s: %s", r_name, e)
                     return (f"{locked} for <code>{html.escape(r_name)}</code>. Its review card no longer matches it, so it cannot "
@@ -4774,22 +4767,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if kind != section:
                     section = kind
                     if kind == "timed_out":  # its topic waits for this decision (TIMEOUT_HOLD_DAYS)
-                        lines += ["", "⌛ <b>Timed out</b> · its topic waits for you: tap its number to resend it; "
-                                  "its card then has the decision buttons"]
+                        lines += ["", "⌛ <b>Time is over</b> · its topic waits for you: open it, then tap Open it "
+                                  "again to decide"]
                     else:
                         lines.append("")
                 from .review_evidence import MADE_BEFORE_NOTE, made_before_release
                 stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, run_id) else ""   # r5: as its card says
                 lines.append(f"{n}. {html.escape(db.run_label(run_id))}{stale}")
-            from .review_panel import STATE, has_delivery_manifest
-            from .telegram_state import get_record
-            panel = config.TELEGRAM_CLEAN_CHAT and db.get_telegram_card("layout:review")
-            actions = []
-            for kind, run_id in shown:
-                record = get_record(db, STATE, run_id) if panel and kind == "waiting" else None
-                action = "rvshow" if has_delivery_manifest(record) else "resend"
-                actions.append(f"{action}:{db.run_key(run_id)}")
-            buttons = number_buttons(actions, page * LIST_PAGE + 1)
+            buttons = number_buttons([f"rvshow:{db.run_key(run_id)}" for _, run_id in shown], page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
                     + [[HISTORY_BUTTON], [HOME]])

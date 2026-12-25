@@ -1,7 +1,10 @@
 import logging
 
+import pytest
+
 from src.ops import SecretMasker, _MaskingFilter
 from src.telegram_bot import TelegramApprovalBot
+from tests.telegram_stand_in import card_text
 
 
 def test_wait_never_auto_approves_when_unconfigured(db):
@@ -23,20 +26,22 @@ def test_wait_picks_up_cli_decision(db):
 def test_unauthorized_click_is_ignored(db, monkeypatch, delivered_review):
     db.create_run("r1", "01_topic")
     db.record_approval("r1", "01_topic")
-    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
-    calls = []
-    monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append(method) or {})
-    cq = {"id": "q", "data": "approve:r1", "from": {"id": 999}, "message": {"chat": {"id": 555}, "message_id": 1}}
-    assert bot._handle_callback(cq) is None
-    assert db.get_approval("r1")["decision"] == "pending"
     delivered_review("r1", 1)
-    cq["from"]["id"] = 555
-    assert bot._handle_callback(cq) == "approved"
+    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
+    monkeypatch.setattr(bot, "_api", lambda method, **kw: {})
+    monkeypatch.setattr(bot.review, "tap", lambda *a: pytest.fail("a stranger's tap reached the review"))
+    bot._process_update({"update_id": 1, "callback_query": {
+        "id": "q", "data": "v2.ok:1:0.s.x", "from": {"id": 999}, "message": {"chat": {"id": 555}, "message_id": 1}}},
+        lambda c, a: pytest.fail("a stranger's tap was run"))
+    assert db.get_approval("r1")["decision"] == "pending"
 
 
-def test_card_escapes_html():
-    card = TelegramApprovalBot.format_card_text({"title": "<b>x</b> & <script>", "narration_script": "a<b"}, "r1")
-    assert "<script>" not in card and "&lt;script&gt;" in card
+def test_a_cards_words_are_never_read_as_formatting():
+    """A card's blocks are plain words to Telegram: nothing in them is read as formatting. What stands under a video is
+    HTML, and there it is escaped."""
+    from src import review_card
+    assert "<b>x</b> & <script>" in card_text({"title": "<b>x</b> & <script>", "narration_script": "a<b"}, "r1")
+    assert review_card.as_caption("a", [review_card.para("<script> & x")]) == "a\n&lt;script&gt; &amp; x"
 
 
 def test_masker_hides_telegram_token_in_urls():

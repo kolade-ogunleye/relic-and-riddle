@@ -55,7 +55,6 @@ def test_upscaled_result_is_cached_and_bounded(tmp_path, monkeypatch):
 
 def _fake_4x(tile):
     # Nearest-neighbour 4x: lets the tiling be checked exactly against a whole-image upscale.
-    import numpy as np
     return tile.repeat(4, axis=2).repeat(4, axis=3)
 
 
@@ -100,6 +99,7 @@ def test_onnx_is_preferred_then_vulkan_then_plain(tmp_path, monkeypatch):
 
 def test_lineage_records_the_backend(tmp_path, monkeypatch):
     import json
+
     from src.lineage import sidecar
     model = tmp_path / "model.onnx"
     model.write_bytes(b"x")
@@ -116,6 +116,7 @@ def test_parallel_callers_create_one_gpu_session(monkeypatch):
     import threading
     import time
     import types
+
     from src import upscale
     created = []
 
@@ -170,6 +171,7 @@ def test_stretch_ratio_calculation():
 
 def test_cpu_adaptive_polish_for_moderate_stretch(tmp_path, monkeypatch):
     import json
+
     from src.lineage import sidecar
     # Force CPU-only environment
     monkeypatch.setattr(upscale, "is_gpu_accelerated", lambda: False)

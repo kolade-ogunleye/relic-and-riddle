@@ -457,7 +457,6 @@ def test_the_9x16_myth_is_one_panel_the_size_of_the_graphics_box(tmp_path):
             # cycle 0 round 7 (panel F17: the crisp top and foot read as a slab at feed size): each edge eases
             # outward over the band-edge token's feather (at most edge_feather(255) px), never steeper than the token;
             # past the feather the photograph is itself, even, and the panel still stands > 80 luma below it
-            from src import band_edge, brand_system
             edges = plan.meta.get("panel_edges") or {}
             # lander ruling R1 (2026-11-26, review 2 of the PLATES c5 fix): the 9:16 myth panel is a crisp-edged panel on
             # every ground, one form, recorded; the photograph is itself right past each edge (no ramp darkening it)
@@ -578,8 +577,9 @@ def test_a_dry_run_pass_with_no_checker_is_never_stamped(db, tmp_path, curated_p
     pass got a stamp signed under the real key, and the release gate then treated it as checked. It is no longer
     stamped, so the final copy goes through the real checkers; since 2026-11-04 (operator decision) a human-reviewed
     script is not stamped either."""
-    import main
     from types import SimpleNamespace
+
+    import main
     from src.fact_evidence import unchecked_pass
 
     class Engine:

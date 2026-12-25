@@ -169,16 +169,15 @@ def gate_off_note(dry: bool | None = None) -> str:
 
 def recovery(on_card: bool = False, resend: bool = True) -> str:
     """How the operator gets a master voiced again, by the buttons' own names: the review card's Regenerate with
-    its reason "Music / sound" (improve.REASONS), which keeps the script; from the blocked notice, its Resend
-    review card button first. A real run re-voices it only while the gate is on, so with it off that comes first.
-    `resend`: whether the surface offers Resend review card (UI-01h: a reply on Posting does not, so it names no
+    its reason "Music / sound" (improve.REASONS), which keeps the script; from the blocked notice, its Open it again button first. A real run re-voices it only while the gate is on, so with it off that comes first.
+    `resend`: whether the surface offers Open it again (UI-01h: a reply on Posting does not, so it names no
     button)."""
     from .improve import REASONS
-    how = f"Regenerate › {REASONS['sound']} voices it again with a licensed voice (the script is kept)"
+    how = f"New version › {REASONS['sound']} voices it again with a licensed voice (the script is kept)"
     first = "" if gate_on() else "Set VOICE_REQUIRE_LICENSED=true and restart. "
     if not on_card and not resend:
         return first + f"On a real run, it must be voiced again, in a new version: in its review, {how}."
-    return first + (f"On a real run, {how}." if on_card else f"Tap Resend review card; then, on a real run, {how}.")
+    return first + (f"On a real run, {how}." if on_card else f"Tap Open it again; then, on a real run, {how}.")
 
 
 # Why an unlicensed voice is not posted, by its vendor (QF-34): the restriction is the text-to-speech vendor's
@@ -220,7 +219,7 @@ def overclaim_flag(record: Mapping[str, Any] | None, short: bool = False) -> str
         from .improve import REASONS
         first = "" if gate_on() else "Set VOICE_REQUIRE_LICENSED=true and restart; then, on "
         return (f"⚠️ Voice: {NOT_LICENSED} ({basis}). {first or 'On '}a real run, "
-                f"Regenerate › {REASONS['sound']} re-voices it.")
+                f"New version › {REASONS['sound']} re-voices it.")
     then = ("Approve will not post it." if gate_on() else
             "The licence gate is off (VOICE_REQUIRE_LICENSED=false): a real post would go out with it.")
     return f"⚠️ Voice: {NOT_LICENSED} ({basis}). {then} {recovery(on_card=True)}"

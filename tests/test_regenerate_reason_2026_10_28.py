@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import main
-from src import improve
+from tests.telegram_stand_in import card_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "release_report_trepanation_2026-10-26.json"
 
@@ -190,13 +190,7 @@ def test_the_auto_approve_flag_records_a_blocked_run_as_blocked_at_the_gate(db, 
 
 # ------------------------------------------------------------------ the blocked card shows what blocks
 def test_the_blocked_card_lists_the_blocking_check_first(db):
-    from src.telegram_bot import TelegramApprovalBot
     report = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    for cap in (1, 2, 4):
-        lines = TelegramApprovalBot.release_lines(report, cap=cap)
-        assert "blocked" in lines and "visual_checks" in lines and "accession" in lines
-    full = TelegramApprovalBot.release_lines(report)
-    assert full.index("visual_checks") < full.index("asset_rights") and "asset_rights (not blocking)" in full
-    card = TelegramApprovalBot.format_card_text({"title": "Trepanation", "narration_script": "Words. " * 200,
+    card = card_text({"title": "Trepanation", "narration_script": "Words. " * 200,
                                                  "caption": "c " * 400}, "run_trep_1", release=report)
-    assert "visual_checks" in card
+    assert card.index("Blocks it") < card.index("To look at, not blocking") and "accession" in card

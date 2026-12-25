@@ -17,7 +17,7 @@ from PIL import Image
 
 from src import beat_images, commons, config, free_llm, gemini
 from src.llm import current_task, degenerate_reason, verdict_reason
-from src.models import BeatQueries, BeatQuery
+from src.models import BeatQuery
 
 PV = beat_images.PictureVerdict
 

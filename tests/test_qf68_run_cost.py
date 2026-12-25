@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import base64
 import concurrent.futures
-import inspect
 import json
 import sqlite3
 from contextvars import ContextVar
@@ -34,9 +33,6 @@ from src import (
 )
 from src.audio_engine import AudioEngine
 from src.db import PipelineDatabase
-from src.review_evidence import ReviewEvidence
-from src.review_panel import ReviewPanel
-from src.telegram_bot import PublishReceipt, TelegramApprovalBot
 
 
 class _TinySchema(BaseModel):
@@ -572,191 +568,6 @@ def test_stage_map_and_single_summary_function(tmp_path):
     }
     assert summary["total_usd"] == pytest.approx(0.56)
     assert summary["tts_characters"] == 1000
-
-
-def test_telegram_review_card_v2_panel_receipt_and_history_show_cost_line(db, tmp_path, monkeypatch):
-    """Stubbed run renders its cost line on review card, V2 card, clean-chat panel, receipt and History."""
-    topics = db.list_all_topics()
-    topic_id = topics[0]["id"]
-    run_id = "run_ui_cost_1"
-    run_dir = tmp_path / "output" / run_id
-    run_dir.mkdir(parents=True)
-    monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path / "output", raising=False)
-    master = run_dir / "master.mp4"
-    cover = run_dir / "thumbnail_cover.jpg"
-    master.write_bytes(b"mp4")
-    Image.new("RGB", (180, 320), (30, 30, 30)).save(cover)
-
-    release = {
-        "dry_run": True,
-        "checks": [{"name": "duration", "status": "pass", "detail": "Measured 45.0s"}],
-    }
-    (run_dir / "release_report.json").write_text(json.dumps(release), encoding="utf-8")
-    (run_dir / "voice.json").write_text(
-        json.dumps({"provider": "elevenlabs", "tier": "creator", "licensed": True}),
-        encoding="utf-8",
-    )
-    payload = {
-        "topic_id": topic_id,
-        "title": "The Antikythera Mechanism",
-        "hook_sentence": "Bronze gears mapped the skies two millennia ago.",
-        "narration_script": "Bronze gears mapped the skies. Divers pulled them from a wreck.",
-        "word_count": 11,
-        "origin": "claude",
-        "caption": "Bronze gears from an ancient wreck.",
-        "first_comment": "Which detail stood out most?",
-        "hashtags": ["#history"],
-        "fact_audits": [{"claim": "Recovered in 1901", "verdict": "verified"}],
-        "consensus_confidence": 95,
-    }
-    db.create_run(run_id, topic_id)
-    db.update_run(
-        run_id,
-        "published",
-        master_video_path=str(master),
-        thumbnail_cover_path=str(cover),
-        script_payload=payload,
-    )
-    with run_cost.run_context(run_id):
-        db.record_llm_usage("claude-sonnet-4-6", 1000, 400, 0, 0.18, task="script_writing")
-        db.record_llm_usage("claude-haiku-4-5", 300, 100, 0, 0.05, task="trace_check")
-        db.record_media_usage("elevenlabs", "narration.wav", 0.08, stage="voice", units=1000)
-        db.record_media_usage("kling-3.0", "motion_00.mp4", 0.11, stage="motion")
-
-    expected_cost = run_cost.format_run_cost_line(db, run_id)
-    expected_plain = "$0.42 (writer $0.18, checks $0.05, voice $0.08 list est., motion $0.11)"
-    assert expected_cost == f"💳 <b>This run:</b> {expected_plain}"
-    assert not telegram_ui.too_packed(expected_cost)
-    screens_before = set(telegram_ui.SCREENS)
-
-    # 1. Live Review Card (no test-only db= parameter on format_card_text; send_review_card injects cost line)
-    assert "db" not in inspect.signature(TelegramApprovalBot.format_card_text).parameters
-    live_card = TelegramApprovalBot.format_card_text(
-        {**payload, "_run_cost_line": expected_cost}, run_id, release=release
-    )
-    assert expected_cost in live_card
-    assert len(live_card) <= 4096
-
-    from src.telegram_state import put as put_tg_state
-    from src.telegram_state import review_fingerprint
-
-    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
-    sent_live_cards: list[str] = []
-
-    def fake_api(method, **kwargs):
-        if method == "sendMessage":
-            sent_live_cards.append(str((kwargs.get("data") or {}).get("text") or ""))
-        return {"message_id": 41}
-
-    monkeypatch.setattr(bot, "_api", fake_api)
-    put_tg_state(db, "review-media", run_id, review_fingerprint(db, run_id))
-    assert bot.send_review_card(run_id, payload, release=release) == 41
-    assert sent_live_cards and expected_cost in sent_live_cards[0]
-
-    # 2. V2 Rich Review Card (shown once in Run details "Cost" row, not duplicated in body)
-    monkeypatch.setattr(bot, "_api", lambda *a, **k: {"message_id": 1})
-    blocks = bot._build_review_rich_blocks(
-        run_id,
-        payload,
-        release,
-        blocked=False,
-        posted={
-            "copy": {"reel.caption": payload["caption"], "reel.first_comment": payload["first_comment"]},
-            "hashtags": ["#history"],
-            "posting": "dry_run",
-            "shorts": False,
-            "ai_label": False,
-            "ai_label_reason": "no AI visual",
-        },
-        run_dir=run_dir,
-    )
-    v2_json = json.dumps(blocks, ensure_ascii=False)
-    assert v2_json.count(expected_plain) == 1
-    assert "💳 This run:" not in v2_json
-    details_table = next(b for b in blocks if b.get("summary") == "Run details")["blocks"][0]["cells"]
-    details_map = {r[0]["text"]["text"]: r[1]["text"] for r in details_table}
-    assert details_map["Cost"] == expected_plain
-    for b in blocks:
-        if b.get("type") == "buttons":
-            for btn in b["buttons"]:
-                assert len(btn["text"]) <= telegram_ui.BUTTON_LIMIT
-
-    # 3. Clean-chat Review Panel
-    panel = ReviewPanel(bot)
-    panel_text, panel_rows, _ = panel._summary(
-        {"run": run_id, "tab": "sum"},
-        1,
-        1,
-        db.run_key(run_id),
-        "The Antikythera Mechanism",
-        payload,
-        ReviewEvidence(release, {}, []),   # TG G1: the panel takes the review's evidence (report, posted, blockers)
-        {},
-        [],
-        "",
-    )
-    assert expected_cost in panel_text
-    assert len(panel_text) <= 1024
-    for row in panel_rows:
-        for btn in row:
-            assert len(btn["text"]) <= telegram_ui.BUTTON_LIMIT
-
-    # 4. Publish Receipt (V1/V2 edited receipt card + Clean-chat posted receipt + fallback stamp)
-    receipt_edits: list[str] = []
-    notify_texts: list[tuple[str, str | None]] = []
-    stub_bot = SimpleNamespace(
-        db=db,
-        notify=lambda text, **k: notify_texts.append((text, k.get("key"))) or 55,
-        edit_message_text=lambda mid, text, **k: receipt_edits.append(text),
-    )
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
-    receipt = PublishReceipt(
-        stub_bot,
-        run_id,
-        "The Antikythera Mechanism",
-        platforms=["instagram", "facebook"],
-        initial={"instagram": {"status": "live"}, "facebook": {"status": "live"}},
-    )
-    receipt.finalize()
-    assert expected_cost in receipt_edits[-1]
-
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    clean_receipt = PublishReceipt(
-        stub_bot,
-        run_id,
-        "The Antikythera Mechanism",
-        platforms=["instagram", "facebook"],
-        initial={"instagram": {"status": "live"}, "facebook": {"status": "live"}},
-    )
-    clean_receipt.finalize()
-    clean_posted = [t for t, key in notify_texts if key == f"posted:{run_id}"]
-    assert clean_posted and expected_cost in clean_posted[-1]
-
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
-    edited_stamps: list[str] = []
-    monkeypatch.setattr(bot, "show_dashboard", lambda **k: False)
-    monkeypatch.setattr(bot, "edit_message_text", lambda mid, text, **k: edited_stamps.append(text) or True)
-    db.record_approval(run_id, topic_id, 999)
-    assert bot.stamp_review_outcome(run_id, "✅ Posted to Instagram")
-    assert expected_cost in edited_stamps[-1]
-
-    # 5. History list + History details
-    hist_text, hist_buttons = control.review_history(db)
-    assert expected_cost in hist_text
-    for line in hist_text.splitlines():
-        assert not telegram_ui.too_packed(line), line
-    for row in hist_buttons:
-        for btn in row:
-            assert len(btn["text"]) <= telegram_ui.BUTTON_LIMIT
-
-    detail_text, detail_buttons = control.history_details(db, db.run_key(run_id))
-    assert expected_cost in detail_text
-    for row in detail_buttons:
-        for btn in row:
-            assert len(btn["text"]) <= telegram_ui.BUTTON_LIMIT
-
-    # House rule: no new screens introduced
-    assert set(telegram_ui.SCREENS) == screens_before
 
 
 def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):

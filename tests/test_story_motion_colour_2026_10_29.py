@@ -16,7 +16,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src import colour_balance as cb, graphic_match, motion, provider_status, scene_planner, script_engine
+from src import colour_balance as cb
+from src import graphic_match, motion, provider_status, scene_planner, script_engine
 from src.lineage import record_graphic, source_chain
 from src.models import ScriptPackage
 
@@ -391,6 +392,7 @@ def test_a_broken_photo_is_used_as_it_is(tmp_path):
 
 def test_every_prepared_still_is_balanced():
     import inspect
+
     import main
     assert "colour_balance.balanced(ensure_resolution(path))" in inspect.getsource(main.prepared_still)
     src = inspect.getsource(main.PipelineCoordinator._prepare_images)
@@ -459,7 +461,7 @@ def test_a_take_outside_the_band_is_kept_for_the_next_step_and_the_metric_record
     # B1209-L1: a short take is no longer read again as it is (ElevenLabs is seeded: same text, same length); the
     # voice stage extends its script (main._extend_short_take, tests/test_b1209_short_take_2026_12_09.py)
     import main
-    from src import config, improve
+    from src import improve
     found = []
     monkeypatch.setattr(improve, "note", lambda klass, detail, source="pipeline": found.append((klass, detail)))
     assert [script_engine.take_band(s) for s in (40.0, 47.0, 53.0, 56.0)] == ["short", "inside", "long", "over"]
@@ -538,6 +540,7 @@ def test_the_filler_graphic_is_not_placed_once_the_checks_stopped(tmp_path, judg
 def test_the_picture_side_search_has_a_time_budget(monkeypatch, tmp_path):
     import inspect
     import time
+
     import main
     from src import beat_images, prevoice_lines
     assert prevoice_lines.SEARCH_SECONDS <= 180

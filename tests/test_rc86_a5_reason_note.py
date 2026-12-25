@@ -56,7 +56,7 @@ def _stored(db, run_id):
 
 @pytest.mark.parametrize(("verb", "chip", "decision", "reason", "toast"), [
     ("Reject", "Facts or wording", "rejected", "facts", "Rejected (Facts or wording)"),
-    ("Regenerate", "Hook / story", "regenerate", "hook", "New version started (Hook / story)"),
+    ("New version", "Hook / story", "regenerate", "hook", "New version started (Hook / story)"),
 ])
 def test_a_note_typed_at_the_reason_step_is_kept_shown_and_saved_with_the_reason(db, tmp_path, monkeypatch, verb,
                                                                                   chip, decision, reason, toast):
@@ -77,10 +77,10 @@ def test_a_note_typed_at_the_reason_step_is_kept_shown_and_saved_with_the_reason
 
 
 def test_a_reply_to_the_panel_at_the_reason_step_is_the_note_not_a_question(db, tmp_path, monkeypatch):
-    bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "reply", "Regenerate")
+    bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "reply", "New version")
     asked = say(bot, NOTE, reply_to={"message_id": mid, "caption": "🎬 Review 1 of 1"})
     assert asked == [] and f"📝 Note kept: “{NOTE}”" in caption(fake, mid)
-    assert tap(bot, callback_for(fake, mid, "Redo without a note"), mid) == "regenerate"
+    assert tap(bot, callback_for(fake, mid, "Same again, no reason"), mid) == "regenerate"
     assert _stored(db, "reply") == {"reason": "other", "text": NOTE, "decision": "regenerate"}
     assert answers(fake)[-1] == "New version started (your note is kept)"
 
@@ -100,18 +100,18 @@ def test_keep_it_drops_the_note_and_says_so_and_text_with_no_reason_step_is_stil
                                                                                             monkeypatch):
     bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "keep", "Reject")
     say(bot, NOTE)
-    tap(bot, callback_for(fake, mid, "← Keep it"), mid)
+    tap(bot, callback_for(fake, mid, "← Keep it as it is"), mid)
     assert answers(fake)[-1] == "Kept. Your note was dropped."
     tap(bot, f"rvr:{key}", mid)
     assert "Note kept" not in caption(fake, mid)
-    tap(bot, callback_for(fake, mid, "← Keep it"), mid)
+    tap(bot, callback_for(fake, mid, "← Keep it as it is"), mid)
     assert answers(fake)[-1] == "Kept"
     say(bot, "hello", 903)                                               # no reason step: as before
     assert any(UNANSWERED in t for t in _texts(fake)) and db.get_approval("keep")["decision"] == "pending"
 
 
-@pytest.mark.parametrize(("verb", "choice"), [("Reject", "Facts or wording"), ("Regenerate", "Redo without a note"),
-                                              ("Regenerate", "Voice")])
+@pytest.mark.parametrize(("verb", "choice"), [("Reject", "Facts or wording"), ("New version", "Same again, no reason"),
+                                              ("New version", "Voice")])
 @pytest.mark.parametrize("restored", [False, True], ids=["still drawn", "restored by the clock"])
 def test_a_reason_tapped_after_the_five_minutes_says_the_prompt_timed_out(db, tmp_path, monkeypatch, verb, choice,
                                                                          restored):
@@ -122,14 +122,14 @@ def test_a_reason_tapped_after_the_five_minutes_says_the_prompt_timed_out(db, tm
     if restored:
         bot.review.tick()
     assert tap(bot, delayed, mid) is None
-    assert answers(fake)[-1] == f"That prompt timed out, so nothing was done. Tap {verb} again."
+    assert answers(fake)[-1] == f"That page timed out, so nothing was done. Tap {verb} again."
     assert db.get_approval("late")["decision"] == "pending" and _stored(db, "late") is None
     assert approve_of(fake, mid)          # the Summary is back, with the way to reopen
-    assert verb in [b for row in labels(fake, mid) for b in row]
+    assert any(verb in b for row in labels(fake, mid) for b in row)
 
 
 def test_a_note_outlives_the_timeout_and_the_panel_says_it_is_kept(db, tmp_path, monkeypatch):
-    bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "wait", "Regenerate")
+    bot, fake, mid, key = _open(db, tmp_path, monkeypatch, "wait", "New version")
     start = bot.review.clock()
     now = [start + 200]
     monkeypatch.setattr(bot.review, "clock", lambda: now[0])
@@ -140,9 +140,9 @@ def test_a_note_outlives_the_timeout_and_the_panel_says_it_is_kept(db, tmp_path,
     late = callback_for(fake, mid, "Voice")
     now[0] = start + 200 + 301
     bot.review.tick()
-    assert "<i>That prompt timed out. Tap Regenerate again: your note is kept.</i>" in caption(fake, mid)
+    assert "That page timed out. Tap New version again: your note is kept." in caption(fake, mid)
     tap(bot, late, mid)
-    assert answers(fake)[-1] == "That prompt timed out, so nothing was done. Tap Regenerate again. Your note is kept."
+    assert answers(fake)[-1] == "That page timed out, so nothing was done. Tap New version again. Your note is kept."
     tap(bot, f"rvg:{key}", mid)
     assert f"📝 Note kept: “{NOTE}”" in caption(fake, mid)
     assert tap(bot, callback_for(fake, mid, "Voice"), mid) == "regenerate"

@@ -9,11 +9,9 @@
     the 27 px 9:16 floor).
 """
 import numpy as np
-import pytest
 
 from src import graphics
 from tests import geo_truth
-
 
 
 # ---------------------------------------------------------------------------------------------- (a) rule 4

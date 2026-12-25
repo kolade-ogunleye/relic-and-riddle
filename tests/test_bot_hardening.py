@@ -6,6 +6,7 @@ import time
 
 from src import motion
 from src.telegram_bot import TelegramApprovalBot
+from tests.telegram_stand_in import card_text
 
 BLOCKED_POLL_SECONDS = 60.0   # how long a command waits for its poll to return: only a blocked poller uses it up
 
@@ -30,14 +31,14 @@ def test_review_card_shows_the_release_gates_measurements_not_a_fixed_claim():
         {"name": "loudness", "status": "pass", "detail": {"integrated_lufs": -14.2, "true_peak_dbtp": -1.8}},
         {"name": "sync_drift", "status": "pass", "detail": "Measured 6.7ms audio/video duration drift"},
         {"name": "asset_rights", "status": "needs_review", "detail": ["C:/x/motion/motion_01.mp4"]}]}
-    card = TelegramApprovalBot.format_card_text({"title": "T"}, "run_x", release=report)
-    assert "42.3 s" in card and "-14.2 LUFS" in card and "A/V drift 7 ms" in card
+    card = card_text({"title": "T"}, "run_x", release=report)
+    assert "42 s" in card and "3 of 4 checks passed" in card
     # the rights hold is still shown, its file named as the operator knows it (rc87 ai-label F2: asset_names says
     # "AI motion clip N" for motion_NN.mp4), never by a host path or a file name
-    assert "<b>Release gate:</b> blocked" in card
-    assert "asset_rights: AI motion clip 1" in card and "C:/x/motion" not in card and "motion_01" not in card
+    assert "Cannot be approved yet" in card
+    assert "Photo rights: AI motion clip 1" in card and "C:/x/motion" not in card and "motion_01" not in card
     assert "Balanced Sub-Bass" not in card
-    assert "<b>Release gate:</b> <i>unavailable</i>" in TelegramApprovalBot.format_card_text({"title": "T"}, "run_x")
+    assert "the checks did not finish" in card_text({"title": "T"}, "run_x")
 
 
 def test_taps_made_while_down_are_applied_and_stale_commands_are_not(db, monkeypatch):
@@ -126,6 +127,7 @@ def test_progress_of_a_finished_run_is_not_kept_alive(db):
 
 def test_done_closes_a_card_and_navigation_keeps_its_buttons(db, monkeypatch):
     import json as _json
+
     from src.control import make_command_handler
     upd = [{"update_id": 1, "callback_query": {"id": "q", "data": "done:", "from": {"id": 555},
                                                "message": {"chat": {"id": 555}, "message_id": 41}}}]
@@ -171,6 +173,7 @@ def test_cli_reject_records_its_reason_and_closes_the_telegram_card(db, monkeypa
 
 def test_progress_eta_uses_how_long_recent_runs_took(monkeypatch, tmp_path):
     import json as _json
+
     from src import telegram_bot
     run = tmp_path / "run_x"
     run.mkdir()
@@ -198,6 +201,7 @@ def test_a_regeneration_is_estimated_from_past_regenerations(monkeypatch, tmp_pa
     """Self-audit, production 2026-10-26: a regeneration that kept its voice and music took 10 min and was
     promised ~27 min, judged by full runs. Each kind is now judged by its own kind."""
     import json as _json
+
     from src import telegram_bot
     full, regen = tmp_path / "run_full", tmp_path / "run_regen"
     full.mkdir(), regen.mkdir()

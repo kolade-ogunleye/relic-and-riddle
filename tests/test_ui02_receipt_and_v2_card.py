@@ -8,8 +8,6 @@ card fails (the video kept), an Undo that never reopens a decision already acted
 become a decision with the flag off, the expired-card sweep that runs, and improve.REASONS as the reject reasons.
 """
 import json
-import logging
-import re
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from src import config, telegram_bot
+from src import config
 from src.telegram_bot import PublishReceipt, TelegramApprovalBot
 from src.telegram_state import initialize, put, review_fingerprint
 
@@ -312,83 +310,6 @@ def _strings(node):
                 yield from _strings(v)
 
 
-def test_v2_card_from_a_real_run_shows_only_values_traceable_to_its_files(db, tmp_path, monkeypatch):
-    from src import publishable
-    from src.release import check_problems
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    bot, _ = offline_bot(db, monkeypatch)
-    root, payload, report = fixture_run(db, tmp_path, monkeypatch)
-    run_id = root.name
-    plan = bot._v2_review_plan(run_id, payload, report, root)
-    blocks, posted = plan["blocks"], plan["posted"]
-    shown = list(_strings(blocks))
-    card = "\n".join(shown)
-    for literal in PLACEHOLDERS:
-        assert literal not in card, literal
-
-    files = {n: (root / n).read_text(encoding="utf-8") for n in ("script_metadata.json", "release_report.json",
-                                                                  "voice.json", "music_selection.json")}
-    measured = float(re.search(r"Measured ([\d.]+)s", next(c["detail"] for c in report["checks"] if c["name"] == "duration"))[1])
-    table = {row[0]["text"]["text"]: row[1]["text"] for row in blocks[next(i for i, b in enumerate(blocks) if b["type"] == "table")]["cells"]}
-    assert table["Length"] == f"{measured:.1f} s"
-    open_checks = [c for c in report["checks"] if c["status"] != "pass"]
-    assert table["Release gate"] == ("⛔ Blocked" if plan["blocked"] else "⚠️ Needs review" if open_checks else "✅ All checks pass")
-    assert blocks[0]["text"] == f"🎬 {posted['copy']['reel.title']}"
-    assert payload["hook_sentence"] in card
-    # the narration, whole and in order, from script_metadata.json
-    script = next(b for b in blocks if b.get("summary", "").startswith("📜 Script"))
-    assert " ".join(p["text"] for p in script["blocks"]) == " ".join(payload["narration_script"].split())
-    assert script["summary"] == f"📜 Script · {measured:.0f} s, {len(payload['narration_script'].split())} words"
-    # each finding is the gate's own words or one of the run's notes
-    findings = next(b for b in blocks if b.get("summary", "").startswith("🔎 Findings"))
-    # (UI-01h: in the review's words, its advice naming the review's own buttons)
-    problems = [p for c in report["checks"] for p in check_problems(c, surface="review")] + [
-        p for c in report["checks"] for p in check_problems(c, "notes", surface="review")]
-    notes = [str(payload[k]) for k in payload if k.endswith("_note") and payload[k]]
-    # ... or the licence table's reading of the run's own voice.json (QF-127: an Azure take saved as "licensed")
-    from src.voice_licence import overclaim_flag
-    voice_flag = overclaim_flag(json.loads(files["voice.json"]))
-    said = [item["blocks"][0]["text"] for item in findings["blocks"][0]["items"]]
-    assert voice_flag and said.count(voice_flag) == 1 and not any("Commercially Licensed" in s for s in said)
-    for text in said:
-        if text == voice_flag:
-            continue
-        assert any(p in text for p in problems) or any(text.split(": ", 1)[-1][:40] in re.sub(r"<[^>]+>", "", n) for n in notes), text
-    # what Approve posts is the record saved for the envelope check (QF-43), from the run's own copy
-    again = publishable.card_record(payload, db, run_dir=root, topic_id=payload["topic_id"], posting=posted["posting"])
-    assert posted["copy"] == again["copy"] and posted["hashtags"] == again["hashtags"]
-    assert posted["copy"]["reel.caption"] in shown and posted["copy"]["reel.first_comment"] in shown
-    assert payload["first_comment"] in posted["copy"]["reel.first_comment"]
-    # run details: who wrote it (script_metadata origin), the voice (voice.json), the music (music_selection.json)
-    details = next(b for b in blocks if b.get("summary") == "Run details")["blocks"][0]["cells"]
-    rows = {r[0]["text"]["text"]: r[1]["text"] for r in details}
-    voice, music = json.loads(files["voice.json"]), json.loads(files["music_selection.json"])
-    assert rows["Voice"] == "Azure Speech · voice not commercially licensed" and voice == {"provider": "azure", "licensed": True}
-    assert rows["Music"] in music["credit"] and music["tracks"][0]["creator"] in rows["Music"]
-    from src.telegram_bot import origin_label
-    assert rows["Written by"] == origin_label(payload["origin"])
-    # every number shown is in the run's files or derived from them (length, word count, counts)
-    derived = {f"{measured:.1f}", f"{measured:.0f}", str(len(payload["narration_script"].split())),
-               str(len(findings["blocks"][0]["items"])), str(len(open_checks))}
-    pool = "\n".join(files.values()) + json.dumps(posted, ensure_ascii=False) + run_id
-    for n in re.findall(r"\d+(?:\.\d+)?", card):
-        assert n in derived or n in pool, n
-
-
-def test_v2_card_value_missing_sends_the_live_card_and_says_why(db, tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    bot, calls = offline_bot(db, monkeypatch)
-    root, payload, report = fixture_run(db, tmp_path, monkeypatch, drop_duration=True)
-    with pytest.raises(telegram_bot.V2CardUnavailable, match="measured no length"):
-        bot._v2_review_plan(root.name, payload, report, root)
-    with caplog.at_level(logging.WARNING):
-        mid = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, root.name)
-    methods = [m for m, _ in calls]
-    assert mid and "sendRichMessage" not in methods and "sendVideo" not in methods
-    assert any("Master review" in (kw.get("data") or {}).get("text", "") for m, kw in calls if m == "sendMessage")
-    assert "V2 review card not used" in caplog.text and "measured no length" in caplog.text
-
-
 def test_v2_rich_card_failure_delivers_the_live_card_and_keeps_the_video(db, tmp_path, monkeypatch):
     """B2: the fallback card refused (review media not recorded) and the video was deleted: no review at all."""
     monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
@@ -452,133 +373,6 @@ def answers(calls):
     return [kw["data"]["text"] for m, kw in calls if m == "answerCallbackQuery"]
 
 
-def test_undo_approval_of_a_published_run_is_refused(db, tmp_path, monkeypatch):
-    """B1: undoappr reset a published run's approval to pending and redrew a dead Approve."""
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    assert bot._handle_callback(tap(f"approve:{key}")) == "approved"
-    bot.drain()
-    db.update_run("v2u", "published")
-    calls.clear()
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) is None
-    assert db.get_approval("v2u")["decision"] == "approved"
-    assert answers(calls) and answers(calls)[0].startswith("Too late to undo")
-    assert not any("approve:" in json.dumps(kw["data"].get("reply_markup", "")) for m, kw in calls)
-
-
-def test_undo_approval_after_the_stated_window_is_refused(db, tmp_path, monkeypatch):
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    old = (datetime.now(UTC) - timedelta(minutes=11)).isoformat()
-    with db._conn() as conn:
-        conn.execute("UPDATE approvals SET decision_timestamp=? WHERE run_id='v2u'", (old,))
-    calls.clear()
-    bot._handle_callback(tap(f"undoappr:{key}", qid="u"))
-    assert db.get_approval("v2u")["decision"] == "approved"
-    assert answers(calls) == ["Too late to undo: 10 minutes have passed."]
-
-
-def test_undo_approval_once_the_worker_claimed_it_is_refused(db, tmp_path, monkeypatch):
-    """The worker's claim (main.undone_before_acting) and the undo are single writes: the claim first, no undo."""
-    import time
-
-    import main
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    monkeypatch.setattr(main, "_undo_clock", lambda: time.time() + 3600)   # the worker's clock: its window has passed
-    assert main.undone_before_acting(db, "v2u", "approved") is False     # claimed, still approved: acted on
-    bot._handle_callback(tap(f"undoappr:{key}", qid="u"))
-    assert db.get_approval("v2u")["decision"] == "approved"
-
-
-def test_undo_before_the_worker_claims_reopens_the_review_and_the_wait_goes_on(db, tmp_path, monkeypatch):
-    import main
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    bot.drain()
-    calls.clear()
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) == "undone"
-    assert db.get_approval("v2u")["decision"] == "pending"
-    assert re.fullmatch(r"Approval undone\. The review is open until [0-9]{2}:[0-9]{2} \S+\.", answers(calls)[0])
-    assert main.undone_before_acting(db, "v2u", "approved") is True      # the wait reads the review again
-
-
-def test_undo_rejection_never_reopens_a_regenerated_run(db, tmp_path, monkeypatch):
-    """B1: undorej reset a regenerate decision already acted on."""
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    assert bot._handle_callback(tap(f"regen:{key}")) == "regenerate"
-    bot.drain()
-    db.update_run("v2u", "regenerate")
-    assert bot._handle_callback(tap(f"undorej:{key}", qid="u")) is None
-    assert db.get_approval("v2u")["decision"] == "regenerate"
-
-
-def test_undo_rejection_after_it_was_settled_is_refused(db, tmp_path, monkeypatch):
-    from tests.test_telegram_cards_v2 import v2_callback
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"reject:{key}"))
-    assert bot._handle_callback(tap(v2_callback(calls, "Pictures"), qid="r")) == "rejected"
-    db.update_run("v2u", "rejected")                     # _settle_decision ran
-    calls.clear()
-    assert bot._handle_callback(tap(f"undorej:{key}", qid="u")) is None
-    assert db.get_approval("v2u")["decision"] == "rejected"
-    assert answers(calls)[0].startswith("Too late to undo: the rejection was acted on")
-
-
-def test_reject_reasons_are_improve_reasons_and_are_recorded(db, tmp_path, monkeypatch):
-    from src import improve
-    from tests.test_telegram_cards_v2 import v2_callback
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    assert bot._handle_callback(tap(f"reject:{key}")) == "reject_prompt"
-    kb = json.loads(next(kw["data"]["reply_markup"] for m, kw in calls if m == "editMessageReplyMarkup"))
-    chips = [b for row in kb["inline_keyboard"] for b in row if b["callback_data"].startswith("rejres:")]
-    assert [(b["callback_data"].rsplit(":", 1)[1], b["text"]) for b in chips] == list(improve.REASONS.items())
-    assert bot._handle_callback(tap(v2_callback(calls, "Pacing / length"), qid="r")) == "rejected"
-    assert improve.operator_feedback(db, "v2u")["reason"] == "pacing"
-    caption = next(kw["data"]["caption"] for m, kw in calls if m == "editMessageCaption")
-    assert "reason: Pacing / length" in caption and "&amp;" not in caption
-    # a chip of the retired set is not a decision
-    bot2, _, key2 = v2_review(db, tmp_path, monkeypatch, "v2r")
-    assert bot2._handle_callback(tap(f"rejres:{key2}:factual", qid="r2")) is None
-    assert db.get_approval("v2r")["decision"] == "pending"
-
-
-def test_keep_it_offers_no_approve_on_a_blocked_version(db, tmp_path, monkeypatch):
-    from src import publishable
-    from tests.test_telegram_cards_v2 import v2_callback
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    gate = {"status": "fail", "checks": [{"name": "duration", "status": "fail"}]}
-    (tmp_path / "v2u" / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
-    publishable.save_record(db, "v2u", publishable.load_record(db, "v2u"), release=gate)
-    bot._handle_callback(tap(f"reject:{key}"))
-    assert bot._handle_callback(tap(v2_callback(calls, "← Keep it"), qid="k")) == "kept"
-    kb = json.loads([kw["data"]["reply_markup"] for m, kw in calls if m == "editMessageReplyMarkup"][-1])
-    assert not any(b["callback_data"].startswith("approve:") for row in kb["inline_keyboard"] for b in row)
-    assert not any(b["callback_data"].startswith("resend:") for row in kb["inline_keyboard"] for b in row)
-
-
-@pytest.mark.parametrize("action", ["keepit", "undoappr", "undorej"])
-def test_v2_buttons_with_the_flag_off_are_never_a_decision(db, tmp_path, monkeypatch, action):
-    """B3: with the flag off, "← Keep it" was recorded as the decision "keep" and failed the run and topic."""
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", False)
-    assert bot._handle_callback(tap(f"{action}:{key}")) is None
-    assert db.get_approval("v2u")["decision"] == "pending"
-    assert db.get_run("v2u")["status"] == "pending_approval"
-
-
-def test_the_expired_card_sweep_runs_and_an_archived_card_is_reaped_once(db, monkeypatch):
-    """B10: the sweep was given the time as max_age_hours and never ran; archived cards were reaped every 6 h."""
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    bot, calls = offline_bot(db, monkeypatch)
-    db.put_telegram_card("temp:chip", 4906, 1, "chip", {"x": 1}, expires_at="2000-01-01T00:00:00+00:00")
-    db.put_telegram_card("review:r", config.TELEGRAM_TOPICS["reviews"], 10, "review_pair",
-                         {"status": "approved", "video_mid": 10, "card_mid": 11})
-    assert bot.reap_decided_reviews(max_hours=0) == 1
-    assert db.get_telegram_card("temp:chip") is None
-    assert bot.reap_decided_reviews(max_hours=0) == 0
-    assert [m for m, _ in calls].count("deleteMessages") == 1
-
-
 def _age_decision(db, run_id, minutes):
     at = (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat()
     with db._conn() as conn:
@@ -586,145 +380,10 @@ def _age_decision(db, run_id, minutes):
     return datetime.fromisoformat(at).timestamp()
 
 
-def test_undo_works_at_minute_nine(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    _age_decision(db, "v2u", 9)
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) == "undone"
-    assert db.get_approval("v2u")["decision"] == "pending"
-
-
-def test_after_the_window_the_worker_claims_removes_the_undo_button_and_undo_is_refused(db, tmp_path, monkeypatch):
-    import main
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    bot.drain()                                    # the approval stamp is drawn first
-    _age_decision(db, "v2u", 10.5)
-    monkeypatch.setattr(main, "_undo_sleep", lambda s: pytest.fail("no wait once the window has passed"))
-    calls.clear()
-    assert main.undone_before_acting(db, "v2u", "approved", bot) is False      # claimed: acted on
-    assert [(m, json.loads(kw["data"]["reply_markup"]), kw["data"]["message_id"]) for m, kw in calls] == [
-        ("editMessageReplyMarkup", {"inline_keyboard": []}, 700)]               # the Undo button is gone
-    calls.clear()
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) is None
-    assert db.get_approval("v2u")["decision"] == "approved"
-    assert answers(calls) == ["Too late to undo: 10 minutes have passed."]
-
-
-def test_the_claim_waits_for_the_window_and_an_undo_inside_it_reopens(db, tmp_path, monkeypatch):
-    import main
-    from src.db import REVIEW_CLAIM_PREFIX
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    decided = _age_decision(db, "v2u", 0)
-    clock = [decided]
-    slept = []
-
-    def sleep(seconds):
-        assert db.get_setting(REVIEW_CLAIM_PREFIX + "v2u") is None          # never claimed inside the window
-        slept.append(seconds)
-        clock[0] += seconds
-
-    monkeypatch.setattr(main, "_undo_clock", lambda: clock[0])
-    monkeypatch.setattr(main, "_undo_sleep", sleep)
-    assert main.undone_before_acting(db, "v2u", "approved", bot) is False      # the window ran out: acted on
-    assert abs(sum(slept) - 600) < 1e-6 and db.get_setting(REVIEW_CLAIM_PREFIX + "v2u")
-    # the same wait with an Undo at minute 5
-    bot2, _, key2 = v2_review(db, tmp_path, monkeypatch, "v2w")
-    bot2._handle_callback(tap(f"approve:{key2}"))
-    decided = _age_decision(db, "v2w", 0)
-    clock[0] = decided
-
-    def sleep_and_undo(seconds):
-        clock[0] += seconds
-        if clock[0] - decided >= 300 and db.get_approval("v2w")["decision"] == "approved":
-            assert bot2._handle_callback(tap(f"undoappr:{key2}", qid="u5")) == "undone"
-
-    monkeypatch.setattr(main, "_undo_sleep", sleep_and_undo)
-    assert main.undone_before_acting(db, "v2w", "approved", bot2) is True       # the wait goes on
-    assert db.get_approval("v2w")["decision"] == "pending" and clock[0] - decided < 310
-
-
-def test_post_now_and_slot_booking_act_once_after_the_window(db, tmp_path, monkeypatch):
-    """Nothing is lost: the worker's act (post now, or booking the slot) runs once, after the window."""
-    import main
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    decided = _age_decision(db, "v2u", 0)
-    clock = [decided]
-    monkeypatch.setattr(main, "_undo_clock", lambda: clock[0])
-    monkeypatch.setattr(main, "_undo_sleep", lambda s: clock.__setitem__(0, clock[0] + s))
-    acted = []
-    bot.wait_for_decision = lambda run_id, seconds, **kw: db.get_approval(run_id)["decision"]
-    me = SimpleNamespace(db=db, telegram_bot=bot, _approval_window=lambda: 60,
-                         REVIEW_ACTED_PREFIX=main.PipelineCoordinator.REVIEW_ACTED_PREFIX)
-    me._refused_for_good = main.PipelineCoordinator._refused_for_good
-    out = main.PipelineCoordinator._decide_review(me, "v2u", lambda d: acted.append((d, clock[0] - decided)) or {"booked": True})
-    assert out == ("approved", {"booked": True}) and acted == [("approved", 600.0)]
-
-
-def test_the_approval_stamp_says_when_it_posts(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    bot.drain()
-    caption = next(kw["data"]["caption"] for m, kw in calls if m == "editMessageCaption")
-    assert re.fullmatch(r"✅ Approved by Op · posts after [0-9]{2}:[0-9]{2} \S+ unless you undo", caption), caption
-    kb = json.loads(next(kw["data"]["reply_markup"] for m, kw in calls if m == "editMessageCaption"))
-    assert kb["inline_keyboard"][0][0]["callback_data"] == f"undoappr:{key}"
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0)       # no window: no Undo offered
-    bot2, calls2, key2 = v2_review(db, tmp_path, monkeypatch, "v2z")
-    bot2._handle_callback(tap(f"approve:{key2}"))
-    bot2.drain()
-    caption = next(kw["data"]["caption"] for m, kw in calls2 if m == "editMessageCaption")
-    assert caption == "✅ Approved by Op · release check and publishing under way"
-    markup = next(kw["data"]["reply_markup"] for m, kw in calls2 if m == "editMessageCaption")
-    assert json.loads(markup) == {"inline_keyboard": []}
-
-
 def test_v2_buttons_are_sentence_case():
     from src.telegram_bot import _v2_review_keyboard
     labels = [b["text"] for row in _v2_review_keyboard("k", False, 0)["inline_keyboard"] for b in row]
     assert labels[0] == "🚀 Approve & post"
-
-
-def test_an_undo_after_the_review_window_closed_reopens_it_with_time_to_decide(db, tmp_path, monkeypatch):
-    """Review 2: approve near the end of the review's window, the window passes, Undo: the restored Approve refused
-    ("Expired/Closed") and the wait timed out. Now the Undo gives the review its time back, Approve works again and
-    the worker acts on it once its own Undo window has passed."""
-    import time
-
-    import main
-    from tests.test_telegram_cards_v2 import v2_callback
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    with db._conn() as conn:
-        conn.execute("UPDATE approvals SET expires_at=? WHERE run_id='v2u'", (time.time() + 30,))   # its last 30 s
-    assert bot._handle_callback(tap(f"approve:{key}")) == "approved"
-    bot.drain()
-    with db._conn() as conn:
-        conn.execute("UPDATE approvals SET expires_at=? WHERE run_id='v2u'", (time.time() - 1,))    # the window passed
-    calls.clear()
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) == "undone"
-    expires = db.get_approval("v2u")["expires_at"]
-    assert expires >= time.time() + 600 - 5                       # at least REVIEW_UNDO_MINUTES to decide again
-    assert re.fullmatch(r"Approval undone\. The review is open until [0-9]{2}:[0-9]{2} \S+\.", answers(calls)[0])
-    assert bot._handle_callback(tap(v2_callback(calls, "🚀 Approve & post"), qid="a2")) == "approved"
-    decided = datetime.fromisoformat(db.get_approval("v2u")["decision_timestamp"]).timestamp()
-    clock = [decided]
-    monkeypatch.setattr(main, "_undo_clock", lambda: clock[0])
-    monkeypatch.setattr(main, "_undo_sleep", lambda s: clock.__setitem__(0, clock[0] + s))
-    bot.wait_for_decision = lambda run_id, seconds, **kw: db.get_approval(run_id)["decision"]
-    me = SimpleNamespace(db=db, telegram_bot=bot, _approval_window=lambda: 60,
-                         REVIEW_ACTED_PREFIX=main.PipelineCoordinator.REVIEW_ACTED_PREFIX)
-    me._refused_for_good = main.PipelineCoordinator._refused_for_good
-    acted = []
-    out = main.PipelineCoordinator._decide_review(me, "v2u", lambda d: acted.append(d) or {"published": True})
-    assert out == ("approved", {"published": True}) and acted == ["approved"]   # it posts
 
 
 def test_the_wait_follows_the_time_an_undo_gave_back(db, tmp_path, monkeypatch):
@@ -795,18 +454,6 @@ def test_an_approval_in_the_last_minute_of_the_window_keeps_its_slot(db, deliver
     assert datetime.fromisoformat(reel[0]["due_at"]) == slot
 
 
-def test_a_stale_undo_with_the_window_off_says_so(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot._handle_callback(tap(f"approve:{key}"))
-    bot.drain()
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0)
-    calls.clear()
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) is None
-    assert answers(calls) == ["Nothing was undone: Undo is turned off."]
-    assert db.get_approval("v2u")["decision"] == "approved"
-
-
 # ---------------------------------------------------------------------------------------------- review 3: a re-sent card
 def _wait_clock(monkeypatch, on_sleep=None, limit=7200):
     """wait_for_decision on a clock of its own: each poll's sleep moves it on (no real waiting). Returns the clock;
@@ -828,22 +475,6 @@ def _wait_clock(monkeypatch, on_sleep=None, limit=7200):
     return clock
 
 
-def _undone_review(db, tmp_path, monkeypatch, window=120):
-    """A V2 review whose wait had narrowed it to an hour, approved and then undone on its card."""
-    import time
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    bot.approval_window = lambda: window
-    bot.background_polling = True
-    monkeypatch.setattr(bot, "cleanup_transient_messages", lambda: None)
-    with db._conn() as conn:
-        conn.execute("UPDATE approvals SET expires_at=? WHERE run_id='v2u'", (time.time() + 3600,))
-    assert bot._handle_callback(tap(f"approve:{key}")) == "approved"
-    bot.drain()
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) == "undone"
-    return bot, calls, key
-
-
 def _redeliver(db, bot, how):
     """The card delivered again after the Undo: a Resend (request_approval) or Edit text's fresh card (edit_copy):
     both send it with send_approval_request, Edit text after committing the new copy (commit_review_copy)."""
@@ -855,57 +486,6 @@ def _redeliver(db, bot, how):
     bot.send_approval_request(Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]), payload, "v2u")
 
 
-@pytest.mark.parametrize("how", ["resend", "edit"])
-def test_a_card_resent_after_an_undo_waits_its_own_window_not_a_day(db, tmp_path, monkeypatch, how):
-    """Review 3: after an Undo, any new delivery (record_approval: a 24 h placeholder) left decided_by "undone", so
-    the next wait kept the placeholder and the review wait (and the production lock) could run for 24 h."""
-    from src.db import UNDONE_BY
-    bot, _calls, _key = _undone_review(db, tmp_path, monkeypatch)
-    _redeliver(db, bot, how)
-    assert db.get_approval("v2u")["decided_by"] != UNDONE_BY        # the new card ends what the Undo gave back
-    clock = _wait_clock(monkeypatch)
-    assert bot.wait_for_decision("v2u", timeout_seconds=120, poll_interval=5) == "timeout"
-    assert 115 <= clock["dt"] <= 125                                  # its own window
-    assert db.get_approval("v2u")["expires_at"] <= clock["t0"] + 121  # and the expiry is narrowed back to it
-
-
-@pytest.mark.parametrize("how", ["resend", "edit"])
-def test_a_card_resent_during_the_wait_after_an_undo_ends_when_the_undo_and_the_new_window_do(
-        db, tmp_path, monkeypatch, how):
-    """The wait after the Undo is running when the card is re-sent: it keeps the time the Undo gave back (10 min,
-    the Undo window) and the re-sent card's own window, not the delivery's 24 h placeholder."""
-    bot, _calls, _key = _undone_review(db, tmp_path, monkeypatch)
-    given = db.get_approval("v2u")["expires_at"]
-
-    def resend_once(clock):
-        if clock["sleeps"] == 3:
-            _redeliver(db, bot, how)
-
-    clock = _wait_clock(monkeypatch, resend_once)
-    assert bot.wait_for_decision("v2u", timeout_seconds=120, poll_interval=5) == "timeout"
-    assert abs(clock["t0"] + clock["dt"] - given) <= 6               # the Undo's time is kept, and no more
-    assert 595 <= clock["dt"] <= 606
-
-
-def test_an_undo_gives_back_at_most_the_review_window(db, tmp_path, monkeypatch):
-    """Review 3: a decision before any wait narrowed the delivery's 24 h placeholder: the Undo gave back about 24 h.
-    It gives back at most the review window (the coordinator's approval window, else APPROVAL_TIMEOUT_SECONDS)."""
-    import time
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
-    bot, _calls, key = v2_review(db, tmp_path, monkeypatch)
-    assert db.get_approval("v2u")["expires_at"] > time.time() + 86000   # the delivery's placeholder, not narrowed
-    bot.approval_window = lambda: 1200
-    assert bot._handle_callback(tap(f"approve:{key}")) == "approved"
-    assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) == "undone"
-    assert time.time() + 1190 <= db.get_approval("v2u")["expires_at"] <= time.time() + 1201
-    # without the coordinator's sizer: the configured timeout caps it, and never less than the Undo window
-    bot2, _c, key2 = v2_review(db, tmp_path, monkeypatch, "v2v")
-    monkeypatch.setattr(telegram_bot, "APPROVAL_TIMEOUT_SECONDS", 300)
-    assert bot2._handle_callback(tap(f"approve:{key2}")) == "approved"
-    assert bot2._handle_callback(tap(f"undoappr:{key2}", qid="u2")) == "undone"
-    assert time.time() + 590 <= db.get_approval("v2v")["expires_at"] <= time.time() + 601
-
-
 @pytest.mark.parametrize(("raw", "minutes"), [("10", 10.0), ("15", 15.0), ("20", 20.0), ("60", 20.0), ("240", 20.0),
                                               ("0", 0.0), ("-5", 0.0)])
 def test_review_undo_minutes_is_held_at_20(raw, minutes):
@@ -915,36 +495,3 @@ def test_review_undo_minutes_is_held_at_20(raw, minutes):
 
 
 # ------------------------------------------------------------------ QF-65a's AI label on the V2 card (port onto UI-02)
-@pytest.mark.parametrize("scene, on", [("photo", False), ("illustration", True)])
-def test_v2_card_states_the_ai_label_the_media_approve_posts_decide(db, tmp_path, monkeypatch, scene, on):
-    """The V2 card's record is the one the envelope keeps (QF-43, QF-65a): its AI label comes from the run's master and
-    cover, as on the live card, never "no readable media record" for a run that has one; the card states it whole
-    with what Approve posts."""
-    from src import publishable
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
-    monkeypatch.setattr(config, "META_IS_AI_GENERATED", False)
-    bot, _ = offline_bot(db, monkeypatch)
-    root, payload, report = fixture_run(db, tmp_path, monkeypatch)
-    pool = tmp_path / "assets" / "topic"
-    pool.mkdir(parents=True)
-    Image.new("RGB", (8, 8), "gray").save(pool / "01_commons.jpg")
-    (pool / "credits.json").write_text(json.dumps({"images": [{"file": "01_commons.jpg", "license": "CC0"}]}),
-                                       encoding="utf-8")
-    shown_media = pool / "01_commons.jpg" if scene == "photo" else root / "gap_gen_beat02.jpg"
-    if scene == "illustration":
-        Image.new("RGB", (8, 8), "red").save(shown_media)
-    (root / "master.composition.json").write_text(json.dumps({"scenes": [str(shown_media)]}), encoding="utf-8")
-    (root / "still_layout.json").write_text(json.dumps({"thumbnail_cover.jpg": {"recipe": {"hero": str(pool / "01_commons.jpg")}}}),
-                                            encoding="utf-8")
-    payload = {k: v for k, v in payload.items() if k != "picture_fit"}
-
-    plan = bot._v2_review_plan(root.name, payload, report, root)
-    posted = plan["posted"]
-    live = publishable.card_record(payload, db, run_dir=root, topic_id=payload["topic_id"], posting=posted["posting"],
-                                   master=root / "master.mp4", cover=root / "thumbnail_cover.jpg")
-    assert posted["ai_label"] == live["ai_label"] and posted["ai_label"]["on"] is on
-    assert "no readable media record for the video" not in posted["ai_label"]["reasons"]
-    posts = next(b for b in plan["blocks"] if b.get("summary") == "📤 What Approve posts")
-    line = [s for s in _strings(posts) if s.startswith("🤖 AI transparency:")]
-    assert line == [telegram_bot._plain(telegram_bot._ai_label_line(posted))]
-    assert ("AI label on" in line[0] and "gap_gen_beat02.jpg" in line[0]) if on else "no AI label" in line[0]

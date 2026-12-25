@@ -498,8 +498,10 @@ def test_qf191_before_booking_the_undo_deadline_shown_is_the_one_enforced(db, mo
 
     from src import publishable
     from src import telegram_bot as tb
-    from tests.test_ui01e_review_panel import a_review, deliver as deliver_review, items, make_bot as review_bot, tap \
-        as review_tap
+    from tests.test_ui01e_review_panel import a_review, items
+    from tests.test_ui01e_review_panel import deliver as deliver_review
+    from tests.test_ui01e_review_panel import make_bot as review_bot
+    from tests.test_ui01e_review_panel import tap as review_tap
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
     bot, _ = review_bot(db, monkeypatch)
     import tempfile
@@ -550,7 +552,9 @@ def test_qf192_with_the_dashboard_unavailable_the_resend_item_stays_open_with_ze
 
 def test_qf192_a_resend_item_closes_only_once_the_resend_is_acknowledged(db, tmp_path, monkeypatch):
     from src import notifications as notes
-    from tests.test_ui01e_review_panel import a_review, deliver as deliver_review, make_bot as review_bot
+    from tests.test_ui01e_review_panel import a_review
+    from tests.test_ui01e_review_panel import deliver as deliver_review
+    from tests.test_ui01e_review_panel import make_bot as review_bot
     bot, fake = review_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "rl")
     item, ref = _resend_item(db, bot, "rl")
@@ -644,26 +648,23 @@ def _request_approval(db, bot, root, monkeypatch):
     return main.PipelineCoordinator.request_approval(coordinator, "rs", resend=True), waited
 
 
-@pytest.mark.parametrize("failure", ["raises", "no message id"])
-def test_f4_an_undelivered_resend_starts_no_wait_and_a_delivered_one_does(db, tmp_path, monkeypatch, failure):
+def test_f4_an_undelivered_resend_starts_no_wait_and_a_delivered_one_does(db, tmp_path, monkeypatch):
     from src import notifications as notes
-    from tests.test_ui01e_review_panel import a_review, make_bot as review_bot
+    from tests.test_ui01e_review_panel import a_review
+    from tests.test_ui01e_review_panel import make_bot as review_bot
     bot, _fake = review_bot(db, monkeypatch)
     root, _payload = a_review(db, tmp_path, monkeypatch, "rs")
     reminders = []
     monkeypatch.setattr(bot.review, "remind", lambda *a, **k: reminders.append(a))
-    real_call = bot.review._call
-    if failure == "raises":
-        monkeypatch.setattr(bot.review, "_call", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("files=None")))
-    else:
-        monkeypatch.setattr(bot.review, "_call", lambda *a, **k: {"ok": True})
+    real = bot.review.deliver
+    monkeypatch.setattr(bot.review, "deliver", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("files=None")))
     result, waited = _request_approval(db, bot, root, monkeypatch)
     assert waited == [] and result.get("undelivered") and reminders == []
     lost = [i for i in notes.open_items(db) if i["dedupe_key"].endswith(":rs")]
     assert [i["dedupe_key"] for i in lost] == ["undelivered:rs"]
     assert [a["callback_data"] for a in lost[0]["actions"]] == [f"resend:{db.run_key('rs')}"]
     assert not [i for i in notes.open_items(db) if "timed out" in (i.get("title") or "").lower()]
-    monkeypatch.setattr(bot.review, "_call", real_call)               # the next Resend gets through
+    monkeypatch.setattr(bot.review, "deliver", real)               # the next Resend gets through
     result, waited = _request_approval(db, bot, root, monkeypatch)
     assert waited == ["rs"] and not notes.has_open(db, "undelivered:rs")
 

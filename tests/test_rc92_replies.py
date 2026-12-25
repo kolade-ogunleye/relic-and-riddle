@@ -8,16 +8,19 @@ import time
 
 import pytest
 
-from src import config, control, notifications as notes
+from src import config, control
+from src import notifications as notes
 from src.telegram_layout import panel_ids
 from tests.test_tg_g4_fix import SyncPool
 from tests.test_ui01e_review_panel import (
     a_review,
     caption,
-    clean_chat as clean_chat,
     deliver,
     make_bot,
     tap,
+)
+from tests.test_ui01e_review_panel import (
+    clean_chat as clean_chat,
 )
 
 

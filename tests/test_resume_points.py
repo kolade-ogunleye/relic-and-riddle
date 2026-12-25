@@ -1,7 +1,6 @@
 """When a failed run is made again in place (operator, 2026-10-25): from a fact-checked script onward, saying
 what it keeps; before that, the topic is rendered again. The Claude standby tries Opus twice, then Sonnet once."""
 import json
-from types import SimpleNamespace
 
 import anthropic
 import httpx
@@ -120,8 +119,8 @@ def test_a_kept_script_must_pass_todays_checks(db, tmp_path, monkeypatch, curate
     saved = dict(curated_payload, guardrail_passed=True)
     (prev / "verified_script.json").write_text(json.dumps(saved), encoding="utf-8")
     monkeypatch.setattr(c, "_previous_run_dir", lambda: prev, raising=False)
-    from src.script_engine import validate_structure
     from src.models import ScriptPackage
+    from src.script_engine import validate_structure
     assert not validate_structure(ScriptPackage.model_validate(saved))              # the fixture passes today
     assert c._script_from_previous({"reason": "pictures", "from_run": "run_prev"}) == saved
     words = saved["narration_script"].split(". ")

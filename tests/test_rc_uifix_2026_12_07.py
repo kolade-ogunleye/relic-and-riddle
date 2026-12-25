@@ -12,10 +12,10 @@ from test_daemon_wiring import FakeScheduler
 from test_ui01e_review_panel import (
     a_review,
     caption,
+    card,
     deliver,
     make_bot,
     rows,
-    tap,
 )
 
 import main
@@ -62,10 +62,9 @@ def poll(bot, update, handler):
 
 def press(bot, data, mid, handler, qid):
     """A tap on message `mid` as Telegram sends it: the message carries its photo or video when it has one."""
-    shown = getattr(bot._api, "messages", {}).get(mid) or {}
-    media = shown.get("media") or {}
-    kind = (media.get("type") if isinstance(media, dict) else None) or {"sendPhoto": "photo", "sendVideo": "video"}.get(
-        shown.get("kind"))
+    from src import telegram_bot
+    shown = telegram_bot._post.__self__.messages.get(mid) or {}
+    kind = next((k for k in ("video", "photo") if shown.get(k)), None)
     message = {"message_id": mid, "chat": {"id": 100}, **({kind: [{"file_id": "f"}]} if kind else {})}
     poll(bot, {"update_id": 5000 + qid, "callback_query": {"id": f"cq{qid}", "from": {"id": 7}, "data": data,
                                                            "message": message}}, handler)
@@ -132,7 +131,7 @@ def test_d04_typed_callback_maps_each_handler_name_to_the_callback_that_draws_it
 
 
 # ------------------------------------------------------------------------------------------------ D-06
-def test_d06_covers_profile_grid_tile_opens_on_the_first_tap_and_the_review_panel_is_never_posted_again(
+def test_d06_covers_profile_grid_tile_opens_on_the_first_tap(
         db, tmp_path, monkeypatch):
     """Seen: 🎨 Covers from the review, then Profile-grid tile: "⚠ Could not open Covers. Try again." and the review
     panel posted again. The real Covers screen (control.make_command_handler) draws its photo in the dashboard."""
@@ -146,11 +145,9 @@ def test_d06_covers_profile_grid_tile_opens_on_the_first_tap_and_the_review_pane
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
     root, payload = a_review(db, tmp_path, monkeypatch, "run_cov_tile")
     Image.new("RGB", (30, 30), "green").save(root / "thumbnail_profile_grid.jpg")
-    review = deliver(bot, db, root, payload, "run_cov_tile")
     key = db.run_key("run_cov_tile")
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
-    review_before = dict(fake.messages[review])
-    press(bot, f"ccov:{key}", review, handler, 10)                        # 🎨 Covers on the review panel
+    press(bot, f"ccov:{key}", dash, handler, 10)                          # 🎨 Covers
     panel = bot._current_panel(dash)
     assert "Final cover" in (fake.messages[panel].get("caption") or json.loads(
         fake.messages[panel].get("media", "{}") if isinstance(fake.messages[panel].get("media"), str)
@@ -164,8 +161,7 @@ def test_d06_covers_profile_grid_tile_opens_on_the_first_tap_and_the_review_pane
     assert edits and all(int(d["message_id"]) == shown for _, d in edits)
     assert "Profile-grid tile" in (fake.messages[shown].get("caption") or "")
     assert "Could not open" not in json.dumps(fake.messages[shown], ensure_ascii=False)
-    assert sent == []                                                     # nothing posted: no review panel again
-    assert fake.messages[review] == review_before and review not in fake.deleted
+    assert sent == []                                                     # nothing posted
 
 
 def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_and_the_layout_order_holds(
@@ -190,15 +186,14 @@ def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_and_the_la
     bot.send_progress_card("run_prog", "Petra")
     root, payload = a_review(db, tmp_path, monkeypatch, "run_cov_gone")
     Image.new("RGB", (30, 30), "green").save(root / "thumbnail_profile_grid.jpg")
-    review = deliver(bot, db, root, payload, "run_cov_gone")
     key = db.run_key("run_cov_gone")
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
-    press(bot, f"ccov:{key}", review, handler, 20)
+    press(bot, f"ccov:{key}", dash, handler, 20)
     picture = bot._current_panel(dash)
 
     def layout():
         return [slot_message(db, "notifications"), int(db.get_setting("telegram_dashboard_id")),
-                slot_message(db, "progress:run_prog"), slot_message(db, "review")]
+                slot_message(db, "progress:run_prog")]
     before = layout()
     assert before == sorted(before) and before[1] == picture
     grid = next(b["callback_data"] for row in rows(fake, picture) for b in row if "Profile-grid tile" in b["text"])
@@ -381,7 +376,7 @@ def test_d05_preparing_the_review_video_closes_once_the_card_is_delivered(db, tm
         run_id = db.resolve_run(args)
         send_prepared_review(bot, db, db.get_run(run_id), root / "thumbnail_cover.jpg", payload)
         return "Sending it for review again…"
-    press(bot, f"resend:{key}", bot.review.message(), handler, 50)
+    press(bot, f"resend:{key}", bot.review.board(), handler, 50)
     assert preparing                                                        # noted while it was made (rc92)
     assert db.get_approval("run_reencode")["decision"] == "pending" and not db.review_stale("run_reencode")
     still = [i for i in notifications.open_items(db)
@@ -440,7 +435,6 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
     (root / carousel_lazy.PLAN).write_text("{}", encoding="utf-8")   # planned: drawn at its slot (QF-81)
     mid = deliver(bot, db, root, payload, "run_car_cost")
     key = db.run_key("run_car_cost")
-    tap(bot, f"rvt:{key}:pst", mid)
     stage = root / carousel_lazy.STAGE
     (stage / "carousel").mkdir(parents=True)
     Image.new("RGB", (20, 20), "green").save(stage / carousel_lazy.SHEET)
@@ -461,32 +455,10 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
     assert booked == [("paid-fallback:heavy", "run_car_cost", "preview")]
     line = format_run_cost_line(db, "run_car_cost")
     assert line == "💳 <b>This run:</b> $0.01 (carousel preview $0.01)" and "writer" not in line
-    assert "Carousel preview 1 of" in caption(fake, mid)                  # the preview was shown in the panel
-
-
-# ------------------------------------------------------------------------------------------------ U-05
-@pytest.mark.parametrize("tab", ["pst", "scr", "chk", "pic"])
-def test_u05_the_open_tab_is_named_in_the_head_and_the_way_back_is_explicit(db, tmp_path, monkeypatch, tab):
-    """Operator: "• Posts" was unclear. Opening a tab (a real tap through poll_once) names it in the head line; the
-    keyboard has no button for the open tab (batch 2026-12-09: "✓ Pictures" re-opened the same tab and read as
-    broken) and offers "← Summary" on a row of its own."""
-    from src.review_panel import TABS
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "run_tabs")
-    mid = deliver(bot, db, root, payload, "run_tabs")
-    key = db.run_key("run_tabs")
-    press(bot, f"rvt:{key}:{tab}", mid, lambda c, a: "", 80)
-    head = (fake.messages[mid].get("caption") or "").split("\n", 1)[0]
-    assert f"· {TABS[tab]}" in head
-    assert not [b for row in rows(fake, mid) for b in row if b.get("callback_data") == f"rvt:{key}:{tab}"]
-    assert [{"text": "← Summary", "callback_data": f"rvt:{key}:sum"}] in rows(fake, mid)
-    assert not any(b["text"].startswith(("•", "✓")) for row in rows(fake, mid) for b in row)
+    assert "Carousel · preview" in card(bot)                  # the preview was shown in the panel
 
 
 # ------------------------------------------------------------------------------------------------ D-10
-SUMMARY_HEAD = "<b>🎬 Review 1 of 1</b>" + chr(10)   # Summary's head names no tab
-
-
 def full_caption_sent(fake):
     return [mid for mid, m in fake.messages.items() if "Current caption" in str(m.get("text") or "")]
 
@@ -497,16 +469,16 @@ def test_d10_cancel_on_edit_text_returns_to_summary_and_takes_the_current_captio
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "run_edit_cancel")
     mid = deliver(bot, db, root, payload, "run_edit_cancel")
-    assert caption(fake, mid).startswith(SUMMARY_HEAD)      # Summary: its head names no tab
+    assert "Can be approved" in caption(fake, mid)
     edit = next(b["callback_data"] for row in rows(fake, mid) for b in row if "Edit text" in b["text"])
     press(bot, edit, mid, lambda c, a: "", 90)                             # ✏️ Edit text, on Summary
-    assert "✏️ <b>Edit the post text</b>" in caption(fake, mid)
-    full = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "📄 Full caption")
+    assert "Edit the post text" in caption(fake, mid)
+    full = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "📄 Send it to copy")
     press(bot, full, mid, lambda c, a: "", 91)
     [sent] = full_caption_sent(fake)
-    cancel = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "Cancel")
+    cancel = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "← Back to the review")
     press(bot, cancel, mid, lambda c, a: "", 92)
-    assert caption(fake, mid).startswith(SUMMARY_HEAD)      # back on Summary, where it was tapped
+    assert "Can be approved" in caption(fake, mid)          # back where it was tapped
     assert "Edit the post text" not in caption(fake, mid)
     assert sent in fake.deleted                                              # the helper message went with it
     assert db.get_approval("run_edit_cancel")["decision"] == "pending" and not bot.review.armed()
@@ -518,7 +490,7 @@ def test_d10_the_current_caption_message_leaves_when_the_new_text_is_taken(db, t
     mid = deliver(bot, db, root, payload, "run_edit_save")
     edit = next(b["callback_data"] for row in rows(fake, mid) for b in row if "Edit text" in b["text"])
     press(bot, edit, mid, lambda c, a: "", 93)
-    full = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "📄 Full caption")
+    full = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "📄 Send it to copy")
     press(bot, full, mid, lambda c, a: "", 94)
     [sent] = full_caption_sent(fake)
     seen = []

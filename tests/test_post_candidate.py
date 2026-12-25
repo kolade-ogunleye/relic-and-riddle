@@ -4,7 +4,6 @@ in dry-run mode: asked to confirm, checked by the live release gate, then booked
 
 import json
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import main
 from src import control

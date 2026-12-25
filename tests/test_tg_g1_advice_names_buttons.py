@@ -14,15 +14,15 @@ from src import config, control, publishable, telegram_bot
 from src import telegram_state as ts
 from src.release import ReleaseBlocked
 from tests import test_tg_g1_fix_2026_12_05 as base
-from tests.test_tg_g1_fix_2026_12_05 import _approved, _coordinator, _tap_on
+from tests.test_tg_g1_fix_2026_12_05 import _approved, _coordinator
 
-chat, cards = base.chat, base.cards
+chat = base.chat
 
 # Every action the bot's buttons offer, as the words that name it
 ACTIONS = {
-    "make a new version": r"make a new version", "resend": r"\bresend\b", "undo": r"\bundo\b",
+    "make a new version": r"make a new version", "open it again": r"\bopen it again\b", "undo": r"\bundo\b",
     "cancel booking": r"cancel (the )?booking", "retry": r"\bretry\b", "post for real": r"post for real",
-    "edit text": r"edit text", "re-render": r"\bre-render\b", "regenerate": r"\bregenerate\b",
+    "edit text": r"edit text", "re-render": r"\bre-render\b", "new version": r"\bnew version\b",
     "reject": r"\breject\b", "recheck": r"\brecheck\b", "back to the queue": r"back to the queue",
 }
 
@@ -34,7 +34,8 @@ def advice_names_its_buttons(text: str, buttons) -> None:
                                                                                      else [row])).lower()
     for action, pattern in ACTIONS.items():
         if re.search(pattern, words):
-            assert re.search(pattern, labels) or action in labels, (
+            shown = labels + (" | open it again" if "open the review" in labels else "")   # it stands on the review it opens
+            assert re.search(pattern, shown) or action in shown, (
                 f"{action!r} is advised but not on the screen\n  words: {words[:300]}\n  buttons: {labels}")
 
 
@@ -159,38 +160,10 @@ def test_the_review_panels_refused_decision(chat):
     (root / "master.mp4").write_bytes(b"another cut entirely")         # the delivered copy no longer verifies
     chat.tap(approve, mid)
     assert chat.decision("rev_a") == "pending"
-    markup = chat.wire.msgs[chat.bot.review.message()]["reply_markup"]
+    markup = chat.wire.msgs[chat.bot.review.board()]["reply_markup"]
     rows = (json.loads(markup) if isinstance(markup, str) else markup)["inline_keyboard"]
     advice_names_its_buttons(chat.wire.answers[-1], rows)
-    assert "resend" in chat.wire.answers[-1].lower()
-
-
-@pytest.mark.parametrize("layout", ["v2", "legacy"])
-def test_a_review_cards_refused_decision(cards, monkeypatch, layout):
-    chat = cards
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", layout == "v2", raising=False)
-    root, _ = chat.review("rev_a")
-    mid = chat.send("rev_a")
-    shown = json.loads(chat.wire.msgs[mid]["reply_markup"])
-    approve = chat.wire.button(chat.db, mid, "approve")
-    (root / "master.mp4").write_bytes(b"another cut entirely")
-    _tap_on(chat, approve, mid, reply_markup=shown, **({"video": {"file_id": "v"}} if layout == "v2" else {}))
-    assert chat.decision("rev_a") == "pending"
-    rows = json.loads(chat.wire.msgs[mid]["reply_markup"])["inline_keyboard"]
-    advice_names_its_buttons(chat.wire.answers[-1], rows)
-
-
-def test_a_refused_undo_on_a_v2_card(cards):
-    chat = cards
-    root, _ = chat.review("rev_a")
-    mid = chat.send("rev_a")
-    chat.wire.answers.clear()
-    _tap_on(chat, chat.wire.button(chat.db, mid, "approve"), mid, video={"file_id": "v"})
-    assert chat.decision("rev_a") == "approved"
-    (root / "master.mp4").write_bytes(b"another cut entirely")
-    _tap_on(chat, chat.wire.button(chat.db, mid, "undoappr"), mid, video={"file_id": "v"})
-    rows = json.loads(chat.wire.msgs[mid]["reply_markup"])["inline_keyboard"]
-    advice_names_its_buttons(chat.wire.answers[-1], rows)
+    assert "open it again" in chat.wire.answers[-1].lower()
 
 
 @pytest.mark.parametrize("clean", [True, False], ids=["clean-chat", "earlier-chat"])
@@ -232,7 +205,7 @@ def test_the_vocabulary_catches_an_absent_button():
 
 # ------------------------------------------------------------------------------------------------ round 3e
 def _panel_rows(chat):
-    markup = chat.wire.msgs[chat.bot.review.message()]["reply_markup"]
+    markup = chat.wire.msgs[chat.bot.review.board()]["reply_markup"]
     return [b["text"] for row in (json.loads(markup) if isinstance(markup, str) else markup)["inline_keyboard"]
             for b in row]
 
@@ -243,15 +216,15 @@ def test_a_refused_reviews_resend_never_shows_on_the_next_review(chat):
     chat.review("rev_b")
     mid = chat.send("rev_a")
     chat.send("rev_b")
-    mid = chat.bot.review.message()
-    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
-    approve = chat.wire.button(chat.db, chat.bot.review.message(), "v2.ok")
+    mid = chat.bot.review.board()
+    chat.tap("rvshow:" + chat.db.run_key("rev_a"), mid)
+    approve = chat.wire.button(chat.db, chat.bot.review.board(), "v2.ok")
     (root / "master.mp4").write_bytes(b"another cut entirely")
-    chat.tap(approve, chat.bot.review.message())
-    assert "Resend for review" in _panel_rows(chat)                       # A: refused, its Resend shown
-    chat.tap("rvp:" + chat.db.run_key("rev_b"), chat.bot.review.message())
+    chat.tap(approve, chat.bot.review.board())
+    assert "🎬 Open it again" in _panel_rows(chat)                       # A: refused, its Resend shown
+    chat.tap("rvshow:" + chat.db.run_key("rev_b"), chat.bot.review.board())
     assert chat.bot.review.view()["run"] == "rev_b"
-    assert "Resend for review" not in _panel_rows(chat)                   # B: nothing about it was refused
+    assert "🎬 Open it again" not in _panel_rows(chat)                   # B: nothing about it was refused
 
 
 @pytest.mark.parametrize("clean", [True, False], ids=["clean-chat", "earlier-chat"])
@@ -272,8 +245,8 @@ def test_the_timeout_notice_and_the_reviews_list_agree(chat, monkeypatch, clean)
     conditions = [c["body"] for c in notice_conditions.current(chat.db) if "timed out" in c.get("title", "").lower()]
     for text in said + [listed] + conditions:
         words = re.sub(r"<[^>]+>", "", text).lower()
-        assert "resend" in words and "reject it later" not in words and "or reject it" not in words, text
-    assert any(b["callback_data"].startswith("resend:") for row in rows for b in row)   # the list resends it
+        assert "open it again" in words and "reject it later" not in words and "or reject it" not in words, text
+    assert any(b["callback_data"].startswith(("resend:", "rvshow:")) for row in rows for b in row)   # the list resends it
 
 
 @pytest.mark.parametrize("booked", [True, False])

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.script_engine import without_blocked_sentences
+from tests.telegram_stand_in import card_text
 
 SHEET = {"topic_id": "t1", "facts": [], "sources": [{"title": "X", "url": "https://en.wikipedia.org/wiki/X", "tier": 2}]}
 
@@ -154,11 +155,10 @@ def test_an_untrimmable_claim_still_rejects_and_says_why(db, tmp_path, curated_p
 
 
 def test_the_review_card_says_where_a_trimmed_claim_was():
-    from src.telegram_bot import TelegramApprovalBot
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "c",
+    card = card_text({"title": "T", "narration_script": "x", "caption": "c",
                                                  "trimmed_sentences": ["A claim.", "Another claim."],
                                                  "trimmed_from": ["narration", "caption, story slide 2"]}, "run_x")
-    assert "“A claim.” “Another claim.” (caption, story slide 2)" in card
+    assert "“A claim.”" in card and "“Another claim.” (caption, story slide 2)" in card
 
 
 # ---------------------------------------------------------------- 3. AAC overshoot
@@ -243,6 +243,7 @@ def _flood_bot(db, monkeypatch, refuse=1, gate=None):
     """A bot whose first `refuse` edits Telegram answers with a 429 (retry after 8 s); `gate` (an Event) makes the
     next send wait until it is set. The clock can be moved on (clock[0] seconds)."""
     import time as _time
+
     from src import telegram_bot
     bot = telegram_bot.TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     timers, sent, clock = _Timers(), [], [0.0]

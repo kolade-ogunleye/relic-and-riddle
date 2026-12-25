@@ -4,7 +4,6 @@ perfect-score "certified" flag); the vision check called our own treatments defe
 patch", blurred visitors' faces "fingers blocking the lens", a number card's backdrop "an empty dark gradient");
 and a map shown after its place was named was still timed as late."""
 import json
-from pathlib import Path
 
 from PIL import Image
 

@@ -1,13 +1,12 @@
 import hashlib
 import os
-from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
 import requests
 
 from src.backup_crypto import BackupError
-from src.onedrive_backup import GRAPH, CHUNK, OneDriveStore
+from src.onedrive_backup import CHUNK, GRAPH, OneDriveStore
 
 
 class Response:

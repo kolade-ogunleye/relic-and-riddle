@@ -121,8 +121,9 @@ def test_a_regeneration_carries_the_previous_runs_clip_over_with_fresh_lineage(m
 
 def test_a_regeneration_carries_the_previous_runs_voiceover_over(db, tmp_path, monkeypatch):
     import json
-    import main
     from types import SimpleNamespace
+
+    import main
     from src.checkpoints import Checkpoints
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     previous, run_dir = tmp_path / "run_prev", tmp_path / "run_new"
@@ -144,9 +145,9 @@ def test_a_regeneration_carries_the_previous_runs_voiceover_over(db, tmp_path, m
 
 
 def test_a_regeneration_carries_the_music_bed_over_with_the_same_voiceover(db, tmp_path, monkeypatch):
-    import json
-    import main
     from types import SimpleNamespace
+
+    import main
     from src.checkpoints import Checkpoints, portable_inputs
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     previous, run_dir = tmp_path / "run_prev", tmp_path / "run_new"
@@ -178,8 +179,9 @@ def test_a_voice_from_another_provider_is_not_carried_over_once_the_run_would_us
     # 2026-10-24: with ELEVENLABS_IN_DRY_RUNS switched on in production, a remake of an Azure-voiced run must
     # be voiced by ElevenLabs, not inherit the Azure voiceover with the script.
     import json
-    import main
     from types import SimpleNamespace
+
+    import main
     from src import audio_engine
     from src.checkpoints import Checkpoints
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
@@ -211,8 +213,9 @@ def test_a_carried_voiceover_passes_the_release_rights_check_and_a_changed_one_s
     voiceover_rights / ambient_bed_rights: Audio changed after rights evidence was recorded" though the copies were
     byte-identical; the record named the previous run's folder. The copy is now rebound; a changed file is not."""
     import json
-    import main
     from types import SimpleNamespace
+
+    import main
     from src.audio_provenance import inspect_audio_rights, rebind_rights, record_voice
     from src.checkpoints import Checkpoints
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
@@ -253,6 +256,7 @@ def test_a_run_carried_before_the_fix_passes_when_the_gate_checks_it_again(tmp_p
         (second / n).write_bytes((first / n).read_bytes())
     assert inspect_audio_rights(second / "voiceover.mp3", "voice", "", script="Words.")[0] is False
     import inspect
+
     from src import release
     assert "rebind_rights(Path(audio[\"path\"]))" in inspect.getsource(release.write_release_report)
     rebind_rights(second / "voiceover.mp3")
@@ -261,10 +265,11 @@ def test_a_run_carried_before_the_fix_passes_when_the_gate_checks_it_again(tmp_p
 
 def test_a_carried_bed_passes_the_gate_and_a_changed_bed_fails(db, tmp_path, monkeypatch):
     """The bed carry-over with real rights records (audit, 2026-10-28: the fake records above never exercised it)."""
-    import main, json
     from types import SimpleNamespace
+
+    import main
+    from src.audio_provenance import inspect_audio_rights, rebind_rights, record_bed
     from src.checkpoints import Checkpoints
-    from src.audio_provenance import record_bed, inspect_audio_rights, rebind_rights
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     prev, new = tmp_path / "run_prev", tmp_path / "run_new"; prev.mkdir(); new.mkdir()
     for d in (prev, new): (d / "voiceover.mp3").write_bytes(b"same voice")
@@ -284,7 +289,7 @@ def test_a_carried_bed_passes_the_gate_and_a_changed_bed_fails(db, tmp_path, mon
 
 
 def test_evidence_copied_from_another_run_is_refused_and_says_so(tmp_path):
-    from src.audio_provenance import record_bed, inspect_audio_rights
+    from src.audio_provenance import inspect_audio_rights, record_bed
     prev, new = tmp_path / "run_prev", tmp_path / "run_new"; prev.mkdir(); new.mkdir()
     (prev / "ambient_bed.wav").write_bytes(b"bed")
     record_bed(prev / "ambient_bed.wav", {"source": "none"})

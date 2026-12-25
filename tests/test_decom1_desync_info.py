@@ -7,8 +7,8 @@ from src import config, scene_planner, video_qa
 from src.credits import sha256_file
 from src.lineage import record_graphic
 from src.release import write_release_report
-from src.telegram_bot import TelegramApprovalBot
 from src.video_qa import QualityAuditor, audit_scene_feedback
+from tests.telegram_stand_in import card_text
 
 
 def _graphic(tmp_path, name, inputs):
@@ -81,8 +81,7 @@ def test_the_card_shows_them_as_reel_graphic_notes_in_plain_words(tmp_path, monk
     and "temporal_desync: ... graphic_numbers.mp4 ...". They are the Reel's graphics, named as the operator sees
     them."""
     payload = {"title": "T", "narration_script": "word " * 20, "self_healing": _audit(tmp_path, monkeypatch)}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "Reel graphics: 2 note(s)" in card
+    card = card_text(payload, "run_x")
     assert "Beat 2: the scale comparison appears without the words it shows nearby" in card
     assert "Beat 4: the number card is on screen 2.5 s after the narration names it" in card
     assert "_desync" not in card and ".mp4" not in card and "missing narration keywords" not in card
@@ -93,11 +92,10 @@ def test_a_still_note_keeps_its_own_heading_beside_them(tmp_path, monkeypatch):
     audit = _audit(tmp_path, monkeypatch)
     audit["issues"].append({"type": "carousel_slide_look", "card": "carousel_slide_02.jpg", "severity": "info",
                             "issue": "The title crosses the blade it names."})
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "word " * 20,
+    card = card_text({"title": "T", "narration_script": "word " * 20,
                                                  "self_healing": audit}, "run_x")
-    stills = card.index("Look at the stills and cover: 1 note(s)")
-    assert "crosses the blade" in card[stills:] and "number card" not in card[stills:]
-    assert card.index("Reel graphics: 2 note(s)") < stills
+    still = next(line for line in card.split("\n") if "crosses the blade" in line)
+    assert "slide 2" in still and "number card" not in still               # named by its slide, on a line of its own
 
 
 def test_an_info_note_does_not_keep_a_repaired_beat_live_in_the_ledger(db, tmp_path):

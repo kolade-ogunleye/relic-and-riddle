@@ -3,8 +3,8 @@ item listed or "…and N more", ← back to the screen you came from, no stale "
 screen, and card lists folded whole instead of cut mid-word."""
 from src import control
 from src.control import make_command_handler, shown_and_more
-from src.telegram_bot import TelegramApprovalBot, listed
 from src.telegram_ui import came_from, step
+from tests.telegram_stand_in import card_text
 
 
 def test_back_goes_to_the_screen_you_came_from():
@@ -79,18 +79,13 @@ def test_alerts_from_status_are_a_screen_not_a_pair_in_a_pair(db):
     assert "\n   <i>sent " in text and "<b>⏰" not in text
 
 
-def test_card_lists_are_whole_and_folded():
-    item = "cover_look: " + "the title text sits over the statue's head " * 6
-    out = listed("👀 Look at the stills and cover: 1 note(s)", [item])
-    assert out.startswith("<b>👀 Look at the stills and cover: 1 note(s)</b>\n<blockquote expandable>• cover_look")
-    assert item in out
+def test_card_lists_are_whole():
     payload = {"title": "T", "narration_script": "x", "caption": "C", "carousel_caption": "S",
                "qa_summary": "🔎 Automated video check: 1 issue(s)\n· beat 2, 0:05-0:09: " + "long finding " * 20,
                "self_healing": {"issues": [{"severity": "info", "card": "cover_look", "issue": "words " * 60 + "end."}]},
                "beat_image_note": "🔍 1 photo(s) from outside the topic's set, fetched for one line each: line 4: cut…",
                "beat_image_credits": [{"beat": 4, "looked": "The photograph shows a gallery " + "and more " * 30 + "end."}]}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert card.count("<blockquote expandable>• ") >= 3
+    card = card_text(payload, "run_x")
     assert "words end." in card and "and more end." in card                 # nothing cut mid-word
 
 

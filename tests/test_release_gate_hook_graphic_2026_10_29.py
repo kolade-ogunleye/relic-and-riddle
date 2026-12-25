@@ -5,8 +5,8 @@ from src import config
 from src.lineage import record_graphic
 from src.release import check_problems, release_problems, write_release_report
 from src.scene_planner import lock_narrative_graphics
-from src.telegram_bot import CARD_LIST_MORE, TelegramApprovalBot, _capped
 from src.video_qa import QualityAuditor
+from tests.telegram_stand_in import card_text
 
 HOOK = "A subterranean city plunges roughly 280 feet beneath the plains of central Turkey."
 BEAT_1 = "Rediscovered in 1963 by a man knocking through a wall of his house."
@@ -96,23 +96,9 @@ def test_the_blocked_reasons_are_the_blocking_findings_and_minor_ones_are_notes(
 
 
 def test_the_card_shows_the_finding_in_plain_words_and_the_minor_note_apart(tmp_path, monkeypatch):
-    lines = TelegramApprovalBot.release_lines(_report(tmp_path, monkeypatch, [MAJOR, MINOR]))
+    lines = card_text({"title": "T", "narration_script": "x"}, "r1", _report(tmp_path, monkeypatch, [MAJOR, MINOR]))
     assert "missing narration keywords" not in lines and "graphic_scale.mp4" not in lines
     assert "Beat 2: the scale graphic appears without the words it shows nearby" in lines
     reason = lines.index("Beat 2: the scale graphic")
-    note = lines.index("visual_checks (minor, not blocking): beat 10, 0:48-0:53 (minor): the turnstile photo is soft")
+    note = lines.index("Video check: beat 10, 0:48-0:53 (minor): the turnstile photo is soft")
     assert reason < note
-
-
-def test_a_one_item_list_is_shown_and_where_the_rest_is_is_said_once():
-    assert _capped(["only one"], 0) == ["only one"]
-    assert _capped(["a", "b"], 1) == ["a", "b"]
-    assert _capped(["a", "b", "c"], 1) == ["a", f"<i>…and 2 more: {CARD_LIST_MORE}</i>"]
-    payload = {"title": "T", "narration_script": "word " * 20,
-               "qa_summary": "🔎 Automated video check: 3 issue(s)\n· one\n· two\n· three",
-               "self_healing": {"issues": [{"severity": "info", "card": "cover", "issue": f"note {n}"} for n in range(3)]},
-               "beat_image_note": "🖼 Photos: 1 line", "beat_image_lines": ["line 2: the only photo"]}
-    card = TelegramApprovalBot._card_text(payload, "run_x", None, 0)
-    assert "line 2: the only photo" in card and "1 item" not in card
-    assert card.count(CARD_LIST_MORE) == 1
-    assert "3 items:" in card and "<i>3 items</i>" in card  # the second list counts; the first says where

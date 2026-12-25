@@ -2,18 +2,18 @@
 from src import improve
 from src.credits import rights_evidence_ok
 from src.image_rights import basis
-from src.telegram_bot import TelegramApprovalBot
+from tests.telegram_stand_in import card_text
 
 
 def test_traced_claims_are_not_an_integrity_alert_or_a_finding(db):
     # Production 2026-10-23: 23 traced claims showed as "Integrity Alert: 23 disputed/hedged".
     audits = [{"claim": f"claim {i}", "verdict": "traced"} for i in range(23)]
     payload = {"title": "T", "narration_script": "x", "fact_audits": audits, "consensus_confidence": 100.0}
-    text = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "Integrity alert" not in text and "Integrity score:</b> 100.0% (Pass — 0 hedged)" in text
+    text = card_text(payload, "run_x")
+    assert "Facts: 23 claims checked, all in order (100.0%)" in text
     assert improve.collect_run(db, "run_x", None, payload) == 0
     payload["fact_audits"].append({"claim": "bad", "verdict": "untraced"})
-    assert "Integrity alert" in TelegramApprovalBot.format_card_text(payload, "run_x")
+    assert "⚠️ Facts: 24 claims checked, 1 disputed or hedged" in card_text(payload, "run_x")
 
 
 def test_public_domain_needs_its_source_page_not_a_licence_url():

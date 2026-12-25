@@ -105,10 +105,9 @@ def _reviews(db) -> list[dict[str, Any]]:
                     "matter": sorted(str(p["run_id"]) for p in pending),   # rc92: each review rings once
                     "subject": db.run_name(first["run_id"]) if one else str(len(pending)),
                     "run": first["run_id"] if one else "", "body": body, "count": len(pending),
-                    "alert": "Review ready · " + f"{db.run_name(pending[0]['run_id'])} · run "
-                             + db.run_key(pending[0]["run_id"]),
+                    "alert": "Review ready · " + db.run_name_within(pending[0]["run_id"], 23),
                     "due": first_at if first_at != float("inf") else None,   # the panel's order: deadline first
-                    "actions": [_reviews_action(db)]})
+                    "actions": [_reviews_action(db, first["run_id"], len(pending))]})
     return out
 
 
@@ -116,32 +115,22 @@ def _timed_out(db) -> list[dict[str, Any]]:
     e = html.escape
     out: list[dict[str, Any]] = []
     timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
-    if _panel(db) and timed_out:
-        # One item per run (UI-01e): a review that timed out in the clean chat is its run's own item (fail:<run>,
-        # written by the wait's timeout), so the condition names only the others (timed out before it).
+    if timed_out and _panel(db):
+        # A review that timed out is its run's own item (fail:<run>, written by the wait), so this names only the others
         with db._conn() as conn:
             own = {r[0].partition(":")[2] for r in conn.execute(
                 "SELECT dedupe_key FROM notifications WHERE state = 'open' AND dedupe_key LIKE 'fail:%'")}
         timed_out = [r for r in timed_out if r["run_id"] not in own]
-    if timed_out and len(timed_out) == 1 and _panel(db):
-        # The clean chat's review panel (UI-01e, mock-up 3): the one review that timed out, with Resend for review
-        run_id = timed_out[0]["run_id"]
-        from .review_evidence import made_before_release
-        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "title": "Review timed out",
-                    "subject": db.run_name(run_id), "run": run_id, "count": 1,
-                    "body": "No decision came within the review window, so nothing was posted. The render is kept: "
-                            "Resend for review brings its card back, with its decision buttons."
-                            + ("\nIts card was made before this release: Resend makes it again with the text this "
-                               "release posts." if made_before_release(db, run_id) else ""),
-                    "actions": [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]})
-    elif timed_out:
-        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "run": "",
-                    "title": "Review timed out" if len(timed_out) == 1 else f"{len(timed_out)} reviews timed out",
-                    "subject": db.run_name(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
-                    "body": "Nothing was posted; the render is kept. Resend it from 🎬 Reviews: its card comes back with "
-                            "its decision buttons."
-                            + ("\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3]) if len(timed_out) > 1 else ""),
-                    "count": len(timed_out), "actions": [{"text": "🎬 Reviews", "callback_data": "creviews:"}]})
+    if timed_out:
+        one, first = len(timed_out) == 1, timed_out[0]["run_id"]
+        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "run": first if one else "",
+                    "title": "Review timed out" if one else f"{len(timed_out)} reviews timed out",
+                    "subject": db.run_name(first) if one else "", "count": len(timed_out),
+                    "body": "The time is over and nothing was posted. The video is kept: open the review, then tap Open it "
+                            "again."
+                            + ("" if one else "\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3])),
+                    "actions": [_reviews_action(db, first) if one else
+                                {"text": "🎬 Reviews", "callback_data": "creviews:"}]})
     return out
 
 
@@ -397,13 +386,10 @@ def _panel(db) -> bool:
     return bool(getattr(config, "TELEGRAM_CLEAN_CHAT", False))
 
 
-def _reviews_action(db) -> dict[str, str]:
-    """🎬 Show reviews turns the review panel to the soonest-closing review when the panel is in the chat
-    (design §10.1); otherwise 🎬 Reviews opens the list in the dashboard."""
-    from .telegram_layout import slot_message
-    if _panel(db) and slot_message(db, "review"):
-        return {"text": "🎬 Show reviews", "callback_data": "rvshow:"}
-    return {"text": "🎬 Reviews", "callback_data": "creviews:"}
+def _reviews_action(db, run_id: str, waiting: int = 1) -> dict[str, str]:
+    """Opens the review that closes first, in one tap (rc93)."""
+    return {"text": "🎬 Open the review" if waiting == 1 else f"🎬 Open the first of {waiting}",
+            "callback_data": f"rvshow:{db.run_key(run_id)}"}
 
 
 def proposals_item(ready: list[dict[str, Any]]) -> dict[str, Any]:

@@ -261,8 +261,9 @@ def test_3_a_set_already_counted_keeps_its_render_while_later_ones_are_counted(d
 
 # ------------------------------------------------------------------------------------------------ (8) did not start
 def _worker(monkeypatch, db, run_cycle):
-    import main
     from types import SimpleNamespace
+
+    import main
     coordinator = SimpleNamespace(db=db, telegram_bot=SimpleNamespace(), run_cycle=run_cycle, reuse_from=None)
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     monkeypatch.setattr(main, "apply_reuse_options", lambda coord, args: None)
@@ -348,8 +349,9 @@ def test_8_a_record_that_cannot_be_made_never_fails_the_worker(db):
     """Broad run, round 1: the empty queue's record read coordinator.db at the call, so a coordinator without one
     raised before the daemon's result was written (test_daemon_wiring). The database and the title are read inside
     the guard."""
-    import main
     from types import SimpleNamespace
+
+    import main
     main.not_started(SimpleNamespace(), "Run", "nothing left")                       # no database
     main.not_started(SimpleNamespace(db=db), lambda db_: 1 / 0, "nothing left")      # a title that cannot be read
     main.not_started(SimpleNamespace(db=db), lambda db_: "Render X", "nothing left")
@@ -374,8 +376,9 @@ def test_8_a_format_video_formats_leaves_out_and_a_topic_on_hold_are_listed(db, 
 
 
 def test_8_a_re_render_the_run_s_state_refuses_is_listed(db, monkeypatch, tmp_path):
-    import main
     from types import SimpleNamespace
+
+    import main
 
     def refuse(*a, **k):
         raise main.ResumeRefused("run_x is published; a re-render would replace a posted video")
@@ -386,8 +389,9 @@ def test_8_a_re_render_the_run_s_state_refuses_is_listed(db, monkeypatch, tmp_pa
 
 
 def test_n4_resume_run_s_own_refusals_are_resume_refused(db):
-    import main
     from types import SimpleNamespace
+
+    import main
     coordinator = SimpleNamespace(db=db)
     with pytest.raises(main.ResumeRefused, match="Unknown run"):
         main.PipelineCoordinator.resume_run(coordinator, "run_none")

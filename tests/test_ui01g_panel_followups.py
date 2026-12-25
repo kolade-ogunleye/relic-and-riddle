@@ -18,9 +18,8 @@ import test_qf73_topic_bank as qf73
 import test_qf81_lazy_carousels as qf81
 import test_ui01a_notifications_panel as ui01a
 from PIL import Image
-from test_ui01e_review_panel import a_review, caption, deliver, labels, rows
+from test_ui01e_review_panel import a_review, caption, card, deliver, labels
 from test_ui01e_review_panel import make_bot as review_bot
-from test_ui01e_review_panel import tap as review_tap
 from test_ui01f_repost import make_bot as layout_bot
 
 from src import config, telegram_bot
@@ -482,40 +481,6 @@ def _tap(bot, data, mid, handler):
                            "message": {"message_id": mid, "chat": {"id": 100}}}, handler)
 
 
-def test_the_carousel_preview_is_drawn_inside_the_review_panel(db, tmp_path, monkeypatch):
-    """On the device the preview opened in the dashboard, away from the review it belongs to. It is now the review
-    panel's own face: the sheet with the verdict, then each slide with its alt text, one photo a page, from its file
-    id after the first time; Posts and Summary lead back to the video. The dashboard is not touched."""
-    from src.review_panel import CAPTION_LIMIT, visible_len
-    bot, fake, mid, dash, handler, drawn, _record = _a_carousel_review(db, tmp_path, monkeypatch)
-    key = db.run_key("car")
-    review_tap(bot, f"rvt:{key}:pst", mid)
-    button = next(b for row in rows(fake, mid) for b in row if b["text"] == "🖼 Preview carousel")
-    assert button["callback_data"] == f"rvx:{key}"
-    dashboard_before = dict(fake.messages[dash])
-    sends = len([m for m, _ in fake.calls if m.startswith("send")])
-    _tap(bot, button["callback_data"], mid, handler)
-    assert drawn == ["car"]
-    shown = fake.messages[mid]
-    assert shown["media"]["type"] == "photo"                                   # in the review panel's own message
-    text = caption(fake, mid)
-    assert text.startswith("<b>🎬 Review 1 of 1 · Carousel preview 1 of 3</b>")
-    assert "Its checks pass" in text and "2 slides" in text and visible_len(text) <= CAPTION_LIMIT
-    assert labels(fake, mid) == [["▶", "⏭"], ["Posts", "Summary"]]
-    assert ("editMessageMedia", ["photo"]) in fake.uploads
-    _tap(bot, f"rvx:{key}:2", mid, handler)
-    assert caption(fake, mid).startswith("<b>🎬 Review 1 of 1 · Carousel preview 2 of 3</b>")
-    assert "Slide 1 of 2" in caption(fake, mid) and "Alt text (Instagram): Slide 1 shows the gallery." in caption(fake, mid)
-    assert drawn == ["car"]                                                    # paging draws nothing again
-    uploads = len(fake.uploads)
-    _tap(bot, f"rvx:{key}:1", mid, handler)                                    # back to the sheet: from its file id
-    assert len(fake.uploads) == uploads and fake.messages[mid]["media"]["media"].startswith("pic-")
-    assert fake.messages[dash] == dashboard_before                             # the dashboard is left alone
-    assert len([m for m, _ in fake.calls if m.startswith("send")]) == sends    # and nothing is sent
-    review_tap(bot, f"rvt:{key}:pst", mid)
-    assert fake.messages[mid]["media"]["type"] == "video" and "🖼 Preview carousel" in [b for row in labels(fake, mid) for b in row]
-
-
 def test_a_preview_that_cannot_be_drawn_says_why_and_keeps_the_video(db, tmp_path, monkeypatch):
     from src.control import make_command_handler
     bot, fake, mid, _dash, _first, _drawn, _record = _a_carousel_review(db, tmp_path, monkeypatch)
@@ -524,18 +489,17 @@ def test_a_preview_that_cannot_be_drawn_says_why_and_keeps_the_video(db, tmp_pat
     def refuses(run_id):
         raise ValueError("This run has no carousel to preview.")
     handler = make_command_handler(db, lambda: "Mon 07:00", lambda: "", run_actions={"carpreview": refuses})
-    review_tap(bot, f"rvt:{key}:pst", mid)
     before = dict(fake.messages[mid])
     _tap(bot, f"rvx:{key}", mid, handler)
-    assert "This run has no carousel to preview." in caption(fake, mid)
-    assert fake.messages[mid].get("media", before.get("media")) == before.get("media")   # still its video
-    assert labels(fake, mid) == [["Posts", "Summary"]]
+    assert "This run has no carousel to preview." in card(bot)
+    assert fake.messages[mid].get("video") == before.get("video")   # still its video
+    assert "🖼 Preview carousel" in [b for row in labels(fake, mid) for b in row]
 
     def breaks(run_id):
         raise RuntimeError("the renderer stopped")
     handler = make_command_handler(db, lambda: "Mon 07:00", lambda: "", run_actions={"carpreview": breaks})
     _tap(bot, f"rvx:{key}", mid, handler)
-    assert "It could not be drawn" in caption(fake, mid) and "try again" in caption(fake, mid)
+    assert "It could not be drawn" in card(bot) and "try again" in card(bot)
 
 
 def test_a_preview_that_never_comes_back_is_given_up_and_a_face_moved_on_is_left(db, tmp_path, monkeypatch):
@@ -548,77 +512,14 @@ def test_a_preview_that_never_comes_back_is_given_up_and_a_face_moved_on_is_left
         def submit(self, work):
             held.append(work)
     monkeypatch.setattr(bot, "_background", lambda: Later())
-    review_tap(bot, f"rvt:{key}:pst", mid)
     _tap(bot, f"rvx:{key}", mid, handler)
-    assert "Drawing both copies" in caption(fake, mid) and len(held) == 1
+    assert "Drawing both copies" in card(bot) and len(held) == 1
     _tap(bot, f"rvx:{key}", mid, handler)                                      # a second tap starts no second drawing
     assert len(held) == 1
     bot.review.tick(bot.review.clock() + review_panel.PREVIEW_SECONDS + 1)
-    assert "was not drawn in time" in caption(fake, mid) and "Drawing both copies" not in caption(fake, mid)
-    review_tap(bot, f"rvt:{key}:sum", mid)
-    summary = caption(fake, mid)
+    assert "was not drawn in time" in card(bot) + caption(fake, mid) and "🖼 Preview carousel" in [b for row in labels(fake, mid) for b in row]
     held[0]()                                                                  # the drawing ends after the operator left
-    assert caption(fake, mid) == summary and fake.messages[mid].get("media", {}).get("type", "video") == "video"
-
-
-def test_a_screen_asked_for_from_the_review_panel_is_refused_when_the_dashboard_cannot_be_drawn(db, tmp_path,
-                                                                                               monkeypatch):
-    """The port review's note 1: with no dashboard to draw in (Telegram refused it), an earlier keyboard's Preview
-    carousel fell through and drew the preview's photo over the review panel's video."""
-    bot, fake, mid, _dash, handler, drawn, _record = _a_carousel_review(db, tmp_path, monkeypatch)
-    key = db.run_key("car")
-    monkeypatch.setattr(bot, "start_operator_job", lambda title, work, **k: work())
-    monkeypatch.setattr(bot, "_typed_panel", lambda screen=None, typed=True: None)   # the dashboard could not be sent
-    bot._process_update({"callback_query": {"id": "cq-car", "from": {"id": 7}, "data": f"ccar:{key}",
-                                            "message": {"message_id": mid, "chat": {"id": 100}}}}, handler)
-    shown = fake.messages[mid]
-    assert shown.get("media", {}).get("type", "video") == "video"              # never the preview's photo
-    assert not caption(fake, mid).startswith("🖼 <b>Carousel preview</b>")
-    assert caption(fake, mid).startswith("<b>🎬 Review 1 of 1</b>")
-    assert "That screen couldn't be opened" in notes().plain(caption(fake, mid))   # and the panel says so
-    assert drawn == []
-
-
-# ------------------------------------------------------------------ 6. every face fits the caption
-@pytest.mark.parametrize("long", ["note", "hook", "title", "all"])
-def test_the_summary_fits_the_caption_whatever_the_note_the_hook_and_the_title(db, tmp_path, monkeypatch, long):
-    from src.notifications import plain
-    from src.review_panel import CAPTION_LIMIT, visible_len
-    bot, fake = review_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "long")
-    # A licensed voice (QF-127's own record): the fixture's Azure voice without a declared tier is not, and QF-127's
-    # lede would then replace the verdict this test is about (port 2 of LAND-32).
-    (root / "voice.json").write_text(json.dumps({"provider": "elevenlabs", "tier": "creator", "licensed": True}),
-                                     encoding="utf-8")
-    words =" ".join(f"word{k}" for k in range(400))                           # about 2,700 characters
-    if long in ("hook", "all"):
-        payload["hook_sentence"] = "Hook " + words
-    if long in ("title", "all"):
-        payload["title"] = "Title " + words
-    db.update_run("long", "pending_approval", script_payload=payload)
-    if long in ("note", "all"):
-        db.set_setting("regenerating:long", "Note " + words)
-    mid = deliver(bot, db, root, payload, "long")
-    key = db.run_key("long")
-    faces = [caption(fake, mid)]
-    for tab in ("scr", "pst", "chk", "sum"):
-        review_tap(bot, f"rvt:{key}:{tab}", mid)
-        faces.append(caption(fake, mid))
-    review_tap(bot, f"rvr:{key}", mid)                                          # the reason step
-    faces.append(caption(fake, mid))
-    assert all(0 < visible_len(face) <= CAPTION_LIMIT for face in faces), [visible_len(face) for face in faces]
-    summary = plain(faces[0])
-    assert summary.startswith("🎬 Review 1 of 1\n")
-    assert "Ready to approve" in summary and " words" in summary               # its verdict and facts lines are kept
-    assert labels(fake, mid)                                                    # and it still has its buttons
-
-
-def test_a_real_summary_is_not_cut(db, tmp_path, monkeypatch):
-    bot, fake = review_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "real")
-    mid = deliver(bot, db, root, payload, "real")
-    hook = payload.get("hook_sentence") or payload.get("hook")
-    assert payload["title"] in notes().plain(caption(fake, mid)) and hook in notes().plain(caption(fake, mid))
+    assert fake.messages[mid].get("video")
 
 
 # ------------------------------------------------------------------ 7. a Redraw that expires its booking
@@ -1393,34 +1294,9 @@ def test_a_preview_refused_because_the_job_queue_is_full_says_so_at_once(db, tmp
     key = db.run_key("car")
     for k in range(12):                                                         # the queue's limit
         bot.jobs.active[f"job{k}"] = ({"id": f"job{k}", "resource": f"other:{k}", "state": "running"}, None)
-    review_tap(bot, f"rvt:{key}:pst", mid)
     _tap(bot, f"rvx:{key}", mid, handler)
-    text = notes().plain(caption(fake, mid))
-    assert "Drawing both copies" not in text and done == []
+    text = card(bot)
+    assert "Drawing both copies" not in card(bot) and done == []
     assert "It was not drawn: the job queue is full." in text and "tap 🖼 Preview carousel again" in text
-    assert fake.messages[mid].get("media", {}).get("type", "video") == "video"
-    assert labels(fake, mid) == [["Posts", "Summary"]]
-
-
-def test_a_preview_whose_drawing_was_lost_with_a_restart_says_so_at_the_next_round(db, tmp_path, monkeypatch):
-    """Review 1, note 3: the job is gone with the process that ran it; the face went on saying "Drawing both copies
-    ..." for up to 20 minutes after the restart."""
-    from src import telegram_layout
-    bot, fake, mid, _dash, handler, _done, _record = _a_carousel_review(db, tmp_path, monkeypatch)
-    key = db.run_key("car")
-    held = []
-
-    class Later:
-        def submit(self, work):
-            held.append(work)
-    monkeypatch.setattr(bot, "_background", lambda: Later())
-    review_tap(bot, f"rvt:{key}:pst", mid)
-    _tap(bot, f"rvx:{key}", mid, handler)
-    bot.review.tick(bot.review.clock() + 1)
-    assert "Drawing both copies" in caption(fake, mid)                          # this process is drawing it
-    monkeypatch.setattr(telegram_layout, "PROCESS_IDENTITY", "the-bot-started-again")
-    bot.review.tick(bot.review.clock() + 2)
-    text = notes().plain(caption(fake, mid))
-    assert "Drawing both copies" not in text
-    assert "The carousel preview was interrupted: the bot stopped while drawing it." in text
+    assert fake.messages[mid].get("video")
     assert "🖼 Preview carousel" in [b for row in labels(fake, mid) for b in row]

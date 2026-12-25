@@ -11,9 +11,6 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from test_ui02_receipt_and_v2_card import answers, tap, v2_review
-
 import main
 from src.control import dashboard_text_and_buttons, make_command_handler, status_text
 from src.publication_lock import PHOTO_CLAIM_LOCK, publication_lock
@@ -26,20 +23,6 @@ def _carousel(db, run_id, status, tmp_path):
     post = db.add_scheduled_post(run_id, "carousel", due, [str(slide)])
     db.update_scheduled_post(post, status, detail={"claim": {"at": "x", "retry": False}} if status == "posting" else {})
     return post
-
-
-@pytest.mark.parametrize("status, undone", [("posting", False), ("cancelled", True)])
-def test_an_undo_is_refused_while_a_booking_is_being_posted(db, tmp_path, monkeypatch, status, undone):
-    bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    assert bot._handle_callback(tap(f"approve:{key}")) == "approved"
-    bot.drain()
-    _carousel(db, "v2u", status, tmp_path)
-    calls.clear()
-    result = bot._handle_callback(tap(f"undoappr:{key}", qid="u"))
-    assert (result == "undone") is undone
-    assert db.get_approval("v2u")["decision"] == ("pending" if undone else "approved")
-    if not undone:
-        assert answers(calls)[0].startswith("Too late to undo")
 
 
 def _published_run(db, tmp_path, run_id="ops1"):

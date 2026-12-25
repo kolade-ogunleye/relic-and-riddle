@@ -1,7 +1,10 @@
-import pytest
 from src.config import EMPHASIS_POP
-from src.video_composer import COL_EMPHASIS, COL_FUTURE  # the brand's caption colours since 2026-10-29
-from src.video_composer import VideoComposer, emphasis_indices
+from src.video_composer import (  # the brand's caption colours since 2026-10-29
+    COL_EMPHASIS,
+    COL_FUTURE,
+    VideoComposer,
+    emphasis_indices,
+)
 
 WORDS = [{"word": w, "start": i * 0.4, "dur": 0.35} for i, w in
          enumerate("In 1963, a man found Derinkuyu, a city 280 feet deep. Derinkuyu still astonishes.".split())]
@@ -153,6 +156,7 @@ def test_atomic_compound_entities_not_split():
 
 def test_trailing_commas_and_periods_stripped_from_captions(tmp_path):
     import re
+
     from src.video_composer import VideoComposer
     words = [
         {"word": "excavation,", "start": 0.0, "dur": 0.5},

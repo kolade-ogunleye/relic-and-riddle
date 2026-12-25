@@ -2,7 +2,7 @@
 show whole, titles in sentence case, subcommands instead of more commands, and older names still answered."""
 import pytest
 
-from src import control, telegram_ui
+from src import control
 from src.control import make_command_handler
 from src.telegram_commands import ALIASES, GROUPS, menu, normalise_command
 from src.telegram_ui import HOME, SCREENS, label, long_labels, nav, parent_of, with_nav

@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import beat_images, config, image_review, motion, scene_planner as sp
+from src import beat_images, config, image_review, motion
+from src import scene_planner as sp
 from src.lineage import record_derived
 from src.models import QAIssue, QAReport, ScenePlan
 
@@ -639,7 +640,6 @@ def test_the_render_stage_asks_the_line_check_within_a_run_budget(db, monkeypatc
 
 
 def test_a_hold_that_fails_leaves_the_plan_as_it_was(db, monkeypatch, tmp_path):
-    import main
     from main import PipelineCoordinator
     a, b = (_jpg(tmp_path / f"{n}.jpg", (i * 90, 0, 0)) for i, n in enumerate("ab"))
     monkeypatch.setattr(sp, "hold_for_short_pool", lambda *a, **k: 1 / 0)

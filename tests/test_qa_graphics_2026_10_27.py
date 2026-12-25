@@ -6,7 +6,6 @@ no visual imagery", and its failure card said "Production failed" and not where 
 2026-10-27). The check is told which beats are our graphics; a dry run's failure is a test's; a finding says where.
 """
 
-from pathlib import Path
 
 import main
 from src import release, video_qa

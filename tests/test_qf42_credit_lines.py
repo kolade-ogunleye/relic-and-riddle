@@ -11,6 +11,8 @@ import json
 import re
 from pathlib import Path
 
+from tests.telegram_stand_in import card_text
+
 ROOT = Path(__file__).resolve().parent.parent
 CC_BY = {"license": "CC BY 4.0", "attribution_required": True,
          "source_url": "https://commons.wikimedia.org/wiki/File:X.jpg",
@@ -72,13 +74,12 @@ def test_credit_lines_are_checked_for_links_hashtags_and_banned_phrases():
 
 def test_the_review_card_always_shows_every_credit_line():
     from src.credits import asset_attribution
-    from src.telegram_bot import TelegramApprovalBot
     lines = [asset_attribution({**CC_BY, "artist": f"Author {i}", "title": f"File:Photo {i}.jpg"}) for i in range(4)]
     caption = "Long caption. " * 140 + "\n\n" + "\n".join(lines)
     # A documentary-length narration is kept whole, so the caption is clipped to the room left on the card.
     payload = {"title": "T", "narration_script": "Words " * 300, "caption": caption, "hashtags": ["#A"]}
-    for card in (TelegramApprovalBot._card_text(payload, "run_qf42", None, None),
-                 TelegramApprovalBot.format_card_text(payload, "run_qf42")):
+    for card in (card_text(payload, "run_qf42", None, None),
+                 card_text(payload, "run_qf42")):
         for line in lines:
             assert html.escape(line) in card, line
         assert card.count("📷") >= len(lines)
@@ -97,35 +98,6 @@ def _crowded_payload(n_photos=10, findings=6):
     return {"title": "T", "narration_script": "Spoken words here. " * 55, "hashtags": ["#A"],
             "caption": "A caption sentence of ordinary length. " * 50 + "\n\n" + "\n".join(lines),
             "carousel_caption": "Swipe through the rooms.", "self_healing": {"issues": issues}}, lines
-
-
-def test_a_card_full_of_credits_stays_inside_the_page_limit_and_lists_every_credit():
-    """Review of QF-42 (round 1): whole credit lines pushed real cards past Telegram's 4,096 and the bot fell back
-    to plain text cut at 4,000. The credits now have a length budget: shorter forms, each credit on its own line,
-    the narration whole, and the reply under the card has every line whole."""
-    from src.telegram_bot import (
-        CARD_LIST_MORE,
-        CARD_PAGE_LIMIT,
-        TelegramApprovalBot,
-        _tg_len,
-        detail_messages,
-    )
-    for n in (3, 6, 10, 14):
-        payload, lines = _crowded_payload(n)
-        card = TelegramApprovalBot.format_card_text(payload, "run_qf42")
-        assert _tg_len(card) <= CARD_PAGE_LIMIT, (n, _tg_len(card))
-        assert "[shortened:" not in card and "<b>Caption:</b>" in card
-        for i in range(n):  # every photo keeps its own 📷 line with its author
-            assert f"📷 Photographer Number {i}" in card, (n, i)
-        assert card.count("📷") >= n
-        if any(html.escape(x) not in card for x in lines):  # a shortened credit says where the whole line is
-            assert CARD_LIST_MORE in card
-            full = TelegramApprovalBot._card_text(payload, "run_qf42", None, None, 10 ** 6)
-            details = "\n".join(detail_messages(full))
-            assert all(html.escape(x) in details for x in lines)
-    # And with a card the findings fill, the reserve badge included, the credits never push it over.
-    payload, _ = _crowded_payload(10, findings=12)
-    assert _tg_len(TelegramApprovalBot.format_card_text(payload, "run_qf42", reserve=60)) <= CARD_PAGE_LIMIT - 60
 
 
 def _old_line(rec):

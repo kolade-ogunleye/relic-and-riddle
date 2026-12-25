@@ -184,8 +184,9 @@ DAMAGED_TIMES = ["not-a-date", None, "9999-12-31T23:00:00+00:00"]
 
 
 def _coordinator(db, said):
-    import main
     from types import SimpleNamespace
+
+    import main
     c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     c.db, c.schedule_posts, c.only_promoted = db, True, False
     c.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)

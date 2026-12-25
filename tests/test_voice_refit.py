@@ -4,7 +4,7 @@ The estimate plans for the slow end: until a voice has been measured enough, and
 import json
 
 from src import audio_engine, config
-from src.script_engine import HARD_DURATION_CEILING, refit_speed
+from src.script_engine import refit_speed
 
 
 def test_an_overrun_is_refit_natively_within_the_cap(monkeypatch):
@@ -29,6 +29,7 @@ def test_the_pace_plans_for_the_slowest_take_until_it_is_measured_enough(monkeyp
 
 def _coordinator_with_take(tmp_path, provider, seconds_seq):
     import subprocess
+
     import main
     from src.audio_engine import AudioEngine
     take = tmp_path / "voiceover.mp3"
@@ -94,8 +95,9 @@ def test_elevenlabs_is_planned_for_its_slowest_take_and_never_read_faster(monkey
 
 
 def test_a_script_whose_take_ran_long_is_shortened_when_kept_or_resumed(monkeypatch, tmp_path, db, curated_payload):
-    import main
     from types import SimpleNamespace
+
+    import main
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 60.0 / speed)
     previous = tmp_path / "run_prev"

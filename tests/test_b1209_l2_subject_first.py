@@ -18,6 +18,7 @@ import pytest
 import main
 from src import fact_sheet, free_evidence, free_llm, scene_planner, script_engine, topic_subject
 from src.models import DraftFact, FactSheetDraft, ScriptPackage
+from tests.telegram_stand_in import card_text
 
 FIX = Path(__file__).parent / "fixtures" / "b1209_l2"
 REPO = Path(__file__).resolve().parents[1]
@@ -518,10 +519,9 @@ def test_f_a_repair_that_fails_the_draft_checks_is_no_repair(repairer):
 
 
 def test_f_the_review_card_says_what_was_rewritten():
-    from src.telegram_bot import TelegramApprovalBot
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "c",
+    card = card_text({"title": "T", "narration_script": "x", "caption": "c",
                                                  "repaired_claims": [BLOCKED]}, "run_x")
-    assert "Rewritten after the fact check blocked them" in card
+    assert "Rewritten after the fact check blocked it" in card
 
 
 # ---------------------------------------------------------------- MF1: a name off the sheet keeps the length edit
@@ -586,8 +586,7 @@ def test_a_long_draft_with_a_name_off_the_sheet_gets_the_length_edit_and_the_nam
 def test_g_the_62_script_is_flagged_on_the_card():
     note = topic_subject.script_subject_note(_json(FIX / "run62_script.json"), DODECA)
     assert note.startswith("⚠️ Off subject: its narration names the place")
-    from src.telegram_bot import TelegramApprovalBot
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "c",
+    card = card_text({"title": "T", "narration_script": "x", "caption": "c",
                                                  "subject_note": note}, "run_x")
     assert "Off subject" in card
 

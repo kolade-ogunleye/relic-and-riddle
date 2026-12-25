@@ -1,24 +1,21 @@
-"""UI-01e: one paged review panel (design docs/design/telegram-clean-chat-2026-11-11.md §6.5, §6.5.1, §6.6; mock-ups
-9, 10 and 11).
+"""The review in the navigator (rc93, step 4 of the bot remodel; UI-01e's rules for what decides are unchanged).
 
-One video message carries every review waiting, soonest-closing first, "Review k of N" in its caption; paging swaps
-the media with editMessageMedia from the video's file_id (one upload per file, ever); five tabs within a 1,024-character
-caption (Posts replaces "In full", Pictures the albums); a blocked gate shows "⛔ Why it's blocked" (rc-blockline);
-Approve & post is one tap; the card stays with its Undo (rc92: tests/test_rc92_safe_approval.py) and an item has it
-too; Reject and Regenerate open the reason step (improve.REASONS, "In my words"); typed input is asked inside the
-panel; a timeout becomes a Needs-you item with Resend; the panel goes with its last review. A fake Bot API keeps ids,
-media, file ids and deletions; nothing calls Telegram."""
+A review is on record when it is delivered and opens when it is asked for: the navigator shows all it is made of, and its
+video under it carries the verdict and the buttons. The bot runs down to its HTTP request; telegram_stand_in.Chat keeps
+the chat as Telegram would, so what is left in it, what was bound and what a restart finds are read there."""
 import json
+import re
 import shutil
 import time
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 
 import pytest
 from PIL import Image
+from telegram_stand_in import Chat as FakeTelegram
 
-from src import config, telegram_bot
+from src import config, review_card, review_panel, telegram_bot
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ui02_review_v2" / "run_gol_gumbaz_whispering_gallery_1793278143"
 
@@ -31,68 +28,23 @@ def clean_chat(monkeypatch):
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})
 
 
-class FakeTelegram:
-    """Messages with their media, captions and keyboards; a file sent as a file gets a file id; deletions kept."""
-
-    def __init__(self):
-        self.next_id, self.calls, self.messages, self.deleted, self.uploads = 100, [], {}, set(), []
-
-    def _file_ids(self, mid, kinds):
-        # Each upload gets its own handle, as Telegram's file ids are per file (not per message)
-        n = len(self.uploads)
-        out = {}
-        if "video" in kinds:
-            out["video"] = {"file_id": f"vid-{mid}-{n}", "cover": [{"file_id": f"cov-{mid}-{n}"}]}
-        if "photo" in kinds:
-            out["photo"] = [{"file_id": f"pic-{mid}-{n}-s"}, {"file_id": f"pic-{mid}-{n}"}]
-        return out
-
-    def __call__(self, method, timeout=30, **kw):
-        data = dict(kw.get("data") or {})
-        files = dict(kw.get("files") or {})
-        self.calls.append((method, data))
-        if files:
-            self.uploads.append((method, sorted(files)))
-        if method == "sendMediaGroup":
-            sent = []
-            for media in json.loads(data["media"]):
-                self.next_id += 1
-                self.messages[self.next_id] = media
-                sent.append({"message_id": self.next_id})
-            return sent
-        if method in ("sendMessage", "sendVideo", "sendPhoto"):
-            self.next_id += 1
-            self.messages[self.next_id] = {**data, "kind": method}
-            return {"message_id": self.next_id, **self._file_ids(self.next_id, {method[4:].lower()})}
-        if method.startswith("editMessage"):
-            mid = int(data["message_id"])
-            if mid in self.deleted or mid not in self.messages:
-                raise RuntimeError(f"Telegram {method} failed: HTTP 400 Bad Request: message to edit not found")
-            if method == "editMessageMedia":
-                media = json.loads(data["media"])
-                self.messages[mid] = {**self.messages[mid], "caption": media.get("caption"), "media": media,
-                                      "reply_markup": data.get("reply_markup")}
-                return {"message_id": mid, **self._file_ids(mid, {media["type"]} if files else set())}
-            self.messages[mid] = {**self.messages[mid], **data}
-            return {"message_id": mid}
-        if method == "deleteMessage":
-            self.deleted.add(int(data["message_id"]))
-        return True
-
-
-def make_bot(db, monkeypatch):
+def make_bot(db, monkeypatch, fake=None, token="123:abc"):
+    """A bot whose requests end at the stand-in, with its pinned card and Home in the chat."""
     from src import notice_conditions
     from src.telegram_bot import TelegramApprovalBot
-    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
-    fake = FakeTelegram()
-    monkeypatch.setattr(bot, "_api", fake)
+    bot = TelegramApprovalBot(db=db, bot_token=token, chat_id="100", approver_ids={"7"})
+    fresh, fake = fake is None, fake or FakeTelegram()
+    monkeypatch.setattr(telegram_bot, "_post", fake.post)
+    monkeypatch.setattr(telegram_bot.time, "sleep", lambda s: None)
     monkeypatch.setattr(bot, "_queue_navigation", lambda work: work() or True)
-    monkeypatch.setattr(bot, "_delete_soon", bot.delete_message)
+    monkeypatch.setattr(bot, "_delete_soon", lambda mid: bot.delete_message(mid) if mid else None)
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
     bot.layout.timer = lambda *a, **k: type("T", (), {"start": lambda self: None, "daemon": True})()
-    bot.layout.tick(force=True)          # the chat as it stands: the pinned notifications panel exists
-    fake.calls.clear()
-    fake.uploads.clear()
+    if fresh:
+        bot.layout.tick(force=True)          # the chat as it stands: the pinned card and Home
+        bot.show_dashboard()
+        fake.calls.clear()
+        fake.uploads.clear()
     return bot, fake
 
 
@@ -133,30 +85,33 @@ def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, close
     return root, payload
 
 
-def deliver(bot, db, root, payload, run_id, closes=None):
-    mid = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, run_id)
+def deliver(bot, db, root, payload, run_id, closes=None, open_=True):
+    """The review is on record, and open (as after a tap on the pinned card) unless another one is. Returns the message
+    with the buttons, or None."""
+    sent = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, run_id)
     if closes is not None:
         with db._conn() as conn:
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (closes, run_id))
-    return mid
+    if sent and open_ and not bot.review.message():
+        bot.review.open(run_id)
+    return bot.review.board() if sent else None
 
 
 _QUERIES = count()
 
 
-def tap(bot, data, mid, qid=None):
-    # Exercise the delivered keyboard, including the cut and prompt carried by decision controls.
-    if mid in getattr(bot._api, "messages", {}):
-        data = next((b["callback_data"] for row in rows(bot._api, mid) for b in row
-                     if b.get("callback_data", "").rpartition(":")[0] == data
-                     or (data.startswith("v2.ok:") and b.get("callback_data", "").startswith(data + ":"))), data)
+def tap(bot, data, mid, qid=None, handler=None):
+    """A tap on the button drawn with this code (and its run): with the revision and the prompt it carries."""
+    fake = telegram_bot._post.__self__
+    data = next((b["callback_data"] for row in rows(fake, mid) for b in row
+                 if b.get("callback_data", "").rpartition(":")[0] == data
+                 or (data.startswith("v2.ok:") and b.get("callback_data", "").startswith(data + ":"))), data)
     return bot.review.tap({"id": qid or f"q{next(_QUERIES)}", "data": data, "from": {"id": 7, "first_name": "Op"},
-                           "message": {"message_id": mid, "chat": {"id": 100}}}, None)
+                           "message": {"message_id": mid, "chat": {"id": 100}}}, handler)
 
 
 def rows(fake, mid):
-    markup = fake.messages[mid].get("reply_markup")
-    return json.loads(markup)["inline_keyboard"] if markup else []
+    return fake.rows(mid)
 
 
 def labels(fake, mid):
@@ -164,7 +119,8 @@ def labels(fake, mid):
 
 
 def callback_for(fake, mid, label):
-    return next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == label)
+    """The code of the button with these words; its picture sign may be left out."""
+    return next(b["callback_data"] for row in rows(fake, mid) for b in row if label in (b["text"], b["text"].partition(" ")[2]))
 
 
 def approve_of(fake, mid):
@@ -174,7 +130,15 @@ def approve_of(fake, mid):
 
 
 def caption(fake, mid):
-    return fake.messages[mid].get("caption") or ""
+    """What a message says: a video's words (HTML), or a card's (its blocks, a line each)."""
+    m = fake.messages.get(mid) or {}
+    return m.get("caption") or (review_card.read(json.loads(m["rich_message"])["blocks"]) if m.get("rich_message") else
+                                m.get("text") or "")
+
+
+def card(bot):
+    """What the open review's card says: all the review is made of."""
+    return caption(telegram_bot._post.__self__, bot.review.message())
 
 
 def answers(fake):
@@ -186,666 +150,614 @@ def items(db, prefix=""):
     return [i for i in notifications.open_items(db) if i["dedupe_key"].startswith(prefix)]
 
 
-# ------------------------------------------------------------------------------------------------ delivery
-def test_a_review_is_one_silent_video_message_with_its_summary_face_and_nothing_else(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "rv1")
-    mid = deliver(bot, db, root, payload, "rv1")
-    sent = [(m, d) for m, d in fake.calls if m.startswith("send")]
-    assert [m for m, _ in sent] == ["sendVideo"]                        # no album, no card, no "In full", no line
-    data = sent[0][1]
-    assert data["disable_notification"] == "true" and data["supports_streaming"] == "true"
-    assert ("sendVideo", ["cover", "video"]) in fake.uploads              # the video and its cover, uploaded once
-    assert db.get_telegram_card("layout:review")["message_id"] == mid
-    assert caption(fake, mid).startswith("<b>🎬 Review 1 of 1</b>\n")
-    assert labels(fake, mid) == [["Approve · Topic 1"], ["Edit text", "Regenerate"], ["🎨 Covers", "Reject"],
-                                 ["Script", "Posts"], ["Checks", "Pictures · 2"]]
-    approve = rows(fake, mid)[0][0]
-    assert approve["style"] == "success"
-    assert approve["callback_data"] == f"v2.ok:{db.run_key('rv1')}:0:{db.get_approval('rv1')['revision']:x}"
-    assert rows(fake, mid)[2][1]["style"] == "danger"                     # Reject: danger, last, on the right
-    assert (db.get_approval("rv1") or {})["telegram_message_id"] == mid
-    record = bot.review.record("rv1")
-    assert record["video_id"].startswith(f"vid-{mid}-") and record["cover_id"].startswith(f"cov-{mid}-")
-
-
-def test_a_second_review_raises_the_count_in_place_and_the_pager_is_soonest_closing_first(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    r1, p1 = a_review(db, tmp_path, monkeypatch, "late")
-    r2, p2 = a_review(db, tmp_path, monkeypatch, "soon")
-    mid = deliver(bot, db, r1, p1, "late", closes=4_000_000_000)
-    sends = len([m for m, _ in fake.calls if m.startswith("send")])
-    assert deliver(bot, db, r2, p2, "soon", closes=3_000_000_000) == mid
-    assert len([m for m, _ in fake.calls if m.startswith("send")]) == sends   # no new message
-    assert bot.review.pager() == ["soon", "late"]                            # the window that closes first, first
-    view = bot.review.view()
-    assert view["run"] == "late"                                             # the page stays where it is
-    bot.review.draw()
-    assert caption(fake, mid).startswith("<b>🎬 Review 2 of 2</b>")
-    assert labels(fake, mid)[-1] == ["◀ Prev"]                                # only the arrows that apply
-
-
-def test_paging_swaps_the_media_in_place_and_never_uploads_a_video_twice(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    for run, closes in (("a1", 1), ("a2", 2), ("a3", 3)):
-        root, payload = a_review(db, tmp_path, monkeypatch, run)
-        mid = deliver(bot, db, root, payload, run, closes=3_000_000_000 + closes)
-    tap(bot, f"rvp:{db.run_key('a1')}", mid)
-    assert caption(fake, mid).startswith("<b>🎬 Review 1 of 3</b>")
-    assert labels(fake, mid)[-1] == ["Next ▶", "⏭"]                          # review 1 of 3 (design §6.5)
-    tap(bot, f"rvp:{db.run_key('a3')}", mid)
-    assert caption(fake, mid).startswith("<b>🎬 Review 3 of 3</b>") and labels(fake, mid)[-1] == ["⏮", "◀ Prev"]
-    uploads_before = list(fake.uploads)
-    tap(bot, f"rvp:{db.run_key('a1')}", mid)                                  # back to a page already shown
-    tap(bot, f"rvp:{db.run_key('a3')}", mid)
-    assert fake.uploads == uploads_before                                     # from file_id: nothing uploaded
-    medias = [json.loads(d["media"]) for m, d in fake.calls if m == "editMessageMedia"]
-    assert medias[-1]["media"] == bot.review.record("a3")["video_id"] and medias[-1]["cover"].startswith("cov-")
-    videos = [names for method, names in fake.uploads if "video" in names]
-    assert len(videos) == 2                     # one upload per review shown (a2 was never shown), never twice
-    assert len([m for m, _ in fake.calls if m.startswith("send")]) == 1       # one message for all three
-
-
-# ------------------------------------------------------------------------------------------------ tabs
-@pytest.mark.parametrize("passing", [True, False])
-def test_every_face_of_a_real_run_fits_a_caption_and_posts_says_every_word(db, tmp_path, monkeypatch, passing):
-    from src import publishable
-    from src.review_panel import CAPTION_LIMIT, visible_len
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "real", passing=passing)
-    mid = deliver(bot, db, root, payload, "real")
-    key = db.run_key("real")
-    faces = {}
-    for tab in ("sum", "scr", "pst", "chk", "pic"):
-        tap(bot, f"rvt:{key}:{tab}", mid)
-        pages, seen = [caption(fake, mid)], 1
-        while any(b["text"] == "▶" for row in rows(fake, mid) for b in row):
-            seen += 1
-            tap(bot, f"rvi:{key}:{seen}", mid)
-            pages.append(caption(fake, mid))
-        faces[tab] = pages
-        for text in pages:
-            assert visible_len(text) <= CAPTION_LIMIT, (tab, visible_len(text))
-    shown = " ".join(faces["pst"])
-    copy = publishable.load_record(db, "real")["copy"]
-    from src.notifications import plain
-    for word in copy["reel.caption"].split():
-        assert word in plain(shown)                                            # word for word, across its pages
-    assert "Pictures 1 of 2" in faces["pic"][0] and "Carousel slide 1 of 2" in faces["pic"][0]
-    for word in payload["narration_script"].split():
-        assert word in plain(" ".join(faces["scr"]))                           # the whole narration
-    if not passing:
-        assert plain(faces["chk"][0]).split("\n\n", 1)[1].startswith("⛔ Blocked")   # what blocks, first
-
-
-def test_pictures_put_each_illustration_beside_its_reference_then_the_slides(db, tmp_path, monkeypatch):
-    from src.review_panel import pictures_of
-    root = tmp_path / "pics"
-    (root / "stories").mkdir(parents=True)
-    (root / "carousel").mkdir()
-    Image.new("RGB", (8, 10), "red").save(root / "carousel" / "carousel_slide_01.jpg")
-    Image.new("RGB", (40, 60), "green").save(root / "art.jpg")
-    Image.new("RGB", (80, 60), "white").save(root / "ref.jpg")
-    Image.new("RGB", (9, 16), "red").save(root / "stories" / "story_01.jpg")
-    payload = {"picture_fit": {"generated": [{"beat": 8, "path": str(root / "art.jpg"), "line": "They rocked them upright.",
-                                              "references": [{"path": str(root / "ref.jpg"), "title": "Routledge, 1914",
-                                                              "licence": "public domain"}]}]}}
-    found = pictures_of(payload, root)
-    assert len(found) == 2
-    with Image.open(found[0]["path"]) as pair:
-        assert pair.height == 720 and pair.width > 720                       # one side-by-side picture
-    assert "“They rocked them upright.”" in found[0]["caption"] and "Routledge, 1914 (public domain)" in found[0]["caption"]
-    assert found[1]["caption"].startswith("Carousel slide 1 of 1")   # and no Story picture an earlier release drew
-
-
-def test_a_blocked_gate_shows_why_its_blocked_and_approve_cannot_decide(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "blk", passing=False)
-    mid = deliver(bot, db, root, payload, "blk")
-    first = rows(fake, mid)[0]
-    assert [b["text"] for b in first] == ["⛔ Why it's blocked"] and not first[0].get("disabled")   # rc-blockline
-    assert not any(b["callback_data"].startswith("v2.ok:") for row in rows(fake, mid) for b in row)
-    assert "Can't be approved yet" in caption(fake, mid)
-    assert tap(bot, f"v2.ok:{db.run_key('blk')}", mid) is None
-    assert (db.get_approval("blk") or {})["decision"] == "pending"
-    tap(bot, f"rvb:{db.run_key('blk')}", mid)
-    assert answers(fake)[-1].startswith("A check blocks this version: Source files.")   # D-12
-
-
-# ------------------------------------------------------------------------------------------------ decisions
-def test_approve_is_one_tap_the_card_stays_and_the_item_has_undo_too(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "ap")
-    mid = deliver(bot, db, root, payload, "ap")
-    assert tap(bot, f"v2.ok:{db.run_key('ap')}", mid) == "approved"
-    assert (db.get_approval("ap") or {})["decision"] == "approved"
-    assert mid not in fake.deleted and bot.review.waiting() == []   # no review waits, and the card says "Approved"
-    item = items(db, "posted:ap")[0]
-    assert item["section"] == "info" and item["title"] == "Approved" and item["emoji"] == "✅"
-    assert item["actions"] == [{"text": "Undo approval", "callback_data": f"rvua:{db.run_key('ap')}"}]
-    assert "Undo until" in item["body"]
-    # the UI-02 rule is kept: a decision on the panel waits out the Undo window before the worker acts
-    assert telegram_bot.v2_card_decision(db, "ap", db.get_approval("ap"))
-    # Undo from the item: the review is back on its card
-    tap(bot, f"rvua:{db.run_key('ap')}", mid)
-    assert (db.get_approval("ap") or {})["decision"] == "pending"
-    new = db.get_telegram_card("layout:review")["message_id"]
-    assert new == mid and caption(fake, new).startswith("<b>🎬 Review 1 of 1</b>")
-    assert items(db, "posted:ap") == []
-    assert tap(bot, f"v2.ok:{db.run_key('ap')}", new) == "approved"         # the restored Approve decides
-
-
-def test_a_claimed_post_now_drops_undo_and_a_booked_slot_keeps_it_until_15_minutes_before(db, tmp_path, monkeypatch):
-    from datetime import datetime, timedelta
-    bot, _fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "cl")
-    mid = deliver(bot, db, root, payload, "cl")
-    tap(bot, f"v2.ok:{db.run_key('cl')}", mid)
-    bot.close_undo("cl")                                                     # the worker claimed it: post now
-    assert items(db, "posted:cl")[0]["actions"] == [] and "Undo until" not in items(db, "posted:cl")[0]["body"]
-    root2, payload2 = a_review(db, tmp_path, monkeypatch, "bk")
-    mid2 = deliver(bot, db, root2, payload2, "bk")
-    tap(bot, f"rvp:{db.run_key('bk')}", mid2)   # rc92: the approved card stays until Next is tapped
-    tap(bot, f"v2.ok:{db.run_key('bk')}", mid2)
-    slot = datetime.now(UTC) + timedelta(hours=3)
-    db.add_scheduled_post("bk", "reel", slot.isoformat(), [])
-    bot.review.booked("bk")
-    item = items(db, "posted:bk")[0]
-    assert item["actions"] and item["body"].startswith("Posts ")
-    assert abs(bot.review.undo_until("bk") - (slot.timestamp() - 15 * 60)) < 1
-    bot.review.tick(slot.timestamp() - 14 * 60)                              # 14 minutes before the slot
-    assert items(db, "posted:bk")[0]["actions"] == []
-
-
-def test_reject_opens_the_reason_step_and_a_reason_rejects_with_a_note_and_undo(db, tmp_path, monkeypatch):
-    from src.improve import REASONS
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "rj")
-    mid = deliver(bot, db, root, payload, "rj")
-    key = db.run_key("rj")
-    tap(bot, f"rvr:{key}", mid)
-    text = caption(fake, mid)
-    assert "❌ <b>Reject this version?</b>" in text and "Expires in 5 min" in text
-    chips = [b for row in rows(fake, mid)[:-1] for b in row]
-    assert [b["text"] for b in chips] == [*(v for k, v in REASONS.items() if k != "other"), "In my words"]
-    assert all(len(row) == 2 for row in rows(fake, mid)[:-1]) and labels(fake, mid)[-1] == ["← Keep it"]
-    tap(bot, f"rvk:{key}", mid)                                              # ← Keep it restores the face
-    assert approve_of(fake, mid)
-    tap(bot, f"rvr:{key}", mid)
-    assert tap(bot, f"rvs:{key}:hook", mid) == "rejected"
-    assert json.loads(db.get_setting("decision_reason:rj"))["reason"] == "hook"
-    assert "❌ <b>Rejected</b> · Hook / story" in caption(fake, mid) and labels(fake, mid) == [["Done", "↩️ Undo"]]
-    assert bot._awaiting[0] == "rvin"                                         # a note can be typed for 2 minutes
-    item = items(db, "rejected:rj")[0]
-    assert item["actions"][0]["callback_data"] == f"rvua:{key}" and "Hook / story" in item["body"]
-    tap(bot, f"rvu:{key}", mid)                                              # Undo on the face
-    assert (db.get_approval("rj") or {})["decision"] == "pending"
-    assert approve_of(fake, mid)
-
-
-def test_the_reason_step_restores_itself_after_five_minutes(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "ex")
-    mid = deliver(bot, db, root, payload, "ex")
-    clock = [bot.review.clock()]
-    bot.review.clock = lambda: clock[0]                                      # the panel's own clock, held still
-    tap(bot, f"rvr:{db.run_key('ex')}", mid)
-    bot.review.tick(clock[0] + 299)
-    assert "Reject this version?" in caption(fake, mid)
-    bot.review.tick(clock[0] + 301)
-    assert approve_of(fake, mid)
-
-
-def test_regenerate_has_its_estimate_and_redo_without_a_note(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    monkeypatch.setattr(telegram_bot, "typical_run_seconds", lambda *a, **k: 18 * 60)
-    root, payload = a_review(db, tmp_path, monkeypatch, "rg")
-    mid = deliver(bot, db, root, payload, "rg")
-    key = db.run_key("rg")
-    tap(bot, f"rvg:{key}", mid)
-    assert "🔄 <b>Make a new version?</b>" in caption(fake, mid) and "About 18 min." in caption(fake, mid)
-    assert labels(fake, mid)[-2:] == [["Redo without a note"], ["← Keep it"]]
-    assert tap(bot, f"rvn:{key}", mid) == "regenerate"
-    assert (db.get_approval("rg") or {})["decision"] == "regenerate" and mid in fake.deleted
-
-
-# ------------------------------------------------------------------------------------------------ typed input
 def settled(bot, seconds=60):
-    """Waits for the edits the panel started beside itself (rc90: every Edit text runs as a job)."""
+    """Waits for the edits the review started beside itself (rc90: every Edit text runs as a job)."""
     end = time.monotonic() + seconds
     while bot.jobs.active and time.monotonic() < end:
-        time.sleep(0.01)
+        threading_pause()
     assert not bot.jobs.active
 
 
-def typed(bot, text, message_id=900, handler=None, wait=True):
-    update = {"update_id": message_id, "message": {"message_id": message_id, "text": text, "chat": {"id": 100},
-                                                   "from": {"id": 7}, "date": int(bot.review.clock())}}
-    bot._process_update(update, handler or (lambda c, a: ""))
+def threading_pause():
+    import threading
+    threading.Event().wait(0.01)
+
+
+def typed(bot, text, message_id=900, handler=None, wait=True, reply=None):
+    message = {"message_id": message_id, "text": text, "chat": {"id": 100}, "from": {"id": 7},
+               "date": int(bot.review.clock()), **({"reply_to_message": reply} if reply else {})}
+    bot._process_update({"update_id": message_id, "message": message}, handler or (lambda c, a: ""))
     if wait:
         settled(bot)
 
 
-def test_in_my_words_rejects_with_the_typed_text_and_the_message_leaves(db, tmp_path, monkeypatch):
+def Opened(db, tmp_path, monkeypatch, run_id="rv", **review):
+    """(bot, chat, the message with the buttons, the run's key) of one open review."""
     bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "iw")
-    mid = deliver(bot, db, root, payload, "iw")
-    key = db.run_key("iw")
-    tap(bot, f"rvr:{key}", mid)
-    tap(bot, f"rvs:{key}:other", mid)
-    assert "✍️ <b>In your words</b>" in caption(fake, mid) and (db.get_approval("iw") or {})["decision"] == "pending"
+    root, payload = a_review(db, tmp_path, monkeypatch, run_id, **review)
+    return bot, fake, deliver(bot, db, root, payload, run_id), db.run_key(run_id)
+
+
+def home(bot):
+    """A tap on Dashboard under the open review, through the bot's own poll."""
+    bot.layout.start = lambda: None
+    fake = telegram_bot._post.__self__
+    n = next(_QUERIES)
+    update = {"update_id": 10_000 + n, "callback_query": {
+        "id": f"h{n}", "data": "cdash:", "from": {"id": 7}, "message": {"message_id": bot.review.board(), "chat": {"id": 100},
+                                                                          "video": {}}}}
+    real = fake._do
+    fake._do = lambda m, d, k: [update] if m == "getUpdates" else real(m, d, k)
+    try:
+        bot.poll_once(lambda c, a: ("🏛️ Home", []), timeout=0)
+    finally:
+        fake._do = real
+
+
+# ------------------------------------------------------------------------------------------------ on record, and opened
+def test_a_new_review_sends_nothing_and_opens_when_asked(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    before = dict(fake.messages)
+    root, payload = a_review(db, tmp_path, monkeypatch, "rv")
+    assert deliver(bot, db, root, payload, "rv", open_=False) is None
+    assert set(fake.messages) == set(before) and not fake.uploads          # nothing lies in the chat by itself
+    assert db.get_approval("rv")["telegram_message_id"] is None            # and nothing on the screen can decide it
+    tap(bot, f"rvshow:{db.run_key('rv')}", max(before))
+    nav, board = bot.review.message(), bot.review.board()
+    assert set(fake.messages) == {min(before), nav, board} and nav < board  # the pinned card, the card, its video
+    assert fake.messages[board]["video"] and "rich_message" in fake.messages[nav]
+    assert db.get_setting("telegram_dashboard_id") == str(nav)             # the card is the navigator
+    assert db.get_approval("rv")["telegram_message_id"] == board           # decided where the video is
+
+
+def test_the_words_under_the_video_are_few_and_the_card_has_everything(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    payload = db.get_run("rv")["script_payload"]
+    under = caption(fake, board)
+    assert "\n\n" not in under and len(under.split("\n")) <= 5             # no empty lines: the video stays in sight
+    assert f"run #{key}" in under.split("\n")[0] and "Can be approved · nothing blocks it" in under.split("\n")[1]
+    assert not rows(fake, bot.review.message())                            # the buttons are in one place
+    text = card(bot)
+    flat = " ".join(text.split())
+    for said in (payload["narration_script"], payload["title"], payload["first_comment"]):
+        assert " ".join(said.split()) in flat
+    for section in ("What is said", "Cover", "Facts and checks", "Posts"):
+        assert section in text
+    order = [text.index(x) for x in (payload["title"], "What is said", "Cover", "Facts and checks", "Posts")]
+    assert order == sorted(order)
+    assert "Can be approved" not in text                                   # the verdict stands with the video
+
+
+def test_the_first_line_says_which_bot_on_both_messages(db, tmp_path, monkeypatch):
+    from src.bot_identity import DEVELOPMENT_BOT_ID
+    bot, fake = make_bot(db, monkeypatch, token=f"{DEVELOPMENT_BOT_ID}:x")
+    root, payload = a_review(db, tmp_path, monkeypatch, "rv")
+    board = deliver(bot, db, root, payload, "rv")
+    assert caption(fake, board).startswith("🧪 TEST · ") and card(bot).startswith("🧪 TEST BOT · ")
+
+
+def test_next_changes_both_messages_in_place_and_uploads_nothing_twice(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    now = time.time()
+    for run, closes in (("late", now + 9000), ("soon", now + 5000)):
+        root, payload = a_review(db, tmp_path, monkeypatch, run)
+        deliver(bot, db, root, payload, run, closes=closes, open_=False)
+    tap(bot, "rvshow:", 1)                                                  # with none named: the one that closes first
+    board, nav = bot.review.board(), bot.review.message()
+    assert bot.review.view()["run"] == "soon" and "review 1 of 2" in caption(fake, board)
+    bot.review.prepare("late")
+    videos = [names for m, names in fake.uploads if m == "sendVideo"]
+    shown = fake.messages[board]["video"]
+    assert len(videos) == 2
+    fake.calls.clear()
+    tap(bot, f"rvshow:{db.run_key('late')}", board)
+    assert (bot.review.board(), bot.review.message()) == (board, nav)       # nothing moved
+    assert [m for m, _ in fake.calls if m.startswith(("send", "delete"))] == []
+    assert fake.messages[board]["video"] != shown and db.run_key("late") in caption(fake, board)
+    assert db.get_approval("late")["telegram_message_id"] == board and db.get_approval("soon")["telegram_message_id"] is None
+    assert len([1 for m, _ in fake.uploads if m == "sendVideo"]) == 2
+
+
+def test_pictures_show_the_cover_the_frames_each_drawn_picture_beside_its_source_and_the_slides(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "pic")
+    (root / "qa_frames").mkdir()
+    for n in range(14):
+        Image.new("RGB", (9, 16), (n * 9, 0, 0)).save(root / "qa_frames" / f"qa_{n:02d}.jpg")
+    art, ref = root / "gap_gen_beat02.jpg", root / "ref.jpg"
+    Image.new("RGB", (8, 8), "red").save(art)
+    Image.new("RGB", (8, 8), "green").save(ref)
+    payload["picture_fit"] = {"generated": [{"beat": 2, "path": str(art), "line": "A gallery that whispers",
+                                             "references": [{"path": str(ref), "title": "Dome plan", "licence": "CC0"}]}]}
+    db.update_run("pic", "pending_approval", script_payload=payload)
+    deliver(bot, db, root, payload, "pic")
+    text = card(bot)
+    assert "Pictures · 10 from the video" in text and "Drawn pictures · 1" in text and "Carousel · 2 slides" in text
+    assert "“A gallery that whispers”" in text and "Dome plan (CC0)" in text and "could not be shown" not in text
+    assert (root / "review_pairs" / "beat_2.jpg").is_file()
+
+
+# ------------------------------------------------------------------------------------------------ the uploads
+def quiet(bot, monkeypatch):
+    """Uploads run at once, and the operator was last active long ago."""
+    monkeypatch.setattr(bot.review, "_start", lambda work: work())
+    bot._last_activity = 0.0
+    return bot.review.clock()
+
+
+def test_files_go_ahead_silently_and_leave_nothing_in_the_chat(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "up")
+    deliver(bot, db, root, payload, "up", open_=False)
+    before, now = set(fake.messages), quiet(bot, monkeypatch)
+    assert bot.review.upload_ahead(now)
+    assert set(fake.messages) == before and fake.uploads
+    assert all(d.get("disable_notification") == "true" for m, d in fake.calls if m.startswith("send"))
+    assert not any(bot.review._missing(bot.review.record("up")))
+    assert not bot.review.upload_ahead(now + 5000)                          # once
+    uploads = len(fake.uploads)
+    bot.review.open("up")
+    assert len(fake.uploads) == uploads                                     # opened from Telegram's own numbers
+
+
+def test_no_upload_while_the_operator_is_active_or_an_approve_is_on_the_screen(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    for run in ("one", "two"):
+        root, payload = a_review(db, tmp_path, monkeypatch, run)
+        deliver(bot, db, root, payload, run, open_=False)
+    now = quiet(bot, monkeypatch)
+    bot._last_activity = now - 119
+    assert not bot.review.upload_ahead(now) and not fake.uploads
+    bot._last_activity = 0.0
+    bot.review.open("one")
+    seen = len(fake.uploads)
+    assert not bot.review.upload_ahead(now + 600) and len(fake.uploads) == seen
+    bot.review.draw({**bot.review.view(), "asleep": True})
+    assert bot.review.upload_ahead(now + 600)                               # no Approve in the way: "two" goes up
+
+
+@pytest.mark.parametrize("says", [(400, "Bad Request: wrong file"), "down"])
+def test_a_review_whose_video_did_not_upload_opens_and_says_so_without_an_approve(db, tmp_path, monkeypatch, says):
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "nv")
+    fake.says["sendVideo"] = says
+    board = deliver(bot, db, root, payload, "nv")
+    assert board == bot.review.message() and bot.review.video_message() is None
+    text = caption(fake, board)
+    assert "Its video could not be shown".lower() in text.lower() and " ".join(payload["narration_script"].split()) in " ".join(text.split())
+    assert approve_of(fake, board) is None and ["🎞 Send the video again"] in labels(fake, board)
+    assert db.get_approval("nv")["telegram_message_id"] is None
+    fake.says.clear()
+    tap(bot, callback_for(fake, board, "🎞 Send the video again"), board)
+    assert bot.review.video_message() and approve_of(fake, bot.review.board())
+
+
+def test_pictures_that_did_not_upload_are_counted_on_the_card(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "np")
+    fake.says["sendMediaGroup"] = (400, "Bad Request: failed to get HTTP URL content")
+    deliver(bot, db, root, payload, "np")
+    assert re.search(r"[34] pictures could not be shown here", card(bot)) and approve_of(fake, bot.review.board())
+
+
+def test_a_card_refused_with_its_pictures_is_sent_without_them(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "rf")
+    fake.says["sendRichMessage"] = [(400, "Bad Request: wrong file identifier")]
+    deliver(bot, db, root, payload, "rf")
+    assert "The pictures could not be shown here" in card(bot) and approve_of(fake, bot.review.board())
+
+
+# ------------------------------------------------------------------------------------------------ leaving
+@pytest.mark.parametrize("way", ["home", "typed", "idle", "start", "clear", "repost"])
+def test_every_way_of_leaving_takes_the_video_and_unbinds_the_review(db, tmp_path, monkeypatch, way):
+    bot, fake, board, _ = Opened(db, tmp_path, monkeypatch)
+    nav = bot.review.message()
+    if way == "home":
+        home(bot)
+        assert db.get_setting("telegram_dashboard_id") == str(nav)          # turned back into Home in place
+    elif way in ("typed", "start", "clear"):
+        fake.next_id = 950
+        fake.messages[950] = {"text": "typed"}
+        typed(bot, {"typed": "/queue", "start": "/start", "clear": "/clear"}[way], 950,
+              handler=lambda c, a: ("📋 Queue", []))
+    elif way == "idle":
+        bot._dashboard_touched = time.time() - 16 * 60
+        assert bot.dashboard_idle_tick()
+    else:
+        monkeypatch.setattr(bot.layout.repost, "sleep", lambda s: None)
+        bot.layout.repost.rebuild()
+    assert board in fake.deleted and not bot.review.view() and bot.review.message() is None
+    assert db.get_approval("rv")["telegram_message_id"] is None
+    now = int(db.get_setting("telegram_dashboard_id"))
+    assert "rich_message" not in fake.messages[now]
+    assert not [m for m in fake.messages.values() if m.get("video")]
+    tap(bot, "rvshow:", now)                                                # and it opens again where it stands
+    assert bot.review.view()["run"] == "rv" and approve_of(fake, bot.review.board())
+
+
+def approved(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"v2.ok:{key}", board)
+    assert db.get_approval("rv")["decision"] == "approved"
+    return bot, fake, board, key
+
+
+@pytest.mark.parametrize("way", ["idle", "repost", "restart"])
+def test_a_card_whose_undo_runs_stays_when_the_bot_itself_leaves_and_its_undo_works(db, tmp_path, monkeypatch, way):
+    bot, fake, board, key = approved(db, tmp_path, monkeypatch)
+    if way == "idle":
+        bot._dashboard_touched = time.time() - 16 * 60
+        assert not bot.dashboard_idle_tick()
+    elif way == "repost":
+        monkeypatch.setattr(bot.layout.repost, "sleep", lambda s: None)
+        bot.layout.repost.rebuild()
+    else:
+        monkeypatch.setattr(review_panel.ReviewPanel, "_process", lambda self: "the next process")
+        bot, _ = make_bot(db, monkeypatch, fake)
+        bot.show_dashboard("🏛️ started", [])                                # the start's own card comes first
+        bot.review.start_up()
+    assert board in fake.deleted and bot.review.video_message() is None      # its video goes
+    nav = bot.review.board()
+    assert nav and "✅ Approved · " in caption(fake, nav)
+    tap(bot, f"v2.undo:{key}", nav)
+    assert db.get_approval("rv")["decision"] == "pending"
+    assert approve_of(fake, bot.review.board())
+
+
+def test_the_operator_may_leave_an_approved_card_and_the_pinned_card_keeps_its_undo(db, tmp_path, monkeypatch):
+    bot, fake, board, key = approved(db, tmp_path, monkeypatch)
+    home(bot)
+    assert board in fake.deleted and not bot.review.view()
+    assert items(db, "posted:rv")[0]["actions"] == [{"text": "Undo approval", "callback_data": f"rvua:{key}"}]
+
+
+def test_a_restart_leaves_an_open_review_and_its_old_buttons_decide_nothing(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    old = approve_of(fake, board)
+    monkeypatch.setattr(review_panel.ReviewPanel, "_process", lambda self: "the next process")
+    bot, _ = make_bot(db, monkeypatch, fake)
+    bot.review.start_up()
+    assert board in fake.deleted and not bot.review.view()
+    tap(bot, old, board)
+    assert db.get_approval("rv")["decision"] == "pending" and "nothing was done" in answers(fake)[-1]
+
+
+def test_what_the_bot_draws_by_itself_never_covers_an_open_review(db, tmp_path, monkeypatch):
+    bot, fake, board, _ = Opened(db, tmp_path, monkeypatch)
+    nav, before = bot.review.message(), dict(fake.messages)
+    assert bot.show_dashboard("a run ended", []) == nav                    # not the operator's own tap
+    bot.db.set_setting(bot.DASHBOARD_ASK_KEY, json.dumps({"text": "asked elsewhere", "buttons": []}))
+    bot.draw_asked_dashboard()
+    bot.draw_reviews_dashboard()
+    assert fake.messages == before and bot.review.board() == board
+
+
+def test_the_hourly_sweep_leaves_the_open_reviews_video(db, tmp_path, monkeypatch):
+    from src.layout_repost import NEWEST_KEY, chat_scope, cursor_key
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    stray = fake._keep("sendMessage", {"text": "a stray line"})["message_id"]
+    db.set_setting(cursor_key(NEWEST_KEY, chat_scope(bot)), str(stray + 1))
+    bot.layout.repost.sweep(force=True)
+    assert stray in fake.deleted and board not in fake.deleted and bot.review.message() not in fake.deleted
+
+
+def test_a_crash_between_the_two_messages_leaves_no_video_for_good(db, tmp_path, monkeypatch):
+    bot, fake, board, _ = Opened(db, tmp_path, monkeypatch)
+    due = [a for a in bot.layout._due_alerts() if a["id"] == board]
+    assert due and due[0]["until"] <= bot.review.clock() + review_panel.VIDEO_KEPT_SECONDS
+    db.set_setting(review_panel.OPEN, "")                                   # the process that knew it is gone
+    bot.layout.delete_due_alerts(time.time() + review_panel.VIDEO_KEPT_SECONDS + 1)
+    assert board in fake.deleted
+
+
+# ------------------------------------------------------------------------------------------------ what blocks it
+def test_a_blocked_review_says_why_and_what_fixes_it_in_approves_place(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch, passing=False)
+    under = caption(fake, board)
+    assert "⛔ Cannot be approved yet" in under and "Why: " in under and "(more above)" in under
+    assert approve_of(fake, board) is None and "Why: " in card(bot) and "What fixes it: " in card(bot)
+    fix = rows(fake, board)[2]
+    assert len(fix) == 1 and fix[0]["callback_data"].partition(":")[0] in ("rvg", "rve", "resend")
+    stamp = f"{db.get_approval('rv')['revision']:x}"
+    tap(bot, f"v2.ok:{key}:0:{stamp}", board)
+    assert db.get_approval("rv")["decision"] == "pending" and "Not approved" in answers(fake)[-1]
+
+
+def test_missing_checks_offer_to_run_them_again(db, tmp_path, monkeypatch):
+    bot, fake, board, _ = Opened(db, tmp_path, monkeypatch)
+    (tmp_path / "rv" / "release_report.json").unlink()
+    bot.review.draw()
+    assert ["🔍 Run the checks again"] in labels(fake, board) and approve_of(fake, board) is None
+
+
+# ------------------------------------------------------------------------------------------------ Reject, New version
+def test_reject_asks_for_a_reason_then_a_note_and_the_card_stays_with_undo(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"rvr:{key}", board)
+    assert "❌ What was wrong?" in caption(fake, board) and labels(fake, board)[0] == ["Pictures", "Facts or wording"]
+    assert db.get_approval("rv")["decision"] == "pending"
+    tap(bot, f"rvs:{key}:facts", board)
+    assert db.get_approval("rv")["decision"] == "rejected" and "Add a note" in caption(fake, board)
+    typed(bot, "The depth is wrong.", 901)
+    assert json.loads(db.get_setting("decision_reason:rv"))["text"] == "The depth is wrong."
+    assert "❌ Rejected" in caption(fake, board) and "Undo until" in caption(fake, board)
+    assert labels(fake, board)[0][0].startswith("↩️ Undo · until") and bot.review.view()["run"] == "rv"
+    tap(bot, f"v2.undo:{key}", board)
+    assert db.get_approval("rv")["decision"] == "pending" and approve_of(fake, bot.review.board())
+
+
+def test_a_new_version_starts_without_a_reason_and_the_card_says_so(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"rvg:{key}", board)
+    assert "🔄 What should change?" in caption(fake, board)
+    tap(bot, f"rvn:{key}", board)
+    assert db.get_approval("rv")["decision"] == "regenerate"
+    assert "🔄 New version ordered" in caption(fake, board) and labels(fake, board)[0] == ["⏳ Progress"]
+
+
+def test_in_my_words_rejects_with_the_typed_text(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"rvr:{key}", board)
+    tap(bot, f"rvs:{key}:other", board)
+    assert "In your words" in caption(fake, board) and db.get_approval("rv")["decision"] == "pending"
     typed(bot, "The hook promises a secret the film never tells.", 901)
-    assert 901 in fake.deleted
-    assert (db.get_approval("iw") or {})["decision"] == "rejected"
-    reason = json.loads(db.get_setting("decision_reason:iw"))
-    assert reason["reason"] == "other" and reason["text"] == "The hook promises a secret the film never tells."
+    assert 901 in fake.deleted and db.get_approval("rv")["decision"] == "rejected"
+    reason = json.loads(db.get_setting("decision_reason:rv"))
+    assert (reason["reason"], reason["text"]) == ("other", "The hook promises a secret the film never tells.")
+    assert "Your words: “The hook promises" in caption(fake, board)
 
 
-def test_edit_text_is_asked_on_posts_and_the_answer_goes_to_edittext(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "ed")
-    mid = deliver(bot, db, root, payload, "ed")
-    key = db.run_key("ed")
-    tap(bot, f"rve:{key}", mid)
-    assert "Review 1 of 1 · Posts" in caption(fake, mid) and "✏️ <b>Edit the post text</b>" in caption(fake, mid)
-    # QF-175: the real run's caption is longer than a copy button holds (256): Full caption sends it whole
-    assert labels(fake, mid) == [["📄 Full caption"], ["Cancel"]]
+def test_a_reason_page_goes_back_after_five_minutes_and_its_note_is_kept_even_when_the_review_is_left(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"rvg:{key}", board)
+    late = callback_for(fake, board, "Voice")
+    typed(bot, "Slower, please.", 901)
+    assert "📝 Note kept: “Slower, please.”" in caption(fake, board)
+    now = time.time() + review_panel.REASON_SECONDS + 1
+    monkeypatch.setattr(bot.review, "clock", lambda: now)
+    bot.review.tick(now)
+    assert "timed out" in caption(fake, board) and approve_of(fake, board)
+    tap(bot, late, board)
+    assert db.get_approval("rv")["decision"] == "pending" and "timed out" in answers(fake)[-1]
+    home(bot)
+    bot.review.open("rv")
+    board = bot.review.board()
+    tap(bot, f"rvg:{key}", board)
+    assert "📝 Note kept: “Slower, please.”" in caption(fake, board)
+
+
+# ------------------------------------------------------------------------------------------------ Edit text
+def test_edit_text_is_asked_under_the_video_and_a_refusal_keeps_the_words(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
     seen = []
 
     def handler(command, args):
-        seen.append((command, args, caption(fake, mid)))
-        return "❌ Not changed: the new caption failed the fact check."
-    typed(bot, "A new caption for the Reel.", 902, handler)
-    assert seen[0][:2] == ("edittext", f"{key}@{db.get_approval('ed')['revision']} A new caption for the Reel.")
-    assert "✅ Got it: ‘A new caption for the Reel.’" in seen[0][2]          # the panel acknowledged first
-    assert 902 not in fake.deleted and bot.words_left() == [902]   # rc92: a text that was refused is not typed again
-    assert "Not changed: the new caption failed the fact check." in caption(fake, mid)   # the result, on Posts
+        seen.append((command, args))
+        return "❌ Not changed: the depth has no source."
+    tap(bot, f"rve:{key}", board, handler=handler)
+    assert "Edit the post text" in caption(fake, board) and bot.review.armed("7") and approve_of(fake, board) is None
+    fake.messages[901] = {"text": "A new caption."}
+    typed(bot, "A new caption.", 901, handler=handler)
+    revision = db.get_approval("rv")["revision"]
+    assert seen == [("edittext", f"{key}@{revision} A new caption.")]
+    assert "Not changed: the depth has no source." in caption(fake, board) and 901 in fake.messages
+    assert approve_of(fake, board)
 
 
-def test_a_command_while_armed_runs_and_the_input_keeps_waiting_a_photo_is_refused(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "cm")
-    mid = deliver(bot, db, root, payload, "cm")
-    tap(bot, f"rve:{db.run_key('cm')}", mid)
-    ran = []
-    monkeypatch.setattr(bot, "_run_command", lambda handler, command, args, target=None: ran.append(command))
-    typed(bot, "/queue", 903)
-    assert ran == ["queue"] and bot.review.armed()
-    mid = db.get_telegram_card("layout:review")["message_id"]   # the first dashboard re-posts the panel under it
-    photo = {"update_id": 904, "message": {"message_id": 904, "photo": [{"file_id": "x"}], "chat": {"id": 100},
-                                          "from": {"id": 7}, "date": int(bot.review.clock())}}
-    bot._process_update(photo, lambda c, a: "")
-    assert 904 in fake.deleted and "That was a photo; type the text instead." in caption(fake, mid)
-    assert bot.review.armed()
+def test_an_edit_that_passed_is_on_the_card_in_the_same_messages(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    root = tmp_path / "rv"
+
+    def handler(command, args):
+        payload = {**db.get_run("rv")["script_payload"], "caption": args.partition(" ")[2]}
+        assert db.commit_review_copy("rv", db.get_approval("rv")["revision"], payload)
+        assert deliver(bot, db, root, payload, "rv", open_=False)
+        return "✅ Caption updated and fact-checked."
+    tap(bot, f"rve:{key}", board)
+    old = approve_of(fake, board)
+    fake.messages[901] = {"text": "x"}
+    typed(bot, "Whispers travel along this dome.", 901, handler=handler)
+    assert bot.review.board() == board and "Whispers travel along this dome." in card(bot)
+    assert 901 in fake.deleted and old is None and approve_of(fake, board)
+    assert db.get_approval("rv")["telegram_message_id"] == board
 
 
-def test_one_input_at_a_time_a_bare_ask_takes_it_and_the_panel_says_so(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "one")
-    mid = deliver(bot, db, root, payload, "one")
-    tap(bot, f"rve:{db.run_key('one')}", mid)
-    monkeypatch.setattr(bot, "_run_command", lambda *a, **k: None)
-    monkeypatch.setattr(bot, "start_operator_job", lambda *a, **k: None)
-    typed(bot, "/ask", 905)
-    assert bot._awaiting[0] == "ask" and "Your text is now for /ask" in caption(fake, mid)
+def test_a_command_while_words_are_awaited_is_a_command(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"rve:{key}", board)
+    fake.next_id = 950
+    fake.messages[950] = {"text": "/queue"}
+    typed(bot, "/queue", 950, handler=lambda c, a: ("📋 <b>Queue</b>", []))
+    nav = int(db.get_setting("telegram_dashboard_id"))
+    assert "Queue" in fake.messages[nav]["text"] and "The review was waiting for your words" in fake.messages[nav]["text"]
+    assert nav > 950 and not bot.review.armed()
 
 
-# ------------------------------------------------------------------------------------------------ endings
-def test_a_timeout_leaves_the_pager_becomes_a_needs_you_item_and_the_panel_goes(db, tmp_path, monkeypatch):
+def test_a_photo_for_words_is_refused_where_they_are_asked(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    tap(bot, f"rve:{key}", board)
+    bot._process_update({"update_id": 5, "message": {"message_id": 905, "photo": [{}], "chat": {"id": 100}, "from": {"id": 7}}},
+                        lambda c, a: "")
+    assert "That was a photo; type the text instead." in caption(fake, board) and bot.review.armed("7")
+
+
+# ------------------------------------------------------------------------------------------------ messages meanwhile
+def test_a_message_that_must_go_out_puts_approve_to_sleep_first(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    fake.calls.clear()
+    old = approve_of(fake, board)
+    bot._api("sendMessage", data={"chat_id": "100", "text": "🔔 something rings"})
+    assert [m for m, _ in fake.calls] == ["editMessageCaption", "sendMessage"]   # first the button, then the message
+    assert ["👁 Show Approve again"] in labels(fake, board) and approve_of(fake, board) is None
+    tap(bot, old, board)
+    assert db.get_approval("rv")["decision"] == "pending" and "Not approved yet" in answers(fake)[-1]
+    tap(bot, f"v2.wake:{key}", board)
+    assert approve_of(fake, board)
+
+
+def test_a_runs_own_process_asks_the_renderer_to_put_approve_to_sleep(db, tmp_path, monkeypatch):
+    from src.telegram_bot import TelegramApprovalBot
+    bot, fake, board, _ = Opened(db, tmp_path, monkeypatch)
+    worker = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    worker.layout.owner = "a run's process"
+    monkeypatch.setattr(review_panel.time, "sleep", lambda s: bot.review.redraw_if_asked())
+    worker._api("sendMessage", data={"chat_id": "100", "text": "its progress card"})
+    assert ["👁 Show Approve again"] in labels(fake, board)
+
+
+def test_the_ring_line_opens_the_review_in_one_tap_and_goes(db, tmp_path, monkeypatch):
     from src import notice_conditions
-    real = notice_conditions.current
+    real = notice_conditions._reviews
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(notice_conditions, "current", real)
+    root, payload = a_review(db, tmp_path, monkeypatch, "rv")
+    deliver(bot, db, root, payload, "rv", open_=False)
+    notice_conditions.sync(db)
+    bot.layout.push(time.time() + 90)
+    ring = next(m for m, v in fake.messages.items() if (v.get("text") or "").startswith("🔔 Review ready"))
+    assert fake.messages[ring].get("disable_notification") != "true" and rows(fake, ring)[0][0]["text"] == "🎬 Open the review"
+    tap(bot, rows(fake, ring)[0][0]["callback_data"], ring)
+    assert bot.review.view()["run"] == "rv" and ring in fake.deleted
+    shown = bot.review.view()["shown_at"]
+    assert shown >= bot._chat_moved_at                                      # nothing moves after the card is up
+
+
+# ------------------------------------------------------------------------------------------------ time over, elsewhere
+def test_a_review_whose_time_is_over_says_so_and_offers_to_open_it_again(db, tmp_path, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "to")
-    mid = deliver(bot, db, root, payload, "to")
-    monkeypatch.setattr(notice_conditions, "current", real)                  # the real conditions from here
-    db.update_approval_decision("to", "timeout", decided_by="system")
-    db.update_run("to", "timeout")
-    bot.dismiss_approval_buttons("to")
+    deliver(bot, db, root, payload, "to", open_=False)
+    assert db.mark_review_stale("to")
     bot.timeout_notice("to")
-    assert mid in fake.deleted and db.get_telegram_card("layout:review") is None
-    notice_conditions.sync(db)
-    item = items(db, "fail:to")[0]                                           # under the run's key: one item
-    assert item["section"] == "needs" and item["title"] == "Review timed out" and item["emoji"] == "⏰"
-    assert item["actions"] == [{"text": "Resend for review", "callback_data": f"resend:{db.run_key('to')}"},
-                               {"text": "Details", "callback_data": f"chist:{db.run_key('to')}"}]
-    assert "nothing was posted. The render is kept" in item["body"]
-    assert items(db, "cond:timed-out") == []                                  # not a second item for it
-    assert [i["dedupe_key"] for i in items(db) if "to" == (i.get("run_id") or "")] == ["fail:to"]
-    db.update_run("to", "pending_approval")                                   # resent: it resolves itself
-    notice_conditions.sync(db)
-    assert items(db, "fail:to") == []
-    assert not [d for m, d in fake.calls if m == "sendMessage" and "No decision" in d.get("text", "")]
+    button = items(db, "fail:to")[0]["actions"][0]
+    assert button == {"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key('to')}"}
+    tap(bot, button["callback_data"], 1)
+    board = bot.review.board()
+    assert "Time is over. Nothing was posted." in caption(fake, board)
+    assert labels(fake, board)[0] == ["🎬 Open it again"] and approve_of(fake, board) is None
 
 
-def test_a_timeout_is_said_through_the_senders_path_and_replaces_the_runs_failure_item(db, tmp_path, monkeypatch):
-    """Round 2's sender rule (UI-01a): the timeout goes through notifications.say (bot.notify) under fail:<run>
-    with replace, so a run has one failure item, and nothing is sent as a message of its own."""
-    from src import notifications
+def test_a_decision_taken_elsewhere_is_shown_and_the_card_never_jumps(db, tmp_path, monkeypatch):
+    bot, fake, board, _ = Opened(db, tmp_path, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "next")
+    deliver(bot, db, root, payload, "next")
+    assert db.update_approval_decision("rv", "rejected", decided_by="cli")
+    bot.review.tick()
+    assert bot.review.view()["run"] == "rv" and "❌ Rejected" in caption(fake, board) and approve_of(fake, board) is None
+
+
+def test_an_interrupted_edit_of_the_card_is_drawn_again_and_decides_nothing_before(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    approve = approve_of(fake, board)
+    bot.review._suspend(bot.review.view())                                  # the process stopped with an edit on its way
+    assert db.get_approval("rv")["telegram_message_id"] is None
+    tap(bot, approve, board)
+    assert db.get_approval("rv")["decision"] == "pending"
+    bot.review.tick()                                                       # which video it shows is not known: two new ones
+    new = bot.review.board()
+    assert new != board and board in fake.deleted and fake.messages[new]["video"]
+    assert db.get_approval("rv")["telegram_message_id"] == new and approve_of(fake, new)
+
+
+@pytest.mark.parametrize("says, stays", [((400, "Bad Request: nope"), True), ("lost", False), ((502, "Bad Gateway"), False)])
+def test_an_edit_that_is_refused_changes_nothing_and_one_without_an_answer_is_replaced(db, tmp_path, monkeypatch, says, stays):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    fake.says["editMessageCaption"] = [says] * 3
+    tap(bot, f"rvr:{key}", board)
+    if stays:
+        assert bot.review.board() == board and approve_of(fake, board) and "Could not open that page" in answers(fake)[-1]
+    else:
+        assert bot.review.board() != board and board in fake.deleted
+        assert "What was wrong?" in caption(fake, bot.review.board())
+    assert db.get_approval("rv")["telegram_message_id"] == bot.review.board()
+
+
+def test_files_changed_after_the_review_was_shown_decide_nothing(db, tmp_path, monkeypatch):
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    (tmp_path / "rv" / "master.mp4").write_bytes(b"another film")
+    tap(bot, f"v2.ok:{key}", board)
+    assert db.get_approval("rv")["decision"] == "pending" and "Not decided" in answers(fake)[-1]
+    assert ["🎬 Open it again"] in labels(fake, bot.review.board())
+
+
+# ------------------------------------------------------------------------------------------------ the carousel preview
+def test_a_carousel_drawn_at_its_slot_is_previewed_on_the_card(db, tmp_path, monkeypatch):
+    from src import publishable
     bot, fake = make_bot(db, monkeypatch)
-    said = []
-    real_say = notifications.say
-    monkeypatch.setattr(notifications, "say", lambda send, text, **kw: said.append(kw) or real_say(send, text, **kw))
-    root, payload = a_review(db, tmp_path, monkeypatch, "tr")
-    deliver(bot, db, root, payload, "tr")
-    notifications.post(db, notifications.NEEDS, "fail:tr", "Production failed", "an earlier failure", run="tr")
-    db.update_approval_decision("tr", "timeout", decided_by="system")
-    db.update_run("tr", "timeout")
-    fake.calls.clear()
-    bot.timeout_notice("tr")
-    assert said and said[-1]["key"] == "fail:tr" and said[-1]["replace"] is True and said[-1]["group"] == "needs"
-    mine = items(db, "fail:tr")
-    assert len(mine) == 1 and mine[0]["title"] == "Review timed out" and mine[0]["subject"] == db.run_name("tr")
-    # only its push alert (one line that rings, deleted after 8 s) is sent: no message of its own
-    assert [d.get("text", "")[:1] for m, d in fake.calls if m.startswith("send")] == ["🔔"]
-
-
-def test_a_review_not_delivered_is_a_needs_you_item_said_through_the_senders_path(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "nd")
-    monkeypatch.setattr(bot.review, "deliver", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Telegram is down")))
-    assert deliver(bot, db, root, payload, "nd") is None
-    item = items(db, "undelivered:nd")[0]
-    assert item["section"] == "needs" and item["title"] == "Review not delivered" and item["emoji"] == "⚠️"
-    assert item["actions"] == [{"text": "Resend for review", "callback_data": f"resend:{db.run_key('nd')}"}]
-    assert [d.get("text", "")[:1] for m, d in fake.calls if m.startswith("send")] == ["🔔"]   # its push alert only
-
-
-def test_show_reviews_on_the_reviews_item_turns_the_panel_to_the_soonest_closing(db, tmp_path, monkeypatch):
-    from src import notice_conditions
-    bot, fake = make_bot(db, monkeypatch)
-    for run, closes in (("s1", 9), ("s2", 1)):
-        root, payload = a_review(db, tmp_path, monkeypatch, run)
-        mid = deliver(bot, db, root, payload, run, closes=3_000_000_000 + closes)
-    assert notice_conditions._reviews_action(db) == {"text": "🎬 Show reviews", "callback_data": "rvshow:"}
-    assert bot.review.view()["run"] == "s1"
-    tap(bot, "rvshow:", mid)
-    assert bot.review.view()["run"] == "s2" and caption(fake, mid).startswith("<b>🎬 Review 1 of 2</b>")
-
-
-# ------------------------------------------------------------------------------------------------ conventions
-def test_every_review_callback_is_a_panel_kind_and_every_label_and_callback_fits(db, tmp_path, monkeypatch):
-    from src.review_panel import REVIEW_ACTIONS
-    from src.telegram_ui import PANEL_KINDS, SCREENS, long_labels
-    assert REVIEW_ACTIONS <= PANEL_KINDS and "crev" in SCREENS
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "cv")
-    mid = deliver(bot, db, root, payload, "cv")
-    key = db.run_key("cv")
-    for data in (None, f"rvr:{key}", f"rvk:{key}", f"rvg:{key}", f"rvk:{key}", f"rvt:{key}:pic", f"rvt:{key}:chk",
-                 f"rve:{key}"):
-        if data:
-            tap(bot, data, mid)
-        keyboard = rows(fake, mid)
-        assert long_labels(keyboard) == []
-        assert not any(b["text"] == "🏠 Dashboard" for row in keyboard for b in row)     # D1: no home on a panel
-        for row in keyboard:
-            for b in row:
-                assert len(b.get("callback_data", "").encode()) <= 64
-                assert b.get("callback_data", "").partition(":")[0] in PANEL_KINDS | {"ccov", ""}
-
-
-def test_with_the_switch_off_the_earlier_review_card_is_sent(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "off")
-    deliver(bot, db, root, payload, "off")
-    assert db.get_telegram_card("layout:review") is None
-    assert "sendMessage" in [m for m, _ in fake.calls]                        # the review card of its own
-
-
-# ------------------------------------------------------------------------------------------------ one renderer, one lock order
-def test_a_process_that_is_not_the_renderer_only_records_the_review_and_the_renderer_draws_it(db, tmp_path, monkeypatch):
-    from src import telegram_layout
-    bot, fake = make_bot(db, monkeypatch)
-    telegram_layout.release(db, bot.layout.owner)
-    assert telegram_layout.acquire(db, "the-daemon")                         # another process renders the chat
-    root, payload = a_review(db, tmp_path, monkeypatch, "wk")
-    deliver(bot, db, root, payload, "wk")
-    assert not [m for m, _ in fake.calls if m.startswith("send")]            # the worker sends nothing
-    assert bot.review.pager() == ["wk"] and db.get_setting("review-panel-redraw")
-    telegram_layout.release(db, "the-daemon")
-    bot.layout.take()                                                        # the renderer's next tick
-    assert bot.review.redraw_if_asked()
-    mid = db.get_telegram_card("layout:review")["message_id"]
-    assert (db.get_approval("wk") or {})["telegram_message_id"] == mid
-    assert tap(bot, f"v2.ok:{db.run_key('wk')}", mid) == "approved"            # its taps decide
-
-
-def test_the_panel_never_calls_the_layout_or_the_dashboard_while_it_holds_its_lock(db, tmp_path, monkeypatch):
-    bot, _fake = make_bot(db, monkeypatch)
-    held = []
-    monkeypatch.setattr(bot.layout, "kick", lambda: held.append(("kick", bot.review._depth)))
-    real = bot.show_dashboard
-    monkeypatch.setattr(bot, "show_dashboard", lambda *a, **k: held.append(("dashboard", bot.review._depth)) or real(*a, **k))
-    root, payload = a_review(db, tmp_path, monkeypatch, "lk")
-    mid = deliver(bot, db, root, payload, "lk")
-    bot._awaiting = ("ask", bot.review.clock() + 600)                         # an input waiting elsewhere
-    tap(bot, f"rve:{db.run_key('lk')}", mid)                                 # moves it: the dashboard says so
-    tap(bot, f"v2.ok:{db.run_key('lk')}", mid)
-    assert ("dashboard", 0) in held and ("kick", 0) in held
-    assert all(depth == 0 for _, depth in held)
-
-
-def test_undoing_a_booked_approve_runs_postings_cancel_outside_the_panels_lock(db, tmp_path, monkeypatch):
-    """Posting's cancel draws the dashboard (the dashboard lock, then the layout's): never under the panel's lock,
-    which the renderer's tick takes inside Layout._lock (one lock order, round 2)."""
-    from datetime import datetime, timedelta
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "cb")
-    mid = deliver(bot, db, root, payload, "cb")
-    tap(bot, f"v2.ok:{db.run_key('cb')}", mid)
-    db.add_scheduled_post("cb", "reel", (datetime.now(UTC) + timedelta(hours=3)).isoformat(), [])
-    monkeypatch.setattr(telegram_bot, "undo_minutes", lambda: 0.0)            # past UI-02's window: the booking
-    seen = []
+    root, payload = a_review(db, tmp_path, monkeypatch, "cp", slides=0)
+    real = publishable.card_record
+    monkeypatch.setattr(publishable, "card_record", lambda *a, **k: {**real(*a, **k), "carousel_at_slot": True})
+    board, key = deliver(bot, db, root, payload, "cp"), db.run_key("cp")
+    Image.new("RGB", (8, 10), "blue").save(root / "preview_1.jpg")
 
     def handler(command, args):
-        seen.append((command, bot.review._depth, bot.review._lock._is_owned()))
-        return "Booking cancelled."
-    bot.review.tap({"id": "qb", "data": f"rvua:{db.run_key('cb')}", "from": {"id": 7},
-                    "message": {"message_id": mid, "chat": {"id": 100}}}, handler)
-    assert seen == [("cancelpost", 0, False)]
-    assert items(db, "posted:cb") == [] and answers(fake)[-1] == "Booking cancelled."
+        return ""
+    handler.carousel_pages = lambda ref: {"pages": [{"path": str(root / "preview_1.jpg"), "caption": "Slide 1: a dome"}],
+                                          "note": "Both copies pass."}
+    assert labels(fake, board)[0] == ["✏️ Edit text", "🖼 Preview carousel"]
+    tap(bot, f"rvx:{key}", board, handler=handler)
+    settled(bot)
+    assert "Both copies pass." in card(bot) and "Slide 1: a dome" in card(bot) and approve_of(fake, bot.review.board())
 
 
-def test_a_tap_answered_by_a_process_that_is_not_the_renderer_draws_nothing(db, tmp_path, monkeypatch):
-    from src import telegram_layout
+# ------------------------------------------------------------------------------------------------ the labels and limits
+def test_every_page_keeps_telegrams_limits_and_the_label_length(db, tmp_path, monkeypatch):
+    from src import telegram_ui
     bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "nr")
-    mid = deliver(bot, db, root, payload, "nr")
-    telegram_layout.release(db, bot.layout.owner)
-    assert telegram_layout.acquire(db, "the-daemon")
+    root, payload = a_review(db, tmp_path, monkeypatch, "lm")
+    payload.update(narration_script="A long sentence about a dome. " * 1500, caption="Why? " * 400, title="T" * 300)
+    db.update_run("lm", "pending_approval", script_payload=payload)
+    board, key = deliver(bot, db, root, payload, "lm"), db.run_key("lm")
+    assert board and "did not fit in one Telegram message" in card(bot)      # Chat refuses what Telegram would
+    for code in ("rvr", "rvk", "rvg", "rvk", "rve", "rvc"):
+        tap(bot, f"{code}:{key}", board)
+        assert not telegram_ui.long_labels(rows(fake, board)) and len(rows(fake, board)) >= 2
+        homes = [b for row in rows(fake, board) for b in row if b.get("callback_data") == telegram_ui.HOME_CB]
+        assert len(homes) == 1
+
+
+def test_a_process_that_is_not_the_renderer_only_records_the_review(db, tmp_path, monkeypatch):
+    from src.telegram_bot import TelegramApprovalBot
+    bot, fake, board, key = Opened(db, tmp_path, monkeypatch)
+    worker = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    worker.layout.owner = "a run's process"
     fake.calls.clear()
-    tap(bot, f"rvt:{db.run_key('nr')}:scr", mid)
-    assert not [m for m, _ in fake.calls if m.startswith(("send", "edit", "delete"))]
-    assert db.get_setting("review-panel-redraw")                              # the renderer draws it
+    payload = {**db.get_run("rv")["script_payload"], "first_comment": "Another first comment"}
+    db.update_run("rv", "pending_approval", script_payload=payload)
+    assert worker.send_approval_request(tmp_path / "rv" / "master.mp4", tmp_path / "rv" / "thumbnail_cover.jpg", payload, "rv")
+    assert not fake.calls and db.get_setting(review_panel.REDRAW_KEY) == "rv"
+    bot.layout.tick()
+    assert "Another first comment" in card(bot) and db.get_approval("rv")["telegram_message_id"] == board
 
 
-# ------------------------------------------------------------------------------------------------ round 3 (chain)
-REAL_CONDITIONS = __import__("src.notice_conditions", fromlist=["current"]).current   # before any stand-in
-
-
-def item_tap(bot, item, callback, handler=None):
-    from src import notifications
-    bot._notifications_tap({"id": f"it{item['id']}", "data": f"n:{item['id']}:{notifications.action_ref({'callback_data': callback})}",
-                            "from": {"id": 7}, "message": {"message_id": 1, "chat": {"id": 100}}}, handler)
-
-
-def test_undo_approval_from_the_item_closes_it_only_when_undone(db, tmp_path, monkeypatch):
-    """Review 2 (UI-01a blocking 1, on this row's item): an Undo that is refused keeps its item; one that works
-    closes it. The item's button carries no emoji (design §6.1, mock-up 3: "Undo approval")."""
-    from src import notifications
-    bot, _fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "ua")
-    mid = deliver(bot, db, root, payload, "ua")
-    assert tap(bot, f"v2.ok:{db.run_key('ua')}", mid) == "approved"
-    item = items(db, "posted:ua")[0]
-    notifications.set_view(db, 1, item["id"], 1)
-    _text, page = notifications.render(db)
-    assert page[0][0]["text"] == "Undo approval"
-    item_tap(bot, item, f"rvua:{db.run_key('ua')}")
-    assert (db.get_approval("ua") or {})["decision"] == "pending" and items(db, "posted:ua") == []
-    assert notifications.get(db, item["id"])["state"] == "handled"
-    # a second approval whose Undo window has passed: the refusal is said, the item stays
-    new = db.get_telegram_card("layout:review")["message_id"]
-    assert tap(bot, f"v2.ok:{db.run_key('ua')}", new) == "approved"
-    item = items(db, "posted:ua")[0]
-    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0.0, raising=False)
-    item_tap(bot, item, f"rvua:{db.run_key('ua')}")
-    assert (db.get_approval("ua") or {})["decision"] == "approved"
-    assert items(db, "posted:ua") and notifications.get(db, item["id"])["state"] == "open"
-
-
-def test_the_thirty_minute_reminder_alert_starts_with_its_alarm_clock(db, tmp_path, monkeypatch):
-    """Review 1 of UI-01e, non-blocking 2: design §9 and mock-up 3 show "⏰ Review closes 16:40 · <title>"."""
-    from src import control, notice_conditions
+def test_with_the_clean_chat_off_the_same_review_opens_from_one_line(db, tmp_path, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
-    monkeypatch.setattr(notice_conditions, "current", REAL_CONDITIONS)   # the reviews item is a real condition
-    # the photo sets counted before the first tick (QF-137): no count finishes later and joins the alert as an item
-    control.ready_pools(db, [t for t in db.list_all_topics() if t.get("status") == "queued"])
-    root, payload = a_review(db, tmp_path, monkeypatch, "rm")
-    deliver(bot, db, root, payload, "rm")
-    notice_conditions.sync(db)
-    bot.review.remind("rm", 1_900_000_000.0)
-    sent = len(fake.calls)
-    bot.layout.push(bot.layout.clock() + 120)
-    lines = [d.get("text", "") for m, d in fake.calls[sent:] if m == "sendMessage" and d.get("disable_notification") != "true"]
-    assert lines and lines[-1].startswith("⏰ Review closes ") and len(lines[-1]) <= 40
-    assert not lines[-1].startswith("🔔")
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
+    root, payload = a_review(db, tmp_path, monkeypatch, "off")
+    deliver(bot, db, root, payload, "off", open_=False)
+    line = max(fake.messages)
+    assert "Review ready" in fake.messages[line]["text"]
+    tap(bot, callback_for(fake, line, "🎬 Open the review"), line)
+    assert approve_of(fake, bot.review.board())
 
 
-# ------------------------------------------------------------------------------------------------ port onto 84c3eeb4
-# QF-65a: the review's record decides the AI label from the media Approve posts, and the panel states it; QF-81: a
-# carousel drawn at its slot is previewed on demand from the panel, drawn in the dashboard.
-def _shown_media(root, tmp_path, scene):
-    """The run's master shows one picture: a credited photo, or an image_gen illustration (as UI-02's V2 test)."""
-    pool = tmp_path / "assets" / "topic"
-    pool.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (8, 8), "gray").save(pool / "01_commons.jpg")
-    (pool / "credits.json").write_text(json.dumps({"images": [{"file": "01_commons.jpg", "license": "CC0"}]}),
-                                       encoding="utf-8")
-    shown = pool / "01_commons.jpg" if scene == "photo" else root / "gap_gen_beat02.jpg"
-    if scene == "illustration":
-        Image.new("RGB", (8, 8), "red").save(shown)
-    (root / "master.composition.json").write_text(json.dumps({"scenes": [str(shown)]}), encoding="utf-8")
-    (root / "still_layout.json").write_text(json.dumps({"thumbnail_cover.jpg": {"recipe": {"hero": str(pool / "01_commons.jpg")}}}),
-                                            encoding="utf-8")
+def book(db, run_id, minutes):
+    due = datetime.now(UTC) + timedelta(minutes=minutes)
+    db.update_run(run_id, "scheduled")
+    return db.add_scheduled_post(run_id, "reel", due.isoformat(), [])
 
 
-@pytest.mark.parametrize("scene, on", [("photo", False), ("illustration", True)])
-def test_the_panel_states_the_ai_label_the_media_approve_posts_decide(db, tmp_path, monkeypatch, scene, on):
-    """Before: the panel's record was made without the master and cover, so the label was on for "no readable media
-    record for the video" on every review (and the envelope keeps a label the review showed on), and the panel never
-    said it. Now the record is the live card's, Summary says it briefly and Posts says it whole."""
-    from src import publishable
-    from src.notifications import plain
-    from src.review_panel import CAPTION_LIMIT, visible_len
-    from src.telegram_bot import AI_HEAD, _ai_label_line
-    monkeypatch.setattr(config, "META_IS_AI_GENERATED", False)
-    bot, fake = make_bot(db, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "ai")
-    _shown_media(root, tmp_path, scene)
-    payload = {k: v for k, v in payload.items() if k != "picture_fit"}
-    db.update_run("ai", "pending_approval", script_payload=payload)
-    mid = deliver(bot, db, root, payload, "ai")
-    posted = publishable.load_record(db, "ai")
-    live = publishable.card_record(payload, db, run_dir=root, topic_id=payload["topic_id"], posting=posted["posting"],
-                                   master=root / "master.mp4", cover=root / "thumbnail_cover.jpg")
-    assert posted["ai_label"] == live["ai_label"] and posted["ai_label"]["on"] is on
-    assert "no readable media record for the video" not in posted["ai_label"]["reasons"]
-    summary = caption(fake, mid)
-    assert AI_HEAD in summary and visible_len(summary) <= CAPTION_LIMIT
-    assert ("AI label on" in summary) is on and ("no AI label" in summary) is not on
-    key = db.run_key("ai")
-    tap(bot, f"rvt:{key}:pst", mid)
-    pages, seen = [caption(fake, mid)], 1
-    while any(b["text"] == "▶" for row in rows(fake, mid) for b in row):
-        seen += 1
-        tap(bot, f"rvi:{key}:{seen}", mid)
-        pages.append(caption(fake, mid))
-    assert all(visible_len(p) <= CAPTION_LIMIT for p in pages)
-    whole = plain(_ai_label_line(posted))
-    assert whole.startswith("🤖 AI transparency:") and ("gap_gen_beat02.jpg" in whole) is on
-    for word in whole.split():
-        assert word in plain(" ".join(pages))                               # whole, word for word
-    assert "in the reply" not in summary                                    # the panel has no reply under it
+def test_undoing_a_booked_approval_runs_postings_cancel_without_the_locks(db, tmp_path, monkeypatch):
+    bot, fake, board, key = approved(db, tmp_path, monkeypatch)
+    book(db, "rv", 120)
+    bot.review.booked("rv")
+    free = []
 
-
-def test_a_carousel_drawn_at_its_slot_is_previewed_from_posts_inside_the_panel(db, tmp_path, monkeypatch):
-    """QF-81's 🖼 Preview carousel (the live card's button, which the Posts text names) is on the panel's Posts tab;
-    its preview is drawn in the review panel itself (UI-01g: it was drawn in the dashboard), and the dashboard stays
-    as it was."""
-    from src import carousel_lazy
-    from src.control import make_command_handler
-    from src.notifications import plain
-    bot, fake = make_bot(db, monkeypatch)
-    dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
-    root, payload = a_review(db, tmp_path, monkeypatch, "car", slides=0)
-    (root / carousel_lazy.PLAN).write_text("{}", encoding="utf-8")   # planned: drawn at its slot (QF-81)
-    mid = deliver(bot, db, root, payload, "car")
-    key = db.run_key("car")
-    assert ["🖼 Preview carousel"] not in labels(fake, mid)            # Summary keeps its rows (UI-01e)
-    tap(bot, f"rvt:{key}:pst", mid)
-    preview = [b for row in rows(fake, mid) for b in row if b["text"] == "🖼 Preview carousel"]
-    assert preview == [{"text": "🖼 Preview carousel", "callback_data": f"rvx:{key}"}]
-    pages, seen = [caption(fake, mid)], 1
-    while any(b["text"] == "▶" for row in rows(fake, mid) for b in row):
-        seen += 1
-        tap(bot, f"rvi:{key}:{seen}", mid)
-        pages.append(caption(fake, mid))
-    assert "tap 🖼 Preview carousel" in plain(" ".join(pages))
-    stage = root / carousel_lazy.STAGE
-    (stage / "carousel").mkdir(parents=True)
-    Image.new("RGB", (20, 20), "green").save(stage / carousel_lazy.SHEET)
-    Image.new("RGB", (20, 20), "green").save(stage / "carousel" / "carousel_slide_01.jpg")
-    drawn = []
-    handler = make_command_handler(db, lambda: "Mon 07:00", lambda: "", send_photo=bot.send_photo, run_actions={
-        "carpreview": lambda run_id: drawn.append(run_id) or {
-            "run_dir": str(root), "slides": {"carousel": [{"name": "carousel_slide_01.jpg"}]},
-            "alts": {"carousel": ["A slide."]}}})
-    monkeypatch.setattr(bot, "_background", lambda: type("Now", (), {"submit": lambda self, work: work()})())
-    dashboard_before = dict(fake.messages[dash])
-    sends = len([m for m, _ in fake.calls if m.startswith("send")])
-    bot._process_update({"callback_query": {"id": "cq-car", "from": {"id": 7}, "data": preview[0]["callback_data"],
-                                            "message": {"message_id": mid, "chat": {"id": 100}}}}, handler)
-    assert drawn == ["car"]
-    media = [d for m, d in fake.calls if m == "editMessageMedia" and int(d["message_id"]) == mid]
-    assert media and json.loads(media[-1]["media"])["type"] == "photo"
-    assert json.loads(media[-1]["media"])["caption"].startswith("<b>🎬 Review 1 of 1 · Carousel preview 1 of 2</b>")
-    assert fake.messages[dash] == dashboard_before                    # the dashboard is not drawn over (UI-01g)
-    assert len([m for m, _ in fake.calls if m.startswith("send")]) == sends
-
-
-def test_a_screen_asked_for_from_the_review_panel_opens_in_the_dashboard_and_the_panel_is_left(db, tmp_path, monkeypatch):
-    """A dashboard screen asked for from the review panel (telegram_bot.PANEL_ACTIONS) is drawn in the dashboard, and
-    the review panel's video, caption and keyboard stay as they were. Since batch 2026-12-09 🎨 Covers opens in the
-    panel itself (rvt:<key>:cov); a review delivered before then recorded no covers and keeps the ccov route, which is
-    what this test exercises."""
-    from src.review_panel import STATE
-    from src.telegram_state import get, put
-    bot, fake = make_bot(db, monkeypatch)
-    dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
-    root, payload = a_review(db, tmp_path, monkeypatch, "cov")
-    mid = deliver(bot, db, root, payload, "cov")
-    key = db.run_key("cov")
-    covers = [b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "🎨 Covers"]
-    assert covers == [f"rvt:{key}:cov"]
-    record = get(db, STATE, "cov")
-    record.pop("covers")                                              # a review recorded before this build
-    put(db, STATE, "cov", record)
-    tap(bot, f"rvt:{key}:sum", mid)
-    covers = [b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "🎨 Covers"]
-    assert covers == [f"ccov:{key}"]
-    asked = []
-
-    def handler(action, args):                                        # the screen's own content is its own test
-        asked.append((action, args))
-        return "🎨 <b>Covers</b> · three to choose from", [[{"text": "Cover 1", "callback_data": f"covpick:{key}"}]]
-    panel_before = dict(fake.messages[mid])
-    dashboard_before = dict(fake.messages[dash])
-    bot._process_update({"callback_query": {"id": "cq-cov", "from": {"id": 7}, "data": covers[0],
-                                            "message": {"message_id": mid, "chat": {"id": 100}}}}, handler)
-    dashboard = bot._current_panel(dash)
-    assert asked == [("covers", key)]                                 # ccov is the Covers command
-    assert fake.messages[dashboard] != dashboard_before               # the screen opened in the dashboard
-    assert "three to choose from" in fake.messages[dashboard]["text"]
-    assert fake.messages[mid] == panel_before                         # the review panel is never drawn over
+    def handler(command, args):
+        free.append((command, bot.review._lock._is_owned(), bot._dashboard_lock._is_owned()))
+        with db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET status='cancelled'")
+        return "⏹ Booking cancelled."
+    tap(bot, f"v2.undo:{key}", board, handler=handler)
+    assert free == [("cancelpost", False, False)] and "Taken back" in caption(fake, board)

@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src import config, message_table, notifications as notes, today
+from src import config, message_table, today
+from src import notifications as notes
 from src.bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID
 from src.db import PipelineDatabase
 from src.telegram_bot import TelegramApprovalBot
@@ -664,16 +665,6 @@ def test_the_three_warnings_the_first_plan_missed_ring(db, monkeypatch):
     music.monetised_setting_notice(bot)
     ring()
     assert rang == [["graph-dates"], ["graph-dates"], ["gemini-models"], ["monetised-platforms"]]
-
-
-def test_a_review_card_telegram_refuses_to_redraw_says_what_to_do(db, monkeypatch):
-    monkeypatch.setattr("src.telegram_layout.Layout.kick", lambda self: None)
-    bot, _ = _bot(db, monkeypatch, LIVE)
-    _run(db, "r1", "pending_approval")
-    bot._review_undelivered("r1", "Telegram refuses to redraw the review card.", key="redraw-refused")
-    [item] = notes.pending_pushes(db)
-    assert item["title"] == "Your review card is out of date" and "Tap Resend for review" in item["body"]
-    assert [a["text"] for a in item["actions"]] == ["Resend for review"]
 
 
 def test_meta_rules_ring_only_when_they_ask_you_to_act(db, monkeypatch):

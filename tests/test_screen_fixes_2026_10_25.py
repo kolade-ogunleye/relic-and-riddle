@@ -8,7 +8,8 @@ import pytest
 
 from src import control, telegram_commands
 from src.control import make_command_handler
-from src.telegram_ui import long_labels, too_packed, with_nav, parent_of
+from src.telegram_ui import long_labels, parent_of, too_packed, with_nav
+from tests.telegram_stand_in import card_text
 
 
 def _h(db, **kw):
@@ -136,26 +137,14 @@ def test_the_digest_uses_words_not_internal_labels(db):
 
 def test_a_blocked_card_always_shows_why():
     # Re-check of 2026-10-25: at the tightest budget the gate's own findings were all folded away
-    from src.telegram_bot import TelegramApprovalBot
     release = {"dry_run": True, "checks": [{"name": "visual_checks", "status": "fail",
                                            "detail": [{"type": "video_check", "severity": "major", "issue": f"problem {i}"}
                                                       for i in range(6)]}]}
     payload = {"title": "T", "narration_script": " ".join(["word"] * 110), "caption": "Line. " * 400,
                "carousel_caption": "Swipe.", "self_healing": {"issues": [{"severity": "info", "card": "c", "issue": "n " * 200}] * 6},
                "qa_summary": "🔎 Automated video check: 6 issue(s)\n" + "\n".join("· beat 2: " + "x " * 150 for _ in range(6))}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x", release=release)
-    gate = card.split("Release gate:")[1].split("</blockquote>")[0]
-    assert "problem 0" in gate and "problem 1" in gate                        # at least two reasons, always
-
-
-def test_a_decided_card_stays_one_message_with_its_badge():
-    from src.telegram_bot import CARD_PAGE_LIMIT, TelegramApprovalBot, _tg_len
-    from src.telegram_pages import PAGE_ABOVE
-    payload = {"title": "T", "narration_script": " ".join(["word"] * 110), "caption": "Line. " * 400,
-               "carousel_caption": "Swipe.", "self_healing": {"issues": [{"severity": "info", "card": "c", "issue": "n " * 200}] * 5}}
-    badge = "\n\n✅ <b>Approved</b> by " + "x" * 64 + " · release check and publishing under way"
-    card = TelegramApprovalBot.format_card_text(payload, "run_x", reserve=_tg_len(badge)) + badge
-    assert _tg_len(card) <= PAGE_ABOVE and _tg_len(card) - _tg_len(badge) <= CARD_PAGE_LIMIT
+    card = card_text(payload, "run_x", release=release)
+    assert all(f"problem {n}" in card.split("Blocks it")[1] for n in range(6))   # every reason, always
 
 
 def test_different_alerts_with_the_same_heading_are_not_merged(db):

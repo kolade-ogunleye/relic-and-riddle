@@ -34,8 +34,8 @@ def read_gate(master):
     return None
 
 
-MADE_BEFORE_HOLD = "Made before this release · resend it for review to post it"
-MADE_BEFORE_NOTE = "made before this release: resend it for review to post it"   # Status, Reviews, the panel item
+MADE_BEFORE_HOLD = "Made before this release · open it again to post it"
+MADE_BEFORE_NOTE = "made before this release: open it again to post it"   # Status, Reviews, the panel item
 
 
 @dataclass
@@ -73,7 +73,7 @@ class ReviewEvidence:
             gate_digest = posted.pop("release_digest", None)
             copy_digest = posted.pop("copy_digest", None)
             if not posted.get("error") and copy_digest != fingerprint(posted):
-                posted = {"error": "The saved posting copy could not be verified. Resend this review."}
+                posted = {"error": "The saved posting copy could not be verified. Open this review again."}
         report = read_gate(run.get("master_video_path"))
         # The report may have been replaced after the delivery, or its recheck may have failed while an old
         # passing file remained. An older card without this binding can obtain it by resending for review.

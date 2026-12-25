@@ -31,10 +31,8 @@ Lock order (one order, so the dashboard and the layout can never wait on each ot
   holds them until the old copies are deleted; it sends the dashboard's copy itself, never through show_dashboard.
   A dashboard drawn under _dashboard_lock that needs a re-post (it left a media screen) asks for it, and the
   re-post runs once that lock is released.
-- The review panel's own lock (review_panel.ReviewPanel._lock, UI-01e) comes after all three: the tick takes it
-  under Layout._lock, and since UI-01f each entry that draws the panel takes Layout._lock first; code holding it
-  never takes another of these locks (kick, redraw, show_dashboard and command handlers are deferred until it is
-  released).
+- The review's own lock (review_panel.ReviewPanel._lock) comes after all three: its entries take the four in this order,
+  so the tick calls them once Layout._lock is released (tend_review); only its sleep() is called under Layout._lock.
 """
 from __future__ import annotations
 
@@ -47,6 +45,7 @@ from typing import Any
 
 from . import config
 from . import notifications as notes
+from .db import name_within
 
 log = logging.getLogger(__name__)
 
@@ -127,7 +126,12 @@ def panel_ids(db) -> set:
     for card in db.list_telegram_cards(topic_id=0, card_kind="layout") if hasattr(db, "list_telegram_cards") else []:
         if card.get("message_id"):
             out.add(int(card["message_id"]))
-    return out
+    from .review_panel import OPEN
+    try:   # the open review's video, under the navigator
+        video = (json.loads(db.get_setting(OPEN) or "{}") or {}).get("video")
+    except (AttributeError, TypeError, ValueError):
+        video = None
+    return out | ({video} if isinstance(video, int) and video > 0 else set())
 
 
 # ------------------------------------------------------------------ the renderer lease
@@ -214,6 +218,7 @@ class Layout:
         self._synced = 0.0                 # when the condition items were last derived
         self._reviews_checked = 0.0        # when D-13 last checked the home dashboard's Reviews (N)
         self._reaped = 0.0                 # when the reaper last ran
+        self._review_round = 0.0           # when the open review was last looked at
         self.clock = time.time
         self.timer = threading.Timer        # replaceable in tests
         self._timers: set = set()           # the timers started (debounced draw, alerts' deletion): drain cancels them
@@ -257,6 +262,7 @@ class Layout:
         last_poll = float(self.db.get_setting("telegram_last_poll") or 0) or None
         with self._rebuild_lock:   # outermost (lock order); a re-post takes the dashboard lock and _lock itself
             notes.apply_table(self.db)   # rc92: what an earlier release left open, as loud as its kind is now
+            self.bot.review.start_up()   # rc93: an earlier release's review message goes; a review left open is left
             if self.repost.migrate() is None:
                 self.repost.reconcile()
             self.repost.back(last_poll)
@@ -305,16 +311,13 @@ class Layout:
             if now - self._reaped >= REAP_SECONDS and hasattr(self.bot, "reap_progress_panels"):
                 self._reaped = now
                 self.bot.reap_progress_panels()   # UI-01c: a run that ended without its finisher
-                if getattr(self.bot, "_review", None) is not None or slot_message(self.db, "review"):
-                    self.bot.review.tick(now)     # UI-01e: the reason step, the note, an input, Undo windows
-            if hasattr(self.bot, "review") and self.db.get_setting("review-panel-redraw"):
-                self.bot.review.redraw_if_asked()   # UI-01e: a review another process delivered
             snap = notes.snapshot(self.db)   # N2: the pin and the alert of one tick from one read of the runs
             self.draw_notifications(now, force=force, snap=snap)
             self.push(now, snap=snap)
             self.tend_ring(now, snap)
             self.delete_due_alerts(now)
         self.repair()
+        self.tend_review(now)
         asked = getattr(self.bot, "draw_asked_dashboard", None)
         if callable(asked):
             asked()   # UI-01f: a dashboard another process asked for (only the renderer sends one), outside _lock
@@ -334,6 +337,20 @@ class Layout:
         if callable(idle):
             idle(now)
         return True
+
+    def tend_review(self, now: float) -> None:
+        """rc93: the open review's round, outside _lock (it takes the locks from the first one on): what another process
+        asked, each minute its pages and its Undo, and the next review's files sent ahead. Never in a sender's own
+        thread."""
+        review = getattr(self.bot, "review", None)
+        if review is None or getattr(self._inline, "sender", False):
+            return
+        review.redraw_if_asked()
+        if now - self._review_round >= REAP_SECONDS or review.follows_closely():
+            self._review_round = now
+            review.tick(now)
+        if self._thread is not None:   # the long-running bot, never a command line
+            review.upload_ahead(now)
 
     def draw_reviews(self, now: float, force: bool = False) -> None:
         """D-13: a review arrived or left: the home dashboard's Reviews (N), outside _lock, checked every
@@ -635,6 +652,8 @@ class Layout:
     def _send_ring(self, line: str, items: list[int], now: float, silent: bool = False) -> int | None:
         text = f"{self._tag()} · {line}" if self._tag() else line   # the lock screen says which bot rings
         data = {"chat_id": self.bot.chat_id, "text": text, "disable_web_page_preview": "true"}
+        if button := self._ring_button(items):
+            data["reply_markup"] = self._markup(button)
         try:
             result = self.bot._api("sendMessage", data=data | ({"disable_notification": "true"} if silent else {}))
         except Exception as e:  # noqa: BLE001 - the pinned card still shows the item
@@ -649,6 +668,14 @@ class Layout:
             due = self._due_alerts() + [{"id": int(mid), "until": now + RING_RENEW_SECONDS + 3600, "ring": True}]
             self.db.set_setting(ALERTS_KEY, json.dumps(due))
         return int(mid)
+
+    def _ring_button(self, items: list[int]) -> list[list[dict[str, str]]]:
+        """rc93: from the ring line to the open review is one tap, also when something else rang after it."""
+        for item in notes.open_items(self.db):
+            for action in (item.get("actions") or []) if item["id"] in items else []:
+                if str(action.get("callback_data", "")).startswith("rvshow:"):
+                    return [[action]]
+        return []
 
     def _take_down(self, mid: int | None) -> bool:
         """Takes a ring line out of the chat. One that Telegram no longer deletes (older than 48 hours) is changed to a
@@ -700,9 +727,11 @@ class Layout:
                 self.db.set_setting(RING_KEY, json.dumps({**ring, "retry": now + RING_RETRY_SECONDS}))
         elif set(ids) != set(ring.get("items") or []):
             try:   # an edit does not ring
+                button = self._ring_button(ids)
                 self.bot._api("editMessageText", data={
                     "chat_id": self.bot.chat_id, "message_id": int(ring["id"]), "disable_web_page_preview": "true",
-                    "text": f"{self._tag()} · {line}" if self._tag() else line})
+                    "text": f"{self._tag()} · {line}" if self._tag() else line,
+                    **({"reply_markup": self._markup(button)} if button else {})})
                 self.db.set_setting(RING_KEY, json.dumps({"id": ring["id"], "at": ring.get("at"), "items": ids}))
             except Exception as e:  # noqa: BLE001 - it still names one too many; the next try corrects it
                 log.debug("The ring line was not corrected: %s", e)
@@ -785,4 +814,8 @@ def alert_text(waiting: list[dict[str, Any]], more: int = 0) -> str:
     line = newest.get("alert") or newest["title"] + (f" · {newest['subject']}" if newest.get("subject") else "")
     lead = "" if line.startswith("⏰ ") else "🔔 "   # the review reminder: "⏰ Review closes 16:40 · <title>"
     tail = f", and {more} more" if more else ""
+    head, dot, name = line.rpartition(" · ")
+    room = ALERT_LIMIT - len(lead) - len(tail)
+    if dot and len(line) > room > len(head) + 11:   # rc93: the name is what tells it apart: shortened, never cut away
+        line = head + dot + name_within(name, room - len(head) - 3)
     return lead + notes.clip(line, ALERT_LIMIT - len(lead) - len(tail)) + tail

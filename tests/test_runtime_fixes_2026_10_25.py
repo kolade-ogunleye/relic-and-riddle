@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import main
 from src.publication_lock import publication_lock
-from src.telegram_bot import CARD_PAGE_LIMIT, TelegramApprovalBot, _tg_len
+from src.telegram_bot import TelegramApprovalBot
 
 
 def _coordinator(db, bot, **extra):
@@ -76,25 +76,6 @@ def test_a_resent_review_is_not_swept_by_its_first_delivery_time(db):
     with db._conn() as conn:
         conn.execute("UPDATE approvals SET created_at=? WHERE run_id='run_s'", (old,))
     assert bot.cleanup_stale_approvals() == 1 and "No decision" in notices[-1]   # and it says so, with Resend
-
-
-def test_a_long_review_card_keeps_its_narration_and_stays_one_message():
-    narration = " ".join(["word"] * 110)
-    findings = [{"severity": "info", "card": "cover_look", "issue": "a long note " * 25} for _ in range(6)]
-    payload = {"title": "T", "narration_script": narration, "caption": "Opening line. " + "More. " * 300,
-               "carousel_caption": "Swipe through.", "self_healing": {"issues": findings},
-               "qa_summary": "🔎 Automated video check: 6 issue(s)\n" + "\n".join("· beat 2: " + "x " * 120 for _ in range(6))}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert narration in card and "[shortened:" not in card and _tg_len(card) <= CARD_PAGE_LIMIT
-    assert "<b>Caption:</b>" in card and "<b>Carousel caption:</b>" in card
-    assert "the full list is in the reply under this card" in card       # the folded lists say where the rest is
-    # ...and that reply holds every item whole, inside Telegram's limit (operator, 2026-10-28)
-    from src.telegram_bot import detail_messages
-    full = TelegramApprovalBot._card_text(payload, "run_x", None, None, 10 ** 6)
-    details = detail_messages(full)
-    assert details and all(_tg_len(m) <= CARD_PAGE_LIMIT for m in details)
-    assert sum(m.count("a long note") for m in details) == full.count("a long note")
-    assert all(m.count("<blockquote expandable>") == m.count("</blockquote>") for m in details)
 
 
 def test_an_approve_is_acted_on_once_however_many_waits_see_it(db, tmp_path):

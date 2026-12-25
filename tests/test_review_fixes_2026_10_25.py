@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from src import config, release
+from tests.telegram_stand_in import card_text
 
 
 def test_a_major_video_check_finding_blocks_the_gate_and_info_notes_never_do(tmp_path, monkeypatch):
@@ -37,20 +38,20 @@ def _run(master, payload):
 
 
 def test_the_review_card_lists_the_look_at_the_stills(curated_payload):
-    from src.telegram_bot import TelegramApprovalBot
     payload = dict(curated_payload, self_healing={"issues": [
         {"type": "carousel_slide_look", "card": "carousel_slide_02.jpg", "severity": "info",
          "issue": "The title crosses the blade it names."},
         {"type": "story_frame_look", "card": "story_02_reveal.jpg", "severity": "info",
          "issue": "a Story of an earlier release"},
         {"type": "semantic_desync", "severity": "major", "issue": "not an info note"}]})
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "Look at the stills and cover: 1 note(s)" in card and "crosses the blade" in card
+    card = card_text(payload, "run_x")
+    assert "👀 " in card and "crosses the blade" in card
     assert "earlier release" not in card and "not an info note" not in card
 
 
 def test_a_re_review_keeps_the_photos_you_kept(tmp_path, monkeypatch):
     from PIL import Image
+
     from src import image_review
     from src.credits import load_credits
     imgs = []

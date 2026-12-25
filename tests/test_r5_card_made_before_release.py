@@ -12,7 +12,6 @@ import pytest
 
 from src import control, notice_conditions, publishable, review_evidence
 from tests import test_ui01e_review_panel as panel
-from tests.test_qf157_review_evidence import button, callback
 
 MADE_BEFORE = "Made before this release · resend it for review to post it"
 EDIT_HOLD = "Posting held · post text needs attention"
@@ -55,37 +54,6 @@ def _card(db, tmp_path, monkeypatch, *, legacy=False):
 def panel_report(root):
     import json
     return json.loads((root / "release_report.json").read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("legacy", [False, True], ids=["named-release", "recorded-before-r5"])
-def test_a_card_an_earlier_release_wrote_says_so_and_offers_resend(db, tmp_path, monkeypatch, legacy):
-    bot, fake, root, mid = _card(db, tmp_path, monkeypatch, legacy=legacy)
-    evidence = review_evidence.ReviewEvidence.load(db, root.name)
-    assert evidence.posted.get("made_before_release") is True
-    assert evidence.hold == MADE_BEFORE
-    bot.review.draw()
-    shown = panel.caption(fake, mid)
-    assert MADE_BEFORE in shown and EDIT_HOLD not in shown
-    assert not panel.approve_of(fake, mid)                                # still held: it never posts as it is
-    assert button(fake, mid, "Resend for review") == f"resend:{db.run_key(root.name)}"
-    bot._handle_callback(callback(button(fake, mid, "Open Posts"), mid, "posts", 7, 100))
-    posts = panel.caption(fake, mid)
-    assert MADE_BEFORE in posts and "made before this release, which writes it differently" in posts
-    assert "reel.facebook_caption" in posts
-
-
-def test_approve_on_a_card_an_earlier_release_wrote_is_refused_in_its_words(db, tmp_path, monkeypatch):
-    panel.clean_chat.__wrapped__(monkeypatch)
-    _release(monkeypatch, "v1.0.0-rc81")
-    bot, fake = panel.make_bot(db, monkeypatch)
-    root, payload = panel.a_review(db, tmp_path, monkeypatch, "episode")
-    mid = panel.deliver(bot, db, root, payload, root.name)
-    approve = panel.approve_of(fake, mid)
-    _release(monkeypatch, "v1.0.0-rc82")
-    _new_writer(monkeypatch)
-    assert bot._handle_callback(callback(approve, mid, "stale", 7, 100)) is None
-    assert db.get_approval(root.name)["decision"] == "pending"            # nothing approved, nothing posted
-    assert any(MADE_BEFORE in (a or "") for a in panel.answers(fake))
 
 
 def test_an_edit_after_the_card_keeps_its_own_words(db, tmp_path, monkeypatch):
@@ -159,5 +127,5 @@ def test_a_timed_out_card_an_earlier_release_wrote_says_resend_makes_it_again(db
     db.set_setting("review-stale:" + root.name, datetime.now(UTC).isoformat())   # its window passed (QF-70)
     item = next(i for i in notice_conditions._timed_out(db) if i["key"].endswith("timed-out"))
     assert "made before this release" in item["body"]
-    assert item["actions"] == [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(root.name)}"}]
+    assert item["actions"] == [{"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key(root.name)}"}]
     assert "timed out · " + NOTE in control.status_text(db, None)

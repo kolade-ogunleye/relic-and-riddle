@@ -15,10 +15,10 @@ import json
 from pathlib import Path
 
 import pytest
+from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 
 from src import graphics, lineage, refusal
 from src.graphics import LayoutError
-from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 
 
 @pytest.fixture(autouse=True)

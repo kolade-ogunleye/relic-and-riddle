@@ -14,6 +14,7 @@ from src import fact_sheet, improve, script_library
 from src import script_engine as engine
 from src.credits import sha256_file
 from src.models import ScriptPackage
+from tests.telegram_stand_in import card_text
 
 
 def package(payload, opening, **extra):
@@ -364,11 +365,10 @@ def test_a_library_opening_edit_is_the_one_edit(monkeypatch, curated_payload):
 
 def test_the_flag_is_on_the_review_card_and_never_published():
     from src import publishable
-    from src.telegram_bot import TelegramApprovalBot
     note = engine.hook_signal_note(SIGNAL_ONLY + " The next sentence follows.")
     payload = {"title": "T", "narration_script": SIGNAL_ONLY, "caption": "c", "hook_signal_note": note}
-    card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "<b>Weak hook signal:</b>" in card and "Judge whether the opening holds" in card
+    card = card_text(payload, "run_x")
+    assert "Weak hook signal:" in card and "Judge whether the opening holds" in card
     assert "hook_signal_note" not in publishable.ENVELOPE_FIELDS and "hook_signal_note" not in publishable.PUBLISHABLE_FIELDS
     assert engine.hook_signal_note("In 1908, something flattened 80 million trees.") == ""
 

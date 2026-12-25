@@ -18,7 +18,6 @@ from src.config import (
 from src.video_composer import (
     CAPTION_HIDDEN,
     COL_EMPHASIS,
-    COL_FUTURE,
     REEL_CAP_H,
     REEL_PAD_Y,
     REEL_PLATE_H,
@@ -148,7 +147,7 @@ def test_the_plate_is_sized_to_the_line_libass_draws(tmp_path):
     words = _timed("Beneath Cappadocia")
     path, _ = _build(tmp_path, words)
     (x0, _, x1, _), = caption_pills(path)
-    from src.config import FONT_SIZE   # item 2 (2026-11-03): the caption size, 80 px (was a literal 72)
+    from src.config import FONT_SIZE  # item 2 (2026-11-03): the caption size, 80 px (was a literal 72)
     drawn = _caption_text_width(["Beneath", "Cappadocia"], FONT_SIZE, drawn=True)
     assert drawn > _caption_text_width(["Beneath", "Cappadocia"], FONT_SIZE)   # the em libass draws is larger
     # K1 (operator decision, 2026-11-04): the plate is the ink at the burst's own size plus 28 px a side; at 40 px a
@@ -167,7 +166,7 @@ def test_the_capitals_are_optically_centred_in_the_plate(tmp_path):
     (_, _, text), = _events(ass, "CapText")[-1:]
     cy = int(re.search(r"\\pos\(\d+,(\d+)\)", text).group(1))
     _, asc, desc = _font_vmetrics("RR Caption")
-    from src.config import FONT_SIZE_ASS   # item 2 (2026-11-03): 142 for 80 px (was a literal 128, the 72 px size)
+    from src.config import FONT_SIZE_ASS  # item 2 (2026-11-03): 142 for 80 px (was a literal 128, the 72 px size)
     baseline_y = cy - FONT_SIZE_ASS / 2 + asc * FONT_SIZE_ASS / (asc + desc)   # \an5 centres the line box on \pos
     cap_top = baseline_y - REEL_CAP_H
     assert abs((cap_top - y0) - (y1 - baseline_y)) <= 1.5        # equal room above and below the capitals

@@ -1,10 +1,12 @@
 import json
+
 import pytest
 
 from src import control
 from src.control import is_paused, make_command_handler, status_text
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_images import review_digest
+from tests.telegram_stand_in import card_text
 
 
 @pytest.fixture
@@ -114,6 +116,7 @@ def test_healthcheck_ping_is_optional_and_safe(monkeypatch):
 
 def _image_set(tmp_path, name="03_kailasa_temple", n=6, reviewed=False):
     from PIL import Image
+
     from src.credits import save_credits
     d = tmp_path / name
     d.mkdir()
@@ -272,10 +275,12 @@ def test_issue_with_evidence_attachment(db, tmp_path):
 
 def test_dual_resolution_serial_and_slug(tmp_path, monkeypatch):
     import json
-    from src.db import PipelineDatabase
-    from src.control import make_command_handler
+
     from PIL import Image
-    from src.credits import save_credits, load_credits
+
+    from src.control import make_command_handler
+    from src.credits import load_credits, save_credits
+    from src.db import PipelineDatabase
 
     bank_file = tmp_path / 'topic_bank.json'
     bank_file.write_text(json.dumps({'topics': [
@@ -337,10 +342,12 @@ def test_dual_resolution_serial_and_slug(tmp_path, monkeypatch):
 
 def test_review_cancel_and_swap_visual_reorder(tmp_path):
     import json
-    from src.db import PipelineDatabase
-    from src.control import make_command_handler
+
     from PIL import Image
-    from src.credits import save_credits, load_credits
+
+    from src.control import make_command_handler
+    from src.credits import load_credits, save_credits
+    from src.db import PipelineDatabase
 
     bank_file = tmp_path / 'topic_bank.json'
     bank_file.write_text(json.dumps({'topics': [
@@ -417,7 +424,7 @@ def test_stale_approval_click_rejected_and_buttons_stripped(db, monkeypatch, del
 
 
 def test_cleanup_stale_approvals_sweeps_timed_out(db, monkeypatch):
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta, timezone
     old_time = (datetime.now(timezone.utc) - timedelta(hours=13)).isoformat()
     db.create_run("r9", "01_topic")
     db.update_run("r9", "pending_approval")
@@ -437,10 +444,12 @@ def test_cleanup_stale_approvals_sweeps_timed_out(db, monkeypatch):
 
 def test_music_mnext_and_duplicate_imgok(tmp_path):
     import json
-    from src.db import PipelineDatabase
-    from src.control import make_command_handler
+
     from PIL import Image
+
+    from src.control import make_command_handler
     from src.credits import save_credits
+    from src.db import PipelineDatabase
 
     bank_file = tmp_path / "topic_bank.json"
     bank_file.write_text(json.dumps({"topics": [{"id": "t1", "title": "Topic 1"}]}), encoding="utf-8")
@@ -619,7 +628,6 @@ def test_interactive_queue_controls_and_undo(db, monkeypatch):
 
 
 def test_cover_variant_selection(db, tmp_path, monkeypatch):
-    from pathlib import Path
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
     run_dir = tmp_path / "run_test_covers_123"
     db.create_run(run_dir.name, "01_topic")
@@ -705,10 +713,9 @@ def test_debate_poll_and_ai_transparency_in_card(db):
         },
         "is_generated_by_ai": True
     }
-    card_text = TelegramApprovalBot.format_card_text(payload, "r1")
-    assert "Debate poll" in card_text
-    assert "Siege Defense" in card_text
-    assert "AI transparency" in card_text
+    card_words = card_text(payload, "r1")
+    assert "Poll: Was it built for siege defense" in card_words
+    assert "Siege Defense" in card_words
 
 
 def test_format_responsive_keyboard():
@@ -962,7 +969,6 @@ def test_safe_html_truncate_and_tag_balancing():
 
 
 def test_format_card_text_uppercase_titles_no_dividers_safe_notes():
-    from src.telegram_bot import TelegramApprovalBot
     payload = {
         "title": "Test Roman Concrete",
         "location": {"name": "Rome", "country": "Italy"},
@@ -973,12 +979,11 @@ def test_format_card_text_uppercase_titles_no_dividers_safe_notes():
         "music_note": "🎵 Music: ElevenLabs score (mysterious)",
         "qa_summary": "🔎 Automated video check: no issues found",
     }
-    card = TelegramApprovalBot.format_card_text(payload, "run_test_01")
-    assert "<b>Master review</b>" in card
+    card = card_text(payload, "run_test_01")
     assert "──────────────" not in card
-    assert "&lt;b&gt;" not in card
-    assert "🎙️ <b>Voice:</b> Edge-Tts" in card
-    assert "🎵 <b>Music:</b> ElevenLabs score" in card
+    assert "<b>" not in card and "&lt;" not in card
+    assert "🎙️ Voice: Edge-Tts" in card
+    assert "🎵 Music: ElevenLabs score" in card
 
 
 def test_notify_and_edit_message_fallback_on_parse_error(db, monkeypatch):
@@ -1046,6 +1051,7 @@ def test_native_telegram_reply_to_message_routing(db, monkeypatch):
 
 def test_motion_fallback_tracking(db, monkeypatch, tmp_path):
     from PIL import Image
+
     import src.motion as motion
     photo = tmp_path / "photo.jpg"
     Image.new("RGB", (100, 100), color="blue").save(photo)

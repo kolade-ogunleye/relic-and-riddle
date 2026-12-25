@@ -53,11 +53,11 @@ def _startup_home(db, tmp_path, monkeypatch):
     dash = bot.show_dashboard(*bot.startup_card())
     bot.layout.tick(force=True)
     timed_out = a_review(db, tmp_path, monkeypatch, "run_richat")
-    deliver(bot, db, *timed_out, "run_richat")
+    deliver(bot, db, *timed_out, "run_richat", open_=False)
     assert db.mark_review_stale("run_richat")
     bot.timeout_notice("run_richat")                       # its item: Resend for review · Details
     bot.layout.tick(force=True)
-    deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_nazca"), "run_nazca")
+    deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_nazca"), "run_nazca", open_=False)
     bot.layout.tick(force=True)
     dash = bot._current_panel(dash)
     assert "🎬 Reviews (2)" in [b["text"] for row in _rows(fake, dash) for b in row]

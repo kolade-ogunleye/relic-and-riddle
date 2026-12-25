@@ -1,12 +1,12 @@
 import json
-from pathlib import Path
+
 from PIL import Image
 
-from src.db import PipelineDatabase
-from src.telegram_bot import TelegramApprovalBot
 from src.control import make_command_handler
+from src.db import PipelineDatabase
+from src.models import ProposedLocation, Source, TopicProposal
+from src.telegram_bot import TelegramApprovalBot
 from src.topic_proposer import proposal_text
-from src.models import TopicProposal, ProposedLocation, Source
 
 
 def test_db_audit_log_and_media_cache(tmp_path):

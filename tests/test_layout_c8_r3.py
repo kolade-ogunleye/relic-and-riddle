@@ -4,7 +4,6 @@ its change reverted."""
 import json
 
 import numpy as np
-import pytest
 from PIL import Image
 
 from src import subject_region as sr

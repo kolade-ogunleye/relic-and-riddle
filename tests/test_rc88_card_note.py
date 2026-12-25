@@ -3,8 +3,7 @@
 when it was stored (main.py), whatever room the card had. It is now stored whole and a card shortens it only past its
 own limit, at a sentence or a word end with a marker."""
 import main
-from src import card_ledger
-from src import telegram_bot
+from src import card_ledger, telegram_bot
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_pages import PAGE_ABOVE, _units, shorten_plain, shown_len
 
@@ -66,15 +65,6 @@ def test_shorten_plain():
     word = shorten_plain("one two three four five six seven", 15)
     assert word == "one two three…" and _units(word) <= 15
     assert all(_units(shorten_plain(BOROBUDUR, room)) <= room for room in range(1, 200))
-
-
-def test_the_review_card_keeps_a_long_note_whole_while_the_narration_fits():
-    payload = {"title": "T", "narration_script": "word " * 150, "caption": "cap " * 300}
-    card = TelegramApprovalBot._card_with_note(payload, "r", None, "Facts or wording: " + MONTE_ALBAN)
-    assert MONTE_ALBAN in card
-    huge = "Facts or wording: " + " ".join([MONTE_ALBAN] * 20)
-    card = TelegramApprovalBot._card_with_note(payload, "r", None, huge)
-    assert "[shortened:" not in card and "Olmecs. …" in card   # the narration first, the note in what is left
 
 
 def test_an_abbreviation_is_not_a_sentence_end():

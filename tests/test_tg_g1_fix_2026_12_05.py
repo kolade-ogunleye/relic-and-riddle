@@ -134,12 +134,15 @@ def chat(db, tmp_path, monkeypatch):
     def send(run_id, video="master.mp4"):
         root = tmp_path / run_id
         run = db.get_run(run_id)
-        return bot.send_approval_request(root / video, root / "thumbnail_cover.jpg", run["script_payload"], run_id)
+        sent = bot.send_approval_request(root / video, root / "thumbnail_cover.jpg", run["script_payload"], run_id)
+        if sent and not bot.review.message():
+            bot.review.open(run_id)
+        return bot.review.board() if sent else None
 
     def tap(data, mid):
         cq = {"id": f"q{next(queries)}", "data": data, "from": {"id": 7, "first_name": "Op"},
               "message": {"message_id": mid, "chat": {"id": 100}}}
-        return bot._handle_callback(cq)
+        return bot.review.tap(cq)
 
     return SimpleNamespace(db=db, bot=bot, wire=wire, review=review, send=send, tap=tap, root=tmp_path,
                            decision=lambda r: (db.get_approval(r) or {}).get("decision"))
@@ -162,8 +165,8 @@ def _switch_interrupted(chat, *, crash: bool):
     for run in ("rev_a", "rev_b"):
         chat.review(run)
         chat.send(run)
-    mid = chat.bot.review.message()
-    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
+    mid = chat.bot.review.board()
+    chat.tap("rvshow:" + chat.db.run_key("rev_a"), mid)
     old_approve = chat.wire.button(chat.db, mid, "v2.ok")
     seen = []
 
@@ -179,7 +182,7 @@ def _switch_interrupted(chat, *, crash: bool):
         return _reply(False, False, 429, "Too Many Requests")
     chat.wire.intercept = interrupt
     try:
-        chat.tap("rvp:" + chat.db.run_key("rev_b"), mid)
+        chat.tap("rvshow:" + chat.db.run_key("rev_b"), mid)
     except SystemExit:
         pass
     chat.wire.intercept = None
@@ -200,7 +203,7 @@ def test_s1_1_a_saved_approve_cannot_decide_after_an_interrupted_switch(chat, cr
     # The renderer's next round recovers the panel by a fresh, acknowledged delivery of the page it shows
     chat.bot = renderer
     chat.bot.review.tick()
-    current = chat.bot.review.message()
+    current = chat.bot.review.board()
     shown = chat.bot.review.view()["run"]
     assert chat.wire.shows(current) == _digest((chat.root / shown / "master.mp4").read_bytes())
 
@@ -230,15 +233,15 @@ def test_s1_11_a_swapped_cached_handle_uploads_the_verified_video_again(chat):
     for run in ("rev_a", "rev_b"):
         chat.review(run)
         chat.send(run)
-    mid = chat.bot.review.message()
-    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
-    chat.tap("rvp:" + chat.db.run_key("rev_b"), mid)
+    mid = chat.bot.review.board()
+    chat.tap("rvshow:" + chat.db.run_key("rev_a"), mid)
+    chat.tap("rvshow:" + chat.db.run_key("rev_b"), mid)
     from src.review_panel import STATE
     a, b = chat.bot.review.record("rev_a"), chat.bot.review.record("rev_b")
     assert a["video_id"] and b["video_id"] and a["video_id"] != b["video_id"]
     ts.put(chat.db, STATE, "rev_a", {**a, "video_id": b["video_id"]})     # the damaged handle names B's video
-    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
-    mid = chat.bot.review.message()
+    chat.tap("rvshow:" + chat.db.run_key("rev_a"), mid)
+    mid = chat.bot.review.board()
     assert chat.wire.shows(mid) == _digest((chat.root / "rev_a" / "master.mp4").read_bytes())
     chat.tap(chat.wire.button(chat.db, mid, "v2.ok"), mid)
     assert chat.decision("rev_a") == "approved"
@@ -258,7 +261,8 @@ def test_s1_2_a_proxy_of_another_master_is_never_the_review_video(chat, monkeypa
     for t in threading.enumerate():
         if t.name == "review-video":
             t.join(10)
-    mid = chat.bot.review.message()
+    chat.bot.review.open("rev_a")
+    mid = chat.bot.review.board()
     assert mid and chat.wire.shows(mid) != _digest(other)
     assert chat.wire.shows(mid) == _digest((root / "master.mp4").read_bytes())
     # A proxy whose recorded pair names this master is used, as before
@@ -448,17 +452,6 @@ def test_s2_a_damaged_posting_copy_does_not_stop_the_undo_clock(chat):
     chat.bot.review.tick()
 
 
-def test_s1_9_an_old_v2_edit_button_does_not_open_the_replacement_form(db, monkeypatch):
-    from src import telegram_bot as tg
-    keyboard = tg._v2_review_keyboard("47", False, 3)
-    edit = next(b["callback_data"] for row in keyboard["inline_keyboard"] for b in row
-                if b["text"].startswith("✏️"))
-    assert edit == "edit:47:3"
-    reply = control.make_command_handler(db, lambda: None, lambda: "")("edit", "47@2 7")
-    assert "changed" in str(reply)
-
-
-
 def _quoted(chat, mid, keyboard=True):
     """The replied message as Telegram hands it back: its plain caption as shown, with or without its keyboard."""
     from src.notifications import plain
@@ -494,8 +487,8 @@ def two_reviews(chat, monkeypatch, tmp_path):
     for run in ("rev_a", "rev_b"):
         chat.review(run)
         chat.send(run)
-    mid = chat.bot.review.message()
-    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
+    mid = chat.bot.review.board()
+    chat.tap("rvshow:" + chat.db.run_key("rev_a"), mid)
     return mid
 
 
@@ -509,106 +502,18 @@ def test_s1_7_a_selected_quote_of_an_edited_message_is_not_filed_on_the_run_show
     from src.notifications import plain
     mid = two_reviews
     original = plain(chat.wire.msgs[mid]["caption"])
-    line = next(x for x in original.splitlines() if x.startswith("Run #"))
-    chat.tap("rvp:" + chat.db.run_key("rev_b"), mid)
-    _typed(chat, "/issue The quoted run", reply=_quoted(chat, chat.bot.review.message()), quote=line)
+    line = next(x for x in original.splitlines() if "run #" in x)
+    chat.tap("rvshow:" + chat.db.run_key("rev_b"), mid)
+    _typed(chat, "/issue The quoted run", reply=_quoted(chat, chat.bot.review.board()), quote=line)
     assert "rev_b" not in _issues(chat)
 
 
 def test_s1_7_a_bare_issue_keeps_the_run_it_was_sent_about(chat, two_reviews):
     mid = two_reviews
     _typed(chat, "/issue", reply=_quoted(chat, mid, keyboard=False))
-    chat.tap("rvp:" + chat.db.run_key("rev_b"), mid)
+    chat.tap("rvshow:" + chat.db.run_key("rev_b"), mid)
     _typed(chat, "Check this crop")
     assert _issues(chat) == ["rev_a"]
-
-
-# ------------------------------------------------------------------------------------------------ round 2
-@pytest.fixture
-def cards(chat, monkeypatch):
-    """The earlier layouts (no review panel): V2 pairs when `v2`, else the legacy card."""
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True, raising=False)
-    return chat
-
-
-def _tap_on(chat, data, mid, **message):
-    cq = {"id": f"q{mid}{len(chat.wire.answers)}", "data": data, "from": {"id": 7, "first_name": "Op"},
-          "message": {"message_id": mid, "chat": {"id": 100}, **message}}
-    return chat.bot._handle_callback(cq)
-
-
-@pytest.mark.parametrize("damage", ["missing-id", "no-list", "wrong-type"])
-def test_s1_8_an_unreadable_v2_pair_never_rejects_at_once(cards, damage):
-    chat = cards
-    chat.review("rev_a")
-    chat.send("rev_a")
-    mid = chat.db.get_approval("rev_a")["telegram_message_id"]
-    assert ts.get(chat.db, "review-kind", f"rev_a:{mid}") == "pair"
-    saved = ts.get(chat.db, "review-messages", "rev_a")
-    chat.db.delete_telegram_card("review:rev_a")
-    ts.put(chat.db, "review-messages", "rev_a", {"missing-id": saved[:1], "no-list": None, "wrong-type": "x"}[damage])
-    _tap_on(chat, "reject:" + chat.db.run_key("rev_a"), mid, video={"file_id": "v"})   # a pre-revision saved tap
-    assert chat.decision("rev_a") == "pending"
-
-
-def test_s1_10_a_cover_lock_retires_the_legacy_cards_old_decisions(cards, monkeypatch):
-    chat = cards
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", False, raising=False)
-    root, _ = chat.review("rev_a")
-    mid = chat.send("rev_a")
-    old = chat.wire.button(chat.db, mid, "approve")
-    from PIL import Image
-    Image.new("RGB", (20, 20), "yellow").save(root / "thumbnail_variant_b_intrigue.jpg")
-    handler = control.make_command_handler(chat.db, lambda: None, lambda: "",
-                                           run_actions={"cover": chat.bot.refresh_review_cover})
-    handler("covlock", "rev_a:b")
-    assert chat.db.get_approval("rev_a")["revision"] == 1
-    card = chat.db.get_approval("rev_a")["telegram_message_id"]
-    _tap_on(chat, old, card)
-    assert chat.decision("rev_a") == "pending"
-    _tap_on(chat, chat.wire.button(chat.db, card, "approve"), card)
-    assert chat.decision("rev_a") == "approved"
-
-
-def test_s2_a_pair_interrupted_before_it_was_recorded_is_withdrawn_and_alerted_at_startup(cards, monkeypatch):
-    import main
-    chat = cards
-    chat.review("rev_a")
-
-    def stop(*a, **k):
-        raise SystemExit("restart after both acknowledgements, before the record")
-    monkeypatch.setattr(chat.db, "bind_review_message", stop)
-    with pytest.raises(SystemExit):
-        chat.send("rev_a")
-    monkeypatch.setattr(chat.db, "bind_review_message", type(chat.db).bind_review_message.__get__(chat.db))
-    sent = {m for m, d in chat.wire.msgs.items() if d.get("method") in ("sendVideo", "sendRichMessage")}
-    assert len(sent) == 2
-    bot = telegram_bot.TelegramApprovalBot(db=chat.db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
-    bot._queue_navigation = lambda work: work() or True
-    co = SimpleNamespace(db=chat.db, telegram_bot=bot)
-    main.resume_reviews(co, lambda run_id, resend: None)
-    assert sent <= chat.wire.deleted
-    alerts = [d for d in chat.wire.msgs.values() if "Review not delivered" in str(d.get("text"))]
-    assert alerts and "resend:" in str(alerts[-1].get("reply_markup"))
-
-
-def test_s2_a_damaged_neighbouring_card_does_not_stop_the_alert_retry(cards):
-    chat = cards
-    for run in ("rev_a", "rev_b"):
-        chat.review(run)
-    chat.wire.intercept = lambda m, d, f: (_reply(False, False, 503, "unavailable") if m == "sendMessage"
-                                           and d.get("message_thread_id") == config.TELEGRAM_TOPICS["needs"] else None)
-    chat.send("rev_a")
-    chat.wire.intercept = None
-    pending = chat.db.get_approval("rev_a")["telegram_message_id"]
-    assert ts.get(chat.db, "review-need-notice", "rev_a") == {"pending": pending}
-    chat.db.put_telegram_card("review:rev_b", config.TELEGRAM_TOPICS["reviews"], 999, "review_pair",
-                              {"run_id": "rev_b", "status": "waiting"})
-    with chat.db._conn() as conn:
-        conn.execute("UPDATE telegram_cards SET payload='{' WHERE card_id='review:rev_b'")
-    chat.bot.reap_decided_reviews()
-    assert isinstance(ts.get(chat.db, "review-need-notice", "rev_a"), int)
 
 
 class _Stop(BaseException):
@@ -649,13 +554,3 @@ def test_s2_the_standalone_waiter_reads_the_words_its_panel_asks_for(chat):
         outcome = "kept polling without the typed words"
     assert outcome == "regenerate"
     assert "message" in seen[2]
-
-
-def test_s2_every_actionable_v2_review_screen_has_one_home():
-    """The V2 cards (topic Reviews) carry the one 🏠; the clean chat's review panel sits under the dashboard and has
-    none by design (D1, src/telegram_ui.py and tests/test_ui01e_review_panel.py)."""
-    from src.telegram_ui import HOME_CB
-    keyboard = telegram_bot._v2_review_keyboard("47", False, 0)["inline_keyboard"]
-    assert sum(b.get("callback_data") == HOME_CB for row in keyboard for b in row) == 1
-    undo = telegram_bot._v2_undo_keyboard("47", 0, "approved", time.time() + 60)["inline_keyboard"]
-    assert sum(b.get("callback_data") == HOME_CB for row in undo for b in row) == 1

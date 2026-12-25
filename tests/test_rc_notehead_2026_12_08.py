@@ -15,11 +15,13 @@ import html
 import json
 import re
 import time
+
 import pytest
 from test_ui01b_dashboard_in_place import make_bot
 
 import main
-from src import asset_pipeline, config, notice_conditions, notifications as notes
+from src import asset_pipeline, config, notice_conditions
+from src import notifications as notes
 from src.db import PipelineDatabase
 
 TOPICS = [
@@ -363,6 +365,7 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
         # fix round 2, F5: the line above checks the one form the hour of the run gives. Both, at a fixed clock:
         # the same item closing at 15:29, read an hour before (the same day) and 23 hours before (the day before)
         from datetime import datetime, timedelta
+
         from src.local_time import local
         due = (local(datetime(2026, 12, 20, 12, 0).timestamp()) + timedelta(days=1)).replace(
             hour=15, minute=29, second=0, microsecond=0).timestamp()

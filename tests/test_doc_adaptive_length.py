@@ -112,6 +112,7 @@ def test_a_script_between_the_floor_and_the_old_8_minute_floor_is_kept(monkeypat
     as under 8:00 (1,008 words) before; they are a documentary now. Still never padded: under the floor's 504 words
     it is refused."""
     import test_doc_s2_depth as s2
+
     from src import script_engine, trace_check
     monkeypatch.setattr(script_engine, "_ready", lambda: True)
     monkeypatch.setattr(script_engine.fact_sheet, "ensure", lambda topic, report=None, deep=False: s2._sheet())

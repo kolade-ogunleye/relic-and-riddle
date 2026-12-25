@@ -10,8 +10,9 @@ from PIL import Image
 from src import accounts, control
 from src.credits import load_credits, save_credits
 from src.telegram_bot import TelegramApprovalBot
-from src.telegram_state import decode, encode, get, put, review_fingerprint
+from src.telegram_state import decode, encode, put, review_fingerprint
 from tests.conftest import bind_passing_review_evidence
+from tests.telegram_stand_in import card_text
 
 
 def ready_review(db, root, run_id="review", mid=202):
@@ -43,35 +44,6 @@ def offline_bot(db, monkeypatch):
 def click(mid=202):
     return {"id": "query", "data": "approve:review", "from": {"id": 555},
             "message": {"message_id": mid, "chat": {"id": 555}}}
-
-
-def test_current_delivered_review_only_and_first_wins(db, tmp_path, monkeypatch):
-    bot, calls = offline_bot(db, monkeypatch)
-    ready_review(db, tmp_path)
-    put(db, "review-card", "review:101", review_fingerprint(db, "review"))
-    bot._handle_callback(click(101))
-    assert db.get_approval("review")["decision"] == "pending"
-    assert not any(method == "sendMessage" for method, _ in calls)
-    assert bot._handle_callback(click()) == "approved"
-    assert bot._handle_callback(click()) == "approved"
-    assert db.get_approval("review")["decision"] == "approved"
-
-
-@pytest.mark.parametrize("change", ["video", "copy", "expiry", "undelivered"])
-def test_changed_or_unverified_review_cannot_approve(db, tmp_path, monkeypatch, change):
-    bot, _ = offline_bot(db, monkeypatch)
-    root = ready_review(db, tmp_path)
-    if change == "video":
-        (root / "master.mp4").write_bytes(b"different edit")
-    elif change == "copy":
-        db.update_run("review", "pending_approval", script_payload={"caption": "Changed"})
-    elif change == "expiry":
-        with db._conn() as conn:
-            conn.execute("UPDATE approvals SET expires_at=0")
-    else:
-        put(db, "review-card", "review:202", None)
-    bot._handle_callback(click())
-    assert db.get_approval("review")["decision"] == "pending"
 
 
 def test_copy_verification_racing_decision_does_not_commit(db, tmp_path):
@@ -193,8 +165,8 @@ def test_published_and_missing_cover_never_report_success(db, tmp_path, monkeypa
 
 def test_health_unknown_stale_and_incomplete_integrity_never_pass(db):
     assert accounts.problems({"meta": {"configured": True, "valid": None, "error": "Timeout"}})
-    assert "100%" not in TelegramApprovalBot.format_card_text({}, "unknown")
-    assert "verification not recorded" in TelegramApprovalBot.format_card_text({}, "unknown")
+    assert "100%" not in card_text({}, "unknown")
+    assert "no fact check is on record" in card_text({}, "unknown")
     db.set_setting(accounts.SETTING, json.dumps({"checked_at": "2020-01-01T00:00:00+00:00", "problems": []}))
     assert "ready" not in accounts.status_line(db)
 
@@ -251,6 +223,7 @@ def test_approval_is_handled_while_slow_navigation_runs(db, tmp_path, monkeypatc
 def test_failed_job_keeps_a_masked_reason_and_history_is_bounded(db):
     # F16: an actionable, sanitized failure detail; finished-job history does not grow without limit.
     import concurrent.futures
+
     from src.operator_jobs import Jobs
     jobs = Jobs(db)
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
@@ -337,55 +310,6 @@ def test_credits_already_in_the_new_caption_are_not_doubled():
     assert keep_attribution("Old, no credits.", "New.") == "New."
 
 
-def _numbered_bot(db, monkeypatch, fail_card=False):
-    """An offline bot whose sends get increasing message ids; records deletions."""
-    monkeypatch.setattr("src.telegram_bot.config.TELEGRAM_CARDS_V2", False)
-    bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
-    state = {"next": 400, "deleted": []}
-
-    def api(method, **kw):
-        data = kw.get("data") or {}
-        if method == "deleteMessages":
-            state["deleted"] += json.loads(data["message_ids"])
-            return True
-        if method == "sendMessage" and fail_card and "reply_markup" in data:
-            raise RuntimeError("card send failed")
-        if method == "sendMediaGroup":
-            count = len(json.loads(data["media"]))
-            ids = list(range(state["next"], state["next"] + count))
-            state["next"] += count
-            return [{"message_id": m} for m in ids]
-        state["next"] += 1
-        return {"message_id": state["next"] - 1}
-    monkeypatch.setattr(bot, "_api", api)
-    monkeypatch.setattr("src.telegram_bot.scene_strip", lambda video, out: None)
-    return bot, state
-
-
-def test_a_resent_review_replaces_the_previous_card_and_albums(db, tmp_path, monkeypatch):
-    # Resend and Edit left every earlier card and its albums in the chat (dev, 2026-10-23).
-    root = ready_review(db, tmp_path)
-    video, thumb = root / "master.mp4", root / "thumbnail_cover.jpg"
-    bot, state = _numbered_bot(db, monkeypatch)
-    first = bot.send_approval_request(video, thumb, {"caption": "One", "title": "T"}, "review")
-    first_messages = get(db, "review-messages", "review")
-    assert first in first_messages and len(first_messages) >= 2
-    second = bot.send_approval_request(video, thumb, {"caption": "Two", "title": "T"}, "review")
-    assert second != first
-    assert set(first_messages) | {202} <= set(state["deleted"])      # old card (and the original) gone
-    assert not set(get(db, "review-messages", "review")) & set(state["deleted"])
-
-
-def test_a_failed_resend_keeps_the_previous_review(db, tmp_path, monkeypatch):
-    root = ready_review(db, tmp_path)
-    video, thumb = root / "master.mp4", root / "thumbnail_cover.jpg"
-    bot, _ = _numbered_bot(db, monkeypatch)
-    bot.send_approval_request(video, thumb, {"caption": "One", "title": "T"}, "review")
-    bot, state = _numbered_bot(db, monkeypatch, fail_card=True)
-    assert bot.send_approval_request(video, thumb, {"caption": "Two", "title": "T"}, "review") is None
-    assert state["deleted"] == []   # nothing removed before a new card is in the chat
-
-
 @pytest.mark.parametrize("resource, parent", [("topic-research", "cideas:"), ("fetchimages:amber_room_heist", "cimages:"),
                                               ("mfetch:", "cmusic:"), ("uadd:123::0", "cdisc:"), ("jobs-unknown", None)])
 def test_a_job_card_offers_the_screen_it_came_from(db, monkeypatch, resource, parent):
@@ -466,21 +390,6 @@ def test_an_edited_caption_keeps_its_hashtags_and_ignores_spacing(db, tmp_path, 
     assert caption.index("#AmberRoom") < caption.index("📷")
 
 
-def test_regenerate_turns_the_review_into_one_reason_card(db, tmp_path, monkeypatch):
-    # The full card, a separate "Why?" message and the dashboard made three panels for one decision.
-    ready_review(db, tmp_path)
-    bot, calls = offline_bot(db, monkeypatch)
-    edits, notes = [], []
-    monkeypatch.setattr(bot, "edit_message_text", lambda mid, text, buttons=None, **k: edits.append((mid, text, buttons)) or True)
-    monkeypatch.setattr(bot, "notify", lambda *a, **k: notes.append(a) or 1)
-    cq = {"id": "q", "from": {"id": 555, "first_name": "Kolade"}, "message": {"message_id": 202, "chat": {"id": 555}}}
-    bot._render_decision(cq, "review", "regenerate", 555)
-    assert notes == []                                   # no separate reason message
-    mid, text, buttons = edits[-1]
-    assert mid == 202 and "Regeneration requested</b> by Kolade" in text and "555" not in text
-    assert any(b.get("callback_data", "").startswith("rsn:") for b in buttons)
-
-
 def test_the_reason_tap_keeps_what_was_decided(db):
     from src.control import make_command_handler
     db.create_run("run_x", db.list_all_topics()[0]["id"])
@@ -491,41 +400,12 @@ def test_the_reason_tap_keeps_what_was_decided(db):
     assert "Regeneration requested" in text and "Reason:" in text and f"[run {db.run_key('run_x')}]" in text
 
 
-def test_a_regenerated_review_replaces_its_predecessors_card(db, tmp_path, monkeypatch):
-    root = ready_review(db, tmp_path)                    # run "review", card 202
-    put(db, "review-messages", "review", [190, 191, 202])
-    db.update_run("review", "regenerate")
-    topic = db.get_run("review")["topic_id"]
-    db.create_run("review2", topic)
-    db.update_run("review2", "pending_approval", script_payload={"caption": "Two", "title": "T"},
-                  master_video_path=root / "master.mp4")
-    bot, state = _numbered_bot(db, monkeypatch)
-    card = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", {"caption": "Two", "title": "T"}, "review2")
-    assert card and {190, 191, 202} <= set(state["deleted"])
-    assert get(db, "review-messages", "review") == []
-
-
 def test_a_regeneration_says_so_on_its_progress_and_review_cards(db, monkeypatch):
     bot, _ = offline_bot(db, monkeypatch)
     db.set_setting("regenerating:run_n", "Music / sound: quieter bed")
     assert "Regeneration · your feedback: <b>Music / sound: quieter bed</b>" in bot.progress_mode("run_n")
     text = bot.format_card_text({"title": "T", "_regeneration_note": "Music / sound"}, "run_n")
     assert "Regenerated · your feedback: Music / sound" in text
-
-
-def test_clear_keeps_an_open_reviews_media_not_only_its_card(db, tmp_path, monkeypatch):
-    # /clear kept the review card and deleted its cover, video, Stories and carousel albums.
-    ready_review(db, tmp_path)                            # card 202
-    put(db, "review-messages", "review", [190, 191, 192, 202])
-    put(db, "outbound", "555:150", 150)
-    put(db, "outbound", "555:190", 190)
-    bot, _ = offline_bot(db, monkeypatch)
-    deleted = []
-    monkeypatch.setattr(bot, "delete_messages", lambda ids: deleted.extend(ids) or len(ids))
-    monkeypatch.setattr(bot, "cleanup_transient_messages", lambda: None)
-    bot.clear_chat(below=210, depth=30)
-    assert 150 in deleted
-    assert not {190, 191, 192, 202} & set(deleted)
 
 
 def test_after_an_installed_release_the_chat_is_cleared_and_the_notice_leads_the_dashboard(db, monkeypatch, tmp_path):
@@ -553,8 +433,9 @@ def test_a_release_refused_while_running_is_a_notice_without_a_clear(db, monkeyp
 
 
 def test_the_release_notice_names_jobs_its_restart_interrupted(db, monkeypatch, tmp_path):
-    import main
     from datetime import datetime, timezone
+
+    import main
     receipt = tmp_path / "release.json"
     receipt.write_text(json.dumps({"tag": "v1.0.0-rc14", "outcome": "deployed", "previous": "v1.0.0-rc13",
                                    "running": "v1.0.0-rc14", "at": "2026-10-23T19:30:00Z"}), encoding="utf-8")
@@ -565,29 +446,6 @@ def test_the_release_notice_names_jobs_its_restart_interrupted(db, monkeypatch, 
     bot = SimpleNamespace(clear_chat=lambda: None, notify=lambda *a, **k: None)
     note = main.announce_release(db, bot, startup=True)
     assert "Interrupted by the restart: Researching topic ideas" in note
-
-
-def test_a_rejected_review_keeps_only_its_reason_card(db, tmp_path, monkeypatch):
-    ready_review(db, tmp_path)                                # card 202
-    put(db, "review-messages", "review", [198, 199, 200, 202])
-    bot, _ = offline_bot(db, monkeypatch)
-    deleted = []
-    monkeypatch.setattr(bot, "edit_message_text", lambda *a, **k: True)
-    monkeypatch.setattr(bot, "delete_messages", lambda ids: deleted.extend(ids) or len(ids))
-    cq = {"id": "q", "from": {"id": 555, "first_name": "Kolade"}, "message": {"message_id": 202, "chat": {"id": 555}}}
-    bot._render_decision(cq, "review", "rejected", 555)
-    assert sorted(deleted) == [198, 199, 200] and get(db, "review-messages", "review") == [202]
-
-
-def test_the_reject_card_says_where_the_topic_went(db, tmp_path, monkeypatch):
-    ready_review(db, tmp_path)
-    bot, _ = offline_bot(db, monkeypatch)
-    edits = []
-    monkeypatch.setattr(bot, "edit_message_text", lambda mid, text, buttons=None, **k: edits.append(text) or True)
-    monkeypatch.setattr(bot, "delete_messages", lambda ids: len(ids))
-    cq = {"id": "q", "from": {"id": 555, "first_name": "Kolade"}, "message": {"message_id": 202, "chat": {"id": 555}}}
-    bot._render_decision(cq, "review", "rejected", 555)
-    assert "set aside" in edits[-1] and "goes back to the queue" not in edits[-1]
 
 
 def test_all_notify_calls_have_explicit_group():

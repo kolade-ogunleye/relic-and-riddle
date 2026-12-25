@@ -10,12 +10,12 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import tests.test_design_cards_2026_11_03 as T
 from src import brand
 from src import design_cards as dc
 from src.graphics import _WideGrid
 from src.safe_zones import graphics_box
-
-import tests.test_design_cards_2026_11_03 as T
+from tests.telegram_stand_in import card_text
 
 # the myth card's own guards, past the field gate (conftest.card_last_guard; lane F cycle 2)
 pytestmark = pytest.mark.usefixtures("card_last_guard")
@@ -637,8 +637,6 @@ def test_c4_chapter_motion():
 import json
 import re
 from pathlib import Path
-
-from PIL import ImageFont, features
 
 ROOT = Path(__file__).resolve().parent.parent
 ACT2, ACT3, ACTS = "Documented Physical Architecture", "Origin Debates and Rock Dating", 5   # real act titles, 5 acts
@@ -1495,7 +1493,7 @@ def test_fr1_correction_note_reaches_the_review_card(richat, tmp_path, monkeypat
     in its .design.json) shows that note on the Telegram review card; a card that keeps '1969' adds none. Real run:
     the Richat short run's own verified script and fact sheet (new: real fact, test-signed field)."""
     from src import config
-    from src.telegram_bot import TelegramApprovalBot, design_card_notes
+    from src.telegram_bot import design_card_notes
     run = "run_richat_structure_sahara_eye_1792737039_short"
     vs = ROOT / "output" / run / "verified_script.json"
     if not vs.is_file():
@@ -1508,7 +1506,7 @@ def test_fr1_correction_note_reaches_the_review_card(richat, tmp_path, monkeypat
     (out / run / "graphics" / "graphic_mythfact_01.mp4.design.json").write_text(
         json.dumps(dc._design_record(dated, "last")), encoding="utf-8")
     assert design_card_notes(out / run) == []
-    assert "Design cards" not in TelegramApprovalBot.format_card_text(payload, run)
+    assert "Design cards" not in card_text(payload, run)
     plain = richat_myth(richat, RICHAT_LONG_NODATE)
     (out / run / "graphics" / "graphic_mythfact_02.mp4.design.json").write_text(
         json.dumps(dc._design_record(plain, "last")), encoding="utf-8")
@@ -1517,8 +1515,8 @@ def test_fr1_correction_note_reaches_the_review_card(richat, tmp_path, monkeypat
         encoding="utf-8")
     notes = design_card_notes(out / run)
     assert notes == ["graphic_mythfact_02: the correction keeps none of its fact's figures, dates or names"]
-    card = TelegramApprovalBot.format_card_text(payload, run)
+    card = card_text(payload, run)
     assert "Design cards: 1 note(s)" in card and "graphic_mythfact_02" in card
     assert "figures, dates or names" in card and "graphic_mythfact_03" not in card
     # a run id that leaves the output folder reads nothing
-    assert "Design cards" not in TelegramApprovalBot.format_card_text(payload, "../" + run)
+    assert "Design cards" not in card_text(payload, "../" + run)

@@ -7,11 +7,10 @@
 - fixes C (claude/r4-fixes-c): selection judges a sensitive topic on the day its run would post.
 
 Each test puts one lane's record or text through another lane's code on one card, one post or one reply."""
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src import asset_names, config, notifications, post_schedule, publishable, publisher, telegram_bot
+from src import asset_names, config, notifications, publishable, publisher
 from src.release import ReleaseBlocked
 from tests import test_qf43_publishable_card as qf43
 from tests import test_r5_approved_copy_posts as item4
@@ -49,40 +48,6 @@ def _approved_envelope(db, run_dir, payload):
 
 
 # ------------------------------------------------------------------ item4's record x the close ladder, on one card
-def test_one_approved_card_keeps_its_record_whatever_close_form_its_slot_line_takes(stone, monkeypatch, zones):
-    """The card the operator approved is drawn again at every hour with a booked slot (the slot line steps down the
-    close ladder): the record it posts from is untouched, says this release wrote it (never "Made before this
-    release"), its approval still stands, and the Reel sends the recorded strings."""
-    from src.review_evidence import MADE_BEFORE_HOLD
-    from src.telegram_state import publication_problem
-    db, run_dir = stone
-    _with_payload(db, FULL)
-    _send(db, monkeypatch, FULL)
-    record = publishable.load_record(db, "run_stone")
-    assert record[publishable.BUILT_BY] == publishable.current_release()               # item4: who wrote it
-    assert record[publishable.MADE_FROM] == publishable.copy_sources_digest(FULL)
-    assert not publishable.made_before_release(record, FULL)
-    approved = item4._approve(db)
-    forms_used = set()
-    for hour in range(24):
-        now = datetime(2026, 12, 19, hour, 30, tzinfo=UTC)
-        posted = dict(record, closes=(now + timedelta(seconds=config.APPROVAL_TIMEOUT_SECONDS)).isoformat(),
-                      slot=post_schedule.next_reel_slot(now + timedelta(minutes=30)).isoformat(), posting="scheduled")
-        card = telegram_bot.TelegramApprovalBot.format_card_text({**FULL, "_publish_copy": posted}, "run_stone")
-        shown = [form for form in telegram_bot.CLOSE_FORMS if telegram_bot._schedule_line(posted, form) in card]
-        assert shown, f"{hour:02d}Z: no form of the slot line on the card"                 # QF-43 / r5 review F1
-        forms_used.add(shown[0])
-        assert MADE_BEFORE_HOLD not in card, f"{hour:02d}Z"
-    assert "whole" in forms_used and len(forms_used) > 1, forms_used                   # the ladder stepped down
-    assert publishable.load_record(db, "run_stone") == record                          # drawing never rewrites it
-    assert publishable.approved_card_copy(db, "run_stone") == approved
-    assert publication_problem(db, "run_stone") is None                               # the binding still holds
-    meta = _approved_envelope(db, run_dir, FULL)["metadata"]
-    assert publisher.reel_fields(meta) == {"title": approved["reel.title"], "caption": approved["reel.caption"],
-                                           "facebook_caption": approved["reel.facebook_caption"],
-                                           "first_comment": approved["reel.first_comment"]}
-
-
 # ------------------------------------------------------------------ operator_text never reaches the posted copy
 def test_operator_text_names_assets_on_screens_but_never_alters_the_approved_copy_that_posts(stone, monkeypatch):
     """A caption that happens to hold what operator_text renames (a photo's file name): the screens name it as the

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import main
 from src.script_engine import without_blocked_sentences
+from tests.telegram_stand_in import card_text
 
 NARRATION = ("Divers found a lump of bronze in 1901. The bronze lump was pulled specifically from the Aegean Sea. "
              "Inside were gears no one expected. It is the oldest known geared computer.")
@@ -76,10 +77,9 @@ def test_a_trimmed_draft_that_fails_a_check_still_fails_closed(db, tmp_path):
 
 
 def test_the_review_card_says_what_was_removed():
-    from src.telegram_bot import TelegramApprovalBot
-    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "c",
+    card = card_text({"title": "T", "narration_script": "x", "caption": "c",
                                                  "trimmed_sentences": ["The lump was from the Aegean."]}, "run_x")
-    assert "Removed after the fact check blocked them" in card and "The lump was from the Aegean." in card
+    assert "Removed after the fact check blocked it" in card and "The lump was from the Aegean." in card
 
 
 def test_an_early_failure_card_offers_the_queue_and_says_the_topic_is_set_aside(db, monkeypatch):

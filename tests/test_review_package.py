@@ -4,12 +4,10 @@ reports what really blocks publishing; the dashboard leads with what needs you."
 
 import json
 import re
+from datetime import datetime, timezone
 from itertools import count
 
 import pytest
-from datetime import datetime, timezone
-
-from PIL import Image
 
 from src import accounts
 from src.control import dashboard_text_and_buttons, make_command_handler
@@ -28,38 +26,6 @@ def _bot(db, monkeypatch):
         return {"message_id": next(messages)}
     monkeypatch.setattr(bot, "_api", api)
     return bot, calls
-
-
-def test_review_shows_cover_strip_video_and_every_slide_and_no_story(db, monkeypatch, tmp_path):
-    run_dir = tmp_path / "run_x"
-    (run_dir / "stories").mkdir(parents=True)
-    (run_dir / "carousel").mkdir()
-    for i in range(1, 4):
-        Image.new("RGB", (108, 192)).save(run_dir / "stories" / f"story_0{i}.jpg")   # an earlier release's
-    for i in range(1, 8):
-        Image.new("RGB", (108, 135)).save(run_dir / "carousel" / f"carousel_slide_0{i}.jpg")
-    cover, video = run_dir / "cover.jpg", run_dir / "review_proxy.mp4"
-    Image.new("RGB", (108, 192)).save(cover)
-    video.write_bytes(b"0" * 1000)
-    monkeypatch.setattr("src.telegram_bot.scene_strip", lambda v, out: Image.new("RGB", (60, 40)).save(out) or out)
-    db.create_run("run_x", "01_topic")
-    payload = {"title": "T", "caption": "Review caption", "topic_id": "01_topic"}
-    db.update_run("run_x", "pending_approval", master_video_path=video, thumbnail_cover_path=cover,
-                  script_payload=payload)
-    gate = {"status": "pass", "checks": [{"name": "duration", "status": "pass"}]}
-    (run_dir / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
-    monkeypatch.setattr("src.release.write_release_report", lambda run, dry_run: gate)
-    bot, calls = _bot(db, monkeypatch)
-    bot.send_approval_request(video, cover, payload, "run_x")
-    albums = [c for c in calls if c[0] == "sendMediaGroup"]
-    assert len(albums) == 2
-    first, second = (json.loads(c[1]["media"]) for c in albums)
-    assert [m["type"] for m in first] == ["photo", "photo", "video"]          # cover, scene strip, video
-    assert len(second) == 7 and second[0]["caption"] == "Also posted on approval: the 7-slide carousel"
-    assert not any(c[1].get("protect_content") for c in albums)   # saveable and forwardable (operator, 2026-10-29)
-    card = [c for c in calls if c[0] == "sendMessage"][-1][1]
-    buttons = [b["callback_data"] for row in json.loads(card["reply_markup"])["inline_keyboard"] for b in row]
-    assert any(b.startswith("edit:") for b in buttons) and any(b.startswith("approve:") for b in buttons)
 
 
 def test_edit_prompt_and_reply_reach_the_edit_action(db):
@@ -100,8 +66,9 @@ def test_dashboard_leads_with_what_needs_you(db):
 
 
 def test_review_window_ends_before_the_slot_and_the_next_daily_run(monkeypatch):
-    import main
     from datetime import timedelta
+
+    import main
     c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(main, "POST_SCHEDULING", True)
@@ -139,6 +106,7 @@ def test_the_edit_card_offers_its_current_copy_to_copy(db):
 
 def test_the_copied_template_sent_back_parses_to_exactly_the_current_fields(db):
     import html as html_mod
+
     from src.control import edit_prompt
     key = _review_with_copy(db)
     text, _ = edit_prompt(db.get_run("run_y")["script_payload"], str(key))
@@ -185,6 +153,7 @@ def test_a_pasted_template_goes_to_the_review_whose_edit_card_was_opened(db, pas
 
 def test_a_paste_long_after_the_edit_card_or_without_a_label_is_not_an_edit(db, paste_bot):
     import time as clock
+
     from src.control import EDIT_OPEN_KEY, EDIT_OPEN_SECONDS
     key = _review_with_copy(db)
     seen = []
@@ -198,6 +167,7 @@ def test_a_paste_long_after_the_edit_card_or_without_a_label_is_not_an_edit(db, 
 
 def test_the_template_separates_fields_and_still_parses_back(db):
     import html as html_mod
+
     from src.control import edit_prompt
     key = _review_with_copy(db)
     text, _ = edit_prompt(db.get_run("run_y")["script_payload"], str(key))

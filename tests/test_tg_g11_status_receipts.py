@@ -11,11 +11,10 @@ import pytest
 from PIL import Image
 
 from src import config, control, notifications
+from tests import test_daemon_wiring as wiring
 from tests import test_tg_g2_posting_consent as g2
 from tests.test_tg_g2_posting_consent import _failed_reel, _said, _yes
 from tests.test_ui02_receipt_and_v2_card import _final, _publishing_coordinator, v2_review
-
-from tests import test_daemon_wiring as wiring
 
 daemon_env = wiring.daemon_env   # the daemon's stand-ins (scheduler, bot, coordinator), used by name below
 chat, live = g2.chat, g2.live   # G2's fixtures (the G1 review chat, its posting actions), used by name below
@@ -48,43 +47,6 @@ def test_qf198_an_approval_with_no_undo_states_the_runs_frozen_mode(db, tmp_path
         assert caption == "✅ Approved by Op · dry run: nothing will be posted"
     else:
         assert caption == "✅ Approved by Op · release check and publishing under way"
-
-
-def _stills_bot(db, monkeypatch, tmp_path, stories, slides):
-    from tests.test_ui02_receipt_and_v2_card import offline_bot
-    bot, _ = offline_bot(db, monkeypatch)
-    root = tmp_path / "album"
-    (root / "stories").mkdir(parents=True)
-    (root / "carousel").mkdir()
-    for i in range(stories):
-        Image.new("RGB", (4, 4)).save(root / "stories" / f"story_{i + 1:02d}.jpg")
-    for i in range(slides):
-        Image.new("RGB", (4, 4)).save(root / "carousel" / f"carousel_slide_{i + 1:02d}.jpg")
-    (root / "master.mp4").write_bytes(b"v")
-    Image.new("RGB", (4, 4)).save(root / "thumbnail_cover.jpg")
-    albums = []
-    monkeypatch.setattr(bot, "_album", lambda items: albums.append(items) or list(range(len(items))))
-    monkeypatch.setattr(bot, "send_chat_action", lambda *a: None)
-    from src import telegram_bot
-    monkeypatch.setattr(telegram_bot, "scene_strip", lambda *a: None)
-    monkeypatch.setattr(telegram_bot, "illustration_review_items", lambda *a: [])
-    assets = {"thumbnail_cover.jpg": "x", "master.mp4": "y"}
-    return bot, root, assets, albums
-
-
-@pytest.mark.parametrize("dry", [True, False], ids=["dry", "live"])
-def test_qf198_the_review_album_names_only_existing_parts_and_a_dry_run_posts_nothing(db, tmp_path, monkeypatch, dry):
-    """A dry review with no carousel said "Also posted on approval ... 0-slide carousel". Story pictures an
-    earlier release drew are in no album."""
-    bot, root, assets, albums = _stills_bot(db, monkeypatch, tmp_path, stories=2, slides=0)
-    bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=dry)
-    said = json.dumps([[i.get("caption") for i in album] for album in albums], ensure_ascii=False)
-    assert "0-slide" not in said and "carousel" not in said and "Stor" not in said
-    bot, root, assets, albums = _stills_bot(db, monkeypatch, tmp_path / "b", stories=1, slides=3)
-    bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=dry)
-    assert len(albums[-1]) == 3 and albums[-1][0]["caption"] == (
-        "Dry-run preview · the 3-slide carousel. Nothing is posted." if dry else
-        "Also posted on approval: the 3-slide carousel")
 
 
 def test_r6_2_a_failed_short_is_upload_posts_word_on_the_receipt_and_the_card(db, tmp_path, monkeypatch):
@@ -428,8 +390,8 @@ def test_qf195_cancelling_a_gate_held_reel_never_promises_post_for_real(live, mo
 
 # ------------------------------------------------------------------------------------------------ QF-221
 def _screen(db, monkeypatch, data, next_run):
-    from tests.test_ui01b_dashboard_in_place import make_bot
     from tests.test_tg_g4_fix import SyncPool
+    from tests.test_ui01b_dashboard_in_place import make_bot
     bot, wire = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: SyncPool())   # Status runs as a background job: at once here
     wire.messages[42] = {"text": "a card"}
@@ -675,7 +637,7 @@ def test_qf194_r2_a_crash_with_nothing_cleared_or_uploading_makes_no_posting_cla
 def test_qf194_r2_a_timed_out_review_reason_offers_reviews(db, monkeypatch):
     from src import notice_conditions
     monkeypatch.setattr(notice_conditions, "_selector_refusal",
-                        lambda db_: "Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
+                        lambda db_: "Every topic left waits for a timed-out review: open it again or reject it (Reviews).")
     item = _empty_item(db)
     assert [a["callback_data"] for a in item["actions"]] == ["creviews:", "qrefresh:"]
 

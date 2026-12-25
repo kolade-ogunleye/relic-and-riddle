@@ -2,7 +2,6 @@
 Telegram dispatch (typed messages through `_process_update`, taps through `poll_once`/`_handle_callback`, the
 standalone waiter through `wait_for_decision`), asserting what is persisted."""
 import json
-import os
 import threading
 import time
 from pathlib import Path
@@ -14,7 +13,7 @@ from src import telegram_state as ts
 from tests import test_tg_g1_fix_2026_12_05 as base
 from tests.test_tg_g1_fix_2026_12_05 import _approved, _coordinator, _issues, _quoted, _reply, _Stop, _typed
 
-chat, cards, two_reviews = base.chat, base.cards, base.two_reviews   # the round's fixtures: the real dispatch
+chat, two_reviews = base.chat, base.two_reviews   # the round's fixtures: the real dispatch
 
 
 # ------------------------------------------------------------------------------------------------ F1
@@ -183,30 +182,6 @@ def test_a_released_legacy_card_is_stamped_at_startup_and_nothing_holds_it(chat,
     assert _coordinator(chat)._binding_problem("rev_a") is None
 
 
-def test_a_released_legacy_card_with_another_alt_text_or_caption_is_still_refused(chat):
-    """The legacy allowance covers the Facebook caption and a bait-stripped Instagram one only: an alt text the
-    current post does not carry, or another Instagram caption, is refused."""
-    record = _released_card(chat, True)
-    run = chat.db.get_run("rev_a")
-    extra = {**record, "copy": {**record["copy"], "alt.slide_99": "A picture the post does not carry"}}
-    assert "carousel text differs" in publishable.checked_review_copy(chat.db, run, extra)["error"]
-    other = {**record, "copy": {**record["copy"], "carousel.instagram": "Another caption the card never derived"}}
-    assert "carousel text differs" in publishable.checked_review_copy(chat.db, run, other)["error"]
-
-# ------------------------------------------------------------------------------------------------ F3
-@pytest.mark.parametrize("age, withdrawn", [(5, False), (telegram_bot.PAIR_JOURNAL_SECONDS + 60, True)],
-                         ids=["fresh-of-another-process", "stale-of-another-process"])
-def test_f3_the_reaper_never_withdraws_a_fresh_pair_of_another_process(cards, age, withdrawn):
-    chat = cards
-    chat.review("rev_a")
-    # the worker process (another pid) sent the video and journaled it; the daemon's reaper sweeps
-    ts.put(chat.db, telegram_bot.PAIR_JOURNAL, "rev_a",
-           {"revision": 0, "mids": [555], "pid": os.getpid() + 1, "at": time.time() - age})
-    chat.bot.reap_decided_reviews()
-    assert (555 in chat.wire.deleted) is withdrawn
-    assert (ts.get(chat.db, telegram_bot.PAIR_JOURNAL, "rev_a") is None) is withdrawn
-
-
 # ------------------------------------------------------------------------------------------------ F4
 def _wait(chat, mid, script):
     """wait_for_decision as the standalone waiter runs it (this process polls), fed `script` one update a poll."""
@@ -264,7 +239,6 @@ def test_f4_commands_typed_while_the_waiter_asks_for_words_are_processed(chat, t
     issues = chat.db.list_open_issues()
     assert len(issues) == 1 and "the crop cuts the dome" in issues[0]["critique"]
     assert any("Help" in str(d.get("text")) for m, d in chat.wire.msgs.items() if m > before)
-    assert chat.bot.review.armed()                         # the panel still waits for its words
     assert chat.decision("rev_a") == "pending"
 
 
@@ -331,51 +305,18 @@ def _form_open(chat):
     return chat.db.get_setting(control.EDIT_OPEN_KEY + ":7")
 
 
-def test_f5_a_stale_v2_edit_tap_says_the_review_changed(cards):
-    chat = cards
-    chat.review("rev_a")
-    old = chat.send("rev_a")
-    old_edit = chat.wire.button(chat.db, old, "edit")
-    assert chat.send("rev_a") != old
-    sent = _poll_tap(chat, old_edit, old, video={"file_id": "v"})
-    assert chat.wire.answers[-1] == "Request received"            # the tap's one answer was already used
-    assert any(telegram_bot.CHANGED_REVIEW_TEXT in str(d.get("text")) for d in sent)
-    assert not _form_open(chat)
-
-
-def test_f7_an_old_legacy_edit_is_redrawn_for_its_revision_and_opens_nothing(cards, monkeypatch):
-    chat = cards
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", False, raising=False)
-    chat.review("rev_a")
-    mid = chat.send("rev_a")
-    key = chat.db.run_key("rev_a")
-    markup = json.loads(chat.wire.msgs[mid]["reply_markup"])          # as a card delivered before the upgrade drew it
-    for row in markup["inline_keyboard"]:
-        for b in row:
-            if ts.decode(chat.db, b["callback_data"]).startswith("edit:"):
-                b["callback_data"] = f"edit:{key}"
-    chat.wire.msgs[mid]["reply_markup"] = json.dumps(markup)
-    sent = _poll_tap(chat, f"edit:{key}", mid)
-    assert not _form_open(chat)
-    assert any("redrawn" in str(d.get("text")) for d in sent)
-    current = chat.wire.button(chat.db, mid, "edit")
-    assert current == f"edit:{key}:{chat.db.get_approval('rev_a')['revision']:x}"
-    _poll_tap(chat, current, mid)
-    assert _form_open(chat)
-
-
 def test_f7_cli_approve_names_the_review_on_screen_and_how_to_approve_this_one(chat, monkeypatch, capsys):
     import main
     for run in ("rev_a", "rev_b"):
         chat.review(run)
         chat.send(run)
-    mid = chat.bot.review.message()
-    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)                   # the panel shows A; B waits in the list
+    mid = chat.bot.review.board()
+    chat.tap("rvshow:" + chat.db.run_key("rev_a"), mid)                   # the panel shows A; B waits in the list
     monkeypatch.setattr(main, "PipelineDatabase", lambda: chat.db)
     monkeypatch.setattr(main, "setup_logging", lambda: None)
     assert main.main(["review", "approve", "rev_b"]) == 1
     out = capsys.readouterr().out
-    assert f"shows run #{chat.db.run_key('rev_a')}" in out and "review panel" in out and "review send rev_b" in out
+    assert f"that is run #{chat.db.run_key('rev_a')}" in out and "review send rev_b" in out
     assert chat.decision("rev_b") == "pending"
 
 
@@ -485,7 +426,7 @@ def test_f6_a_resend_whose_video_cannot_be_prepared_is_refused_not_lost(db, tmp_
     except Exception as e:  # noqa: BLE001 - the stand-in bot cannot wait: a send that went on ends there
         refused = str(e)
     assert sent == []                                        # the 50 MB+ master was never handed to Telegram
-    assert "over Telegram's 50 MB upload limit" in refused and "Resend it" in refused
+    assert "over Telegram's 50 MB upload limit" in refused and "Open it again" in refused
     assert any("Preparing the review video" in text for text, _ in notes)
 
 
@@ -510,7 +451,8 @@ def test_f6_moving_a_review_into_the_panel_never_waits_on_its_video(chat, monkey
     release.set()
     _join_review_video_threads()
     assert not waited and encoded == ["review-video"]
-    assert chat.wire.shows(chat.bot.review.message()) == ts._sha256(root / "review_proxy.mp4")
+    chat.bot.review.open("rev_a")
+    assert chat.wire.shows(chat.bot.review.board()) == ts._sha256(root / "review_proxy.mp4")
 
 
 

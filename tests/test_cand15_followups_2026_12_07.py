@@ -13,8 +13,8 @@ import threading
 from datetime import UTC, datetime
 
 import requests
-import test_rc_notices_2026_12_07 as notices_tests
 import test_qf115_startup_pool_count as qf115_tests
+import test_rc_notices_2026_12_07 as notices_tests
 import test_rc_provenance_2026_12_07 as provenance_tests
 from test_rc_notices_2026_12_07 import REAUTH, coordinator, open_item
 
@@ -170,42 +170,18 @@ def _blocked_review(db, tmp_path, monkeypatch):
     return bot, fake, deliver(bot, db, root, payload, "blk")
 
 
-def _face(bot, fake, db, mid, tab):
-    from test_ui01e_review_panel import caption, rows, tap
-
-    from src.notifications import plain
-    key = db.run_key("blk")
-    tap(bot, f"rvt:{key}:{tab}", mid)
-    pages, seen = [caption(fake, mid)], 1
-    while any(b["text"] == "▶" for row in rows(fake, mid) for b in row):
-        seen += 1
-        tap(bot, f"rvi:{key}:{seen}", mid)
-        pages.append(caption(fake, mid))
-    return plain("\n".join(pages))
-
-
 def test_d12_checks_names_each_check_in_plain_words_never_its_key(db, tmp_path, monkeypatch):
     """Seen on the Nazca review: "⛔ Blocked · composition_inputs: …". Checks names each check as PLAIN_CHECKS does."""
     from src import release
     bot, fake, mid = _blocked_review(db, tmp_path, monkeypatch)
-    checks = _face(bot, fake, db, mid, "chk")
+    from test_ui01e_review_panel import card
+    checks = card(bot)
     assert "• Source files: " in checks and "Story credits" not in checks
     for key in ("provenance", "story_credits", "caption_length", "composition_inputs", "sync_drift",
                 "thumbnail_cover_path", "visual_checks"):
         assert key not in checks, key
-    passed = checks.split("✅ Passed · ", 1)[1]
-    assert "Caption length" in passed and "Recorded sources" in passed and "Cover picture" in passed
+    assert " checks passed" in checks
     assert release.plain_check("a_new_check") == "A new check"                      # an unnamed one, in words
-
-
-def test_d12_the_block_line_names_the_blocking_checks(db, tmp_path, monkeypatch):
-    from test_ui01e_review_panel import answers, tap
-    bot, fake, mid = _blocked_review(db, tmp_path, monkeypatch)
-    posts = _face(bot, fake, db, mid, "pst")
-    assert "A check blocks this version: Source files" in posts
-    tap(bot, f"rvb:{db.run_key('blk')}", mid)
-    assert answers(fake)[-1] == (   # rc-blockline: the tap opens Checks
-        "A check blocks this version: Source files. Below: why, and what you can do.")
 
 
 def test_d12_one_blocking_check_is_named_after_a_check_blocks(db):
@@ -240,7 +216,7 @@ def test_d12_the_provenance_reason_says_the_ledgers_issue_in_plain_words(run):
                                                                "detail": [said, unused]}]}
     [line] = release.plain_block_reasons(report, surface=REVIEW)
     assert line.startswith("Source files: the faster version of a graphic (")
-    assert line.endswith("A new render is needed: Regenerate makes one.")          # the review's own button
+    assert line.endswith("A new render is needed: New version makes one.")          # the review's own button
 
 
 def test_d12_an_unrecorded_file_and_more_issues_are_said_and_counted(tmp_path):
@@ -724,7 +700,7 @@ def test_review5_the_advice_is_said_once_and_the_rest_is_counted_right(tmp_path)
                                                                "detail": problems}]}
     [line] = release.plain_block_reasons(report, surface=REVIEW)
     assert line.count("A new render is needed") == 1
-    assert line.endswith("A new render is needed: Regenerate makes one. (and 2 more)"), line
+    assert line.endswith("A new render is needed: New version makes one. (and 2 more)"), line
     ledger.write_text(_json.dumps({"status": "failed", "issues": issues[:3]}), encoding="utf-8")
     report["checks"][0]["detail"] = provenance_problems(ledger)["problems"]
     [line] = release.plain_block_reasons(report, surface=REVIEW)

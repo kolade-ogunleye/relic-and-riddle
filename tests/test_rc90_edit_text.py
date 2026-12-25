@@ -196,9 +196,9 @@ def test_an_edit_runs_beside_the_panel_and_one_at_a_time(db, tmp_path, monkeypat
         return "❌ Not changed: a reason."
     try:
         typed(bot, "A new caption.", handler=slow, wait=False)          # returns while the edit still runs
-        assert not go.is_set() and "Re-checking the release gate" in caption(wire, mid)
-        tap(bot, callback_for(wire, mid, "← Summary"), mid, "meanwhile")
-        assert "Re-checking the release gate" not in caption(wire, mid)
+        assert not go.is_set() and "The facts are checked again" in caption(wire, mid)
+        tap(bot, callback_for(wire, mid, "← Back to the review"), mid, "meanwhile")
+        assert "The facts are checked again" not in caption(wire, mid)
         tap(bot, callback_for(wire, mid, "Edit text"), mid, "again")
         typed(bot, "Another caption.", 901, handler=slow, wait=False)
         assert "another edit of this episode" in caption(wire, mid) and len(calls) == 1
@@ -220,7 +220,7 @@ def test_r2_a_caption_edit_the_owner_left_is_answered_too(db, tmp_path, monkeypa
         return main.EDIT_OVERTAKEN
     try:
         typed(bot, "A new caption.", handler=slow, wait=False)
-        tap(bot, callback_for(wire, mid, "← Summary"), mid, "meanwhile")
+        tap(bot, callback_for(wire, mid, "← Back to the review"), mid, "meanwhile")
     finally:
         go.set()
     answered(bot)
@@ -231,6 +231,7 @@ def test_r2_an_answer_with_no_panel_left_is_a_notice(db, tmp_path, monkeypatch):
     bot, _wire, _mid = panel(db, tmp_path, monkeypatch)
     said = []
     monkeypatch.setattr(bot.review, "message", lambda: None)
+    monkeypatch.setattr(bot.review, "board", lambda: None)
     monkeypatch.setattr(bot, "notify", lambda text, **kw: said.append(text))
     bot.review._edit_result("one", 99, "❌ Not changed: a reason.")
     assert len(said) == 1 and "Not changed: a reason." in said[0]
@@ -238,23 +239,22 @@ def test_r2_an_answer_with_no_panel_left_is_a_notice(db, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("saved", [False, True])
 def test_r3_an_edit_a_restart_ended_is_said_and_the_panel_is_free(db, tmp_path, monkeypatch, saved):
-    from tests.test_ui01e_review_panel import caption, rows, typed
+    from tests.test_ui01e_review_panel import caption, items, typed
     bot, wire, mid = panel(db, tmp_path, monkeypatch)
     go = threading.Event()
     try:
         typed(bot, "A new caption.", handler=lambda c, a: go.wait(30) and "", wait=False)
         bot.review.tick()
-        assert "Re-checking the release gate" in caption(wire, mid)          # its own process: still checking
+        assert "The facts are checked again" in caption(wire, mid)          # its own process: still checking
         if saved:
             with db._conn() as conn:
                 conn.execute("UPDATE approvals SET revision = revision + 1 WHERE run_id = 'one'")
         monkeypatch.setattr(bot.review, "_process", lambda: "another process")
-        bot.review.tick()
-        shown = caption(wire, mid)
-        assert "Re-checking the release gate" not in shown
-        assert ("Resend for review" if saved else "by a restart. Nothing was changed; send it again") in shown
-        labels = [b["text"] for row in rows(wire, mid) for b in row]
-        assert labels and (not saved or "Resend for review" in labels)
+        bot.review.start_up()                                                 # the next process: the video goes
+        [said] = items(db, "typed-while-off")
+        assert ("Your edit was saved" if saved else "Not done: send it again") in said["title"]
+        assert saved or "A new caption." in said["body"]                      # the words are not lost
+        assert mid not in wire.messages
     finally:
         go.set()
     answered(bot)

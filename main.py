@@ -517,8 +517,7 @@ class PipelineCoordinator:
         self.telegram_bot.approval_window = self._approval_window  # the review card says when it closes (QF-43)
         self.telegram_bot.approve_posting = self._approve_posting  # ...and whether Approve books a slot
         # A review this process waits on itself (no bot polling) applies Edit text here (TG G1 F4)
-        self.telegram_bot.standalone_actions = {"edit": self.edit_copy,
-                                                "cover": getattr(self.telegram_bot, "refresh_review_cover", None)}
+        self.telegram_bot.standalone_actions = {"edit": self.edit_copy}
         self.publisher = MetaPublisher(db=self.db)
 
     def _named_topic_not_ready(self, topic: dict[str, Any]) -> dict[str, Any] | None:
@@ -1207,10 +1206,6 @@ class PipelineCoordinator:
             log.info("Regenerating with your feedback: %s %s", fb["reason"], fb.get("text", ""))
         plan = regeneration_plan(fb)
         log.info("Regeneration of %s: %s", run_id, re.sub(r"<[^>]+>", "", plan))
-        try:
-            self.telegram_bot.show_regeneration_plan(run_id, fb, plan)
-        except Exception as e:  # the card is a courtesy; the regeneration goes ahead regardless
-            log.debug("Regeneration plan not shown on the card: %s", e)
         return fb
 
     def _feedback(self) -> Dict[str, Any]:
@@ -2309,8 +2304,6 @@ class PipelineCoordinator:
         except ReleaseReportLocked as e:   # the edit stands; the card's own re-check saves the report later
             log.warning("Release report not saved after the edit: %s", e)
             report = locked_report(e)
-        if appr.get("telegram_message_id"):
-            self.telegram_bot._strip_buttons(appr["telegram_message_id"])
         # The review copy, as every re-send uses: the master (78 MB) was over Telegram's upload limit, so the
         # edited card failed with "A deliverable review video is required" (dev, 2026-10-23).
         from src.telegram_state import proven_review_proxy
@@ -2318,16 +2311,15 @@ class PipelineCoordinator:
         video = proven_review_proxy(run)   # the proxy only when it is proven to be of this master
         if video is not None:
             self.telegram_bot.send_approval_request(video, cover, payload, run_id)
-            where = "the updated review card is just above"
+            where = "the review shows the new text"
         else:   # made again first (minutes): never on the thread that answers the chat (TG G1 F6)
             from src.telegram_bot import send_prepared_review
             threading.Thread(target=send_prepared_review, args=(self.telegram_bot, self.db, run, cover, payload),
                              name="review-video", daemon=True).start()
-            where = "its review video is being prepared, and the updated review card follows"
+            where = "its video is being prepared, then the review shows the new text"
         for f in changes:
             log.info("Edited %s of %s: %r -> %r", f, run_id, old[f][:60], changes[f][:60])
         open_checks = [c["name"] for c in report.get("checks", []) if c.get("status") != "pass"]
-        # The card is sent first, so it sits above this confirmation (it said "below": operator, 2026-10-23).
         return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
 
@@ -2567,7 +2559,7 @@ class PipelineCoordinator:
 
     def _blocked_at_gate(self, run_id: str, report: Optional[Dict[str, Any]], dry_run: bool, by: str) -> Optional[str]:
         """An approval that does not come from the Telegram card (the auto-approve flag, the CLI) meets the
-        same release gate first: the card offers no Approve on a blocked version (send_review_card), and these
+        same release gate first: the card offers no Approve on a blocked version (review_card.verdict), and these
         paths approved it anyway, to be refused at release (dev, 2026-10-27: Trepanation approved seven times,
         Odessa and Roman approved by the flag 0-11 s after their reports failed). A blocked run is recorded as
         blocked at the gate, never approved; returns why, or None when the gate passes."""
@@ -8474,7 +8466,7 @@ class PipelineCoordinator:
                 f"• Or execute a simulated publish for testing",
                 buttons=[
                     {"text": "🧪 Simulate Publish Only", "callback_data": f"simpub:{key}"},
-                    {"text": "📨 Resend review card", "callback_data": f"resend:{key}"}
+                    {"text": "🎬 Open it again", "callback_data": f"resend:{key}"}
                 ],
                 group="needs", section="needs", key=f"unlicensed:{run_id}", run=run_id, replace=True,   # UI-01g
             )
@@ -8710,9 +8702,9 @@ def undone_before_acting(db, run_id: str, decision: str, bot=None) -> bool:
     """Claims the review's decision before acting on it (REVIEW_CLAIM_PREFIX: its decision time), then reads
     it again: True when the card's Undo reopened it first, so the wait goes on. The undo
     (db.undo_review_decision) refuses once the claim holds the decision's time; both are single writes, so
-    exactly one of them wins (a V2 Undo reopened runs already published: UI-02).
+    exactly one of them wins.
 
-    A decision tapped on a V2 review card is claimed only once its Undo window (config.REVIEW_UNDO_MINUTES) has
+    A decision tapped in Telegram is claimed only once its Undo window (config.REVIEW_UNDO_MINUTES) has
     passed, so the card's Undo works for the whole window it offers (it lasted one 5 s poll: review 1 of UI-02).
     The wait reads the decision again every UNDO_POLL_SECONDS meanwhile. On the claim the card's Undo button is
     removed (`bot.close_undo`)."""
@@ -8724,13 +8716,13 @@ def undone_before_acting(db, run_id: str, decision: str, bot=None) -> bool:
         return _reopened(approval)
     if not stamp:
         return False
-    from src.telegram_bot import undo_until, v2_card_decision
+    from src.telegram_bot import telegram_decision, undo_until
 
     def changed(now: dict) -> bool:
         return now.get("decision") != decision or str(now.get("decision_timestamp") or "") != stamp
 
-    v2 = v2_card_decision(db, run_id, approval)
-    until = undo_until(approval) if v2 else None
+    tapped = telegram_decision(approval)
+    until = undo_until(approval) if tapped else None
     if until is not None and _undo_clock() < until:
         log.info("The %s of %s can be undone on its card until its window ends; acting after it.", decision, run_id)
     while until is not None and _undo_clock() < until:
@@ -8744,7 +8736,7 @@ def undone_before_acting(db, run_id: str, decision: str, bot=None) -> bool:
     if changed(now) and _reopened(now):
         log.info("The %s of %s was undone on its card before it was acted on; waiting again.", decision, run_id)
         return True
-    if v2 and bot is not None and hasattr(bot, "close_undo"):
+    if tapped and bot is not None and hasattr(bot, "close_undo"):
         bot.close_undo(run_id)      # claimed: no Undo stays tappable
     return False
 
@@ -9147,13 +9139,10 @@ def revises_script(fb: Dict[str, Any]) -> bool:
 
 
 def _panel_shows(db) -> str | None:
-    """The run the clean chat's review panel shows now, or None (no panel, or not the clean chat)."""
-    if not config.TELEGRAM_CLEAN_CHAT:
-        return None
+    """The run whose review is open in Telegram now, or None."""
     try:
-        from src.review_panel import SLOT
-        from src.telegram_layout import slot
-        return ((slot(db, SLOT) or {}).get("payload") or {}).get("run")
+        from src.review_panel import OPEN
+        return (json.loads(db.get_setting(OPEN) or "{}") or {}).get("run")
     except Exception:  # noqa: BLE001 - nothing readable on screen: the generic refusal
         return None
 
@@ -9170,12 +9159,12 @@ def cli_review_problem(db, run_id: str, approval: dict) -> str | None:
     if mid is None or not card_matches(db, run_id, mid):
         shown = _panel_shows(db)
         if shown and shown != run_id:
-            # The clean chat's review panel binds only the review on screen (TG G1 F7): name it, and how to approve
-            # this one instead
-            return (f"is not the review on screen in Telegram (the review panel shows run #{db.run_key(shown)}). "
-                    f"Open run #{db.run_key(run_id)} in the review panel (Reviews) and approve it there, or resend it "
-                    f"(`review send {run_id}`) and approve it here once it is on screen")
-        return "has no current review card in Telegram that matches its files"
+            # Only the open review can be decided (TG G1 F7): name it, and how to approve this one instead
+            return (f"is not the review that is open in Telegram (that is run #{db.run_key(shown)}). Open run "
+                    f"#{db.run_key(run_id)} there, then approve it there or here")
+        if not shown:
+            return "is not open in Telegram. Open it there from the pinned card, then approve it there or here"
+        return "is open in Telegram, but its card does not match its files. Tap Open it again there first"
     try:
         if float(approval.get("expires_at") or 0) <= time.time():
             return "has a review whose window has closed"
@@ -10174,13 +10163,6 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         if pid:
             log.info("Not resuming the review wait for %s: process %s owns it.", run_id, pid)
     runs = [r for r in runs if not owned[r]]
-    bot = getattr(coordinator, "telegram_bot", None)
-    if not decided_only and hasattr(bot, "_recover_pair_journals"):
-        # A review pair interrupted by the stop before it was recorded: withdrawn and alerted with Resend
-        try:
-            bot._recover_pair_journals(time.time(), only=set(runs))
-        except Exception as e:  # noqa: BLE001 - the waits resume either way
-            log.warning("Could not recover interrupted review deliveries: %s", e)
     for run_id in runs:
         log.info("Resuming the review wait for %s.", run_id)
         follow(run_id, resend=False)
@@ -10785,7 +10767,7 @@ def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=
 
 
 def _resend_row(db, run_id: str) -> list[dict[str, str]]:
-    return [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
+    return [{"text": "🎬 Open it again", "callback_data": f"resend:{db.run_key(run_id)}"}]
 
 
 def _unprefixed(error: Exception) -> str:
@@ -11441,7 +11423,6 @@ def main(argv=None) -> int:
             run_actions={"pubok": coordinator.confirm_posted,
                          "pubno": coordinator.confirm_not_posted,
                          "resend": resend_for_review,
-                         "cover": getattr(bot, "refresh_review_cover", None),
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
                          "rerender": rerender_in_bot,
@@ -12237,7 +12218,6 @@ def main(argv=None) -> int:
                                        run_actions={"pubok": coordinator.confirm_posted,
                                                     "pubno": coordinator.confirm_not_posted,
                                                     "resend": resend_for_review,
-                                                    "cover": getattr(bot, "refresh_review_cover", None),
                                                     "edit": getattr(coordinator, "edit_copy", None),
                                                     "simpub": coordinator.simulate_publish,
                                                     "rerender": rerender_run,

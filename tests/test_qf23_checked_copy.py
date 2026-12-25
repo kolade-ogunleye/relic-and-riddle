@@ -1,10 +1,11 @@
 """Checked facts and their qualifications must survive text fitting intact."""
 
 import pytest
+from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
 from PIL import Image, ImageDraw
 
 from src import typography
-from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
+from tests.telegram_stand_in import card_text
 
 
 @pytest.mark.parametrize("text", [
@@ -98,19 +99,16 @@ def test_a_refused_graphic_is_dropped_and_recorded_for_the_review_card(tmp_path,
     assert hold["deck"] == "graphics/numbers" and hold["error"].startswith("Checked copy does not fit")
 
 
-def test_the_review_card_lists_each_held_surface_with_its_reason():
-    from src.telegram_bot import TelegramApprovalBot
+def test_the_review_card_counts_what_was_held_off_the_graphics():
     payload = {"title": "The Richat Structure", "narration_script": "Sediment.", "first_comment": "Why?",
                "layout_holds": [
                    {"deck": "carousel", "error": 'Checked copy does not fit 5 line(s) of 860 px at 46 px: "A & B"',
                     "moved": ["carousel_slide_01.jpg"]},
                    {"deck": "stories", "error": "an earlier release's Story", "moved": ["story_01_hook.jpg"]},
                    {"deck": "graphics/timeline", "error": "Checked copy does not fit the portrait timeline", "moved": []}]}
-    text = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "Held, its text would not fit whole: 2" in text
-    assert "Instagram carousel: Checked copy does not fit 5 line(s) of 860 px at 46 px: &quot;A &amp; B&quot;" in text
-    assert "graphic: timeline: Checked copy does not fit the portrait timeline" in text
-    assert "Held" not in TelegramApprovalBot.format_card_text({**payload, "layout_holds": []}, "run_x")
+    text = card_text(payload, "run_x")
+    assert "2 labels or figures left off the graphics" in text            # each with its rule: in the run's record
+    assert "left off the graphics" not in card_text({**payload, "layout_holds": []}, "run_x")
 
 
 def test_a_still_whose_copy_fits_only_cut_gets_the_tighter_fit_before_it_is_refused():
@@ -309,7 +307,6 @@ def _thumbnail(copy, **kw):
 
 def test_the_thumbnail_headline_is_a_whole_verified_line_or_none_never_a_cut_one():
     from src import youtube_thumbnail
-    from src.telegram_bot import TelegramApprovalBot
     whole = {"line1": "THE LOST SCIENCE OF ANCIENT", "line2": "GREEK ASTRONOMY", "eyebrow": "DOCUMENTARY INVESTIGATION",
              "tagline": "WHAT THE EVIDENCE SHOWS"}
     # line 1 is longer than the 3-word budget: it is left out whole, never drawn as its first three words
@@ -324,7 +321,7 @@ def test_the_thumbnail_headline_is_a_whole_verified_line_or_none_never_a_cut_one
                                "eyebrow": "A DOCUMENTARY INVESTIGATION SERIES", "tagline": "WHAT THE EVIDENCE SHOWS US"})
     assert titles == [] and "no verified line fits" in meta["headline_dropped"]
     note = youtube_thumbnail.headline_note(meta)
-    text = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x.", "first_comment": "?",
+    text = card_text({"title": "T", "narration_script": "x.", "first_comment": "?",
                                                  "thumbnail_note": note}, "run_x")
     assert "drawn without its headline" in text
     # a headline that fits is drawn as it was (round 8, lander ruling: at its feed floor; "THE LOST SCIENCE / GREEK

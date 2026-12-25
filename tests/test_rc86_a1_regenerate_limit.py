@@ -27,7 +27,7 @@ from tests.test_ui01e_review_panel import clean_chat as clean_chat
 
 COUNT = "regenerations:"            # the settings row main.run_cycle writes: a run's place in its chain
 LIMIT = main.MAX_REGENERATIONS
-FACE = ("🔄 <b>No more new versions</b>\nThis video has had 2, the most allowed.\n"
+FACE = ("<b>🔄 No more new versions</b>\nThis video has had 2, the most allowed.\n"
         "Approve it, edit its text, or reject it.")
 
 
@@ -48,7 +48,7 @@ def _nothing_was_decided(db, bot, fake, run_id):
     assert control.queued_run_ids(db) == [] and db.get_setting(f"decision_reason:{run_id}") is None
     assert not any("New version started" in (a or "") for a in answers(fake))
     assert [i for i in notifications.open_items(db) if i["dedupe_key"].startswith("regen:")] == []
-    assert db.get_approval(run_id)["decision"] == "pending" and run_id in bot.review.pager()
+    assert db.get_approval(run_id)["decision"] == "pending" and run_id in bot.review.waiting()
     assert db.get_run(run_id)["status"] == "pending_approval"
 
 
@@ -56,10 +56,10 @@ def test_regenerate_at_the_limit_says_so_and_goes_back_to_the_review(db, tmp_pat
     bot, fake, mid, key = _review(db, tmp_path, monkeypatch, "lim", LIMIT)
     assert tap(bot, f"rvg:{key}", mid) is None
     assert caption(fake, mid).endswith(FACE), caption(fake, mid)
-    assert labels(fake, mid) == [["← Back to the review"]]
+    assert labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
     assert answers(fake)[-1] == "No more new versions"
     _nothing_was_decided(db, bot, fake, "lim")
-    tap(bot, f"rvt:{key}:sum", mid)                                        # the way back
+    tap(bot, f"rvk:{key}", mid)
     assert approve_of(fake, mid) and "No more new versions" not in caption(fake, mid)
     assert tap(bot, f"v2.ok:{key}", mid) == "approved"                       # and the review can still be decided
 
@@ -89,7 +89,7 @@ def test_a_reason_step_drawn_before_the_limit_decides_nothing(db, tmp_path, monk
     _reason_step_from_before(bot, db, "old", mid, key)
     action, _, arg = choice.partition(":")
     assert tap(bot, f"{action}:{key}" + (f":{arg}" if arg else ""), mid) is None
-    assert caption(fake, mid).endswith(FACE) and labels(fake, mid) == [["← Back to the review"]]
+    assert caption(fake, mid).endswith(FACE) and labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
     _nothing_was_decided(db, bot, fake, "old")
 
 
@@ -104,7 +104,6 @@ def test_in_my_words_at_the_limit_decides_nothing_tapped_or_typed(db, tmp_path, 
     assert not bot.review.armed("7")
     _nothing_was_decided(db, bot, fake, "words")
     # ... and the chip itself, on a reason step from before
-    tap(bot, f"rvt:{key}:sum", mid)
     db.set_setting(COUNT + "words", "0")
     tap(bot, f"rvg:{key}", mid)
     db.set_setting(COUNT + "words", str(LIMIT))
@@ -118,7 +117,7 @@ def test_the_limit_refuses_only_regenerate_and_only_at_the_limit(db, tmp_path, m
     first render is covered by the existing tests of the reason step, unmodified)."""
     bot, fake, mid, key = _review(db, tmp_path, monkeypatch, "under", LIMIT - 1)
     tap(bot, f"rvg:{key}", mid)
-    assert "🔄 <b>Make a new version?</b>" in caption(fake, mid)
+    assert "🔄 What should change?" in caption(fake, mid)
     assert tap(bot, f"rvs:{key}:hook", mid) == "regenerate"
     # no note typed at the reason step: the new version waits for one, or Done (rc85; rc86 A5 starts it at once
     # only when a note was kept)
@@ -128,26 +127,15 @@ def test_the_limit_refuses_only_regenerate_and_only_at_the_limit(db, tmp_path, m
     tap(bot, f"rvd:{key}", mid)                                            # Done: the decided review leaves
     root, payload = a_review(db, tmp_path, monkeypatch, "rej")
     db.set_setting(COUNT + "rej", str(LIMIT))
-    mid = deliver(bot, db, root, payload, "rej")
+    deliver(bot, db, root, payload, "rej")
+    bot.review.open("rej")
+    mid = bot.review.board()
     key = db.run_key("rej")
     assert tap(bot, f"rvg:{key}", mid) is None and bot.review.view()["face"] == "limit"
-    tap(bot, f"rvt:{key}:sum", mid)
+    tap(bot, f"rvk:{key}", mid)
     tap(bot, f"rvr:{key}", mid)
-    assert "❌ <b>Reject this version?</b>" in caption(fake, mid)
+    assert "❌ What was wrong?" in caption(fake, mid)
     assert tap(bot, f"rvs:{key}:hook", mid) == "rejected"
-
-
-def test_a_legacy_card_s_regenerate_at_the_limit_is_refused_and_keeps_its_buttons(db, tmp_path, monkeypatch):
-    from tests import test_ui02_receipt_and_v2_card as cards
-    bot, calls, key = cards.v2_review(db, tmp_path, monkeypatch)
-    db.set_setting(COUNT + "v2u", str(LIMIT))
-    assert bot._handle_callback(cards.tap(f"regen:{key}")) is None
-    assert cards.answers(calls) == ["No more new versions. This video has had 2, the most allowed. Approve it, edit "
-                                    "its text, or reject it."]
-    assert db.get_approval("v2u")["decision"] == "pending"
-    assert not any(m.startswith("edit") for m, _ in calls)                 # the card is left as it was
-    db.set_setting(COUNT + "v2u", "1")              # under the limit: as before
-    assert bot._handle_callback(cards.tap(f"regen:{key}", qid="q2")) == "regenerate"
 
 
 def test_the_command_line_refuses_a_regenerate_at_the_limit(db, monkeypatch, capsys):

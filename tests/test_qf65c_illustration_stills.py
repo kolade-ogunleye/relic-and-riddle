@@ -30,6 +30,7 @@ from src import (
 )
 from src import multi_format as mf
 from tests.stand_ins import fixed_beats
+from tests.telegram_stand_in import card_text
 
 CAROUSEL = {"title": "T", "poll": {}, "carousel_slides": [
     {"heading": "The dome", "body": "Built in concrete."}, {"heading": "The mix", "body": "Lime clasts."},
@@ -197,7 +198,7 @@ def test_a_carousel_with_no_real_photo_is_held_on_the_review_card_when_the_run_i
     carousel is held at make time, with its true reason and its AI picture counted once, and the card's
     "Also posted" list no longer says the carousel will be drawn and posted."""
     from src import publishable
-    from src.telegram_bot import TelegramApprovalBot, _also_posted
+    from src.telegram_bot import _also_posted
     art = _photo(tmp_path / "run" / "gap_gen_beat02.png", colour=(20, 20, 20))
     payload = dict(curated_payload, caption="Story.", topic_id="01_topic")
     run_dir = _make_run(db, tmp_path, monkeypatch, payload, [art], art)
@@ -213,8 +214,8 @@ def test_a_carousel_with_no_real_photo_is_held_on_the_review_card_when_the_run_i
     assert not any(item.startswith("Facebook carousel caption") for item in also)
     (held,) = [item for item in also if item.startswith("Carousel (Instagram and Facebook)")]
     assert "not posted, held when you approve" in held and "gap_gen_beat02.png" in held
-    text = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": record}, "r9")
-    assert "Held, no real photo to draw on: 1" in text and "Instagram carousel: " in text
+    text = card_text({**payload, "_publish_copy": record}, "r9")
+    assert "Held, no real photo to draw on: " in text and "Instagram carousel: " in text
     assert "Preview carousel" not in text
 
 

@@ -13,8 +13,8 @@ from PIL import Image
 
 from src import config, telegram_bot
 from tests.test_ui01e_review_panel import FakeTelegram, a_review, deliver, typed
-from tests.test_ui01e_review_panel import make_bot as ui01e_bot
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
+from tests.test_ui01e_review_panel import make_bot as ui01e_bot
 
 _SUPPORTED = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "a", "code", "pre", "blockquote",
               "tg-spoiler", "span", "tg-emoji", "tg-time"}
@@ -201,20 +201,6 @@ def test_a_caption_over_the_limit_is_cut_on_displayed_text_with_its_tags_closed(
     assert "�" not in shown and not re.search("[\ud800-\udfff]", shown)   # no emoji split in two
 
 
-def test_an_album_caption_is_never_sliced_raw(plain_bot, tmp_path):
-    bot, fake, wire = plain_bot
-    caption = marked_caption()
-    paths = []
-    for n in range(2):
-        paths.append(tmp_path / f"{n}.jpg")
-        Image.new("RGB", (8, 8), "red").save(paths[-1])
-    bot._album([{"type": "photo", "path": str(p), "caption": caption} for p in paths])
-    assert not wire.refused
-    method, data = wire.delivered[-1]
-    assert method == "sendMediaGroup"
-    assert telegram_parse(json.loads(data["media"])[0]["caption"])[0].endswith("THE ENDING & credit")
-
-
 def six_receipts():
     url = "https://www.facebook.com/relic/posts/" + "9" * 1100
     return "📮 <b>Posted</b> · Sigiriya\n" + "\n".join(
@@ -355,40 +341,6 @@ def rtap(bot, fake, data, mid):
                            "message": {"message_id": mid, "chat": {"id": 100}}}, None)
 
 
-# ------------------------------------------------------------------------------------------------ QF-219
-def test_the_summarys_omitted_notes_are_each_in_checks_and_their_count_is_true(db, tmp_path, monkeypatch):
-    bot, fake = make_bot(db, monkeypatch)
-    wire = wired(bot, fake, monkeypatch)
-    root, payload = a_review(db, tmp_path, monkeypatch, "notes")
-    # The oracle is the payload and the Summary as drawn, never the code under test (review N3). voice_note is left
-    # out: the fixture's voice flag stands in for it.
-    keys = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
-            "picture_lines_note", "music_note", "motion_note", "graphics_note", "footage_note")
-    notes = {k: f"{k.replace('_', ' ')}: " + f"detail of the {k} that the operator has to read " * 3 for k in keys}
-    payload.update(notes)
-    db.update_run("notes", "pending_approval", script_payload=payload)
-    mid = deliver(bot, db, root, payload, "notes")
-    summary = telegram_parse(fake.messages[mid]["caption"])[0]
-    total = int(re.search(r"Notes to check · (\d+)", summary)[1])
-    shown = len(re.findall(r"^• ", summary, re.M))
-    more = int(re.search(r"…and (\d+) more: Checks lists them all", summary)[1])
-    assert more == total - shown and total >= len(notes)  # the count is the notes the Summary left off
-    flat = " ".join(summary.split())
-    omitted = [n for n in notes.values() if " ".join(n.split()) not in flat]
-    assert len(omitted) >= 2
-    key = db.run_key("notes")
-    rtap(bot, fake, f"rvt:{key}:chk", mid)
-    checks = [telegram_parse(fake.messages[mid]["caption"])[0]]
-    pages = re.search(r"Checks (\d+)/(\d+)", checks[0])
-    for n in range(2, int(pages[2]) + 1 if pages else 1):
-        rtap(bot, fake, f"rvi:{key}:{n}", mid)
-        checks.append(telegram_parse(fake.messages[mid]["caption"])[0])
-    whole = " ".join(" ".join(c.split()) for c in checks)
-    for note in omitted:
-        assert " ".join(note.split()) in whole           # every note left off the Summary is in Checks
-    assert not wire.refused
-
-
 # ------------------------------------------------------------------------------------------------ QF-175
 def test_edit_text_offers_the_whole_caption_and_a_long_caption_round_trips_without_loss(db, tmp_path, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
@@ -407,7 +359,7 @@ def test_edit_text_offers_the_whole_caption_and_a_long_caption_round_trips_witho
     keyboard = json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"]
     copies = [b["copy_text"]["text"] for row in keyboard for b in row if "copy_text" in b]
     assert copies == []                                 # a copy button would hold 256 of its characters
-    full = next(b["callback_data"] for row in keyboard for b in row if b.get("text") == "📄 Full caption")
+    full = next(b["callback_data"] for row in keyboard for b in row if b.get("text") == "📄 Send it to copy")
     sent = len(wire.delivered)
     rtap(bot, fake, full.rpartition(":")[0], mid)
     message = [d for m, d in wire.delivered[sent:] if m == "sendMessage"]
@@ -561,7 +513,7 @@ def test_a_refused_covers_screen_ends_working_with_try_again(db, tmp_path, monke
     monkeypatch.setattr(telegram_bot, "_post", refuse)
     from src import control
     handler = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo)
-    review = bot.review.message()
+    review = bot.review.board()
     bot._process_update({"update_id": next(_ids), "callback_query": {
         "id": "cq-ccov", "data": f"ccov:{key}", "from": {"id": 7, "first_name": "Op"},
         "message": {"message_id": review, "chat": {"id": 100}}}}, handler)
@@ -642,7 +594,7 @@ def test_the_copy_button_is_counted_in_utf16_units(db, tmp_path, monkeypatch):
     assert len(text) <= 256 < units(text)                  # fits by code points, not by Telegram's count
     rtap(bot, fake, f"rve:{db.run_key('emo')}", mid)
     keyboard = json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"]
-    assert [b["text"] for row in keyboard for b in row] == ["📄 Full caption", "Cancel"]
+    assert [b["text"] for row in keyboard for b in row] == ["📄 Send it to copy", "← Back to the review", "🏠 Dashboard"]
     assert not wire.refused and "Edit the post text" in telegram_parse(fake.messages[mid]["caption"])[0]
 
 
@@ -652,6 +604,7 @@ def test_drain_cancels_a_pending_nudge_and_layout_timers_so_nothing_reaches_tele
     (a test's teardown, a shutdown) and reached Telegram after it. drain cancels them; a cancelled timer does
     nothing."""
     import time as clock
+
     from src.telegram_bot import TelegramApprovalBot
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
     monkeypatch.setattr(bot.layout, "start", lambda: None)

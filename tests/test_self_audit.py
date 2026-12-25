@@ -4,11 +4,8 @@ estimate were all found by the operator, not by the pipeline)."""
 
 import json
 
-from PIL import Image
-
 from src import card_ledger, config, improve
 from src.telegram_bot import TelegramApprovalBot
-from src.telegram_state import initialize, put, review_fingerprint
 
 
 def _run_dir(tmp_path, monkeypatch, run_id="run_a"):
@@ -62,32 +59,6 @@ def test_an_unfinished_run_is_not_judged_on_time_or_steps(tmp_path, monkeypatch)
                                     encoding="utf-8")
     card_ledger.record("run_a", "progress", "🔄 <b>Step 1/5:</b> x\n<b>Time left:</b> ~79 min", None, 5)
     assert card_ledger.audit(d) == []
-
-
-def test_the_bot_keeps_each_card_it_sends_with_the_run(db, tmp_path, monkeypatch):
-    d = _run_dir(tmp_path, monkeypatch, "review")
-    initialize(db)
-    topic = db.list_all_topics()[0]["id"]
-    (d / "master.mp4").write_bytes(b"video")
-    Image.new("RGB", (20, 20)).save(d / "thumbnail_cover.jpg")
-    db.create_run("review", topic)
-    db.update_run("review", "pending_approval", script_payload={"caption": "c", "title": "T"}, master_video_path=d / "master.mp4")
-    db.record_approval("review", topic, None)
-    put(db, "review-media", "review", review_fingerprint(db, "review"))
-    bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
-    monkeypatch.setattr(bot, "_api", lambda method, **kw: {"message_id": 300})
-    gate = {"dry_run": True, "checks": [{"name": "duration", "status": "pass", "detail": "ok"}]}
-    (d / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
-    bot.send_review_card("review", {"title": "T", "caption": "c"}, gate)
-    bot._render_decision({"from": {"id": 555, "first_name": "Kolade"}, "message": {"message_id": 300}}, "review", "approved", 555)
-    db.update_run("review", "producing")
-    bot.send_progress_card("review", "T")
-    db.update_run("review", "failed", error="x")
-    bot.finish_progress_card(300, "T", "review", success=False, error="Release blocked: visual_checks: Beat 2")
-    kinds = [c["kind"] for c in card_ledger.cards(d)]
-    assert kinds == ["review", "decision", "progress", "failure"]
-    review = card_ledger.cards(d)[0]
-    assert any(b.startswith("approve:") for b in review["buttons"]) and review["message_id"] == 300
 
 
 def test_run_end_files_the_self_audit_and_long_script_rounds(db, tmp_path, monkeypatch):

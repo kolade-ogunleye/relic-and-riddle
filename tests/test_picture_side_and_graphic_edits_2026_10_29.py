@@ -20,9 +20,9 @@ from types import SimpleNamespace
 import pytest
 
 import main
-from src import beat_images, config, improve, prevoice_lines as pl, script_engine
+from src import beat_images, config, improve, script_engine
+from src import prevoice_lines as pl
 from src.llm import verdict_reason
-from src.models import ScriptPackage
 
 HOOK = "Derinkuyu reaches deep into the soft volcanic rock of Cappadocia."
 SHAFT = "Ventilation shafts carried fresh air down through every level."

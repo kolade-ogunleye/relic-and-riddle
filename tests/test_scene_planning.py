@@ -5,6 +5,7 @@ import pytest
 from src import scene_planner as sp
 from src import video_qa
 from src.models import QAIssue, QAReport, ScenePlan
+from tests.telegram_stand_in import card_text
 
 
 def _words(text, start=0.0, step=0.35):
@@ -71,8 +72,7 @@ def test_qa_summary_orders_by_severity_and_escapes():
 
 
 def test_card_includes_qa_summary():
-    from src.telegram_bot import TelegramApprovalBot
-    card = TelegramApprovalBot.format_card_text({"title": "T", "qa_summary": "🔎 Automated video check: no issues found"}, "r1")
+    card = card_text({"title": "T", "qa_summary": "🔎 Automated video check: no issues found"}, "r1")
     assert "Automated video check" in card
 
 

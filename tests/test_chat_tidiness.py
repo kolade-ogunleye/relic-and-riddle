@@ -3,7 +3,7 @@
 (video, frames and reason card) stayed for good. The run, its decision and reason remain in History."""
 from src import telegram_bot as tb
 from src.telegram_bot import TelegramApprovalBot
-from src.telegram_state import get, initialize, put
+from src.telegram_state import initialize
 
 
 def _bot(db, monkeypatch, updates):
@@ -51,48 +51,6 @@ def test_a_resend_from_the_dashboard_keeps_the_dashboard(db, monkeypatch):
     assert ("delete", None, 40) not in calls
 
 
-def test_a_rejected_review_leaves_the_chat(db, monkeypatch):
-    topic = db.list_all_topics()[0]["id"]
-    db.create_run("run_r", topic)
-    db.record_approval("run_r", topic, 300)
-    db.update_approval_decision("run_r", "rejected", decided_by="telegram:555")
-    initialize(db)
-    put(db, "review-messages", "run_r", [11, 12, 50])
-    key = db.run_key("run_r")
-    bot, calls = _bot(db, monkeypatch, _click(f"rsn:{key}:other", 50))
-    bot.poll_once(lambda c, a: f"❌ Rejected. ✅ Reason: Other. [run {key}]")
-    bot.drain()
-    assert ("delete", None, 11) in calls and ("delete", None, 12) in calls       # the video and frames at once
-    assert ("delete", None, 50) not in calls and get(db, "review-messages", "run_r") == [50]
-    later = "2999-01-01T00:00:00+00:00"                                          # it leaves within 30 minutes
-    assert [a["message_id"] for a in db.get_expired_alerts(later)] == [50] and not db.get_expired_alerts()
-    # Details replied to the reason card: acknowledged by a nudge, and the card goes.
-    reply = [{"update_id": 2, "message": {"text": "The pictures were dull", "from": {"id": 555}, "chat": {"id": 555},
-                                          "message_id": 60, "reply_to_message": {"message_id": 50,
-                                                                                 "text": f"✅ Reason: Other. [run {key}]"}}}]
-    bot2, calls2 = _bot(db, monkeypatch, reply)
-    nudges = []
-    monkeypatch.setattr(bot2, "nudge", lambda text: nudges.append(text) or True)
-    seen = []
-    bot2.poll_once(lambda c, a: seen.append((c, a)) or "📝 Thanks, noted.")
-    bot2.drain()
-    assert seen and seen[0][0] == "whytext" and nudges == ["📝 Thanks, noted."]
-    assert ("delete", None, 50) in calls2 and not any(m == "sendMessage" for m, _, _ in calls2)
-
-
-def test_a_regenerated_review_is_not_removed_by_its_reason(db, monkeypatch):
-    topic = db.list_all_topics()[0]["id"]
-    db.create_run("run_g", topic)
-    db.record_approval("run_g", topic, 300)
-    db.update_approval_decision("run_g", "regenerate", decided_by="telegram:555")
-    initialize(db)
-    put(db, "review-messages", "run_g", [11, 50])
-    bot, calls = _bot(db, monkeypatch, _click(f"rsn:{db.run_key('run_g')}:pictures", 50))
-    bot.poll_once(lambda c, a: "🔄 Regeneration requested.")
-    bot.drain()
-    assert not any(m == "delete" for m, _, _ in calls)                          # its new review replaces it
-
-
 def test_the_reason_card_says_when_it_leaves():
     assert tb.REASON_CARD_MINUTES == 30
 
@@ -128,17 +86,3 @@ def test_a_screen_asked_for_from_a_protected_card_replaces_the_one_panel(db, mon
     assert bot.show_navigation_panel(50, "🏛️ Dashboard", [[{"text": "x", "callback_data": "cdash:"}]])
     assert not any(m == "editMessageText" and mid == 50 for m, _, mid in calls)      # the card stays as it is
     assert ("delete", None, 40) in calls and db.get_setting("telegram_dashboard_id") == "77"
-
-
-def test_a_rejected_card_leaves_the_chat_even_when_no_reason_is_picked(db, monkeypatch):
-    """Operator, 2026-10-28: a rejected Nazca card with no reason chip tapped stayed in the chat for good."""
-    topic = db.list_all_topics()[0]["id"]
-    db.create_run("run_n", topic)
-    db.record_approval("run_n", topic, 70)
-    initialize(db)
-    bot, calls = _bot(db, monkeypatch, [])
-    monkeypatch.setattr(bot, "_reason_card", lambda *a, **k: True)
-    cq = {"id": "q", "from": {"id": 555, "first_name": "Kolade"}, "message": {"message_id": 70, "chat": {"id": 555}}}
-    bot._render_decision(cq, "run_n", "rejected", "555")
-    assert [a["message_id"] for a in db.get_expired_alerts("2999-01-01T00:00:00+00:00")] == [70]
-    assert not db.get_expired_alerts()                                           # not before its 30 minutes

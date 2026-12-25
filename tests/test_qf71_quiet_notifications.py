@@ -91,19 +91,6 @@ def test_the_progress_card_is_silent(db, monkeypatch, layout):
     assert sent and not any(_rings(d) for d in sent)
 
 
-def test_the_review_cards_albums_are_silent_and_the_card_rings_once(db, monkeypatch, tmp_path):
-    from test_ui02_receipt_and_v2_card import fixture_run
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
-    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", False)
-    bot, calls = _bot(db, monkeypatch)
-    root, payload, _ = fixture_run(db, tmp_path, monkeypatch)
-    bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, root.name)
-    sends = [(m, d) for m, d in calls if m.startswith("send") and m != "sendChatAction"]
-    ringing = [(m, d) for m, d in sends if _rings(d)]
-    assert len(sends) > 1
-    assert len(ringing) == 1 and "regen:" in ringing[0][1].get("reply_markup", "")   # the card (its gate blocks Approve)
-
-
 # ---------------------------------------------------------------------------------------------- round 2
 def test_a_notice_naming_no_group_and_no_section_is_silent_in_either_layout(db, monkeypatch, layout):
     """Operator, 2026-11-16: one rule, only Needs you and the review card ring."""

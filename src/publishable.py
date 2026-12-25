@@ -799,13 +799,13 @@ def checked_review_copy(db, run: dict, record: dict | None) -> dict:
     if not approved_before_posting(run) and any(EARLIER_SHARE_ALIKE_NOTICE in str(v) for v in record["copy"].values()):
         # rc92: its report was saved as passed and its text is unchanged, so nothing else would hold it
         return {"error": "Its captions offer the whole video under CC BY-SA 4.0, the sound too, which we may not "
-                         "offer: the card was made before this release, which offers the pictures only. Resend this "
-                         "review: its card then shows the text this release posts.", MADE_BEFORE_RELEASE: True}
+                         "offer: the card was made before this release, which offers the pictures only. Open it "
+                         "again: the card then shows the text this release posts.", MADE_BEFORE_RELEASE: True}
     payload = run.get("script_payload") or {}
     try:
         mode = db.get_setting("run_mode:" + run["run_id"]) if run.get("run_id") else None
         if mode in ("live", "dry_run") and (record["posting"] == "dry_run") != (mode == "dry_run"):
-            return {"error": "The posting mode changed. Resend this review to see what approval does."}
+            return {"error": "The posting mode changed. Open this review again to see what approval does."}
         topic = topic_for(db, payload.get("topic_id") or run.get("topic_id"))
         meta = envelope_metadata(payload, topic, ai_label=record.get("ai_label"))
         youtube = is_documentary(payload)
@@ -822,15 +822,15 @@ def checked_review_copy(db, run: dict, record: dict | None) -> dict:
             if shown != carousel:
                 if made_before_release(record, payload):
                     return {"error": "The carousel text this release posts is not what the review card showed: the "
-                                     "card was made before this release, which writes it differently. Resend this "
-                                     "review: its card then shows the text this release posts.",
+                                     "card was made before this release, which writes it differently. Open it "
+                                     "again: the card then shows the text this release posts.",
                             MADE_BEFORE_RELEASE: True}
-                return {"error": "The saved carousel text differs from the current post. Resend this review."}
+                return {"error": "The saved carousel text differs from the current post. Open this review again."}
     except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
         if getattr(exc, "copy_label", None) and made_before_release(record, payload):
             # Not an edit: this release writes it differently. Resend makes the card again with what is posted now.
             return {"error": f"The {exc.copy_label} this release posts is not what the review card showed: the card "
-                             "was made before this release, which writes it differently. Resend this review: its "
+                             "was made before this release, which writes it differently. Open it again: the "
                              "card then shows the text this release posts.", MADE_BEFORE_RELEASE: True}
         return {"error": str(exc) or "The posting copy could not be verified."}
     return record
@@ -875,16 +875,8 @@ _PROSE = ("reel.title", "reel.caption", "reel.facebook_caption", "reel.first_com
 
 
 def review_button_names() -> tuple[str, str]:
-    """(edit, redo): the two review buttons as the review the operator sees labels them (review REL-BAIT H3): the
-    clean chat's panel (review_panel: "Edit text", "Regenerate"), else the V2 card (telegram_bot._v2_review_keyboard:
-    "✏️ Edit text", "♻️ Redo with a note"), else the live card ("✏️ Edit text", "♻️ Regenerate"); the same order of
-    precedence as send_review_card."""
-    from . import config
-    if getattr(config, "TELEGRAM_CLEAN_CHAT", False):
-        return "Edit text", "Regenerate"
-    if getattr(config, "TELEGRAM_CARDS_V2", False):
-        return "✏️ Edit text", "♻️ Redo with a note"
-    return "✏️ Edit text", "♻️ Regenerate"
+    """(edit, redo): the two review buttons as the review the operator sees labels them (review REL-BAIT H3)."""
+    return "Edit text", "New version"
 
 
 def _fix(screen: str, kind: str) -> str:

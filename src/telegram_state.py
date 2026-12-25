@@ -348,7 +348,7 @@ class ReviewDelivery:
         run_id = run["run_id"]
         fingerprint = review_fingerprint(db, run_id, assets=assets, run=run)
         if video.resolve() == proxy and master != proxy and not proxy_matches(master, proxy, assets):
-            raise ValueError("The review video was not made from this master. Rebuild it and resend the review.")
+            raise ValueError("The review video was not made from this master. Rebuild it and open the review again.")
         return cls(fingerprint, review_files(db, run_id), assets)
 
 
@@ -433,8 +433,8 @@ def review_video(run: dict, on_encode=None) -> Path:
         if size > TELEGRAM_VIDEO_LIMIT:
             raise ReviewVideoUnavailable(
                 f"its review video could not be prepared ({reason}), and the master ({size / 1048576:.0f} MB) is "
-                f"over Telegram's {TELEGRAM_VIDEO_LIMIT // 1048576} MB upload limit, so nothing was sent. Resend it "
-                "to try again; if it fails again, render the run again.")
+                f"over Telegram's {TELEGRAM_VIDEO_LIMIT // 1048576} MB upload limit, so nothing was sent. Open it "
+                "again to try; if it fails again, render the run again.")
         return master
 
 
@@ -442,7 +442,7 @@ def reviewed_upload(path: Path, expected: str):
     """Give the HTTP request the exact bytes whose digest the review recorded, even if the path is replaced."""
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != expected:
-        raise ValueError("The review files changed. Resend this review.")
+        raise ValueError("The review files changed. Open this review again.")
     stream = io.BytesIO(data)
     stream.name = path.name
     return stream

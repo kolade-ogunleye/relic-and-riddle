@@ -113,8 +113,9 @@ def _replay_step_one(db, tmp_path, calls, verdicts):
     """Step 1 through _write_and_check_script with an engine that reports as generate_script does: on every call,
     "Writing draft k of 3" per attempt and "Draft k of 3 rejected (…)" per structural rejection (`calls`: each
     call's attempts, True for a rejected one); `verdicts`: each fact check's notes, PASSED at the end."""
-    import main
     from types import SimpleNamespace
+
+    import main
     said = []
     payload = {"narration_script": "One. Two.", "hook_sentence": "One.", "origin": "gemini-free"}
     calls, verdicts = iter(calls), iter(verdicts)
@@ -238,6 +239,7 @@ def test_a_run_being_made_is_not_called_a_review_wait(db):
 # ------------------------------------------------------------------ 5. a queued operator job says what it waits on
 def test_a_job_queued_behind_busy_workers_says_how_many_it_waits_behind(db, monkeypatch):
     from types import SimpleNamespace
+
     from tests.test_ui01c_progress_panel import make_bot
     bot, _ = make_bot(db, monkeypatch)
     pending = []
@@ -347,8 +349,8 @@ def test_the_first_review_tap_after_a_restart_draws_although_the_old_process_hel
     real = process_state.identity
     monkeypatch.setattr(process_state, "identity", lambda pid: None if int(pid) == 424242 else real(pid))
     fake.calls.clear()
-    ui.tap(bot, f"rvt:{store.run_key('rs')}:scr", mid)
-    assert [m for m, _ in fake.calls if m == "editMessageCaption"], "the Script tab was not drawn"
+    ui.tap(bot, f"rve:{store.run_key('rs')}", mid)
+    assert [m for m, _ in fake.calls if m == "editMessageCaption"], "the Edit text page was not drawn"
     assert telegram_layout.holder(store) == bot.layout.owner
     # a live holder (this very process, another bot's owner) still keeps it
     telegram_layout.release(store, bot.layout.owner)
@@ -364,39 +366,3 @@ def test_a_lease_whose_holder_could_not_read_its_own_identity_is_kept_until_it_e
     monkeypatch.setattr(process_state, "identity", lambda pid: "133000000000000000")   # readable from here
     assert telegram_layout.holder(db) == "777-1" and not telegram_layout.acquire(db, "another")
     assert telegram_layout.acquire(db, "another", now=time.time() + 81)   # its time still decides
-
-
-# ------------------------------------------------------------------ 11 and 12. review-card tabs and Covers
-@pytest.fixture
-def review_bot(tmp_path, monkeypatch):
-    from PIL import Image
-    from src.db import PipelineDatabase as Store
-    from tests import test_ui01e_review_panel as ui
-    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
-    bank = tmp_path / "bank.json"
-    bank.write_text(json.dumps({"topics": [{"id": "01_topic", "title": "Topic 1", "hook": "h",
-                                            "location": {"name": "X", "country": "Y"}}]}), encoding="utf-8")
-    store = Store(db_path=tmp_path / "test.db", topic_bank_file=bank)
-    bot, fake = ui.make_bot(store, monkeypatch)
-    root, payload = ui.a_review(store, tmp_path, monkeypatch, "cv")
-    Image.new("RGB", (20, 20), "green").save(root / "thumbnail_profile_grid.jpg")
-    mid = ui.deliver(bot, store, root, payload, "cv")
-    return ui, store, bot, fake, mid
-
-
-def test_covers_open_in_the_review_panel_and_the_open_tab_has_no_dead_button(review_bot):
-    ui, store, bot, fake, mid = review_bot
-    key = store.run_key("cv")
-    assert ui.callback_for(fake, mid, "🎨 Covers") == f"rvt:{key}:cov"   # before: ccov, drawn in the dashboard above
-    fake.calls.clear()
-    ui.tap(bot, f"rvt:{key}:cov", mid)
-    assert [m for m, _ in fake.calls if m == "editMessageMedia"]                # drawn in the review panel itself
-    assert not [m for m, _ in fake.calls if m == "sendMessage"]
-    shown = fake.messages[mid]["caption"]
-    assert shown.startswith("<b>🎬 Review 1 of 1 · Covers 1 of 2</b>") and "Final cover" in shown
-    assert ui.labels(fake, mid)[-1] == ["← Summary"]                             # the way back, its own row
-    assert not any(label.startswith("✓") for row in ui.labels(fake, mid) for label in row)
-    ui.tap(bot, f"rvi:{key}:2", mid)
-    assert "Profile-grid tile" in fake.messages[mid]["caption"]
-    ui.tap(bot, f"rvt:{key}:sum", mid)
-    assert "🎨 Covers" in [label for row in ui.labels(fake, mid) for label in row]

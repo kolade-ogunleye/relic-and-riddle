@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from src import control
-from src.db import QueueEmpty, TIMEOUT_HOLD_DAYS
+from src.db import TIMEOUT_HOLD_DAYS, QueueEmpty
 
 
 def _timed_out(db, run_id, topic_id, days_ago=0):
@@ -54,7 +54,7 @@ def test_the_dashboard_and_reviews_offer_the_timed_out_review(db):
 
 
 def test_clear_keeps_a_recent_reason_card_only(db, monkeypatch):
-    from src.telegram_bot import TelegramApprovalBot, REASON_CARD_HOURS
+    from src.telegram_bot import REASON_CARD_HOURS, TelegramApprovalBot
     topic = db.list_all_topics()[0]["id"]
     for run_id, mid, hours in (("run_new", 501, 0), ("run_old", 502, REASON_CARD_HOURS + 1)):
         db.create_run(run_id, topic)

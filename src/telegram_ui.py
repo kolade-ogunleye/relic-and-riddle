@@ -62,7 +62,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     # The clean chat (UI-01): the pinned notifications panel (not a dashboard screen: no parent, no 🏠) and its
     # 90-day record under Status.
     "cnote": ("🔔", "Notifications", None), "cnotices": ("🗒️", "What happened", "cstat:"),
-    # The one review panel (UI-01e): not a dashboard screen either (no parent, no 🏠: D1).
+    # An open review (rc93): the navigator shows it, but ← never opens one again (no parent).
     "crev": ("🎬", "Review", None),
     # QF-151: a Facebook text post's card (from its Needs-you item or Posting), its Approve & post confirmation, its
     # Edit text prompt, and the decisions taken on it (each answers with the card again)
@@ -86,13 +86,14 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
 # Dismiss all info and Undo taps. Every callback prefix is in SCREENS or here.
 PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                # the review panel's pager, tabs, decisions, reason step, typed input and the decided item's Undo
-               "rvp", "rvt", "rvi", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
+               "rvp", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                "rvshow", "rvua",
-               "rvx",   # UI-01g: the carousel preview inside the review panel, and its pages
+               "rvx",   # the carousel preview, drawn into the review's card
                "rvf",   # QF-175: Edit text's Full caption
                # rc92: Approve, its Undo on the same card, and the label that stands where Approve stood
-               "v2.ok", "v2.undo", "v2.off"}
-NOTE_PAGES = {"np", "rvp", "rvt", "rvi", "rvshow", "rvx", "v2.off", "page"}   # taps that only turn a page (rc92)
+               "v2.ok", "v2.undo", "v2.off",
+               "v2.wake"}   # rc93: "Show Approve again", when a message of the bot's had to go out
+NOTE_PAGES = {"np", "rvp", "rvshow", "rvx", "v2.off", "v2.wake", "page"}   # taps that only turn a page (rc92)
 # The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
 # has read them: only menu() and ALIASES are typed as they are, and the older names are subcommands now (/history is
 # /reviews history, /chart is /analytics chart). Each draws the screen of its callback key; typed_callback gives
@@ -110,9 +111,8 @@ TYPED_SCREENS = {
 # no command does, so a release before this one answers it as unknown after a rollback.
 # The screens' own codes (taken here, before the typed names join SCREENS; Subject page is only typed), and the actions:
 BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
-    # the review cards of the layouts before the review panel, a reason, and closing a card
-    "approve", "reject", "regen", "cancel", "rejres", "keepit", "undoappr", "undorej", "rsn", "resend", "close", "done",
-    "page",
+    # a reason on an earlier release's card, and closing a card
+    "rsn", "resend", "close", "done", "page",
     # posting: post, book, retry, cancel, move, the platform fixes, a new version
     "pubok", "pubno", "simpub", "postreal", "promote", "postnow", "retryreel", "retrypost", "rerender", "newversion",
     "rebook", "fbcaptions", "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "npqueue", "rpok", "rpno",

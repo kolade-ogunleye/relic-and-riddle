@@ -6,11 +6,11 @@ The clean chat's layout over time (UI-01f, design docs/design/telegram-clean-cha
 the layout is posted again, in order, before then, and nothing else stays in the chat.
 
 - **The ordered rebuild** (one routine, every cause): every panel at or below `from_slot` (notifications, dashboard,
-  the progress panels oldest first, the review panel) is sent again silently, top to bottom; each new copy is
+  the progress panels oldest first) is sent again silently, top to bottom; each new copy is
   recorded in its row's "next" field before the following one is sent. Then every row is swapped to its new copy in
   one transaction, the old copies are deleted in one call and the gap sweep runs. The notifications copy is pinned
-  again (its "pinned" service line is deleted when its update arrives). The review copy is sent from its file ids:
-  nothing is uploaded again. A tap on an old copy is mapped to the new one (the alias table, kept in the database).
+  again (its "pinned" service line is deleted when its update arrives). An open review is left first, except one
+  whose Undo runs: its card is posted again as it is, without its video. A tap on an old copy is mapped to the new one (the alias table, kept in the database).
 - **Interrupted**: a process that dies mid-rebuild leaves "next" fields; the next renderer deletes those copies and
   starts again, so no duplicate survives.
 - **When**: at the first idle moment after the oldest panel is LAYOUT_REPOST_IDLE_HOURS (30) old (no tap or message
@@ -23,16 +23,15 @@ the layout is posted again, in order, before then, and nothing else stays in the
 - **A re-post that fails** (a copy refused, Telegram's flood control) deletes the copies it sent, keeps the old
   layout and waits before the next automatic try: Telegram's retry_after, else 1, 2, 4, 8, then every 15 minutes;
   it is logged once, and after 3 failures in a row one Needs-you item says so (closed once a re-post works). /start
-  and /clear (the operator asking) skip the wait, never Telegram's. A review panel whose pager is empty is closed,
-  not copied.
+  and /clear (the operator asking) skip the wait, never Telegram's.
 - **A copy that cannot be deleted** (over 48 h, after a long outage) is edited once to a quiet line with no buttons
   and recorded as stuck, so it is never edited again.
 - **Migration**: the first start of this build deletes every known message of the earlier layout (alerts, review
-  cards and albums, notices, cards) and sweeps 1,000 ids down from the new layout; reviews waiting are delivered into
-  the review panel; if old messages remain that the bot cannot remove, one info item says how to clear them.
+  cards and albums, notices, cards) and sweeps 1,000 ids down from the new layout; reviews waiting are recorded so they
+  can be opened; if old messages remain that the bot cannot remove, one info item says how to clear them.
 
 Lock order (telegram_layout's one order: Layout._rebuild_lock -> the bot's _dashboard_lock -> Layout._lock -> the
-review panel's lock): only the renderer sends layout messages (the lease). A rebuild takes the three layout locks in
+review's lock): only the renderer sends layout messages (the lease). A rebuild takes the three layout locks in
 that order and holds them until its old copies are deleted, so no dashboard draw, notifications edit or second
 rebuild lands on a copy being replaced; it never calls the bot's show_dashboard (it sends the dashboard's copy
 itself) and is never started by code holding _dashboard_lock or Layout._lock (the renderer's tick runs the age rule
@@ -206,7 +205,7 @@ def order(names: list[str]) -> list[str]:
     """Layout order: notifications, dashboard, the progress panels (oldest first, by name order of arrival is not
     known here: the caller sorts by sent_at), the review panel last of the temporaries."""
     rank = {"notifications": 0, "dashboard": 1}
-    return sorted(names, key=lambda n: (rank.get(n, 3 if n == "review" else 2), n))
+    return sorted(names, key=lambda n: (rank.get(n, 2), n))
 
 
 class Repost:
@@ -237,8 +236,6 @@ class Repost:
         if DASHBOARD in rows or from_slot == DASHBOARD:
             line.append(rows.get(DASHBOARD) or {"name": DASHBOARD, **fresh})
         line += temporaries
-        if "review" in rows:
-            line.append(rows["review"])
         names = [r["name"] for r in line]
         return line[names.index(from_slot):] if from_slot in names else line
 
@@ -254,7 +251,7 @@ class Repost:
     def _copy(self, row: dict[str, Any]) -> int | None:
         """Sends the row's panel again as it is now, silently; returns the new message id."""
         from . import notifications as notes
-        from .telegram_layout import NOTIFICATIONS
+        from .telegram_layout import DASHBOARD, NOTIFICATIONS
         name = row["name"]
         if name == NOTIFICATIONS:
             text, rows = notes.render(self.db, self.layout.clock(), self.layout._run_key, tag=self.layout._tag())
@@ -263,8 +260,8 @@ class Repost:
                 self.layout._drawn[NOTIFICATIONS] = (text, rows)
                 self.layout._pin(mid)
             return mid
-        if name == "review":
-            return self.bot.review.copy_send()
+        if name == DASHBOARD and self.bot.review.message():
+            return self.bot.review.copy_card()   # rc93: a card whose Undo runs is posted again as it is
         data = self.bot.panel_copy(row.get("message_id"), name)
         if data is None:
             return None
@@ -307,11 +304,13 @@ class Repost:
         dashboard = getattr(self.bot, "_dashboard_lock", None) or contextlib.nullcontext()
         with layout._rebuild_lock, dashboard, layout._lock:   # the lock order (module docstring)
             self.recover()
-            self._close_empty_review()
+            review = self.bot.review
+            kept = review.message() if not urgent and review.rest() else None   # its Undo runs
+            if not kept:
+                review.close()
             plan = self.plan(from_slot)
             if not plan:
                 return {}
-            pager = list(self.bot.review.pager()) if any(r["name"] == "review" for r in plan) else None
             sent: dict[str, int] = {}
             for n, row in enumerate(plan):
                 if n:
@@ -328,13 +327,9 @@ class Repost:
                 sent[row["name"]] = int(new)
                 self._mark_next(row, new)
             old = self._swap(plan, sent)
-            if old is None:
-                self._undo_sent(plan, sent)
-                self.bot.review.refresh()
-                return None
+            if kept and sent.get("dashboard"):
+                review.moved(kept, sent["dashboard"])
             self._delete_old(old)
-            if pager is not None and list(self.bot.review.pager()) != pager:
-                self.bot.review.refresh()   # a review delivered during the re-post: the new copy shows the pager now
             self._succeeded()
             self.sweep(force=True, floor=min(old) if old else None)
             return sent
@@ -359,15 +354,14 @@ class Repost:
                     conn.execute("UPDATE telegram_cards SET payload=json_remove(payload, '$.next') "
                                  "WHERE card_id=? AND json_extract(payload, '$.next')=?", marker)
 
-    def _swap(self, plan: list[dict[str, Any]], sent: dict[str, int]) -> list[int] | None:
+    def _swap(self, plan: list[dict[str, Any]], sent: dict[str, int]) -> list[int]:
         """Every row to its new copy in one transaction; the old ids are mapped to the new (taps on an old copy)."""
         from .telegram_layout import DASHBOARD, SLOT_PREFIX
         now = self.layout.clock()
         old_ids: list[int] = []
         ended: list[tuple[int, str]] = []   # copies sent from a live progress panel whose run has ended since
         mapping = aliases(self.db)
-        review_lock = self.bot.review._lock if "review" in sent else contextlib.nullcontext()
-        with review_lock, self.db._conn() as conn:
+        with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             for row in plan:
                 new = sent[row["name"]]
@@ -387,13 +381,6 @@ class Repost:
                                     (SLOT_PREFIX + row["name"],)).fetchone()
                 staged = json.loads((card[0] if card else None) or "{}")
                 payload = {k: v for k, v in staged.items() if k not in ("next", "fresh")}
-                if row["name"] == "review":
-                    # A delivery can change the displayed cut or prompt while detached copies are in flight.
-                    if (not card or card["message_id"] != old or staged.get("next") != new or payload != row["payload"]
-                            or not (copied := self.bot.review.bind_copy(new, old, conn=conn))):
-                        conn.rollback()
-                        return None
-                    payload = copied
                 payload["sent_at"] = now
                 if payload.get("outcome") and row.get("shown") != payload["outcome"]:
                     # RC-LLMFAIL S3: the run ended while its panel was copied (its worker wrote the outcome line on
@@ -502,16 +489,6 @@ class Repost:
                   section=notes.NEEDS, key=RETRY_ITEM_KEY, replace=True, record_alert=False,
                   actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
-    def _close_empty_review(self) -> None:
-        """A review panel whose pager is empty (its last review decided or timed out) is closed, not copied."""
-        from .telegram_layout import slot_message
-        if not slot_message(self.db, "review"):
-            return
-        review = self.bot.review
-        with review._lock:   # innermost (the lock order)
-            if not review.pager():
-                review.close()
-
     # ---------------------------------------------------------- interrupted, reconcile
     def recover(self) -> int:
         """A rebuild that was interrupted left new copies recorded in "next": they are deleted (the old copies
@@ -548,8 +525,8 @@ class Repost:
         from .telegram_layout import NOTIFICATIONS
         if row["name"] == NOTIFICATIONS:
             return notes.render(self.db, self.layout.clock(), self.layout._run_key, tag=self.layout._tag())[1]
-        if row["name"] == "review":
-            return self.bot.review.face(self.bot.review.view())[1]
+        if row["name"] == "dashboard" and self.bot.review.message():
+            return self.bot.review.page(self.bot.review.view())[1]
         data = self.bot.panel_copy(row.get("message_id"), row["name"]) or {}
         return (json.loads(data.get("reply_markup") or "{}") or {}).get("inline_keyboard", [])
 
@@ -590,8 +567,7 @@ class Repost:
         waiting = self.bot._awaiting
         if waiting and float(waiting[1]) > now:
             return False
-        from .telegram_layout import slot
-        review = (slot(self.db, "review") or {}).get("payload") or {}
+        review = self.bot.review.view()
         return now - float(review.get("opened") or 0) >= REVIEW_LOOK_SECONDS
 
     def due(self, now: float) -> bool:

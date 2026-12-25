@@ -255,7 +255,7 @@ def test_a_saved_footage_caption_keeps_its_topic_after_the_list_is_renumbered(cl
     assert "nothing changed" in again[0]
     movie, record = _clip(root, "02_topic")
     assert movie == b"clip-one" and record["license"] == "CC BY 4.0"
-    from src.footage import recorded_digest   # rc92: behind a mark until the clip is recorded as real
+    from src.footage import recorded_digest  # rc92: behind a mark until the clip is recorded as real
     assert recorded_digest(record) == hashlib.sha256(b"clip-one").hexdigest()
     assert _clip(root, "03_topic") == (None, None)
     undo = button(first, "Undo upload")["callback_data"]

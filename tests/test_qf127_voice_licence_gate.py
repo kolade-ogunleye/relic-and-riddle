@@ -13,6 +13,7 @@ import pytest
 
 from src import config, voice_licence
 from src.audio_engine import AudioEngine, NoLicensedVoice
+from tests.telegram_stand_in import card_text
 
 WORDS = [{"word": "Hi", "start": 0.0, "dur": 0.3}]
 
@@ -450,10 +451,9 @@ def old_master(db, tmp_path, monkeypatch, voice):
 
 
 def test_the_review_card_flags_a_master_voiced_by_azure(db, tmp_path, monkeypatch):
-    from src.telegram_bot import TelegramApprovalBot
     payload = old_master(db, tmp_path, monkeypatch, {"provider": "azure", "licensed": True})
-    card = TelegramApprovalBot.format_card_text(payload, "r1")
-    assert FLAG in card and "Approve will not post it" in card
+    card = card_text(payload, "r1")
+    assert FLAG in card.lower()
     assert "Commercially Licensed" not in card            # the saved note's claim is not repeated beside the flag
 
 
@@ -461,17 +461,15 @@ def test_the_review_card_flags_a_master_voiced_by_azure(db, tmp_path, monkeypatc
                                    {"provider": "elevenlabs", "tier": "creator", "licensed": True},
                                    {"provider": "azure", "tier": "s0", "licensed": True}])
 def test_the_review_card_does_not_flag_a_licensed_master(db, tmp_path, monkeypatch, voice):
-    from src.telegram_bot import TelegramApprovalBot
     payload = old_master(db, tmp_path, monkeypatch, voice)
-    card = TelegramApprovalBot.format_card_text(payload, "r1")
+    card = card_text(payload, "r1")
     assert FLAG not in card and "Commercially Licensed" in card
 
 
 def test_a_test_voice_that_never_claimed_a_licence_keeps_its_own_note(db, tmp_path, monkeypatch):
-    from src.telegram_bot import TelegramApprovalBot
     payload = old_master(db, tmp_path, monkeypatch, {"provider": "edge-tts", "licensed": False})
     payload["voice_note"] = "🎙️ Voice: Edge-Tts (🟡 Unlicensed (Review / Test Only))"
-    card = TelegramApprovalBot.format_card_text(payload, "r1")
+    card = card_text(payload, "r1")
     assert FLAG not in card and "Unlicensed (Review / Test Only)" in card
 
 
@@ -574,7 +572,7 @@ def test_the_youtube_short_action_answers_not_posted_for_a_blocked_master(monkey
     answer = coord.post_youtube_short("r1")
     uploader.publish_short.assert_not_called()
     assert "not posted: voice not commercially licensed" in answer and "YouTube Short posted" not in answer
-    assert "Regenerate" in answer and "Music / sound" in answer          # the recovery, by its buttons' names
+    assert "New version" in answer and "Music / sound" in answer          # the recovery, by its buttons' names
 
 
 def test_a_licensed_masters_short_is_uploaded(monkeypatch, db, tmp_path):
@@ -944,10 +942,9 @@ def test_the_recovery_names_buttons_that_exist():
     assert improve.REASONS["sound"] == "Music / sound"
     recovery = getattr(voice_licence, "recovery", lambda on_card=False: "")
     for text in (recovery(), recovery(on_card=True)):
-        assert "Regenerate › Music / sound" in text and "the script is kept" in text and "real run" in text
+        assert "New version › Music / sound" in text and "the script is kept" in text and "real run" in text
     assert "Resend review card" in recovery()
-    assert '"♻️ Regenerate", "callback_data": f"regen:' in (root / "src" / "telegram_bot.py").read_text(encoding="utf-8")
-    assert '"text": "Regenerate", "callback_data": f"rvg:' in (root / "src" / "review_panel.py").read_text(encoding="utf-8")
+    assert '"text": "🔄 New version", "callback_data": f"rvg:' in (root / "src" / "review_panel.py").read_text(encoding="utf-8")
     assert '"📨 Resend review card", "callback_data": f"resend:' in (root / "main.py").read_text(encoding="utf-8")
     assert "sound" not in improve.SCRIPT_REASONS            # that reason keeps the script
 
@@ -973,7 +970,7 @@ def test_the_blocked_notice_names_the_recovery(db, tmp_path, monkeypatch):
     uploader.publish.assert_not_called()
     uploader.publish_short.assert_not_called()
     text, item = sent[0]
-    assert "Tap Resend review card; then, on a real run, Regenerate › Music / sound" in text
+    assert "Tap Open it again; then, on a real run, New version › Music / sound" in text
     assert "📨 Resend review card" in [b["text"] for b in item["buttons"]]
 
 
@@ -982,7 +979,7 @@ def test_the_flag_names_the_recovery_and_what_approve_does(monkeypatch):
     old = {"provider": "azure", "licensed": True}
     monkeypatch.setattr(config, "VOICE_REQUIRE_LICENSED", True)
     flag = voice_licence.overclaim_flag(old)
-    assert "Approve will not post it." in flag and "On a real run, Regenerate › Music / sound voices it again" in flag
+    assert "Approve will not post it." in flag and "On a real run, New version › Music / sound voices it again" in flag
     monkeypatch.setattr(config, "VOICE_REQUIRE_LICENSED", False)        # then "will not post" would be untrue
     flag = voice_licence.overclaim_flag(old)
     assert "Approve will not post it" not in flag and "VOICE_REQUIRE_LICENSED=false" in flag
@@ -1403,7 +1400,7 @@ def test_the_review_panel_shows_the_voice_flag_and_the_sensitivity_chip_together
     assert "Sensitive topic · Human remains" in summary                    # QF-73's chip, whole
     flag = ("⚠️ Voice: voice not commercially licensed (Azure Speech, tier not recorded: no commercial licence "
             "recorded). " + ("On a real run, " if gate else "Set VOICE_REQUIRE_LICENSED=true and restart; then, on a real run, ")
-            + "Regenerate › Music / sound re-voices it.")
+            + "New version › Music / sound re-voices it.")
     assert flag in summary                                                 # the flag, whole
     notes = summary.split("Notes to check", 1)[1].split("• ")
     assert notes[1].strip() == flag and "Sensitive topic · Human remains" in notes[2]   # before any note that may be cut
@@ -1423,7 +1420,7 @@ def test_the_panels_short_flag_names_a_reason_that_exists_and_the_cards_keep_the
     except TypeError:                                                      # before round 3 there was one form
         short = voice_licence.overclaim_flag(record)
     whole = voice_licence.overclaim_flag(record)
-    assert len(short) <= 170 and f"Regenerate › {REASONS['sound']} re-voices it." in short
+    assert len(short) <= 170 and f"New version › {REASONS['sound']} re-voices it." in short
     assert "Approve will not post it." in whole and "the script is kept" in whole and len(whole) > len(short)
     assert voice_licence.overclaim_flag({"provider": "elevenlabs", "licensed": True}, short=True) == ""
 

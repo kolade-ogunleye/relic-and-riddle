@@ -151,7 +151,7 @@ def test_an_old_progress_card_says_what_became_of_its_run(db):
 
 
 def test_generic_card_reply_does_not_silently_choose_latest_run(db, monkeypatch, tmp_path):
-    from src import probe, free_llm
+    from src import free_llm, probe
     db.create_run("unrelated", "01_topic")
     monkeypatch.setattr(free_llm, "ready", lambda: False)
     seen = []

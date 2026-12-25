@@ -21,8 +21,8 @@ import main
 from src import ai_label, config, content_ledger, control, post_schedule, posting_view, publishable, publisher
 from src.db import PipelineDatabase
 from src.publisher import MetaPublisher, UploadPostPublisher
-from src.telegram_bot import TelegramApprovalBot
 from src.telegram_state import initialize, put, review_fingerprint
+from tests.telegram_stand_in import record_review
 
 TOPIC = {"id": "stone_city", "title": "The Stone City", "sub_theme": "Lost Cities", "hook": "h",
          "location": {"name": "Stone City", "city": "Rockford", "country": "Narnia"},
@@ -64,12 +64,7 @@ def review(tmp_path):
 
 def _send_card(db, monkeypatch):
     """The review card as the bot sends it (its record is what Approve may post); returns its text."""
-    bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
-    calls = []
-    monkeypatch.setattr(bot, "_api",
-                        lambda method, **kw: calls.append((method, kw.get("data", {}))) or {"message_id": 300})
-    bot.send_review_card(RUN, PAYLOAD)
-    return "\n".join(d.get("text", "") for m, d in calls if m == "sendMessage")
+    return record_review(db, monkeypatch, RUN, PAYLOAD)
 
 
 def _tiktok_text(db):
@@ -452,6 +447,7 @@ def test_an_unknown_tiktok_is_settled_once_through_the_bot(review, monkeypatch, 
     from tests.test_tg_g4_fix import _bot, _tap
     bot, wire, _, handle = _bot(db, monkeypatch, tmp_path / "assets", tmp_path)
     wire.messages[42] = {"text": "panel"}
+    db.set_setting("telegram_dashboard_id", "42")
     _tap(bot, handle, 42, f"ttok:{unknown['id']}")
     assert "Recorded: the TikTok posted." in wire.messages[42]["text"]
     assert next(p for p in db.list_scheduled_posts(("published",), run_id=RUN) if p["kind"] == "tiktok")

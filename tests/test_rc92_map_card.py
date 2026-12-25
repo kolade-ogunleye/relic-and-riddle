@@ -1,5 +1,6 @@
 """rc92, graphics redesign B: the Reel's map (src/map_card.py) on the product's own ground."""
 import json
+from pathlib import Path
 import math
 
 import numpy as np
@@ -107,6 +108,9 @@ def test_the_line_names_each_part_once():
     assert got == ("Derinkuyu", "Cappadocia, Turkey")
     assert map_card.place_lines(place("Damascus Old City", 33.5, 36.3, "", region="Levant", city="Damascus"), None,
                                 False) == ("Damascus Old City", "")                       # wider than the country
+    egypt = place("Aswan Granite Quarries", 24.1, 32.9, "Egypt", region="Upper Egypt", city="Aswan")
+    at_home = {"display": "Egypt", "full_name": "Egypt", "names": {"egypt"}, "short_names": []}
+    assert map_card.place_lines(egypt, at_home, False)[1] == "Egypt"
     got = map_card.place_lines(place("Pantheon", 41.9, 12.5, "Turkey", region="Lazio", city="Rome"), home, False)
     assert got == ("Pantheon", "Rome, Turkey")
     got = map_card.place_lines(place("Xi'an", 34.3, 108.9, "Turkey", region="Shaanxi", city="Xi'an"), home, False)
@@ -122,24 +126,29 @@ def test_a_long_name_breaks_after_its_hyphens_and_a_long_word_keeps_its_map():
 
 
 class _Sketch:
-    """A map drawn small whose land each scale of the move shows as `at` says: (scale) -> an RGB frame."""
-    span, size = 6.0, (1080, 1920)
+    """A map drawn small, whose ground each scale of the move shows as `at` says: (scale) -> whose it is, a frame."""
+    span, size, home, base = 6.0, (1080, 1920), {"display": "Home"}, None
 
     def __init__(self, at):
         self.at = at
 
-    def strip(self, scale, pin, height):
+    def whose(self):
+        return "whose"
+
+    def strip(self, scale, pin, height, of, resample):
         import cv2
+        tones = np.array([brand.SEA, (214, 170, 74), (52, 47, 42)], np.uint8)
         frame = self.at(scale)
+        frame = frame if of == "whose" else tones[frame]
         w, h = round(1080 * map_card.SKETCH), round(height * map_card.SKETCH)
         return cv2.resize(frame, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
 def _ground(*boxes):
-    """A frame of sea with (colour, x0, y0, x1, y1) on it, in the Reel's pixels."""
-    frame = np.full((1920, 1080, 3), brand.SEA, np.uint8)
-    for tone, x0, y0, x1, y1 in boxes:
-        frame[y0:y1, x0:x1] = tone
+    """A frame of sea with (whose, x0, y0, x1, y1) on it, in the Reel's pixels."""
+    frame = np.zeros((1920, 1080), np.uint8)
+    for whose, x0, y0, x1, y1 in boxes:
+        frame[y0:y1, x0:x1] = whose
     return frame
 
 
@@ -150,26 +159,69 @@ def _found(at, *spots):
     return [(one.view.name, one.ground, one.wider) for one in found]
 
 
-LIT, DARK = (214, 170, 74), (52, 47, 42)
+HOME, OTHER = map_card.HOME, map_card.OTHER
 
 
-def test_the_words_stand_on_sea_or_on_one_land_and_never_across_a_coast():
-    """The second review, 2026-12-25: bone over a coast on a soft cloud, and gold on the gold country. A place is calm
-    as a whole or it is no place."""
-    frame = _ground((LIT, 540, 600, 1080, 1500), (DARK, 540, 0, 1080, 500))
-    spots = {"100,700": "sea", "620,900": "country", "620,200": "land"}
-    got = _found(lambda scale: frame, (100, 700), (620, 900), (620, 200), (400, 900))
-    assert {name: on for name, on, _w in got} == spots and [on for _n, on, _w in got] == ["sea", "country", "land"]
+def test_a_name_stands_on_open_sea_or_in_its_own_country_and_nowhere_else():
+    """The operator, 2026-12-25: "Damascus" on Turkey reads as Turkey. No other country's ground, no coast, and no sea
+    before another country's coast."""
+    frame = _ground((HOME, 540, 600, 1080, 1500), (OTHER, 540, 0, 1080, 500), (OTHER, 0, 1400, 300, 1920))
+    got = _found(lambda scale: frame, (100, 700), (620, 900), (620, 200), (400, 900), (100, 1210))
+    assert [(name, on) for name, on, _w in got] == [("100,700", "sea"), ("620,900", "country")]
     assert map_card.fills(True) == (brand.INK, brand.INK) and brand.INK not in map_card.fills(False)
 
 
-def test_a_place_is_calm_on_every_frame_of_the_move():
+def test_a_place_holds_on_every_frame_of_the_move():
     """Rome: Sicily stood under "Pantheon" on the first frames alone."""
     def at(scale):
-        return _ground((LIT, 540, 600, 1080, 1500), *([(LIT, 200, 760, 240, 800)] if scale < 0.9 else []))
+        return _ground((HOME, 540, 600, 1080, 1500), *([(HOME, 200, 760, 240, 800)] if scale < 0.9 else []))
     assert _found(at, (100, 700)) == [("100,700", "sea", 1.04)]                  # it opens less far then
     assert _found(at, (100, 1200)) == [("100,1200", "sea", 1.8)]
-    assert _found(lambda scale: _ground((LIT, 200, 760, 215, 775)), (100, 700)) == []          # an islet is enough
+    assert _found(lambda scale: _ground((HOME, 200, 760, 210, 770)), (100, 700)) == []          # an islet is enough
+
+
+PLACES = json.loads((Path(__file__).parent / "fixtures" / "rc92_map_places.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("topic", sorted(PLACES))
+def test_no_topics_name_stands_on_another_countrys_ground(topic, monkeypatch):
+    """Every topic of the bank (2026-12-25), against Natural Earth's own polygons rather than the card's masks: at each
+    sampled moment the words touch no country but the lit one, or they are on the plate, whose pointer is the pin."""
+    from shapely import box
+    drawn = map_card.Ground
+    tones = np.array([brand.SEA, (214, 170, 74), (52, 47, 42)], np.uint8)
+
+    def flat(_lat, _lon, w, h, _kx, _cos, home, project, _rest, **_more):      # the map without its relief and lines
+        land, lit = graphics.view_masks(w, h, 0, 0, 1, home, polar=project)
+        return Image.fromarray(tones[np.where(lit, HOME, np.where(land, OTHER, 0))])
+    monkeypatch.setattr(graphics, "relief_base", flat)
+    monkeypatch.setattr(map_card, "SKETCH", 0.25)
+    monkeypatch.setattr(map_card, "Ground", lambda *a: drawn(*a[:7], *(a[7:8] or (map_card.OPEN_WIDER,)), 0.25))
+    with geo.detail_view():
+        got, home, contested = graphics.resolved_site(place(**PLACES[topic]))
+        said = {"name": str(got["label"]), "level": "site"}
+        said = map_card.drawable(got, said, 1080, 1920)
+        name, line = map_card.place_lines(map_card.as_said(got, said), home, contested)
+        best, ground, lat, lon = map_card.chosen(name, line, got["lat"], got["lon"], home, contested, False, 135, 1080,
+                                                 1920)
+        px, py = best.view.pin
+        x0, y0, x1, y1 = best.view.title.box
+        if best.ground == "plate":
+            assert abs((x0 + x1) / 2 - px) <= 2 and (y1 < py or y0 > py)
+            return
+        assert best.ground in ("sea", "country")
+        at = graphics.PolarProjection(lon, lat, 0.0, 0.0, 1.0)
+        near = []
+        for country in geo.countries():
+            if home is not None and geo.same_entity(country, home):
+                continue
+            for poly in country["polygons"]:
+                if abs((poly[0][0][0] - lon + 180) % 360 - 180) < 90:
+                    near.append((country["display"], geo.map_geometry.polygon([at.ring(poly[0])])))
+        for t in (0.0, 0.3, 0.7, map_card.SETTLE_S, 3.0, 134 / 30):
+            k = ground.k * map_card.camera(t, best.wider)
+            words = box((x0 - px) / k, (y0 - py) / k, (x1 - px) / k, (y1 - py) / k)
+            assert [who for who, land in near if land.intersects(words)] == [], (topic, t)
 
 
 def _bank():

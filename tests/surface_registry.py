@@ -583,6 +583,10 @@ def branches() -> dict[str, dict[str, Callable]]:
                                                     "subject": "A stone tower", "approximate": True})},
         # rc92: the Reel's map is map_card's; the locator is the documentary's and, at the Reel's size, the slide's
         "graphics.render_map": {"coast": _only("tall", _on_world("map", _coast_geo)),
+                                # its name on the map's own plate: a site inside its country, no calm ground about it
+                                "plate": _only("tall", _on_world("map", _same_geo, {
+                                    "lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu Underground City",
+                                    "region": "Cappadocia", "country": "Turkey", "approximate": False})),
                                 "long_home": _only("tall", _on_world("map", _long_home_geo, {
                                     "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",
                                     "country": "French Southern and Antarctic Lands", "approximate": False}))},

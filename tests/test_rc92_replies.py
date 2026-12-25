@@ -206,6 +206,46 @@ def test_an_edited_text_stays_until_it_was_taken(rig, monkeypatch, reply, stays)
     assert (number not in rig.fake.deleted) == stays == (number in rig.bot.words_left())
 
 
+@pytest.mark.parametrize("copied", [
+    "🔴 LIVE BOT · posts for real\n\n📄 Current caption\nTap the text to copy it whole, edit it, then send it as a new "
+    "message.\nThe caption itself.\n\n#dome", "📄 Current caption\nThe caption itself.\n\n#dome",
+    "The caption itself.\n\n#dome"])
+def test_a_caption_copied_with_the_lines_over_it_is_read_without_them(rig, monkeypatch, copied):
+    """Review L1: the whole message was copied, and "LIVE BOT · posts for real" stood in the caption."""
+    got = []
+    tap(rig.bot, f"rve:{rig.key}", rig.review)
+    monkeypatch.setattr(rig.bot.review, "_edited", lambda handler, args: got.append(args) or "✅ Text updated.")
+    monkeypatch.setattr(rig.bot.review, "_later", lambda work: work())
+    monkeypatch.setattr(rig.bot.review, "_edit_beside", lambda run, revision, check: check())
+    rig.say(copied)
+    assert got[0].partition(" ")[2] == "The caption itself.\n\n#dome"
+
+
+def test_full_caption_is_one_text_to_copy(rig):
+    """One tap on the code block copies the caption, and only it."""
+    tap(rig.bot, f"rve:{rig.key}", rig.review)
+    tap(rig.bot, f"rvf:{rig.key}", rig.review)
+    sent = next(d["text"] for d in reversed(list(rig.fake.messages.values())) if "Current caption" in str(d.get("text")))
+    assert sent.count("<pre>") == 1 and sent.endswith("</pre>") and "BOT" not in sent.partition("<pre>")[2]
+
+
+def test_a_kept_message_that_is_changed_is_answered_and_not_acted_on(rig):
+    """Review L2: Edit is the natural next step on a refused text, and nothing happened."""
+    number = rig.say("/photos 999")
+    ran = len(rig.ran)
+
+    def edit(message_id, user=7):
+        rig.bot._process_update({"update_id": 90000 + message_id, "edited_message": {
+            "message_id": message_id, "text": "/pause", "chat": {"id": 100}, "from": {"id": user},
+            "date": int(time.time())}}, lambda *a: pytest.fail("acted on"))
+    rig.say("/queue")
+    edit(number + 500)                                         # not one that was kept
+    edit(number, user=8)                                       # nor a stranger's
+    assert "Queue" in _navigator(rig)[1]
+    edit(number)
+    assert "send it as a new message" in _navigator(rig)[1] and len(rig.ran) == ran + 1
+
+
 def test_what_was_typed_while_the_bot_was_off_stays_and_is_said_on_the_card(rig):
     rig.fake.next_id += 1
     number = rig.fake.next_id

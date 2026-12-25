@@ -57,6 +57,8 @@ STATE = "review-panel"              # telegram_state namespace: each delivered r
 HANDLES = "review-media-handle"     # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
 JOURNAL = "review-edit-journal"     # telegram_state namespace: a panel edit in flight, by message ID (its controls are
                                     # suspended until Telegram's answer is known)
+# The two lines over the caption that Full caption sends
+CAPTION_HEAD = "📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message."
 CAPTION_LIMIT = 1024 - 34           # Telegram's caption, after entities (F9), less the LIVE or TEST line (rc92)
 ROOM = CAPTION_LIMIT - 10                         # what a face's text may use: a margin for the head line's digits
 SENSITIVE_CHIP = "Sensitive topic · "   # topic_policy.sensitivity_note's chip (QF-73), in the topic's origin note
@@ -1333,7 +1335,7 @@ class ReviewPanel:
         if not current:
             return "There is no caption to copy."
         self._send_for_edit(view, (
-            "📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message.\n"
+            f"{CAPTION_HEAD}\n"
             f"<pre>{_e(current)}</pre>"))
         return "The full caption is below the panel. Copy it, edit it and send it."
 
@@ -1863,6 +1865,18 @@ class ReviewPanel:
         view["notice"] = "That was a photo; type the text instead."
         self.draw(view=view)
 
+    @staticmethod
+    def _words(text: str) -> str:
+        """What was typed for the caption, without the lines the bot put over it: the whole message of Full caption
+        copied instead of its text brought "LIVE BOT · …" and its heading into the caption (rc92)."""
+        from .bot_identity import without_first_line
+        from .notifications import plain
+        for head in plain(CAPTION_HEAD).split("\n"):
+            text = without_first_line(text).lstrip()
+            if text.startswith(head):
+                text = text[len(head):].lstrip()
+        return text
+
     @_serial
     def typed(self, text: str, command_handler, prompt: dict[str, Any], reply: dict[str, Any] | None = None) -> bool:
         """The operator's text answers the panel's armed input. Returns True when it was taken."""
@@ -1870,6 +1884,8 @@ class ReviewPanel:
         if prompt != self.waiting_input(prompt["user"]):
             return False
         purpose, run_id, revision = prompt["face"], prompt["run"], prompt["revision"]
+        if purpose == "edit":
+            text = self._words(text)
         message_id = self.message()
         if reply:
             from .notifications import plain

@@ -316,8 +316,8 @@ def _bot(db, monkeypatch, token):
 
 
 @pytest.mark.parametrize(("token", "dry", "line"), [
-    (LIVE, "false", "🔴 <b>LIVE BOT</b> · posts for real"), (TEST, "true", "🧪 <b>TEST BOT</b> · nothing is posted"),
-    (LIVE, "true", "🔴 <b>LIVE BOT</b> · nothing is posted"), (TEST, "false", "🧪 <b>TEST BOT</b> · posts for real")])
+    (LIVE, "false", "🔴 <b>LIVE BOT</b> · posts for real"), (TEST, "true", "🧪 <b>TEST BOT</b> · runs aren't posted"),
+    (LIVE, "true", "🔴 <b>LIVE BOT</b> · runs aren't posted"), (TEST, "false", "🧪 <b>TEST BOT</b> · posts for real")])
 def test_every_card_starts_with_which_bot_it_is(db, monkeypatch, token, dry, line):
     db.set_setting("runs_dry", dry)
     from src.control import RUNS_DRY_KEY
@@ -359,10 +359,26 @@ def test_the_first_line_never_pushes_a_text_past_telegrams_limit(db, monkeypatch
     assert CAPTION_LIMIT + longest + 2 <= 1024   # a review's page is never cut for it
 
 
+def test_a_plain_text_over_the_limit_goes_in_two(db, monkeypatch):
+    """Review L4: 4,096 characters of plain text became 4,128 with the first line, and Telegram refused them."""
+    bot, telegram = _bot(db, monkeypatch, LIVE)
+    words = " ".join(f"word{i:04d}" for i in range(455))      # 4,094 characters
+    bot._api("sendMessage", data={"chat_id": "7", "text": words, "reply_markup": "{}"})
+    (_, first), (_, second) = telegram.sent
+    assert all(notes.tg_len(d["text"]) <= 4096 for d in (first, second))
+    assert "reply_markup" not in first and second["reply_markup"] == "{}"
+    said = " ".join(d["text"].split("\n\n", 1)[1] for d in (first, second))
+    assert said == words
+    telegram.sent.clear()
+    bot._api("editMessageText", data={"chat_id": "7", "message_id": 1, "text": "é" * 4096})
+    ((_, edited),) = telegram.sent
+    assert notes.tg_len(edited["text"]) == 4096 and edited["text"].endswith("…")
+
+
 def test_a_card_that_comes_back_is_read_without_its_first_line(db, monkeypatch):
     bot, _ = _bot(db, monkeypatch, LIVE)
     update = {"callback_query": {"message": {"caption": "🔴 LIVE BOT · posts for real\n\n🎬 Review 1 of 1\nRun #2"}},
-              "message": {"reply_to_message": {"text": "🧪 TEST BOT · nothing is posted\n\n📝 Why reject? [run 4]"},
+              "message": {"reply_to_message": {"text": "🧪 TEST BOT · runs aren't posted\n\n📝 Why reject? [run 4]"},
                           "text": "🔴 LIVE BOT · my own words\nstay"}}
     bot._without_first_lines(update)
     assert update["callback_query"]["message"]["caption"].startswith("🎬 Review 1 of 1")

@@ -2938,6 +2938,10 @@ class TelegramApprovalBot:
             if isinstance(kwargs.get(field), dict):
                 from .telegram_state import prepare
                 kwargs[field] = prepare(self.db, self._with_first_line(method, format_payload(method, kwargs[field])))
+        rest = self._cut_long_text(method, kwargs)
+        if rest is not None:   # one card in two messages: the first part, then what follows with its buttons
+            self._api(method, timeout, **kwargs)
+            return self._api(method, timeout, **rest)
         # Edits address an existing message, so a connection retry cannot create a
         # second card. Sending/uploading a new message is deliberately excluded.
         retry_edit = method in {"editMessageMedia", "editMessageText", "editMessageCaption", "editMessageReplyMarkup"}
@@ -2988,6 +2992,26 @@ class TelegramApprovalBot:
         if ambiguous:
             raise uncertain(f"Telegram {method} failed after an interrupted attempt: still rate-limited")
         raise RuntimeError(f"Telegram {method} failed: still rate-limited")
+
+    @staticmethod
+    def _cut_long_text(method: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
+        """rc92: a plain text (the retry of a refused HTML one; the HTML is cut where it is formatted) that its first
+        line pushed over Telegram's limit. A new message is cut in two at a line or a word: `kwargs` keeps the first
+        part, without the buttons, and what the second is sent with is returned. An edit has no second message: its end
+        is cut with "…". None: nothing to send after it."""
+        field = next((k for k in ("data", "json") if isinstance(kwargs.get(k), dict)), "")
+        data = kwargs.get(field) or {}
+        text = str(data.get("text") or "")
+        if method not in ("sendMessage", "editMessageText") or data.get("parse_mode") or _tg_len(text) <= 4096:
+            return None
+        part = text.encode("utf-16-le")[:2 * 4095].decode("utf-16-le", "ignore")
+        if method == "editMessageText":
+            kwargs[field] = {**data, "text": part + "…"}
+            return None
+        at = max(part.rfind("\n"), part.rfind(" "))
+        part = part[:at] if at > 2048 else part
+        kwargs[field] = {k: v for k, v in data.items() if k != "reply_markup"} | {"text": part}
+        return {**kwargs, field: {**data, "text": text[len(part):].lstrip()}}
 
     def _with_first_line(self, method: str, data: dict[str, Any]) -> dict[str, Any]:
         """rc92: every card's first line says LIVE or TEST, from the token this bot uses (bot_identity). Put on where
@@ -7719,6 +7743,10 @@ class TelegramApprovalBot:
         chat = (body.get('chat') or (body.get('message') or {}).get('chat') or {}).get('id', '')
         own = self._authorized((body.get('from') or {}).get('id', ''), chat)
         self._audit_stranger(body, kind=kind, status='ignored' if own else 'denied')
+        if own and kind == 'edited_message' and clean_chat() and body.get('message_id') in self.words_left():
+            # rc92: words that were refused stay to be sent again, and Edit is the natural next step on a phone
+            self.answer_typed("✋ I don't read a message that is changed. Copy the text and send it as a new message.\n"
+                              "Nothing was done.")
         return True
 
     STRANGER_ROWS = 10        # rc86 A19: audit rows in STRANGER_WINDOW seconds for messages that are not commands
@@ -7788,7 +7816,7 @@ class TelegramApprovalBot:
             command_handler = self.standalone_handler()
         if command_handler is not None:
             self.command_handler = command_handler   # its screens are drawn again by draw_counted_dashboard (N1)
-        kinds = ["callback_query", "message"]
+        kinds = ["callback_query", "message", "edited_message"]   # rc92: an edit is answered, never acted on
         data = {"timeout": timeout, "allowed_updates": json.dumps(kinds)}
         if self._offset is not None:
             data["offset"] = self._offset

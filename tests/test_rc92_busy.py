@@ -1,13 +1,13 @@
-"""A Wikimedia search that is too busy (Commons, 25 December 2026: HTTP 200 with "cirrussearch-too-busy-error") raises from
+"""A Wikimedia search that is too busy (Commons, 25 December 2026: HTTP 200, "cirrussearch-too-busy-error") raises from
 commons._get since 87b6283a. No run, review or post may fail for it: every caller is held to that here, over the real
 client and a stand-in network."""
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-import requests
-from tests.test_rc92_gate import A, B, _run, world  # noqa: F401
+from tests import test_rc92_gate as gate_tests
+from tests.test_rc92_gate import A, B, _run
 
 import main
 from src import (
@@ -24,6 +24,7 @@ from src import (
 )
 from src.db import QueueEmpty
 
+world = gate_tests.world   # its fixture: three queued topics on this test's own folders
 BUSY = {"error": {"code": "cirrussearch-too-busy-error", "info": "Search is currently too busy."}}
 
 
@@ -102,6 +103,7 @@ def test_no_caller_of_the_wikimedia_client_fails_for_a_busy_search(net, monkeypa
     monkeypatch.setattr("src.free_llm.ready", lambda: True)
     monkeypatch.setattr(geo, "available", lambda: True)
     monkeypatch.setattr(geo, "_load_cache", lambda: {})
+    monkeypatch.setattr(geo, "find_country", lambda *a, **k: {"polygons": []})
     monkeypatch.setattr(free_evidence, "fetch_openalex_scholarly_evidence", lambda *a, **k: ([], []))
     monkeypatch.setattr("src.museum_sources.cached_search", lambda *a, **k: [])
     call, expected = CALLERS[name]
@@ -110,7 +112,7 @@ def test_no_caller_of_the_wikimedia_client_fails_for_a_busy_search(net, monkeypa
     assert got == expected
 
 
-def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):  # noqa: F811
+def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):
     from src import telegram_images
     monkeypatch.setattr(telegram_images, "_image_queries", lambda: {A: {
         "queries": ["Topic 1"], "keywords": ["topic"], "exclude": ["film"], "museums": False}})
@@ -118,7 +120,7 @@ def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):  #
         telegram_images.fetch_images(world.db, world.assets, A)
 
 
-def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch):  # noqa: F811
+def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch):
     """The review's case: the real research of a real run. The place's article is optional and looked up by a search; it
     raised, the run failed, its topic was set aside and no other topic was tried."""
     from src.script_engine import ScriptEngine
@@ -148,7 +150,7 @@ def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch)
 
 # ------------------------------------------------------------------------------------------------ a day waits for it
 @pytest.fixture
-def busy_run(world, monkeypatch):  # noqa: F811
+def busy_run(world, monkeypatch):
     """A real run_cycle over the real _fetch; the first `n` fetch scripts meet a search that is too busy, the others
     find 12 pictures. No time passes: a sleep moves the clock."""
     clock = {"passed": timedelta(0)}
@@ -181,7 +183,7 @@ def busy_run(world, monkeypatch):  # noqa: F811
 
 
 @pytest.mark.parametrize("busy", [1, 2, 3])
-def test_a_day_with_nothing_ready_waits_for_a_search_that_is_too_busy(busy_run, world, busy):  # noqa: F811
+def test_a_day_with_nothing_ready_waits_for_a_search_that_is_too_busy(busy_run, world, busy):
     """The review's case: one busy answer ended the day's searches, and the day (development copy: 6 videos, base 9)."""
     from src import notifications
     coordinator, made, asked, clock = busy_run(busy)
@@ -198,7 +200,7 @@ def test_the_wait_has_an_end_and_the_day_says_why(busy_run):
     assert made == [] and len(asked) == 4 and clock["passed"] <= main.SEARCH_WAIT_LIMIT
 
 
-def test_nothing_else_waits_for_it(busy_run, world):  # noqa: F811
+def test_nothing_else_waits_for_it(busy_run, world):
     world.db.bump_topic(A)
     world.pictures(B)
     world.facts(B)
@@ -250,7 +252,7 @@ def test_an_idea_skipped_while_the_search_writes_stays_skipped(db, tmp_path, mon
 
 
 # ------------------------------------------------------------------------------------------------ a cut search
-def test_a_busy_category_lookup_is_a_search_cut_short(world, net, monkeypatch):  # noqa: F811
+def test_a_busy_category_lookup_is_a_search_cut_short(world, net, monkeypatch):
     """commons.find_categories reads a search that did not answer as "no category": the set was marked searched to the
     end and rested a month, and the topic was remembered as without a category."""
     from scripts import fetch_commons_images as fetch

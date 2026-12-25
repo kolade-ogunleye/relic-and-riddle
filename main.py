@@ -10423,7 +10423,7 @@ def say_interrupted(db, bot, runs: List[str], why: str = "") -> None:
 
 
 # rc92: Commons' search, too busy at a run's start (commons.busy_error: it rests for 10 minutes), is waited for when no
-# topic can be made without it, at most three times and never past 35 minutes after the first choice. A daily run at 9:00
+# topic can be made without it, at most three times and never past 35 minutes from the first choice. A daily run at 9:00
 # Eastern then still starts by 9:35, is in review about an hour and a half later, and has the noon slot ahead of it.
 SEARCH_WAITS = 3
 SEARCH_WAIT_LIMIT = timedelta(minutes=35)

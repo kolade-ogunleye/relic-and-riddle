@@ -498,7 +498,8 @@ _EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skip
 
 def resolve_events(db) -> int:
     """Closes the open event items whose cause is gone: a topic's "not started" once its photo set is ready, the
-    nightly "Photo sets not ready" and "Topics moved back" of a release before rc92, "No topic is ready" and "Today's run was skipped" once
+    nightly "Photo sets not ready" and "Topics moved back" of a release before rc92,
+    "No topic is ready" and "Today's run was skipped" once
     the selector picks a topic whose photo set is ready, a run's release-gate block once the run is no longer stopped,
     an auto-approve refusal once its review is decided (never a timeout) or the run left review, an unlicensed-voice
     block once the run left it, and a run's "booked later" (missed:<run>) once its Reel is no longer booked (posted,

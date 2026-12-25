@@ -1,6 +1,6 @@
 # One or two Reels a day (2026-12-25)
 
-On top of the queue gate (c7ae0ad7). New: `src/cadence.py`. No `.env` setting, no table: two rows in `settings`.
+On top of the queue gate after its review (f2ed20ee). New: `src/cadence.py`. No `.env` setting, no table: two rows in `settings`.
 
 **In short:** two a day start by themselves at 14 ready topics and end under 7. With one a day nothing changes. Two a
 day use up to 14 topics a week, and new ones come only from the Ideas button. **Until many more topics become ready, two
@@ -20,7 +20,7 @@ a day will last 4 to 7 days at a time.** Topics are the limit, not the schedule.
 | Carousels | two on a carousel day, half-way between the Reels: 08:30 and 15:30 ET (07:30 and 14:30 ABT in winter) | `test_a_day_of_two_reels_*`, `test_back_at_one_a_day_*` |
 
 **Why 14 and 7.** 14 is a week of two a day. 7 is a week of one a day, so going back leaves a full week, before the
-queue is said to run empty (3 ready). The distance keeps it from switching every few days.
+queue is said to run empty (from 3 ready down, until 6). The distance keeps it from switching every few days.
 
 ## Checked first, and different from the brief
 
@@ -105,7 +105,7 @@ switch it on.**
 ## Upgrade and rollback
 
 - One a day is unchanged: `simulate.py --trace` wrote the same 476 lines (bookings, posts, notices) here and on
-  c7ae0ad7, over six four-week cases. The one difference is the 🎬 button on Slots.
+  f2ed20ee, over six four-week cases. The one difference is the 🎬 button on Slots.
 - No booking is moved by installing, by the switch or by going back to one a day.
 - rc89 opened a database with two Reels on one day: no booking moved, all three due Reels posted at their times. It
   puts a carousel at the second Reel's time until those bookings are used up.
@@ -118,3 +118,9 @@ switch it on.**
   go out with the second Reel. Settle that before switching them on.
 - `CAROUSEL_DAYS` with fewer than seven days cannot hold 14 carousels a week: with three days, 6 slots.
 - A sensitive topic that is ready counts, although it can only be used every other day.
+
+## Tests
+
+- `tests/test_rc92_cadence.py`: 32 tests. Twelve rules were taken out one at a time; each time a test failed.
+- The four weeks, the comparison and the touched tests were repeated after the merge of f2ed20ee: the same table. The
+  neighbours (posting, carousels, Shorts, screens, daemon, batch, reviews) ran before it.

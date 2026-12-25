@@ -23,13 +23,13 @@ from pathlib import Path
 import time
 from typing import Dict, Any, ClassVar, Iterator, List, Optional
 
-from .config import APPROVAL_TIMEOUT_SECONDS, DATA_DIR, TOPICS_DIR
+from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal
 
 DB_PATH = DATA_DIR / "pipeline.db"
 # A topic stuck "in_production" longer than this is assumed to be from a crashed run.
 STALE_PRODUCTION_HOURS = 6
-TIMEOUT_HOLD_DAYS = 7  # a timed-out review's topic waits this long for Resend or Reject before it is made again
+TIMEOUT_HOLD_DAYS = 7  # a review that closed undecided stands under Older reviews, and holds its topic, this long
 # A run a provider outage stopped -> what was unavailable (notifications.note_outage, L-3); "" once that run starts
 # again or ends otherwise (RC-LLMFAIL M2)
 RUN_OUTAGE_PREFIX = "run-outage:"
@@ -40,7 +40,7 @@ OUTAGE_HOLD_PREFIX = "outage-hold:"
 # Why production will not pick a queued topic now (PipelineDatabase.topic_holds): its review timed out, its review is
 # undecided, a provider outage stopped its run, or an editorial hold or sensitive spacing (topic_policy.topic_problem)
 HOLD_TIMEOUT, HOLD_REVIEW, HOLD_OUTAGE, HOLD_EDITORIAL = "timeout", "review", "outage", "editorial"
-HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review timed out · open it again or reject it (Reviews)",
+HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review closed undecided · it stands under Older reviews",
               HOLD_REVIEW: "Held: its review waits for your decision (Reviews)",
               HOLD_OUTAGE: "Waits for 🔁 Try again on its stopped run (Notifications)"}
 # A review decision the worker is about to act on (its decision time), and the decisions a card's Undo may reopen
@@ -141,16 +141,17 @@ def calculate_vps(topic: Dict[str, Any]) -> float:
 # approval that is not stale (one parameter, REVIEW_STALE_PREFIX; a stale one is timed out) ...
 _PENDING_REVIEWS = ("FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id WHERE a.decision = 'pending' "
                     "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)")
-# ... and a timed-out review (QF-70): a stale one for as long as it waits, one recorded "timeout" before QF-70 within
+# ... and one that closed undecided (Older reviews): a stale one (QF-70), or one recorded "timeout" before that, within
 # TIMEOUT_HOLD_DAYS (parameters: _timed_out_params()).
 _TIMED_OUT_REVIEWS = (
     "SELECT r.run_id, r.topic_id, s.value AS updated_at FROM runs r JOIN approvals a ON a.run_id = r.run_id "
     "JOIN settings s ON s.key = ? || r.run_id WHERE r.status = 'pending_approval' AND a.decision = 'pending' "
-    "UNION ALL SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ?")
+    "AND s.value >= ? UNION ALL SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ?")
 
 
-def _timed_out_params() -> tuple[str, str]:
-    return REVIEW_STALE_PREFIX, (datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat()
+def _timed_out_params() -> tuple[str, str, str]:
+    since = (datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat()
+    return REVIEW_STALE_PREFIX, since, since
 
 
 class PipelineDatabase:
@@ -460,10 +461,13 @@ class PipelineDatabase:
         # QF-70: a render whose review is still undecided, open or stale, holds its topic for as long as it
         # waits (a stale review is never failed, and its topic is queued again): a 12-hour review left its topic
         # "in_production" past STALE_PRODUCTION_HOURS, when it could be picked and made a second time.
-        for r in conn.execute("SELECT r.topic_id FROM runs r JOIN approvals a ON a.run_id = r.run_id "
-                              "WHERE r.status = 'pending_approval' AND a.decision = 'pending'"):
+        # One that closed undecided holds it while it stands under Older reviews (rc93).
+        for r in conn.execute("SELECT r.topic_id, s.value FROM runs r JOIN approvals a ON a.run_id = r.run_id "
+                              "LEFT JOIN settings s ON s.key = ? || r.run_id "
+                              "WHERE r.status = 'pending_approval' AND a.decision = 'pending' "
+                              "AND (s.value IS NULL OR s.value >= ?)", _timed_out_params()[:2]):
             if r[0] in ids:
-                holds.setdefault(r[0], HOLD_REVIEW)
+                holds.setdefault(r[0], HOLD_TIMEOUT if r[1] else HOLD_REVIEW)
         # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
         for r in conn.execute(
                 "SELECT substr(h.key, ?) FROM settings h JOIN runs r ON r.run_id = h.value "
@@ -573,7 +577,7 @@ class PipelineDatabase:
                 raise QueueEmpty("Every topic left waits for 🔁 Try again on a run a provider outage stopped "
                                  "(its item in Notifications).")
             if kinds:  # not empty: what is left waits for a decision on a timed-out (stale) review
-                raise QueueEmpty("Every topic left waits for a timed-out review: open it again or reject it (Reviews).")
+                raise QueueEmpty("Every topic left has a video under Older reviews (Reviews): open it again, or wait until its week is over.")
             if set_aside:
                 raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "
                                  "rejected or short of sources) can be restored from Queue.")
@@ -1303,7 +1307,7 @@ class PipelineDatabase:
         and nothing is booked or posted for the run. One statement: a claim and an undo never both win.
         The review gets back the time it had left when it was decided, and at least `within_seconds` from now
         (expires_at): an Undo after its window had closed gave back an Approve that refused (review 2 of UI-02).
-        What it gets back is at most the review window, `window_seconds` (default APPROVAL_TIMEOUT_SECONDS): a
+        What it gets back is at most the review window, `window_seconds` (default a day): a
         decision taken before any wait narrowed the delivery's 24 h placeholder gave back about 24 h, and the
         review wait (with the production lock) followed it (review 3 of UI-02).
         Returns True when it was reopened."""
@@ -1317,7 +1321,7 @@ class PipelineDatabase:
                 left = float(row["expires_at"]) - datetime.fromisoformat(str(row["decision_timestamp"])).timestamp()
             except (TypeError, ValueError, KeyError, IndexError):
                 pass
-            cap = max(float(APPROVAL_TIMEOUT_SECONDS if window_seconds is None else window_seconds), 0.0)
+            cap = max(float(86400 if window_seconds is None else window_seconds), 0.0)
             now = time.time()
             kept = min(float((row["expires_at"] if row else None) or 0), now + cap)
             expires = max(kept, now + max(min(left, cap), within_seconds))
@@ -1659,20 +1663,24 @@ class PipelineDatabase:
         return [dict(r) for r in rows]
 
     def timed_out_reviews(self) -> List[Dict[str, Any]]:
-        """Renders whose review timed out: they wait for Resend or Reject. A stale review (QF-70: still pending, its
-        window passed) for as long as it waits; one recorded "timeout" before QF-70 within TIMEOUT_HOLD_DAYS."""
+        """Older reviews: closed undecided within TIMEOUT_HOLD_DAYS, the last closed first. Each can be opened again."""
         with self._conn() as conn:
             rows = conn.execute(_TIMED_OUT_REVIEWS + " ORDER BY updated_at DESC", _timed_out_params()).fetchall()
         return [dict(r) for r in rows]
 
-    def count_reviews_waiting(self) -> int:
-        """How many reviews wait for a decision: len(list_pending_approvals()) + len(timed_out_reviews()), the one
-        count of D-03 (control.reviews_waiting), from the same two queries counted in one connection; no script is
-        read. The renderer's D-13 check asks it every few seconds while home is shown."""
+    def waiting_reviews(self) -> List[tuple]:
+        """(run, when it closes) of every review waiting, the newest first by when it first came: an approval's row stays
+        the same when its review is made again (review_order numbers them)."""
         with self._conn() as conn:
-            row = conn.execute(f"SELECT (SELECT COUNT(*) {_PENDING_REVIEWS}) + "
-                               f"(SELECT COUNT(*) FROM ({_TIMED_OUT_REVIEWS}))",
-                               (REVIEW_STALE_PREFIX, *_timed_out_params())).fetchone()
+            rows = conn.execute(f"SELECT a.run_id, a.expires_at {_PENDING_REVIEWS} ORDER BY a.rowid DESC",
+                                (REVIEW_STALE_PREFIX,)).fetchall()
+        return [(r["run_id"], r["expires_at"]) for r in rows]
+
+    def count_reviews_waiting(self) -> int:
+        """How many reviews wait for a decision (waiting_reviews, counted without reading one): the renderer's D-13 check
+        asks it every few seconds while home is shown. One that closed undecided is not among them: Older reviews."""
+        with self._conn() as conn:
+            row = conn.execute(f"SELECT COUNT(*) {_PENDING_REVIEWS}", (REVIEW_STALE_PREFIX,)).fetchone()
         return int(row[0] or 0)
 
     def list_recent_runs(self, limit: int = 5) -> List[Dict[str, Any]]:

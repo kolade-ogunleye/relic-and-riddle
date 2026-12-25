@@ -59,7 +59,7 @@ def current(db) -> list[dict[str, Any]]:
     (for a Needs-you one) the count whose rise rings. Each condition is read on its own (QF-188): one that cannot be
     read keeps its last known item (a "failed" keep marker) and never takes the others with it."""
     out: list[dict[str, Any]] = []
-    for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
+    for read, keys in ((_reviews, ("reviews",)), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)),
                        (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "low-queue")),
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
@@ -79,58 +79,31 @@ def _reviews(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     pending = db.list_pending_approvals()
     if pending:
-        # QF-188: ordered by deadline, then run id: two reviews with the same deadline, or none, never compare
-        # their records (that raised and aborted the whole scan, and the pin said All clear)
-        now = time.time()
-        closing = sorted(((_approval_closes(db, p["run_id"], now) or float("inf")), str(p["run_id"]), p)
-                         for p in pending)
-        first_at, _, first = closing[0]
+        from . import review_order
+        waiting = review_order.reviews(db)   # by their numbers: the newest first
+        soonest, first = review_order.soonest(waiting), waiting[0]
+        first_at = soonest.closes if soonest else None
         from .review_evidence import MADE_BEFORE_NOTE, made_before_release
         # r5: a card an earlier release wrote is named so here, as its card names it
-        stale = {p["run_id"] for _, _, p in closing[:3] if made_before_release(db, p["run_id"])}
-        names = [e(db.run_label(p["run_id"])) + (f" · {MADE_BEFORE_NOTE}" if p["run_id"] in stale else "")
-                 for _, _, p in closing[:3]]
-        if len(pending) == 1:   # its title is the item's subject already: said once (D-01)
-            body = f"Decide by {e(closes_text(first_at))}." if first_at != float("inf") else "It waits for you."
-            if stale:
+        if len(waiting) == 1:   # its title is the item's subject already: said once (D-01)
+            body = f"Decide by {e(closes_text(first_at))}." if first_at else "It waits for you."
+            if made_before_release(db, first.run_id):
                 body += f"\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}."
         else:
-            body = (f"{names[0]}: decide by {e(closes_text(first_at))}." if first_at != float("inf")
-                    else f"{names[0]} waits for you.")
-        if len(names) > 1:
-            body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")
+            body = "\n".join(f"{w.number}. {e(db.run_label(w.run_id))}"
+                             + (f" · {MADE_BEFORE_NOTE}" if made_before_release(db, w.run_id) else "") for w in waiting[:3])
+            body += f"\nand {len(waiting) - 3} more" if len(waiting) > 3 else ""
+            if first_at:
+                body += "\n⏰ " + (e(review_order.closes_first(db, waiting)) or f"Decide 1 by {e(closes_text(first_at))}") + "."
         one = len(pending) == 1   # rc-notehead F1: one review is its run's item ("" clears a stored run)
         out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
                     "title": "Review ready" if one else "Reviews for you",
                     "matter": sorted(str(p["run_id"]) for p in pending),   # rc92: each review rings once
-                    "subject": db.run_name(first["run_id"]) if one else str(len(pending)),
-                    "run": first["run_id"] if one else "", "body": body, "count": len(pending),
-                    "alert": "Review ready · " + db.run_name_within(pending[0]["run_id"], 23),
-                    "due": first_at if first_at != float("inf") else None,   # the panel's order: deadline first
-                    "actions": [_reviews_action(db, first["run_id"], len(pending))]})
-    return out
-
-
-def _timed_out(db) -> list[dict[str, Any]]:
-    e = html.escape
-    out: list[dict[str, Any]] = []
-    timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
-    if timed_out and _panel(db):
-        # A review that timed out is its run's own item (fail:<run>, written by the wait), so this names only the others
-        with db._conn() as conn:
-            own = {r[0].partition(":")[2] for r in conn.execute(
-                "SELECT dedupe_key FROM notifications WHERE state = 'open' AND dedupe_key LIKE 'fail:%'")}
-        timed_out = [r for r in timed_out if r["run_id"] not in own]
-    if timed_out:
-        one, first = len(timed_out) == 1, timed_out[0]["run_id"]
-        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "run": first if one else "",
-                    "title": "Review timed out" if one else f"{len(timed_out)} reviews timed out",
-                    "subject": db.run_name(first) if one else "", "count": len(timed_out),
-                    "body": "The time is over and nothing was posted. The video is kept: open the review, then tap Open it "
-                            "again."
-                            + ("" if one else "\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3])),
-                    "actions": [_reviews_action(db, first) if one else
-                                {"text": "🎬 Reviews", "callback_data": "creviews:"}]})
+                    "subject": db.run_name(first.run_id) if one else str(len(pending)),
+                    "run": first.run_id if one else "", "body": body, "count": len(pending),
+                    "alert": "Review ready · " + db.run_name_within(first.run_id, 23),
+                    "due": first_at,   # the panel's order: deadline first
+                    "actions": [_reviews_action(db, first.run_id, len(pending))]})
     return out
 
 
@@ -198,8 +171,8 @@ def _queue(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + "empty-queue", "section": notes.NEEDS, "emoji": "📭",
                     "title": "No topic is ready", "subject": "",
                     "body": e(unselectable) + " There is no video until one is.", "count": 1,
-                    # the button the reason names: Reviews for topics held by a timed-out review (review N2)
-                    "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
+                    # the button the reason names: Reviews for topics whose video stands under Older reviews (review N2)
+                    "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "under Older reviews" in unselectable
                                 else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
                     + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
     elif queued:
@@ -387,8 +360,8 @@ def _panel(db) -> bool:
 
 
 def _reviews_action(db, run_id: str, waiting: int = 1) -> dict[str, str]:
-    """Opens the review that closes first, in one tap (rc93)."""
-    return {"text": "🎬 Open the review" if waiting == 1 else f"🎬 Open the first of {waiting}",
+    """Opens the newest review, the one it was drawn for, in one tap (rc93)."""
+    return {"text": "🎬 Open the review" if waiting == 1 else f"🎬 Open the newest of {waiting}",
             "callback_data": f"rvshow:{db.run_key(run_id)}"}
 
 
@@ -467,10 +440,8 @@ def sync(db, now: float | None = None) -> dict[str, int]:
             "SELECT dedupe_key FROM notifications WHERE state = 'open' AND dedupe_key LIKE 'fail:%'")]
     for key in fails:
         run = db.get_run(key.partition(":")[2]) if key.partition(":")[2] else None
-        stale = getattr(db, "review_stale", None)   # QF-70: a stale review is still pending, and waits for Resend
-        if run and run.get("status") not in STOPPED + ("timeout", "publish_unknown") and not (
-                callable(stale) and stale(run["run_id"])):   # QF-187: an unanswered upload keeps its question
-            counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # a timed-out review waits for Resend
+        if run and run.get("status") not in STOPPED + ("publish_unknown",):   # QF-187: an unanswered upload keeps its question
+            counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # "Review timed out" of an earlier release too
     try:
         counts["resolved"] += resolve_events(db)
     except Exception as err:  # noqa: BLE001 - an event item left open is dismissed by hand, as before

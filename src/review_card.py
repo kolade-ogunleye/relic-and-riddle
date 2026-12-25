@@ -169,7 +169,8 @@ class Review:
     live: bool = False
     who: str = ""
     short: str = ""                      # its name in a few words ("Derinkuyu")
-    place: str = ""                      # "review 1 of 2"
+    place: str = ""                      # "review 1 of 2": its number, the newest is 1 (review_order)
+    first: str = ""                      # another one's time is over first: which, and when
     cost: str = ""
     refused: list[str] = field(default_factory=list)   # what the fact check refused in the last Edit text
     note: str = ""                       # what was asked for, on a new version
@@ -249,8 +250,9 @@ def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> 
     ev, posted, stop = r.evidence, r.posted, r.evidence.blockers
     again = {"text": "🎬 Open it again", "style": "primary", "callback_data": f"resend:{r.key}"}
     if late:
-        return Verdict(False, "⌛ Time is over. Nothing was posted.",
-                       ["The video is kept. Open it again and you can decide."], fix=again)
+        return Verdict(False, "🕘 This review is closed. Nothing was posted.",
+                       ["Open it again and you can decide."],
+                       fix={**again, "text": "🎬 Open again", "callback_data": f"v2.again:{r.key}"})
     if posted.get("error"):
         fix = ("“Open it again” writes the posts as this release does (no cost)."
                if posted.get(publishable.MADE_BEFORE_RELEASE) else "open it again (no cost).")
@@ -592,6 +594,8 @@ def card(r: Review, v: Verdict | None = None, *, lead: list[str] | None = None, 
         out.append(decision(r, v, lead)[0])
     elif v and not (under and v.ok):
         out.append(_said(v, v.more))
+    if r.first:
+        out.append(para("⏰ ", r.first))
     if r.note:
         out.append(para("🔄 ", bold("You asked for: "), r.note))
     out += [head(" · ".join(["What is said", *facts, f"{count} words"]))]

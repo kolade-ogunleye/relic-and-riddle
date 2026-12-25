@@ -25,7 +25,7 @@ from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UN
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config, today, topic_intake
+from . import anniversaries, config, review_order, today, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -230,7 +230,7 @@ HELP = help_text()
 STATUS_WORDS = {
     "producing": "being made", "pending_approval": "waiting for you", "approved": "approved",
     "published": "published", "simulated": "test run (not posted)", "rejected": "rejected",
-    "regenerate": "regenerated", "timeout": "review timed out", "failed": "failed",
+    "regenerate": "regenerated", "timeout": "closed, not decided", "failed": "failed",
     "timed_out": "stopped at its deadline", "waiting_research": "waited for Wikimedia, not made",
     "cancelled": "cancelled by operator", "publish_unknown": "not sure it posted", "scheduled": "scheduled to post",
 }
@@ -759,7 +759,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
                "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
-               "rvshow": "Open the review", "v2.wake": "Show Approve again", "np": "Notifications page", "nall": "Dismiss all info",
+               "rvshow": "Open the review", "v2.wake": "Show Approve again", "v2.again": "Open a closed review again",
+               "v2.older": "Older reviews", "np": "Notifications page", "nall": "Dismiss all info",
                "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
                # rc86 A4: what was typed to the review panel, by what it was for (never its words)
                "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note"}
@@ -1577,23 +1578,33 @@ def schedule_state(db: PipelineDatabase, next_run: Optional[str]) -> tuple[str, 
     return "▶️ Schedule active", next_run or "not scheduled"
 
 
-def reviews_waiting(db: PipelineDatabase) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(pending, timed_out): every review waiting for your decision, the one count the dashboard's 🎬 Reviews (N), the
-    Reviews screen and Status share (D-03: Status said "Waiting for your review: 0" beside "Reviews (1)"). A review
-    whose window passed (timed out, QF-70) still waits for Resend or Reject; the two lists never share a run."""
-    pending = db.list_pending_approvals()
-    timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
-    return pending, timed_out
+def reviews_waiting(db: PipelineDatabase) -> list[dict[str, Any]]:
+    """Every review waiting for your decision, the newest first: the one count the dashboard's 🎬 Reviews (N), the Reviews
+    screen and Status share (D-03: Status said "Waiting for your review: 0" beside "Reviews (1)"). One that closed
+    undecided is not among them: older_reviews."""
+    return db.list_pending_approvals()
 
 
 def reviews_waiting_count(db: PipelineDatabase) -> int:
-    """len(pending) + len(timed_out) of reviews_waiting, counted by the same queries (db.count_reviews_waiting) without
-    reading a script: the renderer's D-13 check asks it every few seconds while home is shown."""
+    """len(reviews_waiting), counted without reading a script (db.count_reviews_waiting): the renderer's D-13 check asks
+    it every few seconds while home is shown."""
     count = getattr(db, "count_reviews_waiting", None)
-    if callable(count):
-        return int(count())
-    pending, timed_out = reviews_waiting(db)
-    return len(pending) + len(timed_out)
+    return int(count()) if callable(count) else len(reviews_waiting(db))
+
+
+def older_reviews(db: PipelineDatabase) -> tuple[str, list]:
+    """Older reviews (rc93): those that closed undecided in the last week, each with its one button."""
+    from .db import TIMEOUT_HOLD_DAYS
+    rows = db.timed_out_reviews()
+    back = [[{"text": "← Reviews", "callback_data": "creviews:"}, HOME]]
+    if not rows:
+        return "🕘 <b>Older reviews</b>\n\nNone: every review of the last week was decided or still waits.", back
+    lines = ["🕘 <b>Older reviews</b>", "They closed without your decision and nothing was posted. Open one again and you can "
+             f"decide it; after {TIMEOUT_HOLD_DAYS} days it goes, and its topic can be made anew.", ""]
+    for r in rows:
+        lines.append(f"• {html.escape(db.run_label(r['run_id']))} · closed {show_time(r['updated_at'], '%a %d %b %H:%M')}")
+    return "\n".join(lines), [[{"text": f"🎬 Open again · {db.run_name_within(r['run_id'], 13)}",
+                                "callback_data": f"v2.again:{db.run_key(r['run_id'])}"}] for r in rows] + back
 
 
 # The message rules (message_table) whose open message is something wrong; 1 to 3 wait for a decision, 9 is today's line
@@ -1644,14 +1655,13 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
             lines.append(f"• Next topic: <b>{serial}. {e(nxt['title'])}</b>")
     except Exception:
         pass
-    pending, timed_out = reviews_waiting(db)
-    waiting = [(p, "") for p in pending] + [(r, " · timed out") for r in timed_out]
+    waiting = reviews_waiting(db)
     lines.append(f"• Waiting for your review: {len(waiting)}")
     from .review_evidence import MADE_BEFORE_NOTE, made_before_release
-    for p, note in waiting[:3]:
+    for p in waiting[:3]:
         # r5: a card an earlier release wrote says so here too, as its card does
         stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, p["run_id"]) else ""
-        lines.append(f"   ◦ {e(db.run_label(p['run_id']))}{note}{stale}")
+        lines.append(f"   ◦ {e(db.run_label(p['run_id']))}{stale}")
     if len(waiting) > 3:  # every capped list says so (review, 2026-10-25: 6 waiting, 3 listed)
         lines.append(f"   <i>…and {len(waiting) - 3} more in Reviews</i>")
     upcoming = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still counts
@@ -2973,7 +2983,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     queued = [t for t in topics if t.get("status") == "queued"]
     states = intakes(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
     holds = db.topic_holds()   # queued topics production will not pick now, and why
-    pending, timed_out = reviews_waiting(db)
+    pending = reviews_waiting(db)
     try:
         from . import improve
         waiting_proposals = [p for p in improve.proposals(db) if p["status"] == "ready"]
@@ -2996,9 +3006,6 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         needs.append(f"🎬 <b>{len(pending)} review{'s' if len(pending) != 1 else ''} waiting</b>\n"
                      + "\n".join(f"  • {e(db.run_label(p['run_id']))}" for p in pending[:3])
                      + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else ""))
-    if timed_out:  # their topics wait for this decision instead of being made again
-        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · open it from Reviews to decide it\n"
-                     + "\n".join(f"  • {e(db.run_label(r['run_id']))}" for r in timed_out[:2]))
     if waiting_proposals:
         needs.append(f"🧭 <b>{len(waiting_proposals)} improvement proposal(s)</b> — /improve")
     if account_problems:
@@ -3093,7 +3100,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     elif digest_error:
         lines.append(f"📰 {digest_error}")
 
-    waiting_reviews = len(pending) + len(timed_out)  # timed-out reviews are decisions waiting too
+    waiting_reviews = len(pending)
     row1 = []  # what waits for a decision; Reviews itself is counted on its own button below
     if waiting_proposals and not clean:
         row1.append({"text": f"🧭 Proposals ({len(waiting_proposals)})", "callback_data": "cimprove:"})
@@ -3137,9 +3144,10 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     # uploads under Pictures, accounts, jobs, alerts and the digest under Status.
     from .telegram_ui import counted
     reviews_btn = {"text": "🎬 Reviews", "callback_data": "creviews:"}
-    if waiting_reviews:   # rc93: the one that closes first opens in one tap
+    if waiting_reviews:   # rc93: the newest opens in one tap, and it is the one this was drawn for
         reviews_btn = {"text": "🎬 Open the review (1)" if waiting_reviews == 1 else
-                       f"🎬 Open the first ({waiting_reviews})", "callback_data": "rvshow:"}
+                       f"🎬 Open the newest ({waiting_reviews})",
+                       "callback_data": f"rvshow:{db.run_key(review_order.reviews(db)[0].run_id)}"}
     if waiting_reviews:  # what needs you leads: Reviews heads the first row while any wait
         row1.insert(0, reviews_btn)
         buttons = [row1]
@@ -3193,7 +3201,7 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
 
 
 STALE_WORDS = {"regenerate": "sent back to Regenerate; its new version never started", "rejected": "its last run was rejected",
-               "failed": "its last run failed", "cancelled": "its last run was cancelled", "timeout": "its review timed out"}
+               "failed": "its last run failed", "cancelled": "its last run was cancelled", "timeout": "its review closed undecided"}
 
 
 RESEARCH_WAIT = "research-wait"   # rc89: the item of a run, or a batch, a Wikimedia hold keeps from being made
@@ -4740,44 +4748,50 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = improve.improve_text(db)
             return text, buttons + [[HOME]]
         if command in ("reviews", "creviews"):  # typed /reviews opens the same panel as the dashboard button
-            pending, timed_out = reviews_waiting(db)
-            candidates = post_candidates(db)
-            if not pending and not timed_out and not candidates:
+            pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.timed_out_reviews())
+            older = [[{"text": f"🕘 Older reviews ({closed})", "callback_data": "v2.older:"}]] if closed else []
+            if not pending and not candidates:
                 # Not a dead end (QF-154): what stopped after rendering, and dry runs past the window, are named
                 lines, buttons = reviews_pointers(db, [])
-                return "\n".join(["No reviews are waiting."] + lines), buttons + [[HISTORY_BUTTON], [HOME]]
-            if not pending and not timed_out:
+                return "\n".join(["No reviews are waiting."] + lines), buttons + older + [[HISTORY_BUTTON], [HOME]]
+            if not pending:
                 lines = ["🚀 <b>Post candidates</b> · finished dry runs of the last two days; each asks you to confirm.", ""]
                 buttons = []
                 for n, r in enumerate(candidates, 1):
                     lines.append(f"{n}. {html.escape(finish_label(db, r))}")   # ordered by finish (QF-156)
                     buttons.append([{"text": f"🚀 Post for real ({n})", "callback_data": f"postreal:{db.run_key(r['run_id'])}"}])
                 more, more_buttons = reviews_pointers(db, candidates)   # the same trailing pointers (QF-154)
-                return "\n".join(lines + more), buttons + more_buttons + [[HISTORY_BUTTON], [HOME]]
+                return "\n".join(lines + more), buttons + more_buttons + older + [[HISTORY_BUTTON], [HOME]]
             # One numbered list, five to a page, a number button each (operator, 2026-10-25: every review is
             # listed; the list stopped at five and the buttons carried names cut to fit).
-            items = [("waiting", p["run_id"]) for p in pending] + [("timed_out", r["run_id"]) for r in timed_out]
+            items = review_order.reviews(db)
+            if command == "reviews" and args.strip().isdigit():   # typed: the review with this number, named before it opens
+                asked = next((w for w in items if w.number == int(args)), None)
+                if asked:
+                    return (f"🎬 <b>Review {asked.number} of {len(items)}</b>\n{html.escape(db.run_label(asked.run_id))}",
+                            [[{"text": f"🎬 Open {db.run_name_within(asked.run_id, 20)}", "style": "primary",
+                               "callback_data": f"rvshow:{db.run_key(asked.run_id)}"}],
+                             [{"text": "📜 All reviews", "callback_data": "creviews:"}, HOME]])
+                args = ""
             pages = max(1, (len(items) + LIST_PAGE - 1) // LIST_PAGE)
             page = max(0, min(int(args) if args.strip().isdigit() else 0, pages - 1))
             shown = items[page * LIST_PAGE:(page + 1) * LIST_PAGE]
             lines = [f"🎬 <b>Reviews waiting</b> · {len(items)}" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
-                     "Tap a number to open that video for review."]
-            section = None
-            for n, (kind, run_id) in enumerate(shown, page * LIST_PAGE + 1):
-                if kind != section:
-                    section = kind
-                    if kind == "timed_out":  # its topic waits for this decision (TIMEOUT_HOLD_DAYS)
-                        lines += ["", "⌛ <b>Time is over</b> · its topic waits for you: open it, then tap Open it "
-                                  "again to decide"]
-                    else:
-                        lines.append("")
+                     "Tap a number to open that video for review. The newest is 1."]
+            if first := review_order.closes_first(db, items):
+                lines.append(f"⏰ {html.escape(first)}")
+            lines.append("")
+            for w in shown:
+                run_id = w.run_id
                 from .review_evidence import MADE_BEFORE_NOTE, made_before_release
                 stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, run_id) else ""   # r5: as its card says
-                lines.append(f"{n}. {html.escape(db.run_label(run_id))}{stale}")
-            buttons = number_buttons([f"rvshow:{db.run_key(run_id)}" for _, run_id in shown], page * LIST_PAGE + 1)
+                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{stale}")
+            buttons = number_buttons([f"rvshow:{db.run_key(w.run_id)}" for w in shown], page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
-                    + [[HISTORY_BUTTON], [HOME]])
+                    + older + [[HISTORY_BUTTON], [HOME]])
+        if command == "v2.older":
+            return older_reviews(db)
         if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
             record, reason = _digest_record(db)
             from . import improve

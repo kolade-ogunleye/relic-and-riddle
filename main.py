@@ -2172,26 +2172,8 @@ class PipelineCoordinator:
         return f"🧪 <b>Simulated Publish Complete</b> for {html.escape(self.db.run_label(run_id))}. Nothing was posted."
 
     def _approval_window(self) -> int:
-        """How long a review card stays open: with scheduled posting, until 20 minutes before the next
-        free Reel slot (an approval then still makes that slot), between the configured timeout and 24 h."""
-        from src.config import APPROVAL_TIMEOUT_SECONDS
-        if not POST_SCHEDULING:
-            return APPROVAL_TIMEOUT_SECONDS
-        now = datetime.now(timezone.utc)
-        try:
-            slot = post_schedule.next_reel_slot(now, self._booked_reel_days())
-        except ValueError:   # an unreadable booking: the card says it holds (publishable.schedule); default window
-            return APPROVAL_TIMEOUT_SECONDS
-        until_slot = (slot - now).total_seconds() - 20 * 60
-        # ...and never into the next daily run, which needs the production lock this wait holds.
-        from zoneinfo import ZoneInfo
-        hour, minute = (int(x) for x in DAILY_RUN_TIME.split(":"))
-        local = now.astimezone(ZoneInfo(TIMEZONE))
-        next_daily = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if next_daily <= local:
-            next_daily += timedelta(days=1)
-        until_daily = (next_daily - local).total_seconds() - 10 * 60
-        return int(max(APPROVAL_TIMEOUT_SECONDS, min(until_slot, until_daily, 24 * 3600)))
+        """How many seconds a review that arrives now stays open."""
+        return post_schedule.review_seconds(datetime.now(timezone.utc))
 
     EDITABLE_FIELDS = ("caption", "title", "first_comment", "carousel_caption")
 
@@ -9300,7 +9282,7 @@ BATCH_STOPS = {   # outcomes no next topic would get past: the batch stops and s
     "held": "no licensed voice is available (its item says why)",
     "paused": "the Reel is not in VIDEO_FORMATS",
     "cancelled": "its episode was cancelled",
-    "timeout": "its episode's review timed out without a decision",
+    "timeout": "its episode's review closed without a decision",
     "pending_approval": "its episode's review card could not be delivered",
 }
 BATCH_WAITS = (None, "", "pending", "regenerate", "handed_off")   # no outcome yet: the review or its new version
@@ -10524,10 +10506,10 @@ def _day_matter(also: Sequence[str] = ()) -> str:
 
 def say_queue_empty(bot, result: dict[str, Any]) -> None:
     """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
-    if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
+    if "under Older reviews" in str(result.get("detail", "")):  # held, not exhausted
         # UI-01g: one item, whichever day it is said again
-        notifications.say(bot.notify, "⌛ <b>No video today</b>\n\nEvery topic that is left waits for a review whose "
-                          "time ran out. Send that review again, or reject it.",
+        notifications.say(bot.notify, "⌛ <b>No video today</b>\n\nEvery topic that is left has a video under Older "
+                          "reviews. Open one of them again, or add topics.",
                           buttons=[{"text": "🎬 Reviews", "callback_data": "creviews:"}], group="needs",
                           key="run-skipped", replace=True, matter=_day_matter())
     else:

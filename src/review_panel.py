@@ -45,16 +45,19 @@ import re
 import secrets
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import config, publishable, review_card
+from . import config, publishable, review_card, review_order
 from .credits import sha256_file
 from .review_card import bold, para, quote
 from .review_evidence import ReviewEvidence
 
 log = logging.getLogger(__name__)
 
+REMINDED = "review-reminded:"        # setting, for each run: the delivery whose closing was rung
+CLOSING = "v2-review-closing"       # setting: the line that says a review closes, and the button that opens that review
 OPEN = "v2-review"                  # setting: the open review (which run, its messages, its page)
 STATE = "review-panel"              # telegram_state namespace: each delivered review's record (files, file ids)
 HANDLES = "review-media-handle"     # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
@@ -72,10 +75,10 @@ INPUT = "rvin"                      # the review's name in the bot's one armed i
 FULL_CAPTION_KEY = "review-full-caption"   # the message Edit text's 📄 Full caption sent
 EDIT_FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
 EDIT_BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
-APPROVE, UNDO, LABEL, WAKE = "v2.ok", "v2.undo", "v2.off", "v2.wake"
-REVIEW_ACTIONS = {APPROVE, UNDO, LABEL, WAKE, "rvp", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
+APPROVE, UNDO, LABEL, WAKE, AGAIN = "v2.ok", "v2.undo", "v2.off", "v2.wake", "v2.again"
+REVIEW_ACTIONS = {APPROVE, UNDO, LABEL, WAKE, AGAIN, "rvp", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                   "rvshow", "rvua", "rvx", "rvf"}
-OPENERS = {"rvshow", "rvp"}
+OPENERS = {"rvshow", "rvp", AGAIN}
 DECISION_CONTROLS = {APPROVE, UNDO, WAKE, "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
 COPY_LIMIT = 256                    # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 APPROVE_STILL_SECONDS = 3.0         # Approve counts on a card that has stood still this long
@@ -388,17 +391,9 @@ class ReviewPanel:
                          "UPDATE SET value=excluded.value, updated_at=excluded.updated_at", (OPEN, value))
 
     def waiting(self) -> list[str]:
-        """The reviews that wait for a decision, soonest-closing first."""
-        def closes(run_id: str) -> tuple:
-            approval = self.db.get_approval(run_id) or {}
-            try:
-                at = float(approval.get("expires_at"))
-            except (TypeError, ValueError):
-                at = float("inf")
-            return at, str(approval.get("created_at") or ""), run_id
-        runs = [p["run_id"] for p in self.db.list_pending_approvals()
-                if (self.db.get_run(p["run_id"]) or {}).get("status") == "pending_approval"]
-        return sorted(runs, key=closes)
+        """The reviews that can be decided now, the newest first (review_order)."""
+        return [w.run_id for w in review_order.reviews(self.db)
+                if (self.db.get_run(w.run_id) or {}).get("status") == "pending_approval"]
 
     def decided(self, view: dict[str, Any]) -> str | None:
         """The decision this view shows: the one on record for its run, whoever took it. None while it waits."""
@@ -406,7 +401,7 @@ class ReviewPanel:
         return decision if decision in SAID else None
 
     def late(self, run_id: str) -> bool:
-        """Its time is over without a decision."""
+        """It closed without a decision."""
         stale = getattr(self.db, "review_stale", None)
         decision = (self.db.get_approval(run_id) or {}).get("decision")
         return decision == "timeout" or (decision == "pending" and callable(stale) and bool(stale(run_id)))
@@ -520,7 +515,8 @@ class ReviewPanel:
         run = self.db.get_run(run_id) or {}
         payload = run.get("script_payload") or {}
         evidence = ReviewEvidence.load(self.db, run_id, run)
-        waiting = self.waiting()
+        order = review_order.reviews(self.db)
+        number = next((w.number for w in order if w.run_id == run_id), None)
         refused: list[str] = []
         from . import edit_refusal
         if claims := edit_refusal.load(run, (self.db.get_approval(run_id) or {}).get("revision")):
@@ -534,7 +530,9 @@ class ReviewPanel:
             record=self.record(run_id) or {}, run_dir=Path(master).parent if master else None,
             live=posted.get("posting") != "dry_run",
             who=review_card.plain_text(first_line(self.bot.bot_token, not runs_are_dry(self.db))),
-            place=f"review {waiting.index(run_id) + 1} of {len(waiting)}" if run_id in waiting and len(waiting) > 1 else "",
+            place=f"review {number} of {len(order)}" if number and len(order) > 1 else "",
+            first="" if (soonest := review_order.soonest(order)) and soonest.run_id == run_id else
+            review_order.closes_first(self.db, order),
             cost=format_run_cost_line(self.db, run_id), refused=refused,
             note=str(self.db.get_setting("regenerating:" + run_id) or ""))
 
@@ -588,10 +586,8 @@ class ReviewPanel:
         key, notice = r.key, str(view.get("notice") or "")
         view["approve"] = False
         waiting = self.waiting()
-        after = [w for w in waiting if w != r.run_id]
-        if r.run_id in waiting:   # Next goes round, soonest first from here
-            at = waiting.index(r.run_id)
-            after = waiting[at + 1:] + waiting[:at]
+        at = waiting.index(r.run_id) if r.run_id in waiting else -1
+        after = waiting[at + 1:] + waiting[:max(at, 0)]   # Next goes round, by the numbers
         last = [{"text": f"Next: {self.db.run_name_within(after[0], 20)} ▶",
                  "callback_data": f"rvshow:{self.db.run_key(after[0])}"} if after else
                 {"text": "📜 All reviews", "callback_data": "creviews:"}, HOME]
@@ -622,7 +618,7 @@ class ReviewPanel:
         whole = [] if view.get("video") else review_card.card(r, v, notice=notice)
         if self.late(r.run_id):
             return own, whole, [[v.fix], [{"text": "📋 Queue", "callback_data": "qrefresh:"}],
-                            [dead("⌛ Time is over")], last]
+                            [dead("🕘 Closed")], last]
         top = [{"text": "✏️ Edit text", "callback_data": f"rve:{key}"}]
         if r.posted.get("carousel_at_slot") and not r.posted.get("carousel_held") and not view.get("preview"):
             top.append({"text": "🖼 Preview carousel", "callback_data": f"rvx:{key}"})   # drawn on demand (QF-81)
@@ -1876,8 +1872,12 @@ class ReviewPanel:
         self.redraw_decided(run_id)   # its card: the booked time, and Undo until near it
 
     def remind(self, run_id: str, closes: float) -> None:
-        """Half an hour into the wait: the reviews item rings once more, "⏰ Review closes 16:40 · Petra" (design
-        §6.5: the reminder message is retired)."""
+        """An hour before it closes undecided: the reviews item rings once more, "⏰ Review closes 16:40 · Petra". Once for
+        a delivery, whichever process asks and however often."""
+        revision = str((self.db.get_approval(run_id) or {}).get("revision"))
+        if self.db.get_setting(REMINDED + run_id) == revision:
+            return
+        self.db.set_setting(REMINDED + run_id, revision)
         from . import notice_conditions
         from .local_time import show
         notice_conditions.sync(self.db)
@@ -1886,6 +1886,8 @@ class ReviewPanel:
         with self.db._conn() as conn:
             conn.execute("UPDATE notifications SET push_pending = 1, alert = ? WHERE dedupe_key = ? AND state = 'open'",
                          (line, notice_conditions.PREFIX + "reviews"))   # the alert keeps its ⏰ (design §9)
+        self.db.set_setting(CLOSING, json.dumps({"line": line, "button": {
+            "text": "🎬 Open the review", "callback_data": f"rvshow:{self.db.run_key(run_id)}"}}))   # not the newest: this one
         self._kick()
 
     def claimed(self, run_id: str) -> None:
@@ -2012,7 +2014,24 @@ class ReviewPanel:
             opened = False
         self.bot._item_outcome(opened, "" if opened else "the review was not opened; try again")
         self.bot._answer_callback(cq_id, "" if opened else "The review was not opened: Telegram did not take it. Try again.")
+        if action == AGAIN and opened and self.late(run_id):
+            self._bring_back(run_id, command_handler)
         return None
+
+    def _bring_back(self, run_id: str, command_handler) -> None:
+        """A closed review opened again: its video is there at once, and its checks run anew (main.request_approval);
+        then the same card has its Approve (deliver)."""
+        if command_handler is None:
+            self.say("It can be opened again while the bot is running.")
+            return
+        self.say("⏳ Its checks run once more. Then you can decide here.")
+        try:
+            reply = command_handler("resend", self.db.run_key(run_id))
+        except Exception as e:  # noqa: BLE001 - said on the card, where it was asked
+            log.warning("The review of %s could not be opened again: %s", run_id, e)
+            reply = f"It was not opened again: {e}"
+        if self.late(run_id) and self.view().get("run") == run_id and not str(reply).startswith("📨"):
+            self.say(review_card.plain_text(reply[0] if isinstance(reply, tuple) else reply))
 
     @_serial
     def _tap(self, cq: dict[str, Any], command_handler=None) -> str | None:
@@ -2100,7 +2119,7 @@ class ReviewPanel:
             return "Drawing the carousel preview", None
         if action in ("rvr", "rvg"):
             if self.late(run_id):
-                return "Its time is over. Open it again first. Nothing was done.", None
+                return "This review is closed. Tap Open again first. Nothing was done.", None
             if action == "rvg" and (refused := self._no_more_versions(view, run_id)):
                 return refused, None
             view.update(face="reject" if action == "rvr" else "regen", face_until=self.clock() + REASON_SECONDS,
@@ -2123,7 +2142,7 @@ class ReviewPanel:
             return self._undo_item(run_id, command_handler), None
         if action == "rve":
             if self.late(run_id):
-                return "Its time is over. Open it again first. Nothing was done.", None
+                return "This review is closed. Tap Open again first. Nothing was done.", None
             view.update(face="edit", prompt=secrets.token_urlsafe(6), notice=None)
             self._arm(view, user, INPUT_SECONDS)
             return ("Send the new caption as a message" if self.draw(view) else "Could not open the text page."), None
@@ -2254,17 +2273,14 @@ class ReviewPanel:
         returns the answer: _tap runs it once the locks are released."""
         from . import notifications as notes
         from .local_time import show
-        from .telegram_bot import APPROVAL_TIMEOUT_SECONDS, undo_minutes
+        from .telegram_bot import undo_minutes
         from .telegram_state import get, put
         if not run_id:
             return "That review is not known. Nothing was undone."
         approval = self.db.get_approval(run_id) or {}
         decision = approval.get("decision")
-        sizer = getattr(self.bot, "approval_window", None)
-        try:
-            window = float(sizer()) if callable(sizer) else float(APPROVAL_TIMEOUT_SECONDS)
-        except Exception:  # noqa: BLE001 - sized as a review without the coordinator's slot rules
-            window = float(APPROVAL_TIMEOUT_SECONDS)
+        from .post_schedule import review_seconds
+        window = review_seconds(datetime.now(UTC))
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             reopened = decision in ("approved", "rejected") and undo_minutes() > 0 and self.db.undo_review_decision(

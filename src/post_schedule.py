@@ -68,6 +68,29 @@ def next_reel_slot(now: datetime, taken_days: Iterable[Any] = ()) -> datetime:
         day += timedelta(days=1)
 
 
+# ------------------------------------------------------------------ until when a review can be decided
+REVIEW_LEAD = timedelta(minutes=30)      # an approval on the last minute still makes the slot, its Undo time included
+REVIEW_SAME_DAY = timedelta(hours=4)     # a review that comes later than this before the day's last slot is for tomorrow
+REVIEW_LEAST = timedelta(hours=3)        # never less to decide in
+
+
+def review_closes(now: datetime) -> datetime:
+    """When a review that arrives now closes (operator, 2026-12-25): half an hour before the day's last Reel slot, or, when
+    it comes within four hours of that, before the next day's first; never in less than three hours. The slots are those of
+    the settings, in the audience's zone, whether a day holds one Reel or two and whatever is booked at a time of its own.
+    An open review never holds up a daily run: its worker hands the wait over (main.review_hand_off_at)."""
+    day = now.astimezone(tz()).date()
+    slots = [day_slots(day)[-1], *(slot for n in (1, 2) for slot in day_slots(day + timedelta(days=n)))]
+    if now > slots[0] - REVIEW_SAME_DAY:
+        slots.pop(0)
+    return next(slot - REVIEW_LEAD for slot in slots if slot - REVIEW_LEAD - now >= REVIEW_LEAST)
+
+
+def review_seconds(now: datetime) -> int:
+    """The same as seconds from now."""
+    return int((review_closes(now) - now).total_seconds())
+
+
 def tiktok_time(reel_slot: datetime) -> datetime:
     """The TikTok cross-post's slot: TIKTOK_OFFSET_MINUTES after its Reel (config keeps it on the Reel's day)."""
     return reel_slot + timedelta(minutes=config.TIKTOK_OFFSET_MINUTES)

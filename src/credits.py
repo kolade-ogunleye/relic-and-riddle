@@ -924,7 +924,7 @@ def _sheet_number(record: dict[str, Any], cache: dict | None = None) -> int | No
         if topic not in cache:
             topic_dir = Path(ASSETS_DIR) / topic
             try:
-                shown = sheet_order(topic_dir, load_credits(topic_dir)["images"]) if topic_dir.is_dir() else []
+                shown = set_rows(topic_dir, load_credits(topic_dir)) if topic_dir.is_dir() else []
                 cache[topic] = [str(i.get("file")) for i in shown if (topic_dir / str(i.get("file"))).is_file()]
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 cache[topic] = []
@@ -2080,7 +2080,22 @@ def sheet_order(topic_dir: Path, images: List[Dict[str, Any]],
     present = [dict(c) for c in images if c.get("file") and (topic_dir / c["file"]).exists()]
     for c in present:
         c["_tier"] = tier(c)
-    return sorted(present, key=lambda c: (TIER_ORDER.index(c["_tier"]), -_relevance(c))) or images
+
+    def place(c):   # as the check sees it: a picture you keep stays where it stood
+        return TIER_ORDER.index(tier({k: v for k, v in c.items() if k != "operator_keep"})), -_relevance(c)
+    return sorted(present, key=place) or images
+
+
+def set_rows(topic_dir: Path, data: Dict[str, Any], ordered: bool = True) -> List[Dict[str, Any]]:
+    """The set's pictures and those switched off, each in its place: what the numbers of a topic's page, of /photos N and
+    of a check's words ("photo 3, …") all count (picture_set). `ordered` False: as they are stored, not by number."""
+    rows = list(_present_images(topic_dir, data.get("images") or []))
+    inside = {r["file"] for r in rows}
+    off = [r for r in data.get("rejected_by_review") or [] if isinstance(r, dict) and r.get("operator_off") is True
+           and r.get("file") not in inside]
+    for row in sorted(_present_images(topic_dir, off), key=lambda r: r.get("operator_place") or 0):
+        rows.insert(min(int(row.get("operator_place") or 0), len(rows)), row)
+    return sheet_order(topic_dir, rows) if ordered else rows
 
 
 def write_contact_sheet(
@@ -2245,7 +2260,7 @@ def _photo_files(topic_dir, name):
 def _photo_selection(topic_dir: Path, numbers: list[int], revision: str):
     from .telegram_images import review_digest
     credits = load_credits(topic_dir, include_missing=True)
-    shown = sheet_order(topic_dir, _present_images(topic_dir, credits["images"]))
+    shown = set_rows(topic_dir, credits)
     if not revision or revision != review_digest(topic_dir, shown):
         raise StalePhotoSelection(STALE_PHOTOS)
     if not numbers or any(not 1 <= n <= len(shown) for n in numbers):
@@ -2253,7 +2268,10 @@ def _photo_selection(topic_dir: Path, numbers: list[int], revision: str):
     files = [_photo_path(topic_dir, row["file"]) for row in shown]
     if len(set(files)) != len(files):
         raise ValueError("Two tiles refer to the same file. Check the photo set before editing.")
-    return credits, {files[n - 1].name for n in numbers}
+    chosen, inside = {files[n - 1].name for n in numbers}, {row.get("file") for row in credits["images"]}
+    if off := [n for n in sorted(set(numbers)) if files[n - 1].name not in inside]:
+        raise ValueError(f"Not in use: {', '.join(map(str, off))}. Switch it on on the page of the topic's pictures.")
+    return credits, chosen
 
 
 def _pool_fingerprint(topic_dir, credits):

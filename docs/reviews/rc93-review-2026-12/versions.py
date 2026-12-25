@@ -95,7 +95,7 @@ def press(b, words):
     mid = shown(b)
     data = next((x["callback_data"] for row in b.chat.rows(mid) for x in row if words in x["text"]
                  and x["callback_data"] != "v2.label:"), None)
-    assert data, (words, [[x["text"] for x in row] for row in b.chat.rows(mid)])
+    assert data, (words, [[x["text"] for x in row] for row in b.chat.rows(mid)], b.chat.messages[mid].get("caption"))
     return b.tap(data, mid)
 
 

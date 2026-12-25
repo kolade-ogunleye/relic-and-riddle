@@ -32,7 +32,6 @@ from .telegram_images import topic_ref as photo_topic_ref
 from . import config
 from .review_evidence import ReviewEvidence, read_gate, valid_gate
 from .config import (
-    APPROVAL_TIMEOUT_SECONDS,
     TELEGRAM_APPROVER_IDS,
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_CHAT_ID,
@@ -132,6 +131,7 @@ JOB_TAPS = {"jobcancel", "jobok", "jobkeep"}
 # A review whose delivery failed (the "Review not delivered" Needs-you item with Resend is open): no wait follows a card
 # that is not in the chat, so there is no reminder and no "timed out" for it (QF-191/192 round 2, lander F4)
 UNDELIVERED = "undelivered"
+REMIND_AT_LEAST = 5 * 60   # a reminder this close to the end would come too late to use
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).
@@ -341,7 +341,8 @@ def _reviews_shown(buttons) -> int | None:
     has no Reviews button (D-13)."""
     for row in buttons or []:
         for b in row or []:
-            if isinstance(b, dict) and b.get("callback_data") in ("creviews:", "rvshow:"):
+            if isinstance(b, dict) and (
+                    b.get("callback_data") == "creviews:" or str(b.get("callback_data")).startswith("rvshow:")):
                 found = re.search(r"\((\d+)\)\s*$", str(b.get("text") or ""))
                 return int(found.group(1)) if found else 0
     return None
@@ -4733,16 +4734,13 @@ class TelegramApprovalBot:
         return True
 
     def timeout_notice(self, run_id: str) -> None:
-        """Says that a review's time ran out without a decision (from the wait, and from the stale sweep), with the
-        button that opens it: its page says the same and opens it again. It resolves itself once decided or opened again
-        (notice_conditions.sync)."""
+        """A review closed undecided (from the wait, and from the stale sweep): one line in What happened, nothing to do
+        and nothing that rings. It stands under Older reviews, where it can be opened again."""
         from . import notifications as notes
-        key = self.db.run_key(run_id)
-        button = {"text": "🎬 Open the review", "callback_data": f"rvshow:{key}"}
-        notes.say(self.notify, f"⏰ <b>Review timed out</b> · {html.escape(self.db.run_label(run_id))}\n\n"
-                  "Its time is over and nothing was posted. The video is kept: open the review, then tap Open it again.",
-                  group="needs", key=f"fail:{run_id}", run=run_id, replace=True, subject=self.db.run_label(run_id),
-                  buttons=[button], actions=[button, {"text": "Details", "callback_data": f"chist:{key}"}])
+        notes.say(self.notify, f"🕘 <b>Review closed, not decided</b> · {html.escape(self.db.run_label(run_id))}\n\n"
+                  "Nothing was posted. Its video stands under Older reviews for a week.",
+                  group="info", key=f"review-closed:{run_id}", run=run_id, replace=True, subject=self.db.run_label(run_id),
+                  silent=True)
 
     def _went_stale(self, run_id: str, revision: int | None = None) -> bool:
         """The review's window passed undecided: marked stale, still pending (QF-70: db.mark_review_stale), only the
@@ -6673,19 +6671,21 @@ class TelegramApprovalBot:
             work, resource=f"{action}:{target}", navigation=(message_id, is_media, revision), late=late)
 
     def wait_for_decision(self, run_id: str, timeout_seconds: Optional[int] = None, poll_interval: int = 5,
-                          reminder_after: int = 1800, window: Optional[Callable[[], int]] = None,
+                          remind_before: int = 3600, window: Optional[Callable[[], int]] = None,
                           hand_off_at: float | None = None) -> str:
         """Returns 'approved', 'rejected', 'regenerate', or 'timeout'. Never auto-approves. One reminder
-        after `reminder_after` seconds when the window is long enough; on timeout, a Resend button.
+        `remind_before` seconds before it closes, once for a delivery whatever restarts between.
         'timeout' is this wait's outcome, never a decision (QF-70): the review stays pending and goes stale
         (db.mark_review_stale), its render kept and its topic queued; a wait on a review already stale returns
         'timeout' at once (a resumed wait never opens a new window on a card nobody re-sent).
         The wait keeps the card's own window (QF-70 review 1): a wait resumed after a restart ends when the card it
-        follows closes (approvals.expires_at, which taps are checked against), and its reminder comes at the card's
-        own reminder time; it never opens a fresh window from the restart. `hand_off_at` (epoch seconds): the
+        follows closes (approvals.expires_at, which taps are checked against); it never opens a fresh window from the
+        restart. `hand_off_at` (epoch seconds): the
         production worker gives the wait to the daemon then if the review is still undecided (HANDED_OFF), so the
         daily run that needs the worker's run lock is never skipped by an open review (operator, 2026-11-16)."""
-        timeout_seconds = timeout_seconds or APPROVAL_TIMEOUT_SECONDS
+        if not timeout_seconds:
+            from .post_schedule import review_seconds
+            timeout_seconds = review_seconds(datetime.now(UTC))
         stale = getattr(self.db, "review_stale", None)
         if callable(stale) and stale(run_id):
             decided = (self.db.get_approval(run_id) or {}).get("decision")
@@ -6698,107 +6698,77 @@ class TelegramApprovalBot:
         log.info("Awaiting human decision for %s (timeout %ss)...", run_id, timeout_seconds)
         started = time.monotonic()
         deadline = started + timeout_seconds
-        reminded = timeout_seconds < reminder_after + 600  # no reminder for a short window
         card = self.db.get_approval(run_id) or {}
         if card.get("decided_by") != "undone":   # an Undo's own time is followed below, as before
             try:   # the card closes when its expires_at says (a resumed wait: the card delivered before the restart)
                 deadline = min(deadline, started + float(card["expires_at"]) - time.time())
             except (KeyError, TypeError, ValueError):
                 pass
-        try:   # its reminder is due at the card's delivery + reminder_after, not the restart's
-            delivered_at = datetime.fromisoformat(str(card.get("created_at")))
-            if delivered_at.tzinfo is None:
-                delivered_at = delivered_at.replace(tzinfo=UTC)
-            open_for = max(0.0, (datetime.now(UTC) - delivered_at).total_seconds())
-            started -= min(open_for, max(0.0, timeout_seconds))
-            if open_for >= reminder_after and open_for > 60:   # a resumed wait (a fresh one starts at delivery)
-                reminded = True   # its time passed before this wait began: said then, never twice
-        except (TypeError, ValueError):
-            pass
-        reminder: List[Any] = []  # the reminder's message, removed once the review is decided
         delivered: Optional[str] = None  # when the card was last sent: a resend restarts the window
         observed: int | None = None   # the delivery (approvals.revision) this wait follows: only it can expire
-        try:
-            while True:
-                if time.monotonic() >= deadline:
-                    # A resend that landed during the last sleep is followed, never expired (QF-191: an old wait
-                    # expired a resent card with 23 hours left); its window starts in the branch below.
-                    latest = self.db.get_approval(run_id) or {}
-                    if (delivered is None or latest.get("created_at") == delivered
-                            or latest.get("decision") != "pending"):
-                        break
-                self.cleanup_transient_messages()
-                if not reminded and time.monotonic() - started >= reminder_after and self._delivery_failed(run_id):
-                    reminded = True   # no card in the chat to be reminded of (F4); the loop ends below
-                if not reminded and time.monotonic() - started >= reminder_after and clean_chat():
-                    reminded = True   # the clean chat (UI-01e): the reviews item rings once more, no message
-                    self.review.remind(run_id, time.time() + deadline - time.monotonic())
-                if not reminded and time.monotonic() - started >= reminder_after:
-                    reminded = True
-                    closes = show_time(time.time() + deadline - time.monotonic(), "%H:%M %Z")
-                    reminder.append(self.notify(f"⏰ Still waiting for your review of {html.escape(self.db.run_label(run_id))} "
-                                f"(the card stays open until {closes}).",
-                                buttons=[{"text": "📨 Bring the card down", "callback_data": f"resend:{self.db.run_key(run_id)}"}],
-                                transient=True, ttl_minutes=int((deadline - time.monotonic()) / 60) + 1, group="needs"))
-                approval = self.db.get_approval(run_id)
-                if approval and approval.get("created_at") != delivered:
-                    if delivered is not None:  # brought down again (a resend): its window starts again
-                        sizer = window or getattr(self, "approval_window", None)
-                        again = sizer() if callable(sizer) else timeout_seconds   # sized as the first was, from now
-                        deadline = max(deadline, time.monotonic() + again)
-                        reminded = again < reminder_after + 600
-                        started = time.monotonic()
-                        with self.db._conn() as conn:   # the new card closes when this wait does (taps check it)
-                            conn.execute("UPDATE approvals SET expires_at = ? WHERE run_id = ? AND decision = 'pending' "
-                                         "AND COALESCE(decided_by, '') != 'undone'",
-                                         (time.time() + deadline - time.monotonic(), run_id))
-                        for old in [m for m in reminder if type(m) is int]:  # the earlier reminder's button is stale
-                            self._delete_soon(old)
-                        reminder.clear()
-                    delivered = approval.get("created_at")
-                if approval:
-                    observed = approval.get("revision")
-                if approval and approval.get("expires_at") and approval.get("decided_by") == "undone":
-                    # A V2 Undo gives the review back its time (db.undo_review_decision, at most the review window):
-                    # the wait follows. Only then: a delivery (record_approval) sets a 24 h placeholder that the wait
-                    # narrows itself, and it clears the Undo's mark, so a card re-sent after an Undo is not followed.
-                    try:
-                        deadline = max(deadline, time.monotonic() + float(approval["expires_at"]) - time.time())
-                    except (TypeError, ValueError):
-                        pass
-                if approval and (approval["decision"] in DECISIONS or approval["decision"] == "timeout"):
-                    log.info("Decision for %s: %s (by %s)", run_id, approval["decision"], approval.get("decided_by"))
-                    return approval["decision"]
-                if approval and self.review_undelivered(run_id, approval):
-                    # No card in the chat: nothing to remind about, nothing to time out. The "Review not delivered"
-                    # item with Resend stands; a Resend that delivers starts a new wait (lander F4).
-                    log.warning("The review of %s was not delivered; not waiting on it.", run_id)
-                    return UNDELIVERED
-                if hand_off_at is not None and time.time() >= hand_off_at:
-                    log.info("The wait on %s's review goes to the launcher, which frees the run slot.", run_id)
-                    return HANDED_OFF
-
-                if not self.is_configured() or self.background_polling:
-                    time.sleep(poll_interval)
-                    continue
-
+        while True:
+            if time.monotonic() >= deadline:
+                # A resend that landed during the last sleep is followed, never expired (QF-191: an old wait
+                # expired a resent card with 23 hours left); its window starts in the branch below.
+                latest = self.db.get_approval(run_id) or {}
+                if (delivered is None or latest.get("created_at") == delivered
+                        or latest.get("decision") != "pending"):
+                    break
+            self.cleanup_transient_messages()
+            approval = self.db.get_approval(run_id)
+            if approval and approval.get("created_at") != delivered:
+                if delivered is not None:  # brought down again (a resend): its window starts again
+                    sizer = window or getattr(self, "approval_window", None)
+                    again = sizer() if callable(sizer) else timeout_seconds   # sized as the first was, from now
+                    deadline = max(deadline, time.monotonic() + again)
+                    with self.db._conn() as conn:   # the new card closes when this wait does (taps check it)
+                        conn.execute("UPDATE approvals SET expires_at = ? WHERE run_id = ? AND decision = 'pending' "
+                                     "AND COALESCE(decided_by, '') != 'undone'",
+                                     (time.time() + deadline - time.monotonic(), run_id))
+                delivered = approval.get("created_at")
+            if approval:
+                observed = approval.get("revision")
+            if approval and approval.get("expires_at") and approval.get("decided_by") == "undone":
+                # A V2 Undo gives the review back its time (db.undo_review_decision, at most the review window):
+                # the wait follows. Only then: a delivery (record_approval) sets a 24 h placeholder that the wait
+                # narrows itself, and it clears the Undo's mark, so a card re-sent after an Undo is not followed.
                 try:
-                    long_poll = int(max(1, min(25, deadline - time.monotonic())))
-                    # The shared dispatcher handles the whole batch, including other runs. Only the
-                    # persisted decision checked above can finish this wait.
-                    self.poll_once(timeout=long_poll, review_wait=True)
-                except Exception as e:
-                    log.warning("Telegram polling error (will retry): %s", e)
-                    time.sleep(poll_interval)
+                    deadline = max(deadline, time.monotonic() + float(approval["expires_at"]) - time.time())
+                except (TypeError, ValueError):
+                    pass
+            if approval and (approval["decision"] in DECISIONS or approval["decision"] == "timeout"):
+                log.info("Decision for %s: %s (by %s)", run_id, approval["decision"], approval.get("decided_by"))
+                return approval["decision"]
+            if approval and self.review_undelivered(run_id, approval):
+                # No card in the chat: nothing to remind about, nothing to time out. The "Review not delivered"
+                # item with Resend stands; a Resend that delivers starts a new wait (lander F4).
+                log.warning("The review of %s was not delivered; not waiting on it.", run_id)
+                return UNDELIVERED
+            if hand_off_at is not None and time.time() >= hand_off_at:
+                log.info("The wait on %s's review goes to the launcher, which frees the run slot.", run_id)
+                return HANDED_OFF
+            left = deadline - time.monotonic()
+            if REMIND_AT_LEAST <= left <= remind_before:
+                self.review.remind(run_id, time.time() + left)
 
-            self.__dict__.setdefault("waited_revision", {})[run_id] = observed   # its caller settles only this one
-            if self._went_stale(run_id, observed):
-                log.warning("No decision for %s within %ss; the review stays pending, marked stale.", run_id, timeout_seconds)
-                self.dismiss_approval_buttons(run_id)
-                self.timeout_notice(run_id)
-                return "timeout"
-            decided = (self.db.get_approval(run_id) or {}).get("decision", "timeout")
-            return decided if decided in DECISIONS else "timeout"
-        finally:
-            for old in [m for m in reminder if type(m) is int]:
-                self._delete_soon(old)  # each stayed after the approval, offering a dead button
+            if not self.is_configured() or self.background_polling:
+                time.sleep(poll_interval)
+                continue
+
+            try:
+                long_poll = int(max(1, min(25, deadline - time.monotonic())))
+                # The shared dispatcher handles the whole batch, including other runs. Only the
+                # persisted decision checked above can finish this wait.
+                self.poll_once(timeout=long_poll, review_wait=True)
+            except Exception as e:
+                log.warning("Telegram polling error (will retry): %s", e)
+                time.sleep(poll_interval)
+
+        self.__dict__.setdefault("waited_revision", {})[run_id] = observed   # its caller settles only this one
+        if self._went_stale(run_id, observed):
+            log.warning("No decision for %s within %ss; the review stays pending, marked stale.", run_id, timeout_seconds)
+            self.dismiss_approval_buttons(run_id)
+            self.timeout_notice(run_id)
+            return "timeout"
+        decided = (self.db.get_approval(run_id) or {}).get("decision", "timeout")
+        return decided if decided in DECISIONS else "timeout"

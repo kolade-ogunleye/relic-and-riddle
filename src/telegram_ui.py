@@ -25,7 +25,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cdisc": ("🏛", "UNESCO marvels", "cideas:"), "discoverpanel": ("🏛", "UNESCO marvels", "cideas:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
-    "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
+    "v2.older": ("🕘", "Older reviews", "creviews:"), "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),
     "newversionask": ("♻️", "New version", "cposts:"),
     # Posting actions that ask first, each stating what it does (QF-159, QF-167)
@@ -92,7 +92,7 @@ PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                "rvf",   # QF-175: Edit text's Full caption
                # rc92: Approve, its Undo on the same card, and the label that stands where Approve stood
                "v2.ok", "v2.undo", "v2.off",
-               "v2.wake"}   # rc93: "Show Approve again", when a message of the bot's had to go out
+               "v2.wake", "v2.again"}   # rc93: "Show Approve again", when a message of the bot's had to go out
 NOTE_PAGES = {"np", "rvp", "rvshow", "rvx", "v2.off", "v2.wake", "page"}   # taps that only turn a page (rc92)
 # The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
 # has read them: only menu() and ALIASES are typed as they are, and the older names are subcommands now (/history is

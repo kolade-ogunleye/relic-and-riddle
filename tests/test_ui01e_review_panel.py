@@ -701,6 +701,93 @@ def test_a_carousel_drawn_at_its_slot_is_previewed_on_the_card(db, tmp_path, mon
     assert "Both copies pass." in card(bot) and "Slide 1: a dome" in card(bot) and approve_of(fake, bot.review.board())
 
 
+# ------------------------------------------------------------------------------------------------ the numbers
+def _three(db, tmp_path, monkeypatch, **closes):
+    """(bot, chat, the tapping handler) with three reviews that came in this order: old, mid, new."""
+    from src.control import make_command_handler
+    bot, fake = make_bot(db, monkeypatch)
+    for name in ("old", "mid", "new"):
+        root, payload = a_review(db, tmp_path, monkeypatch, name)
+        deliver(bot, db, root, payload, name, closes=time.time() + 3600 * closes.get(name, 10), open_=False)
+    return bot, fake, make_command_handler(db, lambda: None, lambda *a, **k: "")
+
+
+def _places(bot, fake, db, handler):
+    """The number of each review on every page that numbers them."""
+    from src import notice_conditions
+    out = {}
+    for name in ("old", "mid", "new"):
+        bot.review.open(name)
+        said = re.search(r"review (\d) of 3", card(bot))
+        assert f"review {said[1]} of 3" in caption(fake, bot.review.board())
+        out[name] = {int(said[1])}
+        assert f"Review {said[1]} of 3" in handler("reviews", said[1])[0]
+        assert handler("reviews", said[1])[1][0][0]["callback_data"] == f"rvshow:{db.run_key(name)}"
+    text, buttons = handler("creviews", "")
+    [item] = notice_conditions._reviews(db)
+    for name in out:
+        out[name] |= {int(b["text"]) for row in buttons for b in row if b["callback_data"] == f"rvshow:{db.run_key(name)}"}
+        for words in (text, item["body"]):
+            out[name] |= {int(n) for n in re.findall(rf"^(\d)\. .*\({db.run_key(name)}\)|^(\d)\. .*#{db.run_key(name)}\b", words)
+                          for n in n if n}
+    assert item["actions"][0]["callback_data"] == f"rvshow:{db.run_key('new')}"   # and one tap opens number 1
+    return out
+
+
+def test_the_newest_review_is_number_1_on_every_page_and_keeps_its_place(db, tmp_path, monkeypatch):
+    bot, fake, handler = _three(db, tmp_path, monkeypatch, old=2)               # the oldest runs out first
+    assert _places(bot, fake, db, handler) == {"new": {1}, "mid": {2}, "old": {3}}
+    run = db.get_run("old")                                                       # opened again, or its caption corrected
+    assert bot.send_approval_request(Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]), run["script_payload"], "old")
+    assert _places(bot, fake, db, handler) == {"new": {1}, "mid": {2}, "old": {3}}
+    root, payload = a_review(db, tmp_path, monkeypatch, "version")                # a new version is a new review
+    deliver(bot, db, root, payload, "version", open_=False)
+    assert bot.review.waiting() == ["version", "new", "mid", "old"]
+
+
+def test_a_review_that_runs_out_before_number_1_is_named_and_its_reminder_opens_it(db, tmp_path, monkeypatch):
+    from src import notice_conditions, notifications
+    from src.local_time import show
+    bot, fake, handler = _three(db, tmp_path, monkeypatch, old=2)
+    at = float(db.get_approval("old")["expires_at"])
+    line = f"Closes first: 3 · {db.run_name_within('old', 24)} · {show(at, '%a %H:%M')}"
+    assert line in handler("creviews", "")[0] and line in notice_conditions._reviews(db)[0]["body"]
+    bot.review.open("new")
+    assert line in card(bot)
+    bot.review.open("old")
+    assert "Closes first" not in card(bot)                                         # it says its own time
+    home(bot)
+    monkeypatch.setattr(notice_conditions, "current", lambda db_: notice_conditions._reviews(db_))
+    bot.review.remind("old", at)
+    [item] = [i for i in notifications.open_items(db) if i["dedupe_key"].endswith("reviews")]
+    assert item["alert"].startswith("⏰ Review closes")
+    assert bot.layout._ring_button([item["id"]])[0][0]["callback_data"] == f"rvshow:{db.run_key('old')}"
+    with db._conn() as conn:                                                       # number 1 runs out first: nothing to add
+        conn.execute("UPDATE approvals SET expires_at=? WHERE run_id='new'", (time.time() + 60,))
+    assert "Closes first" not in handler("creviews", "")[0]
+
+
+@pytest.mark.parametrize("name", ["old", "mid", "new"])
+def test_a_number_on_an_old_list_opens_the_review_it_named(db, tmp_path, monkeypatch, name):
+    bot, fake, handler = _three(db, tmp_path, monkeypatch)
+    drawn = {b["text"]: b["callback_data"] for row in handler("creviews", "")[1] for b in row}
+    number = {"new": "1", "mid": "2", "old": "3"}[name]
+    root, payload = a_review(db, tmp_path, monkeypatch, "later")                   # one arrives between the list and the tap
+    deliver(bot, db, root, payload, "later", open_=False)
+    tap(bot, drawn[number], 1)
+    assert bot.review.view()["run"] == name
+    assert {r: db.get_approval(r)["decision"] for r in ("old", "mid", "new", "later")} == dict.fromkeys(
+        ("old", "mid", "new", "later"), "pending")
+    tap(bot, approve_of(fake, bot.review.board()), bot.review.board())
+    assert db.get_approval(name)["decision"] in ("approved", "pending") and db.get_approval("later")["decision"] == "pending"
+    with db._conn() as conn:
+        conn.execute("UPDATE approvals SET decision='rejected' WHERE run_id=?", (name,))
+    db.update_run(name, "rejected")
+    home(bot)
+    tap(bot, drawn[number], 1)                                                     # decided meanwhile: nothing opens in its place
+    assert not bot.review.message() and "no longer waits" in answers(fake)[-1]
+
+
 # ------------------------------------------------------------------------------------------------ the labels and limits
 def test_every_page_keeps_telegrams_limits_and_the_label_length(db, tmp_path, monkeypatch):
     from src import telegram_ui

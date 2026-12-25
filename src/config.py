@@ -446,11 +446,6 @@ def _approver_ids(raw: str) -> set:
 
 # The bot's own ID (token prefix) can never be an approver.
 TELEGRAM_APPROVER_IDS = _approver_ids(os.getenv("TELEGRAM_APPROVER_IDS", TELEGRAM_CHAT_ID)) - {TELEGRAM_BOT_TOKEN.split(":")[0]}
-# How long a review card stays open at least (QF-70: 12 hours, a floor no setting lowers; a 1-hour window could close
-# while the operator slept). With scheduled posting the window runs to 20 minutes before the next free slot, between
-# this and 24 hours (main._approval_window). A window that passes undecided leaves the review pending and stale.
-REVIEW_WINDOW_FLOOR_SECONDS = 12 * 3600
-APPROVAL_TIMEOUT_SECONDS = max(REVIEW_WINDOW_FLOOR_SECONDS, int(os.getenv("APPROVAL_TIMEOUT_SECONDS") or REVIEW_WINDOW_FLOOR_SECONDS))
 
 
 def _positive_minutes(name: str, default: str, environment: dict[str, str] | None = None) -> float:
@@ -494,7 +489,7 @@ TELEGRAM_CARDS_V2 = os.getenv("TELEGRAM_CARDS_V2", "false").lower() in ("true", 
 RELIC_STRICT_TOPICS = os.getenv("RELIC_STRICT_TOPICS", "false").lower() in ("true", "1", "yes")
 # How long a decision taken on a V2 review card can be undone: the worker acts on it only once this has passed, so the
 # card's Undo works for the whole window (UI-02). A booked slot loses nothing; a post-now posts this much later.
-# At most 20 minutes, the approval window's margin before the Reel slot (main._approval_window): the longer the Undo,
+# At most 20 minutes, inside the half hour a review closes before its slot (post_schedule.REVIEW_LEAD): the longer the Undo,
 # the further past its slot a last-minute approval is acted on (UI-02 review 3). Higher values are read as 20.
 REVIEW_UNDO_MINUTES_MAX = 20.0
 

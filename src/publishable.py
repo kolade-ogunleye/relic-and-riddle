@@ -415,7 +415,7 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
         from .anniversaries import slot_reason
         reason = slot_reason(db.get_topic_by_id(topic_id), datetime.fromisoformat(slot)) or cadence.second_words(
             db, topic_id, datetime.fromisoformat(slot))
-    seconds = window_seconds if window_seconds is not None else config.APPROVAL_TIMEOUT_SECONDS
+    seconds = window_seconds if window_seconds is not None else post_schedule.review_seconds(now)
     return {"posting": "slot" if slot or (hold and posting == "slot") else ("now" if posting == "slot" else posting),
             "slot": slot, "closes": (now + timedelta(seconds=int(seconds))).isoformat(),
             **({"scheduling_hold": hold} if hold else {}), **({"booking_note": note} if note else {}),

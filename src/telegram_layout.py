@@ -671,7 +671,14 @@ class Layout:
 
     def _ring_button(self, items: list[int]) -> list[list[dict[str, str]]]:
         """rc93: from the ring line to the open review is one tap, also when something else rang after it."""
+        from .review_panel import CLOSING
+        try:
+            closing = json.loads(self.db.get_setting(CLOSING) or "{}")
+        except ValueError:
+            closing = {}
         for item in notes.open_items(self.db):
+            if item["id"] in items and closing.get("line") and item.get("alert") == closing["line"]:
+                return [[closing["button"]]]   # the reminder opens the review it names, whatever its number
             for action in (item.get("actions") or []) if item["id"] in items else []:
                 if str(action.get("callback_data", "")).startswith("rvshow:"):
                     return [[action]]

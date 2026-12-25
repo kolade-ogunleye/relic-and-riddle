@@ -502,6 +502,17 @@ def test_research_opens_the_pages_the_topic_names_at_their_own_tier(monkeypatch)
     assert free_evidence.quotes_for(topic, ["topic"]) == ([], [])     # it says nothing of the subject
 
 
+def test_only_sentences_that_name_the_subject_come_from_a_declared_page(monkeypatch):
+    """Review H1: a tier 1 guide page gave Avebury, Stonehenge and the parking price as facts about Silbury Hill."""
+    monkeypatch.setattr(free_evidence, "page_text", lambda url: (
+        "Silbury Hill stands 39 metres high beside the old road. Avebury has 3 stone circles built by several hundred "
+        "people. Stonehenge was raised in 2500 BC with 80 bluestones from Wales. The hill car park costs 9 pounds here."))
+    topic = {"id": "s", "title": "Silbury Hill", "location": {"name": "Silbury Hill", "country": ""},
+             "sources": [{"title": "Silbury Hill", "url": "https://www.nps.gov/guide"}]}
+    quotes, _ = free_evidence.declared_quotes(topic, ["silbury", "hill"])
+    assert [q["quote"] for q in quotes] == ["Silbury Hill stands 39 metres high beside the old road."]
+
+
 def test_a_declared_doi_takes_its_journals_tier(monkeypatch):
     work = {"title": "Topic nanotubes", "doi": "https://doi.org/10.1/x", "type": "article",
             "primary_location": {"source": {"type": "journal", "display_name": "Nature"}},

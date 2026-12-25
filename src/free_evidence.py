@@ -176,13 +176,15 @@ def _subject_articles(topic: dict) -> list[str]:
 def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[list[dict], list[dict]]:
     """rc92: (quotes, sources) from the pages the topic itself names as its sources. The bank requires one, and the
     research never opened it unless it was a Wikipedia article. A page counts at its own site's tier (it was chosen
-    for the topic, not by a Wikipedia article's editor) and gives its sentences with a number or a subject word; one
-    that says no subject word gives none. A DOI is asked of OpenAlex, which knows its journal and has the abstract
+    for the topic, not by a Wikipedia article's editor) and gives only its sentences that name the subject
+    (topic_subject.head_terms): a guide to a district also counts its other sights and its parking price, and those
+    became tier 1 facts "about" the subject. A DOI is asked of OpenAlex, which knows its journal and has the abstract
     (publishers' own pages refuse readers). Wikipedia articles and UNESCO list records are read elsewhere
     (_subject_articles, fact_sheet._unesco_evidence). One page at a time through page_text and its address guard."""
     from urllib.parse import quote
 
-    from .topic_subject import mentioned, wikipedia_title
+    from .topic_subject import head_terms, mentioned, wikipedia_title
+    names = head_terms(topic) or terms
     picked: list[dict] = []
     sources: list[dict] = []
     for source in topic.get("sources") or []:
@@ -195,20 +197,19 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
         if host in ("doi.org", "dx.doi.org"):
             work = f"https://api.openalex.org/works?filter=doi:{quote(parsed.path.strip('/'), safe='/.')}&per-page=1"
             found, works = _openalex_quotes(work, set(terms), per_page)
+            found = [q for q in found if mentioned(q["quote"], names)]
             picked += found
-            sources += works
+            sources += works if found else []
             continue
         body = page_text(url)
-        if not body or not mentioned(body, terms):
+        said = [s for s in sentences(body or "") if mentioned(s, names)]
+        if not said:
             log.info("Declared source of %s not used: %s.", topic.get("id"),
-                     "it says nothing of the subject" if body else "it could not be read as a page")
+                     "no sentence of it names the subject" if body else "it could not be read as a page")
             continue
-        said = [s for s in sentences(body) if mentioned(s, terms)] + [
-            s for s in sentences(body) if re.search(r"\d", s) and not mentioned(s, terms)]
         title = str(source.get("title") or host)
         picked += [{"url": url, "title": title, "quote": s, "fetch": FETCH_DECLARED} for s in said[:per_page]]
-        if said:
-            sources.append({"title": title, "url": url})
+        sources.append({"title": title, "url": url})
     return picked, sources
 
 

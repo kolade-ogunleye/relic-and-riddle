@@ -240,11 +240,30 @@ class ResearchHeld(RuntimeError):
     """A topic's facts must be researched, and Wikimedia, where the free engine researches them, asked us to slow down
     (rc89): nothing is wrong with the topic, so it stays in the queue (main.run_cycle). `until`: when the hold ends."""
 
-    def __init__(self, until: datetime):
+    def __init__(self, until: datetime, busy: bool = False):
         from .local_time import until_words
         self.until = until
-        super().__init__("its facts must be researched on Wikipedia, which asked us to slow down (HTTP 429) until "
-                         f"{until_words(until)}")
+        super().__init__("its facts must be researched on Wikipedia, " + (   # `busy`: rc92, its search did not answer
+            f"whose search does not answer just now; it can be asked again from {until_words(until)}" if busy else
+            f"which asked us to slow down (HTTP 429) until {until_words(until)}"))
+
+
+# rc92: the topics whose research met no answer from Wikipedia's search in this process -> when it may be asked again. A
+# run's process: the choice puts them last (main.run_cycle), so it never comes back to one in a circle.
+_unanswered: dict[str, datetime] = {}
+
+
+def unanswered() -> dict[str, datetime]:
+    return dict(_unanswered)
+
+
+def search_unanswered(topic_id: str) -> ResearchHeld:
+    """Notes that the search for this topic's own article did not answer, and gives the hold to raise or to say: what is
+    not known is stored nowhere, so nothing marks the topic and it stays queued."""
+    from . import commons, free_evidence
+    rest = commons.search_rest_seconds(free_evidence.WIKIPEDIA) or commons.SEARCH_BUSY_REST
+    _unanswered[topic_id] = until = datetime.now(UTC) + timedelta(seconds=rest)
+    return ResearchHeld(until, busy=True)
 
 
 def research_hold() -> datetime | None:
@@ -683,10 +702,13 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
         if report:
             report("Researching the facts again, subject first (the saved sheet is about something else)")
     from .commons import RateLimited
+    from .free_evidence import SearchUnanswered
     if held := research_hold():
         raise ResearchHeld(held)
     try:
         return build(topic, deep=True) if deep else build(topic)
+    except SearchUnanswered as e:
+        raise search_unanswered(topic["id"]) from e
     except RateLimited as e:   # the 429 this research met itself
         if held := research_hold():
             raise ResearchHeld(held) from e

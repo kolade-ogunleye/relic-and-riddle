@@ -418,12 +418,20 @@ def carousel_lazy_drawn(run_dir):
     return carousel_lazy.drawn(run_dir)
 
 
-def test_a_changed_input_after_the_preview_is_not_reused(coord, monkeypatch):
-    coord.make("r1", TUE - timedelta(days=3))
-    coord.preview_carousel("r1")
+def test_an_approved_drawing_outlives_a_release_and_an_unapproved_one_does_not(coord, monkeypatch):
+    """Operator ruling, 2026-12-25 (it was drawn again): an approved carousel posts as it was approved."""
+    from src import carousel_lazy
+    run_dir, _ = coord.make("r1", TUE - timedelta(days=3))
+    first = coord.preview_carousel("r1")
     monkeypatch.setattr("src.carousel_lazy._code_digest", lambda root: {"multi_format.py": "a new release"})
+    assert coord.preview_carousel("r1")["slides"] == first["slides"] and len(coord.drawn) == 2   # shown as approved
     _slot(coord, TUE)
-    assert len(coord.drawn) == 4 and _carousels(coord, "r1")[0]["status"] == "published"   # drawn again, checked
+    assert len(coord.drawn) == 2 and _carousels(coord, "r1")[0]["status"] == "published"
+    for approved, same in ((True, True), (False, False)):
+        kept = carousel_lazy.load(run_dir)
+        got = carousel_lazy.draw(run_dir, coord.db.get_run("r1")["script_payload"], coord.multiformat_gen, None,
+                                 approved=approved)
+        assert (got == kept) is same
 
 
 def test_redraw_after_a_hold_posts_in_the_next_slot_ahead_of_newer_episodes(coord):

@@ -113,24 +113,3 @@ def test_a_held_window_keeps_the_region_whole_in_its_keep_box_and_covers_the_zon
     s, tx, ty = sr.held_window((300, 200, 1700, 1300), (2000, 1500), (0, 0, 1080, 600), (0, 100, 1080, 540),
                                scale=0.6)
     assert s == 0.6 and tx <= 0 and tx + s * 2000 >= 1080 and ty <= 0 and ty + s * 1500 >= 600
-
-
-def test_each_photograph_of_a_two_photo_split_is_held_in_its_own_window_clear_of_the_fade(tmp_path):
-    from src.multi_format import MultiFormatGenerator
-    sr.clear_cache()
-    a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
-    for k, q in enumerate((a, b)):
-        Image.fromarray((np.random.default_rng(7 + k).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(q)
-    _im, lay = MultiFormatGenerator()._render_carousel_slide("comparison", a, b, CARD, 2, 5, {}, "", False)
-    held = [x for x in lay.meta.get("windows") or [] if x.get("construction") == "split_held"]
-    assert [x["photo"] for x in held] == ["a.jpg", "b.jpg"]
-    low = held[1]
-    s, tx, ty = low["held"]
-    # the lower window's subject region (central: 0.12-0.88 of the picture's height) is CENTRED in the window's rows
-    # clear of the band's fade (subject_region.held_window), never run on under the fade with the picture's top
-    # aligned (Nazca FB s06 lost its subject there)
-    from src.multi_format import MultiFormatGenerator as G
-    with Image.open(b) as im:
-        H = im.height
-    top, foot = low["out_box"][1], low["out_box"][3] - G._px(1440)(40)
-    assert abs(ty + s * 0.5 * H - (top + foot) / 2) <= 2

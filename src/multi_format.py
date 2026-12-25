@@ -1592,35 +1592,44 @@ class MultiFormatGenerator:
         return tuple(d.textbbox(xy, text, font=font, anchor=anchor, stroke_width=kw.get("stroke_width", 0)))
 
     # The overhaul's slide grammar (visual critic round 4, 2026-10-29). Every slide's text is one stack, measured
-    # first and set bottom-aligned on one shared line, KEY_BOTTOM less KEY_GAP: the line sits inside the profile
-    # grid's 1:1 crop (it takes 135 design px off each end of a 4:5 slide), so the same block reads in the grid,
-    # the feed and the viewer. Slides alternate full-bleed photographs and photo-over-ink splits (the router's
+    # first and set bottom-aligned on one shared line per copy (key_line): the lowest a slide's text may
+    # reach, so the photograph gets the rest (operator ruling, 2026-12-25). Instagram's copy, KEY_BOTTOM less KEY_GAP:
+    # its feed shows the whole slide, its grid the centre 3:4 (the whole height), its page dots lie under the media
+    # (_footer_top). It had stood 125 design px higher for the grid's 1:1 crop, gone since January 2025. Facebook's
+    # copy, KEY_BOTTOM_FB: its collage still shows each photo's centre square (FB_SQUARE_TOP off each end), and the
+    # line stays 20 design px inside it. Slides alternate full-bleed photographs and photo-over-ink splits (the router's
     # "immersive" and "editorial_split"; blueprint and stat slides are splits, comparison a two-photo split).
     # Light text is drawn at a measured contrast (typography.place_text), over an adaptive ink gradient behind the
     # block only; no pill, badge outline or box anywhere (operator, 2026-10-28: no slide chrome). Sizes are design
     # px on the 1080-wide canvas, drawn through _px.
-    KEY_TOP, KEY_BOTTOM, KEY_GAP = 169, 1181, 18
+    KEY_TOP, KEY_BOTTOM, KEY_BOTTOM_FB, KEY_GAP = 169, 1306, 1213, 18
     MARGIN = 84
     # The Facebook cover's side inset, design px: the 2:3 hero tile's centre crop starts 90 design px (120 at 1440) in
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
-    # LF1 (lander ruling on LF1): ONE split height for both copies' content slides. The Facebook copy's own 560
-    # (round 2) predates the one content frame both copies share (lane D cycle 2): its type stands on Instagram's
-    # kicker lines, so its 747 / 927 band positions left 162 canvas px of empty ink between photograph and kicker
-    # where Instagram leaves 9.
-    SPLIT_PHOTO_H = 675
+    # The photo band's least height: a two-line deck's kicker line. The band ends at the stack's top wherever that lies
+    # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both.
+    SPLIT_PHOTO_H = 800
+    SPLIT_PHOTO_H_FB = 707
 
     # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
     # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
-    # copy's closing question and figure lockup were set up to 32 % smaller than base. On Facebook they keep base's
-    # first position, 560 (747 / 927 canvas at 1440): the ruled exception to two band tops per ratio.
-    SPLIT_PHOTO_H_FB_LADDER = 560
+    # copy's closing question and figure lockup were set up to 32 % smaller than base. On Facebook they keep a
+    # position of their own, 115 design px higher.
+    SPLIT_PHOTO_H_FB_LADDER = 592
 
     @classmethod
     def band_first(cls, archetype: str, facebook: bool) -> int:
-        """The first band position (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, or on Facebook
+        """The least photo band (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, on Facebook SPLIT_PHOTO_H_FB, or
         SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
-        return cls.SPLIT_PHOTO_H_FB_LADDER if facebook and archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H
+        if not facebook:
+            return cls.SPLIT_PHOTO_H
+        return cls.SPLIT_PHOTO_H_FB_LADDER if archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H_FB
+
+    @classmethod
+    def key_line(cls, facebook: bool) -> int:
+        """The line (design px) a copy's text stacks end on."""
+        return (cls.KEY_BOTTOM_FB if facebook else cls.KEY_BOTTOM) - cls.KEY_GAP
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):
         """Draws `rows` (each {"name", "text", "font", "fill", "y": its baseline relative to the stack's top,
@@ -1710,7 +1719,7 @@ class MultiFormatGenerator:
         fx = px.exact
         b_size = fx(self.BODY_SPEC[0])
         step = round(b_size * self.BODY_LEADING)
-        last = px(self.KEY_BOTTOM - self.KEY_GAP) - round(b_size * 0.25)   # the last body line's baseline
+        last = px(self.key_line(facebook)) - round(b_size * 0.25)   # the last body line's baseline
         two = heading_lines > 1
         lines = self.BODY_LINES_TWO_LINE_FRAME if two else self.BODY_LINES_ONE_LINE_FRAME
         first_body = last - (lines - 1) * step
@@ -2221,8 +2230,8 @@ class MultiFormatGenerator:
         d = ImageDraw.Draw(im)
         margin = self.MARGIN if margin is None else margin
         width = cw - 2 * px(margin)
-        bottom = px(self.KEY_BOTTOM - self.KEY_GAP)
         facebook = bool(getattr(_render_state, "facebook", False))
+        bottom = px(self.key_line(facebook))
         if content:
             h_spec = self.CONTENT_HEADING
             b_lines = max(b_lines, self.BODY_LINES)
@@ -2451,19 +2460,19 @@ class MultiFormatGenerator:
     # split slides' own photo height, so every photo-and-ink slide of a deck has one band edge) and the stack on the
     # ink below it, never over the picture. When the stack (after its own scale ladder) reaches above that edge, the
     # ONE ruled fallback: the photo zone ends ZONE_GAP above the stack's top ink (recorded "photo_zone_shrunk").
-    # The band edge is quantised: the split height, or ZONE_STEP lower when the stack's top leaves that room.
     # LF1 (lander ruling on the early read, band tops): ONE gap for every photo-and-ink slide, split or zoned: none.
     # The zone's fade lies above its foot, so a stack under the foot stands on INK; the deck's kicker lines sit 9 canvas
     # px under each band position (909 under 900, 1088 under 1080 at 1440), so a 24 px gap kept a one-line slide's
     # photograph at 900 over an empty ink band down to its kicker at 1088 (Richat s06, Nazca s04/s05): a third band top.
+    # Operator ruling, 2026-12-25 (the band had two positions, CD3): the band fills everything down to the stack.
     ZONE_GAP = 0             # design px between the band edge and the stack's highest ink (the fallback's air)
     ZONE_MIN = 420           # design px: the shortest photo zone the fallback may leave
-    ZONE_STEP = 135          # design px: the band's second position, this far under the first (two band tops, CD3)
     HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
-    ZONE_LOSS = 0.15         # of a photograph's height: at most this runs under the fade on the full-width form
-    FOOT_TRIM = 0.10         # of its height: the most the whole form gives up, at its foot (never at its top)
-    ZONE_AIR = 24            # design px of ink between a whole photograph and the stack's first band row
-    ZONE_SIDE = 40           # design px of ink beside a whole photograph, at least
+    ZONE_LOSS = 0.37         # of a photograph's height: a crop that fills the band takes no more, else it is drawn
+                             # whole (about a third: a square one still fills a two-line slide's band)
+    SIDE_LOSS = 0.45         # of a wide one's width, evenly from both sides: past it a panorama is drawn whole
+    FOOT_LOSS, TOP_LOSS = 0.20, 0.10   # that loss: its foot first, then its top, at most this much, the rest its foot
+    ZONE_SIDE = 40           # design px of ink beside a whole photograph, at least, where it does not reach the edge
     # Layout c8 round 8 (lander ruling on round 7, Gol Gumbaz 1793278143 s02): the archetypes whose stack lies outside
     # the content slides' shared kicker and heading lines, so it takes its own scale ladder down to clear the band
     # edge before the zone is shrunk (the closing question, and the figure slide's bottom-aligned figure lockup).
@@ -2485,15 +2494,15 @@ class MultiFormatGenerator:
 
     def _zone_edge(self, archetype: str, ph: int, top: int, probe, zone: dict[str, Any],
                    px) -> tuple[int, int | None, str | None]:
-        """(band edge, key floor, fallback) of a photo zone over a stack whose top ink is `top`: the first band
-        position `ph`; ZONE_STEP lower when the stack leaves that room; when the stack reaches above it, a
+        """(band edge, key floor, fallback) of a photo zone over a stack whose top ink is `top`: down to the stack,
+        from the band's least height `ph` on; when the stack reaches above that, a
         ZONE_LADDER archetype's own scale ladder down to clear it (the key floor, re-probed), and else the ONE ruled
         fallback, the zone ending ZONE_GAP above the stack's top ink ("photo_zone_shrunk")."""
         fallback, floor = None, None
         g = px(self.ZONE_GAP)
-        if top - g >= ph + px(self.ZONE_STEP):
-            ph += px(self.ZONE_STEP)       # the band's second (lower) position: a short stack gives the photo more
-        elif top - g < ph:
+        if top - g >= ph:
+            ph = top - g
+        else:
             # review F5 (two band tops by construction): a stack outside the content slides' shared kicker line
             # (ZONE_LADDER) takes its own scale ladder down until it clears the first position; a content slide keeps
             # the deck's kicker and heading lines (round 7, F3) and, like a laddered stack that cannot clear at its
@@ -2513,8 +2522,8 @@ class MultiFormatGenerator:
         photo zone): a split archetype's ground and stack (`text(im, lay, full)`) under the zone rule the full-bleed
         archetypes' separated zones use (_zone_edge), so the stack's top ink lies at or under the
         photograph's foot by construction, and the photograph's subject, which ends at that foot, is never under
-        type. LF1: the split takes the deck's second band position too, as a zoned slide does, when its stack starts
-        under it (a one-line heading's kicker line), so no split shows an empty ink band above its type. Recorded in lay.meta["zones"] (mode "split")."""
+        type. No split shows an empty ink band above its type: the band ends at the stack
+        (_zone_edge). Recorded in lay.meta["zones"] (mode "split")."""
         px = self._px(cw)
         ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
         probe = self._stack_probe(text, cw, chh)
@@ -2567,51 +2576,59 @@ class MultiFormatGenerator:
 
     def _zone_photo(self, photo: Path, zone, k_top: int, px):
         """(Subject, (scale, x, y), clean picture, form) of one photograph in its photo zone (canvas px), or None for a
-        photograph presented whole or unreadable. A trusted subject box is held whole at the largest scale that holds
-        it (subject_region.held_window). Without one nothing says where the subject is but that its top is what a crop
-        may not take (zone_window)."""
+        photograph presented whole or unreadable. A trusted subject box is held whole in the zone's clear rows, the
+        photograph filling the zone where that holds it (subject_region.held_window). Without one nothing says where
+        the subject is, and the photograph keeps its top (zone_window). `k_top`: where a whole photograph starts."""
         from . import subject_region as sr
-        from PIL import ImageOps
-        keep = (0, k_top, zone[2], max(k_top + 1, zone[3] - px(self.HELD_FADE)))
-        held = sr.held_subject(photo, zone, keep)
+        cw, H = zone[2] - zone[0], zone[3] - zone[1]
+        keep = (zone[0], k_top, zone[2], max(k_top + 1, zone[3] - px(self.HELD_FADE)))
+        held = sr.held_subject(photo, zone, keep, cover_to=(cw, H))
         if held is None:
             return None
         subj, st, clean = held
+        W, h = clean.size
         if sr.trusted(subj.rec):
+            rb = subj.rbox
+            if (rb[2] - rb[0]) * W * st[0] > cw or (rb[3] - rb[1]) * h * st[0] > keep[3] - keep[1]:
+                subj, st, clean = sr.held_subject(photo, zone, keep) or held
             return subj, st, clean, "subject"
+        # the picture inside its own frame (a scan's border, a print's mount, a slide's black edge): no frame is drawn
+        from . import photo_fitness as pf
         from .cover_design import plain_top
-        plain = (plain_top(clean), plain_top(ImageOps.flip(clean)))
-        form, st = self.zone_window(clean.size, plain, zone, k_top, px)
-        W, H = clean.size
-        s_, tx, ty = st
-        out = zone if form == "full_width" else (
-            max(0, round(tx)), max(k_top if zone[1] else 0, round(ty)), min(zone[2], round(tx + s_ * W)),
-            min(zone[3] - px(self.ZONE_AIR), round(ty + s_ * H)))
-        return sr.Subject(subj.rec, out, sr.held_crop((W, H), out, *st), subj.rbox), st, clean, form
+        a, b, c, d = pf.analysis_of(Path(photo), clean).content_box
+        if c - a < 8 or d - b < 8:
+            a, b, c, d = 0, 0, W, h
+        form, (k, x, y), out = self.zone_window((c - a, d - b), plain_top(clean.crop((a, b, c, d))), zone, k_top, px)
+        st = (k, x - a * k, y - b * k)
+        return sr.Subject(subj.rec, out, sr.held_crop((W, h), out, *st), subj.rbox), st, clean, form
 
     @classmethod
-    def zone_window(cls, size: tuple[int, int], plain: tuple[float, float], zone, k_top: int, px):
-        """(form, (scale, x, y)) of a photograph of `size` with no subject box. "full_width": the full width of the
-        zone from its first row, fading out over its foot, when the photograph's top stands clear and at most
-        ZONE_LOSS of its height (or its plain foot) runs under the fade. Else "whole": the photograph on the ink from
-        `k_top` down, as large as it goes, less FOOT_TRIM of its foot at most; what is plain at its top and foot
-        (`plain`, cover_design.plain_top) may run out of the zone's clear rows."""
-        W, H = size
-        zx0, zy0, zx1, zy1 = zone
-        cw = zx1 - zx0
-        t, foot = plain
-        s = cw / W
-        ty = min(zy0, k_top - t * s * H)
-        seen = (zy1 - px(cls.HELD_FADE) / 2 - ty) / (s * H)
-        if ty + t * s * H >= k_top - px(24) and ty + s * H >= zy1 and seen >= 1 - max(cls.ZONE_LOSS, foot):
-            return "full_width", (s, zx0, ty)
-        b = 1 - max(cls.FOOT_TRIM, foot)
-        end = zy1 - px(cls.ZONE_AIR)
-        s = min((end - k_top) / ((b - t) * H), (cw - 2 * px(cls.ZONE_SIDE)) / W)
-        return "whole", (s, zx0 + (cw - s * W) / 2, (k_top + end - (t + b) * s * H) / 2)
+    def zone_window(cls, size: tuple[int, int], plain: float, zone, k_top: int, px):
+        """(form, (scale, x, y), drawn box) of a photograph of `size` with no subject box.
+
+        "fill": the photograph fills the zone from its own first row. What does not fit is lost at its foot (up to
+        FOOT_LOSS), then at its top (up to TOP_LOSS; or what is plain there, `plain`: cover_design.plain_top), the rest
+        at its foot; a wide one's evenly at its sides. "whole": where that would take more than ZONE_LOSS or SIDE_LOSS,
+        the whole photograph as large as it goes from `k_top` down, its foot on the zone's. Measured on the 119
+        labelled subjects (docs/reviews/rc92-covers-2026-12-25/carousel.md): the crop centred on the median subject had
+        cut the top of 87 of them, the Colossi's heads with it."""
+        W, h = size
+        x0, y0, x1, y1 = zone
+        cw, H = x1 - x0, y1 - y0
+        s = max(cw / W, H / h)
+        cut = 1 - H / (s * h)
+        if cut <= cls.ZONE_LOSS and 1 - cw / (s * W) <= cls.SIDE_LOSS:
+            top = min(cut, max(plain, min(cls.TOP_LOSS, cut - cls.FOOT_LOSS)))
+            return "fill", (s, x0 + (cw - s * W) / 2, y0 - top * s * h), tuple(zone)
+        H = y1 - k_top
+        s = min(cw / W, H / h)
+        if cw - 2 * px(cls.ZONE_SIDE) < s * W < cw - 1:
+            s = (cw - 2 * px(cls.ZONE_SIDE)) / W        # no sliver of ink beside it
+        x, y = x0 + (cw - s * W) / 2, y1 - s * h
+        return "whole", (s, x, y), (round(x), round(y), round(x + s * W), round(y + s * h))
 
     def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None, ph: int | None = None) -> Image.Image:
-        """Photo over ink: the photo (or two, stacked) across the top, fading into the ink panel the text sits on.
+        """Photo over ink: the photo (or two) across the top, fading into the ink panel the text sits on.
         Cycle 0 round 7 (panel F8, F9): the fade is the band-edge token's (scrim -> band_edge.feather: its length
         grows with the luma step, so a bright ground is no lid), the same for one photo or two, ending where the
         single photo's does; two photographs are two windows on an INK gutter of tok("plate.gutter") design px (an
@@ -2621,65 +2638,62 @@ class MultiFormatGenerator:
         if ph is None:
             ph = px(self.SPLIT_PHOTO_H)
         im = Image.new("RGB", (cw, chh), brand.INK2)
+        from . import subject_region as _sr
+        # layout c8 (R2, by construction): the stack below stands on INK, never on the picture; the picture starts under
+        # the masthead's box (the mark always stands on the ink), on a Facebook interior slide at the canvas top (LF1);
+        # a whole photograph there starts at the collage's centre square, which would cut its top
+        mbox = getattr(_render_state, "masthead_box", None)
+        p_top = min(int(mbox[3]), ph // 3) if mbox else 0
+        k_top = p_top + px(24) if mbox else px(self.FB_SQUARE_TOP)
+        zone = (0, p_top, cw, ph)
+        rec_w = getattr(_render_state, "window_rec", None)
+
+        def place(p_, box, held):
+            subj, st, clean, form = held
+            _sr.held_paste(im, clean, subj.out_box, st)
+            if rec_w is not None:     # the slide's window record (freeze cycle 5), the held window's own form
+                rec_w.append({"photo": Path(p_).name, "size": [box[2] - box[0], box[3] - box[1]],
+                              "held": [round(v, 4) for v in st], "construction": form,
+                              "out_box": [round(v) for v in subj.out_box], "crop": [round(v, 4) for v in subj.crop],
+                              "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
+            return form
+        fade = 180
         if photo2 is None:
-            from . import subject_region as _sr
-            # layout c8 (R2, by construction): the stack below stands on INK, never on the picture; the picture starts
-            # under the masthead's box (the mark always stands on the ink). The operator's principle for the photo
-            # (2026-12-25: the whole subject visible where feasible, nearly filling the space, small margins): the
-            # crop centred on the median subject had cut the top of 87 of the 119 labelled subjects (the Colossi's
-            # heads), so the photograph keeps its top (zone_window: full width where little of its foot is lost,
-            # else whole). docs/reviews/rc92-covers-2026-12-25/.
-            mbox = getattr(_render_state, "masthead_box", None)
-            p_top = min(int(mbox[3]), ph // 3) if mbox else 0
-            k_top = p_top + px(24) if mbox else px(self.FB_SQUARE_TOP)
-            held = self._zone_photo(photo, (0, p_top, cw, ph), k_top, px)
+            held = self._zone_photo(photo, zone, k_top, px)
             if held is None:
                 im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
             else:
-                subj, st, clean, form = held
-                _sr.held_paste(im, clean, subj.out_box, st)
-                _render_state.held_subject = subj
-                rec_w = getattr(_render_state, "window_rec", None)
-                if rec_w is not None:     # the slide's window record (freeze cycle 5), the held window's own form
-                    rec_w.append({"photo": Path(photo).name, "size": [cw, ph], "held": [round(v, 4) for v in st],
-                                  "construction": form, "out_box": [round(v) for v in subj.out_box],
-                                  "crop": [round(v, 4) for v in subj.crop],
-                                  "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
-                if form == "whole":
-                    _render_state.drawn_view = ph
-                    return im                   # its own clean edge on the ink: nothing to fade
+                _render_state.held_subject = held[0]
+                if place(photo, zone, held) == "whole":
+                    fade = 40                   # a whole photograph keeps its foot: the short edge of a two-photo slide
         else:
-            # Two whole photographs with an ink gutter (2026-11-02 design review); the lower one runs on under the
-            # band's fade as the single photo does, so the fade has room without eating its picture.
-            # Layout c8 round 5 (F3, the enumerated set's two-photo split): each photograph is SUBJECT-HELD in its own
-            # window (subject_region.held_window at the window's covering size), the lower one's subject clear of
-            # the band's fade (it had run on under the fade, and its subject was lost: Nazca FB s06).
-            from . import subject_region as _sr
-            gutter = px(tok("plate.gutter"))
-            half = (ph + px(40) - gutter) // 2
-            low = max(1, ph - half - gutter)
-            fade = px(40)
-            wins = [(photo, (0, 0, cw, half), (0, 0, cw, half)),
-                    (photo2, (0, half + gutter, cw, ph), (0, half + gutter, cw, max(half + gutter + 1, ph - fade)))]
-            rec_w = getattr(_render_state, "window_rec", None)
-            for k, (p_, box, keep) in enumerate(wins):
-                held = _sr.held_subject(p_, box, keep, cover_to=(box[2] - box[0], box[3] - box[1]))
+            # Two photographs in two windows on an ink gutter, each under the one-photo rule (operator ruling,
+            # 2026-12-25): one over the other or side by side, whichever shows more of the two pictures
+            fade = 40
+            g = px(tok("plate.gutter"))
+            mid, half = (p_top + ph - g) // 2, (cw - g) // 2
+            best, area = [], -1.0
+            for wins in (((zone[0], p_top, cw, mid), (0, mid + g, cw, ph)),
+                         ((0, p_top, half, ph), (half + g, p_top, cw, ph))):
+                got = [(q, w, max(k_top, w[1]), self._zone_photo(q, w, max(k_top, w[1]), px))
+                       for q, w in zip((photo, photo2), wins, strict=True)]
+                # the share of each picture that shows, by the area it shows on
+                seen = 0.0
+                for _q, _w, _t, held in got:
+                    if held is not None:
+                        b, (k, _x, _y), pic = held[0].out_box, held[1], held[2]
+                        shown = (b[2] - b[0]) * (b[3] - b[1])
+                        seen += shown * min(1.0, shown / (k * k * pic.width * pic.height))
+                if seen > area:
+                    best, area = got, seen
+            for q, w, _t, held in best:
                 if held is None:
-                    if k == 0:
-                        im.paste(self._fill(p_, (cw, half)), (0, 0))
-                    else:
-                        im.paste(self._fill(p_, (cw, ph + px(150) - half - gutter), top=False,
-                                            view=(0, 0, cw, low)).crop((0, 0, cw, low)), (0, half + gutter))
-                    continue
-                _sr.held_paste(im, held[2], box, held[1])
-                if rec_w is not None:
-                    rec_w.append({"photo": Path(p_).name, "size": [box[2] - box[0], box[3] - box[1]],
-                                  "out_box": list(box), "held": [round(v, 4) for v in held[1]],
-                                  "crop": [round(v, 4) for v in held[0].crop], "construction": "split_held",
-                                  "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
+                    size = (w[2] - w[0], w[3] - w[1])
+                    im.paste(self._fill(q, size, top=w[1] == p_top), w[:2])
+                else:
+                    place(q, w, held)
         _render_state.drawn_view = ph       # the photograph's foot on this slide (the layout record clips to it)
-        return scrim(im, ph, chh, feather=px(40 if photo2 is not None else 180), target=0.0, cap=1.0,
-                     floor=1.0, colour=brand.INK2)
+        return scrim(im, ph, chh, feather=px(fade), target=0.0, cap=1.0, floor=1.0, colour=brand.INK2)
 
     def _render_cover(self, photo: Path, card: dict[str, Any], cw: int, chh: int,
                       lay=None, tight: bool = False) -> Image.Image:
@@ -2849,11 +2863,12 @@ class MultiFormatGenerator:
         return top, bottom, min((cw - 2 * px(self.MARGIN - 24)) / w, max(1, bottom - top) / h)
 
     def diagram_room(self, cw: int | None = None) -> tuple[int, int]:
-        """(w, h) the diagram slide's drawing takes on the two-line deck frame (the smaller room; the same on both
-        copies since they share one frame): what a drawing for the slide is drawn at (lane D cycle 2)."""
+        """(w, h) the diagram slide's drawing takes on the two-line deck frame of Facebook's copy, the smaller room (its
+        text stands higher: key_line), so one drawing fits both copies: what a drawing for the slide is drawn at
+        (lane D cycle 2)."""
         cw = cw or self.CAROUSEL_SIZE[0]
         px = self._px(cw)
-        top, bottom, _k = self._diagram_fit((1, 1), (0, 0, 1, 1), cw, False, 2)
+        top, bottom, _k = self._diagram_fit((1, 1), (0, 0, 1, 1), cw, True, 2)
         return cw - 2 * px(self.MARGIN - 24), bottom - top
 
     def diagram_legible(self, poster: Path, facebook_lines: tuple[tuple[bool, int], ...]) -> tuple[bool, dict]:
@@ -2907,6 +2922,14 @@ class MultiFormatGenerator:
         heading = card["heading"].upper()
         lines = max(self._frame_lines(), self._heading_lines(ImageDraw.Draw(im), px, heading, cw - 2 * px(self.MARGIN)))
         top, bottom, k = self._diagram_fit(g.size, box, cw, facebook, lines)
+        tag = self._tag(self._get_card_category(card, "diagram"), index)
+
+        def text(im_, lay_, full):
+            return self._slide_text(im_, lay_, cw, chh, heading, card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, content=True)
+        # a body longer than the frame reserves lifts the kicker off the frame's line: the drawing ends over it there
+        room = min(bottom, self._stack_probe(text, cw, chh)() - px(34)) - top
+        k, bottom = k * min(1.0, max(1, room) / (bottom - top)), top + room
         if slide_drawing(poster):   # drawn for this room (lane D cycle 2): laid whole, 1:1, never rescaled
             ground = tuple(int(v) for v in g.getpixel((0, 0)))
             im = Image.new("RGB", (cw, chh), ground)
@@ -2914,7 +2937,7 @@ class MultiFormatGenerator:
         else:
             art = g.crop(box)
             art = art.resize((max(1, round(art.width * k)), max(1, round(art.height * k))), Image.Resampling.LANCZOS)
-        ax, ay = (cw - art.width) // 2, top + (bottom - top - art.height) // 2
+        ax, ay = (cw - art.width) // 2, bottom - max(art.height, (bottom - top + art.height) // 2)
         # Feathered into the ground over its padding, so the drawing's own soft backdrop shows no hard edge.
         from PIL import ImageFilter
         f = max(4, px(14))
@@ -2924,9 +2947,7 @@ class MultiFormatGenerator:
         if lay is not None:
             lay.meta["diagram"] = {"poster": str(poster), "source_box": list(box),
                                    "image_box": [ax, ay, ax + art.width, ay + art.height]}
-        tag = self._tag(self._get_card_category(card, "diagram"), index)
-        return self._slide_text(im, lay, cw, chh, heading, card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, content=True)
+        return text(im, lay, False)
 
     def _render_map_slide(self, poster: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                           lay=None, tight: bool = False) -> Image.Image:

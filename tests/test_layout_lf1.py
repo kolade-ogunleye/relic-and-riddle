@@ -25,18 +25,17 @@ import pytest  # noqa: E402
 
 @pytest.mark.parametrize("archetype", ["immersive", "editorial_split"])
 @pytest.mark.parametrize("facebook", [False, True])
-def test_a_one_line_slide_takes_the_second_band_position_with_no_empty_ink_band(tmp_path, archetype, facebook):
+def test_a_one_line_slides_band_ends_at_its_kicker_with_no_empty_ink_band(tmp_path, archetype, facebook):
     # Richat s06 (immersive, zoned) and Nazca s05 (editorial split): a one-line heading's kicker line sits 8 px under
-    # the second position; the photograph stood at the first over an empty ink band (a third band top)
+    # the band's second position, the photograph stood at the first over an empty ink band; the band now ends at the
+    # stack wherever that lies (operator ruling, 2026-12-25)
     from src.multi_format import MultiFormatGenerator as G
     px = G._px(1440)
     _im, lay = _deck_slide(tmp_path, archetype, GEN_CARD_ONE, facebook)
     z = lay.meta["zones"]
-    first = px(G.SPLIT_PHOTO_H)      # one split height for both copies (lander ruling on LF1)
     assert z["mode"] in ("zoned", "split") and z["fallback"] is None
-    assert z["band_top"] == first + px(G.ZONE_STEP)
-    # the type under the band edge at the same offset on both copies
-    assert 0 <= _top(lay) - z["band_top"] <= px(48)
+    assert z["band_top"] >= px(G.band_first(archetype, facebook)) + px(120)      # a heading line taller
+    assert 0 <= _top(lay) - z["band_top"] <= px(4)
 
 
 def test_a_body_longer_than_the_frame_lifts_the_band_to_the_other_kicker_line(tmp_path):
@@ -52,7 +51,7 @@ def test_a_body_longer_than_the_frame_lifts_the_band_to_the_other_kicker_line(tm
     b = lay.meta["baselines"]
     assert b.get("lift") == 1 and two.meta["baselines"]["heading_lines"] == 2
     assert b["kicker"] == two.meta["baselines"]["kicker"]
-    assert lay.meta["zones"]["band_top"] == G._px(1440)(G.SPLIT_PHOTO_H)
+    assert 0 <= lay.meta["zones"]["band_top"] - G._px(1440)(G.SPLIT_PHOTO_H) <= 16
 
 
 # ---------------------------------------------------------------- item 2: the photo window's top edge
@@ -115,10 +114,12 @@ def test_the_first_band_position_is_base_s_for_facebook_ladder_archetypes_only()
     # lander ruling on the LF1 review, option (a): two band positions per archetype family on Facebook
     from src.multi_format import MultiFormatGenerator as G
     for arch in G.ZONE_LADDER:
-        assert G.band_first(arch, True) == G.SPLIT_PHOTO_H_FB_LADDER == 560
+        assert G.band_first(arch, True) == G.SPLIT_PHOTO_H_FB_LADDER == 592
         assert G.band_first(arch, False) == G.SPLIT_PHOTO_H
     for arch in ("editorial_split", "blueprint", "comparison", "immersive", "cover"):
-        assert G.band_first(arch, True) == G.band_first(arch, False) == G.SPLIT_PHOTO_H
+        assert G.band_first(arch, True) == G.SPLIT_PHOTO_H_FB and G.band_first(arch, False) == G.SPLIT_PHOTO_H
+        # each copy's band as far from its own text line
+        assert abs((G.key_line(True) - G.SPLIT_PHOTO_H_FB) - (G.key_line(False) - G.SPLIT_PHOTO_H)) <= 1
     # the pickers ask the renderer's question: the figure slide's window ends at its first band position
     px = G._px(1440)
     assert G.photo_window("colossal_stat", True).view[3] == px(G.SPLIT_PHOTO_H_FB_LADDER)
@@ -142,7 +143,7 @@ def test_a_facebook_closing_question_or_figure_is_not_scaled_below_base(tmp_path
             drawn[fb] = ({e["name"]: e["box"][3] - e["box"][1] for e in lay.elements if e.get("box")},
                          lay.meta["zones"])
         z = drawn[True][1]
-        assert z["band_top"] == px(G.SPLIT_PHOTO_H_FB_LADDER) and z["fallback"] is None, arch
+        assert z["band_top"] >= px(G.SPLIT_PHOTO_H_FB_LADDER) and z["fallback"] is None, arch
         assert not z.get("stack_ladder"), arch
         assert drawn[False][1].get("stack_ladder") or drawn[False][1]["fallback"], arch   # the card bites at 675
         for name, h in drawn[False][0].items():

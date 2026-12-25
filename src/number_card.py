@@ -55,6 +55,7 @@ SHADE_STEP, SHADE_MOST = 0.04, 0.90
 SHADE_REACH = 36           # px the darkening is full past the words
 SHADE_SOFT = 230           # px: how softly it falls away
 SHADE_REST = 0.20          # of the darkening, taken by the whole photograph
+FLAT_REST, FLAT = 0.62, (3.0, 7.0)     # and by one so flat that a local shade would be seen on it (calm_place's unrest)
 RISE = 24.0                # px the words rise as they come in
 UNIT_AFTER, LINE_AFTER = 4 / 30, 8 / 30        # s: the unit and the phrase come in this long after the figure
 
@@ -272,9 +273,13 @@ def set_line(st: Statement, room: float) -> tuple[list[str], Any]:
         return fitted(3, LINE_PX[2])
 
 
-def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]]) -> Any:
+def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]], unrest: float | None = None) -> Any:
     """How much of the darkening each pixel takes: 1 on every word, falling away over half the frame to SHADE_REST,
-    which the whole photograph takes. Light falling off a scene: it has no edge, no corner and no flat top to see."""
+    which the whole photograph takes. Light falling off a scene: it has no edge, no corner and no flat top to see. On a
+    flat, pale ground (`unrest` at the words' place: an open sky, a studio wall) there is no detail to hide it: more of it
+    is taken by the whole picture, which then only grows darker towards the words."""
+    flat = 0.0 if unrest is None else min(1.0, max(0.0, (FLAT[1] - unrest) / (FLAT[1] - FLAT[0])))
+    rest = SHADE_REST + (FLAT_REST - SHADE_REST) * flat
     m = Image.new("L", (size[0] // 8, size[1] // 8), 0)
     d = ImageDraw.Draw(m)
     for x0, y0, x1, y1 in boxes:
@@ -285,7 +290,7 @@ def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]]) -> Any:
                for x0, y0, x1, y1 in boxes)
     a = np.tanh(1.5 * a / max(full, 0.05)) / np.tanh(1.5)
     a = np.asarray(Image.fromarray(a).resize(size, Image.Resampling.BICUBIC), np.float32)
-    return np.clip(SHADE_REST + (1 - SHADE_REST) * a, 0.0, 1.06)[..., None]
+    return np.clip(rest + (1 - rest) * a, 0.0, 1.06)[..., None]
 
 
 def darkened(photo: Any, shade: Any, depth: float) -> Image.Image:
@@ -347,7 +352,7 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
     baselines = [r[0].y for r in rows] + [first + step * k for k in range(len(lines))]
     heights = [max(cap_height(p.font) for p in r) for r in rows] + [cap_height(f_line)] * len(lines)
     boxes = [(x0, y0 + y - h, x0 + end, y0 + y) for y, h, end in zip(baselines, heights, ends, strict=True)]
-    shade = soft_shade((width, height), boxes)
+    shade = soft_shade((width, height), boxes, unrest[at])
     seconds, n = g.clip_seconds(), g.clip_frames()
     end = np.asarray(g._card_ground(bare, push_in((n - 1) / VIDEO_FPS, seconds)), np.float32)
     bright = Image.fromarray(end.astype(np.uint8))

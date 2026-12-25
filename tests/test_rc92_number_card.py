@@ -104,6 +104,12 @@ def test_the_fall_of_light_has_no_edge():
     assert np.abs(np.diff(shade, axis=0)).max() < 0.006 and np.abs(np.diff(shade, axis=1)).max() < 0.006
 
 
+def test_a_flat_pale_picture_dims_as_a_whole_where_a_local_shade_would_be_seen():
+    size, words = (1080, 1920), [(137, 400, 700, 560)]
+    local, sky = (number_card.soft_shade(size, words, unrest)[-1, -1, 0] for unrest in (12.0, 2.5))
+    assert local == pytest.approx(number_card.SHADE_REST, abs=0.08) and sky > 0.55
+
+
 def draw(tmp_path, monkeypatch, tone, cards, seconds=3.0, start=1.0):
     photo = tmp_path / "p.png"
     rng = np.random.default_rng(3)

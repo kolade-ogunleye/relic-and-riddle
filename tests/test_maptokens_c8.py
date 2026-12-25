@@ -127,25 +127,29 @@ def test_no_map_draw_is_off_its_role_token(tmp_path):
     assert not off, off[:12]
 
 
-@pytest.mark.parametrize(("canvas", "expected"), [("wide", 36), ("tall", 30)])
-def test_registered_region_qualifier_is_drawn_at_its_token(tmp_path, monkeypatch, canvas, expected):
+@pytest.mark.parametrize(("canvas", "expected", "qualifier"), [
+    ("wide", 36, "APPROX. LOCATION"), ("tall", 48, "Approximate location, Turkey")])      # tall: the Reel's map (rc92)
+def test_registered_region_qualifier_is_drawn_at_its_token(tmp_path, monkeypatch, canvas, expected, qualifier):
     # The tracked line is recorded as individual glyphs. Capture the plate for its full text and check its glyphs.
     plates = []
     real = graphics.plan_text
 
     def plan(im, xy, text, font, *args, **kwargs):
         plate = real(im, xy, text, font, *args, **kwargs)
-        if text == "APPROX. LOCATION":
+        if text == qualifier:
             plates.append((font.size, plate.box))
         return plate
 
     monkeypatch.setattr(graphics, "plan_text", plan)
+    monkeypatch.setattr("src.map_card.plan_text", plan)
     key = f"graphics.render_map[approx]:{canvas}"
     rows = _map_draws({key}, tmp_path)
     assert set(rows) == {key} and plates
     w, h = bs.CANVASES[canvas]
     for px, (left, top, right, bottom) in plates:
         assert px == expected and 0 <= left < right <= w and 0 <= top < bottom <= h
+    if canvas == "tall":
+        return
     glyphs = {r["text"] for r in rows[key] if r["site"] == "graphics:<lambda>"
               and r["role"] == "map_label" and r["px"] == expected}
     assert set("APPROX.LOCATION") <= set("".join(glyphs))

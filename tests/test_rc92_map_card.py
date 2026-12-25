@@ -1,0 +1,184 @@
+"""rc92, graphics redesign B: the Reel's map (src/map_card.py) on the product's own ground."""
+import json
+import math
+
+import numpy as np
+import pytest
+from omission_ledger import omission_ledger as omission_ledger
+from PIL import Image
+
+from src import beat_cues, brand, geo, graphics, map_card
+from src import graphic_timing as gt
+
+pytestmark = pytest.mark.skipif(not geo.available(), reason="no map data on this machine")
+
+# each contested place the operator named, with every state that claims it as the topic's country
+CONTESTED = [
+    ("Laayoune", 27.1536, -13.2033, ("Morocco", "Western Sahara")),
+    ("Simferopol", 44.9521, 34.1024, ("Russia", "Ukraine")),
+    ("Srinagar", 34.0837, 74.7973, ("India", "Pakistan")),
+    ("Taipei", 25.0330, 121.5654, ("China", "Taiwan")),
+    ("Stanley", -51.6977, -57.8517, ("Argentina", "United Kingdom")),
+    ("Yuzhno-Kurilsk", 44.0310, 145.8620, ("Russia", "Japan")),
+]
+CASES = [(name, lat, lon, who) for name, lat, lon, claimants in CONTESTED for who in claimants]
+
+
+def place(label, lat, lon, country, **more):
+    return {"label": label, "lat": lat, "lon": lon, "country": country, "matched": "name", "approximate": False, **more}
+
+
+@pytest.mark.parametrize(("name", "lat", "lon", "claimant"), CASES)
+def test_contested_ground_is_no_claimants(name, lat, lon, claimant):
+    """Whoever the topic names: no country lit, none named, and with that claimant lit beside it the contested ground
+    keeps the product's neutral tone, to the pixel."""
+    with geo.detail_view():
+        asked = place(name, lat, lon, claimant, region=f"{name} region, {claimant}")
+        got, home, contested = graphics.resolved_site(asked)
+        assert home is None and contested
+        title, line = map_card.place_lines(got, home, contested)
+        assert title == name and geo.fold(claimant) not in geo.fold(line) and line == f"{name} region"
+        state = geo.find_country(claimant)
+        lit = next(c for c in geo.countries() if state is not None and geo.same_entity(c, state)) \
+            if any(state is not None and geo.same_entity(c, state) for c in geo.countries()) else None
+        ground = map_card.Ground(lat, lon, 4.0, lit, 270, 480, [(135.0, 240.0)])
+        neutral = next(c for c in geo.countries() if c.get("neutral"))
+        w, h = ground.base.shape[1], ground.base.shape[0]
+        _land, held = graphics.view_masks(w, h, 0, 0, 1, neutral, polar=ground.project)
+        import cv2
+        inside = cv2.erode(held.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0      # off its dashed edge and coast
+        assert inside.any()
+        tone = ground.base[inside].astype(int)
+        assert np.abs(np.median(tone, axis=0) - np.array(brand.NEUTRAL_LAND)).max() <= 1
+        if lit is not None:
+            _l, home_on = graphics.view_masks(w, h, 0, 0, 1, lit, polar=ground.project)
+            assert not (home_on & inside).any()
+
+
+def test_a_country_round_the_far_side_of_the_world_is_no_land_here():
+    """From Xi'an the point opposite lies in Chile: its outline is a ring round the whole view, and the wide base of
+    the opening filled every sea with it."""
+    with geo.detail_view():
+        view = graphics.PolarProjection(108.94, 34.26, 270, 400, 10.0)
+        land, _ = graphics.view_masks(540, 960, 0, 0, 1, None, polar=view)
+    x, y = view(125.0, 28.0)                    # the East China Sea
+    assert not land[round(y), round(x)] and land[400, 270]
+
+
+@pytest.mark.parametrize(("record", "kind"), [
+    ({"lat": 1.0, "lon": 2.0, "matched": "name"}, "point"),
+    ({"lat": 1.0, "lon": 2.0, "matched": "city", "approximate": True}, "point"),
+    ({"lat": 1.0, "lon": 2.0, "matched": "region", "approximate": True}, "area"),
+    ({"lat": 1.0, "lon": 2.0, "label": "Nazca", "region": "Nazca", "approximate": True}, "area"),
+    ({"lat": 1.0, "lon": 2.0, "approximate": False}, "point"),
+    ({"lat": 1.0, "lon": 2.0}, "unknown"),
+    ({"lat": None, "lon": 2.0, "matched": "name"}, "unknown"),
+    ({"lat": math.nan, "lon": 2.0, "matched": "name"}, "unknown"),
+])
+def test_what_a_place_is(record, kind):
+    assert geo.place_kind(record) == kind
+
+
+def test_an_unknown_place_gets_no_map(tmp_path):
+    assert graphics.render_map({"label": "Somewhere", "lat": 1.0, "lon": 2.0, "country": "Kenya"},
+                               tmp_path / "graphic_map.mp4") is None
+
+
+def test_a_regions_point_says_it_is_approximate_and_its_sourced_extent_does_not():
+    region = place("Nazca", -14.8, -74.9, "Peru", region="Nazca", matched="region", approximate=True)
+    with geo.detail_view():
+        _got, home, contested = graphics.resolved_site(region)
+        assert map_card.place_lines(region, home, contested) == ("Nazca", "Approximate location, Peru")
+        known = {**region, "region": "Ica Region", "extent": {"radius_km": 25, "source": "a survey"}}
+        assert map_card.place_lines(known, home, contested) == ("Nazca", "Ica Region, Peru")
+        ground = map_card.Ground(-14.8, -74.9, 8.0, home, 180, 320, [(90.0, 160.0)])
+        mask = map_card.extent_mask(ground, known)
+        assert mask is not None and mask[int(ground.site[1]), int(ground.site[0])] > 200
+        coast = {**known, "lat": -15.4, "lon": -75.2, "extent": {"radius_km": 90, "source": "a survey"}}
+        cut = map_card.extent_mask(ground, coast)
+        x, y = ground.project(-75.9, -15.6)                                       # on the ocean, inside the circle
+        assert cut[round(y), round(x)] == 0
+        assert map_card.extent_mask(ground, {**known, "extent": {"radius_km": 25}}) is None      # no source, no area
+
+
+def test_the_line_names_each_part_once():
+    home = {"display": "Turkey", "full_name": "Turkey", "names": {"turkey"}, "short_names": []}
+    got = map_card.place_lines(place("Derinkuyu", 38.4, 34.7, "", region="Cappadocia, Turkey"), home, False)
+    assert got == ("Derinkuyu", "Cappadocia, Turkey")
+    got = map_card.place_lines(place("Pantheon", 41.9, 12.5, "Turkey", region="Lazio", city="Rome"), home, False)
+    assert got == ("Pantheon", "Rome, Turkey")
+    got = map_card.place_lines(place("Xi'an", 34.3, 108.9, "Turkey", region="Shaanxi", city="Xi'an"), home, False)
+    assert got == ("Xi'an", "Shaanxi, Turkey")
+
+
+def test_the_camera_settles_and_never_stops():
+    scale = [map_card.camera(i / 30) for i in range(180)]
+    assert scale[0] == pytest.approx(1 / map_card.OPEN_WIDER, rel=0.03) and map_card.camera(map_card.SETTLE_S) == 1.0
+    step = np.diff(np.log(scale))
+    assert (step > 0).all()                                                       # always closer, never still
+    assert step[int(1.4 * 30) + 1:].max() == pytest.approx(map_card.DRIFT_RATE / 30, rel=1e-3)
+    assert np.abs(np.diff(step)).max() < 0.004                                    # and no jerk where the two meet
+
+
+@pytest.fixture(scope="module")
+def drawn(tmp_path_factory):
+    """A real place drawn for a two-second beat: its frames, and the records beside the clip."""
+    out = tmp_path_factory.mktemp("map") / "graphic_map.mp4"
+    frames: list[Image.Image] = []
+    mp = pytest.MonkeyPatch()
+
+    def keep(images, path, n, width, height):
+        frames.extend(images)
+        assert len(frames) == n
+        return path
+    mp.setattr(graphics, "_encode", keep)
+    mp.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    mp.setattr(graphics, "VIDEO_FPS", 10)
+    mp.setattr(map_card, "VIDEO_FPS", 10)
+    try:
+        with beat_cues.drawing(beat_cues.Plan(beat_cues.Beat(2.0))):
+            graphics.render_map(place("Meybod Yakhchal", 32.2269, 54.0086, "Iran", region="Yazd"), out)
+    finally:
+        mp.undo()
+    return out, frames, json.loads((out.parent / "graphic_map.mp4.layout.json").read_text("utf-8"))
+
+
+def test_the_map_lasts_its_beat_and_leads_with_the_name(drawn):
+    out, frames, layout = drawn
+    assert len(frames) == 20 and layout["beat_s"] == 2.0
+    x0, y0, x1, y1 = (int(v) for v in layout["label_box"])
+    first = np.asarray(frames[0].crop((x0, y0, x1, y1)).convert("L"))
+    assert first.max() > 100                                                     # the name is there on the first frame
+    rec = gt.read(out)
+    assert rec["settle_s"] <= 0.4 and [i["text"] for i in rec["items"][:2]] == ["MEYBOD YAKHCHAL", "Yazd, Iran"]
+
+
+def test_its_words_and_pin_keep_the_safe_box_and_read(drawn):
+    out, _frames, layout = drawn
+    bx0, by0, bx1, by1 = graphics.get_text_box(1080, 1920)
+    x0, y0, x1, y1 = layout["label_box"]
+    assert bx0 - 2 <= x0 and by0 <= y0 and x1 <= bx1 + 2 and y1 <= by1 + 2
+    assert by0 <= layout["marker_box"][1] and layout["marker_box"][3] <= by1
+    assert not graphics.LayoutConstraintSolver.boxes_intersect(layout["label_box"], layout["marker_box"], 8)
+    rows = json.loads((out.parent / "graphic_map.mp4.contrast.json").read_text("utf-8"))["elements"]
+    assert {r["name"] for r in rows} >= {"place", "region"}
+    assert all(r["drawn"] >= brand.TEXT_CONTRAST for r in rows)
+    assert len(layout["water"]) <= 1 and layout["home"] == "Iran"
+
+
+def test_the_pin_stays_on_its_site_while_the_view_moves(drawn):
+    _out, frames, layout = drawn
+    x, y = layout["anchor"]
+    head = graphics.PIN_HEIGHT * map_card.PIN_K
+    for im in frames[8:]:                                   # landed: its gold disc stands on the same pixels
+        disc = np.asarray(im.crop((round(x) - 4, round(y - head * 0.68), round(x) + 4, round(y - head * 0.62))))
+        assert np.abs(disc.reshape(-1, 3).mean(0) - np.array(brand.GOLD)).max() < 30
+
+
+def test_the_slide_and_the_documentary_keep_the_locator(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(graphics, "render_locator", lambda place_, out, w, h: asked.append((w, h)) or out)
+    monkeypatch.setattr(map_card, "render", lambda place_, out, w, h: asked.append("card") or out)
+    for size in ((1920, 1080), (1440, 1800), (1080, 1920)):
+        graphics.render_map({}, tmp_path / "graphic_map.mp4", *size)
+    assert asked == [(1920, 1080), (1440, 1800), "card"]

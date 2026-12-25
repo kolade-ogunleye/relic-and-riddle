@@ -6549,8 +6549,22 @@ def write_label_masks(out: Path, plates: Sequence[tuple[str, Any]]) -> None:
         log.warning("Map label masks not written for %s (%s).", Path(out).name, e)
 
 
+def is_reel(width: int, height: int) -> bool:
+    """A 9:16 video frame (a carousel's map slide is portrait too, and is no Reel)."""
+    return height * 9 >= width * 16 - 9
+
+
 def render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> Path | None:
-    """The topic's map."""
+    """The topic's map: on a Reel the place's name over its lit country (src/map_card.py, rc92), else render_locator."""
+    if not geo.available():
+        return None
+    if is_reel(width, height):
+        from . import map_card
+        token = _SPAN_MEMO.set({})
+        try:
+            return map_card.render(place, out, width, height)
+        finally:
+            _SPAN_MEMO.reset(token)
     return render_locator(place, out, width, height)
 
 
@@ -17269,7 +17283,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         source_files = [Path(__file__), Path(__file__).with_name("typography.py"),
                         Path(__file__).with_name("brand.py"), Path(__file__).with_name("camera_motion.py"),
                         Path(__file__).with_name("beat_cues.py"), Path(__file__).with_name("calm_place.py"),
-                        Path(__file__).with_name("map_layers.py"),
+                        Path(__file__).with_name("map_card.py"), Path(__file__).with_name("map_layers.py"),
                         Path(__file__).with_name("raster.py"),
                         Path(__file__).with_name("moving_text.py"),
                         *[FONTS_DIR / filename for filename in bundled_font_files()]]

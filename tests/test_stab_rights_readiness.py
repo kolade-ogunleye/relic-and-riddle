@@ -157,8 +157,8 @@ def test_an_unreviewed_set_with_enough_clean_photos_still_waits_for_review_on_ev
     handler = control.make_command_handler(db, lambda: None, lambda extra=None: "", assets_dir=assets)
     queue = handler("queue", "all")
     queue = queue[0] if isinstance(queue, tuple) else queue
-    assert "🟡 Needs image review" in queue
-    assert "🟠 Has 0, needs at least 9 usable pictures · 10 held back for rights" in queue
+    assert "⏳ Enough pictures: waiting for approval" in queue
+    assert "⏳ Has 0, needs at least 9 usable pictures; 10 held back for rights" in queue
     picker, _ = handler("reviewpick", "0")
     marks = {line.split(" · ")[1]: line[0] for line in picker.splitlines() if " · " in line and "#" in line}
     assert marks == {"Ok": "⚠", "Held": "⛔"}

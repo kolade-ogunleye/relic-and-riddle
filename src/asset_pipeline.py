@@ -256,7 +256,8 @@ def search_rests() -> datetime | None:
     reported and what this process met itself. Shorter than a 429's hold, and only for searches."""
     from .commons import search_rest_seconds
     now = datetime.now(UTC)
-    ends = [t for t in (_search_rests_until, now + timedelta(seconds=search_rest_seconds())) if t is not None and t > now]
+    own = now + timedelta(seconds=search_rest_seconds())
+    ends = [t for t in (_search_rests_until, own) if t is not None and t > now]
     return max(ends) if ends else None
 
 

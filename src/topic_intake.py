@@ -292,8 +292,9 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     """The nightly pass for waiting topics, in one line, never two at once: sets that only lack a review get it (no
     model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, another
     two each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics; none starts
-    while Wikimedia asks for a pause, while its search is too busy, or when it could not end before the daily run. A set you decided on is left to
-    you. One topic that fails is logged and the night goes on. Returns the ids of the topics worked on."""
+    while Wikimedia asks for a pause, while its search is too busy, or when it could not end before the
+    daily run. A set you decided on is left to you. One topic that fails is logged and the night goes on.
+    Returns the ids of the topics worked on."""
     from . import asset_pipeline as ap
     from . import config
     from .image_review import review_pool

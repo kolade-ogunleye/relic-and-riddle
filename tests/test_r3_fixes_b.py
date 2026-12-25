@@ -280,8 +280,8 @@ def _jobs_screen(db):
 def test_8_a_named_render_refused_for_its_photos_is_listed_in_jobs_with_its_reason(db, monkeypatch, tmp_path):
     topic = db.list_all_topics()[1]
     main = _worker(monkeypatch, db, lambda *a, **k: {"status": "not_ready", "topic_id": topic["id"],
-                                                     "reason": "not approved: 8 topic photos, 0 context: 8 of 9 "
-                                                               "usable"})
+                                                     "reason": "not approved: 8 topic photos, 0 context: has 8, "
+                                                               "needs at least 9 usable pictures"})
     rc = main.main(["run", "--topic-id", topic["id"], "--result-file", str(tmp_path / "r.json")])
     assert rc == 0, (tmp_path / "r.json").read_text()
     assert not db.list_recent_runs(limit=5)                       # no run row: nothing selects or books from it

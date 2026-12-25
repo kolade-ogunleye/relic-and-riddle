@@ -689,7 +689,7 @@ def test_too_few_facts_rests_a_week_and_off_the_subject_two_months(world, monkey
 
 
 def _too_busy(world, monkeypatch, asked):
-    """The real _fetch over a fetch script whose Commons search is too busy (25 December 2026: HTTP 200, no pictures)."""
+    """The real _fetch over a fetch script whose Commons search is too busy (25 December: HTTP 200, no pictures)."""
     monkeypatch.setattr(ap, "_fetch", world.fetch)
 
     def script(cmd, **k):
@@ -709,7 +709,7 @@ def test_a_search_that_was_too_busy_is_never_a_complete_one(world, monkeypatch):
     _too_busy(world, monkeypatch, [])
     ti.look_for_pictures(_topics(1))
     credits = load_credits(world.assets / "t0")
-    assert ti.pictures("t0").kind == ti.UNMEASURED and "pool_fetch_added" not in credits   # no rest, of a month or a day
+    assert ti.pictures("t0").kind == ti.UNMEASURED and "pool_fetch_added" not in credits   # no rest of any length
     assert ti.due_for_search(_topics(1)) == _topics(1)
 
 

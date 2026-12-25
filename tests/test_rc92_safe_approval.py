@@ -7,6 +7,7 @@ not know does nothing. Telegram says neither when a tap was made nor what the fi
 the bot can know (the button's own data, and when the tap arrived)."""
 import pathlib
 import re
+import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -270,6 +271,26 @@ def test_a_silence_of_more_than_45_seconds_is_a_restart_and_a_long_poll_is_not(c
     poll(c, old, heard=time.time() - 46)
     assert c.bot.review.number() != number and c.decision("one") == "pending"
     assert c.data(APPROVE).split(":")[2] == c.bot.review.number()         # drawn again with the number that counts
+
+
+def test_a_number_that_could_not_be_saved_never_lets_an_old_tap_approve(chat, db, monkeypatch):
+    c = chat("one")
+    old = c.data(APPROVE)
+    c.bot.review.clock = time.time
+    c.bot.review._save({**c.bot.review.view(), "shown_at": time.time() - 100})
+    real, refused = db.set_setting, []
+
+    def setting(key, value):
+        if key == review_panel.APPROVE_NUMBER and not refused:
+            refused.append(key)
+            raise sqlite3.OperationalError("database is locked")
+        return real(key, value)
+    monkeypatch.setattr(db, "set_setting", setting)
+    with pytest.raises(sqlite3.OperationalError):
+        poll(c, old)
+    c.updates = 0                                                         # Telegram hands out the same update again
+    poll(c, old)
+    assert refused and c.decision("one") == "pending"
 
 
 def test_reject_still_counts_after_a_restart(chat):

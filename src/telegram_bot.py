@@ -2877,13 +2877,15 @@ class TelegramApprovalBot:
         meanwhile arrive now, and Telegram does not say when they were made. So the number an Approve must carry
         changes before any of them is read: they carry the old one and are only answered "Not approved yet". The card
         is drawn again with the new number. Every other button counts as before."""
-        last, self._heard_at = self._heard_at, received
+        last = self._heard_at
         if last is not None and 0 <= received - last <= SILENCE_SECONDS:
+            self._heard_at = received
             return
         import secrets
 
         from .review_panel import APPROVE_NUMBER
         self.db.set_setting(APPROVE_NUMBER, secrets.token_hex(3))
+        self._heard_at = received   # only once the number is saved: until then the next poll must change it
         self._queue_navigation(self.review.renumber)
 
     def _answer_old_button(self, cq: dict[str, Any]) -> bool:

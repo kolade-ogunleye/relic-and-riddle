@@ -176,3 +176,13 @@ def test_a_cover_fits_the_shorts_thumbnail_limit(tmp_path):
     from src.visual_engine import save_cover_jpeg
     noise = Image.fromarray(np.random.default_rng(1).integers(0, 255, (1920, 1080, 3), dtype=np.uint8))
     assert save_cover_jpeg(noise, tmp_path / "c.jpg", "reel")["bytes"] <= 2 * 1024 * 1024
+
+
+@pytest.mark.parametrize("sky, dome, blur", [((110, 150, 200), (205, 125, 70), 0),       # as bright as its sky
+                                             ((225, 228, 230), (205, 204, 200), 12),     # pale, out of focus
+                                             ((200, 210, 220), (120, 130, 140), 40)])
+def test_a_subject_as_bright_as_its_sky_ends_the_plain_top(sky, dome, blur):
+    from PIL import ImageDraw, ImageFilter
+    im = Image.new("RGB", (1500, 2000), sky)
+    ImageDraw.Draw(im).ellipse((450, 300, 1050, 900), fill=dome)
+    assert cd.plain_top(im.filter(ImageFilter.GaussianBlur(blur)) if blur else im) <= 300 / 2000

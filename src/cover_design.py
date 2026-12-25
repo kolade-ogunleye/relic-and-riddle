@@ -826,7 +826,8 @@ UPRIGHT_TOP = 240           # the 3:4 profile grid shows the cover from here (CR
 UPRIGHT_FOOT = 1500         # the type's foot: over the grid tile's own view count, inside the centre square
 UPRIGHT_GAP = 40            # px of INK between the photograph (or its reviewed subject) and the type
 UPRIGHT_SIDE = 40           # px of INK at each side, at least, beside a photograph that does not run off the frame
-PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (at 256 px wide) is under this is plain
+PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (at 256 px wide, any channel) is under it
+PLAIN_LAG, PLAIN_DRIFT = 12, 16   # and a softer one: this much (0-255, any channel) within this many rows
 PLAIN_KEEP = 0.02           # of the height: this much plain field stays inside the grid over the first detail
 
 
@@ -837,15 +838,31 @@ def upright(size):
 
 def plain_top(source):
     """The share (0-1) of the photograph's height, from its top edge, that holds nothing but an even field (a clear
-    sky, bare paper, a studio ground): the room it may run up above the profile grid. Measured on neighbouring
-    pixels alone, any edge in any column ends it, so it says nothing about what or where the subject is."""
+    sky, bare paper, a studio ground): the room it may run up above the profile grid. Any edge in any column ends it, in
+    brightness or in colour alone (a terracotta dome as bright as its sky), and so does a soft one: a row whose colour
+    moves by PLAIN_DRIFT within PLAIN_LAG rows. It reads pixels, never what or where the subject is."""
     import numpy as np
-    g = source.convert("L")
+    g = source.convert("RGB")
     g = np.asarray(g.resize((256, max(8, round(256 * g.height / g.width))), Image.Resampling.BOX), dtype=np.float32)
-    step = np.maximum(np.abs(np.diff(g[1:], axis=1)).max(axis=1), np.abs(np.diff(g, axis=0)).max(axis=1))
-    busy = np.flatnonzero(step >= PLAIN_EDGE)
-    rows = int(busy[0]) if len(busy) else 0     # a photograph with no edge at all says nothing about its room
-    return max(0.0, rows / g.shape[0] - PLAIN_KEEP)
+
+    def moved(a, lag, axis):
+        return np.abs(np.moveaxis(a, axis, 0)[lag:] - np.moveaxis(a, axis, 0)[:-lag]).max(axis=-1)
+    n, lag = g.shape[0], min(PLAIN_LAG, g.shape[0] - 1)
+    busy = np.zeros(n, dtype=bool)
+    busy[:-1] |= moved(g, 1, 0).max(axis=1) >= PLAIN_EDGE
+    busy |= moved(g, 1, 1).max(axis=0) >= PLAIN_EDGE
+    soft = _box_mean(g)                         # grain is no edge
+    busy[lag // 2:lag // 2 - lag] |= moved(soft, lag, 0).max(axis=1) >= PLAIN_DRIFT
+    first = np.flatnonzero(busy)
+    rows = int(first[0]) if len(first) else 0     # a photograph with no edge at all says nothing about its room
+    return max(0.0, rows / n - PLAIN_KEEP)
+
+
+def _box_mean(a, r=2):
+    """`a` (rows x columns x channels) averaged over (2r + 1) x (2r + 1) pixels."""
+    from PIL import ImageFilter
+    import numpy as np
+    return np.asarray(Image.fromarray(a.round().astype("uint8")).filter(ImageFilter.BoxBlur(r)), dtype=np.float32)
 
 
 def upright_place(size, focus_box, foot, room=0.0, enlarge=True):

@@ -1301,13 +1301,13 @@ class MultiFormatGenerator:
         return (mx - px(16), px(header) - px(16), mx + _mh.group_width(size) + px(16), base + px(16))
 
     @classmethod
-    def photo_window(cls, archetype: str, facebook: bool = False, second: bool = False):
+    def photo_window(cls, archetype: str, facebook: bool = False, second: bool = False, pair=None):
         """The photo-fitness Window (src/photo_fitness.py) of a slide's photograph: its size on the canvas, the part
         of it that shows clear of the text stack and the fade, and the masthead's box where the picture runs under
-        it. `second`: a comparison slide's lower photograph. The pickers (deck_photo_guard) and the renderer
-        (_fill) ask the same question of the same window."""
+        it. A comparison slide's is one of its two windows (_pair_windows of the photographs `pair`; one over the
+        other when they are not given), `second` the right or lower one's. The pickers (deck_photo_guard) and the
+        renderer (_fill) ask the same question of the same window."""
         from . import photo_fitness as pf
-        from .brand_system import tok
         cw, chh = cls.CAROUSEL_SIZE
         px = cls._px(cw)
         box = cls._masthead_box(cw, facebook, archetype, inset=facebook and archetype == "cover")
@@ -1319,13 +1319,28 @@ class MultiFormatGenerator:
                              name=f"carousel {archetype}")
         ph = px(cls.band_first(archetype, facebook))
         if archetype == "comparison":
-            gutter = px(tok("plate.gutter"))
-            half = (ph + px(40) - gutter) // 2
-            if second:
-                low = ph + px(150) - half - gutter
-                return pf.Window((cw, low), view=(0, 0, cw, max(1, ph - half - gutter)), name="carousel comparison 2")
-            return pf.Window((cw, half), protected=prot, name="carousel comparison 1")
+            # the pair starts under the masthead, so neither window has its box to keep clear
+            win = cls._pair_windows(pair, min(int(box[3]), ph // 3) if prot else 0, ph, cw, px)[int(second)]
+            return pf.Window((win[2] - win[0], win[3] - win[1]), name=f"carousel comparison {1 + second}")
         return pf.Window((cw, ph + px(150)), view=(0, 0, cw, ph), protected=prot, name=f"carousel {archetype}")
+
+    @classmethod
+    def _pair_windows(cls, pair, p_top: int, ph: int, cw: int, px):
+        """The two windows of a comparison slide's band, `p_top` to `ph`, on an ink gutter: side by side for upright or
+        square photographs (their mean shape PAIR_BESIDE at most), else, or without the photographs, one over the
+        other."""
+        from .brand_system import tok
+        g = px(tok("plate.gutter"))
+        shapes = []
+        for q in pair or ():
+            with Image.open(q) as pic:
+                w, h = ImageOps.exif_transpose(pic).size
+            shapes.append(w / h)
+        if shapes and (shapes[0] * shapes[1]) ** 0.5 <= cls.PAIR_BESIDE:
+            half = (cw - g) // 2
+            return (0, p_top, half, ph), (half + g, p_top, cw, ph)
+        mid = (p_top + ph - g) // 2
+        return (0, p_top, cw, mid), (0, mid + g, cw, ph)
 
     @staticmethod
     def _fill(photo: Path, size: tuple[int, int], top: bool = True, view=None) -> Image.Image:
@@ -1610,8 +1625,8 @@ class MultiFormatGenerator:
     FB_COVER_MARGIN = 135
     # The photo band's least height: a two-line deck's kicker line. The band ends at the stack's top wherever that lies
     # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both. The fractions make
-    # the text's room under it (key_line less this, each rounded) 488 design px at 1080 and at 1440: with whole numbers one
-    # size or the other lost or gained a pixel, and a stack that just fits took another type step there.
+    # the text's room under it (key_line less this, each rounded) 488 design px at 1080 and at 1440: with whole numbers
+    # one size or the other lost or gained a pixel, and a stack that just fits took another type step there.
     SPLIT_PHOTO_H = 799.6
     SPLIT_PHOTO_H_FB = 706.6
 
@@ -2653,7 +2668,6 @@ class MultiFormatGenerator:
         grows with the luma step, so a bright ground is no lid), the same for one photo or two, ending where the
         single photo's does; two photographs are two windows on an INK gutter of tok("plate.gutter") design px (an
         8 px gutter between two pictures of one subject read as a seam inside one composite picture)."""
-        from .brand_system import tok
         px = self._px(cw)
         if ph is None:
             ph = px(self.SPLIT_PHOTO_H)
@@ -2691,18 +2705,7 @@ class MultiFormatGenerator:
             # side by side, their tops kept; wide ones one over the other over the full width, each subject-held in its
             # window as before (layout c8 round 5), the lower one's clear of the band's fade
             fade = 40
-            g = px(tok("plate.gutter"))
-            shapes = []
-            for q in (photo, photo2):
-                with Image.open(q) as pic:
-                    w, h = ImageOps.exif_transpose(pic).size
-                shapes.append(w / h)
-            if (shapes[0] * shapes[1]) ** 0.5 <= self.PAIR_BESIDE:
-                half = (cw - g) // 2
-                wins = ((0, p_top, half, ph), (half + g, p_top, cw, ph))
-            else:
-                mid = (p_top + ph - g) // 2
-                wins = ((0, p_top, cw, mid), (0, mid + g, cw, ph))
+            wins = self._pair_windows((photo, photo2), p_top, ph, cw, px)
             for q, win in zip((photo, photo2), wins, strict=True):
                 size = (win[2] - win[0], win[3] - win[1])
                 keep = (*win[:3], win[3] - (px(fade) if win[3] == ph else 0))
@@ -4416,7 +4419,7 @@ def deck_photo_guard(cards: list[dict[str, Any]], chosen: list[Path], stills: li
         allow = k >= len(cards) or present_line(cards[k])
         used = {pid(p) for j, p in enumerate(out) if j != k}
         spare = [s for s in stills if pid(s) not in used and pid(s) != pid(out[k])
-                 and (allow or not modern.get(pid(s))) and not _slide_unfit(cards, k, s)]
+                 and (allow or not modern.get(pid(s))) and not _slide_unfit(cards, k, s, out[(k + 1) % len(out)])]
         if not spare:   # kept as chosen: the choice's "unfit" names the measures (its reason stands)
             kept_unfit[k] = bad
             continue
@@ -4434,11 +4437,12 @@ def deck_photo_guard(cards: list[dict[str, Any]], chosen: list[Path], stills: li
     return out, choice
 
 
-def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path) -> list[str]:
+def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path, beside: Path | None = None) -> list[str]:
     """Why `photo` is unfit for slide k's window on either copy (photo_fitness problems; [] when it is fit, when the
     slide draws no photograph of its own or when the photo cannot be read: the renderer decides then). Judged on the
-    window as asked (the ladder's order: another photograph before another crop of this one); a structure under the
-    masthead counts only when no window of the photograph clears it (the deck window rule moves it first)."""
+    window as asked, a comparison slide's as it stands with `beside`, the next slide's photograph (the ladder's order:
+    another photograph before another crop of this one); a structure under the masthead counts only
+    when no window of the photograph clears it (the deck window rule moves it first)."""
     from . import photo_fitness as pf
     from .image_presentation import full_image
     if k >= len(cards):
@@ -4451,7 +4455,7 @@ def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path) -> list[str]:
             return []
         out: list[str] = []
         for facebook in (False, True):
-            window = MultiFormatGenerator.photo_window(archetype, facebook)
+            window = MultiFormatGenerator.photo_window(archetype, facebook, pair=beside and (photo, beside))
             rec = pf.place(Path(photo), window, fixed=True)        # the window as asked: the plain centred fit
             bad = [p for p in rec["problems"] if p != "protected"]
             if "protected" in rec["problems"]:
@@ -4470,7 +4474,7 @@ def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path) -> list[str]:
 
 def _deck_fits(cards: list[dict[str, Any]], photos: list[Path]) -> list[list[str]]:
     """_slide_unfit for each slide's chosen photograph."""
-    return [_slide_unfit(cards, k, p) for k, p in enumerate(photos)]
+    return [_slide_unfit(cards, k, p, photos[(k + 1) % len(photos)]) for k, p in enumerate(photos)]
 
 
 # ---------------------------------------------------------------- what a posted slide shows

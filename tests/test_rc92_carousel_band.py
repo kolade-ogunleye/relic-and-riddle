@@ -124,6 +124,10 @@ def test_two_photographs_fill_the_band_side_by_side_or_one_over_the_other(tmp_pa
     assert (two[0] >= one[2]) is across and (two[1] >= one[3]) is not across
     foot, gutter = lay.meta["zones"]["band_top"], PX(tok("plate.gutter"))
     assert one[:2] == [0, 152] and two[2:] == [1440, foot]                    # nothing of the band is left empty
+    for k, win in enumerate((one, two)):                                      # the photo pickers ask this window
+        asked, tall = GEN.photo_window("comparison", False, bool(k), pair=(a, b)).size, foot - 152
+        least = PX(GEN.band_first("comparison", False)) - 152
+        assert asked[0] == win[2] - win[0] and abs(asked[1] / least - (win[3] - win[1]) / tall) <= 0.01
     assert (two[0] - one[2], one[3], two[1]) == (gutter, foot, 152) if across else two[1] - one[3] == gutter
     assert lay.problems() == []
 

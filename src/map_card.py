@@ -321,6 +321,13 @@ def lies_on(title: Title, rest: tuple[Any, Any], opening: Mapping[float, tuple[A
     return (ground - lit) * ON_NEIGHBOUR + lit * ON_HOME + edge * ON_A_COAST + (TOUCHES if edge > 0.001 else 0.0), 0.0
 
 
+def row_boxes(title: Title) -> list[tuple[float, float, float, float]]:
+    """The box of each row of the words, its letters' own width."""
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    rows = [(xy, t, title.font) for t, xy in title.rows] + [(xy, t, title.line_font) for t, xy in title.line]
+    return [probe.textbbox(xy, t, font=font, anchor=title.anchor) for xy, t, font in rows]
+
+
 def lake_under(frames: Sequence[Any], box: Sequence[float]) -> bool:
     """Whether water passes under the words' box on any of the frames: a dark patch in the lit country."""
     x0, y0, x1, y1 = (max(0, int(v)) for v in box)
@@ -631,7 +638,8 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
                         for v, (_c, inside) in zip(tried, stands, strict=True))}
     chosen: tuple[float, View] | None = None
     for tried, plain in zip(tries, costs, strict=True):
-        stands = [(ON_HOME, 0.0) if inside and lake_under(lit_views[v.pin], v.title.box) else (cost, inside)
+        stands = [(ON_HOME, 0.0) if inside and any(
+                      lake_under(lit_views[v.pin], row) for row in row_boxes(v.title)) else (cost, inside)
                   for v, (cost, inside) in zip(tried, plain, strict=True)]
         at, unrest = calmest(strips, [(v.title.box[0], v.title.box[1] + down[v.pin], v.title.box[2],
                                        v.title.box[3] + down[v.pin]) for v in tried],

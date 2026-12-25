@@ -1,32 +1,57 @@
-# rc92 graphics, releases A and B
+# rc92 graphics: word cues, the map, the number, the span
 
-For the Reel (9:16). The documentary and the carousel's map slide keep their drawings.
+For the Reel (9:16). The documentary keeps its drawings; the carousel's map slide draws the locator for itself.
 
 ## A. Shared parts
 
-| Rule | How it is held | Proof |
+| Rule | How it is held | Test |
 |---|---|---|
-| A figure or date starts 0.1 s before its word, in within 0.3 s | `beat_cues.plan` from the beat's word times; `graphics.entrance_span` (0.25 s) | `measurements.json`: each of its six number cues starts 0.10 s before its word and is in after 0.25 s |
-| The clip lasts its beat, with a timing record, no freeze | `graphics.draw_for_beats`, `clip_frames`; the push and drift run to the last frame | frame counts in `measurements.json`; `test_a_clip_is_drawn_at_its_beats_exact_length` |
-| The reading budget holds | `graphic_timing.reading_end` (17 characters a second, last item rests 1.2 s), judged before the picture plan | `test_words_that_cannot_be_read_leave_the_photograph` |
-| Said in the last 1.2 s, or not said in the beat: the photograph | `graphic_match.on_beat` / `carries`: the planner never gives a graphic such a beat | `test_the_planner_gives_a_graphic_no_beat_that_cannot_carry_it` |
-| A hedged fact draws its hedge or is left out | `figure_gate.bind_hedge`, the narration and the fact sheet each on its own | Aswan's card read "1,090-1,168 TONNES" where the voice says "nearly"; its value is now "Nearly 1,090 to 1,168 tonnes" (checked on the run's data and in a test, not rendered again) |
-| One gold statement | an earlier figure steps back to bone and stays so | `test_one_statement_is_gold` |
-| No shadow greys a letter | `graphics.draw_set`: all shadows, then all letters | `test_no_shadow_greys_another_lines_letters` shows the fault and its absence |
-| Three places for the words | `calm_place.calmest`: the least detail and uneven light | logged per clip |
-
-A timeline's words fill its column, so it keeps one place.
+| A figure meets its word | a number is in on it over eight frames; a date or a drawing starts 0.1 s before it and is in after 0.25 s (`beat_cues.plan`) | `test_the_figure_is_in_on_its_word_and_stands_two_seconds` |
+| A figure is cued only where its own fact is said | its unit follows the number, or a telling word of its label is in the sentence (`beat_cues.said_at`) | `test_a_figure_is_cued_only_where_its_own_fact_is_said` |
+| The clip lasts its beat, no freeze | `graphics.draw_for_beats`, `clip_frames` | `test_a_clip_is_drawn_at_its_beats_exact_length` |
+| Read in time, or the photograph stands | `graphic_timing.reading_end`; a card's line is shortened first; the review card names a lead figure left out | `test_a_card_is_read_as_it_is_drawn...`, `test_the_review_card_names_a_lead_figure...` |
+| An approved storyboard's graphic stays | `plan_scenes`; the review card says what cannot be read there | `test_an_approved_graphic_stays...` |
+| An uncertain figure is drawn as one | `figure_gate.bind_hedge`: also perhaps, may be, said to be, probably, as early as; a disputed fact's figure is never bare | `test_an_uncertain_word_reaches_the_card` |
+| Drawn whole once | before the plan a Reel's graphic is its resting frame; only what is shown is drawn whole | `test_before_the_plan_a_reels_graphic_is_its_resting_frame...` |
 
 ## B. The map (`src/map_card.py`)
 
-On `graphics.relief_base`, with its relief, lakes, neutral ground and dashed edges. The place's name large, one line, the
-country lit 42 % of the way to the other land's tone, the pin, at most one sea. The view opens 1.8 times wider, closes
-about the pin by 1.4 s and drifts 1.2 % a second to the last frame.
+The place the line names, large, its country under it at up to 62 % of the name's size, the country lit in the brand's
+gold, the pin growing on its own spot, at most one sea and two neighbours small. The words stand at sea or wholly on the
+lit country in ink; the framing is chosen for that by the land alone, before any map is drawn. The view closes in from
+1.5 times wider (1.12 with the words on the country) and pushes 3.5 % a second to the last frame.
 
-- **Contested ground:** `test_contested_ground_is_no_claimants`, two claimants each for Laayoune, Simferopol, Srinagar,
-  Taipei, Stanley and the Kurils: no country lit, no claimant named, the neutral tone unchanged with that claimant lit.
-- **Place kinds:** `geo.place_kind`: point, area, unknown; unknown draws no map. An area needs `extent` (`radius_km` and
-  `source`) and is cut to the land; without one the pin says "Approximate location". No topic records an extent yet.
+- **The place is the one the line names** (`beat_cues.place_said`): "Damascus", not "Damascus Old City"; "Odesa" as the
+  voice has it; never "Damascus steel" nor "Peruvian surgeons". A country named alone is shown whole, without a pin.
+- **Contested ground:** no country lit, no claimant named (`test_contested_ground_is_no_claimants`).
+- **A country too small to see** opens the view until land and sea tell where it is. A name in another script, or of nine
+  words, gives way to the next wider one.
+
+## C. The span (`src/span_card.py`)
+
+Two dates said in one sentence: one bar from the first word to the second, one gold statement, the time between them,
+reckoned by `figures.elapsed`. No cut falls inside a spoken span (`scene_planner.spoken_wholes`). Where the beat is too
+short for the dates' labels, the dates and the interval stand alone.
+
+## D. The number (`src/number_card.py`)
+
+One figure, stacked on one left edge: its hedge on a line of its own, digits 170 to 300 px high with the unit on their
+baseline, and what is counted, in the facts' own words, at 54 to 56 px. Each doubt is said once, and the sheet's is never
+dropped. The photograph is whole until the figure; its own light then falls behind the words. The figure comes in over
+eight frames and is in on its word, the unit four and the phrase eight frames later; it stands 2.2 s or more, or the
+photograph stands. The block moves between y 320 and 980 for the picture; the number is not made smaller for it.
+
+What the fact sheets give, against the cards:
+
+| Topic | Fact sheet | Card |
+|---|---|---|
+| Odesa, 73 days | "by one estimate" | By one estimate / 73 DAYS |
+| Voynich, 20 to 25 | "by one estimate" | By one estimate / 20 to 25 |
+| Nazca, 30 miles | "by one estimate" | Up to / 30 MILES / Longest line, by one estimate |
+| Derinkuyu, 280 feet | "approximately 85 metres" | About / 280 FEET / Depth of Derinkuyu Underground City |
+| Hal Saflieni, 7,000 | "the remains of approximately 7,000 individuals" | About / 7,000 / Remains of individuals |
+| Borobudur, 72 | no doubt stated | 72 |
+| Gol Gumbaz, 144 feet | "by one estimate", an external diameter | none on the line about a whisper crossing the dome |
 
 ## Rounds
 
@@ -57,34 +82,46 @@ about the pin by 1.4 s and drifts 1.2 % a second to the last frame.
 4. Nothing else seen on the eight maps, at full size, at 400 px and through their strips, that a change to this form
    would mend; what is left is below. These are the author's own eyes, not an independent rating.
 
-## What the beats are
+**After the blind rating and the code review**
+1. Gold brighter, the second line about twice as large, neighbours named, the pin no longer falls in.
+2. Words lay on Sardinia, Mongolia and Ukraine's edge. A neighbour's land and any touch of a coast now cost a place most.
+3. Damascus and the Golden Horn had no free place: the framing now tightens until the name fits on the country, in ink.
+4. A dark cloud behind bone letters on the gold: gone with the ink. On open sea nothing is darkened.
+5. Borobudur's view was filled by Australia: a view that cannot hold the country no longer opens.
+6. The number's slab, then a round ink stain in its place: now the photograph's own light, taken down.
 
-Six of the eight map beats say the place. Odesa's and Trepanation's do not in the words the planner matches ("Odesa" for
-Odessa, "Peruvian" for Peru), so the planner would give them a photograph: they are here for the drawing, not for the
-match. The timeline was drawn on two joined beats to check its cues; no planned beat holds one.
+7. The number's second rating: too small, the hedge beside it. Now stacked, with the light close to the words.
 
-## Reach
+## A length is never set against a height
 
-Rule 1 of the reference (only what the beat says) leaves most figures to the photograph. In 16 finished runs:
+The operator's point on the Aswan episode of 25 December: the obelisk lay on the ground line beside a standing Statue of
+Liberty with a vertical ruler. A length, width or diameter now draws no scale graphic (`graphics.lies`); it is a number
+card on the topic's photograph, or the photograph, and the review card says which. Heights and depths keep their scale.
+Of the topics with a scale here only the Unfinished Obelisk changes: Derinkuyu and Wieliczka give depths, Memnon a height.
+A run made before keeps its drawings, its carousel slide too.
 
-- **Numbers:** a beat carries one in 7: Borobudur, Trepanation, Odesa, Hal Saflieni, Nazca, Aswan, Voynich.
-- **Timelines:** none. The two spans that are spoken (Nazca 500 BC to AD 500, Hal Saflieni 4000 to 2500 BC) are cut in two
-  by the beat grid. Release C needs the planner to keep a span in one beat.
-- **Scale:** none, Derinkuyu's words need 8.2 s and its beat has 5.8 s.
+For the next release, not now: a comparison for lengths needs a horizontal ruler and things that really lie (a row of
+city buses, an airliner), tested blind first; for a thing made to stand, "if it had stood" upright beside a landmark.
+
+## What twenty-one finished runs get
+
+Planned again without the model, on their own narration (kinds of graphic that a beat can carry):
+
+- **Numbers:** 11 runs. **Spans:** Nazca and Hal Saflieni. **Maps:** 19 runs; Trepanation and Voynich name no place as one.
+- **No graphic for a lead figure:** Amber Room (36 hours, said 1.0 s before the cut), Tunguska (10 to 15 megatons), and
+  Trepanation (80 %, its long phrase cannot be read in 4.7 s). The review card says so, except where the voice's own line
+  is not about that measure (Gol Gumbaz).
 
 ## Remaining defects
 
-- **Map:** the words still touch Sardinia on Italy's map; China's and Turkey's many lakes are busy (left as the product
-  has them); the lower third is quiet when the country lies high; the line under the name is 34 px, about 13 px on a phone, and the
-  sea's name smaller still.
-- **Number:** the darkening is still a band across the frame, not only behind the words (release D); a unit that does not
-  fit beside its figure goes small under it (Aswan's TONNES).
-- **Timeline:** still on its dark ground, and its first date leaves a long photograph before it (release C).
+- **Number:** on a flat, bright picture (Borobudur's sky, Damascus's blade) the fall of light can be seen as a soft
+  darker field. "Openwork stupas" crosses the temple's spire: the block is already at its highest place.
+- **Number, words:** a label the script writes poorly stays ("Historical Rockwell hardness", "Characters in alphabet").
+- **Map:** "Pantheon" stands between Sardinia and the mainland, so the light is taken down on both coasts. In the first
+  half second, while the view closes in, "The Golden Horn" crosses Romania's coast. "The Golden Horn" says Turkey, not Istanbul: the topic records no city. Neighbours and seas are 26 px.
+- **Span:** Hal Saflieni's words need 3.31 s and its beat has 3.16 s.
 - **Scale:** two gold figures, the subject's and the landmark's.
-- **Not covered:** then-and-now clips and photo labels are drawn as before. The documentary's graphics still last six
-  seconds and hold their last frame on a longer cut.
 
-Number cards have no before here: today's were not drawn again on these beats.
-
-`before-after-*.jpg`: today's map and the new one on the same beat, at rest, half size. `strips-*.jpg`: the first six
-frames, then the whole beat.
+`before-after-*.jpg`: today's drawing and the new one on the same beat. `strips-*.jpg`: the first frames, the entrance,
+then the beat to its last frame. Gol Gumbaz, Damascus's number and Rome's have no drawing from before on that beat.
+Aswan's digits are 176 px here and 170 px in the code, to keep the block above y 980.

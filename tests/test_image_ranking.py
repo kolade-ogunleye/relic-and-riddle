@@ -289,7 +289,7 @@ def test_a_set_the_met_filled_is_no_failure_though_a_commons_request_failed(monk
             monkeypatch.setattr(fetch, "TOPICS_DIR", tmp_path)
             monkeypatch.setattr(fetch, "PipelineDatabase", lambda: type("Db", (), {
                 "get_topic_by_id": staticmethod(lambda tid: topic)})())
-            monkeypatch.setattr("sys.argv", ["fetch_commons_images.py", "--topic-id", "t", "--allow-share-alike"])
+            monkeypatch.setattr("sys.argv", ["fetch_commons_images.py", "--topic-id", "t"])
             assert fetch.main() == 0
             return
         from src import telegram_images

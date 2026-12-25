@@ -134,6 +134,8 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
         if (p.get("detail") or {}).get("by") == "operator":
             return "expired: you let it expire (" + expiry_reason(why) + ")"
         return "expired: " + why_words(why, past=True)
+    if p["kind"] == "story" and p["status"] == "unknown":   # gone from both platforms after a day: nothing to check
+        return "not known whether it posted"
     if p["status"] != "cancelled":
         return words
     reason = str((p.get("detail") or {}).get("reason") or "")
@@ -799,6 +801,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             note = post_error(detail)
             if expiry_words(p) and note == clip_words(str(detail.get("reason")), 300):
                 note = ""   # its status already says why it expired
+            if p["kind"] == "story" and p["status"] == "cancelled":
+                note = ""   # and why it was cancelled
             if note:  # only while it matters: a published post no longer shows its earlier error
                 lines.append(f"  <i>{e(note)}</i>")
         if p["kind"] == "reel" and p["status"] != "published":   # rc89: its Short, as Posting's list says it

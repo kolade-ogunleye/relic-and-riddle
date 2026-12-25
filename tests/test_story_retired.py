@@ -230,6 +230,18 @@ def test_past_story_views_are_in_no_carousel_total(db, carousel):
     assert ("1 video measured" in page) is carousel
 
 
+def test_a_past_story_says_its_end_once_and_asks_for_no_check(db, tmp_path):
+    from src import control
+    _booked(db, tmp_path, "pending"), _booked(db, tmp_path, "posting", run_id="cut")
+    assert story_retired.cancel_bookings(db) == 2
+    assert control.posting_episode(db, "old")[0].count(story_retired.REASON) == 1
+    text = control.posting_episode(db, "cut")[0] + control.posting_panel(db)[0]
+    assert "check the platform" not in text and "not known whether it posted" in text
+    # the other posts keep their words: there is something to check and to answer
+    _booked(db, tmp_path, "unknown", run_id="other", kind="carousel")
+    assert "check the platform" in control.posting_episode(db, "other")[0]
+
+
 # ------------------------------------------------------------------ an edit rc90 left half way
 @pytest.mark.parametrize("kept", [True, False])
 def test_a_half_made_story_edit_is_finished(db, tmp_path, kept):

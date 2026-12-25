@@ -64,9 +64,12 @@ def _drawn(master: str, _stamp: tuple[int, int], word: str, corner: str) -> tupl
 
 
 def word_for(scene: str) -> str:
-    """The word a composed scene must carry, by its own records: AI-GENERATED, RECONSTRUCTION, or "" for none."""
+    """The word a composed scene must carry, by its own records: AI-GENERATED, RECONSTRUCTION, or "" for none. A film
+    clip that is not shown to be real or AI-made (its record gone or damaged too) needs RECONSTRUCTION."""
     from .ai_label import LABELS, on_screen
     verdict = on_screen(scene)[0]
+    if Path(scene).stem.startswith("footage_") and verdict not in ("real", "ai"):
+        verdict = "reconstruction"
     return LABELS.get(verdict, "")
 
 

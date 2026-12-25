@@ -1,4 +1,4 @@
-"""rc92 review, H1: a picture that needs a word on screen carries it on every frame it shows on, the loop bridge's
+"""rc92 review, H1 and M3: a picture that needs a word on screen carries it on every frame it shows on, the loop bridge's
 second included, and the release reads that from the master's own frames.
 
 Before: the Reel's last picture ran on through the one-second loop bridge without its word (a reconstruction, and every
@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src import footage, release
+from src import footage, label_frames, release
 from src import video_composer as vc
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required to render a master")
@@ -105,3 +105,19 @@ def test_real_pictures_need_no_word(tmp_path):
     master.with_suffix(".composition.json").write_text(json.dumps(
         {"scenes": {str(photo): "x"}, "scene_frames": [[str(photo), 0, 30]]}), encoding="utf-8")
     assert release.screen_label_check(master) == []
+
+
+@pytest.mark.parametrize("damage", ["gone", "damaged", "freed"])
+def test_a_clip_whose_record_cannot_say_it_is_real_counts_as_unlabelled(tmp_path, damage):
+    """M3. Before: such a clip in a master of an earlier release passed both label checks."""
+    clip = tmp_path / "footage_01.mp4"
+    clip.write_bytes(b"clip")
+    if damage == "damaged":
+        clip.with_suffix(".json").write_text("{bad", encoding="utf-8")
+    if damage == "freed":
+        clip.unlink()
+    master = tmp_path / "m.mp4"
+    record = {"scenes": {str(clip): "x"}, "ai_label_untraced": []}
+    master.with_suffix(".composition.json").write_text(json.dumps(record), encoding="utf-8")
+    assert label_frames.word_for(str(clip)) == CLIP
+    assert _check(master)["status"] == "needs_review"

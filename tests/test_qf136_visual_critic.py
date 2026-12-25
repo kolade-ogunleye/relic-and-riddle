@@ -125,14 +125,14 @@ def test_a_word_over_the_frame_edge_is_a_mid_word_cut(tmp_path):
         any(d["class"] == "text_identity" and d["word"] == "WHISPERING" for d in cuts)
 
 
-def test_text_under_the_story_interface_names_the_platforms(tmp_path):
+def test_text_under_the_reel_interface_names_the_platforms(tmp_path):
     vc = critic()
     im = ground()
-    box = draw_line(im, "ACOUSTIC DOME", (150, 200))          # the Story box starts at y 269
+    box = draw_line(im, "ACOUSTIC DOME", (150, 200))          # the Reel box starts at y 288
     entry = judge(vc, frame(vc, im, tmp_path, [{"field": "title", "text": "ACOUSTIC DOME", "truth": "input"}],
-                            [{"name": "title", "box": list(box)}], deliverable="story", kind="still"), tmp_path)
+                            [{"name": "title", "box": list(box)}], deliverable="reel", kind="still"), tmp_path)
     sz = [d for d in entry["findings"] if d["class"] == "safe_zone"]
-    assert sz and sz[0]["platforms"] == ["facebook_story", "instagram_story"], entry["findings"]
+    assert sz and sz[0]["platforms"] == ["facebook_reels", "instagram_reels", "youtube_shorts"], entry["findings"]
 
 
 def test_contrast_is_measured_on_the_pixels_whatever_the_record_says(tmp_path):

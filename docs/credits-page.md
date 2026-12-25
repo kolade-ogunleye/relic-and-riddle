@@ -109,7 +109,7 @@ token can write to this one repository and nothing else.
        $text = [IO.File]::ReadAllText($file)
        $end = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
        foreach ($name in $new.Keys) {
-           $at = [regex]"(?m)^[ \t]*$name[ \t]*=[^\r\n]*"
+           $at = [regex]"(?m)^[ \t]*(?:export[ \t]+)?$name[ \t]*=[^\r\n]*"
            $line = "$name=$($new[$name])"
            if ($at.IsMatch($text)) { $text = $at.Replace($text, $line, 1) }
            else { $text = $text.TrimEnd("`r", "`n") + $end + $line + $end }
@@ -127,8 +127,15 @@ token can write to this one repository and nothing else.
    & "$app\.venv\Scripts\python.exe" "$app\main.py" credits-pages status
    ```
 
-   It must say "Short captions are on" and "The token works", with the date the token ends. The first approved episode
-   then puts its page up.
+   It must say "Short captions are on" and "The token can read the branch pages and may write to the repository", with the
+   date the token ends. To prove the writing it stores one short text at GitHub that no page, branch or history shows,
+   the same one each time. The first approved episode then puts its page up.
+
+**Protect `main`, once.** The token may write to every branch of the repository, so a rule keeps `main` out of its reach:
+in the repository, Settings, Rules, Rulesets, **New ruleset**, **New branch ruleset**. Name it "main is closed", set
+Enforcement status to **Active** and leave the bypass list empty. Under Target branches choose Add target, **Include by
+pattern**, `main` (not "Include default branch": that is `pages`). Tick **Restrict creations**, **Restrict updates** and
+**Restrict deletions**, then **Create**.
 
 `CREDITS_CONTACT`, the address for corrections, is yours to add in `.env`; without it the pages have no such line. Pages for
 the episodes already posted: the command of step 5 with `credits-pages backfill --out <folder>` writes them as files to

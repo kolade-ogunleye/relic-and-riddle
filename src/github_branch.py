@@ -45,6 +45,7 @@ _REPOSITORY = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|ssh://git@
 READ_SECONDS, WRITE_SECONDS = 30, 60          # the whole of one question, however slowly its answer comes
 ANSWER_MAX = 16 * 1024 * 1024                 # an answer larger than this is not read on
 COMMIT_MAX = 16 * 1024 * 1024                 # all the changed files of one commit
+WRITE_CHECK = "Credits pages: a check that the token may write.\n"
 _LIMITED = {"until": 0.0}                     # GitHub asked for no more questions until then (epoch seconds)
 T = TypeVar("T")
 
@@ -213,6 +214,9 @@ class Branch:
             raise PageProblem("GitHub's certificate could not be verified: nothing was sent") from None
         except requests.RequestException as e:   # its text may hold the request: only its kind is said
             raise TryAgain(f"GitHub could not be reached ({type(e).__name__})") from None
+        except OSError as e:   # not the network: the library could not read its certificates (REQUESTS_CA_BUNDLE)
+            raise PageProblem("this machine cannot open a checked connection to GitHub: its certificate file is "
+                              f"missing or cannot be read ({type(e).__name__})") from None
         except (RefusedURL, ValueError):
             raise PageProblem("GitHub's API leads to another address, which is not followed") from None
 
@@ -294,6 +298,14 @@ class Branch:
         return content
 
     # ------------------------------------------------------------ writing
+    def may_write(self) -> None:
+        """Proves that the token may write, or raises: one stored text that no commit names, so no page, branch or
+        history shows it. It is the same text each time, which GitHub keeps once. Reading proves nothing: every token
+        reads every public repository."""
+        sha = _sha(self._ask("POST", "/git/blobs", {"content": WRITE_CHECK, "encoding": "utf-8"})[1])
+        if sha != blob_sha(WRITE_CHECK.encode("utf-8")):
+            raise TryAgain("GitHub's answer could not be understood")
+
     def put(self, there: There, files: dict[str, bytes], message: str, name: str, email: str) -> str:
         """Commits what differs from `there` among `files` ({path in the section: content}) and moves the branch to it.
         Returns the commit, "" when nothing differs. Nothing is ever taken off the branch."""

@@ -5,6 +5,7 @@ made-up GitHub is tests/fake_github.py: no request of these tests leaves the mac
 import datetime
 import json
 import logging
+import re
 import subprocess
 import traceback
 from pathlib import Path
@@ -416,8 +417,7 @@ def test_status_says_whether_the_token_works_and_when_it_ends(github, page_on, s
     ends = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=90)
     github.ends = ends.strftime("%Y-%m-%d %H:%M:%S UTC")
     shown = _status(stone[0], capsys)
-    assert "The token works" in shown and f"ends on {ends.date().isoformat()}, in 90 days." in shown
-    assert not _writes(github)
+    assert "may write" in shown and f"ends on {ends.date().isoformat()}, in 90 days." in shown
     github.ends = ""
     assert "no date on which it ends" in _status(stone[0], capsys)
     github.token = "revoked"
@@ -426,6 +426,40 @@ def test_status_says_whether_the_token_works_and_when_it_ends(github, page_on, s
     assert "CREDITS_PAGE_TOKEN is empty" in _status(stone[0], capsys)
     monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", "")
     assert "nothing is published" in _status(stone[0], capsys)
+
+
+def test_status_calls_no_token_good_that_cannot_write(github, stone, capsys):
+    """Every token reads every public repository, so a read is no proof (review, 2)."""
+    github.may_write = False
+    shown = _status(stone[0], capsys)
+    assert "cannot be published: the token may not write" in shown and "may write to" not in shown
+
+
+def test_the_write_check_leaves_the_branch_as_it_was(github, stone, capsys):
+    before = (dict(github.branches), len(github.commits), github.files())
+    _status(stone[0], capsys)
+    _status(stone[0], capsys)
+    assert _writes(github) == [("POST", "/git/blobs")] * 2                       # one text, no tree, commit or branch
+    assert len({body["content"] for *_, body, _ in github.seen if body}) == 1
+    assert (dict(github.branches), len(github.commits), github.files()) == before
+
+
+def test_a_missing_certificate_file_has_plain_words(github, stone, monkeypatch, tmp_path, capsys):
+    """REQUESTS_CA_BUNDLE names a file that is gone: the library raises a bare OSError (review, 6)."""
+    real = requests.adapters.HTTPAdapter()
+    gone = str(tmp_path / "gone.pem")
+    github.answer = lambda *a: real.cert_verify(None, "https://api.github.com", gone, None)
+    assert "certificate file is missing" in _status(stone[0], capsys)
+
+
+def test_the_settings_block_replaces_a_line_however_it_is_written():
+    """The first line of a name counts, so an `export NAME=` left above a new line would win (review, 7)."""
+    from src import env_sync
+    block = (ROOT / "docs" / "credits-page.md").read_text(encoding="utf-8")
+    pattern = re.search(r'\[regex\]"(.+)"', block)[1].replace("$name", "CREDITS_PAGE_TOKEN")
+    for line in ("CREDITS_PAGE_TOKEN=old", "export CREDITS_PAGE_TOKEN=old", " \texport  CREDITS_PAGE_TOKEN = old"):
+        assert env_sync.NAME.match(line) and re.sub(pattern, "new", f"A=1\r\n{line}\r\nB=2") == "A=1\r\nnew\r\nB=2"
+    assert not re.search(pattern, "# CREDITS_PAGE_TOKEN=x\nMY_CREDITS_PAGE_TOKEN=y")
 
 
 @pytest.mark.parametrize("said, utc", [("2027-06-14 23:00:00 UTC", "2027-06-14T23:00"),
@@ -466,10 +500,11 @@ def test_the_end_is_said_once_and_again_only_for_a_new_matter(github, page_on, s
     assert db.get_setting(page_on.TOKEN_NOTICE) == "" and not any(TOKEN in text for _, text in bot.sent)
 
 
-@pytest.mark.parametrize("off", ["CREDITS_PAGE_BASE_URL", "CREDITS_PAGE_GIT_REMOTE"])
-def test_nothing_is_asked_while_the_feature_is_off(github, page_on, stone, monkeypatch, off):
+@pytest.mark.parametrize("off", ["CREDITS_PAGE_BASE_URL", "CREDITS_PAGE_GIT_REMOTE", "CREDITS_PAGE_TOKEN"])
+def test_nothing_is_asked_or_said_until_all_is_set(github, page_on, stone, monkeypatch, off):
     monkeypatch.setattr(config, off, "")
-    assert page_on.notify_token(stone[0], _Bot(stone[0])) == "" and not github.seen
+    bot = _Bot(stone[0])
+    assert page_on.notify_token(stone[0], bot) == "" and not github.seen and not bot.sent
 
 
 def test_backfill_writes_files_and_publishes_only_when_told(github, stone, tmp_path, capsys):
@@ -480,9 +515,10 @@ def test_backfill_writes_files_and_publishes_only_when_told(github, stone, tmp_p
     assert main.credits_pages_command(db, "backfill", [], out, False) == 0
     assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
         "st/index.html", "st/stone-city/credits.json", "st/stone-city/index.html"]
-    assert not github.seen
+    assert not github.seen and "Written: 1 page(s)" in capsys.readouterr().out
     assert main.credits_pages_command(db, "backfill", ["run_stone"], None, True) == 0
     assert "Ann Lee" in github.text("st/stone-city/index.html")
+    assert "Published: 1 page(s)" in capsys.readouterr().out
     github.token = "revoked"
     assert main.credits_pages_command(db, "backfill", ["run_stone"], None, True) == 1
     assert "Not done: GitHub does not accept the token" in capsys.readouterr().out

@@ -551,23 +551,25 @@ def _refresh(section: Path, branch: Branch, there: There) -> None:
             _write(file, branch.blob(sha))
 
 
-def token_ends() -> datetime | None:
-    """Reads the publishing branch with the token, and says when GitHub ends the token (None: it gave no date). Raises
-    PageProblem when the pages could not be published with the settings as they are."""
+def token_ends(write: bool = False) -> datetime | None:
+    """Reads the publishing branch with the token (`write`: and proves that it may write, leaving nothing on a branch),
+    and says when GitHub ends the token (None: it gave no date). Raises PageProblem when it may not."""
     branch = _branch(time.monotonic() + 2 * READ_SECONDS)
     branch.head()
+    if write:
+        branch.may_write()
     return branch.token_ends
 
 
 def token_report() -> str:
     """`credits-pages status`: whether the pages can be published, and when the token ends."""
     try:
-        ends = token_ends()
+        ends = token_ends(write=True)
     except PageProblem as e:
         return f"The pages cannot be published: {e}."
     left = (ends.date() - datetime.now(UTC).date()).days if ends else None
-    return (f"The token works: it can read the branch {config.CREDITS_PAGE_GIT_BRANCH} (that it can write shows with "
-            "the first page). " + ("GitHub gave no date on which it ends." if left is None else
+    return (f"The token can read the branch {config.CREDITS_PAGE_GIT_BRANCH} and may write to the repository. "
+            + ("GitHub gave no date on which it ends." if left is None else
                                f"It ends on {ends.date().isoformat()}, in {left} days."
                                + (" Make a new one now." if left <= TOKEN_WARN_DAYS else "")))
 
@@ -579,7 +581,7 @@ def notify_token(db: Any, bot: Any, today: date | None = None) -> str:
     """The daemon's look at the token: one notice TOKEN_WARN_DAYS before it ends, and one when it does not work. An
     answer that does not come says nothing. Returns what was said, "" for nothing; never raises."""
     from . import notifications
-    if not enabled() or not config.CREDITS_PAGE_GIT_REMOTE:
+    if not enabled() or not config.CREDITS_PAGE_GIT_REMOTE or not config.CREDITS_PAGE_TOKEN:   # not connected yet
         return ""
     try:
         said, text, matter = db.get_setting(TOKEN_NOTICE) or "", "", ""

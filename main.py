@@ -7045,7 +7045,7 @@ class PipelineCoordinator:
                 return False
             slugs = credits_page.publish_pages([credits_page.update_for(self.db, run)])
             log.info("Credits page of %s written: %s.", run_id, ", ".join(slugs))
-            if not config.CREDITS_PAGE_GIT_REMOTE:   # nothing was pushed, so nothing new comes live by waiting
+            if not config.CREDITS_PAGE_GIT_REMOTE:   # nothing was published, so nothing new comes live by waiting
                 wait = 0
             run_dir, until = Path(run["master_video_path"]).parent, time.monotonic() + wait
             while True:
@@ -8943,7 +8943,7 @@ def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | 
               "CREDITS_PAGE_GIT_REMOTE is empty: files are written and nothing is published.")
         return 0
     if push and (why or not config.CREDITS_PAGE_GIT_REMOTE):
-        print(f"Nothing was pushed: {why or 'CREDITS_PAGE_GIT_REMOTE is empty'}.")
+        print(f"Nothing was published: {why or 'CREDITS_PAGE_GIT_REMOTE is empty'}.")
         return 1
     if not push and out is None:
         print("Say where to write the files with --out, or publish them with --push.")
@@ -8954,7 +8954,7 @@ def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | 
     except credits_page.PageProblem as e:
         print(f"Not done: {e}.")
         return 1
-    print(f"{'Pushed' if push else 'Written'}: {len(set(slugs))} page(s) for {len(updates)} run(s).")
+    print(f"{'Published' if push else 'Written'}: {len(set(slugs))} page(s) for {len(updates)} run(s).")
     for line in left:
         print(f"Left out: {line}")
     return 0

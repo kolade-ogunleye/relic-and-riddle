@@ -126,6 +126,11 @@ class GitHub:
                 return 200, self._level(sha, path.endswith("recursive=1")), headers
             return 200, {"sha": sha, "encoding": "base64",
                          "content": base64.encodebytes(self.blobs[sha]).decode()}, headers
+        if path == "/git/blobs":
+            assert body["encoding"] == "utf-8"
+            sha = blob_sha(body["content"].encode("utf-8"))
+            self.blobs[sha] = body["content"].encode("utf-8")
+            return 201, {"sha": sha}, headers
         if path == "/git/trees":
             held = {p: self.blobs[s] for p, s in self.trees[body["base_tree"]].items()}
             held.update({row["path"]: row["content"].encode("utf-8") for row in body["tree"]})

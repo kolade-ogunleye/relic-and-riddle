@@ -2958,12 +2958,14 @@ class PipelineCoordinator:
             booked = None
         now = datetime.now(UTC)
         after = max(booked or now, now) + timedelta(minutes=1) if blocked else (booked or now) + timedelta(minutes=1)
-        slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
-            post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or ""))
-        if not _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                              expect=post.get("status"), expect_due=post["due_at"],
-                              **({"detail": {"rebooked_from": "blocked", "was": post.get("detail") or {}}}
-                                 if blocked else {})):   # QF-69, QF-197: one move
+        with self._choosing_a_slot():
+            slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
+                post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or ""))
+            written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
+                                     expect=post.get("status"), expect_due=post["due_at"],
+                                     **({"detail": {"rebooked_from": "blocked", "was": post.get("detail") or {}}}
+                                        if blocked else {}))   # QF-69, QF-197: one move
+        if not written:
             moved = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == post["id"]), None)
             return self._already_moved(moved) if moved else "⏭ That Reel booking is no longer pending."
         for other in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
@@ -6240,8 +6242,17 @@ class PipelineCoordinator:
         if db_path is None:
             return self._schedule_run(run_id, now)
         from src.publication_lock import publication_lock
-        with publication_lock(db_path, "booking:" + run_id, wait=30):
+        with publication_lock(db_path, "booking:" + run_id, wait=30), self._choosing_a_slot():
             return self._schedule_run(run_id, now)
+
+    def _choosing_a_slot(self):
+        """Choosing a free Reel slot and booking it are one step, for every Reel: two Reels approved together took the
+        same slot (rc92 review)."""
+        db_path = getattr(self.db, "db_path", None)
+        if db_path is None:
+            return contextlib.nullcontext()
+        from src.publication_lock import publication_lock
+        return publication_lock(db_path, "reel-slot", wait=60)
 
     def _schedule_run(self, run_id: str, now: Optional[datetime] = None) -> Dict[str, Any]:
         now = now or datetime.now(timezone.utc)
@@ -6724,9 +6735,11 @@ class PipelineCoordinator:
                      run=post["run_id"], actions=self._episode_action(post["run_id"]))
 
     def _reschedule(self, post: Dict[str, Any], run: Dict[str, Any], now: datetime) -> None:
-        slot = self._reel_slot(post["run_id"], now, self._booked_reel_days(post["id"], run.get("topic_id") or ""))
-        if not _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                                             expect=post.get("status")):
+        with self._choosing_a_slot():
+            slot = self._reel_slot(post["run_id"], now, self._booked_reel_days(post["id"], run.get("topic_id") or ""))
+            written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
+                                     expect=post.get("status"))
+        if not written:
             return   # QF-69: cancelled (or changed) since this pass read it: it is never brought back
         for other in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
             if other["kind"] in post_schedule.TIMED_FOLLOWERS:   # its TikTok moves with it

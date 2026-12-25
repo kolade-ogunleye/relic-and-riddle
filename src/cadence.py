@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 TWO_FROM = 14    # a week of two a day
 ONE_UNDER = 7    # a week of one a day: what is left when it goes back
 REVIEW_TIME = timedelta(hours=2)   # kept for your review, after the longest a run may take (RUN_DEADLINE_MINUTES)
+BOOKING_TIME = timedelta(minutes=10)   # from the end of the Undo time to the booking, with room
 RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days, from at least this many episodes
 
 STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2, "two", "ready", "at", "said"}
@@ -173,13 +174,19 @@ def plan_second(db: Any, notify: Callable[..., Any], quota: Callable[[], Any], n
     first = _query(db, "SELECT topic_id FROM runs WHERE created_at >= ?", (daily.isoformat(),))
     if now < daily or not first:
         return None
+    # An open review, and an approved Reel that is not booked yet (your Undo time, then its booking), each still need one
+    # of today's slots, and only one that a booking made after the Undo time still reaches; the last is the second's.
+    unbooked = [r[0] for r in _query(db, "SELECT a.topic_id FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE "
+                "a.decision = 'approved' AND r.status IN ('pending_approval', 'approved') AND NOT EXISTS (SELECT 1 FROM "
+                "scheduled_posts p WHERE p.run_id = a.run_id AND p.kind = 'reel')")]
+    bookable = now + timedelta(minutes=config.REVIEW_UNDO_MINUTES) + BOOKING_TIME
     free, held = [], {post_schedule.TWO_A_DAY, *_moments(db.list_scheduled_posts(("pending",)))}
-    while slot := post_schedule.free_slot(today, now, held):
+    while slot := post_schedule.free_slot(today, bookable, held):
         free.append(slot)
         held.add(slot)
     from .publishable import is_documentary
     reviews = [r for r in db.list_pending_approvals() if not is_documentary(r["script_payload"])]
-    if len(free) <= len(reviews):   # each open review needs one of today's slots; the last one is the second's
+    if len(free) <= len(reviews) + len(unbooked):
         return None
     slot = free[-1]
     if slot - now < timedelta(minutes=config.RUN_DEADLINE_MINUTES) + REVIEW_TIME:
@@ -190,7 +197,7 @@ def plan_second(db: Any, notify: Callable[..., Any], quota: Callable[[], Any], n
     if why:
         _skip(db, today, why, notify)
         return None
-    others = {r[0] for r in first} | {r["topic_id"] for r in reviews} | {
+    others = {r[0] for r in first} | {r["topic_id"] for r in reviews} | set(unbooked) | {
         (db.get_run(p["run_id"]) or {}).get("topic_id") for p in db.list_scheduled_posts(("pending", "published"))
         if p["kind"] == "reel" and (due := post_schedule._parse(p.get("due_at")))
         and due.astimezone(post_schedule.tz()).date() == today}

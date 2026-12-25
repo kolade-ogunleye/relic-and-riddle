@@ -175,12 +175,15 @@ class Sim:
                 self.db.set_setting(self.stale + r["run"], now.isoformat())
             if r["state"] == "review" and r["says"] and r["at"] <= now:
                 r["state"] = r["says"]
-                if r["says"] == "approve":
+                if r["says"] == "approve":   # booked once the Undo time has passed, as its worker does
                     self.db.update_approval_decision(r["run"], "approved", decided_by="you")
-                    r["slot"] = datetime.fromisoformat(self.coord.schedule_run(r["run"])["scheduled_for"])
+                    r["book"] = now + timedelta(minutes=self.config.REVIEW_UNDO_MINUTES)
                 else:
                     self.db.update_approval_decision(r["run"], "rejected", decided_by="you")
                     self.coord._settle_decision(r["run"], r["topic"], "rejected")
+            elif r.get("book") and r["book"] <= now:
+                del r["book"]
+                r["slot"] = datetime.fromisoformat(self.coord.schedule_run(r["run"])["scheduled_for"])
 
     def busy(self):
         return any(r["state"] == "making" for r in self.runs)
@@ -225,7 +228,7 @@ class Sim:
             if self.cadence and self.cadence.two(self.db):
                 self.two_days.add(day)
             self.coord.post_due()
-            t += timedelta(minutes=30)
+            t += timedelta(minutes=10 if time(7) <= clock < time(20) else 30)
         return self
 
     # ------------------------------------------------------------------ what must hold
@@ -263,10 +266,19 @@ class Sim:
         booked = {p["run_id"] for p in self.db.list_scheduled_posts(EVERY) if p["kind"] == "reel" and p["status"] in (
             "pending", "published")}
         out += [f"{r['run']} was approved and has no slot" for r in self.runs if r["state"] == "approve"
-                and r["run"] not in booked]
+                and r["run"] not in booked and "book" not in r]
+        for r in self.runs:   # an approval made in time keeps its slot: only one too late for its last slot moves on
+            if r["n"] == 1 and r.get("slot") and et(r["slot"]).date() > et(r["at"]).date() and not topic[r["run"]][
+                    "sensitivity"] and et(r["at"]).hour < 11 and self.others_that_day(r, booked=et(r["at"]).date()) < 2:
+                out.append(f"{r['run']} was approved in time and lost its day")
         second = Counter(r["day"] for r in self.runs if r["n"] == 2)
         out += [f"{n} second episodes on day {d}" for d, n in second.items() if n > 1]
         return out
+
+    def others_that_day(self, run, booked):
+        """How many other Reels had a slot on that day."""
+        return sum(r is not run and r.get("slot") is not None and r["slot"].astimezone(ET).date() == booked
+                   for r in self.runs)
 
     def by(self, run_id):
         return next(r for r in self.runs if r["run"] == run_id)

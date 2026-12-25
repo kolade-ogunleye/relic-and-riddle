@@ -145,6 +145,78 @@ def test_a_rejected_second_frees_its_slot_the_same_day(sim):
     assert _approve(sim, first) == et(19)
 
 
+@pytest.mark.parametrize("minute", [0, 5, 9])
+def test_an_approved_first_not_booked_yet_keeps_the_last_slot_of_its_day(sim, minute):
+    """Approved at 12:00 it is booked after its Undo time; the job that starts the second asks in between."""
+    _two(sim)
+    first = _first(sim)
+    Clock.at = at(12)
+    sim.db.update_approval_decision(first["run"], "approved", decided_by="you")
+    Clock.at = at(12, minute)
+    assert cadence.plan_second(sim.db, sim._say, sim.quota) is None
+    Clock.at = at(12, 11)
+    assert datetime.fromisoformat(sim.coord.schedule_run(first["run"])["scheduled_for"]) == et(19)
+
+
+def test_an_approval_too_late_for_the_first_slot_counts_for_the_last_one(sim):
+    """At 10:45 a Reel approved now is booked at 10:55, too late for 11:00: 18:00 is the one slot left."""
+    _two(sim)
+    first = _first(sim)
+    Clock.at = at(10, 45)
+    sim.db.update_approval_decision(first["run"], "approved", decided_by="you")
+    assert cadence.plan_second(sim.db, sim._say, sim.quota) is None
+
+
+def test_two_approvals_inside_one_undo_time_each_keep_a_slot(sim):
+    _two(sim)
+    first, other = _first(sim), _first(sim, topic="t01")
+    for run in (first, other):
+        sim.db.update_approval_decision(run["run"], "approved", decided_by="you")
+    assert cadence.plan_second(sim.db, sim._say, sim.quota) is None
+    Clock.at += timedelta(minutes=11)
+    assert {_approve(sim, first), _approve(sim, other)} == {et(12), et(19)}
+
+
+@pytest.mark.parametrize("two", [True, False])
+def test_two_reels_booked_at_the_same_moment_never_take_one_slot(sim, monkeypatch, two):
+    """The first booking waits between choosing its slot and writing it; the other runs meanwhile, in its own thread."""
+    import sqlite3
+    import threading
+    from contextlib import contextmanager
+
+    @contextmanager
+    def own():
+        conn = sqlite3.connect(str(sim.db.db_path), timeout=30)
+        conn.row_factory = sqlite3.Row
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+    _two(sim, two)
+    runs = [_first(sim), _first(sim, topic="t01")]
+    monkeypatch.setattr(sim.db, "_conn", own)
+    slots, chosen, choose = [], threading.Event(), sim.coord._reel_slot
+
+    def slow(*a):
+        slot = choose(*a)
+        if not chosen.is_set():
+            chosen.set()
+            threading.Event().wait(1.5)
+        return slot
+    monkeypatch.setattr(sim.coord, "_reel_slot", slow)
+
+    def book(run):
+        slots.append(sim.coord.schedule_run(run["run"])["scheduled_for"])
+    threads = [threading.Thread(target=book, args=(run,)) for run in runs]
+    threads[0].start()
+    chosen.wait(10)
+    threads[1].start()
+    for t in threads:
+        t.join(60)
+    assert len(set(slots)) == 2
+
+
 def test_two_waiting_reviews_name_their_own_slots(sim):
     _two(sim)
     first, second = _first(sim), _second(sim)

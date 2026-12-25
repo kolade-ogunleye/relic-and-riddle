@@ -44,7 +44,13 @@ WAIT_SECONDS = 600
 CONSENT = "own-time-consent"
 UNDO = "own-time-undo:"             # setting per booking: its rows before and after the last change
 SEEN = "carousel-slots-seen"        # {carousel booking: its planned slot}, so a later change is said
-GONE = "That post is going out, has gone out or was cancelled. Nothing was changed."
+CHANGED = "That post changed meanwhile. It is shown as it is now. Nothing was changed."
+STANDS = {   # why a post's time can no longer be changed, by its booking's status
+    "blocked": ("The checks hold this Reel, so a new time would not help. Make a new version, or tap ⏭ Book again once "
+                "the cause is put right."),
+    "posting": "It is going out now.", "published": "It has gone out.", "cancelled": "That booking was cancelled.",
+    "unknown": "It may have gone out; no answer came. Check the platforms first.", "failed": "It did not go out.",
+    "expired": "It ran out of time and did not go out."}
 TAKEN = "That time was taken meanwhile by another Reel. Choose another one. Nothing was changed."
 EXAMPLES = "“tomorrow 15:30”, “Sat 9 am”, “26 Dec 18:00” or “in 1 hour”"
 UNCLEAR = f"I can't read that as a day and time. Type it like {EXAMPLES}. Nothing was changed."
@@ -596,23 +602,23 @@ def undo(db: Any, target: dict[str, Any], cancel: Callable[[int], str] | None, n
                 if _still(conn, db, *new[:3]):
                     _write(conn, db, *old)
                 elif new[0] == pid:   # its TikTok, cancelled since, stays cancelled; the post itself must stand
-                    return f"↩️ {GONE}"
+                    return f"↩️ {CHANGED}"
             conn.execute("DELETE FROM settings WHERE key = ?", (f"{UNDO}{pid}",))
     return "↩️ Undone: " + (f"it goes out {_said(was)}, as before." if was else "the plan chooses its time, as before.")
 
 
 # ------------------------------------------------------------------ the screens
-def _binding(db: Any, target: dict[str, Any] | None, at: datetime, now: datetime, at_once: bool
-             ) -> dict[str, Any] | None:
-    """What a Yes confirms: the post as it is, the run you approved, the time, and what was said it changes."""
+def _binding(db: Any, target: dict[str, Any] | None, at: datetime, at_once: bool) -> dict[str, Any] | None:
+    """What a Yes confirms: the time, the run you approved, and every open booking as it is stored: what was said of
+    them is worked out from these, and a late Reel moves its words each minute."""
     from .control import _promotion_binding
     held = _promotion_binding(db, target["run"]["run_id"]) if target else None
     if not target or held is None:
         return None
     post = target["post"]
-    # what an Instantly changes is counted in minutes, so it is another line a minute later
-    return {"at": NOW if at_once else [at.astimezone(UTC).isoformat(), _effects(db, target, at, now)],
-            "post": [post["id"], post["status"], post["due_at"]] if post else None,
+    return {"at": NOW if at_once else at.astimezone(UTC).isoformat(), "post": post["id"] if post else None,
+            "booked": sorted([p["id"], p["status"], p["due_at"]] for p in db.list_scheduled_posts(
+                ("pending", "waiting", "posting"))),
             **{k: held[k] for k in ("decision", "revision", "card", "fingerprint", "targets", "status")}}
 
 
@@ -717,7 +723,7 @@ def ask(db: Any, target: dict[str, Any], words: str, now: datetime) -> tuple[str
         why = str(exc)
     if why:
         return (choose if tapped or at_once else type_it)(db, target, now, why)
-    held = _binding(db, target, at, now, at_once)
+    held = _binding(db, target, at, at_once)
     token = issue_consent(db, CONSENT, target["run"]["run_id"], held, exclusive=True)
     if not held or not token or not held["targets"]:
         return (f"✋ <b>Not offered for posting</b>\n{_head(db, target)}\n\n"
@@ -742,14 +748,14 @@ def book(db: Any, target: dict[str, Any], when: str, token: str, promote: Callab
     run_id, post, at_once = target["run"]["run_id"], target["post"], when == NOW
     at = now.replace(second=0, microsecond=0) if at_once else datetime.fromtimestamp(int(when) * 60, UTC)
     stale = (take_consent(db, CONSENT, run_id, token,
-                          lambda: _binding(db, _target(db, target["ref"]), at, now, at_once))
+                          lambda: _binding(db, _target(db, target["ref"]), at, at_once))
              or refusal(db, target, at, now, at_once))
     if stale:
         return f"Not booked. {stale}", False
     done = "🕐 " + ("It goes out within a minute, after its checks." if at_once else
                    f"Booked: it goes out <b>{_said(at)}</b>.")
     if post:
-        return (done, True) if _told(db, now, lambda: move(db, target, at)) else (GONE, False)
+        return (done, True) if _told(db, now, lambda: move(db, target, at)) else (CHANGED, False)
     if promote is None:
         return "Not booked: that works while the bot is running.", False
     said = _told(db, now, lambda: promote(run_id, at=at))
@@ -767,7 +773,7 @@ def answer(db: Any, command: str, args: str, actions: dict[str, Any], now: datet
     from .posting_view import booking_revision, posting_episode, posting_panel
     now = now or datetime.now(UTC)
     ref, _, rest = args.strip().partition(":")
-    target, said = _target(db, ref), f"🕐 {GONE}"
+    target, said = _target(db, ref), f"🕐 {CHANGED}"
     if target and command == "v2.time":
         return choose(db, target, now, page=int(rest) if rest.isdigit() else 0)
     if target and command == "v2.timetype":
@@ -789,7 +795,10 @@ def answer(db: Any, command: str, args: str, actions: dict[str, Any], now: datet
             return choose(db, target, now, str(exc))
         said = f"↩️ Not undone: {html.escape(str(exc))}"
     with db._conn() as conn:
-        row = conn.execute("SELECT run_id FROM scheduled_posts WHERE id = ?", (ref[1:],)).fetchone()
-    run_id = row["run_id"] if row and ref[:1] == "b" else db.resolve_run(ref[1:])
+        row = conn.execute("SELECT p.run_id, p.status, r.status AS run FROM scheduled_posts p JOIN runs r ON "
+                           "r.run_id = p.run_id WHERE p.id = ?", (ref[1:],)).fetchone() if ref[:1] == "b" else None
+    if row and not target and (stands := STANDS.get("posting" if row["run"] == "publishing" else row["status"])):
+        said = f"🕐 {stands} Nothing was changed."
+    run_id = row["run_id"] if row else db.resolve_run(ref[1:])
     text, rows = posting_episode(db, run_id) if db.get_run(run_id) else posting_panel(db)
     return f"{said}\n\n{text}", rows

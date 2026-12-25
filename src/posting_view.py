@@ -304,6 +304,18 @@ def _rank(post: dict[str, Any], deadline: datetime, reel_at: datetime, overrides
     return (True, -chosen.timestamp() if chosen else 0.0, post["id"])
 
 
+def _carousels_out(db, now: datetime) -> list[datetime]:
+    """When carousels really went out (or may have) in the last two days, one being uploaded counted as now. One at the
+    operator's own time leaves no mark (carousel_posted_on), and may follow a late Reel hours after its booked time."""
+    with db._conn() as conn:
+        rows = conn.execute("SELECT created_at FROM publications WHERE channel = 'upload-post:carousel' AND status IN "
+                            "('published', 'unknown') AND created_at >= ?",
+                            ((now - timedelta(days=2)).astimezone(UTC).isoformat(),)).fetchall()
+    out = [post_schedule._parse(r[0]) for r in rows] + [
+        now for p in db.list_scheduled_posts(("posting",)) if p["kind"] == "carousel"]
+    return [t.astimezone(post_schedule.tz()) for t in out if t]
+
+
 def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead: Any = None,
                      may_post: Any = None, ahead: Any = (), feed_rule: bool = True) -> dict[str, Any]:
     """QF-73: the one answer to where each waiting carousel will post, as the daemon picks them, used by Posting, the
@@ -360,9 +372,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     own, everyone = dict(plan), waiting
     out["own"] = set(own)
     waiting = [p for p in waiting if p["id"] not in own]
-    # a carousel posted at an own time left no mark (carousel_posted_on): its booking says when
-    gone = [t.astimezone(post_schedule.tz()) for p in db.list_scheduled_posts(("posting", "published", "unknown"))
-            if p["kind"] == "carousel" and (t := post_schedule._parse(p.get("due_at")))]
+    gone = _carousels_out(db, now)
     from .fb_text_post import feed_days
     feed = feed_days(db) if feed_rule else set()
     taken = db.get_setting("carousel_posted_on")
@@ -390,9 +400,11 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     last = max(deadlines.values()).astimezone(post_schedule.tz()).date()
     slots = cadence.carousel_slots(db)
     for slot in [s for n in range((last - day).days + 1) for s in slots(day + timedelta(days=n))]:
-        if slot + SLOT_GRACE <= now or post_schedule.carousel_taken(taken, slot) or any(
-                abs(slot - at) < post_schedule.APART for at in [*own.values(), *gone]):
+        if slot + SLOT_GRACE <= now or post_schedule.carousel_taken(taken, slot):
             continue
+        if any(abs(max(slot, now) - at) < post_schedule.APART for at in own.values()) or any(
+                abs(slot - at) < post_schedule.APART or slot <= at < slot + SLOT_GRACE for at in gone):
+            continue   # beside one at your own time, or used: a carousel really went out near it, or while it was open
         slot = post_schedule.second_of_day(slot, taken, [*plan.values(), *gone])
         eligible = []
         feed_day = (slot.astimezone(post_schedule.tz()).date() in feed

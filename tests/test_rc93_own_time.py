@@ -545,6 +545,68 @@ def test_a_late_reel_keeps_its_carousel_waiting_and_a_very_late_one_says_where_i
         assert f"to {own_time._short(planned, now)}: its Reel was not out in time" in news[0]
 
 
+def _not_out_yet(db, run="r0", due=None):
+    """The run's Reel is booked again (at `due`), nothing of it posted. Returns its booking."""
+    reel = next(p for p in db.list_scheduled_posts(("published",), run_id=run) if p["kind"] == "reel")
+    with db._conn() as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'pending', detail_json = NULL, due_at = COALESCE(?, due_at) "
+                     "WHERE id = ?", (due and due.astimezone(UTC).isoformat(), reel["id"]))
+        conn.execute("DELETE FROM publications WHERE run_id = ?", (run,))
+    db.update_run(run, "scheduled")
+    return reel
+
+
+@pytest.mark.parametrize("kind", ["carousel", "reel"])
+def test_a_yes_stands_while_a_late_reel_moves_its_words_each_minute(carousel_week, tmp_path, kind):
+    db, base = carousel_week.db, carousel_week.monday - timedelta(minutes=1)
+    _files(db, tmp_path)
+    reel, car = _not_out_yet(db), qf73._carousel(db, "r0")
+    own_time.move(db, own_time._target(db, f"b{car['id']}"), base + timedelta(minutes=40))
+    now, ref = base + timedelta(minutes=30, seconds=40), f"b{(car if kind == 'carousel' else reel)['id']}"
+    new = base + timedelta(days=2, hours=3)
+    _, buttons = _page(db, ref, now, "v2.timeat", f"{new.astimezone(ALBERTA):%d %b %Y %H:%M}")
+    yes = _data(buttons, "✅ Yes").split(f":{ref}:")[1]
+    said, _ = _page(db, ref, now + timedelta(seconds=40), "v2.timeok", yes)
+    assert "Booked: it goes out" in said and _due(db, {"id": int(ref[1:])}) == new.astimezone(UTC).isoformat()
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_no_carousel_follows_minutes_after_one_that_went_out_late(carousel_week, tmp_path, monkeypatch, two):
+    """Its own time was 16:50, its late Reel let it out at 19:10: the 19:00 slot, still open, is used."""
+    week, db = carousel_week, carousel_week.db
+    _files(db, tmp_path)
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", list(config.WEEKDAYS))
+    monkeypatch.setattr(cadence, "two", lambda source: two)
+    slot = cadence.carousel_slots(db)((week.monday + timedelta(days=3)).date())[-1]
+    late, reel = slot - timedelta(minutes=20), _not_out_yet(db, due=slot - timedelta(hours=3))
+    ready = next(p for p in db.list_scheduled_posts(("published",), run_id="r2") if p["kind"] == "reel")
+    db.update_scheduled_post(ready["id"], "published",
+                             detail={"posted_at": (slot - timedelta(hours=49)).astimezone(UTC).isoformat()})
+    own_time.move(db, own_time._target(db, f"b{qf73._carousel(db, 'r0')['id']}"), slot - timedelta(hours=2, minutes=10))
+    post, out = week._post_photos, []
+    week._post_photos = lambda booking, run, kind, platforms=None: (
+        out.append((booking["run_id"], week.slot_now)), post(booking, run, kind))[1]
+    for minutes in range(-200, 24 * 60, 10):
+        week.slot_now = slot + timedelta(minutes=minutes)
+        if week.slot_now == late:
+            db.update_run("r0", "published")
+            db.update_scheduled_post(reel["id"], "published", detail={"posted_at": late.astimezone(UTC).isoformat()})
+        week._post_carousel_if_due(week.slot_now)
+    assert out[0] == ("r0", slot + timedelta(minutes=10))
+    assert [run for run, _ in out] == ["r0", "r2"] and out[1][1] - out[0][1] >= post_schedule.APART, out
+
+
+def test_an_old_button_of_a_held_reel_says_why_and_what_can_be_done(coord):
+    db, post = coord.db, _booked(coord, TUESDAY)
+    db.update_scheduled_post(post["id"], "blocked", detail={"reasons": ["x"]})
+    handle = control.make_command_handler(db, lambda: None, lambda: "", run_actions={"movepost": coord.move_post})
+    for command, args in (("v2.time", f"b{post['id']}"), ("postsdo", "move 1")):
+        text, _ = handle(command, args)
+        assert "The checks hold this Reel" in text and "Book again" in text and "cancelled" not in text.split("\n")[0]
+    text, buttons = handle("movepost", f"{post['id']}:0123456789")
+    assert "from an older page" in text and "Already moved" not in text and "Book again" in str(buttons)
+
+
 def test_an_instagram_only_carousel_leaves_the_days_facebook_post_to_the_text(carousel_week):
     db, monday = carousel_week.db, carousel_week.monday
     r0, text_at = qf73._carousel(db, "r0"), _at(monday, 4, 14)

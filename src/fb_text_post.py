@@ -188,10 +188,11 @@ def _day(iso: Any) -> date | None:
 def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | None:
     """Why `day` already has its one non-Reel Facebook feed post (a booked or posted text post or photo card), or
     None."""
+    from .posting_view import carousel_reach
     for p in db.list_scheduled_posts(LIVE):
         if p["kind"] in FEED_KINDS + ("carousel",) and p["id"] != exclude_id and _day(p.get("due_at")) == day:
-            if p["kind"] == "carousel" and _off_facebook(db, p, day):
-                continue
+            if p["kind"] == "carousel" and carousel_reach(p):
+                continue   # it went to Instagram alone
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
             return f"{db.run_label(p['run_id'])} has a {what} booked or posted that day"
     # a carousel posted that day under an older booking date (a retry) is that day's post too (round 3, R2-6)
@@ -206,16 +207,6 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | N
         if "facebook" in platforms and _day(r["created_at"]) == day:
             return f"{db.run_label(r['run_id'])} had a carousel posted that day"
     return None
-
-
-def _off_facebook(db: Any, post: dict[str, Any], day: date) -> bool:
-    """Whether a carousel at the operator's own time (src/own_time.py) is no Facebook post of `day`: it goes, or went,
-    to Instagram alone, or the plan has it on another day."""
-    from .posting_view import carousel_outlook, carousel_reach
-    slot = carousel_outlook(db)["plan"].get(post["id"]) if post["status"] == "waiting" else None
-    if post["status"] == "waiting" and (not slot or slot.date() != day):
-        return True
-    return bool(carousel_reach(post, slot))
 
 
 def feed_post_on(db: Any, day: date) -> str | None:

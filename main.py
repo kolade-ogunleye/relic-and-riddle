@@ -3013,8 +3013,11 @@ class PipelineCoordinator:
         if post is None:
             return "⏭ That Reel booking is no longer pending."
         from src.posting_view import booking_revision
-        if post["status"] == "pending" or (revision is not None and booking_revision(post["due_at"]) != revision):
+        if post["status"] == "pending":
             return self._already_moved(post)
+        if revision is not None and booking_revision(post["due_at"]) != revision:
+            return ("⏭ Not booked again: that button is from an older page, and the checks hold this Reel. "
+                    "Nothing was changed.")
         # r5: booked again only when what held it no longer does (a release that fixes it, lander ruling 2026-12-19),
         # checked now with the checks its slot runs; else it stays as it is
         why = self._rebook_problem(post)

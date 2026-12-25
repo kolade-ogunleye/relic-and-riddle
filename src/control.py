@@ -5444,8 +5444,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
-            if verb == "move" and reel:
-                return handle("v2.time", f"b{reel['id']}")
+            held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
+            if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
+                return handle("v2.time", f"b{(reel or held)['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
             if verb == "retry":

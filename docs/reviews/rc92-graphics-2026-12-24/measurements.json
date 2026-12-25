@@ -1,0 +1,220 @@
+{
+ "map_ancient_persian_yakhchals": {
+  "line": "Yazd, Iran",
+  "frames": 141,
+  "seconds": 4.7,
+  "contrast_min": 8.75,
+  "kind": "point",
+  "label": "Meybod Yakhchal",
+  "words": "over, left",
+  "unrest": {
+   "over, left": 6.55,
+   "over, right": 6.46,
+   "under": 10.36
+  },
+  "span_close": 27.3454,
+  "home": "Iran",
+  "water": [],
+  "settled_s": 1.4,
+  "beat_s": 4.7
+ },
+ "map_borobudur": {
+  "line": "Java, Indonesia",
+  "frames": 132,
+  "seconds": 4.4,
+  "contrast_min": 6.05,
+  "kind": "point",
+  "label": "Borobudur",
+  "words": "under",
+  "unrest": {
+   "over, left": 8.25,
+   "over, right": 8.51,
+   "under": 0.09
+  },
+  "span_close": 28.085401119172634,
+  "home": "Indonesia",
+  "water": [
+   "Java Sea"
+  ],
+  "settled_s": 1.4,
+  "beat_s": 4.4
+ },
+ "map_damascus_steel_nanotubes": {
+  "line": "Syria",
+  "frames": 155,
+  "seconds": 5.167,
+  "contrast_min": 9.92,
+  "kind": "point",
+  "label": "Damascus Old City",
+  "words": "under",
+  "unrest": {
+   "over, left": 10.79,
+   "over, right": 13.26,
+   "under": 4.15
+  },
+  "span_close": 8.0,
+  "home": "Syria",
+  "water": [],
+  "settled_s": 1.4,
+  "beat_s": 5.167
+ },
+ "map_greek_fire_siphon": {
+  "line": "Turkey",
+  "frames": 139,
+  "seconds": 4.633,
+  "contrast_min": 6.02,
+  "kind": "point",
+  "label": "The Golden Horn",
+  "words": "over, left",
+  "unrest": {
+   "over, left": 4.28,
+   "over, right": 5.18,
+   "under": 22.79
+  },
+  "span_close": 15.186388466683407,
+  "home": "Turkey",
+  "water": [
+   "Black Sea"
+  ],
+  "settled_s": 1.4,
+  "beat_s": 4.633
+ },
+ "map_odessa_catacombs": {
+  "line": "Ukraine",
+  "frames": 136,
+  "seconds": 4.533,
+  "contrast_min": 5.0,
+  "kind": "point",
+  "label": "Odessa",
+  "words": "over, left",
+  "unrest": {
+   "over, left": 4.11,
+   "over, right": 4.94,
+   "under": 5.87
+  },
+  "span_close": 15.0668,
+  "home": "Ukraine",
+  "water": [
+   "Black Sea"
+  ],
+  "settled_s": 1.4,
+  "beat_s": 4.533
+ },
+ "map_roman_self_healing_concrete": {
+  "line": "Rome, Italy",
+  "frames": 142,
+  "seconds": 4.733,
+  "contrast_min": 7.78,
+  "kind": "point",
+  "label": "Pantheon",
+  "words": "under",
+  "unrest": {
+   "over, left": 15.05,
+   "over, right": 14.18,
+   "under": 6.77
+  },
+  "span_close": 11.0225,
+  "home": "Italy",
+  "water": [],
+  "settled_s": 1.4,
+  "beat_s": 4.733
+ },
+ "map_toxic_rivers_first_emperor": {
+  "line": "Shaanxi Province, China",
+  "frames": 90,
+  "seconds": 3.0,
+  "contrast_min": 4.99,
+  "kind": "point",
+  "label": "Xi'an",
+  "words": "over, right",
+  "unrest": {
+   "over, left": 8.66,
+   "over, right": 2.75,
+   "under": 15.59
+  },
+  "span_close": 30.018434680000002,
+  "home": "China",
+  "water": [],
+  "settled_s": 1.4,
+  "beat_s": 3.0
+ },
+ "map_trepanation_miracle": {
+  "line": "Peru",
+  "frames": 160,
+  "seconds": 5.333,
+  "contrast_min": 13.44,
+  "kind": "point",
+  "label": "Paracas Peninsula",
+  "words": "under",
+  "unrest": {
+   "over, left": 11.93,
+   "over, right": 12.16,
+   "under": 0.0
+  },
+  "span_close": 27.111,
+  "home": "Peru",
+  "water": [],
+  "settled_s": 1.4,
+  "beat_s": 5.333
+ },
+ "numbers_borobudur": {
+  "line": "Around those circular platforms stand 72 openwork stupas containing Buddha",
+  "frames": 143,
+  "seconds": 4.767,
+  "contrast_min": 5.02,
+  "figure_shows_s": 1.933,
+  "figure_in_s": 2.183,
+  "word_said_s": 2.033,
+  "beat_s": 4.767
+ },
+ "numbers_hal_saflieni_hypogeum": {
+  "line": "of approximately 7,000 individuals, utilized from around 4000",
+  "frames": 137,
+  "seconds": 4.567,
+  "contrast_min": 6.1,
+  "figure_shows_s": 0.731,
+  "figure_in_s": 0.981,
+  "word_said_s": 0.831,
+  "beat_s": 4.567
+ },
+ "numbers_nazca_lines_runway_paradox": {
+  "line": "far as 30 miles across the plateau.",
+  "frames": 103,
+  "seconds": 3.433,
+  "contrast_min": 6.47,
+  "figure_shows_s": 0.847,
+  "figure_in_s": 1.097,
+  "word_said_s": 0.947,
+  "beat_s": 3.433
+ },
+ "numbers_odessa_catacombs": {
+  "line": "and lasted for 73 days before the city fell to Axis occupation.",
+  "frames": 135,
+  "seconds": 4.5,
+  "contrast_min": 6.13,
+  "figure_shows_s": 0.719,
+  "figure_in_s": 0.969,
+  "word_said_s": 0.819,
+  "beat_s": 4.5
+ },
+ "numbers_trepanation_miracle": {
+  "line": "rates climbing over time to 80 percent. Signs of the bone healing process",
+  "frames": 140,
+  "seconds": 4.667,
+  "contrast_min": 4.91,
+  "figure_shows_s": 1.455,
+  "figure_in_s": 1.705,
+  "word_said_s": 1.555,
+  "beat_s": 4.667
+ },
+ "numbers_voynich_manuscript": {
+  "line": "where an alphabet of 20 to 25 characters accounts for virtually the entire work.",
+  "frames": 144,
+  "seconds": 4.8,
+  "contrast_min": 5.21,
+  "figure_shows_s": 0.806,
+  "figure_in_s": 1.056,
+  "word_said_s": 0.906,
+  "beat_s": 4.8
+ }
+}

@@ -104,6 +104,10 @@ def test_an_approved_graphic_stays_where_its_line_says_it_and_the_card_says_what
     ("7,000", "Estimated human remains", "held approximately 7,000 individuals", 2),
     ("2,670", "Narrative relief panels", "surveys count 2,670 reliefs and panels", 2),
     ("36", "Chambers", "after 36 years the roof fell", None),
+    ("180 ft", "Depth of the shaft", "a wall 180 feet long runs beside it", None),
+    ("137 ft", "Length of the obelisk", "the trench is 137 feet deep there", None),
+    ("180 ft", "Depth of the shaft", "it falls to a depth of 180 feet there", 6),
+    ("180 ft", "Depth of the shaft", "the shaft drops 180 feet to the water", 3),
     ("Thousands", "Statues remaining", "Thousands of men worked there", None),
     ("Some two millennia", "Age", "Two thousand years later it stands", 0),
     ("Nearly 1,090 to 1,168 tonnes", "Weight", "from nearly 1,090 tonnes to 1,168", 2),
@@ -237,6 +241,10 @@ def test_a_graphic_whose_beat_draw_fails_is_drawn_whole_as_designed(tmp_path, mo
     ("It is said to be 144 feet tall.", "144 ft", "About 144 ft"),
     ("They came as early as 500 BC.", "500 BC", "As early as 500 BC"),
     ("In May 144 feet of wall fell.", "144 ft", "144 ft"),
+    ("It held fewer than 500 graves.", "fewer than 500 graves", "fewer than 500 graves"),
+    ("It held more than 500 graves.", "500+ graves", "500+ graves"),
+    ("It held about 500 graves.", "500 or so graves", "500 or so graves"),
+    ("It held no more than 500 graves.", "no more than 500 graves", "no more than 500 graves"),
     ("Perhaps it was a tomb. It is 144 feet tall.", "144 ft", "144 ft"),
     ("Perhaps 144 feet at first; today it is 144 feet tall.", "144 ft", "144 ft"),
 ])
@@ -302,14 +310,14 @@ def test_a_length_is_a_number_card_and_never_stands_beside_a_landmark(tmp_path, 
     drawn = graphics.bound_to_facts(payload, {})
     assert drawn["scale_fact"] is None and payload["scale_fact"] == OBELISK
     st = number_card.statement_of(drawn["stat_cards"][0]["value"], drawn["stat_cards"][0]["label"])
-    assert (st.text, st.line) == ("About 137 FT", "Long, by one estimate")
+    assert (st.text, st.line) == ("By one estimate 137 FT", "Long")
     made = []
     monkeypatch.setattr(graphics, "render_scale", lambda *a, **k: pytest.fail("a length beside a landmark"))
     monkeypatch.setattr(graphics, "render_stat_cards", lambda cards, out, *a, **k: made.append(cards))
     monkeypatch.setattr("src.card_composition.make_all", lambda *a, **k: [])
     graphics.make_all(payload, {}, tmp_path)
     graphics.make_all(payload, {}, tmp_path, width=1920, height=1080)                     # the documentary too
-    assert len(made) == 2 and made[0][0]["value"] == "about 137 ft"
+    assert len(made) == 2 and made[0][0]["value"] == "By one estimate 137 ft"
 
 
 @pytest.mark.parametrize(("dimension", "lying"), [
@@ -328,3 +336,40 @@ def test_the_review_card_says_what_became_of_the_length(tmp_path):
     payload = {"narration_script": STRETCHES, "scale_fact": OBELISK}
     graphics.draw_for_beats([tmp_path / "a.jpg"], [9.0], 9.0, said(STRETCHES), payload, {}, tmp_path)
     assert "137 ft is a length" in payload["scene_plan_note"] and "a photo stands there" in payload["scene_plan_note"]
+
+
+@pytest.mark.parametrize(("subject", "line", "label"), [
+    ("Hadrian's Wall gate", "Hadrian's Wall gate is about 120 feet long.", "Length of Hadrian's Wall gate"),
+    ("suez canal lock", "Ships wait at the Suez Canal lock, about 120 feet long.", "Length of the Suez Canal lock"),
+    ("The Wall", "The Wall runs about 120 feet along the ridge.", "Length of the Wall"),
+    ("Unfinished obelisk", "Here the unfinished obelisk lies, about 120 feet of it.", "Length of the unfinished obelisk"),
+    ("Granite block", "It lies there, about 120 feet of stone.", "Long")])
+def test_the_length_cards_words_are_the_narrations(subject, line, label):
+    fact = {**OBELISK, "value": 120, "subject": subject}
+    card = graphics.bound_to_facts({"narration_script": line, "scale_fact": fact}, {})["stat_cards"][0]
+    assert (card["value"], card["label"]) == ("about 120 ft", label)
+
+
+@pytest.mark.parametrize(("subject", "line", "kind"), [
+    ("Dome diameter", "The dome measures 137 feet.", "diameter"), ("Dome", "The dome is 137 feet across.", "diameter"),
+    ("Nave", "The nave is about 137 feet wide.", "width"), ("Wall", "It runs on for 137 feet.", ""),
+    ("Tower", "The tower is 137 feet tall and 20 feet wide.", ""), ("Shaft", "The shaft goes 137 feet down.", "")])
+def test_a_measure_along_the_ground_is_known_whatever_it_was_filed_as(subject, line, kind):
+    fact = {**OBELISK, "dimension": "height", "subject": subject}
+    assert graphics.lies(fact, line) == kind
+    assert (graphics.bound_to_facts({"narration_script": line, "scale_fact": fact}, {}).get("scale_fact") is None) == bool(kind)
+
+
+def test_the_review_cards_two_lines_never_contradict_each_other(tmp_path, monkeypatch):
+    """The weight card was shown, and the note said the length's own card was."""
+    line = "The unfinished obelisk weighs about 1,168 tonnes in all. It lies there still, about 137 feet long."
+    words = said(line)
+    payload = {"narration_script": line, "scale_fact": OBELISK, "stat_cards": [{"value": "about 1,168 tonnes",
+                                                                             "label": "Weight"}]}
+    clip = tmp_path / "graphic_numbers.mp4"
+    monkeypatch.setattr(graphics, "make_all", lambda *a, **k: [clip])
+    monkeypatch.setattr("src.lineage.record_derivation", lambda *a, **k: None)
+    _scenes, rows = graphics.draw_for_beats([clip, tmp_path / "b.jpg"], [5.2, 2.4], 7.6, words, payload, {}, tmp_path)
+    assert rows[0]["figures"] == [1168.0]
+    (note,) = payload["scene_plan_note"].splitlines()
+    assert "137 ft is a length" in note and "No graphic shows it" in note

@@ -300,7 +300,7 @@ GRAPHICS_PROMPT = """Plan the graphics for this script.
 
 - emphasis_words: 1-3 words or short names copied exactly from the narration that carry the story (a striking number, a name, a place). Each must be words the narration above says, character for character (a number as the narration writes it); never a word only the research notes or an earlier draft use. They get a gold highlight on screen, so choose sparingly.
 - timeline: 2-4 dated events from the story, oldest first, only dates the research supports (approximate=true for estimates; negative years for BC; labels at most 40 characters). Omit (null) if the story has fewer than two solid dates.
-- scale_fact: one striking, well-sourced size (depth, height or length) of the subject, for an on-screen comparison with a famous landmark (subject at most 28 characters); null if no reliable figure.
+- scale_fact: one striking, well-sourced height or depth of the subject, for an on-screen comparison with a famous standing landmark (subject at most 28 characters); null if no reliable figure. A length, a width or a diameter is never set beside a standing landmark: give it as a stat card instead (or, if it is all there is, with its true dimension, never as a height).
 - stat_cards: 1-2 headline figures from the research (value as it should appear, US units first, at most 22 characters, plus a label of at most 40 characters); null if none is striking and solid.
 - cross_section: only for underground or vertical structures where the research gives the total depth and the depth of 2-5 levels or features; otherwise null.
 - route: only when the story follows a journey or movement between real places (2-5 stops, in order, each with a short label); otherwise null.

@@ -148,7 +148,8 @@ TABLE = (
 # answers. Every process of the bot sends through these (the run worker its own progress card). None rings but the one
 # line of the alert, which is made of the messages above that ring. The same test reads the source for any other.
 CARDS = {
-    "_send": "the pinned card", "_copy": "a card sent again in its place", "push": "the line that rings",
+    "_send": "the pinned card", "_copy": "a card sent again in its place", "_send_ring": "the line that rings",
+    "_api": "the second half of a plain text too long for one message",
     "send_progress_card": "the progress card, by the process that makes the run; silent",
     "update_progress_card": "the progress card again, when it was gone; silent",
     "_show_dashboard_locked": "the navigator", "come_down": "the navigator, sent again under what was typed; silent",

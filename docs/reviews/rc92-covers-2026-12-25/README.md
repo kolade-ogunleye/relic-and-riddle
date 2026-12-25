@@ -48,6 +48,10 @@ and the audit takes both.
 
 ## Stress set
 
+The figures are of the first version (b50d43b2). Since then a nearly square photograph runs edge to edge where it fits and
+`plain_top` is stricter, so some photographs with a hazy sky stand a little smaller. The 28 pairs of
+`near-square.jpg` pass the same checks (lowest contrast 8.77:1).
+
 51 photographs from the development pools (shape 0.23 to 3.05: thin windows, squares, white paper, black grounds, small
 print, faces, subjects low and high), each with a one, two and three-line headline from real runs: 153 covers, drawn with
 the code before and after through the real cover path and saved as JPEG.

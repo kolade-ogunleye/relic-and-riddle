@@ -25,7 +25,8 @@ def _photo(path, size, seed=5):
 
 
 @pytest.mark.parametrize("facebook", [False, True])
-@pytest.mark.parametrize("size, form", [((1200, 2000), "upright"), ((1500, 2000), None), ((2000, 2000), "fill"), ((2400, 1600), "fill"),
+@pytest.mark.parametrize("size, form", [((1200, 2000), "upright"), ((1500, 2000), None),
+                                        ((2000, 2000), "fill"), ((2400, 1600), "fill"),
                                         ((3000, 1500), "fill"), ((4400, 1400), "whole")])
 def test_the_band_fills_down_to_the_text_and_the_photograph_keeps_its_top(tmp_path, size, form, facebook):
     sr.clear_cache()

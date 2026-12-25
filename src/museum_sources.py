@@ -6,8 +6,6 @@ same shape as commons.candidates() so ranking, the vision review and the credits
 
   - The Metropolitan Museum of Art: objects marked isPublicDomain (CC0), with dated, attributed
     museum records. Search: /public/collection/v1.1/search (v1 was retired on 2026-10-01).
-  - NASA Image and Video Library: images credited to NASA (US government works); items crediting
-    another party are skipped, since NASA notes third-party material may be copyrighted.
 
 Further sources (2026-11-02), each off by default (config MUSEUM_*_ENABLED) because their API parameters could not
 be checked against the official documentation from the development container; every one is marked UNVERIFIED where
@@ -26,7 +24,6 @@ the pixels, burned-in text, credits recorded). Those searches are cached (CACHE_
 asks no museum again.
 """
 
-import html
 import logging
 import re
 import threading
@@ -46,11 +43,10 @@ from .source_policy import blocked_source
 log = logging.getLogger(__name__)
 
 MET = "https://collectionapi.metmuseum.org/public/collection"
-NASA = "https://images-api.nasa.gov"
 OPENVERSE = "https://api.openverse.org/v1/images/"
 PAUSE = 1.0
 _last_request = 0.0
-OBJECT_FAILURES = 2   # consecutive per-object requests (The Met's objects, NASA's assets) that fail a source
+OBJECT_FAILURES = 2   # consecutive per-object requests (The Met's objects) that fail a source
 
 
 class _Tally:
@@ -155,36 +151,6 @@ def met_search(query: str, limit: int = 12) -> List[Dict]:
             source_url=o.get("objectURL", ""), artist=o.get("artistDisplayName") or "The Metropolitan Museum of Art",
             license="CC0", license_url="https://creativecommons.org/publicdomain/zero/1.0/",
             description=desc, categories=[c.get("term", "") for c in (o.get("tags") or [])][:10], provider="met"))
-    return out
-
-
-def nasa_search(query: str, limit: int = 12) -> List[Dict]:
-    found = _get(f"{NASA}/search", {"q": query, "media_type": "image"})
-    out = []
-    for item in ((found or {}).get("collection") or {}).get("items", [])[:limit]:
-        d = (item.get("data") or [{}])[0]
-        credits = [str(d.get(field) or "") for field in ("secondary_creator", "photographer")]
-        credits += re.findall(r"(?:image\s+)?credit\s*:\s*([^\n<]+)", str(d.get("description") or ""), re.IGNORECASE)
-        third_party = next((value for value in credits if value), "")
-        own_names = {"nasa", "jpl", "jsc", "gsfc", "ksc", "goddard", "nasa goddard", "nasa jpl"}
-        if any(part.strip().lower() not in own_names for value in credits if value
-               for part in re.split(r"[/&,;]", value) if part.strip()):
-            continue  # credited to another party: may be copyrighted
-        credit = third_party or f"NASA ({d.get('center') or 'NASA'})"
-        assets = _get(f"{NASA}/asset/{d['nasa_id']}", item=True) or {}
-        hrefs = [a.get("href", "") for a in (assets.get("collection") or {}).get("items", [])]
-        best = next((h for h in hrefs if "~orig." in h and h.lower().endswith((".jpg", ".jpeg", ".png"))), None) \
-            or next((h for h in hrefs if "~large." in h), None)
-        if not best:
-            continue
-        out.append(_candidate(
-            title=f"{d.get('title', d['nasa_id'])} (NASA {d['nasa_id']})", download_url=best.replace("http://", "https://"),
-            source_url=f"https://images.nasa.gov/details/{d['nasa_id']}", artist=credit, license="Public domain",
-            license_url="https://www.nasa.gov/nasa-brand-center/images-and-media/",
-            worldwide_basis=basis("nasa-own-work", "https://www.nasa.gov/nasa-brand-center/images-and-media/",
-                                  third_party=False, credit=credit, scope="NASA factual-use permission; no endorsement"),
-            description=html.unescape(d.get("description") or "")[:400], categories=(d.get("keywords") or [])[:10],
-            year=int(d["date_created"][:4]) if (d.get("date_created") or "")[:4].isdigit() else None, provider="nasa"))
     return out
 
 
@@ -522,8 +488,8 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
-SOURCES = {"met": met_search, "nasa": nasa_search, "openverse": openverse_search}
-BASE_SOURCES = ("met", "nasa")   # the topic pool's sources before 2026-11-02
+SOURCES = {"met": met_search, "openverse": openverse_search}
+BASE_SOURCES = ("met",)
 
 
 def extra_sources() -> tuple:
@@ -644,8 +610,8 @@ def search_all(query: str, keywords: list[str], sources: tuple | None = None) ->
 # ------------------------------------------------------------------ the search for one narration line
 # Production Derinkuyu, 2026-10-29: three lines (livestock and food supplies; sections sealed in the Arab-Byzantine
 # wars; the 1923 population exchange) had no Commons photo, and went on screen over unrelated pictures. Before a
-# line is given up on, the museums and archives with free, documented open-access APIs are asked too: The Met (CC0
-# objects, no key) and NASA (its own works, no key). Every result passes credits.license_allowed again when it is read (a licence setting changed since it was
+# line is given up on, a museum with a free, documented open-access API is asked too: The Met (CC0
+# objects, no key). Every result passes credits.license_allowed again when it is read (a licence setting changed since it was
 # cached counts), and the caller looks at each picture as it looks at a Commons one.
 CACHE_FILE = config.BASE_DIR / "cache" / "museum_search.json"
 CACHE_DAYS = 14          # a museum's open-access set changes slowly; a fortnight-old answer is still good
@@ -655,7 +621,7 @@ _cache_lock = threading.Lock()
 
 def line_sources() -> tuple:
     """The sources a line search asks, in order."""
-    return ("met", "nasa") + extra_sources()
+    return ("met",) + extra_sources()
 
 
 def _cache_key(name: str, query: str, limit: int) -> str:

@@ -367,7 +367,7 @@ def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
 
 def test_the_further_sources_are_off_until_enabled(monkeypatch):
     assert config.MUSEUM_OPENVERSE_ENABLED is False
-    assert ms.line_sources() == ("met", "nasa")
+    assert ms.line_sources() == ("met",)
     asked = []
     for name in ms.SOURCES:
         monkeypatch.setitem(ms.SOURCES, name, lambda q, limit=12, n=name: asked.append(n) or [])

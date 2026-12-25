@@ -105,18 +105,6 @@ def test_openverse_commons_pd_is_rechecked_against_exact_file(monkeypatch):
     assert museums.openverse_search("artifact") == []
 
 
-def test_nasa_shared_agency_credits_do_not_become_nasa_own_work(monkeypatch):
-    def get(url, params=None, **kwargs):
-        if url.endswith("/search"):
-            return {"collection": {"items": [{"data": [{"nasa_id": str(index), "secondary_creator": credit}]}
-                                  for index, credit in enumerate(["NASA/ESA", "NASA/CNES", "NASA/JPL"])]}}
-        return {"collection": {"items": [{"href": "https://images-assets.nasa.gov/fixture~orig.jpg"}]}}
-    monkeypatch.setattr(museums, "_get", get)
-    records = museums.nasa_search("artifact")
-    assert len(records) == 1 and records[0]["artist"] == "NASA/JPL"
-    assert records[0]["worldwide_basis"]["kind"] == "nasa-own-work"
-
-
 def test_licence_link_host_cannot_impersonate_creative_commons():
     assert museums.open_licence("https://evil.example/creativecommons.org/licenses/by/4.0/") is None
     assert museums.open_licence("https://rightsstatements.org/vocab/NoC-US/1.0/") is None

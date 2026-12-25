@@ -35,7 +35,7 @@ def test_other_hosts_get_no_contact(commons, url):
 
 def test_museum_sources_send_no_contact(monkeypatch):
     from src import commons, museum_sources
-    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Openverse
+    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, Openverse
     sent = {}
 
     class Reply:

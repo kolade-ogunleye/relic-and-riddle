@@ -23,17 +23,6 @@ def test_met_keeps_only_public_domain_objects(monkeypatch):
     assert got[0]["source_url"] == "https://met/1" and got[0]["provider"] == "met"
 
 
-def test_nasa_skips_third_party_credits_and_takes_the_original(monkeypatch):
-    item = lambda nid, creator: {"data": [{"nasa_id": nid, "title": nid, "center": "JPL", "date_created": "2002-01-01",
-                                           **({"secondary_creator": creator} if creator else {})}]}
-    _replies(monkeypatch, {
-        "/search": {"collection": {"items": [item("A", "NASA/JPL"), item("B", "ESA/Hubble"), item("C", None)]}},
-        "/asset/": {"collection": {"items": [{"href": "http://x/~large.jpg"}, {"href": "http://x/~orig.jpg"}]}},
-    })
-    got = ms.nasa_search("richat")
-    assert [c["title"].split(" (")[0] for c in got] == ["A", "C"] and got[0]["download_url"] == "https://x/~orig.jpg"
-
-
 def test_a_smithsonian_download_may_follow_its_redirect_to_the_open_access_bucket_and_no_other():
     """The search is gone (rc92); a photo a set still holds from it can be fetched again (photo_orientation)."""
     from src.footage import url_allowed

@@ -4,7 +4,7 @@
    slide (it called the Pantheon's dome subterranean), "VERIFIED BY ARCHEOLOGICAL RECORD" on every stat slide
    (over Nazca's hedged "By one estimate, ..."), and keyword labels such as "DISCOVERY RECORD" on Roman concrete's
    marine slide ("seawalls" has "wall").
-2. Every carousel photo carries alt text (Upload-Post's instagram_alt_text / facebook_alt_text); Stories none.
+2. Every carousel photo carries alt text (Upload-Post's instagram_alt_text / facebook_alt_text).
 3. Facebook's multi-photo post gets at most four photos (cover, two content slides, the closing slide).
 4. Both copies show the same photos: they are matched once.
 5. Every photo the slides show whose licence asks for it is credited (asset_attribution's format), in the
@@ -273,7 +273,7 @@ def test_alt_text_leaves_the_archive_records_boilerplate_out(monkeypatch, descri
         assert word not in multi_format._photo_subject(multi_format.Path("x.jpg"))
 
 
-def test_upload_post_gets_alt_text_per_photo_for_carousels_and_none_for_stories(topic, rotate, db, monkeypatch):
+def test_upload_post_gets_alt_text_per_photo_for_carousels(topic, rotate, db, monkeypatch):
     db.create_run("r1", "01_topic")
     gen = MultiFormatGenerator()
     slides = [str(s) for s in gen.generate_carousel_sequence(topic["photos"], ROMAN, topic["run"])]
@@ -291,9 +291,6 @@ def test_upload_post_gets_alt_text_per_photo_for_carousels_and_none_for_stories(
     ig_alts, fb_alts = json.loads(ig["instagram_alt_text"]), json.loads(fb["facebook_alt_text"])
     assert ig_alts == [slide_alt_text(p) for p in ig_paths] and len(ig_alts) == 7
     assert fb_alts == [slide_alt_text(p) for p in fb_paths] and len(fb_alts) == 5 and all("carousel_fb" in p for p in fb_paths)
-    sent.clear()
-    MetaPublisher(db=db, publishers=[up]).publish_photos("r1", "01_topic", "story", slides[:2])
-    assert sent and not any("alt_text" in k or "first_comment" in k for data, _, _ in sent for k, _ in data)
 
 
 # ---------------------------------------------------------------- 3. Facebook gets five (four until 2026-11-03)

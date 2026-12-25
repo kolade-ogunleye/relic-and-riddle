@@ -254,6 +254,44 @@ def test_the_bots_own_requests_report_what_moved(db, monkeypatch):
     assert time.time() - bot._chat_moved_at < 5
 
 
+def a_worker(db, monkeypatch, answer=None):
+    """The bot of a run's own process: its own object on the same database, its requests through the real _api."""
+    def post(url, **kw):
+        if answer is not None:
+            return answer(url)
+        return type("R", (), {"ok": True, "status_code": 200, "headers": {"content-type": "application/json"},
+                              "json": lambda self: {"ok": True, "result": {"message_id": 10 ** 6}}})()
+    monkeypatch.setattr(telegram_bot, "_post", post)
+    return telegram_bot.TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+
+
+def test_what_a_runs_own_process_sends_or_deletes_starts_the_wait_again_and_its_redraws_do_not(chat, db, monkeypatch):
+    c = chat("one")
+    worker = a_worker(db, monkeypatch)
+    for act, held in ((lambda: worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"}), True),
+                      (lambda: worker.delete_message(10 ** 6), True),
+                      (lambda: worker._api("editMessageText", data={"message_id": 10 ** 6, "text": "Step 2"}), False)):
+        act()
+        c.ahead = time.time() - c.start + 1                               # a second after it
+        still = c.bot.review._still({}, c.now())
+        assert (still < 3) is held
+        db.set_setting(review_panel.CHAT_MOVED, "0")
+    worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"})
+    c.ahead = time.time() - c.start + 1
+    assert c.tap(APPROVE) == review_panel.NOT_YET_MOVED and c.decision("one") == "pending"
+    c.after(4).tap(APPROVE)
+    assert c.decision("one") == "approved"
+
+
+def test_a_time_that_cannot_be_noted_never_loses_telegrams_answer(db, monkeypatch):
+    worker = a_worker(db, monkeypatch)
+
+    def refuse(key, value):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(db, "set_setting", refuse)
+    assert worker._api("sendMessage", data={"chat_id": "100", "text": "x"})["message_id"] == 10 ** 6
+
+
 # ------------------------------------------------------------------------------------------------ 3: old taps
 def poll(c, *taps, heard=None):
     """One getUpdates answer with these taps (their data as drawn), `heard`: when it came."""

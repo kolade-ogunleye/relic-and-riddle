@@ -84,7 +84,9 @@ So these limits stay:
 - **A drawing that reaches the phone late** shortens the 3 seconds on the screen by that delay.
 - **Drawings above the review card do not start the wait again.** Telegram's apps keep the message on the screen in
   place. This is an assumption until seen on the phone. Messages under the card, and all deletions, do start it.
-- **A message sent by another process of the bot** is not seen by the wait. In the clean chat only one process sends.
+- **A run works in a process of its own**, which sends its progress panel under the review and deletes it at the end.
+  Its sends and deletions start the wait again (a shared time in the database). Its redraws do not: the panel is redrawn
+  every minute at about the same height, and each would hold back honest taps.
 - **Approve on a Facebook text or photo card** keeps its own question and its one-use confirmation; the wait and the
   number are only on the review card.
 - **The earlier review layouts** (clean chat switched off) keep their own Approve without the wait and the number. They

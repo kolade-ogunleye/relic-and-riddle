@@ -2857,7 +2857,10 @@ class TelegramApprovalBot:
         """rc92: notes when the bot last moved what the operator sees around the review card: a message sent (they
         arrive under it), a message deleted, an edit of a message below it, whose height may change. Its own drawings
         are noted with it (ReviewPanel shown_at), and an edit above it is not counted: Telegram's apps keep the
-        message on the screen where it is. A message another process sends is not seen here."""
+        message on the screen where it is. A send or a deletion is noted in the database too, so the process that
+        reads the taps sees those of a run's own process (its progress panel, sent under the review). Another
+        process's edits are not: the progress panel is redrawn every minute at the same height, and each redraw would
+        hold back an honest tap."""
         if method.startswith("editMessage"):
             from .telegram_layout import slot_message
             card = slot_message(self.db, "review") if clean_chat() else None
@@ -2867,6 +2870,12 @@ class TelegramApprovalBot:
                 moved = False
         else:
             moved = method.startswith("deleteMessage") or (method.startswith("send") and method != "sendChatAction")
+            if moved and clean_chat():
+                from .review_panel import CHAT_MOVED
+                try:
+                    self.db.set_setting(CHAT_MOVED, repr(time.time()))
+                except (sqlite3.Error, AttributeError) as e:   # Telegram did it: its answer is never lost for this
+                    log.warning("Could not note that the chat moved: %s", e)
         if moved:
             self._chat_moved_at = time.time()
 

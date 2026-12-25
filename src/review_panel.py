@@ -82,6 +82,7 @@ COPY_LIMIT = 256                    # what Telegram's copy_text button holds (Co
 APPROVE_STILL_SECONDS = 3.0         # Approve counts on a card that has stood still this long
 OTHER_STILL_SECONDS = 1.0           # ... and an Undo, or a reason that decides, this long (the end of a double tap)
 APPROVE_NUMBER = "review-approve-number"   # setting: the number an Approve must carry to count (renumber)
+CHAT_MOVED = "review-chat-moved"    # setting: when a process of the bot last sent or deleted a message
 APPROVED_CLOSE_SECONDS = 300        # an approved card leaves this long after its Undo ended, when no review waits
 BOOKING_SECONDS = 600               # how long "its time is being booked" is said after the Undo window
 NOT_YET_MOVED = ("☝️ Not approved yet: the screen had just changed when you tapped. "
@@ -648,9 +649,10 @@ class ReviewPanel:
 
     def _still(self, view: dict[str, Any], received: float) -> float:
         """How long the card had stood still when a tap arrived, in seconds: since its last acknowledged drawing and
-        since the bot last moved the chat under it (TelegramApprovalBot._chat_moved). Below 0: it changed after. A
+        since a process of the bot last moved the chat (TelegramApprovalBot._chat_moved). Below 0: it changed after. A
         time still to come was written before the computer's clock was set back: it says nothing."""
-        moved = (float(view.get("shown_at") or 0), float(getattr(self.bot, "_chat_moved_at", 0.0)))
+        moved = (float(view.get("shown_at") or 0), float(getattr(self.bot, "_chat_moved_at", 0.0)),
+                 float(self.db.get_setting(CHAT_MOVED) or 0))
         return received - max((at for at in moved if at <= self.clock()), default=0.0)
 
     def _approve(self, view: dict[str, Any], mid: Any, run_id: str | None, number: str, stamp: str | None, by: str,

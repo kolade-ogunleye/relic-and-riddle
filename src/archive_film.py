@@ -65,8 +65,8 @@ RESERVED_STEMS = {"decisions", "reversals", "pending", "curated_footage", DROPPE
 
 
 # rc88: after archive.org answers 429, this process asks it nothing more for a while (commons.hold_seconds: at least
-# RATE_LIMIT_HOLD, or its Retry-After, capped): the search stops there, and the next query, film or nightly topic does
-# not go round it.
+# RATE_LIMIT_HOLD, or its Retry-After, capped): the search stops there, and the next query or film does not
+# go round it.
 _held_until = 0.0   # time.monotonic() the hold ends
 
 
@@ -199,17 +199,10 @@ def _offer(folder: Path, cand: dict) -> dict | None:
         return record
 
 
-def pending_mb(assets_dir: Path, topic_id: str) -> float:
-    """What the topic's films waiting for a choice take on disk (MB: each segment, its still and record)."""
-    folder = Path(assets_dir) / topic_id / "footage" / PENDING
-    return sum(p.stat().st_size for p in folder.iterdir() if p.is_file()) / 1e6 if folder.is_dir() else 0.0
-
-
-def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clips: int = 4,
-         max_pending_mb: float | None = None) -> Dict[str, Any]:
+def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clips: int = 4) -> Dict[str, Any]:
     """Searches with the topic's curated queries and keywords, downloads up to max_clips new films into the pending
-    folder (a still and a rights record beside each), and returns {"saved": [...], "ask": [...]}. The nightly intake
-    (rc88) stops once the pending films reach `max_pending_mb` (one segment may pass it); the operator's Find film asks as before."""
+    folder (a still and a rights record beside each), and returns {"saved": [...], "ask": [...]}. Only the
+    film sheet's Find film asks for it (rc92): nothing searches for film on its own."""
     folder = Path(assets_dir) / topic["id"] / "footage"
     pending = folder / PENDING
     pending.mkdir(parents=True, exist_ok=True)
@@ -220,14 +213,10 @@ def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clip
     for query in (spec.get("queries") or [topic.get("title", "")])[:4]:
         if rate_limited():   # rc88: a 429 stops the whole search, not only its query
             break
-        if max_pending_mb is not None and (len(saved) >= max_clips
-                                           or pending_mb(assets_dir, topic["id"]) >= max_pending_mb):
-            break   # the nightly intake's cap is reached: no further query is asked
         usable, asks = archive_candidates(query, keywords)
         ask += [a for a in asks if a["source_url"] not in {x["source_url"] for x in ask}]
         for cand in usable:
-            if len(saved) >= max_clips or rate_limited() or (
-                    max_pending_mb is not None and pending_mb(assets_dir, topic["id"]) >= max_pending_mb):
+            if len(saved) >= max_clips or rate_limited():
                 break
             if cand["id"] in seen or cand["id"] in have:
                 continue  # already offered, used or rejected: never fetched twice

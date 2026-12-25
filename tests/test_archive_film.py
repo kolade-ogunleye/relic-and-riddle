@@ -6,6 +6,7 @@ broadcast captures, named in its title or subjects, held for the operator, and r
 """
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -89,6 +90,16 @@ def test_the_credit_names_the_archive():
     from src.footage import credit_line
     line = credit_line([{"provider": "archive.org", "artist": "AV Geeks", "license": "Public domain"}])
     assert line == "🎥 Footage: AV Geeks (Public domain) via the Internet Archive"
+
+
+def test_archive_orgs_429_stops_the_whole_film_search(tmp_path, monkeypatch):
+    import requests
+    monkeypatch.setattr(archive_film, "_held_until", 0.0)
+    monkeypatch.setattr(archive_film.time, "sleep", lambda s: None)
+    asked = []
+    monkeypatch.setattr(requests, "get", lambda url, **k: asked.append(url) or SimpleNamespace(status_code=429, headers={}))
+    found = archive_film.find({"id": "t", "title": "T"}, {"queries": ["q1", "q2", "q3"], "keywords": ["k"]}, tmp_path)
+    assert found == {"saved": [], "ask": []} and len(asked) == 1 and archive_film.rate_limited()
 
 
 def test_the_commands_route_and_an_upload_caption_is_left_alone():

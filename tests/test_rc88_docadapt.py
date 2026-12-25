@@ -9,11 +9,11 @@ Wikimedia rule.
 2. A 429 stops the search: commons._get asks a host that answered 429 (not waited out) nothing more for its hold; the
    fetch script exits RATE_LIMITED_EXIT; asset_pipeline makes no further photo search in the process, ends the passes,
    and does not record the documentary search as made.
-3. Archive film: at most one search a night; archive.org's 429 stops the whole search and is not recorded as made.
+3. (gone: archive film is searched for only from the film sheet's Find film since rc92.)
 
 Review fix round 1 (lander rulings R1-R3, A, C, D, E, G):
 R1. (gone: the nightly intake's Europeana rule went with that source in rc92.)
-R2. A disk under the pre-flight minimum plus one night's intake skips it, said once; pending film is capped per topic.
+R2. A disk under the pre-flight minimum plus one night's intake skips it, said once.
 R3. One 429 hold for the process tree: the fetch script reports the hold it applied (Retry-After whole), kept in the
     database (a run and a restarted daemon hold it too) with this process's own commons hold.
 A.  The documentary's photo searches take Commons' rendition, never the original; the Reel's are unchanged.
@@ -215,42 +215,6 @@ def test_a_fetch_that_was_not_rate_limited_holds_nothing(ap, monkeypatch):
     assert ap._fetch("01_topic", Path("assets")) is True and ap.rate_limit_hold() is None
 
 
-# ---------------------------------------------------------------------------------------------- 3. archive film
-
-
-def test_one_archive_film_search_a_night(ap, db, tmp_path, monkeypatch):
-    from src import archive_film, topic_store
-    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
-    monkeypatch.setattr(topic_store, "read_queries", lambda path: {})
-    monkeypatch.setattr(archive_film, "_held_until", 0.0)
-    searched = []
-    monkeypatch.setattr(archive_film, "find", lambda topic, spec, assets_dir, max_clips=4, **k:
-                        searched.append(topic["id"]) or {"saved": [], "ask": []})
-    topics = [{"id": "01_topic", "title": "Topic 1"}, {"id": "02_topic", "title": "Topic 2"}]
-    assert [t["id"] for t, _ in ap.documentary_film_intake(topics, db, tmp_path)] == ["01_topic"]
-    assert [t["id"] for t, _ in ap.documentary_film_intake(topics, db, tmp_path)] == ["02_topic"]   # the next night
-    assert ap.documentary_film_intake(topics, db, tmp_path) == [] and searched == ["01_topic", "02_topic"]
-
-
-def test_archive_orgs_429_stops_the_whole_film_search_and_is_not_recorded(ap, db, tmp_path, monkeypatch):
-    import requests
-
-    from src import archive_film, topic_store
-    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
-    monkeypatch.setattr(topic_store, "read_queries", lambda path: {"01_topic": {"queries": ["q1", "q2", "q3"],
-                                                                                "keywords": ["k"]}})
-    monkeypatch.setattr(archive_film, "_held_until", 0.0)
-    monkeypatch.setattr(archive_film.time, "sleep", lambda s: None)
-    asked = []
-    monkeypatch.setattr(requests, "get", lambda url, **k: asked.append(url) or _Resp(status_code=429, headers={}))
-    made = ap.documentary_film_intake([{"id": "01_topic", "title": "Topic 1"}], db, tmp_path)
-    assert len(asked) == 1 and archive_film.rate_limited()            # its first query's search, then nothing
-    assert made[0][1]["saved"] == []
-    assert not db.get_setting(ap.FILM_SEARCH_SETTING + "01_topic")   # searched again another night
-    assert ap.documentary_film_intake([{"id": "01_topic", "title": "Topic 1"}], db, tmp_path) == []
-    assert len(asked) == 1
-
-
 # ---------------------------------------------------------------------------------------------- 4. acts by length
 
 
@@ -402,10 +366,6 @@ def _record_requests(monkeypatch):
     return asked
 
 
-def _hosts(urls):
-    return sorted({u.split("/")[2] for u in urls})
-
-
 # ---------------------------------------------------------------------------------------------- A. originals, capped
 
 
@@ -493,17 +453,14 @@ def test_only_the_documentarys_fetch_is_capped(ap, monkeypatch):
 # ---------------------------------------------------------------------------------------------- R2. disk room
 
 
-def test_a_full_disk_skips_the_documentary_intake(ap, db, tmp_path, monkeypatch):
-    from src import archive_film
+def test_a_full_disk_skips_the_documentary_intake(ap, tmp_path, monkeypatch):
     monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
     _pools(monkeypatch, ap, {"due": {"images": [_photo(i) for i in range(12)]}})
-    monkeypatch.setattr(archive_film, "find", lambda *a, **k: pytest.fail("no film search on a full disk"))
-    _free(monkeypatch, ap, 7.6)                                         # under 5 GB (pre-flight) + 2.69 GB
-    assert "under the 7.7 GB it keeps" in ap.documentary_space_short(tmp_path)   # 5 + (40 x 50 + 500 + 250) / 1024
+    _free(monkeypatch, ap, 6.9)                                         # under 5 GB (pre-flight) + 1.95 GB
+    assert "under the 7.0 GB it keeps" in ap.documentary_space_short(tmp_path)   # 5 + 40 x 50 / 1024
     assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) is None
-    assert ap.documentary_film_intake([{"id": "due", "title": "Due"}], db, tmp_path) == []
-    _free(monkeypatch, ap, 7.8)
+    _free(monkeypatch, ap, 7.0)
     assert ap.documentary_space_short(tmp_path) is None
     assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) == "due"
 
@@ -528,38 +485,6 @@ def test_a_full_disk_is_said_once_until_it_has_room(ap, db, monkeypatch, caplog)
     _free(monkeypatch, ap, 1)
     ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k)))
     assert len(sent) == 2                                               # full again: said again, once
-
-
-def test_pending_film_is_capped_per_topic(ap, db, tmp_path, monkeypatch):
-    from src import archive_film
-    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
-    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
-    waiting = {"full": 2, "one": 1, "big": 0}
-    monkeypatch.setattr(archive_film, "pending_list", lambda assets, tid: [(None, {})] * waiting[tid])
-    monkeypatch.setattr(archive_film, "pending_mb", lambda assets, tid: 600.0 if tid == "big" else 10.0)
-    asked = []
-    monkeypatch.setattr(archive_film, "find", lambda topic, spec, assets, **k: asked.append((topic["id"], k)) or
-                        {"saved": [], "ask": []})
-    topics = [{"id": t, "title": t} for t in ("full", "big", "one")]
-    made = ap.documentary_film_intake(topics, db, tmp_path)
-    assert [t["id"] for t, _ in made] == ["one"]                       # at the cap: passed over, not recorded
-    assert asked == [("one", {"max_clips": 1, "max_pending_mb": ap.FILM_PENDING_MAX_MB})]
-    assert not db.get_setting(ap.FILM_SEARCH_SETTING + "full")
-
-
-def test_a_film_search_stops_at_the_pending_cap(tmp_path, monkeypatch):
-    from src import archive_film
-    cands = [{"id": f"c{i}", "source_url": f"https://archive.org/details/c{i}"} for i in range(4)]
-    monkeypatch.setattr(archive_film, "archive_candidates", lambda q, k: (cands, []))
-    offered = []
-    monkeypatch.setattr(archive_film, "_offer", lambda folder, cand: offered.append(cand["id"]) or {"id": cand["id"]})
-    monkeypatch.setattr(archive_film, "pending_mb", lambda assets, tid: 300.0 * len(offered))
-    found = archive_film.find({"id": "t", "title": "T"}, {"queries": ["q1", "q2"]}, tmp_path, max_clips=4,
-                              max_pending_mb=500)
-    assert offered == ["c0", "c1"] and len(found["saved"]) == 2         # 600 MB after two: no third film
-    offered.clear()
-    assert len(archive_film.find({"id": "t2", "title": "T"}, {"queries": ["q"]},
-                                 tmp_path)["saved"]) == 4               # the operator's Find film: as before
 
 
 # ---------------------------------------------------------------------------------------------- C. pictures first
@@ -595,15 +520,12 @@ def test_documentary_work_starts_by_0500_and_ends_before_the_0700_run(ap, monkey
     assert not ap.documentary_step_fits(60, _local(7, 30))
 
 
-def test_no_documentary_work_after_the_window(ap, db, tmp_path, monkeypatch):
-    from src import archive_film
+def test_no_documentary_work_after_the_window(ap, monkeypatch):
     monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
     _pools(monkeypatch, ap, {"due": {"images": [_photo(i) for i in range(12)]}})
-    monkeypatch.setattr(archive_film, "find", lambda *a, **k: pytest.fail("no film search after 05:00"))
     monkeypatch.setattr(ap, "_now", lambda: _local(5, 30))
     assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) is None
-    assert ap.documentary_film_intake([{"id": "due", "title": "Due"}], db, tmp_path) == []
 
 
 def test_no_documentary_pass_starts_after_the_window(ap, monkeypatch):
@@ -662,7 +584,7 @@ def _snapshot(root: Path):
 
 
 @pytest.mark.parametrize("formats", [["reel"], ["reel", "documentary"]])
-def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(formats, ap, db, tmp_path, monkeypatch):
+def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(formats, ap, tmp_path, monkeypatch):
     """The reviewer's harness (review record, finding E): worst case, a deep sheet exists. With documentaries off nothing is asked, run or written; the control (on) does reach the intake."""
     from src import documentary_length
     monkeypatch.setattr(config, "VIDEO_FORMATS", formats)
@@ -678,15 +600,13 @@ def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(format
     topics = [{"id": t, "title": t} for t in ("t1", "t2", "t3")]
     before = _snapshot(tmp_path)
     pick = ap.documentary_refresh_pick(topics, tmp_path)
-    film = ap.documentary_film_intake(topics, db, tmp_path)
     if formats == ["reel"]:
-        assert pick is None and film == [] and asked == [] and runs == []
+        assert pick is None and asked == [] and runs == []
         assert _snapshot(tmp_path) == before
-        assert all(not db.get_setting(ap.FILM_SEARCH_SETTING + t["id"]) for t in topics)
         from src.control import documentary_photos
         assert documentary_photos("t1", [_photo(i) for i in range(12)]) == ""
     else:
-        assert pick == "t1" and len(film) == 1 and _hosts(asked) == ["archive.org"]
+        assert pick == "t1" and asked == []   # rc92: no film is searched for on its own, documentaries on or off
 
 
 # ---------------------------------------------------------------------------------------------- G. a bare figure
@@ -801,14 +721,12 @@ def test_a_shared_hold_met_mid_search_exits_rate_limited_not_failed(argv, ap, mo
 def test_the_disk_headroom_follows_the_caps(ap, monkeypatch):
     """Fix round 3 (ruling 3): derived from the caps, not a constant."""
     monkeypatch.setattr(config, "COMMONS_DOWNLOAD_MAX_MB", 50)
-    monkeypatch.setattr(config, "ARCHIVE_FILM_MAX_MB", 250)
-    assert ap.documentary_space_headroom_gb() == (40 * 50 + 500 + 250) / 1024
+    assert ap.documentary_space_headroom_gb() == 40 * 50 / 1024
     monkeypatch.setattr(config, "COMMONS_DOWNLOAD_MAX_MB", 100)
-    monkeypatch.setattr(config, "ARCHIVE_FILM_MAX_MB", 1000)
     monkeypatch.setattr(ap, "DOC_DOWNLOADS_PER_NIGHT", 20)
-    assert ap.documentary_space_headroom_gb() == (20 * 100 + 500 + 1000) / 1024
-    _free(monkeypatch, ap, 8.0)                                         # under 5 + 3.42
-    assert "under the 8.4 GB" in ap.documentary_space_short()
+    assert ap.documentary_space_headroom_gb() == 20 * 100 / 1024
+    _free(monkeypatch, ap, 6.9)                                         # under 5 + 1.95
+    assert "under the 7.0 GB" in ap.documentary_space_short()
 
 
 def test_an_unreadable_hold_database_is_no_hold_said_once(ap, monkeypatch, caplog):

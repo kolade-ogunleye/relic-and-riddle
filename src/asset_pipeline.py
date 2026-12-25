@@ -341,13 +341,12 @@ def documentary_refresh_due(credits: dict, photos: int | None, now=None) -> bool
     return fetched is None or (now or datetime.now(UTC)) - fetched >= timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
-# rc88 (lander ruling D): the documentary's nightly work (its photo refresh and film search) starts in the night pass
+# rc88 (lander ruling D): the documentary's nightly work (its photo refresh) starts in the night pass
 # that main's prebuild_fact_sheets begins at NIGHTLY_HOUR, never later than DOC_LAST_START before the daily run
 # (SCHEDULE_DAILY_RUN_TIME, the daemon's run time: 05:00 for 07:00), and a step of it starts only if its time budget
 # ends before the run. A nightly pass the scheduler's misfire grace starts late does the Reel's refresh only.
 NIGHTLY_HOUR = 3
 DOC_LAST_START = timedelta(hours=2)
-FILM_STEP_SECONDS = 1800   # one film search's budget: a few films downloaded (ARCHIVE_FILM_MAX_MB each) and cut
 # rc88 fix round 2 (ruling 5): the documentary's photo search downloads originals (as every fetch does), at most this
 # many a night; renditions are the fetcher row's decision (a listed Wikimedia thumbnail step), for every fetch.
 DOC_DOWNLOADS_PER_NIGHT = 40
@@ -357,21 +356,14 @@ DOC_DOWNLOADS_PER_NIGHT = 40
 REVIEW_SECONDS_PER_PHOTO = 10
 # rc88 (lander ruling R2): the night's documentary intake keeps the pre-flight minimum free (ops.PreFlightHealthChecker,
 # what a run needs) after its own worst case: DOC_DOWNLOADS_PER_NIGHT originals at about 20 MB (production's largest
-# photo measured 16.9 MB) and a film search held to FILM_PENDING_MAX_MB, which may end one whole film past it (pending/
-# keeps the downloaded film: up to about 750 MB).
+# photo measured 16.9 MB).
 
 
 def documentary_space_headroom_gb() -> float:
     """One night's documentary intake at most (GiB), from its caps (fix round 3): DOC_DOWNLOADS_PER_NIGHT downloads at
-    COMMONS_DOWNLOAD_MAX_MB, the pending film cap and one whole film past it (ARCHIVE_FILM_MAX_MB)."""
+    COMMONS_DOWNLOAD_MAX_MB."""
     from . import config
-    return (DOC_DOWNLOADS_PER_NIGHT * config.COMMONS_DOWNLOAD_MAX_MB + FILM_PENDING_MAX_MB
-            + config.ARCHIVE_FILM_MAX_MB) / 1024
-
-
-# A topic's films waiting for the operator's choice, at most (nightly intake only): a topic at the cap is not searched
-# until films are chosen or dropped; a search stops at the cap, so no film past it is downloaded.
-FILM_PENDING_MAX_CLIPS, FILM_PENDING_MAX_MB = 2, 500
+    return DOC_DOWNLOADS_PER_NIGHT * config.COMMONS_DOWNLOAD_MAX_MB / 1024
 
 
 def _now() -> datetime:
@@ -425,7 +417,7 @@ def documentary_space_short(path: Path | None = None) -> str | None:
     if free >= minimum + headroom:
         return None
     return (f"{free:.1f} GB free, under the {minimum + headroom:.1f} GB it keeps (the {minimum:g} GB a run needs and "
-            f"{headroom:.1f} GB for one night's documentary photos and film)")
+            f"{headroom:.1f} GB for one night's documentary photos)")
 
 
 DOC_SPACE_NOTICE = "documentary-space-short"   # when the disk-full notice was sent ("" once there is room again)
@@ -434,8 +426,8 @@ DOC_SPACE_NOTICE = "documentary-space-short"   # when the disk-full notice was s
 def documentary_space_notice(db, notify, path: Path | None = None) -> str | None:
     """The nightly pass's word on disk room (rc88 ruling R2): with documentaries on and the disk too full for their
     intake (documentary_space_short), one log line a night and one notice until it has room again, when the notice is
-    closed. Returns the reason, None when there is room. The intake itself skips (documentary_refresh_pick and
-    documentary_film_intake check the same room)."""
+    closed. Returns the reason, None when there is room. The intake itself skips (documentary_refresh_pick checks
+    the same room)."""
     import html
 
     from . import config, notifications
@@ -447,10 +439,10 @@ def documentary_space_notice(db, notify, path: Path | None = None) -> str | None
             db.set_setting(DOC_SPACE_NOTICE, "")
             notifications.resolve(db, DOC_SPACE_NOTICE)
         return None
-    log.warning("No documentary photo search or film search tonight: %s.", short)
+    log.warning("No documentary photo search tonight: %s.", short)
     if not db.get_setting(DOC_SPACE_NOTICE):
         db.set_setting(DOC_SPACE_NOTICE, _now().isoformat())
-        notify(f"⚠️ <b>Disk nearly full</b>\n\nThe documentary's nightly photo and film search is paused: "
+        notify(f"⚠️ <b>Disk nearly full</b>\n\nThe documentary's nightly photo search is paused: "
                f"{html.escape(short)}. Reels are not affected. It resumes once there is room.",
                group="needs", key=DOC_SPACE_NOTICE)
     return short
@@ -694,58 +686,6 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
         if skipped is not None:
             skipped.append((topic, reason))
     return None
-
-
-FILM_SEARCH_SETTING = "documentary-film-search:"   # + topic id: when its archive film was last searched (UTC ISO)
-
-
-def documentary_film_intake(topics: Iterable[dict[str, Any]], db, assets_dir: Path | None = None,
-                            now: datetime | None = None, limit: int = 1) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """doc-adaptive: archive film for the documentary candidates (documentary_length.photo_target) among `topics`, the
-    nightly pass's next topics: at most `limit` searches a night (rc88: one, as the photo refresh). Each candidate is
-    searched once per PHOTO_POOL_REFRESH_DAYS with its photo queries, as the film sheet's Find film searches
-    (archive_film.find); what is found waits in footage/pending/ for the operator's choice, and nothing is used before
-    it. The search is recorded whatever its result, so an archive that fails is not asked again each night; one an
-    archive stopped with HTTP 429 (archive_film.rate_limited) is not recorded, and no other search is made that night.
-    rc88 review fixes: none outside the night's window or
-    without the disk room it keeps (documentary_window, documentary_space_short: R2, D); a topic whose films waiting
-    for a choice reach FILM_PENDING_MAX_CLIPS or FILM_PENDING_MAX_MB is passed over, and a search stops at that cap.
-    Returns (topic, archive_film.find's result) for each search made."""
-    from . import archive_film, config
-    from .documentary_length import photo_target
-    from .topic_store import read_queries
-    now = now or _now()
-    made: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    if documentary_window(now) is None or documentary_space_short(assets_dir):
-        return made
-    specs = None
-    for topic in topics:
-        tid = topic["id"]
-        if len(made) >= limit or archive_film.rate_limited() or not documentary_step_fits(FILM_STEP_SECONDS, now):
-            break
-        if photo_target(tid) is None:
-            continue
-        folder = assets_dir or ASSETS_DIR
-        waiting = len(archive_film.pending_list(folder, tid))
-        if waiting >= FILM_PENDING_MAX_CLIPS or archive_film.pending_mb(folder, tid) >= FILM_PENDING_MAX_MB:
-            continue   # its films wait for your choice; searched again once they are chosen or dropped
-        key = FILM_SEARCH_SETTING + tid
-        last = _fetched_at({"at": db.get_setting(key)}, "at")
-        if last is not None and timedelta(0) <= now - last < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS):
-            continue
-        if specs is None:
-            specs = read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
-        spec = specs.get(tid) or {"queries": [topic.get("title", "")], "keywords": [topic.get("title", "")]}
-        try:
-            result = archive_film.find(topic, spec, folder, max_clips=FILM_PENDING_MAX_CLIPS - waiting,
-                                       max_pending_mb=FILM_PENDING_MAX_MB)
-        except Exception as e:  # noqa: BLE001 - a nightly search never stops the pass; recorded and tried next period
-            log.warning("Archive film search for %s failed: %s", tid, e)
-            result = {"saved": [], "ask": [], "error": str(e)}
-        if not archive_film.rate_limited():
-            db.set_setting(key, now.isoformat())
-        made.append((topic, result))
-    return made
 
 
 register_holds()

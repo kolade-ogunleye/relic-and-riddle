@@ -11713,18 +11713,6 @@ def main(argv=None) -> int:
                     notifications.resolve(coordinator.db, "photos-not-ready")   # P-03: every upcoming set is ready now
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
-            try:  # doc-adaptive: archive film for the documentary candidates among them, held for your choice
-                from src.asset_pipeline import documentary_film_intake
-                from src.control import topic_ref
-                for t, found in documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db):
-                    if found.get("saved"):
-                        sheet = {"text": "🎞 Archive film", "callback_data": f"filmlist:{topic_ref(t['id'])}"}
-                        bot.notify(f"🎞 <b>Archive film found</b> · {html.escape(t['title'])}\n\n"
-                                   f"{len(found['saved'])} openly licensed film(s) for its documentary wait for your "
-                                   "choice. None is used until you choose it.", group="info",
-                                   key=f"film-found:{t['id']}", actions=[sheet])
-            except Exception as e:
-                log.warning("Nightly archive film search failed: %s", e)
             prebuild_sheets(coordinator.db, bot)
 
         # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)

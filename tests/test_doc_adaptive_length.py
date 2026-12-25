@@ -11,7 +11,7 @@ doc-adaptive (operator ruling 2026-12-20): the 16:9 documentary's length is adap
    none yet: until then the card lists the clips as not counted).
 3. A documentary candidate's (a topic with a deep sheet) nightly photo refresh aims at what DOC_TARGET_MINUTES needs;
    the photo screens show "documentary: N of M photos"; the Reel's pool decisions are unchanged.
-4. The nightly intake searches archive film for documentary candidates; what it finds waits in pending/.
+4. Archive film is searched for only from the film sheet's Find film (rc92), never by the nightly pass.
 """
 import contextlib
 import copy
@@ -396,43 +396,18 @@ def test_the_photo_screens_show_a_candidates_documentary_photos(tmp_path, monkey
     assert "🟢 Ready to render" in handler("queue", "") and "ocumentary: 14" not in handler("queue", "")
 
 
-# ---------------------------------------------------------------------------------------------- 4. archive film intake
+# ---------------------------------------------------------------------------------------------- 4. the nightly pass
 
-def test_the_nightly_intake_searches_archive_film_for_documentary_candidates_once_a_period(db, tmp_path, monkeypatch,
-                                                                                         night):
-    from src import archive_film, asset_pipeline, topic_store
-    monkeypatch.setattr(dl, "photo_target", lambda tid: 61 if tid == "01_topic" else None)
-    monkeypatch.setattr(topic_store, "read_queries", lambda path: {"01_topic": {"queries": ["q"], "keywords": ["k"]}})
-    searched = []
-
-    def find(topic, spec, assets_dir, max_clips=4, **kwargs):
-        searched.append((topic["id"], spec, assets_dir))
-        return {"saved": [{"id": "film"}], "ask": []}
-    monkeypatch.setattr(archive_film, "find", find)
-    topics = [{"id": "01_topic", "title": "Topic 1"}, {"id": "02_topic", "title": "Topic 2"}]
-    made = asset_pipeline.documentary_film_intake(topics, db, tmp_path)
-    assert [t["id"] for t, _ in made] == ["01_topic"] and made[0][1]["saved"] == [{"id": "film"}]
-    assert searched == [("01_topic", {"queries": ["q"], "keywords": ["k"]}, tmp_path)]
-    assert asset_pipeline.documentary_film_intake(topics, db, tmp_path) == []          # not again this period
-    later = night + timedelta(days=config.PHOTO_POOL_REFRESH_DAYS + 1)
-    assert len(asset_pipeline.documentary_film_intake(topics, db, tmp_path, now=later)) == 1
-
-
-def test_a_failed_film_search_is_recorded_and_never_stops_the_pass(db, tmp_path, monkeypatch, night):
-    from src import archive_film, asset_pipeline, topic_store
-    monkeypatch.setattr(dl, "photo_target", lambda tid: 61)
-    monkeypatch.setattr(topic_store, "read_queries", lambda path: {})
-    monkeypatch.setattr(archive_film, "find", lambda *a, **k: (_ for _ in ()).throw(OSError("archive down")))
-    made = asset_pipeline.documentary_film_intake([{"id": "01_topic", "title": "Topic 1"}], db, tmp_path)
-    assert made[0][1]["saved"] == [] and "archive down" in made[0][1]["error"]
-    assert db.get_setting(asset_pipeline.FILM_SEARCH_SETTING + "01_topic")
-
-
-def test_the_nightly_pass_runs_the_film_intake_and_points_at_the_film_sheet():
+def test_the_nightly_pass_searches_photos_for_one_documentary_and_no_film():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     nightly = source[source.index("def _prebuild_fact_sheets():"):source.index("  prebuild_sheets(coordinator")]
-    assert "documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db)" in nightly
     # rc88: one documentary photo search a night, the picked topic's
     assert "documentary = documentary_refresh_pick(upcoming)" in nightly
     assert 'ensure_pool(t, refresh=True, documentary=t["id"] == documentary)' in nightly
-    assert 'f"filmlist:{topic_ref(t[\'id\'])}"' in nightly
+
+
+def test_archive_film_is_searched_for_only_from_its_button():
+    """rc92 (operator): the Internet Archive is for hand use. The one caller of the search is the film sheet's Find."""
+    callers = {p.name: p.read_text(encoding="utf-8").count("archive_film.find(")
+               for p in [ROOT / "main.py", *(ROOT / "src").glob("*.py"), *(ROOT / "scripts").glob("*.py")]}
+    assert {name: n for name, n in callers.items() if n} == {"control.py": 1}

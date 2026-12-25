@@ -110,6 +110,26 @@ def test_research_reads_the_page_stored_with_the_photo_search_before_it_searches
     assert free_evidence._subject_articles({**topic, "id": "no_photo_search"}) == ["Iron Maiden"]
 
 
+def test_a_stored_page_that_cannot_be_read_leaves_the_topic_waiting(monkeypatch):
+    """No network is no failed topic: the same answer as an unanswered search. Too many requests stays that."""
+    import requests
+
+    from src import commons, free_evidence
+    topic = next(t for t in NEW if t["id"] == "iron_maiden_nuremberg")
+
+    def fails(error):
+        def read(_title):
+            raise error
+        return read
+    monkeypatch.setattr(free_evidence, "article", fails(requests.ConnectionError("no network")))
+    with pytest.raises(free_evidence.SearchUnanswered, match="Iron maiden"):
+        free_evidence._subject_articles(topic)
+    limited = commons.RateLimited.__new__(commons.RateLimited)
+    monkeypatch.setattr(free_evidence, "article", fails(limited))
+    with pytest.raises(commons.RateLimited):
+        free_evidence._subject_articles(topic)
+
+
 # ------------------------------------------------------------------------------------------------ planned days
 
 @pytest.mark.parametrize("year, day", [(2024, (3, 31)), (2026, (4, 5)), (2027, (3, 28)), (2028, (4, 16)),

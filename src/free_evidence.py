@@ -306,11 +306,19 @@ def _openalex_quotes(url: str, wanted: set, per_work: int) -> tuple[list[dict], 
 
 def _stored_page(topic: dict) -> str:
     """The Wikipedia page the topic's photo search names as its subject (`wikidata_title`), "" without one or when it
-    has no text (a page renamed or gone)."""
+    has no text (a page renamed or gone). A page that could not be read raises SearchUnanswered, as an unanswered search
+    does: the topic waits, it is not set aside. A 429 goes through."""
     from .topic_store import read_queries
     spec = read_queries(config.TOPICS_DIR / "image_queries.json").get(topic.get("id"))
     page = str(spec.get("wikidata_title") or "").strip() if isinstance(spec, dict) else ""
-    return page if page and article(page)[1].strip() else ""
+    if not page:
+        return ""
+    try:
+        return page if article(page)[1].strip() else ""
+    except commons.RateLimited:
+        raise
+    except requests.RequestException as e:
+        raise SearchUnanswered(f"Wikipedia did not answer for the page {page!r}: {e}") from e
 
 
 def _subject_articles(topic: dict) -> list[str]:

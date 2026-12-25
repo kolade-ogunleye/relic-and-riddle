@@ -115,6 +115,11 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
     if refused:
         raise Refused(refused)
     info = probe(original)
+    if info["pixels"] not in ("", "N/A", "0:1", "1:1"):
+        raise Refused(f"the original's pixels are not square ({info['pixels']}): it would be drawn squeezed. Convert it to "
+                      "square pixels first")
+    if info["rotation"]:
+        raise Refused(f"the original is a turned video ({info['rotation']} degrees, set in its file). Save it upright first")
     x, y, w, h = window
     if not SECONDS[0] <= seconds <= SECONDS[1]:
         raise Refused(f"a segment is {SECONDS[0]:g} to {SECONDS[1]:g} s long, not {seconds:g}")

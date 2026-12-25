@@ -490,3 +490,15 @@ def test_an_earlier_release_leaves_a_reconstruction_out(tmp_path, monkeypatch):
     clip.write_bytes(b"other bytes")
     assert footage.approved_seconds("t") == []
     assert footage.guarded({"shows": "real"}, "ab") == "ab"                         # real film stays usable there
+
+
+@needs_ffmpeg
+def test_an_original_with_other_pixels_or_a_turned_one_is_refused_in_words(tmp_path):
+    """Review L1 and L5. Before: 1440x1080 with 4:3 pixels was drawn a quarter too narrow, and a turned phone video failed
+    with ffmpeg's own error."""
+    film, record = _film(tmp_path / "film.mp4", "testsrc2=s=1440x1080:r=25:d=5"), {"id": "x1", **BY}
+    for name, args, said in (("wide.mp4", ["-i", str(film), "-vf", "setsar=4/3", "-pix_fmt", "yuv420p"], "not square"),
+                             ("turned.mp4", ["-display_rotation", "90", "-i", str(film), "-c", "copy"], "turned video")):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *args, str(tmp_path / name)], check=True)
+        with pytest.raises(clips.Refused, match=said):
+            clips.cut(tmp_path / name, record, tmp_path / "out", 0.0, (0, 0, 1000, 1080), 4.0)

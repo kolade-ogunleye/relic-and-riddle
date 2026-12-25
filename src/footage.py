@@ -115,7 +115,9 @@ def download(url: str, provider: str, dest: Path, extra_headers: Optional[dict] 
 def probe(path: Path) -> Dict[str, Any]:
     """Local-only ffprobe of the first video stream."""
     out = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
-                          "-show_entries", "stream=width,height,color_space:format=duration,format_name", "-of", "json", str(path)],
+                          "-show_entries",
+                          "stream=width,height,color_space,sample_aspect_ratio:stream_side_data=rotation:"
+                          "format=duration,format_name", "-of", "json", str(path)],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if out.returncode != 0:
         raise ValueError(f"not a readable video: {out.stderr[-200:]}")
@@ -126,7 +128,8 @@ def probe(path: Path) -> Dict[str, Any]:
     s = (data.get("streams") or [{}])[0]
     return {"width": int(s.get("width") or 0), "height": int(s.get("height") or 0),
             "duration": float(data.get("format", {}).get("duration") or 0),
-            "color_space": s.get("color_space") or ""}
+            "color_space": s.get("color_space") or "", "pixels": s.get("sample_aspect_ratio") or "",
+            "rotation": next((int(d["rotation"]) for d in s.get("side_data_list") or [] if d.get("rotation")), 0)}
 
 
 FILL = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30"

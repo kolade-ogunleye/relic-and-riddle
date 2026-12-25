@@ -262,7 +262,7 @@ def render(events, out, width, height, photo, layout):
     last_frame = []
 
     def frames():
-        for frame_index in range(count):
+        for frame_index in g.frame_numbers(count):
             time = g.clip_time(frame_index)
             image = drift(time)
             draw = ImageDraw.Draw(image, "RGBA")

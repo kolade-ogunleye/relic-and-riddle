@@ -118,7 +118,7 @@ def render(events: Sequence[Mapping[str, Any]], out: Path, photo: Path | None, w
     last: list[Image.Image] = []
 
     def frames():
-        for i in range(n):
+        for i in g.frame_numbers(n):
             t = i / VIDEO_FPS
             im = g._card_ground(bare, push_in(t, seconds))
             a = [g._ease((t - b) / (e - b)) for b, e in (first, second, second)]

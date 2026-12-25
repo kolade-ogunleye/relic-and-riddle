@@ -387,7 +387,7 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
         return g.draw_set(im, words + [(p, g._ease((t - land) / 0.3), Move()) for p in keyed])
 
     def frames():
-        for i in range(n):
+        for i in g.frame_numbers(n):
             im = draw(i)
             if i == n - 1:
                 last.append(im.copy())

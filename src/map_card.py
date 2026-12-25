@@ -600,12 +600,12 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     last: list[Image.Image] = []
 
     def frames():
-        for i in range(n):
+        for i in g.frame_numbers(n):
             im = draw(i)
             if i == n - 1:
                 last.append(im)
             yield im
-    made = g._encode(iter([draw(n - 1)]) if g._POSTER_ONLY.get() else frames(), out, n, width=width, height=height)
+    made = g._encode(frames(), out, n, width=width, height=height)
     final = last[0] if last else draw(n - 1)
     measured: list[tuple[str, Any]] = list(plates)
     if named:

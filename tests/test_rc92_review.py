@@ -1,4 +1,5 @@
 """rc92 graphics: the independent review's findings, each held by a test that failed before its fix."""
+import contextlib
 import json
 from pathlib import Path
 
@@ -173,6 +174,60 @@ def test_the_review_card_names_a_lead_figure_no_graphic_shows(tmp_path, monkeypa
     shown = {"stat_cards": payload["stat_cards"]}
     graphics.draw_for_beats([clip, photo], [6.0, 1.6], 7.6, words, shown, {}, tmp_path)
     assert "scene_plan_note" not in shown
+
+
+# ---------------------------------------------------------------------------- 7. a clip is drawn whole once: for its beat
+EVENTS = [{"year": -500, "approximate": True, "label": "Begins"}, {"year": 500, "approximate": True, "label": "Ends"},
+          {"year": 1994, "approximate": False, "label": "Listed"}]
+PAYLOAD = {"stat_cards": [{"value": "72", "label": "Openwork stupas"}], "timeline": EVENTS, "narration_script": "x",
+           "scale_fact": {"value": 280, "unit": "ft", "dimension": "depth", "subject": "City", "approximate": False},
+           "cross_section": {"subject": "City", "levels": [{"depth_ft": 20, "label": "Stables"},
+                                                          {"depth_ft": 280, "label": "Well"}], "total_depth_ft": 280}}
+
+
+def test_before_the_plan_a_reels_graphic_is_its_resting_frame_and_the_documentarys_a_whole_clip(tmp_path, monkeypatch):
+    drawn = {}
+
+    def encode(frames, out, n, width=1080, height=1920):
+        kept = [f.copy() for f in frames]
+        drawn.setdefault((width, out.stem), []).append(len(kept))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        kept[-1].save(out.with_suffix(".png"))
+        kept[-1].save(out.with_suffix(".jpg"))
+        out.write_bytes(b"clip")
+        return out
+    monkeypatch.setattr(graphics, "_encode", encode)
+    monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    monkeypatch.setattr(graphics, "VIDEO_FPS", 2)
+    monkeypatch.setattr("src.card_composition.make_all", lambda *a, **k: [])
+    graphics.make_all(PAYLOAD, {}, tmp_path / "reel")
+    names = ("graphic_numbers", "graphic_timeline", "graphic_scale", "graphic_section")
+    assert {k: v for k, v in drawn.items() if k[0] == 1080} == {(1080, name): [1] for name in names}
+    with monkeypatch.context() as whole_clips:
+        whole_clips.setattr(graphics, "resting_only", contextlib.nullcontext)
+        graphics.make_all(PAYLOAD, {}, tmp_path / "whole")
+    for name in names:                                            # the frame at rest is the whole clip's last frame
+        with Image.open(tmp_path / "whole" / f"{name}.png") as whole, \
+                Image.open(tmp_path / "reel" / f"{name}.png") as one:
+            same = whole.tobytes() == one.tobytes()
+        assert drawn[(1080, name)] == [1, 12] and same, name
+    drawn.clear()
+    graphics.make_all({"timeline": EVENTS}, {}, tmp_path / "film", width=1920, height=1080)
+    assert drawn == {(1920, "graphic_timeline"): [12]}
+
+
+def test_a_graphic_whose_beat_draw_fails_is_drawn_whole_as_designed(tmp_path, monkeypatch):
+    words = said("The city goes down to a depth of 280 feet. Nobody has seen it")
+    asked = []
+
+    def make(payload, topic, work, beat=None, beat_refused=None, **k):
+        asked.append(beat[2])
+        return [] if beat[2] else [tmp_path / "retimed" / "graphic_numbers.beat1.mp4"]
+    monkeypatch.setattr(graphics, "make_all", make)
+    monkeypatch.setattr("src.lineage.record_derivation", lambda *a, **k: None)
+    scenes, rows = graphics.draw_for_beats([tmp_path / "graphic_numbers.mp4"], [6.0], 6.0, words,
+                                           {"stat_cards": [{"value": "280 ft", "label": "Depth"}]}, {}, tmp_path)
+    assert len(asked) == 2 and asked[1] is None and scenes[0].parent.name == "retimed" and rows[0]["why"]
 
 
 # --------------------------------------------------------------------------- 9. a stored poster and the code that drew it

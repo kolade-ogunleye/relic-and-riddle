@@ -387,9 +387,30 @@ def poster_current(poster: Path) -> bool:
     return stamp_of(poster) == stamp()
 
 
+def frame_numbers(n: int) -> Sequence[int]:
+    """The frames of a clip of `n` that are drawn: all, or the last alone where only the resting picture is kept
+    (poster_only, resting_only). A frame is drawn from its time, never from the one before it."""
+    return (n - 1,) if _POSTER_ONLY.get() or _RESTING_ONLY.get() else range(n)
+
+
+def resting_only():
+    """A context in which a graphic's clip holds its resting frame alone (rc92, review 7): a Reel's plan needs each
+    drawing's picture and its records; the clip that is shown is drawn whole for its beat (draw_for_beats)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def ctx():
+        token = _RESTING_ONLY.set(True)
+        try:
+            yield
+        finally:
+            _RESTING_ONLY.reset(token)
+    return ctx()
+
+
 def poster_only():
-    """A context (`with poster_only():`) in which a graphic's frames are drawn and its poster kept, but no clip is
-    encoded: a carousel diagram slide needs the resting frame only."""
+    """A context (`with poster_only():`) in which a graphic's resting frame is drawn and kept as its poster, but no clip
+    is encoded: a carousel diagram slide needs that frame only."""
     import contextlib
 
     @contextlib.contextmanager
@@ -413,7 +434,7 @@ def _write_stamp(out: Path) -> None:
 @bounded_encode
 def _encode(frames: Iterable[Image.Image], out: Path, n: int, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> Path:
     """Raw RGB frames piped to ffmpeg (local only) -> H.264 MP4 + poster JPEG of the last frame, stamped with the
-    brand and drawing code (BRAND_STAMP). Under poster_only() the frames are drawn and only the poster is kept."""
+    brand and drawing code (BRAND_STAMP). Under poster_only() only the poster is kept."""
     out.parent.mkdir(parents=True, exist_ok=True)
     if _POSTER_ONLY.get():
         last = None
@@ -451,6 +472,7 @@ def _encode(frames: Iterable[Image.Image], out: Path, n: int, width: int = VIDEO
 import contextvars as _ctxvars
 
 _POSTER_ONLY = _ctxvars.ContextVar("graphics_poster_only", default=False)
+_RESTING_ONLY = _ctxvars.ContextVar("graphics_resting_only", default=False)
 
 
 # ------------------------------------------------------- contrast on the graded frame (2026-10-29)
@@ -7642,7 +7664,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                            "pin" if style == "pin" and not area else "dot")
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             im = draw_frame(i)
             if i == n - 1:
                 last.append(im.copy())
@@ -9688,7 +9710,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
     drift = GroundDrift(ground)
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             t = clip_time(i)
             im = drift(t)
             d = ImageDraw.Draw(im, "RGBA")
@@ -10855,7 +10877,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
     drift = GroundDrift(ground)
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             t = clip_time(i)
             im = drift(t)
             d = ImageDraw.Draw(im, "RGBA")
@@ -13416,7 +13438,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         return draw_set(im, [(plate, a, Move(dy=10 * (1 - a))) for plate, a in rows])
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             t = clip_time(i)
             im = compose(t)
             if i == n - 1:
@@ -13893,7 +13915,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
         return draw_set(im, [(plate, a, Move(dy=S(10) * (1 - a))) for plate, a in rows])
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             t = clip_time(i)
             im = compose(t)
             if i == n - 1:
@@ -14515,7 +14537,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
     restore = STAT_RESTORE * CLIP_SECONDS
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             t = clip_time(i)
             im = _card_ground(bg, push_in(delivered_time(t), clip_seconds()))  # a slow push: never static
             words: list[tuple[Any, float, Move]] = []
@@ -15466,7 +15488,7 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
         return draw_set(im, words)
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             t = clip_time(i)
             im = compose(t)      # rc90: no drift (it resampled every word on every frame, as the scale's push did)
             if i == n - 1:
@@ -16893,7 +16915,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     record_withheld_labels(surface_of("route", out), {n_ for n_, _pl in measured})
 
     def frames():
-        for i in range(n):
+        for i in frame_numbers(n):
             im = resting_frame.copy() if i == n - 1 else draw_frame(i)
             if i == n - 1:
                 last.append(im.copy())
@@ -17006,14 +17028,19 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
                         index + 1, plan.why)
         speed = (float(graphic_timing.fit(rec, seconds).get("speed") or 1.0)
                  if rec and (name == "route" or held is None) else 1.0)
-        if held is None and speed == 1.0:
-            continue                                    # its designed clip is what is shown
         refused: dict[str, str] = {}
         got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, held, speed), beat_refused=refused,
                        **make_all_kwargs)
+        if not got and held is not None:          # drawn whole as designed in its place
+            held = None
+            row["why"] = refused.get(name) or "the draw for its beat drew nothing"
+            log.warning("Graphic %s: its draw for beat %d failed (%s); drawn as designed.", clip.name, index + 1,
+                        row["why"])
+            got = make_all(payload, topic, Path(work_dir), beat=(name, index + 1, None, 1.0), beat_refused=refused,
+                           **make_all_kwargs)
         if not got:
             row["why"] = refused.get(name) or "the draw for its beat drew nothing"
-            log.warning("Graphic %s: its draw for beat %d failed (%s); its designed clip is shown.", clip.name,
+            log.warning("Graphic %s: its draw for beat %d failed (%s); its resting picture is shown.", clip.name,
                         index + 1, row["why"])
             continue
         # RC provenance (2026-12-07): the draw is its own file in the master; its derivation record links it to the clip
@@ -17086,6 +17113,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     beat into retimed/graphic_<name>.beat<number>.mp4, cached per beat; no design cards. It adds nothing to
     payload["layout_holds"] (the shipped design's omissions are the designed clip's, recorded once); a refused draw is
     named in `beat_refused` ({name: why}), never as a hold on a graphic whose designed clip still ships.
+    A Reel's clip made without `beat` holds one frame, the drawing at rest (review 7: drawing every designed clip whole
+    and the shown ones again for their beats took 2.8 times the work); draw_for_beats draws whole what is shown.
     `only` (r4 fixes C): only those graphics, drawn again in place (graphic_<stem>.mp4) from the payload as it is now,
     no design cards; their earlier layout holds and omissions are replaced by this draw's (a scale graphic redrawn
     without a landmark the video check found misread: graphic_repair.exclude_misread_landmarks)."""
@@ -17170,6 +17199,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias
         speed, settle = 1.0, 0.0
+        resting = beat is None and is_reel(width, height)      # the plan's picture of it, one frame (draw_for_beats)
+        inputs["resting"] = resting
         if beat is not None:
             speed = beat[3]
             designed = graphic_timing.read(work_dir / f"graphic_{GRAPHIC_STEMS[name]}.mp4") or {}
@@ -17184,7 +17215,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             # set in the worker thread that draws this graphic: its photos' grade (QF-86) and its glyph events'
             # surface (QF-94), two independent thread-local values, each restored on exit
             with using(bias), surface(f"graphic {name}"), \
-                    built_at(speed, settle), beat_cues.drawing(beat[2] if beat is not None else None):
+                    built_at(speed, settle), beat_cues.drawing(beat[2] if beat is not None else None), \
+                    resting_only() if resting else contextlib.nullcontext():
                 result = job()
             # Maps incorporate external relief/geodata and require their own source
             # registry. Only these builders are entirely drawn by this module.

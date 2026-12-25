@@ -151,7 +151,7 @@ def test_the_whooshes_and_the_pictures_are_cut_on_one_grid_with_too_few_photos(t
     grid that had not, so a whoosh could stand off its cut. Both take the coordinator's one set of beats."""
     from types import SimpleNamespace
 
-    from main import PipelineCoordinator
+    import main
     from src import audio_provenance, music, scene_planner
 
     fixture = Path(__file__).parent / "fixtures" / "rc92_damascus_words.json"
@@ -167,7 +167,7 @@ def test_the_whooshes_and_the_pictures_are_cut_on_one_grid_with_too_few_photos(t
     selected = json.dumps({"path": None, "source": "none", "mood": "x", "credit": ""})
     (tmp_path / "music_selection.json").write_text(selected, encoding="utf-8")
     keys = []
-    coord = object.__new__(PipelineCoordinator)
+    coord = object.__new__(main.PipelineCoordinator)
     coord._check_cancel = lambda run_id: None
     coord._seed_bed_from_previous = lambda *a: None
     coord._render_approve_publish = lambda *a: "rendered"
@@ -180,6 +180,6 @@ def test_the_whooshes_and_the_pictures_are_cut_on_one_grid_with_too_few_photos(t
 
     def cuts(beats):
         return caption_cut_times([b["end"] - b["start"] for b in beats])
-    planned = coord._reel_beats({}, words, total, photos)
+    planned = main._reel_beats({}, words, total, photos)
     assert len(planned) == 11 and len(segment_beats(words, total)) == 12
     assert keys[0]["scene_cuts"] == cuts(planned) != cuts(segment_beats(words, total))

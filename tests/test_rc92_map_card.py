@@ -125,23 +125,20 @@ def test_a_long_name_breaks_after_its_hyphens_and_a_long_word_keeps_its_map():
     assert lines == [word.upper()] and font.size < 96
 
 
-class _Sketch:
-    """A map drawn small, whose ground each scale of the move shows as `at` says: (scale) -> whose it is, a frame."""
-    span, size, home, base = 6.0, (1080, 1920), {"display": "Home"}, None
+class _Shores:
+    """The map whose ground each scale of the move shows as `at` says: (scale) -> whose it is, a frame."""
+    span, size = 6.0, (1080, 1920)
 
     def __init__(self, at):
         self.at = at
 
-    def whose(self):
-        return "whose"
-
-    def strip(self, scale, pin, height, of, resample):
+    def strip(self, scale, pin, height):
         import cv2
-        tones = np.array([brand.SEA, (214, 170, 74), (52, 47, 42)], np.uint8)
-        frame = self.at(scale)
-        frame = frame if of == "whose" else tones[frame]
         w, h = round(1080 * map_card.SKETCH), round(height * map_card.SKETCH)
-        return cv2.resize(frame, (w, h), interpolation=cv2.INTER_NEAREST)
+        return cv2.resize(self.at(scale), (w, h), interpolation=cv2.INTER_NEAREST)
+
+
+HOME, OTHER = map_card.HOME, map_card.OTHER
 
 
 def _ground(*boxes):
@@ -152,32 +149,79 @@ def _ground(*boxes):
     return frame
 
 
-def _found(at, *spots):
+def _found(at, *spots, home=True):
     titles = {(x, y): map_card.Title((), None, (), None, "ls", (x, y, x + 300, y + 130)) for x, y in spots}
     views = [map_card.View(f"{x},{y}", title, (540.0, 800.0)) for (x, y), title in titles.items()]
-    found = map_card.calm_places(_Sketch(at), [(6.0, [(0.0, views)])], 4.0, (1.04, 1.8))
-    return [(one.view.name, one.ground, one.wider) for one in found]
+    found = map_card.sea_places(_Shores(at), [(6.0, [(0.0, views)])], 4.0, home)
+    assert all(one.ground == "sea" for one in found)
+    return [(one.view.name, one.wider) for one in found]
 
 
-HOME, OTHER = map_card.HOME, map_card.OTHER
-
-
-def test_a_name_stands_on_open_sea_or_in_its_own_country_and_nowhere_else():
-    """The operator, 2026-12-25: "Damascus" on Turkey reads as Turkey. No other country's ground, no coast, and no sea
-    before another country's coast."""
+def test_a_name_stands_on_open_sea_and_on_no_ground_at_all():
+    """The operator, 2026-12-25: "Damascus" on Turkey reads as Turkey, and "Alexandria" in the middle of Egypt as a
+    place there. No country's ground, its own neither; no coast; no sea before another country's coast."""
     frame = _ground((HOME, 540, 600, 1080, 1500), (OTHER, 540, 0, 1080, 500), (OTHER, 0, 1400, 300, 1920))
     got = _found(lambda scale: frame, (100, 700), (620, 900), (620, 200), (400, 900), (100, 1210))
-    assert [(name, on) for name, on, _w in got] == [("100,700", "sea"), ("620,900", "country")]
-    assert map_card.fills(True) == (brand.INK, brand.INK) and brand.INK not in map_card.fills(False)
+    assert [name for name, _w in got] == ["100,700"]
+    assert _found(lambda scale: frame, (100, 1210), home=False) == [("100,1210", map_card.OPEN_WIDER)]
 
 
 def test_a_place_holds_on_every_frame_of_the_move():
     """Rome: Sicily stood under "Pantheon" on the first frames alone."""
     def at(scale):
         return _ground((HOME, 540, 600, 1080, 1500), *([(HOME, 200, 760, 240, 800)] if scale < 0.9 else []))
-    assert _found(at, (100, 700)) == [("100,700", "sea", 1.04)]                  # it opens less far then
-    assert _found(at, (100, 1200)) == [("100,1200", "sea", 1.8)]
+    assert _found(at, (100, 700)) == [("100,700", 1.04)]                         # it opens less far then
+    assert _found(at, (100, 1200)) == [("100,1200", map_card.OPEN_WIDER)]
     assert _found(lambda scale: _ground((HOME, 200, 760, 210, 770)), (100, 700)) == []          # an islet is enough
+
+
+def test_every_place_tried_for_the_words_is_beside_the_pin():
+    """Name and pin are one thing to read: no more than BESIDE px between them."""
+    words = map_card.title_sizes("Nazca", "Peru", 1080, 1920)[0]
+    tried = map_card.views(words, 520.0, 1080, 1920, 700.0)
+    gaps = [map_card.apart(v.title, v.pin, 1.0) for v in tried]
+    assert len(tried) > 20 and max(gaps) <= map_card.BESIDE and min(gaps) >= 30
+    title = map_card.Title((), None, (), None, "ls", (100, 1000, 400, 1100))
+    assert map_card.apart(title, (250.0, 900.0), 1.0) == 100
+
+
+def _placed(monkeypatch, asked):
+    """Where the words of a map stand, without its picture."""
+    monkeypatch.setattr(map_card, "Ground", lambda *a: None)
+    got, home, contested = graphics.resolved_site(asked)
+    name, line = map_card.place_lines(got, home, contested)
+    best, _ground, lat, lon = map_card.chosen(name, line, got["lat"], got["lon"], home, contested, False, 135, 1080,
+                                              1920)
+    return best, home, lat, lon
+
+
+def test_a_small_country_is_whole_in_the_frame_across_the_date_line(monkeypatch):
+    """Fiji: its main island was cut by the frame."""
+    with geo.detail_view():
+        best, home, lat, lon = _placed(monkeypatch, place("Levuka", -17.68, 178.83, "Fiji"))
+        main = map_card.main_box(map_card.home_near(lat, lon, home))
+        end = map_card.camera(134 / 30)
+        assert map_card.in_frame(main, best.span, *best.view.pin, end, 1080, 1920)
+
+
+def test_a_plate_keeps_off_other_countries_from_the_first_frame(monkeypatch):
+    """Aswan: under its pin the plate lay on Sudan while the view opened, though little of it did at rest."""
+    with geo.detail_view():
+        best, *_ = _placed(monkeypatch, place("Aswan Granite Quarries", 24.0767, 32.8958, "Egypt"))
+    assert best.ground == "plate" and best.view.title.box[3] < best.view.pin[1]
+
+
+def test_a_country_alone_has_no_pin(monkeypatch, tmp_path):
+    """Iceland as a topic: a pin in its middle would point at a site there."""
+    drawn = []
+    monkeypatch.setattr(graphics, "_draw_pin", lambda im, *a: drawn.append(a) or im)
+    monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    monkeypatch.setattr(graphics, "_encode", lambda images, path, *a, **k: list(images) and path)
+    out = tmp_path / "graphic_map.mp4"
+    with graphics.resting_only(), graphics.poster_only(), beat_cues.drawing(beat_cues.Plan(beat_cues.Beat(4.0))):
+        graphics.render_map(place("Iceland", 64.9, -18.6, "Iceland"), out)
+    layout = json.loads((tmp_path / "graphic_map.mp4.layout.json").read_text("utf-8"))
+    assert layout["on"] == "plate" and not layout["pin"] and not drawn and layout["label"] == "Iceland"
 
 
 PLACES = json.loads((Path(__file__).parent / "fixtures" / "rc92_map_places.json").read_text("utf-8"))
@@ -186,17 +230,9 @@ PLACES = json.loads((Path(__file__).parent / "fixtures" / "rc92_map_places.json"
 @pytest.mark.parametrize("topic", sorted(PLACES))
 def test_no_topics_name_stands_on_another_countrys_ground(topic, monkeypatch):
     """Every topic of the bank (2026-12-25), against Natural Earth's own polygons rather than the card's masks: at each
-    sampled moment the words touch no country but the lit one, or they are on the plate, whose pointer is the pin."""
+    sampled moment the words stand on no country and beside the pin, or on the plate, whose pointer is the pin."""
     from shapely import box
-    drawn = map_card.Ground
-    tones = np.array([brand.SEA, (214, 170, 74), (52, 47, 42)], np.uint8)
-
-    def flat(_lat, _lon, w, h, _kx, _cos, home, project, _rest, **_more):      # the map without its relief and lines
-        land, lit = graphics.view_masks(w, h, 0, 0, 1, home, polar=project)
-        return Image.fromarray(tones[np.where(lit, HOME, np.where(land, OTHER, 0))])
-    monkeypatch.setattr(graphics, "relief_base", flat)
-    monkeypatch.setattr(map_card, "SKETCH", 0.25)
-    monkeypatch.setattr(map_card, "Ground", lambda *a: drawn(*a[:7], *(a[7:8] or (map_card.OPEN_WIDER,)), 0.25))
+    monkeypatch.setattr(graphics, "relief_base", lambda _lat, _lon, w, h, *a, **k: Image.new("RGB", (w, h)))
     with geo.detail_view():
         got, home, contested = graphics.resolved_site(place(**PLACES[topic]))
         said = {"name": str(got["label"]), "level": "site"}
@@ -209,12 +245,10 @@ def test_no_topics_name_stands_on_another_countrys_ground(topic, monkeypatch):
         if best.ground == "plate":
             assert abs((x0 + x1) / 2 - px) <= 2 and (y1 < py or y0 > py)
             return
-        assert best.ground in ("sea", "country")
+        assert best.ground == "sea" and map_card.apart(best.view.title, best.view.pin, 1.0) <= map_card.BESIDE
         at = graphics.PolarProjection(lon, lat, 0.0, 0.0, 1.0)
         near = []
         for country in geo.countries():
-            if home is not None and geo.same_entity(country, home):
-                continue
             for poly in country["polygons"]:
                 if abs((poly[0][0][0] - lon + 180) % 360 - 180) < 90:
                     near.append((country["display"], geo.map_geometry.polygon([at.ring(poly[0])])))
@@ -240,9 +274,12 @@ def _bank():
     ("Port-aux-Francais", "", "", "French Southern and Antarctic Lands", "French Southern and Antarctic Lands")])
 def test_a_long_line_never_costs_the_map(name, city, region, country, line):
     whole = ", ".join(p for p in (city or region, country) if p)
-    got = map_card.fitting_lines(name, whole, 1080, 1920)[0]
-    assert got in map_card.line_forms(whole) and got.endswith(country) and map_card.title_sizes(name, got, 1080, 1920)
-    assert line is None or got == line
+    plates = map_card.plate_words(name, whole, 1080, 1920)
+    assert plates and all(len(rows) <= 2 and len(under) == 1 for rows, _f, under, _l in plates)
+    got = plates[0][2][0]
+    assert got in map_card.line_forms(whole) and got.endswith(country) and (line is None or got in (line, whole))
+    for form in map_card.line_forms(whole):         # and on the sea: two rows of the name and one of the line, or none
+        assert all(len(w[0]) <= 2 and len(w[2]) == 1 for w in map_card.title_sizes(name, form, 1080, 1920))
 
 
 def test_every_topic_of_the_bank_has_words_for_its_map():
@@ -252,13 +289,13 @@ def test_every_topic_of_the_bank_has_words_for_its_map():
             whole = ", ".join(p for p in (area, str(loc.get("country") or "")) if p)
             said = map_card.drawable({**loc, "label": loc.get("name")}, {"name": str(loc.get("name")), "level": "site"},
                                      1080, 1920)["name"]
-            line = map_card.fitting_lines(said, whole, 1080, 1920)[0]
-            assert map_card.title_sizes(said, line, 1080, 1920), topic["id"]
+            assert map_card.plate_words(said, whole, 1080, 1920), topic["id"]
 
 
-def test_a_line_that_cannot_be_drawn_is_refused_with_its_reason():
-    with pytest.raises(graphics.LayoutError, match="does not fit under the name"):
-        map_card.fitting_lines("Site", "Q" * 90, 1080, 1920)
+def test_a_line_that_cannot_be_drawn_is_refused_with_its_reason(monkeypatch):
+    monkeypatch.setattr(map_card, "span_for", lambda lat, lon, *a: (9.0, lat, lon))
+    with pytest.raises(graphics.LayoutError, match="no plate in the frame holds 'Site' and 'QQ"):
+        map_card.chosen("Site", "Q" * 90, 0.0, 0.0, None, True, False, 90, 1080, 1920)
 
 
 def test_the_pin_grows_on_its_own_spot():
@@ -354,10 +391,10 @@ def test_its_words_and_pin_keep_the_safe_box_and_read(drawn):
     assert len(layout["reads"]) == 4 and min(map(min, layout["reads"])) >= brand.TEXT_CONTRAST     # start to end
 
 
-def test_words_with_no_calm_ground_stand_on_the_maps_own_plate(monkeypatch, tmp_path):
-    """Derinkuyu, Kailasa: the lit country fills the frame round the pin. The plate is crisp and dark, holds every word,
+def test_words_with_no_open_sea_beside_the_pin_stand_on_the_maps_own_plate(monkeypatch, tmp_path):
+    """Derinkuyu, Kailasa: the country lies round the pin. The plate is crisp and dark, holds every word,
     and keeps clear of the pin; no cloud is drawn."""
-    monkeypatch.setattr(map_card, "calm_places", lambda *a, **k: [])
+    monkeypatch.setattr(map_card, "sea_places", lambda *a, **k: [])
     monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
     out = tmp_path / "graphic_map.mp4"
     shown: list[Image.Image] = []
@@ -370,8 +407,8 @@ def test_words_with_no_calm_ground_stand_on_the_maps_own_plate(monkeypatch, tmp_
     assert not graphics.LayoutConstraintSolver.boxes_intersect(plate, layout["marker_box"], 0)
     bx0, by0, bx1, by1 = graphics.get_text_box(1080, 1920)
     assert bx0 <= plate[0] and by0 <= plate[1] and plate[2] <= bx1 and plate[3] <= by1
-    assert plate[2] - plate[0] > 2 * (plate[3] - plate[1])                                  # wide rather than tall
-    assert (plate[0] + plate[2]) / 2 == pytest.approx(layout["anchor"][0], abs=2) and plate[3] < layout["anchor"][1]
+    assert plate[2] - plate[0] > 1.5 * (plate[3] - plate[1])                                # wide rather than tall
+    assert (plate[0] + plate[2]) / 2 == pytest.approx(layout["anchor"][0], abs=2)
 
 
 def test_a_view_of_little_but_sea_opens_to_a_coast_people_know():

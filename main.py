@@ -467,6 +467,21 @@ def _edit_review(approved, payload, sheet_path):
     return review["check"], only
 
 
+def _distinct_photos(media):
+    """The photographs of `media`, each once: a prepared or cropped copy is its original (picture_id)."""
+    from src.scene_planner import picture_id
+    from src.typography import is_video
+    return {picture_id(path) for path in media if not is_video(Path(path))}
+
+
+def _reel_beats(payload, words, vo_dur, scene_media):
+    """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept in
+    one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
+    from src.scene_planner import script_asks_for_graphics
+    spare = len(_distinct_photos(scene_media)) + (1 if script_asks_for_graphics(payload) else 0)
+    return segment_beats(words, vo_dur, most=spare)
+
+
 class PipelineCoordinator:
     def __init__(self, db: Optional[PipelineDatabase] = None, schedule_posts: bool = False):
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
@@ -4487,21 +4502,6 @@ class PipelineCoordinator:
             StageTimer(run_dir).record("image_prep", time.perf_counter() - t0)
         return scene_media, hero_img, low_res
 
-    @staticmethod
-    def _distinct_photos(media):
-        """The photographs of `media`, each once: a prepared or cropped copy is its original (picture_id)."""
-        from src.scene_planner import picture_id
-        from src.typography import is_video
-        return {picture_id(path) for path in media if not is_video(Path(path))}
-
-    @classmethod
-    def _reel_beats(cls, payload, words, vo_dur, scene_media):
-        """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept
-        in one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
-        from src.scene_planner import script_asks_for_graphics
-        spare = len(cls._distinct_photos(scene_media)) + (1 if script_asks_for_graphics(payload) else 0)
-        return segment_beats(words, vo_dur, most=spare)
-
     def _produce_bed_and_render(self, topic, run_id, run_dir, payload, scene_media, hero_img, vo_path, words_path,
                                 vo_dur, words, checkpoints, file_inputs, auto_approve, dry_run, previous_status, prepared):
         self._check_cancel(run_id)
@@ -4523,7 +4523,7 @@ class PipelineCoordinator:
         # The picture's cuts: the narration's beat boundaries (segment_beats, the grid the scene plan cuts on), for the
         # transition whooshes (QF-05: only on a cut, at most two).
         scene_cuts = caption_cut_times([b["end"] - b["start"]
-                                        for b in self._reel_beats(payload, words, vo_dur, scene_media)])
+                                        for b in _reel_beats(payload, words, vo_dur, scene_media)])
         bed_inputs = {"voice_and_rules": portable_inputs(run_dir, [vo_path, words_path, Path("src/audio_engine.py"),
                                                                     Path("src/end_card.py"), Path("src/sound_plan.py"),
                                                                     Path("src/music.py")]),
@@ -5481,12 +5481,12 @@ class PipelineCoordinator:
         design_candidates = card_composition.make_all(
             payload, run_dir / "graphics" / "design_cards", photo=hero_img,
             width=config.VIDEO_WIDTH, height=config.VIDEO_HEIGHT, words=words)
-        beats = card_composition.card_cuts(self._reel_beats(payload, words, vo_dur, scene_media), design_candidates,
+        beats = card_composition.card_cuts(_reel_beats(payload, words, vo_dur, scene_media), design_candidates,
                                            words)
         if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
             from src.image_review import required_photos
             from src.scene_planner import script_asks_for_graphics
-            had = len(self._distinct_photos(scene_media))
+            had = len(_distinct_photos(scene_media))
             # Photo beats: the narration's beats less the one a graphic takes when the script asks for one.
             photo_beats = [{}] * max(0, len(beats) - (1 if script_asks_for_graphics(payload) else 0))
             if had < required_photos(photo_beats) and host_state.exists(ASSETS_DIR / tid / "credits.json"):
@@ -5506,7 +5506,7 @@ class PipelineCoordinator:
                                  if Path(str(m)).name not in getattr(self, "_still_turned", set())]
                 except MissingAssetsError:
                     refreshed = []
-                found = len(self._distinct_photos(refreshed))
+                found = len(_distinct_photos(refreshed))
                 if found > had:
                     refreshed = beat_images.without_burned_in_text(refreshed, topic.get("title", ""),
                                                                    config.MIN_SCENE_IMAGES)

@@ -906,22 +906,23 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
 
     # the kept pictures are placed, and their crop regions reserved, before any beat is judged (rc92 review 4)
     held_kept = _place_kept(kept, beats, out, pool, reserve, durations, crop_regions)
+    for k, (tier, planned_pick) in held_kept.items():
+        # rc92 (Colossi of Memnon r2 -> r3): the last video check passed this lower-tier picture under this very
+        # line; it stays as it is, on its tier, with its declaration, never drawn again. Its rows are written here,
+        # so they stand even when the checks stop before its beat (second review 5).
+        line = (beats[k].get("text") or "").strip()
+        tiered(k, tier, out[k])
+        if tier == SAME_KIND:
+            report["related"].append({"beat": k + 1, "from": planned_pick.name, "to": out[k].name})
+        report.setdefault("kept_fallback", []).append({"beat": k + 1, "picture": out[k].name, "tier": tier})
+        report["unshown"].append({"beat": k + 1, "line": line, "picture": planned_pick.name,
+                                  "reason": "passed by the last video check",
+                                  "fallback": "related" if tier == SAME_KIND else tier, "filled_by": out[k].name})
+        log.info("Beat %d: %s kept on the %s tier (the last video check passed it).", k + 1, out[k].name, tier)
     try:
         for k in range(1, min(len(out), len(beats))):
             line = (beats[k].get("text") or "").strip()
             if k in held_kept:
-                # rc92 (Colossi of Memnon r2 -> r3): the last video check passed this lower-tier picture under this
-                # very line; it stays as it is, on its tier, with its declaration, never drawn again (reserved above).
-                tier, planned_pick = held_kept[k]
-                tiered(k, tier, out[k])
-                if tier == SAME_KIND:
-                    report["related"].append({"beat": k + 1, "from": planned_pick.name, "to": out[k].name})
-                report.setdefault("kept_fallback", []).append({"beat": k + 1, "picture": out[k].name, "tier": tier})
-                report["unshown"].append({"beat": k + 1, "line": line, "picture": planned_pick.name,
-                                          "reason": "passed by the last video check",
-                                          "fallback": "related" if tier == SAME_KIND else tier,
-                                          "filled_by": out[k].name})
-                log.info("Beat %d: %s kept on the %s tier (the last video check passed it).", k + 1, out[k].name, tier)
                 continue
             pick = out[k]
             if not line or not still(pick):

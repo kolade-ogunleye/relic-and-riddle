@@ -480,3 +480,20 @@ def test_a_marked_line_keeps_the_model_s_class_in_the_coverage_record(tmp_path):
     _record(run, sentences=[LINE])
     assert pc.beat_verdicts(run, [{"text": BEAT7}], "Colossi of Memnon")[0]["visual_subject"]
     assert pc.planned_visuals(run, [{"text": BEAT7}], "Colossi of Memnon") == [pc.ABSTRACT]
+
+
+def test_a_kept_picture_s_tier_is_written_when_it_is_placed(tmp_path, monkeypatch):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    run = tmp_path / "run"
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run)
+    kept = pc.kept_fallbacks([_round(beats, out, set(), report)])
+    beat_images.FIT_CACHE_FILE.unlink(missing_ok=True)
+    monkeypatch.setattr(beat_images, "picture_look", lambda *a, **k: {"checked": False, "shows": False,
+                                                                       "burned_in_text": False, "reason": "down"})
+    again, rep = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run, kept=kept)
+    assert rep["stopped"] and again[2] == out[2]                           # the checks stopped on beat 2
+    assert {"beat": 3, "tier": pc.DETAIL_CROP, "to": out[2].name, "cascade": True} in rep["tiers"]
+    assert pc.coverage(beats, again, rep)[2]["tier"] == pc.DETAIL_CROP

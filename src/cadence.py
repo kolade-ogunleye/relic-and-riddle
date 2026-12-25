@@ -37,8 +37,8 @@ RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days,
 A_DAY, MORE = 1.2, 2
 COMPARE_DAYS, COMPARE_FROM = 14, 3   # days at two a day before its reach is compared, and Reels measured on each side
 
-STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2; "two", "since", "ready", "at", "unread", and what
-#                                    was "said" and "compared"}
+STATE = "reels_per_day"            # {"allowed": your switch, 1 or 2; "two", "since", "one_since", "ready", "at",
+#                                    "unread", and what was "said" and "compared"}
 SECOND = "second_episode"          # the day's second episode: {"day", "topic", "slot", "at"}, or {"day", "why"}
 _OPEN = ("producing", "pending_approval", "approved", "regenerate")
 
@@ -79,7 +79,8 @@ def set_allowed(db: Any, most: str) -> None:
     """Your switch. One a day holds at once; up to two takes effect at the next nightly count, and changes nothing
     while two a day is on."""
     if most == "1":
-        _change(db, allowed=1, two=False)
+        _change(db, allowed=1, two=False, since="",
+                **({"one_since": datetime.now(UTC).isoformat()} if two(db) else {}))
     elif most == "2":
         _change(db, allowed=2)
 
@@ -104,7 +105,7 @@ def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> N
         if after:
             _compare(db, notify, now)
         return
-    _change(db, since=now.isoformat() if after else "")
+    _change(db, **({"since": now.isoformat()} if after else {"since": "", "one_since": now.isoformat()}))
     text = (f"🎬 <b>Two Reels a day from today</b>: {ready} topics are ready. It goes back to one a day under "
             f"{ONE_UNDER}." if after else
             f"🎬 <b>One Reel a day again</b>: {ready} topic{' is' if ready == 1 else 's are'} ready. Two a day come "
@@ -121,18 +122,20 @@ def moved(db: Any) -> str:
 
 
 def _compare(db: Any, notify: Callable[..., Any], now: datetime) -> None:
-    """The project's rule: more often only while the reach of each post holds. After COMPARE_DAYS at two a day, once
-    and quietly, how reach and watch time compare with the days before, each Reel one day after it posted. It is for
-    you to read: nothing switches by it."""
+    """The project's rule: more often only while the reach of each post holds. From COMPARE_DAYS at two a day, once and
+    quietly, how reach (or views, where a platform gives no reach) and watch time compare with the days at one a day
+    before, at most COMPARE_DAYS of them, each Reel one day after it posted. While no platform has enough Reels on both
+    sides it is tried again each night. It is for you to read: nothing switches by it."""
     from statistics import median
 
     from . import audience
     from .notifications import say
     state = _setting(db, STATE)
-    since = post_schedule._parse(state.get("since"))
+    since, one = post_schedule._parse(state.get("since")), post_schedule._parse(state.get("one_since"))
     span = timedelta(days=COMPARE_DAYS)
     if since is None or state.get("compared") == state["since"] or now < since + span + timedelta(days=2):
         return
+    start = max(since - span, one) if one else since - span
     audience.ensure_schema(db)
     posted = audience.published_at(db)
     found: dict[tuple[str, bool], list[dict[str, Any]]] = {}
@@ -140,23 +143,44 @@ def _compare(db: Any, notify: Callable[..., Any], now: datetime) -> None:
                                          "runs r ON r.run_id = m.run_id WHERE m.snapshot = '1d' AND r.content_format = "
                                          "'reel' AND m.platform IN ('instagram', 'facebook', 'youtube')"):
         at = posted.get(run)
-        if at and since - span <= at < since + span:
+        if at is None or at < start:
+            continue
+        try:
             found.setdefault((platform, at >= since), []).append(audience.measures(json.loads(metrics), None))
-    lines = []
+        except (ValueError, TypeError, AttributeError) as e:   # one damaged row: the others still say something
+            log.warning("The figures of %s on %s cannot be read: %s", run, platform, e)
+    lines, compared = [], False
     for platform in ("instagram", "facebook", "youtube"):
+        def side(key: str, two: bool, platform: str = platform) -> list[float]:
+            return [m[key] for m in found.get((platform, two), []) if m.get(key) is not None]
         parts = []
-        for key, name, unit in (("reach", "reach", ""), ("avg_s", "watched", " s")):
-            was, is_ = ([m[key] for m in found.get((platform, two), []) if m[key] is not None] for two in (False, True))
-            if len(was) >= COMPARE_FROM and len(is_) >= COMPARE_FROM:
-                before, after = (audience.compact(median(v), unit) for v in (was, is_))
-                parts.append(f"{name} {before} before, {after} now")
-        if parts:
-            lines.append(f"• {audience.PLATFORM_NAMES[platform]}: " + "; ".join(parts))
+        for keys, unit in ((("reach", "views"), ""), (("avg_s",), " s")):
+            for key in keys:
+                was, is_ = side(key, False), side(key, True)
+                if min(len(was), len(is_)) >= COMPARE_FROM:
+                    before, after = (audience.compact(median(v), unit) for v in (was, is_))
+                    parts.append(f"{'watched' if key == 'avg_s' else key} {before} before ({_reels(was)}), {after} now "
+                                 f"({_reels(is_)})")
+                    break
+        n = [max(len(side("reach", two)), len(side("views", two))) for two in (False, True)]
+        compared = compared or bool(parts)
+        lines.append(f"• {audience.PLATFORM_NAMES[platform]}: " + (
+            "; ".join(parts) or (f"too few Reels measured ({n[0]} before, {n[1]} now)" if any(n) else "no figures")))
+    if not compared:
+        return
     _change(db, compared=state["since"])
-    say(notify, f"🎬 <b>{COMPARE_DAYS} days at two Reels a day</b>, against the {COMPARE_DAYS} before. The middle "
-                "Reel, one day after it posted:\n\n" + ("\n".join(lines) or "Too few Reels were measured to compare.")
+    say(notify, f"🎬 <b>{(now - since).days} days at two Reels a day</b>, against the {_days((since - start).days)} "
+                "at one a day before. The middle Reel, one day after it posted:\n\n" + "\n".join(lines)
         + "\n\nTwo a day is worth it only while each Reel's reach holds.", group="info", key="reels-compared",
         silent=True, replace=True, actions=[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}])
+
+
+def _reels(values: list[float]) -> str:
+    return f"{len(values)} Reel{'' if len(values) == 1 else 's'}"
+
+
+def _days(n: int) -> str:
+    return f"{n} day{'' if n == 1 else 's'}"
 
 
 # ------------------------------------------------------------------ the slots
@@ -343,8 +367,8 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
         spent = _query(db, total + "substr(created_at, 1, 7) = ?", (*args, month))[0][0]
         need = each * (A_DAY * left + MORE)
         if each and spent + need > cap:
-            return (f"{name}: ${spent:.2f} of ${cap:.2f} is spent this month, and ${need:.2f} is kept for the first "
-                    f"episodes of the {left} days left")
+            return (f"{name}: ${spent:.2f} of ${cap:.2f} is spent this month, and ${need:.2f} is kept for "
+                    + _kept(left, "left"))
     if voice:
         each = _query(db, "SELECT COALESCE(SUM(units), 0) FROM media_usage WHERE provider LIKE 'elevenlabs%' AND "
                           "created_at >= ?", (since,))[0][0] / episodes
@@ -353,9 +377,15 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
         free = int(voice.get("limit") or 0) - int(voice.get("used") or 0)
         need = each * (A_DAY * days + MORE)
         if each and free < need:
-            return (f"the voice plan: {max(0, free):,} credits are left, and {need:,.0f} are kept for the first "
-                    f"episodes of the {days} days until it resets")
+            return (f"the voice plan: {max(0, free):,} credits are left, and {need:,.0f} are kept for "
+                    + _kept(days, "until it resets"))
     return ""
+
+
+def _kept(days: int, which: str) -> str:
+    if not days:
+        return "today's own episodes"
+    return f"the first episode{'' if days == 1 else 's'} of the {_days(days)} {which}"
 
 
 # ------------------------------------------------------------------ the screen

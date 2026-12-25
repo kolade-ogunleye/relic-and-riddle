@@ -18,7 +18,7 @@ a day will last 4 to 7 days at a time.** Topics are the limit, not the schedule.
 | Two reviews | each card names its own slot; the second adds "the day's second Reel" | `test_two_waiting_reviews_*` |
 | Money | below | `test_no_second_episode_when_a_cap_*`, `test_what_gemini_cost_*`, `test_the_voice_plan_*` |
 | Carousels | two on a carousel day, 3.5 hours before each Reel: 08:30 and 15:30 ET (07:30 and 14:30 ABT in winter, 06:30 and 13:30 in the New York summer). The first one posted that day is the Facebook grid, whatever its slot | `test_a_day_of_two_reels_*`, `test_facebook_grids_go_on_*`, `test_back_at_one_a_day_*` |
-| After 14 days | how reach and watch time of a Reel, one day after it posted, compare with the 14 days before: said once, silently. Nothing switches by it (the project's rule: more often only while the reach of each post holds) | `test_after_14_days_*` |
+| After 14 days | how reach (views, where a platform gives no reach) and watch time of a Reel, one day after it posted, compare with the days at one a day before, at most 14: said once, silently, with the number of Reels on each side; tried again each night while too few are measured. Nothing switches by it (the project's rule: more often only while the reach of each post holds) | `test_after_14_days_*`, `test_a_comparison_*`, `test_the_days_before_*`, `test_a_damaged_row_*` |
 | An unreadable night | topics whose picture record cannot be read do not end two a day | `test_a_night_whose_*` |
 
 **Why 14 and 7.** 14 is a week of two a day. 7 is a week of one a day, so going back leaves a full week, before the
@@ -168,6 +168,9 @@ switch it on.**
 | "Up to two" tapped while two was on went back to one | nothing changes | `test_up_to_two_tapped_*` |
 | The money rule had no margin | 1.2 x and 2 more | `test_no_second_episode_when_a_cap_*`, `months.py` |
 | Smaller: an unreadable night, a tap during the count, moved carousels not said, unclear reasons, an unreadable voice plan or one without a reset date | as listed above, and on the Reels a day screen | `test_a_night_*`, `test_one_a_day_tapped_*`, `test_the_switch_says_*`, `test_the_voice_plan_*` |
+
+The second review found two more: a Reel's re-check of its facts held up every other booking (now only choosing the slot
+and booking it are locked: `test_a_long_recheck_*`), and the comparison said nothing of Facebook and YouTube.
 
 ## Tests
 

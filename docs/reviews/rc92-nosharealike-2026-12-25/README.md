@@ -13,8 +13,8 @@ under CC BY-SA 4.0.
 - Fetch takes none and does not count those a set has: a set of 13 share-alike photos answered "already has 13 images".
 - An episode that has such a picture, with its rights verified in its `provenance.json`, keeps it: bookings and approved
   posts go out as they are, and its Re-render has the same photos to choose from. Regenerate is a new run, so it has none.
-- An upload stays possible with a clear word: the licence step says what CC BY-SA asks before the button is tapped, and a
-  one-line upload needs `share_alike: yes`. The photo is marked `share_alike_accepted` and then counts like any other.
+- An upload is no exception: neither way of uploading takes one, and says which licences we take. The button of a card an
+  older release sent answers in the same words.
 
 ## What it takes away (read only)
 

@@ -1524,6 +1524,7 @@ _SHARE_ALIKE = re.compile(r"^cc by-sa [2-4]", re.IGNORECASE)
 SHARE_ALIKE_NOTICE = ("🎬 Our edit of the pictures: CC BY-SA 4.0, sound not included: "
                       "https://creativecommons.org/licenses/by-sa/4.0/")
 EARLIER_SHARE_ALIKE_NOTICE = "🎬 This video is licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/"
+SHARE_ALIKE_REFUSED = "We no longer use CC BY-SA (share-alike) photos. A photo needs to be public domain, CC0 or CC BY."
 SHARE_ALIKE_GAP = "share-alike"   # rights_gap's reason for one; image_review.rights_held_text says it in full
 SHARE_ALIKE_NOTICES = (SHARE_ALIKE_NOTICE, EARLIER_SHARE_ALIKE_NOTICE)
 
@@ -1643,6 +1644,11 @@ def keep_attribution(old: str, new: str) -> str:
     return new.rstrip() + ("\n\n" + "\n".join(missing) if missing else "")
 
 
+def names_share_alike(text: str) -> bool:
+    """Whether a typed licence is a share-alike one, whatever its spelling or version: for the words of a refusal."""
+    return bool(re.search(r"\bby[ -]?(?:nc[ -]?)?sa\b|share[ -]?alike", text or "", re.IGNORECASE))
+
+
 def is_share_alike(short_name: str) -> bool:
     return bool(_SHARE_ALIKE.match((short_name or "").strip()))
 
@@ -1738,10 +1744,9 @@ def share_alike_kept(run_id: str | None = None) -> bool:
 
 
 def retired_licence(record: dict[str, Any], run_id: str | None = None) -> bool:
-    """Whether a photo or clip has a licence we no longer use for new videos (CC BY-SA): not one you uploaded knowing
-    what it asks (telegram_images.add_image marks it), nor one in a run that already has such a picture."""
-    return (is_share_alike(str(record.get("license") or "")) and record.get("share_alike_accepted") is not True
-            and not share_alike_kept(run_id))
+    """Whether a photo has a licence we no longer use for new videos (CC BY-SA), whoever added it: not in a run that
+    already has such a picture."""
+    return is_share_alike(str(record.get("license") or "")) and not share_alike_kept(run_id)
 
 
 def normalize(text: str) -> str:

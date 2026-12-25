@@ -1,7 +1,7 @@
 """rc92, the owner's decision of 2026-12-25: no new episode places a share-alike picture, and a topic's nine photos are
-counted without them. An episode that already has one keeps it (the bookings and approved posts of
-tests/test_rc91_credits_page.py and test_rc92_licence.py carry such photos and post); one you upload knowing what it
-asks may be used. The rule is code: no .env line brings them back."""
+counted without them, whoever added them. An episode that already has one keeps it (the bookings and approved posts of
+tests/test_rc91_credits_page.py and test_rc92_licence.py carry such photos and post). The rule is code: no .env line
+brings them back."""
 import json
 
 import pytest
@@ -176,25 +176,35 @@ def _jpeg():
     return out.getvalue()
 
 
-def test_an_upload_you_make_knowing_what_it_asks_may_be_used(tmp_path):
+def test_an_upload_of_yours_is_no_exception(tmp_path):
+    """Neither way of uploading takes one; the button of a card an older release sent answers in the same words."""
     from src.db import PipelineDatabase
-    from src.image_upload import PROMPTS, ImageUpload
+    from src.image_upload import ImageUpload
+    from src.telegram_bot import TelegramApprovalBot
     from src.telegram_images import parse_caption
     bank = tmp_path / "bank.json"
     bank.write_text(json.dumps({"topics": [{"id": "stone", "title": "The Stone", "hook": "h",
                                             "location": {"name": "L", "country": "C"}}]}), encoding="utf-8")
     db = PipelineDatabase(db_path=tmp_path / "t.db", topic_bank_file=bank)
-    assert "CC BY-SA (share-alike): we no longer use such photos on our own" in PROMPTS["licence"]
     wizard = ImageUpload(db, tmp_path / "staging", tmp_path / "assets")
     state = wizard.begin(5, 1, "1", 42)
     wizard.file(5, 1, _jpeg(), state["id"])
-    for value in ("https://example.org/photo", SA, "https://creativecommons.org/licenses/by-sa/4.0/", "Ann Lee"):
-        result = wizard.answer(5, 1, value)
-    record = credits.pool_images(tmp_path / "assets" / result["topic"] / "credits.json")[0]
-    assert record["share_alike_accepted"] is True and not credits.rights_gap(record)
-    assert credits.rights_gap({**record, "share_alike_accepted": None}) == "share-alike"
-
-    line = f"1 | source: https://example.org/p | licence: {SA} | licence_url: https://example.org/l | author: Ann Lee"
-    with pytest.raises(ValueError, match="share-alike licence, which we no longer use"):
-        parse_caption(line)
-    assert parse_caption(line + " | share_alike: yes")[1]["licence"] == SA
+    state = wizard.answer(5, 1, "https://example.org/photo")
+    shown = []
+    bot = TelegramApprovalBot.__new__(TelegramApprovalBot)
+    bot.db = db
+    bot.show_navigation_panel = lambda message_id, text, buttons: shown.append((text, buttons)) or True
+    bot._current_panel = lambda message_id: None
+    bot.show_upload(state)
+    assert shown and "BY-SA" not in str(shown)
+    words = r"We no longer use CC BY-SA \(share-alike\) photos\. A photo needs to be public domain, CC0 or CC BY\."
+    with pytest.raises(ValueError, match=words):
+        wizard.answer(5, 1, SA, expected_id=state["id"], expected_stage="licence")   # the old card's button
+    for typed in ("CC-BY-SA-3.0", "cc by-sa", "Attribution-ShareAlike 4.0"):
+        with pytest.raises(ValueError, match=words):
+            wizard.answer(5, 1, typed)
+    assert wizard.answer(5, 1, BY)["stage"] == "licence_url"                          # and the upload goes on
+    with pytest.raises(ValueError, match=words):
+        parse_caption(f"1 | source: https://example.org/p | licence: {SA} | licence_url: https://example.org/l | "
+                      "author: Ann Lee | share_alike: yes")
+    assert credits.rights_gap({**_row(1, SA), "share_alike_accepted": True}) == "share-alike"

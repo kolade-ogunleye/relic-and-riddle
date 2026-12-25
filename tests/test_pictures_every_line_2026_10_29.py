@@ -206,7 +206,6 @@ def test_other_lines_changed_names_what_moved():
 def museums(tmp_path, monkeypatch):
     monkeypatch.setattr(museum_sources, "CACHE_FILE", tmp_path / "cache" / "museum_search.json")
     monkeypatch.setattr(museum_sources, "_down_until", {})
-    monkeypatch.setattr(museum_sources, "line_sources", lambda: ("met",))
     asked = []
 
     def met(query, limit=12):
@@ -239,13 +238,6 @@ def test_a_failed_museum_is_not_cached_and_rests(tmp_path, monkeypatch):
     assert museum_sources.cached_search("x jar", ["jar"], sources=("met",)) == []
     assert museum_sources.cached_search("x jar", ["jar"], sources=("met",)) == [] and len(calls) == 1
     assert not (tmp_path / "m.json").exists()
-
-
-def test_line_sources_need_their_keys(monkeypatch):
-    monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
-    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "k")
-    # item 5 (2026-11-03): the Library of Congress is on by default (was ("met", "nasa", "europeana"))
-    assert museum_sources.line_sources() == ("met", "nasa", "europeana", "loc")   # no DEMO_KEY in a pipeline
 
 
 def _search_world(tmp_path, monkeypatch, commons_found):

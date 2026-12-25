@@ -147,7 +147,6 @@ def test_fetch_preserves_exception_bytes_and_separate_credit(monkeypatch, tmp_pa
     monkeypatch.setattr(fetch, "search", lambda *a, **k: [record])
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
-    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     assert fetch.fetch_topic({"id": "essential", "title": "Temple"}, {
         "queries": ["Temple"], "keywords": ["temple"], "museums": False,

@@ -19,8 +19,7 @@ class TopicEngine:
     def get_next_topic(self) -> Dict[str, Any]:
         """The topic the next episode is chosen from first (topic_intake.in_order): one in the queue when there is one."""
         from . import topic_intake
-        ranked = self.db.ranked_topics()
-        return topic_intake.in_order(ranked, topic_intake.states(ranked))[0]
+        return topic_intake.choose(self.db.ranked_topics())[0][0]
 
     def get_topic_by_id(self, topic_id: str) -> Optional[Dict[str, Any]]:
         return self.db.get_topic_by_id(topic_id)

@@ -24,7 +24,6 @@ from src import (
     notice_conditions,
     notifications,
     topic_intake as ti,
-    topic_policy,
 )
 from src.credits import load_credits, save_credits
 from src.db import QueueEmpty
@@ -43,12 +42,16 @@ def world(db, tmp_path, monkeypatch):
         monkeypatch.setattr(module, "ASSETS_DIR", assets)
     monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
     monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "_fetch_rate_limited", False)
+    monkeypatch.setattr(ap, "_search_rests_until", None)
+    monkeypatch.setattr(commons, "_search_rests_until", {})
     monkeypatch.setattr(commons, "_held_until", {})
+    w_fetch = ap._fetch
     monkeypatch.setattr(ap, "_fetch", lambda *a, **k: pytest.fail("a picture search this test does not expect"))
     monkeypatch.setattr(ap, "ensure_pool", lambda topic, assets_dir=None, beats=None, refresh=False, documentary=False:
                         ap._ensure_pool(topic, assets_dir, beats, refresh, documentary))   # conftest stands in for it
     monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
-    w = SimpleNamespace(db=db, assets=assets, sheets=sheets, monkeypatch=monkeypatch, tmp=tmp_path)
+    w = SimpleNamespace(db=db, assets=assets, sheets=sheets, monkeypatch=monkeypatch, tmp=tmp_path, fetch=w_fetch)
     w.pictures = lambda tid, n=9, **k: _photo_set(assets / tid, n, **k)
     w.facts = lambda tid, n=6, **k: _sheet(sheets, tid, n, **k)
     w.state = lambda tid: ti.state(db.get_topic_by_id(tid))
@@ -76,18 +79,19 @@ def _edit(world, tid, **fields):
 def test_eight_pictures_wait_and_nine_with_six_facts_join_by_themselves(world):
     world.facts(A)
     world.pictures(A, 8)
-    assert (world.state(A).kind, world.state(A).why) == (ti.SHORT, "8 of 9 usable pictures")
+    assert (world.state(A).kind, world.state(A).why) == (ti.SHORT, "Has 8, needs at least 9 usable pictures")
     world.pictures(A, 9)                      # nothing else is done: no button, no stored status
     assert world.state(A).ready and world.db.get_topic_by_id(A)["status"] == "queued"
 
 
 def test_five_facts_wait_and_the_reason_is_facts_not_pictures(world):
     world.pictures(A)
-    assert world.state(A).why == "Pictures ready: facts not proven yet"
+    assert world.state(A).why == "Pictures ready: needs at least 6 proven facts"
     world.facts(A, 5)
     assert world.state(A).kind == ti.FACTS
     fact_sheet.note_rebuild_refused(A, "only 5 facts")
-    assert world.state(A).failed and world.state(A).why == "Pictures ready: too few proven facts"
+    assert world.state(A).failed
+    assert world.state(A).why == "Pictures ready: research found too few, it needs at least 6 proven facts"
     world.facts(A, 6)
     assert world.state(A).ready
 
@@ -103,7 +107,7 @@ def test_an_old_sheet_and_one_under_older_rules_still_prove_the_facts(world):
     ("never", ti.UNMEASURED, "Pictures not looked for yet"),
     ("unapproved", ti.APPROVE, "Enough pictures: waiting for approval"),
     ("unchecked", ti.APPROVE, "Its pictures are not checked yet"),
-    ("rights", ti.RIGHTS, "0 of 9 usable pictures; 13 held back for rights"),
+    ("rights", ti.RIGHTS, "Has 0, needs at least 9 usable pictures; 13 held back for rights"),
     ("identity", ti.IDENTITY, "Its subject page is not confirmed"),
     ("damaged", ti.UNREADABLE, "Its picture record cannot be read")])
 def test_each_reason_is_said_in_plain_words(world, case, kind, words):
@@ -122,6 +126,13 @@ def test_each_reason_is_said_in_plain_words(world, case, kind, words):
     world.facts(A)
     seen = world.state(A)
     assert seen.kind == kind and seen.why.startswith(words) and not seen.ready
+
+
+def test_a_set_with_pictures_is_never_said_to_be_without(world):
+    """An upload, or a search cut short: "Pictures not looked for yet" stood beside ten pictures held for rights."""
+    world.pictures(A, 4)
+    _edit(world, A, **{ti.SEARCH_COMPLETE: ""})
+    assert (world.state(A).kind, world.state(A).why) == (ti.UNMEASURED, "Has 4, needs at least 9 usable pictures")
 
 
 def test_the_authority_label_is_shown_and_never_required(world):
@@ -239,7 +250,7 @@ def test_a_run_by_name_a_review_a_booking_and_a_post_never_ask_the_gate(world, m
     coordinator.run_cycle(A, dry_run=True, named=True)
     assert made == [A]
     asks = {p.name for p in Path(ti.__file__).parent.glob("*.py") if "topic_intake" in p.read_text(encoding="utf-8")}
-    assert asks == {"topic_engine.py", "topic_policy.py", "control.py", "asset_pipeline.py", "cadence.py"}
+    assert asks == {"topic_engine.py", "control.py", "asset_pipeline.py", "cadence.py"}
     source = Path(main.__file__).read_text(encoding="utf-8")
     users = {source[:i].rsplit("\n    def ", 1)[1].split("(")[0] if source[:i].rfind("\n    def ") > source[:i].rfind(
         "\ndef ") else source[:i].rsplit("\ndef ", 1)[1].split("(")[0]
@@ -379,7 +390,6 @@ def _fetch_pictures(world, monkeypatch, download=None, search=None):
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "candidates", lambda pages, *a, **k: [dict(cand)] if pages else [])
     monkeypatch.setattr(fetch, "best_first", lambda cands, *a, **k: list(cands))
-    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
     monkeypatch.setattr("src.museum_sources.search_all", lambda *a, **k: [])
     monkeypatch.setattr("src.commons.topic_anchor", lambda *a, **k: None)
     monkeypatch.setattr("src.photo_queries.query_plan", lambda spec: (["Pavlopetri"], ["pavlopetri"], {"qid": "Q1"}))
@@ -416,21 +426,6 @@ def test_a_search_the_network_refused_is_not_marked_complete(world, monkeypatch)
 
 # ------------------------------------------------------------------------------------------------ counts and words
 
-def test_the_ideas_search_counts_only_topics_in_the_queue(world, monkeypatch):
-    monkeypatch.setattr(config, "TOPIC_QUEUE_FLOOR", 2)
-    asked = []
-    for tid in (A, B):
-        world.pictures(tid)
-    assert topic_policy.queued_count(world.db) == 0
-    topic_policy.nightly_proposals(world.db, lambda: asked.append(1), now=NOW)
-    assert asked == [1]
-    for tid in (A, B):
-        world.facts(tid)
-    assert topic_policy.queued_count(world.db) == 2
-    topic_policy.nightly_proposals(world.db, lambda: asked.append(1), now=NOW + timedelta(days=7))
-    assert asked == [1]
-
-
 def test_queue_shows_the_two_lists_each_waiting_topic_with_its_reason(world):
     world.pictures(B)
     world.facts(B)
@@ -438,7 +433,7 @@ def test_queue_shows_the_two_lists_each_waiting_topic_with_its_reason(world):
     text, _ = _queue(world.db, world.assets)
     assert "📋 <b>Queue</b> · 1 ready · 2 waiting" in text and "🎯 <b>Next:</b> 2. Topic 2" in text
     assert "<b>Waiting</b> · 2" in text and "Wikipedia only" in text
-    assert "3. Topic 3\n    <i>⏳ 2 of 9 usable pictures</i>" in text
+    assert "3. Topic 3\n    <i>⏳ Has 2, needs at least 9 usable pictures</i>" in text
     assert "1. Topic 1\n    <i>⏳ Pictures not looked for yet</i>" in text
 
 
@@ -458,18 +453,18 @@ def test_the_queue_running_empty_is_said_early_and_a_waiting_topic_never(world, 
     assert item["title"] == "The queue is running empty" and "Only 1 topic is ready to be made" in item["body"]
 
 
-def test_the_early_warning_is_at_three_topics():
+def test_the_early_warning_is_at_three_topics(db):
     ready = {str(i): ti.Intake(ti.IN) for i in range(4)}
-    assert control.low_queue(ready, {}) == ""
+    assert control.low_queue(db, ready, {}) == ""
     ready["3"] = ti.Intake(ti.SHORT)
-    assert control.low_queue(ready, {"0": "held"}) == "Only 3 topics are ready to be made (1 held: Queue says why)."
+    assert control.low_queue(db, ready, {"0": "held"}) == "Only 3 topics are ready to be made (1 held: Queue says why)."
 
 
 def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):
     monkeypatch.setattr(control, "_add_topic_to_bank", lambda db, title, **k: (A, "", {}))
     handle = control.make_command_handler(world.db, lambda: None, lambda **kw: "", assets_dir=world.assets)
     text, buttons = handle("add", "Topic 1")
-    assert "joins the queue once 9 usable pictures are found and its facts are proven" in text
+    assert "joins the queue with at least 9 usable pictures and at least 6 proven facts" in text
     assert "to topic queue!" not in text
     labels = [b["text"] for row in buttons for b in row]
     assert "🔎 Find its pictures now" in labels and max(map(len, labels)) <= 28
@@ -478,9 +473,280 @@ def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):
     assert "restored to the queue" not in reply and "⏳ It waits: pictures not looked for yet" in reply
 
 
+def test_no_idea_search_runs_by_itself_whatever_the_environment_says():
+    """Review H2, ruled 2026-12-25: the scheduled search is gone, with every setting that could turn it on again."""
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    root = Path(main.__file__).parent
+    assert source.count("_proposal_trigger(") == 3                       # its definition and the two Ideas buttons
+    for name in ("TOPIC_QUEUE_FLOOR", "TOPIC_NIGHTLY_PROPOSALS", "TOPIC_PROPOSAL_TIME", "TOPIC_RESEARCH_RUNS_PER_WEEK"):
+        assert not hasattr(config, name) and name not in source
+        assert name not in (root / ".env.example").read_text(encoding="utf-8")
+    from src import topic_policy
+    assert not hasattr(topic_policy, "nightly_proposals")
+
+
+def test_one_press_of_ideas_is_recorded_and_stands_inside_the_monthly_cap(world, monkeypatch):
+    """Review H2: its calls went to the billed key beside the caps and were in no record."""
+    from src import free_llm, gemini, topic_proposer
+    from src.operator_jobs import Refusal
+    monkeypatch.setattr("src.db.PipelineDatabase", lambda *a, **k: world.db)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    monkeypatch.setattr(gemini, "available", lambda: True)
+    monkeypatch.setattr(topic_proposer, "_bank", lambda: {"topics": []})
+    asked = []
+
+    def post(body, **k):
+        asked.append(body)
+        text = "Notes." if body.get("tools") else '{"topics": []}'
+        block = {"type": "text", "text": text, "annotations": [{"type": "url_citation", "url": "https://a.example/x"}]}
+        return {"steps": [{"type": "model_output", "content": [block]}],
+                "usage": {"total_input_tokens": 100_000, "total_output_tokens": 100_000}}
+    monkeypatch.setattr(gemini, "_post", post)
+    monkeypatch.setattr(gemini, "_resolve", lambda url: url)
+    monkeypatch.setattr(free_llm, "_today", lambda: NOW.date())
+    assert topic_proposer.propose(world.db) == [] and len(asked) == 2
+    assert free_llm._paid_spend("heavy") == pytest.approx(0.9)              # two calls: 2 x (0.075 + 0.375)
+    with world.db._conn() as conn:
+        rows = [tuple(r) for r in conn.execute("SELECT task, input_tokens FROM llm_usage")]
+    assert rows == [("paid-fallback:heavy", 100_000)] * 2
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 0.9)
+    with pytest.raises(Refusal, match="monthly cap for heavy AI tasks is reached"):
+        topic_proposer.propose(world.db)
+    assert len(asked) == 2                                                   # nothing was asked
+
+
+def test_a_fault_of_the_gate_never_costs_the_day(world, monkeypatch):
+    """Review M1: an error in it ended the run, the nightly sheets and the next pick; production's order is kept."""
+    world.pictures(B)
+    world.facts(B)
+    world.db.bump_topic(B)
+    first = [t["id"] for t in world.db.ranked_topics()]
+
+    def broken(*a, **k):
+        raise TypeError("a fault in the gate")
+    monkeypatch.setattr(ti, "states", broken)
+    monkeypatch.setattr("src.visual_engine.VisualEngine.get_scene_sequence", lambda self, t: ["x"])
+    assert [t["id"] for t in main.prebuild_candidates(world.db, 3, waiting=1)] == first
+    from src.topic_engine import TopicEngine
+    assert TopicEngine(world.db).get_next_topic()["id"] == B
+    made = []
+    _run(world, monkeypatch, made).run_cycle(None, dry_run=True)
+    assert made == [B]
+
+
+def test_a_readiness_answer_of_the_wrong_shape_is_an_unreadable_set(world, monkeypatch):
+    monkeypatch.setattr(ap, "pool_readiness", lambda *a, **k: {"ready": False})
+    assert ti.state(world.db.get_topic_by_id(A)).kind == ti.UNREADABLE
+
+
+@pytest.mark.parametrize("stuck", ["yours", "model down", "model raises"])
+def test_stuck_sets_never_use_up_the_nights_searches(world, monkeypatch, stuck):
+    """Review M2: four sets whose review could change nothing took all four places, night after night; one review that
+    raised ended the night."""
+    searched, topics, looked = _night(world, monkeypatch), _topics(9), []
+    for t in topics[:4]:
+        world.pictures(t["id"], 12, reviewed=False, unchecked=12, **({"by": "operator"} if stuck == "yours" else {}))
+
+    def verdicts(topic, *a, **k):
+        looked.append(topic["id"])
+        if stuck == "model raises":
+            raise RuntimeError("nonsense")
+    monkeypatch.setattr("src.image_review._verdicts", verdicts)
+    ti.look_for_pictures(topics, now=NOW)
+    assert list(dict.fromkeys(searched)) == ["t4", "t5", "t6", "t7"]
+    ti.look_for_pictures(topics, now=NOW + timedelta(days=1))
+    assert sorted(set(looked)) == ([] if stuck == "yours" else ["t0", "t1", "t2", "t3"])   # they take turns
+
+
+def test_one_search_that_fails_never_ends_the_night(world, monkeypatch):
+    _night(world, monkeypatch)
+    searched = []
+
+    def ensure(topic, *a, **k):
+        searched.append(topic["id"])
+        raise KeyError("x")
+    monkeypatch.setattr(ap, "ensure_pool", ensure)
+    ti.look_for_pictures(_topics(6))
+    assert len(searched) == 4
+
+
+def _low(world, monkeypatch, counts):
+    """The item after each count of ready topics (None: the read fails): (open, times it asked to ring)."""
+    rang, open_ = 0, []
+    for i, n in enumerate(counts):
+        def read(*a, _n=n, **k):
+            if _n is None:
+                raise OSError("the database is locked")
+            return {str(j): ti.Intake(ti.IN if j < _n else ti.SHORT) for j in range(8)}
+        monkeypatch.setattr(control, "intakes", read)
+        notice_conditions.sync(world.db, NOW.timestamp() + i * 21600)
+        with world.db._conn() as conn:
+            rang += conn.execute("SELECT COUNT(*) FROM notifications WHERE dedupe_key = 'cond:low-queue' AND "
+                                 "push_pending = 1").fetchone()[0]
+            conn.execute("UPDATE notifications SET push_pending = 0")
+        open_.append(notifications.has_open(world.db, control.LOW_QUEUE_KEY))
+    return open_, rang
+
+
+def test_the_warning_opens_at_three_and_closes_only_at_six(world, monkeypatch):
+    """Review M3: a count that went 3, 4, 3 each day closed and opened the item, and rang, every day."""
+    assert _low(world, monkeypatch, [4, 3, 4, 3, 5, 3, 5]) == ([False] + [True] * 6, 1)
+    assert _low(world, monkeypatch, [6, 5, 4]) == ([False] * 3, 0)
+
+
+def test_a_failed_read_neither_closes_the_warning_nor_rings_it_again(world, monkeypatch):
+    """Review M4: the failed read kept the item of an earlier name, so this one closed and rang again."""
+    assert _low(world, monkeypatch, [2, None, 2, None, 2]) == ([True] * 5, 1)
+
+
+def test_after_a_run_that_looked_the_reasons_are_the_ones_that_hold_now(world, monkeypatch):
+    """Review L1: it said "3 pictures not looked for yet" right after looking for all three."""
+    coordinator = _run(world, monkeypatch, [], [], after=lambda tid: _edit(
+        world, tid, images=[], **{ti.SEARCH_COMPLETE: datetime.now(UTC).isoformat()}))
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(None, dry_run=True)
+    assert "(3 too few pictures)" in str(said.value)
+
+
+def test_approved_sets_a_video_cannot_use_are_named_as_that_and_never_as_missing(world, monkeypatch):
+    """Review L1, and the wider protection of the deleted r4 F10 test: three approved sets whose unchecked pictures
+    could not be looked at were "No queued topic has an approved photo pool"."""
+    for tid in (A, B):
+        world.pictures(tid, 12, unchecked=12)
+        world.facts(tid)
+    world.pictures(C, 2)
+    monkeypatch.setattr("src.image_review.screen_unchecked", lambda *a, **k: 0)
+    coordinator = _run(world, monkeypatch, [], [])
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(None, dry_run=True)
+    text = str(said.value)
+    assert "These approved photo sets cannot make a video (Topic 1: approved" in text and "Topic 2" in text
+    assert "1 topic waits for pictures or proven facts (1 too few pictures)" in text
+    assert "no approved" not in text.lower()
+
+
+def test_duplicates_and_weak_pictures_never_make_the_nine(world):
+    """The wider protection of the deleted image-gate test: the same photo twice, or one judged off the subject."""
+    world.pictures(A, 12)
+    images = load_credits(world.assets / A)["images"]
+    for i in (9, 10, 11):
+        images[i]["vision_review"] = {"shows_topic": "no", "usable": True, "safe": True}
+    _edit(world, A, images=images)
+    assert ti.pictures(A).ready
+    (world.assets / A / images[8]["file"]).write_bytes((world.assets / A / images[0]["file"]).read_bytes())
+    seen = ti.pictures(A)
+    assert (seen.kind, seen.have) == (ti.SHORT, 8)
+
+
+def test_a_topic_whose_research_failed_is_tried_before_any_picture_search(world, monkeypatch):
+    """Review L4: it came last, after a search for every waiting topic."""
+    world.pictures(C)
+    fact_sheet.note_rebuild_refused(C, "5 facts")
+    made, searched = [], []
+    _run(world, monkeypatch, made, searched).run_cycle(None, dry_run=True)
+    assert made == [C] and searched == []
+
+
+def test_no_search_is_dated_the_year_one(world, monkeypatch):
+    """Review L6: a set reviewed before search dates were kept was written 0001-01-01, which breaks date arithmetic."""
+    _edit(world, "t0", images=[], review_note="Vision review 2026-10-22: kept 0 of 1")
+    _night(world, monkeypatch)
+    ti.look_for_pictures(_topics(1))
+    assert load_credits(world.assets / "t0")[ti.SEARCH_COMPLETE] == "2026-01-01T00:00:00+00:00"
+    assert ti.last_complete_search({ti.SEARCH_COMPLETE: "0001-01-01T00:00:00+00:00"}) == ti.LONG_AGO
+
+
+def test_a_run_makes_no_search_the_months_complete_one_left_empty_handed(world, monkeypatch):
+    """Review: the month's rest held at night only, so on each day without a ready topic every short set was searched
+    again. Named, or after its subject page is set, a topic is searched as before."""
+    two_days = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    for tid in (A, B, C):
+        _edit(world, tid, images=[], pool_fetched_at=two_days, pool_fetch_added=0, **{ti.SEARCH_COMPLETE: two_days})
+    searched = []
+    coordinator = _run(world, monkeypatch, [], searched)
+    with pytest.raises(QueueEmpty):
+        coordinator.run_cycle(None, dry_run=True)
+    assert searched == []
+    coordinator.run_cycle(A, dry_run=True, named=True)
+    assert searched == [A]
+    ti.release_hold(B)
+    with pytest.raises(QueueEmpty):
+        coordinator.run_cycle(None, dry_run=True)
+    assert searched == [A, B]
+
+
+def test_too_few_facts_rests_a_week_and_off_the_subject_two_months(world, monkeypatch):
+    """Review: a night whose pages did not answer kept a topic from being researched for 60 days."""
+    monkeypatch.setattr("src.visual_engine.VisualEngine.get_scene_sequence", lambda self, t: ["x"])
+    for error, day, again in ((fact_sheet.FactStarvedTopicError, 6, False), (fact_sheet.FactStarvedTopicError, 8, True),
+                              (fact_sheet.OffSubjectSheetError, 8, False)):
+        world.pictures(A)
+
+        def build(topic, _e=error):
+            raise _e("x")
+        monkeypatch.setattr(fact_sheet, "build", build)
+        main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: None))
+        path = fact_sheet._rebuild_refused_path(A)
+        mark = json.loads(path.read_text(encoding="utf-8"))
+        mark["at"] = (datetime.now(UTC) - timedelta(days=day)).isoformat()
+        path.write_text(json.dumps(mark), encoding="utf-8")
+        assert fact_sheet.rebuild_refused_recently(A) is not again
+        path.unlink()
+
+
+def _too_busy(world, monkeypatch, asked):
+    """The real _fetch over a fetch script whose Commons search is too busy (25 December: HTTP 200, no pictures)."""
+    monkeypatch.setattr(ap, "_fetch", world.fetch)
+
+    def script(cmd, **k):
+        asked.append(cmd[cmd.index("--topic-id") + 1])
+        return SimpleNamespace(returncode=ap.FETCH_SHORT_EXIT, stderr="",
+                               stdout=f"Commons request failed\n{commons.SEARCH_RESTS_LINE}600\n")
+    monkeypatch.setattr(ap.subprocess, "run", script)
+
+
+def test_a_search_that_was_too_busy_is_never_a_complete_one(world, monkeypatch):
+    def busy(*a, **k):
+        raise requests.RequestException("Wikimedia's search is too busy; try again later.")
+    with pytest.raises(requests.RequestException):
+        _fetch_pictures(world, monkeypatch, ValueError("x"), search=busy)
+    assert not load_credits(world.assets / "t0").get(ti.SEARCH_COMPLETE)
+    _night(world, monkeypatch)
+    _too_busy(world, monkeypatch, [])
+    ti.look_for_pictures(_topics(1))
+    credits = load_credits(world.assets / "t0")
+    assert ti.pictures("t0").kind == ti.UNMEASURED and "pool_fetch_added" not in credits   # no rest of any length
+    assert ti.due_for_search(_topics(1)) == _topics(1)
+
+
+def test_a_search_that_is_too_busy_ends_the_nights_searches_and_not_its_places(world, monkeypatch):
+    _night(world, monkeypatch)
+    asked = []
+    _too_busy(world, monkeypatch, asked)
+    assert ti.look_for_pictures(_topics(9)) == ["t0"] and asked == ["t0"]
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) - timedelta(seconds=1))
+    ti.look_for_pictures(_topics(9))
+    assert len(asked) == 2                                              # its rest over, it is asked again
+
+
+def test_a_run_that_meets_a_too_busy_search_still_makes_its_day(world, monkeypatch):
+    world.db.bump_topic(A)                                              # first, and without pictures
+    world.pictures(B)
+    world.facts(B)
+    made, asked = [], []
+    coordinator = _run(world, monkeypatch, made)
+    _too_busy(world, monkeypatch, asked)
+    coordinator.run_cycle(None, dry_run=True)
+    assert made == [B] and asked == [A]
+    with pytest.raises(QueueEmpty, match="picture search was too busy just now"):
+        coordinator.run_cycle(None, dry_run=True)
+    assert asked == [A]                                                 # and no topic after it asks the resting search
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
-LONG = "The Topic was finished in 1450 by twelve masons working through a single winter."
+LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."
 
 
 def test_research_opens_the_pages_the_topic_names_at_their_own_tier(monkeypatch):
@@ -489,24 +755,66 @@ def test_research_opens_the_pages_the_topic_names_at_their_own_tier(monkeypatch)
         asked.append(url) or f"{LONG} Nothing else is here to read."))
     monkeypatch.setattr(free_evidence, "_subject_articles", lambda topic: [])
     monkeypatch.setattr(free_evidence, "find_article", lambda q: None)
-    topic = {"id": "t", "title": "Topic", "sources": [
+    topic = {"id": "t", "title": "Pavlopetri", "sources": [
         {"title": "NASA", "url": "https://science.nasa.gov/topic"},
         {"title": "Wikipedia", "url": "https://en.wikipedia.org/wiki/Topic"},
         {"title": "UNESCO", "url": "https://whc.unesco.org/en/list/1/"}]}
-    quotes, sources = free_evidence.quotes_for(topic, ["topic"])
+    quotes, sources = free_evidence.quotes_for(topic, ["pavlopetri"])
     assert asked == ["https://science.nasa.gov/topic"] and sources == [{"title": "NASA", "url": asked[0]}]
     [quote] = quotes
     assert quote["fetch"] == fact_sheet.FETCH_DECLARED and quote["quote"] == LONG and fact_sheet.quote_tier(quote) == 1
     monkeypatch.setattr(free_evidence, "page_text", lambda url: (
         "Access denied. Please enable cookies on 3 devices to go on."))
-    assert free_evidence.quotes_for(topic, ["topic"]) == ([], [])     # it says nothing of the subject
+    assert free_evidence.quotes_for(topic, ["pavlopetri"]) == ([], [])     # it says nothing of the subject
+
+
+def test_only_sentences_that_name_the_subject_come_from_a_declared_page(monkeypatch):
+    """Review H1: a tier 1 guide page gave Avebury, Stonehenge and the parking price as facts about Silbury Hill."""
+    monkeypatch.setattr(free_evidence, "page_text", lambda url: (
+        "Silbury Hill stands 39 metres high beside the old road. Avebury has 3 stone circles built by several hundred "
+        "people. Stonehenge was raised in 2500 BC with 80 bluestones from Wales. The hill car park costs 9 pounds."))
+    topic = {"id": "s", "title": "Silbury Hill", "location": {"name": "Silbury Hill", "country": ""},
+             "sources": [{"title": "Silbury Hill", "url": "https://www.nps.gov/guide"}]}
+    quotes, _ = free_evidence.declared_quotes(topic, ["silbury", "hill"])
+    assert [q["quote"] for q in quotes] == ["Silbury Hill stands 39 metres high beside the old road."]
+
+
+def test_a_page_that_never_ends_is_given_up(monkeypatch):
+    """Review L5: each read had its limit, the page as a whole had none."""
+    import threading
+    import time
+    end = threading.Event()
+
+    class Drip:
+        status_code, headers = 200, {"Content-Type": "text/html"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return None
+
+        def close(self):
+            return None
+
+        def iter_content(self, size):
+            while not end.is_set():
+                time.sleep(0.02)
+                yield b"x"
+    monkeypatch.setattr(free_evidence, "PAGE_SECONDS", 0.3)
+    monkeypatch.setattr(free_evidence.url_guard, "follow", lambda *a, **k: Drip())
+    threading.Timer(8, end.set).start()                                 # ends the test where nothing else does
+    started = time.monotonic()
+    free_evidence.page_text("https://slow.example.org/")
+    assert time.monotonic() - started < 5
+    end.set()
 
 
 def test_a_declared_doi_takes_its_journals_tier(monkeypatch):
-    work = {"title": "Topic nanotubes", "doi": "https://doi.org/10.1/x", "type": "article",
+    work = {"title": "Pavlopetri nanotubes", "doi": "https://doi.org/10.1/x", "type": "article",
             "primary_location": {"source": {"type": "journal", "display_name": "Nature"}},
             "abstract_inverted_index": {w: [i] for i, w in enumerate(
-                "The topic holds carbon nanotubes in its steel.".split())}}
+                "The Pavlopetri blade holds carbon nanotubes in its steel.".split())}}
     seen = []
 
     def get(url, **k):
@@ -514,7 +822,8 @@ def test_a_declared_doi_takes_its_journals_tier(monkeypatch):
         return SimpleNamespace(status_code=200, json=lambda: {"results": [work]})
     monkeypatch.setattr(free_evidence.requests, "get", get)
     monkeypatch.setattr(free_evidence, "page_text", lambda url: pytest.fail("a publisher's page was asked"))
-    quotes, _ = free_evidence.declared_quotes({"id": "t", "sources": [{"url": "https://doi.org/10.1/x"}]}, ["topic"])
+    quotes, _ = free_evidence.declared_quotes({
+        "id": "t", "title": "Pavlopetri", "sources": [{"url": "https://doi.org/10.1/x"}]}, ["pavlopetri"])
     assert seen == ["https://api.openalex.org/works?filter=doi:10.1/x&per-page=1"]
     assert [q["tier"] for q in quotes] == [1]
 

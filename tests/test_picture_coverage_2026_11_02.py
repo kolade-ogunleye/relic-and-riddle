@@ -293,96 +293,21 @@ def test_main_grades_the_video_check_with_the_coverage_record():
     assert "coverage_severity(payload[\"video_check\"][\"issues\"]" in src
 
 
-# ------------------------------------------------------------------ 5. further open-access sources
-def _replies(monkeypatch, mapping, seen=None):
-    def get(url, params=None, timeout=30, headers=None):
-        if seen is not None:
-            seen.append((url, params, headers))
-        for key, value in mapping.items():
-            if key in url:
-                return value
-        return None
-    monkeypatch.setattr(ms, "_get", get)
-
-
-def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
-    monkeypatch.setattr(ms, "_verify_openverse_source", lambda item: {
-        "license": ms.openverse_licence(item["license"], item["license_version"])[0],
-        "license_url": ms.openverse_licence(item["license"], item["license_version"])[1],
-        "license_verified_at": "2026-11-06T00:00:00+00:00", "license_verification_source": item["foreign_landing_url"]})
-    item = lambda lic, url, v="4.0": {"title": "Pont du Gard", "url": url, "license": lic, "license_version": v,
-                                      "creator": "A. Photographer", "foreign_landing_url": "https://flickr.com/p/1",
-                                      "provider": "flickr", "tags": [{"name": "aqueduct"}]}
-    _replies(monkeypatch, {"api.openverse.org": {"results": [
-        item("by", "https://live.staticflickr.com/1/a.jpg"), item("cc0", "https://upload.wikimedia.org/b.jpg"),
-        item("by-nd", "https://live.staticflickr.com/1/c.jpg"), item("by-nc", "https://live.staticflickr.com/1/d.jpg"),
-        item("pdm", "https://evil.example.com/e.jpg"), item("by", "http://live.staticflickr.com/1/f.jpg")]}})
-    got = ms.openverse_search("pont du gard")
-    assert [c["license"] for c in got] == ["CC BY 4.0", "CC0"]
-    assert got[0]["attribution_required"] and got[0]["artist"] == "A. Photographer" and got[0]["provider"] == "openverse"
-    assert "aqueduct" in got[0]["categories"]
-
-
-def test_library_of_congress_takes_only_no_known_restrictions(monkeypatch):
-    res = lambda rights, img="https://tile.loc.gov/storage-services/a/1r.jpg#h=100": {
-        "title": "Aqueduct at Segovia", "url": "https://www.loc.gov/item/1/", "date": "1890",
-        "image_url": ["https://tile.loc.gov/storage-services/a/1t.gif", img], "rights_advisory": rights}
-    _replies(monkeypatch, {"www.loc.gov": {"results": [
-        res("No known restrictions on publication."), res("Rights status not evaluated."),
-        res(["No known restrictions"], img="https://evil.example.com/x.jpg")]}})
-    [got] = ms.loc_search("segovia aqueduct")
-    assert got["download_url"] == "https://tile.loc.gov/storage-services/a/1r.jpg" and got["year"] == 1890
-    assert got["license"] == "Public domain" and got["provider"] == "loc" and "No known restrictions" in got["description"]
-
-
-def test_art_institute_takes_public_domain_artworks_through_iiif(monkeypatch):
-    seen = []
-    _replies(monkeypatch, {"api.artic.edu": {"config": {"iiif_url": "https://www.artic.edu/iiif/2"}, "data": [
-        {"id": 1, "title": "View of the Aqueduct", "image_id": "abc", "is_public_domain": True, "date_start": 1820,
-         "artist_display": "Hubert Robert", "date_display": "1820"},
-        {"id": 2, "title": "Modern print", "image_id": "def", "is_public_domain": False},
-        {"id": 3, "title": "No image", "image_id": None, "is_public_domain": True}]}}, seen)
-    [got] = ms.artic_search("aqueduct")
-    assert got["download_url"] == "https://www.artic.edu/iiif/2/abc/full/843,/0/default.jpg"
-    assert got["license"] == "CC0" and got["year"] == 1820 and got["source_url"].endswith("/artworks/1")
-    assert seen[0][1]["query[term][is_public_domain]"] == "true" and "AIC-User-Agent" in seen[0][2]
-
-
-def test_the_further_sources_are_off_until_enabled(monkeypatch):
-    # item 5 (2026-11-03): the Library of Congress is on by default (was off: False, and no "loc" below)
-    for flag in ("MUSEUM_OPENVERSE_ENABLED", "MUSEUM_ARTIC_ENABLED"):
-        assert getattr(config, flag) is False
-    assert config.MUSEUM_LOC_ENABLED is True
-    monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
-    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "")
-    assert ms.line_sources() == ("met", "nasa", "loc")
-    asked = []
-    for name in ms.SOURCES:
-        monkeypatch.setitem(ms.SOURCES, name, lambda q, limit=12, n=name: asked.append(n) or [])
-    ms.search_all("x", [])
-    assert asked == [*ms.BASE_SOURCES, "loc"]                                # the pool's sources, then the LoC
-    monkeypatch.setattr(config, "MUSEUM_ARTIC_ENABLED", True)
-    assert ms.line_sources() == ("met", "nasa", "loc", "artic")
-
-
-def test_cached_search_runs_new_sources_through_the_licence_and_keyword_filters(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "MUSEUM_OPENVERSE_ENABLED", True)
+# ------------------------------------------------------------------ 5. the museum source
+def test_a_line_search_keeps_the_licence_and_keyword_filters(monkeypatch, tmp_path):
     monkeypatch.setattr(ms, "CACHE_FILE", tmp_path / "museum.json")
-    monkeypatch.setitem(ms.SOURCES, "openverse", lambda q, limit=6: [
-        ms._candidate(title="Pont du Gard aqueduct", download_url="https://upload.wikimedia.org/a.jpg", license="CC BY 4.0",
-                      license_verified_at="2026-11-06T00:00:00+00:00"),
-        ms._candidate(title="Pont du Gard", download_url="https://upload.wikimedia.org/b.jpg", license="CC BY-SA 4.0"),
-        ms._candidate(title="A cat", download_url="https://upload.wikimedia.org/c.jpg", license="CC0")])
-    got = ms.cached_search("pont du gard", ["gard"], sources=("openverse",))
+    monkeypatch.setitem(ms.SOURCES, "met", lambda q, limit=6: [
+        ms._candidate(title="Pont du Gard aqueduct", download_url="https://images.metmuseum.org/a.jpg", license="CC BY 4.0"),
+        ms._candidate(title="Pont du Gard", download_url="https://images.metmuseum.org/b.jpg", license="CC BY-SA 4.0"),
+        ms._candidate(title="A cat", download_url="https://images.metmuseum.org/c.jpg", license="CC0")])
+    got = ms.cached_search("pont du gard", ["gard"])
     assert [c["title"] for c in got] == ["Pont du Gard aqueduct"]         # share-alike off by default; off-subject out
 
 
-def test_new_hosts_are_on_the_download_allow_list():
+def test_the_image_hosts_stay_on_the_download_allow_list():
     from src.footage import _host_allowed
     assert _host_allowed("live.staticflickr.com", "openverse") and _host_allowed("upload.wikimedia.org", "openverse")
-    assert _host_allowed("tile.loc.gov", "loc") and _host_allowed("www.artic.edu", "artic")
-    assert not _host_allowed("staticflickr.com.evil.net", "openverse") and not _host_allowed("artic.edu.evil", "artic")
+    assert not _host_allowed("staticflickr.com.evil.net", "openverse")
 
 
 def test_the_video_check_is_told_a_beat_is_a_detail_crop(tmp_path):

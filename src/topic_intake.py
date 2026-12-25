@@ -1,5 +1,5 @@
-"""Whether a topic counts as queued (the intake gate, rc92): 9 usable, approved pictures and a fact sheet of at least 6
-proven facts. Any other topic waits, with its reason, and joins by itself once the reason is gone.
+"""Whether a topic counts as queued (the intake gate, rc92): at least 9 usable, approved pictures and a fact sheet of
+at least 6 proven facts. Any other topic waits, with its reason, and joins by itself once the reason is gone.
 
 The answer is worked out each time from the picture record and the fact sheet on this host (no network, no model); no
 status is stored, so a release before this one reads the same database and queue. Pictures are judged by
@@ -27,9 +27,11 @@ KINDS = {FACTS: "facts not proven yet", APPROVE: "waiting for approval", UNMEASU
          UNREADABLE: "picture record unreadable"}
 
 LOW_QUEUE = 3   # at this many ready topics or fewer the queue is said to run empty (one episode is made a day)
+LOW_QUEUE_OVER = 6   # and it is said until this many are ready: a count that goes 3, 4, 3 each day rings once
 # A night looks for pictures for at most this many waiting topics, one after the other. Measured on development
 # (2026-12-03): ten thin sets searched in one pass took 24 minutes, so four take about ten.
 SEARCHES_PER_NIGHT = 4
+REVIEWS_PER_NIGHT = 2   # and sets with unchecked pictures shown to the model, apart from the searches
 SHEETS_PER_NIGHT = 1   # the free model quota falls through to the billed key: one more fact sheet a night, no more
 ANNIVERSARY_DAYS = 30   # a topic whose own anniversary is this near is looked for first
 SEARCH_AGAIN_DAYS = 30   # a complete search that left a topic short is not made again before
@@ -49,6 +51,10 @@ class Intake:
     def ready(self) -> bool:
         return self.kind == IN
 
+    @property
+    def pictures_ready(self) -> bool:
+        return self.kind in (IN, FACTS)
+
 
 # ------------------------------------------------------------------ pictures
 
@@ -63,17 +69,21 @@ def _when(value: object) -> datetime | None:
 SEARCH_COMPLETE = "pool_search_complete_at"   # in a set's credits.json: when a search last ran to its end ("": never)
 
 
+LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)   # before this project's first search: "searched, no one knows when"
+
+
 def last_complete_search(credits: dict[str, Any]) -> datetime | None:
     """When the set's pictures were last looked for to the end, or None. A search cut short (a Wikimedia hold, no
     network, a timeout) is not one. A record from before the mark was kept counts its recorded search date, or its
     review (a set reviewed was fetched), so the first day does not search every topic again."""
     if SEARCH_COMPLETE in credits:
-        return _when(credits[SEARCH_COMPLETE])
+        at = _when(credits[SEARCH_COMPLETE])
+        return max(at, LONG_AGO) if at else None   # (rc92's first build could write the year 1)
     if credits.get("fetch_held"):
         return None   # held before its search began
     if (at := _when(credits.get("pool_fetched_at"))) is not None:
         return at
-    return datetime.min.replace(tzinfo=UTC) if credits.get("review_note") or credits.get("reviewed") is True else None
+    return LONG_AGO if credits.get("review_note") or credits.get("reviewed") is True else None
 
 
 def _record(topic_id: str, assets_dir: Path | None) -> dict[str, Any]:
@@ -83,20 +93,28 @@ def _record(topic_id: str, assets_dir: Path | None) -> dict[str, Any]:
 
 
 def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
-    """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
-    unchecked ones the run looks at first), else what they wait for."""
-    from .asset_pipeline import pool_readiness
-    from .config import MIN_SCENE_IMAGES
-    from .image_review import rights_held_text
+    """_pictures, or UNREADABLE when anything in it fails: one topic's damaged record never stops the choice of
+    another."""
     try:
-        r = pool_readiness(topic_id, assets_dir)
-        credits = _record(topic_id, assets_dir)
-    except Exception as e:  # noqa: BLE001 - one topic's damaged record never stops the choice of another
+        return _pictures(topic_id, assets_dir)
+    except Exception as e:  # noqa: BLE001 - as said above
+        from .config import MIN_SCENE_IMAGES
         log.warning("The picture record of %s cannot be read: %s", topic_id, e)
         return Intake(UNREADABLE, 0, MIN_SCENE_IMAGES, "Its picture record cannot be read")
 
+
+def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
+    """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
+    unchecked ones the run looks at first), else what they wait for."""
+    from .asset_pipeline import pool_readiness
+    from .image_review import needs_text, rights_held_text
+    r = pool_readiness(topic_id, assets_dir)
+    credits = _record(topic_id, assets_dir)
+
     def says(kind: str, why: str) -> Intake:
         return Intake(kind, r["usable"], r["need"], why)
+    needs = needs_text(r["usable"], r["need"])
+    needs = needs[0].upper() + needs[1:]
     if r["ready"] or r["pending"]:
         return replace(says(IN, ""), pending=not r["ready"])
     if r["usable"] >= r["need"]:
@@ -105,33 +123,38 @@ def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
         return says(IDENTITY, "Its subject page is not confirmed: set it in Pictures")
     if not r["rights_short"] and r["usable"] + r["unchecked_usable"] >= r["need"]:
         return says(APPROVE, "Its pictures are not checked yet")
-    if last_complete_search(credits) is None:
-        return says(UNMEASURED, "Pictures not looked for yet")
     if r["rights_short"]:
-        return says(RIGHTS, f"{r['usable']} of {r['need']} usable pictures; {rights_held_text(r['rights_held'])}")
-    return says(SHORT, f"{r['usable']} of {r['need']} usable pictures")
+        needs += "; " + rights_held_text(r["rights_held"])
+    if last_complete_search(credits) is None:   # it may hold pictures all the same: an upload, a search cut short
+        return says(UNMEASURED, needs if credits["images"] else "Pictures not looked for yet")
+    if r["rights_short"]:
+        return says(RIGHTS, needs)
+    return says(SHORT, needs)
 
 
 def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
-    """A topic's subject page was set: its picture search is no longer held for one, and has not been made yet, so the
-    next nightly check makes it. Its record is left as it is when it cannot be written; Fetch then clears the hold."""
+    """A topic's subject page was set: its picture search is no longer held for one, and has not been made for this
+    page yet, so the next nightly check or run makes it. Its record is left as
+    it is when it cannot be written; Fetch then clears the hold."""
     from . import asset_pipeline
     from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
     folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
     try:
-        if not _record(topic_id, assets_dir).get("fetch_held"):
+        if not {"fetch_held", "pool_fetched_at", SEARCH_COMPLETE} & set(_record(topic_id, assets_dir)):
             return
         with pool_lock(folder, wait=5):
             credits = load_credits(folder, include_missing=True)
-            if credits.pop("fetch_held", None):
-                credits[SEARCH_COMPLETE] = ""
-                save_credits(folder, credits)
+            credits.pop("fetch_held", None)
+            credits.pop("pool_fetch_added", None)
+            credits[SEARCH_COMPLETE] = ""
+            save_credits(folder, credits)
     except (PoolBusy, *PHOTO_RECORD_ERRORS) as e:
         log.warning("The held picture search of %s was not released: %s", topic_id, e)
 
 
 # ------------------------------------------------------------------ facts
 
+FACTS_NEEDED = "at least 6 proven facts"   # fact_sheet.MIN_VERIFIED_FACTS, in the screens' words
 AUTHORITY, WIKIPEDIA_ONLY = "Backed by an authority", "Wikipedia only"
 
 
@@ -176,10 +199,11 @@ def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | 
                 sheet, topic, fact_sheet.MIN_VERIFIED_FACTS):
             return replace(seen, authority=authority(sheet))
         if fact_sheet.rebuild_refused_recently(topic["id"]):
-            return replace(seen, kind=FACTS, why="Pictures ready: too few proven facts", failed=True)
+            return replace(seen, kind=FACTS, failed=True,
+                           why=f"Pictures ready: research found too few, it needs {FACTS_NEEDED}")
     except Exception as e:  # noqa: BLE001 - as an unreadable sheet: its facts are not proven
         log.warning("The facts of %s could not be judged: %s", topic.get("id"), e)
-    return replace(seen, kind=FACTS, why="Pictures ready: facts not proven yet")
+    return replace(seen, kind=FACTS, why=f"Pictures ready: needs {FACTS_NEEDED}")
 
 
 # ------------------------------------------------------------------ choosing
@@ -189,21 +213,34 @@ _RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTI
 
 def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
     """The topics as the next episode is chosen from them, production's order kept inside each group: those you
-    bumped; those in the queue; those whose pictures are ready and whose facts the run can research; then the waiting
-    ones, the most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
+    bumped; those in the queue; those whose pictures are ready and whose facts the run can research (one whose research
+    failed after them: it costs one research, the topics below cost a picture search each); then the waiting ones, the
+    most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
     the queue the run looks for pictures as it did before the gate."""
-    def group(t: dict[str, Any]) -> int:
+    def group(t: dict[str, Any]) -> float:
         s = states.get(t["id"])
         if (t.get("priority") or 0) > 0:
             return 0
         if s is None:   # not known: as a topic never looked at
             return _RANK[UNMEASURED]
-        return 8 if s.failed else _RANK[s.kind]
+        return 2.5 if s.failed else _RANK[s.kind]
     return sorted(topics, key=group)
 
 
 def states(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None) -> dict[str, Intake]:
     return {t["id"]: state(t, assets_dir) for t in topics}
+
+
+def choose(topics: Sequence[dict[str, Any]],
+           assets_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Intake]]:
+    """(the topics in_order, their states). A fault of the gate never costs the day: it is logged, and production's own
+    order comes back with no states."""
+    try:
+        known = states(topics, assets_dir)
+        return in_order(topics, known), known
+    except Exception as e:  # noqa: BLE001 - as said above
+        log.exception("The intake gate failed (%s); production's own order is kept.", e)
+        return list(topics), {}
 
 
 def why_none(states_: dict[str, Intake]) -> str:
@@ -220,7 +257,7 @@ def why_none(states_: dict[str, Intake]) -> str:
 # ------------------------------------------------------------------ the nightly pass
 
 def _never(at: datetime | None) -> datetime:
-    return at or datetime.min.replace(tzinfo=UTC)
+    return at or LONG_AGO
 
 
 def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None, now: datetime | None = None
@@ -237,7 +274,11 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
         seen = pictures(t["id"], assets_dir)
         if seen.kind not in (UNMEASURED, SHORT, RIGHTS):
             continue
-        credits = _record(t["id"], assets_dir)
+        try:
+            credits = _record(t["id"], assets_dir)
+        except Exception as e:  # noqa: BLE001 - its record changed since it was judged; the next night reads it again
+            log.warning("The picture record of %s cannot be read: %s", t["id"], e)
+            continue
         if credits.get("reviewed_by") == "operator":
             continue
         done = last_complete_search(credits)
@@ -251,9 +292,11 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
 def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None,
                       now: datetime | None = None) -> list[str]:
     """The nightly pass for waiting topics, in one line, never two at once: sets that only lack a review get it (no
-    model is asked about a photo already judged), then pictures are looked for (due_for_search). At most
-    SEARCHES_PER_NIGHT topics in all cost a search or a new review; none starts while Wikimedia asks for a pause or
-    when it could not end before the daily run. Returns the ids of the topics worked on."""
+    model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, another
+    two each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics; none starts
+    while Wikimedia asks for a pause, while its search is too busy, or when it could not end before the
+    daily run. A set you decided on is left to you. One topic that fails is logged and the night goes on.
+    Returns the ids of the topics worked on."""
     from . import asset_pipeline as ap
     from . import config
     from .image_review import review_pool
@@ -261,24 +304,33 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     review_seconds = ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO
     search_seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + review_seconds)
     worked: list[str] = []
-    left = SEARCHES_PER_NIGHT
+    judged, unchecked = [], []
     for t in topics:
         seen = pictures(t["id"], assets_dir)
-        if seen.kind != APPROVE:
-            continue
-        asks = seen.have < seen.need   # photos nobody looked at yet: the model is asked
-        if asks and (left <= 0 or not ap.documentary_step_fits(review_seconds, now)):
-            continue
-        left -= asks
-        summary = review_pool(t, folder / t["id"])
-        worked.append(t["id"])
-        log.info("Waiting topic %s: %s.", t["id"], summary["status"])
+        if seen.kind == APPROVE and _record(t["id"], assets_dir).get("reviewed_by") != "operator":
+            (judged if seen.have >= seen.need else unchecked).append(t)
+    if unchecked:   # sets whose review keeps failing take turns: none stands before the others every night
+        turn = (now or datetime.now(UTC)).toordinal() * REVIEWS_PER_NIGHT % len(unchecked)
+        unchecked = (unchecked[turn:] + unchecked[:turn])[:REVIEWS_PER_NIGHT]
+        if not ap.documentary_step_fits(REVIEWS_PER_NIGHT * review_seconds, now):
+            unchecked = []
+    for t in judged + unchecked:
+        try:
+            log.info("Waiting topic %s: %s.", t["id"], review_pool(t, folder / t["id"])["status"])
+            worked.append(t["id"])
+        except Exception as e:  # noqa: BLE001 - one set's failure never ends the night
+            log.warning("Waiting topic %s: its review failed: %s", t["id"], e)
+    left = SEARCHES_PER_NIGHT
     for t in due_for_search(topics, assets_dir, now):
-        if left <= 0 or ap.rate_limit_hold() or not ap.documentary_step_fits(search_seconds, now):
+        if left <= 0 or ap.rate_limit_hold() or ap.search_rests() or not ap.documentary_step_fits(search_seconds, now):
             break
         left -= 1
-        ready = ap.ensure_pool(t, assets_dir, refresh=True)
         worked.append(t["id"])
+        try:
+            ready = ap.ensure_pool(t, assets_dir, refresh=True)
+        except Exception as e:  # noqa: BLE001 - one topic's failure never ends the night
+            log.warning("Waiting topic %s: the search for its pictures failed: %s", t["id"], e)
+            continue
         log.info("Waiting topic %s: %s.", t["id"],
                  "its pictures are ready" if ready else pictures(t["id"], assets_dir).why)
     return worked

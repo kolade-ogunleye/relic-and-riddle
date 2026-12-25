@@ -24,7 +24,7 @@ Topic-agnostic: every word comes from the topic record and the sheet, none is na
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -158,6 +158,19 @@ def head_terms(topic: dict[str, Any]) -> list[str]:
     # a name of the subject's own is kept even when the site is named after it ("Tunguska", "Göbekli Tepe")
     return ([t for t in terms if not (t in common and any(matches(t, w) for w in site))]
             or terms or subject_terms(topic))
+
+
+def naming_test(topic: dict[str, Any]) -> Callable[[str], bool]:
+    """A test of whether one sentence names the subject: it says a name in the topic's title ("silbury", "dyatlov"), or,
+    for a title of ordinary words alone ("The Dancing Plague of 1518"), two of them (its one). Stricter than
+    `mentioned`: "hill", "wall" or a word of a source's title names nothing by itself."""
+    from .photo_queries import common_words
+    title = title_terms(topic)
+    words_ = [t for t in head_terms(topic) if t in title] or title
+    common = common_words()
+    names = [t for t in words_ if t not in common]
+    need = 1 if names else min(2, len(words_))
+    return lambda text: bool(words_) and len(mentioned(text, names or words_)) >= need
 
 
 def subject_query(topic: dict[str, Any]) -> str:

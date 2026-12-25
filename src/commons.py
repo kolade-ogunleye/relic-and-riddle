@@ -9,6 +9,7 @@ Shared by scripts/fetch_commons_images.py (topic image sets) and src/beat_images
 import html
 import io
 import logging
+import math
 import re
 import threading
 import time
@@ -91,6 +92,34 @@ def maxlag_error(resp: requests.Response) -> dict | None:
     except (ValueError, AttributeError):
         return None
     return error if isinstance(error, dict) and error.get("code") == "maxlag" else None
+
+
+SEARCH_BUSY_REST = 600   # a search that stayed too busy is left alone this long: a run has some forty searches to make
+_search_rests_until: dict[str, float] = {}   # host -> time.monotonic(), for this process; other requests go on
+
+
+SEARCH_RESTS_LINE = "Commons search too busy, seconds to rest: "   # the fetch script's word to the process it serves
+
+
+def search_rest_seconds() -> int:
+    """How much longer this process leaves Commons' search alone (0: it may be asked)."""
+    return max(0, math.ceil(_search_rests_until.get("commons.wikimedia.org", 0) - time.monotonic()))
+
+
+def _searches(params: dict | None) -> bool:
+    return bool(params) and (params.get("generator") == "search" or params.get("list") == "search")
+
+
+def busy_error(resp: requests.Response) -> dict | None:
+    """The error object of an answer "too busy, try again later" (HTTP 200: Commons' search on 25 December 2026,
+    'cirrussearch-too-busy-error'), else None. Read as an answer, it said that no picture exists."""
+    if "json" not in resp.headers.get("Content-Type", ""):
+        return None
+    try:
+        error = resp.json().get("error")
+    except (ValueError, AttributeError):
+        return None
+    return error if isinstance(error, dict) and "too-busy" in str(error.get("code")) else None
 
 
 def _log_refusal(url: str, error: dict) -> None:
@@ -189,8 +218,8 @@ def _shared_hold_ends():
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
          allow_redirects: bool = True, stream: bool = False) -> requests.Response:
     """GET following Wikimedia's API etiquette: one request at a time with a pause between,
-    maxlag on every Wikimedia action API (wikimedia_api), and backoff that honours Retry-After on 429/503 and
-    maxlag refusals.
+    maxlag on every Wikimedia action API (wikimedia_api), and backoff that honours Retry-After on 429/503,
+    maxlag refusals and a search that is too busy (busy_error).
     A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
     here is a read. Each refusal is logged once per run (_log_refusal).
     A 429 whose Retry-After is not waited out within `max_wait` holds its host (RateLimited): this process asks it
@@ -201,6 +230,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     host = (urlparse(str(url or "")).hostname or "").lower()
     if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
         raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
+    if _searches(params) and time.monotonic() < _search_rests_until.get(host, 0):
+        raise requests.RequestException(f"{host}'s search was too busy a moment ago; it is not asked again yet.")
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
     started = time.monotonic()
@@ -212,12 +243,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         resp = requests.get(url, params=params, headers=headers_for(url), timeout=timeout, **hops,
                             **({"stream": True} if stream else {}))
         refusal = None if stream else maxlag_error(resp)
+        busy = None if stream or refusal is not None or not wikimedia_api(url) else busy_error(resp)
         if refusal is not None:
             _log_refusal(url, refusal)
             if refusal.get("type") == QUERYSERVICE_LAG and params and "maxlag" in params:
                 params = {k: v for k, v in params.items() if k != "maxlag"}
                 continue
-        if resp.status_code not in (429, 503) and refusal is None:
+        if resp.status_code not in (429, 503) and refusal is None and busy is None:
             try:
                 resp.raise_for_status()
             except requests.RequestException:
@@ -235,6 +267,10 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         time.sleep(wait + 1)  # retrying before Retry-After expires only extends the block
     if not stream and maxlag_error(resp) is not None:
         raise requests.RequestException("Wikimedia asked automated clients to wait (maxlag); try again later.")
+    if not stream and wikimedia_api(url) and busy_error(resp) is not None:
+        _search_rests_until[host] = time.monotonic() + SEARCH_BUSY_REST
+        log.warning("%s: the search is too busy; asked again in %d min at the earliest", host, SEARCH_BUSY_REST // 60)
+        raise requests.RequestException("Wikimedia's search is too busy; try again later.")
     if resp.status_code == 429:
         hold = hold_seconds(resp.headers.get("Retry-After", ""), host or "Commons")
         _held_until[host] = time.monotonic() + hold

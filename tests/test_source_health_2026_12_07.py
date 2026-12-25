@@ -126,6 +126,9 @@ def museum_http(monkeypatch):
         return museum_http.reply(url)
     museum_http = SimpleNamespace(asked=asked, reply=None)
     monkeypatch.setattr(museum_sources.requests, "get", get)
+    # a second source beside The Met, asked through the same client (a stand-in: no real service)
+    monkeypatch.setitem(museum_sources.SOURCES, "second", lambda query, limit=12: list(
+        (museum_sources._get("https://second.example/search", {"q": query}) or {}).get("items") or []))
     return museum_http
 
 
@@ -137,15 +140,15 @@ def test_one_fetch_asks_a_challenged_source_exactly_once(museum_http, challenge,
     with caplog.at_level(logging.INFO, logger="src.museum_sources"):
         with museum_sources.fetch_session("nazca_lines") as session:
             for q in ("nazca lines aerial", "nazca hummingbird", "nazca desert overview"):
-                assert museum_sources.search_all(q, ["nazca"], sources=("loc",)) == []
+                assert museum_sources.search_all(q, ["nazca"], sources=("met",)) == []
     assert len(museum_http.asked) == 1                               # one refusal, not one per curated query
-    assert session.failed == {"loc": "bot challenge"}
-    assert "loc" not in museum_sources._down_until                    # the rest ends with the fetch (D1)
+    assert session.failed == {"met": "bot challenge"}
+    assert "met" not in museum_sources._down_until                    # the rest ends with the fetch (D1)
     summary = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Museum sources for nazca_lines")]
-    assert summary == ["Museum sources for nazca_lines: loc: 0 found / 0 kept / failed (bot challenge)"]
-    # a run's line search keeps its wall-clock rest, an hour after a challenge: asking again restarts LoC's block
-    assert museum_sources.cached_search("nazca lines aerial", ["nazca"], sources=("loc",)) == []
-    rest = museum_sources._down_until["loc"] - museum_sources.time.monotonic()
+    assert summary == ["Museum sources for nazca_lines: met: 0 found / 0 kept / failed (bot challenge)"]
+    # a run's line search keeps its wall-clock rest, an hour after a challenge: asking again can restart the block
+    assert museum_sources.cached_search("nazca lines aerial", ["nazca"], sources=("met",)) == []
+    rest = museum_sources._down_until["met"] - museum_sources.time.monotonic()
     # (monotonic() + S) - monotonic() is S plus a rounding error when the clock has not ticked between the two
     # reads (Windows' clock ticks every 15.6 ms; r3 Windows CI read 3600.0000000000005)
     assert museum_sources.DOWN_SECONDS < rest <= museum_sources.CHALLENGE_SECONDS + 1e-6
@@ -153,23 +156,21 @@ def test_one_fetch_asks_a_challenged_source_exactly_once(museum_http, challenge,
 
 def test_a_failed_source_rests_for_the_whole_fetch_while_the_others_are_still_asked(museum_http, monkeypatch):
     monkeypatch.setattr(museum_sources, "DOWN_SECONDS", 0)            # the fetch, not the timer, keeps it resting
-    nasa_hits = {"collection": {"items": []}}
     museum_http.reply = lambda url: (_Resp(status=500, headers={"Content-Type": "text/html"}) if "metmuseum" in url
-                                     else _Resp(nasa_hits))
+                                     else _Resp({"items": []}))
     with museum_sources.fetch_session("t") as session:
         for q in ("a", "b", "c"):
-            museum_sources.search_all(q, [], sources=("met", "nasa"))
+            museum_sources.search_all(q, [], sources=("met", "second"))
     assert sum("metmuseum" in u for u in museum_http.asked) == 1
-    assert sum("nasa.gov" in u for u in museum_http.asked) == 3
-    assert session.failed == {"met": "no answer"} and session.counts == {"met": [0, 0], "nasa": [0, 0]}
+    assert sum("second.example" in u for u in museum_http.asked) == 3
+    assert session.failed == {"met": "no answer"} and session.counts == {"met": [0, 0], "second": [0, 0]}
 
 
 # ------------------------------------------------------------------ S-G
 def test_a_short_pool_fetch_logs_its_output_tail_and_museum_summary(monkeypatch, tmp_path, caplog):
     from src import asset_pipeline as ap
     out = "\n".join([f"    skip File:{n}.jpg: too small" for n in range(30)]
-                    + ["  Museum sources for nazca_lines: met: 4 found / 1 kept; "
-                       "loc: 0 found / 0 kept / failed (bot challenge)",
+                    + ["  Museum sources for nazca_lines: met: 4 found / 1 kept",
                        "  nazca_lines: 5 images, +2 new [SHORT (need 9)]", "Done. Short of images (1): nazca_lines"])
     monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=2, stdout=out, stderr=""))
     with caplog.at_level(logging.INFO, logger="src.asset_pipeline"):
@@ -189,37 +190,37 @@ def _met_object(oid):
 
 # ------------------------------------------------------------------ D1: a rest lasts only for its own fetch
 def test_a_rest_never_carries_to_the_next_fetch_or_topic(museum_http):
-    failing = {"met": True, "loc": True}
+    failing = {"met": True, "second": True}
 
     def reply(url):
         if "metmuseum" in url and failing["met"]:
             return _Resp(status=500, headers={"Content-Type": "text/html"})
-        if "loc.gov" in url and failing["loc"]:
+        if "second.example" in url and failing["second"]:
             return _Resp(status=403, headers={"Content-Type": "text/html", "cf-mitigated": "challenge"})
-        return _Resp({"objectIDs": [], "results": []})
+        return _Resp({"objectIDs": [], "items": []})
     museum_http.reply = reply
     with museum_sources.fetch_session("topic_A") as a:
-        museum_sources.search_all("a", [], sources=("met", "loc"))
-    assert a.failed == {"met": "no answer", "loc": "bot challenge"}
-    failing.update(met=False, loc=False)
+        museum_sources.search_all("a", [], sources=("met", "second"))
+    assert a.failed == {"met": "no answer", "second": "bot challenge"}
+    failing.update(met=False, second=False)
     museum_http.asked.clear()
     with museum_sources.fetch_session("topic_B") as b:
-        museum_sources.search_all("b", [], sources=("met", "loc"))
-    assert any("metmuseum" in u for u in museum_http.asked) and any("loc.gov" in u for u in museum_http.asked)
+        museum_sources.search_all("b", [], sources=("met", "second"))
+    assert any("metmuseum" in u for u in museum_http.asked) and any("second.example" in u for u in museum_http.asked)
     assert b.failed == {} and museum_sources._down_until == {}      # the pool fetch never sets a wall-clock rest
 
 
 # ------------------------------------------------------------------ D2: failures are counted per thread
 def test_a_challenge_in_one_fetch_never_benches_a_healthy_source_in_a_concurrent_fetch(museum_http):
     import threading
-    nasa_in_flight, loc_done = threading.Event(), threading.Event()
+    second_in_flight, met_done = threading.Event(), threading.Event()
 
     def reply(url):
-        if "nasa.gov" in url:
-            nasa_in_flight.set()
-            assert loc_done.wait(60)            # NASA's request is in flight while LoC is challenged elsewhere
-            return _Resp({"collection": {"items": []}})
-        loc_done.set()
+        if "second.example" in url:
+            second_in_flight.set()
+            assert met_done.wait(60)            # its request is in flight while The Met is challenged elsewhere
+            return _Resp({"items": []})
+        met_done.set()
         return _Resp(status=403, headers={"Content-Type": "text/html", "cf-mitigated": "challenge"})
     museum_http.reply = reply
     sessions = {}
@@ -228,35 +229,35 @@ def test_a_challenge_in_one_fetch_never_benches_a_healthy_source_in_a_concurrent
         with museum_sources.fetch_session(topic) as session:
             museum_sources.search_all("q", [], sources=(source,))
         sessions[topic] = session
-    nasa = threading.Thread(target=fetch, args=("topic_nasa", "nasa"))
-    nasa.start()
-    assert nasa_in_flight.wait(60)
-    fetch("topic_loc", "loc")
-    nasa.join(60)
-    assert sessions["topic_loc"].failed == {"loc": "bot challenge"}
-    assert sessions["topic_nasa"].failed == {}
+    second = threading.Thread(target=fetch, args=("topic_second", "second"))
+    second.start()
+    assert second_in_flight.wait(60)
+    fetch("topic_met", "met")
+    second.join(60)
+    assert sessions["topic_met"].failed == {"met": "bot challenge"}
+    assert sessions["topic_second"].failed == {}
 
 
 # ------------------------------------------------------------------ D3: a source's own error is loud
 def test_a_source_that_raises_is_a_warning_with_its_traceback_once_and_an_error_in_the_summary(museum_http,
                                                                                                monkeypatch, caplog):
     monkeypatch.setattr(museum_sources, "_errors_logged", set(), raising=False)
-    monkeypatch.setitem(museum_sources.SOURCES, "nasa", lambda q, **k: {}["renamed field"])
+    monkeypatch.setitem(museum_sources.SOURCES, "second", lambda q, **k: {}["renamed field"])
     with caplog.at_level(logging.INFO, logger="src.museum_sources"):
         for topic in ("t1", "t2"):
             with museum_sources.fetch_session(topic) as session:
-                assert museum_sources.search_all("q", [], sources=("nasa",)) == []
-            assert session.failed == {"nasa": "error"}
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "nasa" in r.getMessage()]
+                assert museum_sources.search_all("q", [], sources=("second",)) == []
+            assert session.failed == {"second": "error"}
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "second" in r.getMessage()]
     assert len(warnings) == 1 and warnings[0].exc_info and warnings[0].exc_info[0] is KeyError
     assert any(r.getMessage().endswith("failed (error)") for r in caplog.records)
     # a network or data failure stays quiet (INFO), as before
-    monkeypatch.setitem(museum_sources.SOURCES, "nasa",
+    monkeypatch.setitem(museum_sources.SOURCES, "second",
                         lambda q, **k: (_ for _ in ()).throw(museum_sources.requests.ConnectionError("x")))
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="src.museum_sources"), museum_sources.fetch_session("t3") as session:
-        museum_sources.search_all("q", [], sources=("nasa",))
-    assert session.failed == {"nasa": "no answer"} and not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        museum_sources.search_all("q", [], sources=("second",))
+    assert session.failed == {"second": "no answer"} and not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 # ------------------------------------------------------------------ D4: a refusal is told once per run
@@ -278,7 +279,7 @@ def test_a_wikidata_refusal_is_told_again_in_each_run(wikimedia, caplog, monkeyp
         fetch_commons_images.fetch_topic({"id": "t"}, {}, False)
 
 
-# ------------------------------------------------------------------ D5: one object failure does not bench Met or NASA
+# ------------------------------------------------------------------ D5: one object failure does not bench The Met
 def test_one_object_failure_keeps_the_met_and_two_in_a_row_bench_it(museum_http, monkeypatch, tmp_path):
     bad = {"1"}
 
@@ -404,10 +405,10 @@ def test_one_creator_who_died_too_recently_refuses_the_file(sdc_and_deaths):
 
 def test_a_valueerror_from_a_sources_own_parsing_is_an_error_with_its_traceback(museum_http, monkeypatch, caplog):
     monkeypatch.setattr(museum_sources, "_errors_logged", set(), raising=False)
-    monkeypatch.setitem(museum_sources.SOURCES, "nasa", lambda q, **k: int("not a year"))
+    monkeypatch.setitem(museum_sources.SOURCES, "second", lambda q, **k: int("not a year"))
     with caplog.at_level(logging.INFO, logger="src.museum_sources"), museum_sources.fetch_session("t") as session:
-        museum_sources.search_all("q", [], sources=("nasa",))
-    assert session.failed == {"nasa": "error"}
+        museum_sources.search_all("q", [], sources=("second",))
+    assert session.failed == {"second": "error"}
     [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert warning.exc_info and warning.exc_info[0] is ValueError
 

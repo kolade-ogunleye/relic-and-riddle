@@ -163,7 +163,8 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
             "music tracks in rotation": sum(1 for t in library if music.in_rotation(t, retired)),
             "music tracks in rotation by mood": {m: sum(1 for t in library if music.in_rotation(t, retired)
                                                         and t.get("mood") == m) for m in music.MOODS},
-            "topics in the queue (9 usable pictures and proven facts)": sum(s.ready for s in intake.values()),
+            "topics in the queue (at least 9 usable pictures and at least 6 proven facts)":
+                sum(s.ready for s in intake.values()),
             "topics waiting, by reason": dict(Counter(s.why for s in intake.values() if not s.ready)),
             "topics total": len(topics),
             "topic ideas waiting for a decision": len(topic_proposer.pending(db)),

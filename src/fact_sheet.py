@@ -772,12 +772,15 @@ def _rebuild_refused_path(topic_id: str) -> Path:
     return SHEETS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '_', topic_id)}.rebuild_refused.json"
 
 
-def note_rebuild_refused(topic_id: str, why: str) -> None:
+STARVED_AGAIN_DAYS = 7   # too few facts may be a page that did not answer that night: researched again after a week
+
+
+def note_rebuild_refused(topic_id: str, why: str, days: int = FACT_SHEET_MAX_AGE_DAYS) -> None:
     """A research done again that was still not about its subject (OffSubjectSheetError): recorded on this host, so
     the nightly prebuild does not pay for it again every night (rebuild_refused_recently)."""
     from . import host_state
     host_state.write_json(_rebuild_refused_path(topic_id), {
-        "at": datetime.now(UTC).isoformat(), "rules_version": RULES_VERSION, "why": why[:500]}, indent=1)
+        "at": datetime.now(UTC).isoformat(), "rules_version": RULES_VERSION, "why": why[:500], "days": days}, indent=1)
 
 
 def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> bool:
@@ -788,6 +791,7 @@ def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_A
     try:
         mark = json.loads(p.read_text(encoding="utf-8"))
         at = datetime.fromisoformat(mark["at"])
+        max_age_days = min(max_age_days, int(mark.get("days", max_age_days)))
     except (OSError, ValueError, KeyError, TypeError):
         return False
     return mark.get("rules_version") == RULES_VERSION and datetime.now(UTC) - at <= timedelta(days=max_age_days)

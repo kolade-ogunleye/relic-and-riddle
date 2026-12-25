@@ -20,14 +20,12 @@ The documentary's length is adaptive (operator ruling 2026-12-20, `src/documenta
 what its deep fact sheet's facts support and what its pictures can show (approved photos, the planned graphics, and
 approved archive film once the 16:9 cut shows it), never padded. A documentary under the target says on its progress
 card why and what would reach it ("4:40, limited by pictures: 8:00 needs 26 more photos"). Topics with a deep fact sheet
-are documentary candidates: one candidate a night has its photo refresh aim at the photos the target needs, and one
-has its archive film searched for (each once per refresh period; film waits in `footage/pending/` for the operator),
-only from the daemon with `COMMONS_CONTACT` set, and Wikimedia's HTTP 429 stops the search (rc88). That intake
-downloads originals, at most 40 a night (renditions are the fetcher row's decision, for every fetch); asks Europeana
-only with `EUROPEANA_KEY_KIND=project`; starts by two hours before the daily run (05:00 for 07:00), each pass only if
+are documentary candidates: one candidate a night has its photo refresh aim at the photos the target needs (once per
+refresh period), only from the daemon with `COMMONS_CONTACT` set, and Wikimedia's HTTP 429 stops the search (rc88). That intake
+downloads originals, at most 40 a night (renditions are the fetcher row's decision, for every fetch); starts by two hours before the daily run (05:00 for 07:00), each pass only if
 its fetch and review end before the run; is skipped, said once, when the disk holds less than the pre-flight minimum
-plus one night's caps (40 downloads at `COMMONS_DOWNLOAD_MAX_MB`, the 500 MB film cap and one film); and holds at most
-2 films (500 MB) waiting per topic. A Wikimedia 429's hold (its Retry-After whole) is kept in the database and held
+plus one night's cap (40 downloads at `COMMONS_DOWNLOAD_MAX_MB`). Archive film is searched for only by hand, with the
+film sheet's Find film (rc92); what it finds waits in `footage/pending/` for the operator. A Wikimedia 429's hold (its Retry-After whole) is kept in the database and held
 by every process started through `main.py` (the daemon, its Telegram Fetch, every run) and by the photo fetch script.
 The operator's one-off scripts (`download_validation_assets.py`, `recheck_pd_bases.py`, `seed_anniversaries.py`,
 `tools/stress/realism.py`) keep only their own in-process hold. A run decides
@@ -35,7 +33,7 @@ on pictures first: when they cannot reach the floor, no deep sheet is built.
 
 **Not started anywhere yet.** A topic becomes a documentary candidate only with a deep fact sheet, and no deep sheet is
 built until its pictures reach the floor (29 usable photos at 3 graphics) while the Reel's intake stops a pool at 24.
-So the nightly photo and film intake cannot start on any host (production or development) until deep sheets are built
+So the nightly photo intake cannot start on any host (production or development) until deep sheets are built
 in the nightly prebuild (lander ruling Q4: priced to the operator first, not enabled). A deep sheet already on disk
 (valid 60 days) or the operator's own uploads are the only ways in until then. The photo screens show "documentary: N
 of M photos". Its acts scale with its length: 3 at 4:00, 5 at 8:00, 8 at 12:00.

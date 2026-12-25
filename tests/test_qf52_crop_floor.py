@@ -105,7 +105,6 @@ def pool(monkeypatch, tmp_path):
     monkeypatch.setattr(fetch, "search", lambda *a, **k: records)
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
-    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "download_jpeg", download)
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     fetch.fetch_topic({"id": "crop-fixture", "title": "Temple"},

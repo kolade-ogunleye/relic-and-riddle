@@ -41,7 +41,7 @@ def fallback_fixture(root, title):
         for owner, name, replacement in (
             (fetch, "search", search), (fetch, "search_graded", lambda *a, **k: []),
             (fetch, "find_categories", lambda *a, **k: [wrong, right]),
-            (fetch, "search_openverse", lambda *a, **k: []), (fetch, "download_jpeg", download),
+            (fetch, "download_jpeg", download),
             (commons, "_files", lambda categories, *a: {category: (1, 0) for category in categories}),
         ):
             stack.enter_context(patch.object(owner, name, replacement))
@@ -138,7 +138,7 @@ def _new_topic_fetch(monkeypatch, tmp_path, answer):
 
     monkeypatch.setattr(commons, "_get", lambda *a, **k: Response())
     monkeypatch.setattr(fetch, "search", lambda q, **k: searched.append(q) or [])
-    for name in ("search_graded", "find_categories", "search_openverse"):
+    for name in ("search_graded", "find_categories"):
         monkeypatch.setattr(fetch, name, lambda *a, **k: [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     spec = module.structured_spec({"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "museums": False},

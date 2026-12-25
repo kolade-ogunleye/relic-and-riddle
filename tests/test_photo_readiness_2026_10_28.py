@@ -62,8 +62,8 @@ def test_two_topic_four_context_is_held_and_not_ready(monkeypatch, tmp_path):
     summary = image_review.review_pool(TOPIC, tmp_path / "t1")
     cr = load_credits(tmp_path / "t1")
     assert summary["status"] == "held" and cr["reviewed"] is False and len(cr["images"]) == 6
-    assert "4 of 9 usable" in cr["review_note"]
-    assert image_review.readiness_text(cr["images"]) == "2 topic photos, 4 context, at most 2 context count: 4 of 9 usable"
+    assert "has 4, needs at least 9 usable pictures" in cr["review_note"]
+    assert image_review.readiness_text(cr["images"]) == "2 topic photos, 4 context, at most 2 context count: has 4, needs at least 9 usable pictures"
     assert not _real_pipeline().pool_ready("t1", tmp_path)
 
 
@@ -72,7 +72,7 @@ def test_an_approval_made_under_the_old_rule_is_not_ready(tmp_path):
           reviewed=True, reviewed_by="vision")
     ap = _real_pipeline()
     assert not ap.pool_ready("t1", tmp_path)
-    assert "4 of 9 usable" in ap.not_ready_reason("t1", tmp_path)
+    assert "has 4, needs at least 9 usable pictures" in ap.not_ready_reason("t1", tmp_path)
 
 
 def test_nine_topic_photos_are_approved_and_ready(monkeypatch, tmp_path):
@@ -152,7 +152,7 @@ def test_a_skipped_topic_is_reported_with_its_count(monkeypatch, tmp_path):
     _fake_review(monkeypatch)
     skipped = []
     assert ap.first_ready([{"id": "thin"}, {"id": "good"}], tmp_path, skipped=skipped) == {"id": "good"}
-    assert [t["id"] for t, _ in skipped] == ["thin"] and "3 of 9 usable" in skipped[0][1]
+    assert [t["id"] for t, _ in skipped] == ["thin"] and "has 3, needs at least 9 usable pictures" in skipped[0][1]
 
 
 def test_an_approved_pool_with_unchecked_photos_is_screened_before_it_is_judged(monkeypatch, tmp_path):
@@ -176,13 +176,13 @@ def test_an_approved_pool_with_unchecked_photos_is_screened_before_it_is_judged(
 def test_an_operator_approval_says_when_the_video_cannot_use_the_set(tmp_path):
     _pool(tmp_path, ["topic", "topic", "context", "context", "context", "context"] + ["weak"] * 3)
     msg = approve_set(tmp_path, MIN_SCENE_IMAGES)
-    assert "A video cannot use it yet" in msg and "4 of 9 usable" in msg
+    assert "A video cannot use it yet" in msg and "has 4, needs at least 9 usable pictures" in msg
 
 
 def test_the_screens_count_as_the_video_counts(db, tmp_path):
     from src.control import make_command_handler, review_caption
     _pool(tmp_path / "t1", ["topic", "topic", "context", "context", "context", "context"], reviewed=True)
     caption = review_caption(tmp_path / "t1")
-    assert "short for a video" in caption and "4 of 9 usable" in caption
+    assert "short for a video" in caption and "has 4, needs at least 9 usable pictures" in caption
     listing = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)("images", "")
-    assert "0 approved" in listing and "4 of 9 usable" in listing
+    assert "0 approved" in listing and "has 4, needs at least 9 usable pictures" in listing

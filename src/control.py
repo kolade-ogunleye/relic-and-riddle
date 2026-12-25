@@ -405,8 +405,8 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
 
 
 # What an added topic is told (rc92): it is not queued yet, and what makes it so
-JOINS = (f"⏳ It joins the queue once {MIN_SCENE_IMAGES} usable pictures are found and its facts are proven; a nightly "
-         "check looks for them.")
+JOINS = (f"⏳ It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
+         "nightly check looks for them.")
 
 
 def _added_buttons(topic_id: str) -> list[list[dict[str, str]]]:
@@ -479,9 +479,9 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
             if d.name in holds:
                 held.append(f"{label} · {html.escape(holds[d.name])}")
         elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
-            from .image_review import rights_held_text
+            from .image_review import needs_text, rights_held_text
             rights = rights_held_text(r["rights_held"])   # its own name: `held` is the list above (rc86 A2)
-            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {rights}" if rights else ""))
+            short.append(f"{label} · {needs_text(r['usable'])}" + (f" · {rights}" if rights else ""))
         elif n >= MIN_SCENE_IMAGES:
             review.append(label)
         else:
@@ -493,7 +493,7 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
     if review:
         lines += ["", "<b>To review</b> · <code>/photos N review</code>"] + shown_and_more(review)
     if short:
-        lines += ["", f"<b>Short of {MIN_SCENE_IMAGES} photos a video can use</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
+        lines += ["", f"<b>Short of at least {MIN_SCENE_IMAGES} usable pictures</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
     if unreadable:
         lines += ["", f"<b>Photo credits unreadable</b> · {len(unreadable)}"] + shown_and_more(unreadable)
     if documentary:
@@ -581,7 +581,7 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
         lines.append(html.escape(rights_held_text(r["rights_held"])) + ": a video may not use them. "
                      "Upload or fetch photos whose author and licence are recorded.")
     # The count the run checks, and what is short (production 2026-10-28: "2 Topic, 4 Context" failed at start).
-    lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else f"Short for a video (need {MIN_SCENE_IMAGES}): ")
+    lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else "Short for a video: ")
                  + html.escape(readiness_text(images)) + ".")
     doc = documentary_photos(topic_dir.name, images)
     if doc:   # a documentary candidate: what its 16:9 documentary needs at its target length
@@ -1451,12 +1451,19 @@ def queue_line(states: dict[str, topic_intake.Intake] | None, holds: dict[str, s
     return f"📋 Queue: {queue_counts(states)}" + (f" ({held} held: Queue says why)" if held else "")
 
 
-def low_queue(states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
-    """The warning that the queue runs empty: LOW_QUEUE ready topics or fewer are left, and why there are no more;
-    "" while there are more, none is queued, or the sets are still being counted."""
+LOW_QUEUE_KEY = "cond:low-queue"   # the item's key (notice_conditions.PREFIX + "low-queue")
+
+
+def low_queue(db: PipelineDatabase, states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
+    """The warning that the queue runs empty, from LOW_QUEUE ready topics down, and once said until LOW_QUEUE_OVER are
+    ready; "" above that, when none is queued, or while the sets are still being counted."""
     ready = [t for t, s in (states or {}).items() if s.ready]
-    if not states or len(ready) > topic_intake.LOW_QUEUE:
+    if not states or len(ready) >= topic_intake.LOW_QUEUE_OVER:
         return ""
+    if len(ready) > topic_intake.LOW_QUEUE:
+        from .notifications import has_open
+        if not has_open(db, LOW_QUEUE_KEY):
+            return ""
     held = sum(t in holds for t in ready)
     head = ("No topic is ready to be made" if not ready else "Only 1 topic is ready to be made" if len(ready) == 1 else
             f"Only {len(ready)} topics are ready to be made")
@@ -2906,7 +2913,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         needs.append("⚠️ " + e(account_problems[0]))
     from . import provider_status
     needs += provider_status.dashboard_lines()  # a provider shut by a limit or cap, said here not only in the log
-    if low := low_queue(states, holds):   # rc92: said while there is still time to add ideas or pictures
+    if low := low_queue(db, states, holds):   # rc92: said while there is still time to add ideas or pictures
         needs.append("📋 " + low)
     # a failed run's reason in its words (UI-01h): its item offers Re-render, not Edit
     from .hold_advice import FAILED, for_surface
@@ -3567,7 +3574,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         return f"🟢 Ready to render · {r['unchecked']} photos get their check first" + doc
                     held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
                     if cr.get("reviewed") or r["rights_short"]:
-                        return (f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
+                        from .image_review import needs_text
+                        return (f"🟠 {needs_text(r['usable']).capitalize()}"
                                 + (f" · {held} held back for rights" if held else ""))
                     elif imgs:
                         return "🟡 Needs image review"
@@ -4551,7 +4559,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return "\n".join(lines)
         if command in ("ideas", "cideas"):
             text = ("💡 <b>Ideas</b>\n\nResearch new ones, browse UNESCO marvels, or decide on ideas "
-                    "already waiting (each has Add/Skip).")
+                    "already waiting (each has Add/Skip).\n\n<i>Research runs only when you press it. One press costs "
+                    "about $0.10, inside the monthly AI limit.</i>")
             started = running_job(db, "topic-research")
             research = ({"text": "🧰 Research running: Jobs", "callback_data": "jobs:"} if started else
                         {"text": "🔬 Research 3 new ideas", "callback_data": "cpropose:"})
@@ -4913,7 +4922,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                      + (f" · {doc}" if doc else "")
                      for n, t, count, mark, doc in shown]
             text = ("🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
-                    + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ too few a video can use (need {MIN_SCENE_IMAGES}) {counts['⛔']}\n\n"
+                    + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ fewer than at least {MIN_SCENE_IMAGES} usable pictures {counts['⛔']}\n\n"
                     + "\n".join(lines))
             numbers = [{"text": str(n), "callback_data": f"{'imagehelp' if count is None else 'review'}:{topic_ref(t['id'])}"}
                        for n, t, count, _, _ in shown]

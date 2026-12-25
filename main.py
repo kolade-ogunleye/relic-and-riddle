@@ -331,11 +331,13 @@ def warn_missing_raqm() -> List[str]:
     return [line]
 
 
-def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, waiting: str = "") -> str:
+def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, skipped: Sequence[Any] = (),
+                      waiting: str = "") -> str:
     """Why nothing ran (the QueueEmpty detail). A topic a hold or the sensitive spacing kept out with its photo pool
     ready (db.ranked_topics' held_out: (topic, reason)) is named with its reason (r4 fixes C: production said "No
     queued topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it).
-    `waiting`: what the topics it could pick wait for (topic_intake.why_none). Reads each held pool's record only
+    `skipped`: the topics whose approved set could not make a video at the run's start (first_ready), named as that and
+    never as without pictures. `waiting`: what the others it could pick wait for (topic_intake.why_none). Reads each held pool's record only
     (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
     from src.asset_pipeline import pool_ready
     ready = []
@@ -349,8 +351,11 @@ def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, waitin
     def listed(rows: Sequence[Any]) -> str:
         names = "; ".join(f"{t.get('title') or t['id']}: {why}" for t, why in rows[:4])
         return names + (f"; and {len(rows) - 4} more" if len(rows) > 4 else "")
-    return " ".join(([f"Every queued topic with photos ready is held ({listed(ready)})."] if ready else [])
-                    + ([waiting] if waiting else []))
+    parts = [f"Every queued topic with photos ready is held ({listed(ready)})."] if ready else []
+    if skipped:
+        parts.append(f"{'Its' if len(skipped) == 1 else 'These'} approved photo "
+                     f"{'set' if len(skipped) == 1 else 'sets'} cannot make a video ({listed(skipped)}).")
+    return " ".join(parts + ([waiting] if waiting else []))
 
 
 def warn_shipped_changes(owner=None) -> List[str]:
@@ -634,7 +639,10 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
-                raise QueueEmpty((held_ready_reason(held_out, waiting=topic_intake.why_none(intake)) or
+                intake = topic_intake.choose(ranked)[1]   # as the topics stand after this run looked for their pictures
+                unusable = [(t, why) for t, why in skipped if t["id"] in intake and intake[t["id"]].pictures_ready]
+                left = {k: s for k, s in intake.items() if k not in {t["id"] for t, _ in unusable}}
+                raise QueueEmpty((held_ready_reason(held_out, skipped=unusable, waiting=topic_intake.why_none(left)) or
                                   "No queued topic has an approved photo pool; see `python main.py assets review`.")
                                  + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else ""))
             if topic["id"] in waits:   # every topic with photos ready needs research

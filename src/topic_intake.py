@@ -51,6 +51,10 @@ class Intake:
     def ready(self) -> bool:
         return self.kind == IN
 
+    @property
+    def pictures_ready(self) -> bool:
+        return self.kind in (IN, FACTS)
+
 
 # ------------------------------------------------------------------ pictures
 

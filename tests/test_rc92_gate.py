@@ -589,6 +589,44 @@ def test_a_failed_read_neither_closes_the_warning_nor_rings_it_again(world, monk
     assert _low(world, monkeypatch, [2, None, 2, None, 2]) == ([True] * 5, 1)
 
 
+def test_after_a_run_that_looked_the_reasons_are_the_ones_that_hold_now(world, monkeypatch):
+    """Review L1: it said "3 pictures not looked for yet" right after looking for all three."""
+    coordinator = _run(world, monkeypatch, [], [], after=lambda tid: _edit(
+        world, tid, images=[], **{ti.SEARCH_COMPLETE: datetime.now(UTC).isoformat()}))
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(None, dry_run=True)
+    assert "(3 too few pictures)" in str(said.value)
+
+
+def test_approved_sets_a_video_cannot_use_are_named_as_that_and_never_as_missing(world, monkeypatch):
+    """Review L1, and the wider protection of the deleted r4 F10 test: three approved sets whose unchecked pictures
+    could not be looked at were "No queued topic has an approved photo pool"."""
+    for tid in (A, B):
+        world.pictures(tid, 12, unchecked=12)
+        world.facts(tid)
+    world.pictures(C, 2)
+    monkeypatch.setattr("src.image_review.screen_unchecked", lambda *a, **k: 0)
+    coordinator = _run(world, monkeypatch, [], [])
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(None, dry_run=True)
+    text = str(said.value)
+    assert "These approved photo sets cannot make a video (Topic 1: approved" in text and "Topic 2" in text
+    assert "1 topic waits for pictures or proven facts (1 too few pictures)" in text and "no approved" not in text.lower()
+
+
+def test_duplicates_and_weak_pictures_never_make_the_nine(world):
+    """The wider protection of the deleted image-gate test: the same photo twice, or one judged off the subject."""
+    world.pictures(A, 12)
+    images = load_credits(world.assets / A)["images"]
+    for i in (9, 10, 11):
+        images[i]["vision_review"] = {"shows_topic": "no", "usable": True, "safe": True}
+    _edit(world, A, images=images)
+    assert ti.pictures(A).ready
+    (world.assets / A / images[8]["file"]).write_bytes((world.assets / A / images[0]["file"]).read_bytes())
+    seen = ti.pictures(A)
+    assert (seen.kind, seen.have) == (ti.SHORT, 8)
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

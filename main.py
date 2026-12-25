@@ -11438,11 +11438,50 @@ def main(argv=None) -> int:
             when = getattr(daily, "next_run_time", None)
             return bool(when) and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF
 
+        def start_waiting_daily() -> bool:
+            """The daily run that found another run still going starts when that one ends (rc92, operator: such a day
+            may not end without a new video in silence): asked at each run's end, at the start and in the 10-minute
+            reconcile, before the manual queue. Not once the day has its video; too late for its slot: that rings."""
+            from src import today
+            from src.control import queue_wait_reason
+            db = coordinator.db
+            due = today.waiting(db)
+            if due is None:
+                return False
+            now = datetime.now(due.tzinfo)
+            if now - due >= timedelta(days=1):   # left by a process that ended days ago
+                today.wait(db, None)
+                return False
+            if run_lock.locked() and (now <= today.start_until(db, due) or today.making(db, due)):
+                return False   # it waits on; one that is made today may still be the day's video
+            if today.made_on(db, due):   # the run it waited for made it
+                today.wait(db, None)
+                notifications.resolve(db, "daily-skipped")
+                return False
+            if now > today.start_until(db, due):
+                today.wait(db, None)
+                notifications.resolve(db, "daily-skipped")
+                if not is_paused(db):
+                    not_started(coordinator, "Daily run", "skipped: another run went on until it was too late for its "
+                                "slot.")
+                    say_no_video(db, bot, "Another run was still going when it was due, and went on until it was too "
+                                 "late for today's slot.")
+                return False
+            if queue_wait_reason(db) or daily_due_soon():
+                return False
+            scheduler.add_job(production_run, kwargs={"content_format": "dual", "waited": True})
+            return True
+
         def drain_manual_queue() -> None:
             """Starts the first manual run nothing holds, waiting behind the one that just ended (or, at startup, behind
             a restart, and in the 10-minute reconcile). It stays queued until its run takes the lock (F5); the queue
             waits while a release is installed (F8) and while the daily run is due within the hand-off window (F2); a
             batch's episode waits while paused, never blocking the versions behind it (item 6)."""
+            try:
+                if start_waiting_daily():
+                    return   # the manual ones go on when it ends
+            except Exception as e:  # noqa: BLE001 - it still waits; the next run's end, or 10 minutes, tries again
+                log.warning("The daily run that waits could not be started: %s", e)
             try:
                 queued = startable_manual_run(coordinator.db)
                 if not queued or run_lock.locked() or daily_due_soon():
@@ -11453,10 +11492,15 @@ def main(argv=None) -> int:
             scheduler.add_job(production_run, kwargs={"manual": True, **queued, "queued": True})
 
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
-                           resume: str | None = None, queued: bool = False, batch: bool = False):
+                           resume: str | None = None, queued: bool = False, batch: bool = False,
+                           waited: bool = False):
+            # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
+            from src import today
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
+                if waited:
+                    today.wait(coordinator.db, None)
                 not_started(coordinator, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
@@ -11468,20 +11512,32 @@ def main(argv=None) -> int:
             if acquired and queued and not remove_manual_run(coordinator.db, entry):
                 run_lock.release()   # started already by another drain, or cancelled meanwhile
                 return
-            if not acquired and queued:
+            if acquired and not manual:
+                if waited and today.waiting(coordinator.db) is None:
+                    run_lock.release()   # started already by another drain
+                    return
+                if today.waiting(coordinator.db):
+                    today.wait(coordinator.db, None)
+            if not acquired and (queued or waited):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
                     waiting = queue_manual_run(coordinator.db, entry)
                     log.info("A run is in progress; this manual run waits behind it (%d queued).", waiting)
                     return
-                log.warning("A run is already in progress; skipping.")
-                if not manual:   # QF-70: the daily run is never skipped silently
-                    not_started(coordinator, "Daily run", "skipped: another run was still in progress when it was "
-                                "due.")
-                    notifications.say(bot.notify, "⚠️ <b>No video today</b>\n\nAnother run was still going when it was "
-                                      "due. You can start one from Home when that run ends.",
-                                      group="info", key="daily-skipped", replace=True)
+                # QF-70: the daily run is never skipped silently; rc92: it waits for its turn (start_waiting_daily)
+                log.warning("A run is already in progress; the daily run waits for it.")
+                due = today.due_time(coordinator.db, time.time()) or datetime.now(UTC)
+                today.wait(coordinator.db, due)
+                try:
+                    from src.local_time import show
+                    until = show(today.start_until(coordinator.db, due).timestamp(), "%H:%M %Z")
+                except Exception as e:  # noqa: BLE001 - it waits all the same
+                    log.warning("How long the daily run can wait is not known: %s", e)
+                    until = "its slot"
+                notifications.say(bot.notify, "⏳ <b>Today's video waits</b>\n\nAnother run is still going. The daily "
+                                  f"run starts when that one ends, if that is before {until}. If not, a message rings.",
+                                  group="info", key="daily-skipped", replace=True)
                 return
             status, result = None, {}
             handed_off = daily_hand_off = False

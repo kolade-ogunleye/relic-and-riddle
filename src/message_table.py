@@ -61,11 +61,11 @@ TABLE = (
     Kind("voice-fallback-run:", NOTED, 0, "This video has the second voice", "the review"),
     Kind("voice-fallback", NOTED, 0, "The second voice does not answer; the first one works", "Status"),
     Kind("paused-skip", NOTED, 0, "No run, because everything is paused", "Home and Status"),
-    Kind("daily-skipped", WAITS, 19, "No video today: another run was still going", "Home and Status"),
+    Kind("daily-skipped", WAITS, 19, "Today's video waits: another run is still going", "Home and Status"),
     Kind("batch-stopped", WAITS, 16, "A batch ended or stopped (what stopped it rang by itself)", "Queue"),
     Kind("batch-next", NOTED, 0, "The next episode of the batch is queued", "Queue"),
     Kind("regenerating:", NOTED, 0, "The new version starts", "Progress"),
-    Kind("no-video", RINGS, 9, "No video: the bot was off or stopped before it began, or the daily run could not begin"),
+    Kind("no-video", RINGS, 9, "No video: the bot was off or stopped before it began, or the daily run could not begin, or its turn came too late"),
     # ---- topics and pictures
     Kind("cond:low-queue", RINGS, 9, "The queue is running empty; and, once more, none is ready"),
     Kind("commons-search-busy", WAITS, 16, "The daily run waits for Commons and tries again", "Home and Status"),

@@ -21,7 +21,11 @@ MADE = {"approved": "was approved", "scheduled": "was approved and booked", "pub
         "published": "went out", "simulated": "was approved; nothing is posted on a dry run",
         "publish_unknown": "was sent; look at Posting whether it went out", "rejected": "was made and you rejected it",
         "regenerate": "was made; you asked for a new version", "timeout": "was made; its review ran out of time"}
+MAKING = ("producing", "pending", "started")
 STOPPED = ("failed", "timed_out", "cancelled")
+
+
+WAITS_KEY = "daily-run-waits"   # the daily run (its time) that waits for the run before it; an older release ignores it
 
 
 class Today(NamedTuple):
@@ -40,6 +44,36 @@ def due_time(db, now: float) -> datetime | None:
     except (KeyError, TypeError, ValueError, AttributeError, ZoneInfoNotFoundError, sqlite3.Error):
         return None
     return at.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def waiting(db) -> datetime | None:
+    """The daily run that waits for the run still going, or None."""
+    try:
+        return datetime.fromisoformat(db.get_setting(WAITS_KEY) or "")
+    except (TypeError, ValueError, AttributeError, sqlite3.Error):
+        return None
+
+
+def wait(db, due: datetime | None) -> None:
+    """Keeps the daily run that waits, also over a restart; None: none waits."""
+    db.set_setting(WAITS_KEY, due.isoformat() if due else "")
+
+
+def start_until(db, due: datetime) -> datetime:
+    """How late a daily run may start and still make its slot: the slot it was for (the first free one after a run of
+    full length) or the end of its day, less a run of full length."""
+    from . import config, post_schedule
+    length = timedelta(seconds=config.run_deadline_limits()[0])
+    slot = post_schedule.next_reel_slot(due + length, post_schedule.booked_reel_days(
+        db.list_scheduled_posts(("pending",))))
+    end = (due + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(due, min(slot, end) - length)
+
+
+def making(db, due: datetime) -> bool:
+    """Whether a run of this daily run's day is being made."""
+    start = due.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return any(r["status"] in MAKING for r in runs_since(db, start))
 
 
 def missed_between(db, since: float, until: float) -> datetime | None:
@@ -67,9 +101,9 @@ def made_on(db, due: datetime) -> bool:
 def missed_start(db, since: float, until: float) -> datetime | None:
     """The last daily run that got lost while the bot was off (`since` to `until`), or None. Lost: it was due with the
     bot off, or shortly before it went off, and there is neither a run begun since nor a start on record that was
-    refused (each of those has its own message), nor another video of that day."""
+    refused (each of those has its own message), nor another video of that day, nor does it still wait for its turn."""
     due = missed_between(db, since - PREPARING.total_seconds(), until)
-    if due is None or began_since(db, due.timestamp()) or refused_since(db, due.timestamp()) or made_on(db, due):
+    if due is None or waiting(db) or began_since(db, due.timestamp()) or refused_since(db, due.timestamp()) or made_on(db, due):
         return None
     return due
 
@@ -131,10 +165,12 @@ def video(db, now: float | None = None) -> Today:
     made = next((r for r in runs if r["status"] in MADE), None)
     if made:
         return Today(True, f"Today: {name(made)} {MADE[made['status']]}", "✅")
-    making = next((r for r in runs if r["status"] in ("producing", "pending", "started")), None)
+    making = next((r for r in runs if r["status"] in MAKING), None)
     if making:
         return Today(True, f"Today: {name(making)} is being made", "⏳")
     due = due_time(db, now)
+    if waiting(db) and not is_paused(db):
+        return Today(True, "Today's video waits for the run that is still going", "⏳")
     if is_paused(db):
         return Today(False, "<b>No video today.</b> Everything is paused.", "⏸", "Everything is paused.")
     stopped = next((r for r in runs if r["status"] in STOPPED), None)

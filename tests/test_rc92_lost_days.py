@@ -98,3 +98,73 @@ def test_a_pause_during_the_wait_is_the_operators_own(day, monkeypatch):
     daemon = day.start(lambda captured: monkeypatch.setattr(main, "is_paused", lambda db: True) or {"status": "paused"})
     daemon.run(content_format="dual")
     assert not notes.has_key(day.db, "no-video")
+
+
+# ------------------------------------------------------------------ B5: another run was still going
+def _blocked(day, made=None, status="scheduled"):
+    """The daily run comes while another one runs; that one then ends. The daemon, its new jobs."""
+    def during(captured):
+        if not day.daemon.blocked:
+            day.daemon.blocked = True
+            day.daemon.run(content_format="dual")            # 07:00, the lock is held
+            assert "Today's video waits" in today.line(day.db)
+            assert not notes.pending_pushes(day.db)           # quiet: it still comes
+            if made:
+                _run(day.db, "other", status, made=made)
+        return {"status": "simulated", "run_id": "other"}
+    daemon = day.start(during)
+    daemon.blocked = False
+    daemon.run(manual=True)
+    return daemon
+
+
+def test_the_daily_run_starts_when_the_other_one_ends(day):
+    daemon = _blocked(day)
+    assert daemon.started() == [{"content_format": "dual", "waited": True}]
+    control.queue_manual_run(day.db, {"content_format": "reel"})
+    daemon.run(**daemon.started()[0])
+    assert today.waiting(day.db) is None                      # it had its turn
+    assert daemon.started()[1:] == [{"manual": True, "content_format": "reel", "extra": None, "resume": None,
+                                     "queued": True}]         # then the manual one
+    daemon.jobs.clear()
+    daemon.run(content_format="dual", waited=True)            # a second start of the same wait does nothing
+    assert daemon.started() == []
+
+
+def test_the_other_run_made_the_days_video(day):
+    daemon = _blocked(day, made=NOW - timedelta(minutes=10))
+    assert daemon.started() == [] and today.waiting(day.db) is None and not notes.has_key(day.db, "no-video")
+
+
+def test_a_new_version_of_an_older_video_is_not_the_days_video(day):
+    assert _blocked(day, made=NOW - timedelta(days=1, minutes=10)).started()
+
+
+def test_too_late_for_its_slot_rings(day):
+    day.until = NOW - timedelta(minutes=1)
+    daemon = _blocked(day)
+    assert daemon.started() == [] and "too late" in _rang(day.db, "no-video")["body"]
+    assert today.waiting(day.db) is None and not notes.has_open(day.db, "daily-skipped")
+    assert "too late" in today.refused_since(day.db, NOW.timestamp() - 60)
+
+
+def test_a_wait_outlives_a_restart(day):
+    today.wait(day.db, NOW - timedelta(minutes=10))
+    daemon = day.start(None)
+    daemon.jobs.clear()
+    daemon.run(manual=True)                                   # any run's end, the start, or the 10-minute reconcile
+    assert daemon.started()[0]["waited"] is True
+    today.wait(day.db, NOW - timedelta(days=3))               # left behind by a release that did not know it
+    daemon.jobs.clear()
+    daemon.run(manual=True)
+    assert daemon.started() == [] and today.waiting(day.db) is None and not notes.has_key(day.db, "no-video")
+
+
+def test_how_late_it_may_start(db, monkeypatch):
+    """The slot it was for less a run of full length; the other times of the timetable, never into the next day."""
+    monkeypatch.setattr(config, "POST_TIMEZONE", "UTC")
+    monkeypatch.setattr(config, "run_deadline_limits", lambda *a: (3 * 3600.0, 4 * 3600.0))
+    due = datetime(2026, 12, 28, 7, 0, tzinfo=UTC)
+    for times, hour in ((["19:00"], 16), (["12:00"], 9), (["09:00"], 21), (["05:00"], 21)):
+        monkeypatch.setattr(config, "REEL_POST_TIMES", times)
+        assert today.start_until(db, due) == due.replace(hour=hour)

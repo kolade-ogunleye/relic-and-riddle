@@ -63,7 +63,7 @@
   },
   "scripts/fetch_commons_images.py": {
    "E402": 4,
-   "E501": 3,
+   "E501": 2,
    "UP045": 2
   },
   "scripts/fetch_geodata.py": {

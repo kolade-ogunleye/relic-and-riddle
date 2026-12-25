@@ -113,6 +113,9 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     is still short of `target_images` (rc92: it was asked beside every Commons search, in both passes, at a second or
     more for each object, and none of its pictures from the last 17 fetches is in a set).
 
+    A Commons request that fails (a 429, no answer) does not cost the set The Met's pictures: they are asked for and
+    saved, and then the error is raised.
+
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
     per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log).
@@ -124,6 +127,7 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     mode = {}
     if max_downloads is not None:
         mode["downloads"] = {"left": max_downloads, "made": 0}
+    museums = None
     try:
         with fetch_session(topic["id"]) as museums:
             count = _fetch_pass(topic, spec, False, target_images, assets_dir, more=allow_sa, **mode)
@@ -132,9 +136,9 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
                     count = _fetch_pass(topic, spec, True, target_images, assets_dir, **mode)
                 except PoolBusy:   # the first pass searched: a made search, never one the busy pool stopped
                     print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
-        if museums.counts:
-            print(f"  {museums.summary()}")
     finally:
+        if museums and museums.counts:
+            print(f"  {museums.summary()}")
         if "downloads" in mode:
             print(f"{commons.DOWNLOADS_LINE}{mode['downloads']['made']}")
     return count
@@ -319,53 +323,60 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             added += 1
 
     searches = [*sorted(missing_essential), *queries]
-    ranked_lists = []
-    for q in searches:
-        checkpoint()
-        ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
-    admit(ranked_lists)
+    commons_error = None
+    try:
+        ranked_lists = []
+        for q in searches:
+            checkpoint()
+            found = list(candidates(query_pages(q), keywords, allow_sa, **candidate_options))
+            ranked_lists.append(best_first(found, keywords, place))
+        admit(ranked_lists)
 
-    # 2. Category fallback shares the beat search's namesake and place guards.
-    if len(images) < target_images and not capped():
-        from src.commons import topic_anchor
-        anchor = topic_anchor(topic, photos=images, aliases=spec["queries"], subject_anchor=subject_anchor,
-                              category_search=find_categories)
-        cats = [anchor["name"]] if anchor and anchor.get("kind") == "category" else []
-        for cat in cats:
-            from src.photo_queries import quoted
-            cat_clean = cat.removeprefix("Category:").strip()
-            cat_q = f"incategory:{quoted(cat_clean)}"
-            for cand in best_first(list(candidates(search(cat_q), keywords, allow_sa, **candidate_options)), keywords, place):
-                checkpoint()
-                if len(images) >= target_images or capped():
-                    break
-                if cand["relevance"] <= 0 or namesake(cand):
-                    continue
-                if cand["title"] in have:
-                    continue
-                n = 1
-                while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
-                    n += 1
-                dest = topic_dir / f"{n:02d}_commons.png"
-                try:
-                    dest = fetch_picture(cand, dest)
-                    if not diverse_candidate(cand, dest):
+        # 2. Category fallback shares the beat search's namesake and place guards.
+        if len(images) < target_images and not capped():
+            from src.commons import topic_anchor
+            anchor = topic_anchor(topic, photos=images, aliases=spec["queries"], subject_anchor=subject_anchor,
+                                  category_search=find_categories)
+            cats = [anchor["name"]] if anchor and anchor.get("kind") == "category" else []
+            for cat in cats:
+                from src.photo_queries import quoted
+                cat_clean = cat.removeprefix("Category:").strip()
+                cat_q = f"incategory:{quoted(cat_clean)}"
+                found = list(candidates(search(cat_q), keywords, allow_sa, **candidate_options))
+                for cand in best_first(found, keywords, place):
+                    checkpoint()
+                    if len(images) >= target_images or capped():
+                        break
+                    if cand["relevance"] <= 0 or namesake(cand):
                         continue
-                except Exception:
-                    continue
-                cand["file"] = dest.name
-                images.append(cand)
-                credits["reviewed"] = False
-                save_credits(topic_dir, credits)
-                have.add(cand["title"])
-                added += 1
-            if len(images) >= target_images:
-                break
+                    if cand["title"] in have:
+                        continue
+                    n = 1
+                    while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
+                        n += 1
+                    dest = topic_dir / f"{n:02d}_commons.png"
+                    try:
+                        dest = fetch_picture(cand, dest)
+                        if not diverse_candidate(cand, dest):
+                            continue
+                    except Exception:
+                        continue
+                    cand["file"] = dest.name
+                    images.append(cand)
+                    credits["reviewed"] = False
+                    save_credits(topic_dir, credits)
+                    have.add(cand["title"])
+                    added += 1
+                if len(images) >= target_images:
+                    break
+    except requests.RequestException as e:   # a 429 or no answer: raised again below, once The Met was asked and the set
+        commons_error = e                    # saved. Commons is asked nothing more here (commons._get keeps its hold)
 
     # 3. The Met, for what Commons left short (fetch_topic): the hand-written searches, not the Wikidata identity ones,
     # inside the topic's fetch session: once it fails it is not asked again in this fetch.
     still_missing = missing_essential - {record.get("title") for record in images}
     short = len(images) < target_images
+    more = more and commons_error is None   # no other Commons pass follows a failed one
     if spec.get("museums", True) and museum_keywords and not capped() and (still_missing or (short and not more)):
         from src.museum_sources import fetch_session, search_all
         ranked_lists = []
@@ -395,6 +406,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
 
     status = "ok, needs review" if len(images) >= MIN_SCENE_IMAGES else f"SHORT (need {MIN_SCENE_IMAGES})"
     print(f"  {topic['id']}: {len(images)} images, +{added} new [{status}]")
+    if commons_error is not None:   # the exit code and the 429 hold are as if it had not been caught
+        raise commons_error
     return len(images)
 
 

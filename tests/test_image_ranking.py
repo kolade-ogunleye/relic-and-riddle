@@ -1,6 +1,12 @@
 """Fetched photos are the best the source has, not the first it returns: Commons' own grades
 (Featured > Quality > Valued) then resolution, alternating across shot queries; and fallback
 sources obey the same licence rules."""
+import contextlib
+import io
+
+import pytest
+import requests
+
 from scripts import fetch_commons_images as fetch
 from src import commons
 
@@ -143,9 +149,10 @@ def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path)
 
 
 # ------------------------------------------------------------------ rc92: The Met, for what Commons leaves short
-def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, essential=None, name="t"):
+def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, essential=None, name="t", fail=None):
     """A fetch over `open_photos` CC BY and `sa_photos` CC BY-SA photos on Commons and `met` objects at The Met for each
-    search it is asked. Returns (titles in the set, the searches The Met was asked, in order with Commons' own)."""
+    search it is asked. Returns (titles in the set, the searches The Met was asked, in order with Commons' own).
+    `fail`: (n, error), Commons' n-th search raises it and so does every later one; the fetch must raise it too."""
     import json
 
     from src import config
@@ -154,7 +161,13 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
     for share_alike in pages[open_photos:]:
         share_alike["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-SA 4.0"
     asked = []
-    monkeypatch.setattr(fetch, "search", lambda q, **k: asked.append(("commons", q)) or pages)
+
+    def search(q, **k):
+        asked.append(("commons", q))
+        if fail and sum(who == "commons" for who, _ in asked) >= fail[0]:
+            raise fail[1]
+        return pages
+    monkeypatch.setattr(fetch, "search", search)
     monkeypatch.setattr(fetch, "search_graded", lambda q, **k: [])
     monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
     monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: asked.append(("met", q)) or [
@@ -171,8 +184,9 @@ def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, ess
             "exclude": ["boatman"]}
     if essential:
         spec["essential_images"] = {essential: "the only picture of it"}
-    fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, allow_sa=True, target_images=target,
-                      assets_dir=tmp_path)
+    with pytest.raises(type(fail[1])) if fail else contextlib.nullcontext():
+        fetch.fetch_topic({"id": name, "title": "Zhang Heng"}, spec, allow_sa=True, target_images=target,
+                          assets_dir=tmp_path)
     images = json.loads((tmp_path / name / "credits.json").read_text(encoding="utf-8"))["images"]
     return [i["title"] for i in images], asked
 
@@ -201,3 +215,55 @@ def test_a_full_set_asks_the_met_only_for_an_essential_picture_it_lacks(monkeypa
     essential = "Seismoscope of Zhang Heng, the original"
     titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=3, sa_photos=0, target=3, met=0, essential=essential)
     assert len(titles) == 3 and [q for name, q in asked if name == "met"] == [essential]
+
+
+@pytest.mark.parametrize("error", [commons.RateLimited("HTTP 429"), requests.ConnectionError("no route")])
+@pytest.mark.parametrize("at", [1, 2, 3, 4])
+def test_a_commons_error_never_costs_a_set_the_mets_pictures(monkeypatch, tmp_path, capsys, error, at):
+    """Review of rc92, finding 1: a 429 or a lost connection in Commons' search, its category search or its CC BY-SA
+    pass ended the fetch before The Met was asked (5 pictures became 0 or 2). The error is still the fetch's."""
+    titles, asked = _met_fetch(monkeypatch, tmp_path, open_photos=2, sa_photos=0, target=6, met=1, fail=(at, error))
+    assert len(titles) == (2 if at < 3 else 4) and sum("The Met" in t for t in titles) == 2
+    assert sum(who == "commons" for who, _ in asked) == at            # nothing more is asked of Commons after it
+    assert "new [" in capsys.readouterr().out                         # the pass was finished: saved and told
+
+
+def test_a_refused_picture_download_then_category_search_still_reaches_the_met(monkeypatch, tmp_path):
+    """The hold itself, through the real client: Commons refuses a picture (429), its category search is then held, no
+    further request goes to a Wikimedia host, and The Met fills the set."""
+    import json
+    sent = []
+
+    def get(url, params=None, **kwargs):
+        sent.append(url.split("/")[2])
+        refused = requests.Response()
+        refused.status_code, refused.url = 429, url
+        refused.headers["Retry-After"], refused.raw = "3600", io.BytesIO()
+        return refused
+    monkeypatch.setattr(commons.requests, "get", get)
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    monkeypatch.setattr(commons, "_held_until", {})
+    monkeypatch.setattr(commons, "_shared_hold_ends", lambda: "held" if commons._held_until else None)
+    pages = [page(f"Zhang Heng seismoscope {i}", 3000, 2500) for i in range(3)]
+    for i, photo in enumerate(pages):
+        photo["imageinfo"][0]["url"] = f"https://upload.wikimedia.org/{i}.jpg"
+    monkeypatch.setattr(fetch, "search", lambda q, **k: (
+        pages if q == "Zhang Heng" else commons._get(commons.API).json()))
+    monkeypatch.setattr(fetch, "search_graded", lambda q, **k: [])
+    monkeypatch.setattr("src.commons.topic_anchor", lambda *a, **k: {"kind": "category", "name": "Zhang Heng"})
+    real = fetch.download_jpeg
+    monkeypatch.setattr(fetch, "download_jpeg", lambda url, dest, **k: (
+        _downloaded(url, dest) if "metmuseum" in url else real(url, dest, **k)))
+    monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: [
+        {"title": f"Seismoscope of Zhang Heng (The Met {i})", "description": "", "categories": [], "license": "CC0",
+         "download_url": f"https://images.metmuseum.org/{i}.jpg", "provider": "met"} for i in range(4)])
+    monkeypatch.setattr("src.photo_pool.duplicate_of", lambda cand, images: None)
+    monkeypatch.setattr("src.photo_pool.deduplicated", lambda images: (images, []))
+    monkeypatch.setattr("src.photo_pool.author_quota_applies", lambda target: False)
+    monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
+    with pytest.raises(commons.RateLimited):
+        fetch.fetch_topic({"id": "h", "title": "Zhang Heng"}, {"queries": ["Zhang Heng"], "keywords": ["zhang heng"],
+                          "exclude": ["boatman"]}, allow_sa=False, target_images=4, assets_dir=tmp_path)
+    images = json.loads((tmp_path / "h" / "credits.json").read_text(encoding="utf-8"))["images"]
+    assert len(images) == 4 and all(i["provider"] == "met" for i in images)
+    assert sent == ["upload.wikimedia.org"]                           # one request met the 429; none after it

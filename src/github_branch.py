@@ -33,6 +33,7 @@ from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import requests
+from requests.auth import AuthBase
 
 HOST = "api.github.com"
 API_VERSION = "2026-03-10"                    # GitHub keeps a version for 24 months after the next one; then HTTP 410
@@ -120,7 +121,7 @@ def _checked_token(token: str) -> str:
     return token
 
 
-class _Bearer(requests.auth.AuthBase):
+class _Bearer(AuthBase):
     """The token as the request's own sign-in: a header alone would give way to a .netrc of this machine."""
 
     def __init__(self, token: str) -> None:

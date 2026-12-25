@@ -42,6 +42,7 @@ def world(db, tmp_path, monkeypatch):
         monkeypatch.setattr(module, "ASSETS_DIR", assets)
     monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
     monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "documentary_step_fits", lambda seconds, now=None: True)   # the night, whatever the clock
     monkeypatch.setattr(ap, "_fetch_rate_limited", False)
     monkeypatch.setattr(ap, "_search_rests_until", None)
     monkeypatch.setattr(commons, "_search_rests_until", {})
@@ -295,7 +296,7 @@ def test_bumped_then_near_anniversary_then_never_searched_then_the_oldest(world,
     for tid, at in (("t0", old), ("t1", older), ("t5", old)):
         _edit(world, tid, images=[], pool_fetched_at=at)
     topics[5]["priority"] = 3
-    monkeypatch.setattr("src.anniversaries.upcoming", lambda t, day, lead: [1] if t["id"] == "t3" else [])
+    monkeypatch.setattr("src.anniversaries.upcoming", lambda t, day, lead: [{"days": 1}] if t["id"] == "t3" else [])
     assert [t["id"] for t in ti.due_for_search(topics, now=NOW)] == ["t5", "t3", "t2", "t4", "t1", "t0"]
 
 

@@ -1,5 +1,5 @@
 {
-  "total": 39,
+  "total": 83,
   "topics": [
     {
       "id": "derinkuyu_underground_city",
@@ -1770,6 +1770,2469 @@
       "sensitivity": [
         "Living Indigenous and sacred heritage"
       ]
+    },
+    {
+      "id": "great_pyramid_big_void",
+      "title": "The Great Pyramid: The Big Void",
+      "sub_theme": "Hidden Chambers",
+      "hook": "What did cosmic rays find above the Great Pyramid's Grand Gallery?",
+      "location": {
+        "name": "Great Pyramid of Giza",
+        "city": "Giza",
+        "region": "Giza Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "The void above the Grand Gallery is at least 30 metres long.",
+        "Three separate teams detected it in 2017 with muons, particles made by cosmic rays that pass through stone.",
+        "It was first seen on films placed in the Queen's Chamber and then confirmed by detectors outside the pyramid.",
+        "The team cannot say what purpose the space has, or whether anything is inside."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#GreatPyramid",
+        "#AncientEgypt",
+        "#CosmicRays",
+        "#UnsolvedHistory"
+      ],
+      "sources": [
+        {
+          "title": "CEA: a new structure inside the Pyramid of Cheops",
+          "url": "https://cea.fr/drf/english/Pages/News/Scientific-results/2017/ScanPyramids-collaboration-discovery-of-an-internal-structure-within-the-Pyramid-of-Cheops.aspx"
+        },
+        {
+          "title": "PBS NewsHour: cosmic rays and a hidden void",
+          "url": "https://www.pbs.org/newshour/science/how-cosmic-rays-spotted-a-hidden-void-within-the-great-pyramid-and-why-we-still-dont-know-whats-inside"
+        },
+        {
+          "title": "Nature 552 (2017): the discovery paper",
+          "url": "https://doi.org/10.1038/nature24647"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "liberty_bell_crack",
+      "title": "The Liberty Bell: The Crack",
+      "sub_theme": "National Symbols",
+      "hook": "What silenced the Liberty Bell, if not its famous wide gap?",
+      "location": {
+        "name": "Liberty Bell",
+        "city": "Philadelphia",
+        "region": "Pennsylvania",
+        "country": "United States"
+      },
+      "key_facts": [
+        "The wide gap is a repair: in 1846 metal workers widened a thin crack to stop it spreading and restore the tone.",
+        "More than 40 drill bit marks can still be seen in the gap.",
+        "The repair failed: a second crack, running up through the word \"Liberty\", silenced the bell.",
+        "No one recorded when or why the bell first cracked.",
+        "The bell weighed 2,080 pounds when it was ordered."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#LibertyBell",
+        "#Philadelphia",
+        "#AmericanHistory",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "National Park Service: Liberty Bell stories",
+          "url": "https://www.nps.gov/inde/learn/historyculture/stories-libertybell.htm"
+        },
+        {
+          "title": "Independence Hall Association: Liberty Bell facts",
+          "url": "https://www.ushistory.org/libertybell/facts.html"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "declaration_handprint",
+      "title": "The Declaration of 1776: The Handprint",
+      "sub_theme": "Document Detective",
+      "hook": "Whose hand left a print on the Declaration of Independence?",
+      "location": {
+        "name": "National Archives",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "The handprint in the lower left corner was first noted in 1940.",
+        "It is not present in a photograph taken in 1903.",
+        "How it got there, when, and by whom has not been solved.",
+        "Conservators in 1942 made no attempt to reduce the print, which was engrained in the parchment.",
+        "The parchment measures about 29½ by 24 inches."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#DeclarationOfIndependence",
+        "#NationalArchives",
+        "#AmericanHistory",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "National Archives, Prologue: the condition of the Declaration",
+          "url": "https://www.archives.gov/publications/prologue/2016/fall/declaration"
+        },
+        {
+          "title": "HISTORY: the first printed Declaration",
+          "url": "https://www.history.com/articles/declaration-independence-printed"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "great_wall_moon_myth",
+      "title": "The Great Wall: The View from Space",
+      "sub_theme": "Myth Put to the Test",
+      "hook": "Is the Great Wall of China really visible from the Moon?",
+      "location": {
+        "name": "Great Wall of China",
+        "city": "",
+        "region": "",
+        "country": "China"
+      },
+      "key_facts": [
+        "In 1754 the English scholar William Stukeley wrote that the Chinese wall \"may be discerned at the Moon\".",
+        "In 1932 a Ripley cartoon called it the only work of man visible to the human eye from the Moon.",
+        "Apollo astronauts reported seeing no human structure from the Moon.",
+        "From Earth orbit the wall is difficult or impossible to see without a powerful lens.",
+        "In 2004 astronaut Leroy Chiao photographed sections of it from the International Space Station."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#GreatWall",
+        "#SpaceHistory",
+        "#MythBusting",
+        "#China"
+      ],
+      "sources": [
+        {
+          "title": "NASA: the Great Wall from the Space Station",
+          "url": "https://www.nasa.gov/image-article/great-wall/"
+        },
+        {
+          "title": "Scientific American: is the Great Wall visible from space?",
+          "url": "https://www.scientificamerican.com/article/is-chinas-great-wall-visible-from-space/"
+        },
+        {
+          "title": "BBC Sky at Night Magazine: the Great Wall from space",
+          "url": "https://www.skyatnightmagazine.com/space-science/can-you-see-great-wall-china-from-space"
+        }
+      ],
+      "region_group": "East Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "how_tutankhamun_died",
+      "title": "Tutankhamun: How He Died",
+      "sub_theme": "Ancient Medicine",
+      "hook": "Was it malaria, a broken leg or something else that killed Tutankhamun?",
+      "location": {
+        "name": "Valley of the Kings",
+        "city": "Luxor",
+        "region": "Luxor Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "The cause of Tutankhamun's death is still unknown.",
+        "He died in the ninth year of his reign, around 1324 BC, at about 19.",
+        "A 2010 study found signs of malaria and of a bone disease, and took the two together as the most likely cause.",
+        "The same study added that a sudden leg fracture could have made the malaria deadly.",
+        "A later paper points to sickle cell disease, and to a leg injury that ruptured his spleen.",
+        "Howard Carter found his intact tomb in the Valley of the Kings in 1922."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#Tutankhamun",
+        "#AncientEgypt",
+        "#HistoryMystery",
+        "#ValleyOfTheKings"
+      ],
+      "sources": [
+        {
+          "title": "ScienceDaily, from the JAMA journals: the 2010 study",
+          "url": "https://www.sciencedaily.com/releases/2010/02/100216163332.htm"
+        },
+        {
+          "title": "National Geographic: the DNA study",
+          "url": "https://www.nationalgeographic.com/culture/article/100217-health-king-tut-bone-malaria-dna-tutankhamun"
+        },
+        {
+          "title": "Israel Medical Association Journal: a combined cause",
+          "url": "https://www.ima.org.il/MedicineIMAJ/Article.aspx?aId=6418"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [
+        "Human remains and the death of a young person"
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "why_endurance_sank",
+      "title": "Shackleton's Ship Endurance: Why She Sank",
+      "sub_theme": "Polar Expedition",
+      "hook": "Did Shackleton know his ship was weak before the ice crushed her?",
+      "location": {
+        "name": "Weddell Sea",
+        "city": "",
+        "region": "Weddell Sea",
+        "country": "Antarctica"
+      },
+      "key_facts": [
+        "Before sailing, Shackleton wrote to his wife that Endurance was not as strong as his old ship Nimrod.",
+        "In the same letter he still thought that she would \"go through ice all right\".",
+        "Endurance was caught by the ice in January 1915 and sank on 21 November 1915.",
+        "A 2025 study blames the crushed hull and the torn keel: her engine room had no beams against the ice.",
+        "The usual explanation, repeated by the historian of the wreck Mensun Bound in 2022, is that the ice tore away the rudder."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Endurance",
+        "#Shackleton",
+        "#Antarctica",
+        "#Shipwreck"
+      ],
+      "sources": [
+        {
+          "title": "Polar Record (Cambridge): Why did Endurance sink?",
+          "url": "https://www.cambridge.org/core/journals/polar-record/article/why-did-endurance-sink/6CC2C2D56087035A94DEB50930B81980"
+        },
+        {
+          "title": "Aalto University: the real reasons Endurance sank",
+          "url": "https://www.aalto.fi/en/news/the-real-reasons-endurance-sank-study-finds-shackleton-knew-of-ships-shortcomings"
+        },
+        {
+          "title": "NPR: Endurance not as strong as believed",
+          "url": "https://www.npr.org/2025/10/08/nx-s1-5564788/antarctica-ernest-shackleton-ship-endurance-research-south-pole"
+        }
+      ],
+      "region_group": "Antarctica",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "dollar_bill_eye",
+      "title": "The Dollar Bill: The Eye on the Pyramid",
+      "sub_theme": "Hidden Symbols",
+      "hook": "Who put a pyramid and an eye on America's Great Seal?",
+      "location": {
+        "name": "Great Seal of the United States",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "The first committee's artist, Pierre Eugène du Simitière, suggested the Eye of Providence in 1776.",
+        "In 1782 the lawyer William Barton combined that eye with a pyramid of 13 steps.",
+        "Charles Thomson kept both in the design Congress adopted on 20 June 1782.",
+        "Thomson wrote that the pyramid signifies strength and duration.",
+        "The seal first appeared on the one-dollar bill in the series of 1935."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#GreatSeal",
+        "#DollarBill",
+        "#HiddenSymbols",
+        "#AmericanHistory"
+      ],
+      "sources": [
+        {
+          "title": "U.S. Department of State: The Great Seal of the United States",
+          "url": "https://diplomacy.state.gov/wp-content/uploads/2022/10/Great-Seal-PDF.pdf"
+        },
+        {
+          "title": "Federal Reserve Bank of Philadelphia: Symbols on American Money",
+          "url": "https://www.philadelphiafed.org/-/media/frbp/assets/institutional/education/publications/symbols-on-american-money.pdf"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "iron_maiden_nuremberg",
+      "title": "The Iron Maiden",
+      "sub_theme": "Medieval Myth",
+      "hook": "Was the spiked cabinet of Nuremberg ever a medieval torture device?",
+      "location": {
+        "name": "Nuremberg",
+        "city": "Nuremberg",
+        "region": "Bavaria",
+        "country": "Germany"
+      },
+      "key_facts": [
+        "The story of an execution in it in 1515 was first published by Johann Philipp Siebenkees in 1793.",
+        "Historians have found no other record from the time of that execution.",
+        "Rothenburg's crime museum says that the nails of its Iron Maiden were added later and that it was not used for torture.",
+        "Bram Stoker's 1893 story \"The Squaw\" helped make the Nuremberg cabinet world famous.",
+        "The Nuremberg example was destroyed in the Second World War."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#IronMaiden",
+        "#MedievalMyths",
+        "#MythBusting",
+        "#Nuremberg"
+      ],
+      "sources": [
+        {
+          "title": "Rothenburg ob der Tauber: Medieval Crime Museum",
+          "url": "https://www.rothenburg.de/en/entdecken/museen/mittelalterliches-kriminalmuseum"
+        },
+        {
+          "title": "Austrian Ministry of the Interior magazine: the Rothenburg collection",
+          "url": "https://www.bmi.gv.at/magazinfiles/2025/11_12/17_deutschland.pdf"
+        },
+        {
+          "title": "Medievalists.net: why medieval torture devices are not medieval",
+          "url": "https://www.medievalists.net/2016/03/WHY-MEDIEVAL-TORTURE-DEVICES-ARE-NOT-MEDIEVAL/"
+        },
+        {
+          "title": "Sky HISTORY: the Iron Maiden",
+          "url": "https://www.history.co.uk/articles/the-iron-maiden-medieval-torture-device-or-modern-myth"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "Torture and execution"
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "t_rex_tiny_arms",
+      "title": "T. rex: The Tiny Arms",
+      "sub_theme": "Fossil Riddle",
+      "hook": "Why did Tyrannosaurus rex have such tiny arms?",
+      "location": {
+        "name": "Montana",
+        "city": "",
+        "region": "Montana",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Nobody knows for sure: the question has puzzled scientists for more than a century.",
+        "A 2026 study of meat-eating dinosaurs links shorter arms to stronger skulls; its authors think the head took over the attack.",
+        "Another idea is that short arms were less at risk of a bite when several animals fed together.",
+        "Tyrannosaurus rex could measure 45 feet from snout to tail, but its arms were only about 3 feet long.",
+        "Its arms were about 30 percent of the length of its legs; in people it is about 66 percent."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#TRex",
+        "#Dinosaurs",
+        "#Fossils",
+        "#ScienceMystery"
+      ],
+      "sources": [
+        {
+          "title": "University of Cambridge: why meat-eating dinosaurs evolved tiny arms",
+          "url": "https://www.cam.ac.uk/research/news/why-meat-eating-dinosaurs-like-t-rex-evolved-tiny-arms"
+        },
+        {
+          "title": "UC Berkeley News: T. rex's short arms",
+          "url": "https://news.berkeley.edu/2022/04/04/t-rexs-short-arms-may-have-lowered-risk-of-bites-during-feeding-frenzies"
+        },
+        {
+          "title": "Binghamton University: why did T. rex have such short arms?",
+          "url": "https://www.binghamton.edu/news/story/6245/why-did-tyrannosaurus-rex-have-such-short-arms-a-binghamton-paleontologist-explains"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "franklin_basement_bones",
+      "title": "Franklin's House: The Bones in the Basement",
+      "sub_theme": "Historical Forensics",
+      "hook": "Why were human bones buried under Benjamin Franklin's home in London?",
+      "location": {
+        "name": "Benjamin Franklin House",
+        "city": "London",
+        "region": "England",
+        "country": "United Kingdom"
+      },
+      "key_facts": [
+        "More than 1,200 pieces of bone were found in a pit one metre wide and one metre deep.",
+        "The human bones come from at least 15 people and carry marks of surgical instruments.",
+        "They are the remnants of an anatomy school that William Hewson, the son-in-law of Franklin's landlady, ran in the house.",
+        "Turtle bones and mercury from the pit match an experiment Hewson showed the Royal Society in 1770.",
+        "Hewson died in 1774, aged 34, of an infection caught during a dissection."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#BenjaminFranklin",
+        "#LondonHistory",
+        "#HistoryMystery",
+        "#MedicalHistory"
+      ],
+      "sources": [
+        {
+          "title": "Benjamin Franklin House: Craven Street bones",
+          "url": "https://benjaminfranklinhouse.org/the-house-benjamin-franklin/craven-street-bones/"
+        },
+        {
+          "title": "PBS Secrets of the Dead: Hewson and the Craven Street bones",
+          "url": "https://www.pbs.org/wnet/secrets/ben-franklins-bones-william-hewsons-experiments-craven-street-bones/2065/"
+        },
+        {
+          "title": "Smithsonian Magazine: the skeletons in Franklin's basement",
+          "url": "https://www.smithsonianmag.com/smart-news/why-was-benjamin-franklins-basement-filled-with-skeletons-524521/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "Human remains"
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "cleopatra_coins",
+      "title": "Cleopatra's Coins: Her Own Face",
+      "sub_theme": "Ancient Portraits",
+      "hook": "Why does Cleopatra look so unlike the legend on her own coins?",
+      "location": {
+        "name": "Alexandria",
+        "city": "Alexandria",
+        "region": "Alexandria Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "One scholar suggests that these portraits stress strength because she wanted to appear as Antony's equal.",
+        "Her coins vary in quality but always show strong features, with a marked nose.",
+        "The coins issued with Mark Antony in the last five or six years of her reign show the strongest profile.",
+        "Plutarch wrote that her beauty was not beyond compare, but that her presence was irresistible.",
+        "Another ancient writer, Dio, did call her a woman of surpassing beauty."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Cleopatra",
+        "#AncientCoins",
+        "#AncientEgypt",
+        "#WomenInHistory"
+      ],
+      "sources": [
+        {
+          "title": "University of Waterloo, Labyrinth: was Cleopatra beautiful?",
+          "url": "https://uwlabyrinth.uwaterloo.ca/labyrinth_archives/labyrinth_-_was_cleopatra_beautiful.pdf"
+        },
+        {
+          "title": "University of Colorado Boulder: silver tetradrachm of 36 BC",
+          "url": "https://www.colorado.edu/project/expressionsofidentity/silver-tetradrachm-alexandria-36-bce"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "herculaneum_scrolls",
+      "title": "The Herculaneum Scrolls: Burned and Unopened",
+      "sub_theme": "Lost Library",
+      "hook": "What is written in the burned scrolls that nobody has opened?",
+      "location": {
+        "name": "Herculaneum",
+        "city": "Ercolano",
+        "region": "Campania",
+        "country": "Italy"
+      },
+      "key_facts": [
+        "More than 600 of the scrolls remain unopened.",
+        "They come from a library buried by Vesuvius and found in a villa in the eighteenth century.",
+        "X-ray scans and artificial intelligence now read ink inside a closed scroll.",
+        "In 2026 the surviving part of one scroll was read without unrolling it: about 20 columns by an unknown author.",
+        "Most of the works read so far are by the Greek philosopher Philodemus."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Herculaneum",
+        "#Vesuvius",
+        "#LostLibrary",
+        "#AncientScrolls"
+      ],
+      "sources": [
+        {
+          "title": "University of Kentucky: the day the Herculaneum scrolls began speaking again",
+          "url": "https://research.uky.edu/news/day-herculaneum-scrolls-began-speaking-again"
+        },
+        {
+          "title": "Archaeology Magazine: a carbonized scroll virtually unwrapped",
+          "url": "https://archaeology.org/news/2026/06/29/entire-carbonized-herculaneum-scroll-virtually-unwrapped/"
+        },
+        {
+          "title": "Smithsonian Magazine: reading the scrolls",
+          "url": "https://www.smithsonianmag.com/history/buried-ash-vesuvius-scrolls-are-being-read-new-xray-technique-180969358/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "winchester_house_ghosts",
+      "title": "The Winchester House",
+      "sub_theme": "Strange Architecture",
+      "hook": "Did fear of ghosts really drive Sarah Winchester to keep building?",
+      "location": {
+        "name": "Winchester Mystery House",
+        "city": "San Jose",
+        "region": "California",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Her biographer Mary Jo Ignoffo found no record that she ever went to the local gatherings of Spiritualists.",
+        "Ignoffo says family and health, not a psychic, brought her to California, and that the house was her canvas as a designer.",
+        "Sarah Winchester bought a two-story farmhouse in 1886 and enlarged it for more than three decades.",
+        "The mansion grew to roughly 160 rooms and 24,000 square feet.",
+        "She would not speak to the press, and the press began to invent stories.",
+        "The 1906 earthquake ruined upper floors, and stairs and doors were left cut off rather than rebuilt."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture",
+        "Architecture & Interior Design"
+      ],
+      "hashtags": [
+        "#WinchesterHouse",
+        "#StrangeArchitecture",
+        "#WomenInHistory",
+        "#California"
+      ],
+      "sources": [
+        {
+          "title": "KQED: the mysteries of the Winchester House",
+          "url": "https://www.kqed.org/news/11963206/after-100-years-the-mysteries-of-the-winchester-house-endure"
+        },
+        {
+          "title": "The Saturday Evening Post: Sarah Winchester and her house",
+          "url": "https://www.saturdayeveningpost.com/2026/07/sarah-winchester-and-her-mystery-house/"
+        },
+        {
+          "title": "National Park Service: Winchester House",
+          "url": "https://www.nps.gov/places/winchester-house.htm"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "brontosaurus_wrong_head",
+      "title": "Brontosaurus: The Wrong Head",
+      "sub_theme": "Museum Mistake",
+      "hook": "Why did museums give Brontosaurus and its cousin the wrong head?",
+      "location": {
+        "name": "Carnegie Museum of Natural History",
+        "city": "Pittsburgh",
+        "region": "Pennsylvania",
+        "country": "United States"
+      },
+      "key_facts": [
+        "No skull was found connected to the neck of the Carnegie Museum's Apatosaurus, a close relative.",
+        "Experts then took Apatosaurus for a closer relative of Camarasaurus, and from 1934 to 1979 it wore that dinosaur's kind of head.",
+        "Yale's Brontosaurus had a head made mostly of plaster, after a Camarasaurus-like jaw.",
+        "In 1978 two scientists showed that the skull of Apatosaurus was like that of Diplodocus.",
+        "On 20 October 1979 the Carnegie Museum changed the head in a ceremony."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Brontosaurus",
+        "#Dinosaurs",
+        "#MuseumMystery",
+        "#Fossils"
+      ],
+      "sources": [
+        {
+          "title": "Carnegie Museums of Pittsburgh: The Wrongheaded Dinosaur",
+          "url": "https://carnegiemuseums.org/archive_article/the-wrongheaded-dinosaur-nov-dec-1997/"
+        },
+        {
+          "title": "Smithsonian Magazine: out with the old skull",
+          "url": "https://www.smithsonianmag.com/science-nature/brontosaurus-out-with-the-old-skull-in-with-the-new-skull-86047312/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "island_of_california",
+      "title": "The California Island: How Maps Made It",
+      "sub_theme": "Old Map Riddle",
+      "hook": "Why did mapmakers turn California into an island for over a century?",
+      "location": {
+        "name": "Baja California",
+        "city": "",
+        "region": "Baja California",
+        "country": "Mexico"
+      },
+      "key_facts": [
+        "A crew sent by Hernán Cortés landed on Baja California in 1533 and took it for an island.",
+        "Maps of the later 1500s showed it joined to the mainland.",
+        "A friar on a Spanish voyage, Antonio de la Ascensión, revived the island in an account of 1620.",
+        "Most mapmakers worked far away, in Amsterdam, Paris, London and Venice, while Spain kept its own maps secret.",
+        "The Jesuit Eusebio Kino found a passage there by land between 1698 and 1701, and his map was printed in Paris in 1705.",
+        "In 1747 the king of Spain decreed that California is not an island."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#OldMaps",
+        "#California",
+        "#MapMystery",
+        "#Cartography"
+      ],
+      "sources": [
+        {
+          "title": "Princeton University Library: maps of the Pacific",
+          "url": "https://static-prod.lib.princeton.edu/visual_materials/maps/websites/pacific/pacific-ocean/pacific-ocean-maps.html"
+        },
+        {
+          "title": "Pomona College Magazine: the island of California",
+          "url": "https://magazine.pomona.edu/2014/spring/the-island-of-california/"
+        },
+        {
+          "title": "California Map Society: Kino 1705",
+          "url": "https://californiamapsociety.org/Kino-1705"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "pied_piper_hamelin",
+      "title": "The Pied Piper of Hamelin",
+      "sub_theme": "Folklore Mystery",
+      "hook": "What happened to the 130 children Hamelin says it lost in 1284?",
+      "location": {
+        "name": "Hamelin",
+        "city": "Hamelin",
+        "region": "Lower Saxony",
+        "country": "Germany"
+      },
+      "key_facts": [
+        "Later records date the loss of 130 children to 26 June 1284.",
+        "The first known evidence was a church window of about 1300, now lost.",
+        "Early texts do not mention rats: they were added to the story later.",
+        "The Hamelin museum finds it most plausible that young people left to settle in the east.",
+        "The museum says the events cannot be fully clarified, because the sources are few and unclear."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#PiedPiper",
+        "#Hamelin",
+        "#Folklore",
+        "#MedievalMystery"
+      ],
+      "sources": [
+        {
+          "title": "Museum Hameln: the research into the Pied Piper",
+          "url": "https://museumhameln.de/dauerausstellung_engl_rf12"
+        },
+        {
+          "title": "Cambridge University Library: the mystery of the Pied Piper",
+          "url": "https://languagecollections-blog.lib.cam.ac.uk/2024/03/19/the-mystery-of-the-pied-piper/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "Missing children"
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "sphinx_missing_nose",
+      "title": "The Sphinx's Nose: Who Broke It?",
+      "sub_theme": "Monument Cold Case",
+      "hook": "Who broke the Sphinx's nose, if it was gone before Napoleon?",
+      "location": {
+        "name": "Great Sphinx of Giza",
+        "city": "Giza",
+        "region": "Giza Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "Frederic Louis Norden's travel book of 1755 already shows the Sphinx without a nose.",
+        "Napoleon's troops came to Egypt only in the late 1790s.",
+        "The historian al-Maqrizi blamed one man of the 14th century, offended that people worshipped the statue.",
+        "Marks of tools suggest that the nose was broken off on purpose.",
+        "The Sphinx is about 240 feet long and was carved from a single mass of limestone."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Sphinx",
+        "#AncientEgypt",
+        "#MythBusting",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: the Great Sphinx of Giza",
+          "url": "https://www.nationalgeographic.com/premium/article/great-sphinx-giza-pyramids-pharaoh-ancient-egypt"
+        },
+        {
+          "title": "Smithsonian Magazine: uncovering secrets of the Sphinx",
+          "url": "https://www.smithsonianmag.com/history/uncovering-secrets-of-the-sphinx-5053442/"
+        },
+        {
+          "title": "History Hit: who broke the Sphinx's nose?",
+          "url": "https://www.historyhit.com/who-broke-the-giant-sphinxs-nose/"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "moses_michelangelo_horns",
+      "title": "The Moses Statue of Michelangelo: The Horns",
+      "sub_theme": "Art Riddle",
+      "hook": "Did a translator's choice of one word give Moses horns?",
+      "location": {
+        "name": "San Pietro in Vincoli",
+        "city": "Rome",
+        "region": "Lazio",
+        "country": "Italy"
+      },
+      "key_facts": [
+        "In the late fourth century Jerome described the face of Moses with the Latin word cornuta, \"horned\".",
+        "The Hebrew word behind it is linked to a ray of light as well as to a horn.",
+        "Horns were a traditional attribute of Moses in European art.",
+        "Michelangelo carved his Moses for the tomb of Pope Julius II and finished it nearly thirty years after he began."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Michelangelo",
+        "#Moses",
+        "#ArtHistory",
+        "#Rome"
+      ],
+      "sources": [
+        {
+          "title": "Victoria and Albert Museum: Moses, after Michelangelo",
+          "url": "https://collections.vam.ac.uk/item/O41421/moses-statue-michelangelo/"
+        },
+        {
+          "title": "Biblical Archaeology Society: the horns of Moses",
+          "url": "https://www.biblicalarchaeology.org/daily/people-cultures-in-the-bible/people-in-the-bible/the-horns-of-moses/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "A figure sacred to living religions; the image was later turned against Jews"
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "empty_animal_mummies",
+      "title": "Animal Mummies: The Empty Ones",
+      "sub_theme": "Ancient Industry",
+      "hook": "Why do so many Egyptian animal mummies contain no animal?",
+      "location": {
+        "name": "Saqqara",
+        "city": "",
+        "region": "Giza Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "Scans of more than 800 animal mummies by a Manchester team found that about a third held no animal remains.",
+        "The workshops probably could not keep up with the demand and filled the gap with other materials.",
+        "The researchers suggest that nest material or eggshells linked to the animals still counted as an offering.",
+        "Another third held only parts of an animal.",
+        "One cat-shaped mummy in Chicago holds no cat at all, and a conservator there calls it an elaborate fake."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#AncientEgypt",
+        "#AnimalMummies",
+        "#MuseumMystery",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "University of Manchester: Egypt's dark secret",
+          "url": "https://www.manchester.ac.uk/about/news/bbc-horizon-egypts-dark-secret/"
+        },
+        {
+          "title": "Field Museum: animal mummies for sale in ancient Egypt",
+          "url": "https://www.fieldmuseum.org/blog/animal-mummies-sale-ancient-egypt"
+        },
+        {
+          "title": "Smithsonian Magazine: a third of animal mummies contain no animals",
+          "url": "https://www.smithsonianmag.com/smart-news/many-animal-mummies-are-just-bundles-rags-180955247/"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "great_molasses_flood",
+      "title": "The Great Molasses Flood",
+      "sub_theme": "Strange Disaster",
+      "hook": "How could something as slow as molasses kill 21 people in Boston?",
+      "location": {
+        "name": "North End",
+        "city": "Boston",
+        "region": "Massachusetts",
+        "country": "United States"
+      },
+      "key_facts": [
+        "On 15 January 1919 a storage tank burst in Boston's North End and released more than 2 million gallons of molasses.",
+        "The first wave was about 25 feet high, and by one estimate it moved at about 35 miles per hour.",
+        "Once it spread in the winter air the molasses cooled and grew much thicker, which made the rescue harder.",
+        "The flood killed 21 people and injured 150.",
+        "It damaged the elevated railway and flattened buildings."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#MolassesFlood",
+        "#BostonHistory",
+        "#OnThisDay",
+        "#StrangeHistory"
+      ],
+      "sources": [
+        {
+          "title": "Scientific American: the science of the Great Molasses Flood",
+          "url": "https://www.scientificamerican.com/article/molasses-flood-physics-science/"
+        },
+        {
+          "title": "ScienceDaily, from the American Institute of Physics: the flood",
+          "url": "https://www.sciencedaily.com/releases/2016/11/161121090721.htm"
+        },
+        {
+          "title": "HISTORY: Boston shocked by deadly molasses flood",
+          "url": "https://www.history.com/this-day-in-history/january-15/molasses-floods-boston-streets"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [
+        "Disaster and deaths"
+      ],
+      "season": {
+        "day": "01-15",
+        "before": 0,
+        "why": "the day of the flood, 15 January 1919"
+      },
+      "anniversaries": [
+        {
+          "event": "The Great Molasses Flood in Boston",
+          "month_day": "01-15",
+          "year": 1919,
+          "source": "https://www.scientificamerican.com/article/molasses-flood-physics-science/",
+          "verified": true,
+          "how": "2 independent sources agree: Scientific American (https://www.scientificamerican.com/article/molasses-flood-physics-science/), checked 2026-12-25 by the topic author; HISTORY (https://www.history.com/this-day-in-history/january-15/molasses-floods-boston-streets), checked 2026-12-25 by the topic author",
+          "conflict": "",
+          "use": "reel",
+          "checked": [
+            "https://www.history.com/this-day-in-history/january-15/molasses-floods-boston-streets",
+            "https://www.scientificamerican.com/article/molasses-flood-physics-science/"
+          ],
+          "outside_sources": [
+            {
+              "url": "https://www.scientificamerican.com/article/molasses-flood-physics-science/",
+              "publisher": "Scientific American",
+              "quote": "On January 15, 1919—an unusually warm winter day in Boston",
+              "date": "1919-01-15",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            },
+            {
+              "url": "https://www.history.com/this-day-in-history/january-15/molasses-floods-boston-streets",
+              "publisher": "HISTORY",
+              "quote": "Fiery hot molasses floods the streets of Boston on January 15, 1919",
+              "date": "1919-01-15",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            }
+          ]
+        }
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "lincoln_pockets",
+      "title": "Lincoln's Pockets: What Was in Them",
+      "sub_theme": "Relics of a Night",
+      "hook": "Why was Lincoln carrying Confederate money the night he was shot?",
+      "location": {
+        "name": "Ford's Theatre",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "His wallet held a five-dollar Confederate note on 14 April 1865.",
+        "He had got the note in Richmond earlier that month, North Dakota's state historical society says.",
+        "He visited Richmond, the fallen Confederate capital, on 4 April 1865.",
+        "He also had two pairs of spectacles, a lens polisher and newspaper clippings, several of them favourable to him.",
+        "The objects were given to his son, Robert Todd Lincoln, after his death.",
+        "No one is sure why he kept the note."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#AbrahamLincoln",
+        "#AmericanHistory",
+        "#HistoryMystery",
+        "#LibraryOfCongress"
+      ],
+      "sources": [
+        {
+          "title": "Library of Congress blog: what was in Lincoln's pockets",
+          "url": "https://blogs.loc.gov/loc/2017/04/what-was-in-abraham-lincolns-pockets-on-april-14-1865/"
+        },
+        {
+          "title": "National Park Service: Lincoln's visit to Richmond",
+          "url": "https://www.nps.gov/rich/learn/historyculture/lincvisit.htm"
+        },
+        {
+          "title": "State Historical Society of North Dakota: a note of the same series",
+          "url": "https://www.history.nd.gov/lincoln/image7.html"
+        },
+        {
+          "title": "America's Story, archived by the American Institute in Taiwan: Lincoln's pockets",
+          "url": "https://web-archive-2017.ait.org.tw/zhtw/American_Story/category/page/aa/presidents/lincoln/pocket_2.htm"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [
+        "Assassination"
+      ],
+      "season": {
+        "day": "02-12",
+        "before": 0,
+        "why": "Lincoln's birthday, 12 February"
+      },
+      "anniversaries": [
+        {
+          "event": "Abraham Lincoln is born in Kentucky",
+          "month_day": "02-12",
+          "year": 1809,
+          "source": "https://www.battlefields.org/learn/biographies/abraham-lincoln",
+          "verified": true,
+          "how": "2 independent sources agree: American Battlefield Trust (https://www.battlefields.org/learn/biographies/abraham-lincoln), checked 2026-12-25 by the topic author; HISTORY (https://www.history.com/this-day-in-history/february-12/abraham-lincoln-is-born), checked 2026-12-25 by the topic author",
+          "conflict": "",
+          "use": "reel",
+          "checked": [
+            "https://www.battlefields.org/learn/biographies/abraham-lincoln",
+            "https://www.history.com/this-day-in-history/february-12/abraham-lincoln-is-born"
+          ],
+          "outside_sources": [
+            {
+              "url": "https://www.battlefields.org/learn/biographies/abraham-lincoln",
+              "publisher": "American Battlefield Trust",
+              "quote": "was born near Hodgenville, Kentucky on February 12, 1809",
+              "date": "1809-02-12",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            },
+            {
+              "url": "https://www.history.com/this-day-in-history/february-12/abraham-lincoln-is-born",
+              "publisher": "HISTORY",
+              "quote": "Abraham Lincoln is born in Hodgenville, Kentucky on February 12, 1809",
+              "date": "1809-02-12",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            }
+          ]
+        }
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "hunley_submarine",
+      "title": "H. L. Hunley: The Lost Submarine",
+      "sub_theme": "Naval Mystery",
+      "hook": "Why did the first submarine to sink a warship never come home?",
+      "location": {
+        "name": "Off Charleston",
+        "city": "Charleston",
+        "region": "South Carolina",
+        "country": "United States"
+      },
+      "key_facts": [
+        "On 17 February 1864 the Hunley sank the USS Housatonic off Charleston, the first enemy ship sunk by a submarine in combat.",
+        "The Hunley had a crew of eight, and none of them came back.",
+        "Why it was lost is still disputed: earlier naval research found the blast too weak to have done serious harm.",
+        "A 2017 study argues that the blast of its own 135-pound torpedo killed the crew.",
+        "An older idea is that the crew ran out of air; the author of the study found that implausible.",
+        "The wreck was found in April 1995, some four miles from the shore, and raised on 8 August 2000."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#HLHunley",
+        "#Submarine",
+        "#CivilWarHistory",
+        "#NavalHistory"
+      ],
+      "sources": [
+        {
+          "title": "PLOS ONE (2017): the blast study",
+          "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0182244"
+        },
+        {
+          "title": "American Battlefield Trust: HL Hunley",
+          "url": "https://www.battlefields.org/learn/articles/hl-hunley"
+        },
+        {
+          "title": "Smithsonian Magazine: one scientist takes on the mystery",
+          "url": "https://www.smithsonianmag.com/science-nature/one-scientist-takes-on-mystery-why-civil-war-submarine-sank-180964587/"
+        },
+        {
+          "title": "WRAL: researchers still disagree on what sank the Hunley",
+          "url": "https://www.wral.com/archive/16900644/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [
+        "War deaths and human remains"
+      ],
+      "season": {
+        "day": "02-17",
+        "before": 0,
+        "why": "the night of the attack, 17 February 1864"
+      },
+      "anniversaries": [
+        {
+          "event": "The Hunley sinks the USS Housatonic",
+          "month_day": "02-17",
+          "year": 1864,
+          "source": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0182244",
+          "verified": true,
+          "how": "2 independent sources agree: PLOS ONE (https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0182244), checked 2026-12-25 by the topic author; American Battlefield Trust (https://www.battlefields.org/learn/articles/hl-hunley), checked 2026-12-25 by the topic author",
+          "conflict": "",
+          "use": "reel",
+          "checked": [
+            "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0182244",
+            "https://www.battlefields.org/learn/articles/hl-hunley"
+          ],
+          "outside_sources": [
+            {
+              "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0182244",
+              "publisher": "PLOS ONE",
+              "quote": "on the evening of February 17, 1864",
+              "date": "1864-02-17",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            },
+            {
+              "url": "https://www.battlefields.org/learn/articles/hl-hunley",
+              "publisher": "American Battlefield Trust",
+              "quote": "On the night of February 17, 1864",
+              "date": "1864-02-17",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            }
+          ]
+        }
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "washington_crossing_flag",
+      "title": "Washington Crossing the Delaware: The Flag",
+      "sub_theme": "Art Riddle",
+      "hook": "Why does this 1776 scene show a flag adopted in 1777?",
+      "location": {
+        "name": "Washington Crossing",
+        "city": "",
+        "region": "Delaware River",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Washington crossed the Delaware on 25 and 26 December 1776.",
+        "Congress adopted the Stars and Stripes on 14 June 1777, about six months later.",
+        "Emanuel Leutze painted the scene in 1851, about 75 years after the crossing.",
+        "The Continental Army flew the Grand Union flag, with the British flag in its corner, until 1777.",
+        "The painting is more than 12 feet high and 21 feet wide."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#WashingtonCrossing",
+        "#ArtHistory",
+        "#AmericanHistory",
+        "#PaintingSecrets"
+      ],
+      "sources": [
+        {
+          "title": "George Washington's Mount Vernon: ten facts about the crossing",
+          "url": "https://www.mountvernon.org/george-washington/the-revolutionary-war/washingtons-revolutionary-war-battles/the-trenton-princeton-campaign/10-facts-about-washingtons-crossing-of-the-delaware-river/"
+        },
+        {
+          "title": "American Battlefield Trust: a short history of the flag",
+          "url": "https://www.battlefields.org/learn/articles/short-history-united-states-flag"
+        },
+        {
+          "title": "Lumen Learning, art history: Leutze's painting",
+          "url": "https://courses.lumenlearning.com/suny-arthistory2/chapter/emanuel-leutze-washington-crossing-the-delaware/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "season": {
+        "day": "02-22",
+        "before": 7,
+        "why": "a week before Washington's birthday"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "washington_monument_two_tone",
+      "title": "The Washington Monument: The Two Tones",
+      "sub_theme": "Monument Riddle",
+      "hook": "Why does the Washington Monument change colour part of the way up?",
+      "location": {
+        "name": "Washington Monument",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "The money ran out in 1854, when the shaft stood about 150 feet high.",
+        "Work began again in 1879 with marble from other quarries.",
+        "Three different marbles were used, and a thin band from Massachusetts marks the break.",
+        "The two main parts looked alike at first, but weather changed them differently.",
+        "The monument was finished on 6 December 1884 and stands 555 feet tall."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#WashingtonMonument",
+        "#Architecture",
+        "#AmericanHistory",
+        "#HiddenInPlainSight"
+      ],
+      "sources": [
+        {
+          "title": "National Park Service: Washington Monument, frequently asked questions",
+          "url": "https://home.nps.gov/wamo/faqs.htm"
+        },
+        {
+          "title": "U.S. Geological Survey: Building Stones of Our Nation's Capital",
+          "url": "https://pubs.usgs.gov/gip/stones/stones4.html"
+        },
+        {
+          "title": "National Archives, Prologue: the Washington Monument",
+          "url": "https://www.archives.gov/publications/prologue/2016/spring/monument"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "season": {
+        "day": "02-22",
+        "before": 14,
+        "why": "two weeks before Washington's birthday"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "unfinished_washington_portrait",
+      "title": "Stuart's Washington: The Unfinished Portrait",
+      "sub_theme": "Unfinished Masterpiece",
+      "hook": "Why did Gilbert Stuart never finish the dollar bill's portrait of Washington?",
+      "location": {
+        "name": "National Portrait Gallery",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Gilbert Stuart left the portrait unfinished on purpose and used it as his model for copies to sell.",
+        "He made and sold dozens of copies.",
+        "Martha Washington asked for it many times and never got it.",
+        "An engraving of it is the face on the one-dollar bill.",
+        "The sitting was in 1796, while Washington was president."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#GeorgeWashington",
+        "#GilbertStuart",
+        "#ArtHistory",
+        "#DollarBill"
+      ],
+      "sources": [
+        {
+          "title": "George Washington's Mount Vernon: Gilbert Stuart",
+          "url": "https://www.mountvernon.org/library/digitalhistory/digital-encyclopedia/article/gilbert-stuart-1755-1828"
+        },
+        {
+          "title": "Art & Object: why the Athenaeum portrait was never finished",
+          "url": "https://www.artandobject.com/news/why-iconic-athenaeum-portrait-washington-was-never-finished"
+        },
+        {
+          "title": "National Portrait Gallery: George Washington, the Athenaeum portrait",
+          "url": "https://npg.si.edu/object/npg_NPG.80.115"
+        },
+        {
+          "title": "George Washington's Mount Vernon: the portrait by Stuart",
+          "url": "https://mountvernon.org/george-washington/artwork/george-washington-portrait-by-gilbert-stuart"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "season": {
+        "day": "02-22",
+        "before": 0,
+        "why": "Washington's birthday, 22 February"
+      },
+      "anniversaries": [
+        {
+          "event": "George Washington is born in Virginia",
+          "month_day": "02-22",
+          "year": 1732,
+          "source": "https://www.archives.gov/legislative/features/washington",
+          "verified": true,
+          "how": "2 independent sources agree: National Archives (https://www.archives.gov/legislative/features/washington), checked 2026-12-25 by the topic author; American Battlefield Trust (https://www.battlefields.org/learn/biographies/george-washington), checked 2026-12-25 by the topic author",
+          "conflict": "",
+          "use": "reel",
+          "checked": [
+            "https://www.archives.gov/legislative/features/washington",
+            "https://www.battlefields.org/learn/biographies/george-washington"
+          ],
+          "outside_sources": [
+            {
+              "url": "https://www.archives.gov/legislative/features/washington",
+              "publisher": "National Archives",
+              "quote": "moved Washington's birthday a year and 11 days to February 22, 1732",
+              "date": "1732-02-22",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            },
+            {
+              "url": "https://www.battlefields.org/learn/biographies/george-washington",
+              "publisher": "American Battlefield Trust",
+              "quote": "He was born on February 22, 1732",
+              "date": "1732-02-22",
+              "checked_on": "2026-12-25",
+              "checked_by": "topic author"
+            }
+          ],
+          "note": "22 February by the calendar Britain and its colonies adopted in 1752; 11 February 1731 by the old one"
+        }
+      ],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "abu_simbel_sun",
+      "title": "Abu Simbel: The Sunlit Statues",
+      "sub_theme": "Temple of the Sun",
+      "hook": "Does sunlight at Abu Simbel really mark Ramesses' birthday and coronation?",
+      "location": {
+        "name": "Abu Simbel",
+        "city": "Abu Simbel",
+        "region": "Aswan Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "Around 22 February and 22 October the rising sun lights three statues deep inside the temple.",
+        "That these days mark his birth and his coronation is only a hypothesis.",
+        "One study of the ancient calendar proposes that, early on, the light marked the start of two seasons.",
+        "Between 1964 and 1968 the temples were taken apart and moved to higher ground.",
+        "The four seated statues at the entrance are each about 21 metres tall."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#AbuSimbel",
+        "#AncientEgypt",
+        "#Ramesses",
+        "#SunAlignment"
+      ],
+      "sources": [
+        {
+          "title": "Rosicrucian Egyptian Museum: Abu Simbel",
+          "url": "https://egyptianmuseum.org/explore/new-kingdom-monuments-abu-simbel"
+        },
+        {
+          "title": "Aula Orientalis 31 (2013): the pyramids seen from the stars",
+          "url": "https://ddd.uab.cat/pub/artpub/2013/340004/aulaorientalis_a2013v31n2p341.pdf"
+        },
+        {
+          "title": "UNESCO: Nubian Monuments from Abu Simbel to Philae",
+          "url": "https://whc.unesco.org/en/list/88/"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "season": {
+        "day": "02-22",
+        "before": 1,
+        "why": "the day before the sun reaches the statues, about 22 February"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "el_castillo_water",
+      "title": "El Castillo: The Water Beneath",
+      "sub_theme": "Hidden Chambers",
+      "hook": "Does hidden water lie beneath the great Maya pyramid at Chichén Itzá?",
+      "location": {
+        "name": "El Castillo",
+        "city": "Chichén Itzá",
+        "region": "Yucatán",
+        "country": "Mexico"
+      },
+      "key_facts": [
+        "Electrical surveys by Mexico's national university suggest a cavity partly filled with water under the pyramid.",
+        "A natural cavity had already been found under the neighbouring Osario pyramid in the 19th century.",
+        "The Maya held natural sinkholes, called cenotes, to be thresholds to the realm of the gods.",
+        "The town grew up close to two natural sinkholes, which gave Chichén Itzá its name.",
+        "The pyramid is more than a thousand years old and towers 100 feet over the ruins."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#ChichenItza",
+        "#Maya",
+        "#Cenote",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "Scientific Reports (2018): karst detection beneath El Castillo",
+          "url": "https://www.nature.com/articles/s41598-018-33888-9"
+        },
+        {
+          "title": "The same study at the University of South Florida library",
+          "url": "https://digitalcommons.usf.edu/kip_articles/3082"
+        },
+        {
+          "title": "Geofísica Internacional (2017): the interior of El Castillo",
+          "url": "https://www.redalyc.org/pdf/568/56850598006.pdf"
+        },
+        {
+          "title": "National Geographic: searching the ancient pyramid",
+          "url": "https://www.nationalgeographic.com/history/article/mexican-pyramid-mysteries-chichen-itza-archaeology"
+        },
+        {
+          "title": "UNESCO: Pre-Hispanic City of Chichen-Itza",
+          "url": "https://whc.unesco.org/en/list/483/"
+        }
+      ],
+      "region_group": "Mesoamerica",
+      "sensitivity": [],
+      "season": {
+        "day": "03-20",
+        "before": 0,
+        "why": "the March equinox"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "pocahontas_grave",
+      "title": "Pocahontas's Lost Grave",
+      "sub_theme": "Lost Grave",
+      "hook": "Where was Pocahontas buried, and why is the exact spot lost?",
+      "location": {
+        "name": "St George's Church",
+        "city": "Gravesend",
+        "region": "Kent",
+        "country": "United Kingdom"
+      },
+      "key_facts": [
+        "She died at Gravesend in March 1617, at the start of the voyage home to Virginia.",
+        "The church register records her burial in the chancel under the name Rebecca, wife of Mr Rolfe.",
+        "That church was destroyed by fire in 1727 and was rebuilt.",
+        "The exact place of her grave is unknown, despite searches.",
+        "Her private name was Matoaka."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Pocahontas",
+        "#Matoaka",
+        "#Gravesend",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "Smithsonian, National Museum of the American Indian: 400 years on",
+          "url": "https://www.smithsonianmag.com/blogs/national-museum-american-indian/2017/04/03/400th-anniversary-pocahontas-death/"
+        },
+        {
+          "title": "National Park Service: Pocahontas",
+          "url": "https://www.nps.gov/jame/learn/historyculture/pocahontas-her-life-and-legend.htm"
+        },
+        {
+          "title": "St George's Church, Gravesend: Pocahontas",
+          "url": "https://stgeorgesgravesend.org/history/pocahontas/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "The death and grave of an Indigenous woman"
+      ],
+      "season": {
+        "day": "03-21",
+        "before": 0,
+        "why": "the day of her burial in the register, 21 March 1617"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "shroud_of_turin_image",
+      "title": "The Shroud of Turin",
+      "sub_theme": "Holy Relic",
+      "hook": "How did the faint image on the Shroud of Turin form?",
+      "location": {
+        "name": "Turin Cathedral",
+        "city": "Turin",
+        "region": "Piedmont",
+        "country": "Italy"
+      },
+      "key_facts": [
+        "How the image formed is still not settled.",
+        "In 1988 three laboratories dated the linen to between 1260 and 1390.",
+        "Italian researchers used ultraviolet lasers and came close to the colour of the image on a few square centimetres of linen.",
+        "To colour the whole cloth in that way would take more power than any ultraviolet source has, their leader says.",
+        "The first photograph, by Secondo Pia in 1898, began the scientific study of the cloth.",
+        "The Vatican takes no official position on whether the shroud is authentic."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#ShroudOfTurin",
+        "#Turin",
+        "#HistoryMystery",
+        "#Relics"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: why the shroud's secrets elude science",
+          "url": "https://www.nationalgeographic.com/history/article/150417-shroud-turin-relics-jesus-catholic-church-religion-science"
+        },
+        {
+          "title": "Nature 337 (1989): radiocarbon dating of the Shroud of Turin",
+          "url": "https://www.nature.com/articles/337611a0"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "Living religious veneration"
+      ],
+      "season": {
+        "day": "easter",
+        "before": 5,
+        "why": "the Tuesday before Easter"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "crown_of_thorns_paris",
+      "title": "The Crown of Thorns of Paris",
+      "sub_theme": "Holy Relic",
+      "hook": "Why does the most famous crown of thorns have no thorns left?",
+      "location": {
+        "name": "Notre-Dame de Paris",
+        "city": "Paris",
+        "region": "Île-de-France",
+        "country": "France"
+      },
+      "key_facts": [
+        "What is kept in Paris is a ring of rushes without any trace of thorns.",
+        "Sixty or seventy thorns were apparently given away by Louis IX and later kings as relics.",
+        "They may already have been kept apart from the ring when it came to Paris.",
+        "Louis IX carried the relic, which many Christians venerate, into Paris on 19 August 1239.",
+        "It was saved from the fire at Notre-Dame in 2019."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#CrownOfThorns",
+        "#NotreDame",
+        "#Paris",
+        "#Relics"
+      ],
+      "sources": [
+        {
+          "title": "Catholic Encyclopedia: Crown of Thorns",
+          "url": "https://www.newadvent.org/cathen/04540b.htm"
+        },
+        {
+          "title": "The Conversation: how the Crown of Thorns survived",
+          "url": "https://theconversation.com/notre-dame-how-christs-crown-of-thorns-has-survived-crusades-political-upheaval-and-a-fire-but-only-just-115731"
+        },
+        {
+          "title": "British Museum: the Holy Thorn Reliquary",
+          "url": "https://www.britishmuseum.org/collection/object/H_WB-67"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [
+        "Living religious veneration"
+      ],
+      "season": {
+        "day": "easter",
+        "before": 2,
+        "why": "Good Friday"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "enigma_fatal_habit",
+      "title": "The Enigma Machine: The Fatal Habit",
+      "sub_theme": "Secret Codes",
+      "hook": "How did one odd habit of the Enigma machine help codebreakers?",
+      "location": {
+        "name": "Bletchley Park",
+        "city": "Milton Keynes",
+        "region": "Buckinghamshire",
+        "country": "United Kingdom"
+      },
+      "key_facts": [
+        "The Enigma could never turn a letter into itself: an A was never written as an A.",
+        "The cause was its reflector, a part that swapped letters in pairs and sent them back through the wheels.",
+        "Codebreakers guessed a phrase and slid it along the coded text.",
+        "Wherever a letter met itself, the guess was in the wrong place and could be thrown out.",
+        "Polish mathematicians used the weakness first, and then Bletchley Park.",
+        "The flaw alone did not break the code: that also took guessed phrases and machines such as Alan Turing's Bombe."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#Enigma",
+        "#Codebreakers",
+        "#BletchleyPark",
+        "#Cryptography"
+      ],
+      "sources": [
+        {
+          "title": "The National Museum of Computing: the principle of the Enigma",
+          "url": "https://www.tnmoc.org/notes-from-the-museum/2018/11/19/the-principle-of-the-enigma"
+        },
+        {
+          "title": "Stanford University: breaking the Enigma, step by step",
+          "url": "https://cs54n.stanford.edu/handouts/19-Cryptography.pdf"
+        },
+        {
+          "title": "The National Museum of Computing: the Bombe",
+          "url": "https://www.tnmoc.org/bombe"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "pearl_earring_not_a_pearl",
+      "title": "Girl with a Pearl Earring",
+      "sub_theme": "Painting Puzzle",
+      "hook": "Is the pearl in Girl with a Pearl Earring really a pearl?",
+      "location": {
+        "name": "Mauritshuis",
+        "city": "The Hague",
+        "region": "South Holland",
+        "country": "Netherlands"
+      },
+      "key_facts": [
+        "The pearl is an illusion: a few touches of white paint, with no hook to hang it from her ear.",
+        "A real pearl of that size would have been enormously expensive, says the art historian Pieter Roelofs.",
+        "He thinks that it was probably an imitation made of glass.",
+        "The Mauritshuis calls the picture a tronie: an imaginary figure, not a portrait.",
+        "Scientists found in 2018 that Vermeer had painted her in front of a green curtain, which has faded.",
+        "They also found tiny eyelashes that the eye can no longer see."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Vermeer",
+        "#GirlWithAPearlEarring",
+        "#ArtHistory",
+        "#PaintingSecrets"
+      ],
+      "sources": [
+        {
+          "title": "Mauritshuis: closer to Vermeer and the Girl",
+          "url": "https://mauritshuis.nl/en/press-releases/closer-to-vermeer-and-the-girl"
+        },
+        {
+          "title": "Mauritshuis: Girl with a Pearl Earring",
+          "url": "https://www.mauritshuis.nl/en/our-collection/artworks/670-girl-with-a-pearl-earring"
+        },
+        {
+          "title": "Smithsonian Magazine: did Vermeer's Girl really have a pearl earring?",
+          "url": "https://www.smithsonianmag.com/smart-news/did-vermeers-girl-really-have-a-pearl-earring-180981638/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "hanging_gardens_where",
+      "title": "The Hanging Gardens",
+      "sub_theme": "Lost Wonder",
+      "hook": "Were the Hanging Gardens in Babylon, in Nineveh or nowhere at all?",
+      "location": {
+        "name": "Babylon",
+        "city": "",
+        "region": "Babil Governorate",
+        "country": "Iraq"
+      },
+      "key_facts": [
+        "No trace of the gardens has been found in the ruins of Babylon or in its many clay tablets.",
+        "What we know comes from five later writers, who often contradict each other.",
+        "The Oxford scholar Stephanie Dalley places them in Nineveh, some 300 miles to the north.",
+        "Carved reliefs from Nineveh show a terraced garden with trees and canals.",
+        "Dalley reads a text of King Sennacherib, from around 700 BC, as saying that bronze screws watered his garden there.",
+        "Her idea is not proven, and some scholars have taken the whole story for a tale."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Architecture & Interior Design",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#HangingGardens",
+        "#Babylon",
+        "#SevenWonders",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "Archaeology Magazine: secrets of the Hanging Garden",
+          "url": "https://archaeology.org/issues/online/collection/hanging-garden/secrets-of-the-seven-wonders-hanging-garden/"
+        },
+        {
+          "title": "Journal Iraq (Cambridge): the Hanging Gardens of Nineveh",
+          "url": "https://www.cambridge.org/core/journals/iraq/article/hanging-gardens-of-nineveh/86051A98285BE231D9C153F691FD8F2E"
+        },
+        {
+          "title": "Oxford University Press blog: the mystery of the Hanging Garden",
+          "url": "https://blog.oup.com/2013/06/mystery-hanging-garden-babylon/"
+        }
+      ],
+      "region_group": "West Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "terracotta_army_bright_weapons",
+      "title": "The Terracotta Army: The Bright Weapons",
+      "sub_theme": "Ancient Metal",
+      "hook": "What kept the Terracotta Army's weapons bright for over 2,000 years?",
+      "location": {
+        "name": "Mausoleum of the First Qin Emperor",
+        "city": "Xi'an",
+        "region": "Shaanxi",
+        "country": "China"
+      },
+      "key_facts": [
+        "The soil may have helped: it is fine-grained and slightly alkaline.",
+        "So may the bronze itself, which holds a lot of tin. The full answer is not known.",
+        "For four decades many believed that the weapons had been plated with chrome.",
+        "A study of 2019 found that the chrome had come from lacquer on wood and bamboo parts beside the metal.",
+        "Coating metal in that way was patented only in the early 20th century.",
+        "The warriors carried real bronze weapons: swords, lances, crossbows and as many as 40,000 arrowheads."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#TerracottaArmy",
+        "#AncientChina",
+        "#MythBusting",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "UCL News: the preservation of the Terracotta Army weapons",
+          "url": "https://www.ucl.ac.uk/news/2019/apr/scientists-shed-light-preservation-mystery-terracotta-army-weapons"
+        },
+        {
+          "title": "National Geographic: the chrome theory debunked",
+          "url": "https://www.nationalgeographic.com/culture/article/ancient-terracotta-warrior-chrome-weapon-theory-debunked"
+        }
+      ],
+      "region_group": "East Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "forbidden_city_ice_road",
+      "title": "The Forbidden City: The Ice Road",
+      "sub_theme": "Ancient Transport",
+      "hook": "How did workers drag a stone of over 100 tons to Beijing?",
+      "location": {
+        "name": "Forbidden City",
+        "city": "Beijing",
+        "region": "Beijing",
+        "country": "China"
+      },
+      "key_facts": [
+        "They pulled it on a sledge over a road of ice, in the middle of winter.",
+        "An old record says that a stone of 112 metric tons came some 70 kilometres to Beijing in 28 days in 1557.",
+        "Wells were dug every half kilometre along the way, and the water was poured on the ice.",
+        "On wet ice about 50 men could do what took some 1,500 on bare ground, engineers calculated in 2013.",
+        "The wheeled carts of that time could not carry more than about 86 metric tons.",
+        "The Large Stone Carving in the palace is about 17 metres long."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Architecture & Interior Design"
+      ],
+      "hashtags": [
+        "#ForbiddenCity",
+        "#Beijing",
+        "#AncientEngineering",
+        "#AncientChina"
+      ],
+      "sources": [
+        {
+          "title": "Archaeology Magazine: ice roads used to build the Forbidden City",
+          "url": "https://archaeology.org/news/2013/11/05/131105-beijing-forbidden-city-ice-roads-2"
+        },
+        {
+          "title": "National Geographic: Beijing's Forbidden City built on ice roads",
+          "url": "https://www.nationalgeographic.com/science/article/131104-china-ice-road-forbidden-city-culture-science"
+        },
+        {
+          "title": "Princeton Engineering: a stone carving moved on ice",
+          "url": "https://engineering.princeton.edu/news/2013/11/21/cool-move-300-ton-chinese-stone-carving-likely-transported-ice"
+        }
+      ],
+      "region_group": "East Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "nefertiti_unfinished_eye",
+      "title": "Nefertiti's Bust: The Unfinished Eye",
+      "sub_theme": "Royal Portrait",
+      "hook": "Why does Nefertiti's famous bust have only one finished eye?",
+      "location": {
+        "name": "Neues Museum",
+        "city": "Berlin",
+        "region": "Berlin",
+        "country": "Germany"
+      },
+      "key_facts": [
+        "One idea, not proven, is that the bust was a sculptor's model, so the second eye did not need to be made.",
+        "Its finder, Ludwig Borchardt, wrote in 1923 that the left eye was never filled: he saw no trace of glue in it.",
+        "The museum in Berlin says that this is still being discussed today.",
+        "The right eye is made of rock crystal over black wax.",
+        "Borchardt had his men search for the missing eye in December 1912, but they did not find it.",
+        "The bust is about 3,300 years old and stands 49 centimetres high.",
+        "It is made of limestone under a layer of painted plaster."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Nefertiti",
+        "#AncientEgypt",
+        "#MuseumMystery",
+        "#Berlin"
+      ],
+      "sources": [
+        {
+          "title": "Egyptian Museum, Berlin: the bust of Nefertiti",
+          "url": "https://www.smb.museum/en/museums-institutions/aegyptisches-museum-und-papyrussammlung/collection-research/bust-of-nefertiti/the-bust/"
+        },
+        {
+          "title": "Biblical Archaeology Society: the bust of Nefertiti",
+          "url": "https://library.biblicalarchaeology.org/images/bsao010401700ljpg/"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "oviraptor_egg_thief",
+      "title": "Oviraptor: The Wrongly Accused",
+      "sub_theme": "Fossil Mistake",
+      "hook": "Did the dinosaur called egg thief really steal eggs?",
+      "location": {
+        "name": "Gobi Desert",
+        "city": "",
+        "region": "Gobi Desert",
+        "country": "Mongolia"
+      },
+      "key_facts": [
+        "No: it was probably a parent on its own nest.",
+        "The first one was found in 1923 on top of a nest of eggs in the Gobi Desert.",
+        "Henry Fairfield Osborn supposed that it had died while it robbed another dinosaur's eggs, and named it so.",
+        "In 1993 an egg of the same type was found with the tiny skeleton of a close relative, Citipati, inside.",
+        "Adults of that relative were also found sitting on their nests, as birds do."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Oviraptor",
+        "#Dinosaurs",
+        "#Fossils",
+        "#GobiDesert"
+      ],
+      "sources": [
+        {
+          "title": "Arizona State University, Embryo Project: Oviraptor",
+          "url": "https://embryo.asu.edu/pages/oviraptor-philoceratops-dinosaurs"
+        },
+        {
+          "title": "Smithsonian Magazine: a baby dinosaur mystery",
+          "url": "https://www.smithsonianmag.com/science-nature/baby-dinosaur-mystery-4610005/"
+        },
+        {
+          "title": "American Museum Novitates 3364 (2002): Citipati, its embryo and its nests",
+          "url": "https://www2.gwu.edu/~clade/faculty/clark/citipati.pdf"
+        }
+      ],
+      "region_group": "Central Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "mary_queen_of_scots_letters",
+      "title": "Mary, Queen of Scots: The Lost Letters",
+      "sub_theme": "Secret Letters",
+      "hook": "How did Mary, Queen of Scots' secret letters stay lost until 2023?",
+      "location": {
+        "name": "Bibliothèque nationale de France",
+        "city": "Paris",
+        "region": "Île-de-France",
+        "country": "France"
+      },
+      "key_facts": [
+        "The French national library kept them in a folder about Italy in the 1520s and 1530s.",
+        "Nobody could read who wrote them: they were in a secret code of small signs.",
+        "George Lasry, Norbert Biermann and Satoshi Tomokiyo broke the code with a computer and much work by hand.",
+        "The words \"my son\" and \"captivity\" gave the writer away.",
+        "There are 57 letters, written between 1578 and 1584, while Mary was a prisoner in England.",
+        "Copies of seven of them in the British archives confirmed that they were hers."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#MaryQueenOfScots",
+        "#Codebreakers",
+        "#SecretLetters",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: how sleuths decoded the letters",
+          "url": "https://www.nationalgeographic.com/history/article/mary-queen-of-scots-encrypted-letters-france"
+        },
+        {
+          "title": "Archaeology Magazine: the lost letters found and decoded",
+          "url": "https://archaeology.org/news/2023/02/13/230214-mary-cipher-letters/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "mona_lisa_margin_note",
+      "title": "The Mona Lisa: Her Name",
+      "sub_theme": "Painting Puzzle",
+      "hook": "What did a note of 1503 reveal about the Mona Lisa?",
+      "location": {
+        "name": "Louvre",
+        "city": "Paris",
+        "region": "Île-de-France",
+        "country": "France"
+      },
+      "key_facts": [
+        "It says that Leonardo was then painting Lisa del Giocondo, the wife of a Florentine merchant.",
+        "Agostino Vespucci, a Florentine official, wrote it in October 1503 in the margin of a book by Cicero.",
+        "The book had been printed in 1477 and is in the university library of Heidelberg.",
+        "Until the note was found, the name rested on a book by Giorgio Vasari, written almost 50 years after the painting.",
+        "Heidelberg University says that the note removes all doubt.",
+        "King Francis I of France bought the painting from Leonardo in 1518, the Louvre says."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#MonaLisa",
+        "#LeonardoDaVinci",
+        "#ArtHistory",
+        "#Louvre"
+      ],
+      "sources": [
+        {
+          "title": "Heidelberg University: the Mona Lisa's identity",
+          "url": "https://uni-heidelberg.de/press/news/press552e.html"
+        },
+        {
+          "title": "Louvre: from the Mona Lisa to the Wedding Feast at Cana",
+          "url": "https://www.louvre.fr/en/explore/the-palace/from-the-mona-lisa-to-the-wedding-feast-at-cana"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "machu_picchu_purpose",
+      "title": "Machu Picchu: What It Was For",
+      "sub_theme": "Mountain City",
+      "hook": "Was Machu Picchu a lost city, a fortress or a royal retreat?",
+      "location": {
+        "name": "Machu Picchu",
+        "city": "",
+        "region": "Cusco",
+        "country": "Peru"
+      },
+      "key_facts": [
+        "The leading view is that it was a royal retreat, built for the Inca ruler Pachacuti.",
+        "Research speaks against a fortress, and it is not the last city of the Incas that Hiram Bingham took it for in 1911.",
+        "That city, Vilcabamba, was identified in 1964 at another place.",
+        "Dates published in 2021 show that people lived at Machu Picchu from about 1420, some 20 years earlier than thought.",
+        "It has about 200 buildings and stands 2,430 metres above the sea.",
+        "Its exact role is not settled: UNESCO also calls it a religious and astronomical centre."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Architecture & Interior Design",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#MachuPicchu",
+        "#Inca",
+        "#Peru",
+        "#Archaeology"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: Machu Picchu",
+          "url": "https://www.nationalgeographic.com/history/article/machu-picchu"
+        },
+        {
+          "title": "Yale News: Machu Picchu older than expected",
+          "url": "https://news.yale.edu/2021/08/04/machu-picchu-older-expected-study-reveals"
+        },
+        {
+          "title": "UNESCO: Historic Sanctuary of Machu Picchu",
+          "url": "https://whc.unesco.org/en/list/274/"
+        }
+      ],
+      "region_group": "South America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "library_of_alexandria_end",
+      "title": "The Alexandria Library: How It Ended",
+      "sub_theme": "Vanished Library",
+      "hook": "Did one great fire really destroy the Library of Alexandria?",
+      "location": {
+        "name": "Alexandria",
+        "city": "Alexandria",
+        "region": "Alexandria Governorate",
+        "country": "Egypt"
+      },
+      "key_facts": [
+        "No: it faded away over centuries, through neglect, lost money and several smaller fires.",
+        "In 48 BC Julius Caesar burned ships in the harbour, and the flames are said to have reached the books.",
+        "How much was lost then is disputed: ancient writers do not agree.",
+        "Scholars had already been driven out by a king around 145 BC.",
+        "The city was besieged again in the late third century AD.",
+        "A second library stood in the temple called the Serapeum, which was torn down in 391.",
+        "In its great days every book found on a ship in the harbour was taken to the library to be copied."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#LibraryOfAlexandria",
+        "#AncientEgypt",
+        "#MythBusting",
+        "#AncientHistory"
+      ],
+      "sources": [
+        {
+          "title": "HISTORY: what happened to the Library of Alexandria",
+          "url": "https://www.history.com/articles/library-of-alexandria-destroyed"
+        },
+        {
+          "title": "National Geographic: who burned the Library of Alexandria?",
+          "url": "https://www.nationalgeographic.com/history/article/who-burned-library-of-alexandria-egypt"
+        }
+      ],
+      "region_group": "North Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "coelacanth_comes_back",
+      "title": "The Coelacanth: The Fish That Came Back",
+      "sub_theme": "Living Fossil",
+      "hook": "How did a fish from the dinosaurs' time turn up in 1938?",
+      "location": {
+        "name": "East London",
+        "city": "East London",
+        "region": "Eastern Cape",
+        "country": "South Africa"
+      },
+      "key_facts": [
+        "The coelacanth had never died out: it probably lived on in places where few fossils form.",
+        "Until then scientists knew it only from fossils and thought that it had died out with the dinosaurs.",
+        "Marjorie Courtenay-Latimer, a museum curator, saw one in a fisherman's catch on 22 December 1938.",
+        "It was 1.5 metres long, with blue scales and strange, fleshy fins.",
+        "It hides in caves by day and hunts at night.",
+        "A second one was found only in 1952, near the Comoro Islands, some 2,000 kilometres away."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Coelacanth",
+        "#LivingFossil",
+        "#SouthAfrica",
+        "#OceanMystery"
+      ],
+      "sources": [
+        {
+          "title": "Natural History Museum, London: coelacanths",
+          "url": "https://www.nhm.ac.uk/discover/coelacanths-the-fish-that-outdid-the-loch-ness-monster.html"
+        },
+        {
+          "title": "Australian Museum: the coelacanth",
+          "url": "https://australian.museum/learn/animals/fishes/coelacanth-latimeria-chalumnae-smith-1939/"
+        }
+      ],
+      "region_group": "Sub-Saharan Africa",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "betsy_ross_first_flag",
+      "title": "Betsy Ross: The First Flag",
+      "sub_theme": "National Legend",
+      "hook": "Did Betsy Ross really sew the first American flag?",
+      "location": {
+        "name": "Betsy Ross House",
+        "city": "Philadelphia",
+        "region": "Pennsylvania",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Nobody can prove it: no evidence from her own time says so.",
+        "The story became known only in 1870, when her grandson William Canby told it in a speech.",
+        "She was a real flag maker, who sewed flags for Pennsylvania's navy.",
+        "The better documented designer is Francis Hopkinson, a signer of the Declaration of Independence.",
+        "George Washington bought a bed from Betsy and John Ross in 1774. That shows a link, not that he knew them well.",
+        "Congress adopted the Stars and Stripes on 14 June 1777."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#BetsyRoss",
+        "#AmericanHistory",
+        "#MythBusting",
+        "#Philadelphia"
+      ],
+      "sources": [
+        {
+          "title": "National Geographic: Betsy Ross likely didn't sew the first flag",
+          "url": "https://www.nationalgeographic.com/history/article/betsy-ross-likely-didnt-sew-the-first-us-flag"
+        },
+        {
+          "title": "WHYY: no proof Betsy Ross designed Old Glory",
+          "url": "https://whyy.org/segments/despite-new-evidence-no-proof-betsy-ross-designed-old-glory"
+        },
+        {
+          "title": "American Battlefield Trust: a short history of the flag",
+          "url": "https://www.battlefields.org/learn/articles/short-history-united-states-flag"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "jefferson_giant_claw",
+      "title": "Jefferson's Giant Claw",
+      "sub_theme": "Fossil Mistake",
+      "hook": "What clawed beast did Thomas Jefferson think still roamed the West?",
+      "location": {
+        "name": "Monticello",
+        "city": "Charlottesville",
+        "region": "Virginia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "It was a giant ground sloth, long extinct, a plant eater as big as a bear.",
+        "Jefferson first took the huge claws for those of a hunter larger than a lion.",
+        "He thought that such animals might still live in unexplored parts of North America.",
+        "He presented the bones to the American Philosophical Society on 10 March 1797.",
+        "That same day he added a note that compared the animal with a giant sloth from Argentina.",
+        "Lewis and Clark came back in 1806 without having seen one, and the sloth now bears his name."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#ThomasJefferson",
+        "#Megalonyx",
+        "#Fossils",
+        "#AmericanHistory"
+      ],
+      "sources": [
+        {
+          "title": "Ohio State University, Orton Geological Museum: the giant ground sloth",
+          "url": "https://ortonmuseum.osu.edu/learning/history-jeff-giant-ground-sloth"
+        },
+        {
+          "title": "North Dakota Geological Survey: Megalonyx jeffersonii",
+          "url": "https://www.dmr.nd.gov/dmr/sites/www/files/documents/paleontology/pdfs/prehistoric-life-map/Megalonyx-jeffersonii.pdf"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
     }
-  ]
+  ],
+  "assessments": {
+    "note": "Region and sensitivity of topics a host added itself and nobody assessed (topic_store.read_bank).",
+    "topics": {
+      "nebra_sky_disc_star_map": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A looted object; no grave and no death"
+      },
+      "caligula_lake_nemi_ships": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "Roman ships; their loss in the war of 1944 is one neutral sentence"
+      },
+      "chand_baori_inverted_stepwell": {
+        "region_group": "South Asia",
+        "sensitivity": [],
+        "why": "A stepwell; the temple in use beside it is left out"
+      },
+      "gate_of_pluto_hierapolis": {
+        "region_group": "West Asia",
+        "sensitivity": [
+          "Animals killed in sacrifice"
+        ],
+        "why": "Its gas killed the animals brought for sacrifice"
+      },
+      "rust_proof_iron_pillar_of_delhi": {
+        "region_group": "South Asia",
+        "sensitivity": [],
+        "why": "About rust and iron; the dispute over the mosque around it is left out"
+      },
+      "baiae_sunken_roman_resort": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A sunken Roman resort"
+      },
+      "tunnel_of_eupalinos": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A water tunnel"
+      },
+      "monte_testaccio": {
+        "region_group": "Europe",
+        "sensitivity": [],
+        "why": "A hill of broken pots"
+      },
+      "longyou_caves": {
+        "region_group": "East Asia",
+        "sensitivity": [],
+        "why": "Caves of unknown purpose; no remains known"
+      },
+      "sanxingdui_bronzes": {
+        "region_group": "East Asia",
+        "sensitivity": [
+          "Animals killed and burnt as offerings"
+        ],
+        "why": "From offering pits in which animals were burnt; no human remains were found"
+      }
+    }
+  }
 }

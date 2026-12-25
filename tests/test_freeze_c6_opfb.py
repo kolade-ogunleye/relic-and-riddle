@@ -17,6 +17,7 @@ import pytest
 from PIL import Image
 
 from src import video_composer
+from tests.stand_ins import fixed_beats
 
 
 # freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
@@ -357,7 +358,7 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
     monkeypatch.setattr("src.scene_planner.last_footage_trace", lambda: {
         "offered": [str(clip["file"])] if clip else [], "planned": True, "notes": "Opened on the dome.",
         "picked": {}, "replaced": [], "image": {}})
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: [{"start": 0, "end": 3, "text": "A door."}])
+    fixed_beats(monkeypatch, [{"start": 0, "end": 3, "text": "A door."}])
     monkeypatch.setattr(main, "render_parallax", lambda *a, **k: None)
     monkeypatch.setattr(main, "review_render", lambda *a: QAReport(summary="", issues=[]))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails",

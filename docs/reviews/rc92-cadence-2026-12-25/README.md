@@ -11,7 +11,7 @@ a day will last 4 to 7 days at a time.** Topics are the limit, not the schedule.
 | Rule | How | Test in `tests/test_rc92_cadence.py` |
 |---|---|---|
 | One or two | counted at the end of the nightly check with the gate's own answer (`topic_intake.state`); each change said once | `test_two_a_day_starts_at_14_*` |
-| Your switch | 🗓 Slots → 🎬 Reels a day (`/posts reels`): one, or up to two (as installed). One holds at once, two from the next count; tapped while two is on, nothing changes | `test_your_switch_*` |
+| Your switch | 🗓 Slots → 🎬 Reels a day (`/posts reels`): one (as installed since the ruling of 25 December), or up to two. One holds at once, two from the next count; tapped while two is on, nothing changes | `test_your_switch_*` |
 | Second run | asked every 10 minutes while nothing runs or waits: after the day's own run, once a day, also after a restart; only if a slot of today is left beside every booked Reel, open review and approved Reel not booked yet, and 3 h (the longest a run may take) and 2 h for your review fit before it | `test_the_second_episode_starts_once_*`, `test_only_one_second_*`, `test_open_reviews_*`, `test_an_approved_first_*`, `test_two_approvals_*` |
 | Its slot | the day's last free one, kept for it while it is made and reviewed. A late first takes the next free slot; a rejected second gives its slot back | `test_a_late_approval_*`, `test_the_second_approved_first_*`, `test_a_rejected_second_*` |
 | Its topic | ready; another `region_group` and `sub_theme` than the day's other Reels; not sensitive beside a sensitive one. Without facts it stops there: no third topic is started | `test_the_second_topic_*`, `test_a_second_episode_without_facts_*` |

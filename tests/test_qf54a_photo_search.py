@@ -12,7 +12,8 @@ ROOT = Path(__file__).parents[1]
 SPECS = json.loads((ROOT / "data/topics/image_queries.json").read_text(encoding="utf-8"))
 SNAPSHOT = json.loads((ROOT / "data/topics/wikidata_snapshot.json").read_text(encoding="utf-8"))["topics"]
 BEFORE = json.loads((ROOT / "docs/reviews/quality-fixes-2026-11/QF-54a/before.json").read_text(encoding="utf-8"))
-TOPICS = {name: spec for name, spec in SPECS.items() if not name.startswith("_")}
+# The topics whose Wikidata answer is recorded; rc92's 45 (tests/test_rc92_topics.py) ask it when they are fetched
+TOPICS = {name: spec for name, spec in SPECS.items() if name in SNAPSHOT}
 # The 31 entries QF-54a measured (before.json); the eight QF-73 regional topics joined on 2026-12-19 (r3-held-topics).
 PARENTS = sorted(name for name in BEFORE if not name.startswith("_"))
 IDENTITIES = {r["topic"]: r for r in json.loads((ROOT / "docs/reviews/quality-fixes-2026-11/QF-73/"

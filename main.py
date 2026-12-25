@@ -469,6 +469,21 @@ def _edit_review(approved, payload, sheet_path):
     return review["check"], only
 
 
+def _distinct_photos(media):
+    """The photographs of `media`, each once: a prepared or cropped copy is its original (picture_id)."""
+    from src.scene_planner import picture_id
+    from src.typography import is_video
+    return {picture_id(path) for path in media if not is_video(Path(path))}
+
+
+def _reel_beats(payload, words, vo_dur, scene_media):
+    """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept in
+    one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
+    from src.scene_planner import script_asks_for_graphics
+    spare = len(_distinct_photos(scene_media)) + (1 if script_asks_for_graphics(payload) else 0)
+    return segment_beats(words, vo_dur, most=spare)
+
+
 class PipelineCoordinator:
     def __init__(self, db: Optional[PipelineDatabase] = None, schedule_posts: bool = False):
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
@@ -618,7 +633,7 @@ class PipelineCoordinator:
             if waiting and not ranked:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             from src import topic_intake
-            ranked, intake = topic_intake.choose(ranked)
+            ranked, intake = topic_intake.choose(topic_intake.for_today(ranked, held_out))
             from src.fact_sheet import unanswered
             not_known = unanswered()   # rc92: Wikipedia's search did not answer for these in this very run
 
@@ -644,9 +659,9 @@ class PipelineCoordinator:
                                 "production was paused while the daily run waited for Commons; nothing was made")}
                         held_out.clear()   # the queue as it is now: a topic may have been dropped, bumped or added
                         asked = set(notifications.version_waits(self.db).values())
-                        ranked, intake = topic_intake.choose([
+                        ranked, intake = topic_intake.choose(topic_intake.for_today([
                             t for t in self.db.ranked_topics(held_out=held_out)
-                            if not (t["id"] in asked and t.get("status") == "in_production")])
+                            if not (t["id"] in asked and t.get("status") == "in_production")], held_out))
                         ranked, waits = last(ranked)
                         skipped.clear()
                         topic = first_ready(ranked, skipped=skipped)
@@ -4531,7 +4546,8 @@ class PipelineCoordinator:
         bed_seconds = vo_dur + end_card.bed_tail(card)
         # The picture's cuts: the narration's beat boundaries (segment_beats, the grid the scene plan cuts on), for the
         # transition whooshes (QF-05: only on a cut, at most two).
-        scene_cuts = caption_cut_times([b["end"] - b["start"] for b in segment_beats(words, vo_dur)])
+        scene_cuts = caption_cut_times([b["end"] - b["start"]
+                                        for b in _reel_beats(payload, words, vo_dur, scene_media)])
         bed_inputs = {"voice_and_rules": portable_inputs(run_dir, [vo_path, words_path, Path("src/audio_engine.py"),
                                                                     Path("src/end_card.py"), Path("src/sound_plan.py"),
                                                                     Path("src/music.py")]),
@@ -5489,15 +5505,15 @@ class PipelineCoordinator:
         design_candidates = card_composition.make_all(
             payload, run_dir / "graphics" / "design_cards", photo=hero_img,
             width=config.VIDEO_WIDTH, height=config.VIDEO_HEIGHT, words=words)
-        beats = card_composition.card_cuts(segment_beats(words, vo_dur), design_candidates, words)
+        beats = card_composition.card_cuts(_reel_beats(payload, words, vo_dur, scene_media), design_candidates,
+                                           words)
         if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
             from src.image_review import required_photos
-            from src.scene_planner import picture_id, script_asks_for_graphics
-            from src.typography import is_video
-            distinct = {picture_id(path) for path in scene_media if not is_video(Path(path))}
+            from src.scene_planner import script_asks_for_graphics
+            had = len(_distinct_photos(scene_media))
             # Photo beats: the narration's beats less the one a graphic takes when the script asks for one.
             photo_beats = [{}] * max(0, len(beats) - (1 if script_asks_for_graphics(payload) else 0))
-            if len(distinct) < required_photos(photo_beats) and host_state.exists(ASSETS_DIR / tid / "credits.json"):
+            if had < required_photos(photo_beats) and host_state.exists(ASSETS_DIR / tid / "credits.json"):
                 # Fewer distinct photos than photo beats: one bounded refill (asset_pipeline.ensure_pool; not
                 # repeated within the refresh period, so after the refill before the voice it only re-reads the
                 # pool), and the pool's sequence again when it gained photos, with
@@ -5514,11 +5530,12 @@ class PipelineCoordinator:
                                  if Path(str(m)).name not in getattr(self, "_still_turned", set())]
                 except MissingAssetsError:
                     refreshed = []
-                if len({picture_id(path) for path in refreshed if not is_video(Path(path))}) > len(distinct):
+                found = len(_distinct_photos(refreshed))
+                if found > had:
                     refreshed = beat_images.without_burned_in_text(refreshed, topic.get("title", ""),
                                                                    config.MIN_SCENE_IMAGES)
                     log.info("Photo pool refilled for %d beats: %d distinct photos, was %d.", len(beats),
-                             len({picture_id(path) for path in refreshed if not is_video(Path(path))}), len(distinct))
+                             found, had)
                     self._strong_stems = strong_stems(ASSETS_DIR / tid)
                     hero = engine.hero_image(refreshed, avoid=self._photo_in_use(run_id))
                     scene_media, hero_img, low_res = self._prepare_images(refreshed, hero, run_dir)
@@ -10704,7 +10721,7 @@ def _wait_for_search(owner, rests: datetime) -> None:
 def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
     """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
     whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
-    would ever research these)."""
+    would ever research these), those whose day is near first. A topic kept for its planned day is not among the n."""
     from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
     out, ve = [], VisualEngine()
@@ -10714,7 +10731,7 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         return []
     ordered, intake = topic_intake.choose(ranked)
     for t in ordered:
-        if t["status"] not in ("queued", "failed"):
+        if t["status"] not in ("queued", "failed") or (s := intake.get(t["id"])) and s.kind == topic_intake.DATED:
             continue
         try:
             ve.get_scene_sequence(t)
@@ -10726,7 +10743,13 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
     taken = {t["id"] for t in out}
     unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
                 and t["id"] not in taken]
-    return out + unproven[:waiting]
+    from src import anniversaries
+    day, span = anniversaries.today(), topic_intake.ANNIVERSARY_DAYS
+
+    def day_near(t: dict) -> int:
+        soon = anniversaries.near(t, day, span)
+        return span + 1 if soon is None else soon
+    return out + sorted(unproven, key=day_near)[:waiting]
 
 
 def research_wait_words(db, run: dict[str, Any]) -> str | None:
@@ -10746,16 +10769,24 @@ def version_wait_items(db, topic_id: str) -> list[str]:
             and (db.get_run(k.partition(":")[2]) or {}).get("topic_id") == topic_id]
 
 
-def prebuild_sheets(db: PipelineDatabase, bot) -> None:
-    """The nightly pass's fact sheets for the next three topics production would pick. rc89: while Wikimedia holds us
+def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> None:
+    """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
+    (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
+    rc89: while Wikimedia holds us
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
     from src import fact_sheet
     from src import topic_intake
+    from src.asset_pipeline import documentary_step_fits
     from src.commons import RateLimited
     from src.free_evidence import SearchUnanswered
     said = False
-    for t in prebuild_candidates(db, 3, waiting=topic_intake.SHEETS_PER_NIGHT):
+    waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
+    for t in prebuild_candidates(db, 3, waiting=waiting):
+        # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
+        if topic_intake.state(t).kind == topic_intake.FACTS and not documentary_step_fits(topic_intake.SHEET_SECONDS):
+            log.info("Fact sheet pre-build stopped before %s: the daily run is near.", t["id"])
+            break
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
             if not said:
                 log.info("Fact sheet pre-build skipped: Wikimedia asked us to slow down until %s UTC.",
@@ -12078,6 +12109,7 @@ def main(argv=None) -> int:
         def _prebuild_fact_sheets():
             from src import topic_intake
             from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
+            sheets = None
             try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
                 documentary_space_notice(coordinator.db, bot.notify)
             except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
@@ -12091,12 +12123,17 @@ def main(argv=None) -> int:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
-                topic_intake.look_for_pictures([t for t in ranked if t["id"] in intake and not intake[t["id"]].ready])
+                ready = sum(s.ready for s in intake.values())
+                fill = topic_intake.filling(ready)   # few topics are ready: a larger share of the waiting ones tonight
+                if fill:
+                    sheets = min(topic_intake.FILL_SHEETS, topic_intake.FILL_UNTIL - ready)
+                topic_intake.look_for_pictures(
+                    [t for t in ranked if t["id"] in intake and not intake[t["id"]].ready], fill=fill)
             except QueueEmpty as e:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
-            prebuild_sheets(coordinator.db, bot)
+            prebuild_sheets(coordinator.db, bot, sheets)
             if POST_SCHEDULING and not args.dry_run:
                 cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 

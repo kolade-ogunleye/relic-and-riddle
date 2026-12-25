@@ -160,12 +160,15 @@ def _render_one(kind, key, case, path, width, height, omitted):
         else:
             place = {"lat": case["latitude"], "lon": case["longitude"], "country": case["country"],
                      "label": case["label"], "approximate": False}
-            drawn = GRAPHICS.render_map(place, path, width=width, height=height)
+            # rc92: at the Reel's size render_map draws the Reel's card; the locator is the documentary's and, at that
+            # size, the carousel slide's. "map" measures the locator, "card" the Reel's card.
+            draw = GRAPHICS.render_map if kind == "card" else GRAPHICS.render_locator
+            drawn = draw(place, path, width=width, height=height)
         if drawn is None:
             raise RuntimeError("Map was not rendered")
         layout = json.loads(Path(str(path) + ".layout.json").read_text(encoding="utf-8"))
         faults = list(TRUTH.faults(layout))
-        if kind == "map" and layout.get("country") is None and not layout.get("home_drop"):
+        if kind in ("map", "card") and layout.get("country") is None and not layout.get("home_drop"):
             faults.append("home dropped without a reason")
         return {"case": key, "kind": kind, "faults": faults, "home_drop": layout.get("home_drop", ""),
                 "frame": FRAME_HASHES.pop(str(path)),

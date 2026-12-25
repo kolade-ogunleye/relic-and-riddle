@@ -1,6 +1,7 @@
 """Carousel slides wait for the run's graphic posters (2026-11-02)."""
 
 from main import PipelineCoordinator
+from tests.stand_ins import fixed_beats
 
 
 def test_the_carousel_waits_for_the_graphics_posters(db, monkeypatch, tmp_path, curated_payload):
@@ -30,7 +31,7 @@ def test_the_carousel_waits_for_the_graphics_posters(db, monkeypatch, tmp_path, 
         plans.append((list(media), feedback))
         return [beat_img], [3.0], "n"
     monkeypatch.setattr(main, "plan_scenes", plan)
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: [{"start": 0, "end": 3, "text": "A door."}])
+    fixed_beats(monkeypatch, [{"start": 0, "end": 3, "text": "A door."}])
     monkeypatch.setattr(main, "render_parallax", lambda *a: None)
     reports = iter([QAReport(summary="", issues=[QAIssue(beat=1, severity="major", issue="Image shows a beach")]),
                     QAReport(summary="", issues=[])])

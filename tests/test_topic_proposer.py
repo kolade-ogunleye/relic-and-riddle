@@ -113,6 +113,8 @@ def test_proposals_command_resends_pending(wired, monkeypatch):
 def test_free_engine_research_never_calls_claude(wired, monkeypatch):
     from src import free_llm, gemini
     db, _ = wired
+    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)   # its calls stand inside this cap (rc92)
+    monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 0.0)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)      # SCRIPT_ENGINE=free with an Anthropic key present
     monkeypatch.setattr(tp, "research", lambda *a, **k: pytest.fail("Claude research on the free engine"))
     monkeypatch.setattr(tp, "structured_call", lambda *a, **k: pytest.fail("Claude structuring on the free engine"))

@@ -507,7 +507,7 @@ def test_one_press_of_ideas_is_recorded_and_stands_inside_the_monthly_cap(world,
 
 # ------------------------------------------------------------------------------------------------ declared sources
 
-LONG = "The Topic was finished in 1450 by twelve masons working through a single winter."
+LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."
 
 
 def test_research_opens_the_pages_the_topic_names_at_their_own_tier(monkeypatch):
@@ -516,17 +516,17 @@ def test_research_opens_the_pages_the_topic_names_at_their_own_tier(monkeypatch)
         asked.append(url) or f"{LONG} Nothing else is here to read."))
     monkeypatch.setattr(free_evidence, "_subject_articles", lambda topic: [])
     monkeypatch.setattr(free_evidence, "find_article", lambda q: None)
-    topic = {"id": "t", "title": "Topic", "sources": [
+    topic = {"id": "t", "title": "Pavlopetri", "sources": [
         {"title": "NASA", "url": "https://science.nasa.gov/topic"},
         {"title": "Wikipedia", "url": "https://en.wikipedia.org/wiki/Topic"},
         {"title": "UNESCO", "url": "https://whc.unesco.org/en/list/1/"}]}
-    quotes, sources = free_evidence.quotes_for(topic, ["topic"])
+    quotes, sources = free_evidence.quotes_for(topic, ["pavlopetri"])
     assert asked == ["https://science.nasa.gov/topic"] and sources == [{"title": "NASA", "url": asked[0]}]
     [quote] = quotes
     assert quote["fetch"] == fact_sheet.FETCH_DECLARED and quote["quote"] == LONG and fact_sheet.quote_tier(quote) == 1
     monkeypatch.setattr(free_evidence, "page_text", lambda url: (
         "Access denied. Please enable cookies on 3 devices to go on."))
-    assert free_evidence.quotes_for(topic, ["topic"]) == ([], [])     # it says nothing of the subject
+    assert free_evidence.quotes_for(topic, ["pavlopetri"]) == ([], [])     # it says nothing of the subject
 
 
 def test_only_sentences_that_name_the_subject_come_from_a_declared_page(monkeypatch):
@@ -541,10 +541,10 @@ def test_only_sentences_that_name_the_subject_come_from_a_declared_page(monkeypa
 
 
 def test_a_declared_doi_takes_its_journals_tier(monkeypatch):
-    work = {"title": "Topic nanotubes", "doi": "https://doi.org/10.1/x", "type": "article",
+    work = {"title": "Pavlopetri nanotubes", "doi": "https://doi.org/10.1/x", "type": "article",
             "primary_location": {"source": {"type": "journal", "display_name": "Nature"}},
             "abstract_inverted_index": {w: [i] for i, w in enumerate(
-                "The topic holds carbon nanotubes in its steel.".split())}}
+                "The Pavlopetri blade holds carbon nanotubes in its steel.".split())}}
     seen = []
 
     def get(url, **k):
@@ -552,7 +552,8 @@ def test_a_declared_doi_takes_its_journals_tier(monkeypatch):
         return SimpleNamespace(status_code=200, json=lambda: {"results": [work]})
     monkeypatch.setattr(free_evidence.requests, "get", get)
     monkeypatch.setattr(free_evidence, "page_text", lambda url: pytest.fail("a publisher's page was asked"))
-    quotes, _ = free_evidence.declared_quotes({"id": "t", "sources": [{"url": "https://doi.org/10.1/x"}]}, ["topic"])
+    quotes, _ = free_evidence.declared_quotes({
+        "id": "t", "title": "Pavlopetri", "sources": [{"url": "https://doi.org/10.1/x"}]}, ["pavlopetri"])
     assert seen == ["https://api.openalex.org/works?filter=doi:10.1/x&per-page=1"]
     assert [q["tier"] for q in quotes] == [1]
 

@@ -177,14 +177,14 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
     """rc92: (quotes, sources) from the pages the topic itself names as its sources. The bank requires one, and the
     research never opened it unless it was a Wikipedia article. A page counts at its own site's tier (it was chosen
     for the topic, not by a Wikipedia article's editor) and gives only its sentences that name the subject
-    (topic_subject.head_terms): a guide to a district also counts its other sights and its parking price, and those
+    (topic_subject.naming_test): a guide to a district also counts its other sights and its parking price, and those
     became tier 1 facts "about" the subject. A DOI is asked of OpenAlex, which knows its journal and has the abstract
     (publishers' own pages refuse readers). Wikipedia articles and UNESCO list records are read elsewhere
     (_subject_articles, fact_sheet._unesco_evidence). One page at a time through page_text and its address guard."""
     from urllib.parse import quote
 
-    from .topic_subject import head_terms, mentioned, wikipedia_title
-    names = head_terms(topic) or terms
+    from .topic_subject import naming_test, wikipedia_title
+    names = naming_test(topic)
     picked: list[dict] = []
     sources: list[dict] = []
     for source in topic.get("sources") or []:
@@ -197,12 +197,12 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
         if host in ("doi.org", "dx.doi.org"):
             work = f"https://api.openalex.org/works?filter=doi:{quote(parsed.path.strip('/'), safe='/.')}&per-page=1"
             found, works = _openalex_quotes(work, set(terms), per_page)
-            found = [q for q in found if mentioned(q["quote"], names)]
+            found = [q for q in found if names(q["quote"])]
             picked += found
             sources += works if found else []
             continue
         body = page_text(url)
-        said = [s for s in sentences(body or "") if mentioned(s, names)]
+        said = [s for s in sentences(body or "") if names(s)]
         if not said:
             log.info("Declared source of %s not used: %s.", topic.get("id"),
                      "no sentence of it names the subject" if body else "it could not be read as a page")

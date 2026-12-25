@@ -119,7 +119,7 @@ def test_the_minor_notes_beside_a_story_finding_are_kept():
 
 def test_a_waiting_review_held_by_a_story_finding_alone_can_be_approved(db, tmp_path, monkeypatch):
     from src import config
-    from tests.test_ui01e_review_panel import a_review, caption, deliver, labels, make_bot
+    from tests.test_ui01e_review_panel import a_review, approve_of, caption, deliver, make_bot
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "old")
@@ -132,7 +132,7 @@ def test_a_waiting_review_held_by_a_story_finding_alone_can_be_approved(db, tmp_
     from src import release
     release._ui01e_reports[str(root)] = report
     mid = deliver(bot, db, root, payload, "old")
-    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"] and "30 px" not in caption(fake, mid)
+    assert approve_of(fake, mid) and "30 px" not in caption(fake, mid)
 
 
 # ------------------------------------------------------------------ the bookings still open at the upgrade

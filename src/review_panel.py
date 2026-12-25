@@ -12,13 +12,13 @@ mock-ups 9, 10 and 11): one video message for every review waiting, below the da
   replaces "In full"), Checks (the release gate, a blocking check first) and Pictures (each illustration beside its
   reference, then the carousel slides, one photo a page). Every face fits a 1,024-character caption;
   a longer text continues on the tab's own pages.
-- **Decisions.** Approve & post is one tap (rc92). The card stays on that episode: it says what was approved, when and
-  where it goes out, a label that does nothing stands where Approve stood, and Undo stands under it until 15 minutes
-  before the post (the info item "✅ Approved" carries the same Undo). The next review opens only when you tap Next.
-  Approve counts only on a card that has stood still for APPROVE_STILL_SECONDS, and only with the number the bot gives
-  out now (APPROVE_NUMBER): a tap from before a restart, or from a gap in which the bot heard nothing from Telegram,
-  carries an older one and is only answered "Not approved yet". Telegram gives a tap no time of its own: the bot knows
-  when it arrived, never when it was made.
+- **Decisions.** Approve is one tap (rc92), on a button that names the episode. The card stays on that episode: it
+  says what was approved, when and where it goes out, a label that does nothing stands where Approve stood, and Undo
+  stands under it until 15 minutes before the post (the info item "✅ Approved" carries the same Undo). The next review
+  opens only when you tap Next. Approve counts only on a card that has stood still for APPROVE_STILL_SECONDS, and only
+  with the number the bot gives out now (APPROVE_NUMBER): a tap from before a restart, or from a gap in which the bot
+  heard nothing from Telegram, carries an older one and is only answered "Not approved yet". Telegram gives a tap no
+  time of its own: the bot knows when it arrived, never when it was made.
   A version the release gate blocks names the blocking checks in its lede, lists
   them first among its notes (each marked ⛔) and shows "⛔ Why it's blocked" in Approve's place: it opens Checks,
   where the blocking checks lead with what the operator can do (rc-blockline). Reject and Regenerate open the
@@ -82,12 +82,15 @@ COPY_LIMIT = 256                    # what Telegram's copy_text button holds (Co
 APPROVE_STILL_SECONDS = 3.0         # Approve counts on a card that has stood still this long
 OTHER_STILL_SECONDS = 1.0           # ... and an Undo, or a reason that decides, this long (the end of a double tap)
 APPROVE_NUMBER = "review-approve-number"   # setting: the number an Approve must carry to count (renumber)
+CHAT_MOVED = "review-chat-moved"    # setting: when a process of the bot last sent or deleted a message
 APPROVED_CLOSE_SECONDS = 300        # an approved card leaves this long after its Undo ended, when no review waits
 BOOKING_SECONDS = 600               # how long "its time is being booked" is said after the Undo window
 NOT_YET_MOVED = ("☝️ Not approved yet: the screen had just changed when you tapped. "
                  "Tap Approve again if you meant it.")
 NOT_YET_AWAY = ("☝️ Not approved yet: the bot was away between drawing this button and your tap. "
                 "Tap Approve again if you meant it.")
+NOT_YET_REFUSED = ("☝️ Not approved yet: Telegram refuses to redraw this card. Tap Resend for review in the "
+                   "notifications, then Approve on the new card.")
 JUST_MOVED = "Nothing was done: the card had just changed. Tap it again if you meant it."
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 REASON_VERBS = {"rej": "Reject", "reg": "Regenerate"}   # a reason step's stamp -> the button that opens it again
@@ -535,15 +538,19 @@ class ReviewPanel:
                        if p["kind"] == "reel"), None)
         due = str(booked["due_at"]) if booked else None
         until, now = self.undo_until(run_id), self.clock()
-        if view.get("back") == run_id and not booked:
+        out = (self.db.get_run(run_id) or {}).get("status") == "published"
+        # A part of it is being posted, went out, may have or is held: neither taken back nor waiting for its Undo
+        begun = not booked and (out or bool(self.db.list_scheduled_posts(
+            ("posting", "published", "unknown", "blocked"), run_id=run_id)))
+        if view.get("back") == run_id and not booked and not begun:
             return ["back", None, None]
-        if until and now < until:
+        if until and now < until and not begun:
             return ["undo", int(until), due]
-        if (not booked and until and now < until + BOOKING_SECONDS
+        if (not booked and not begun and until and now < until + BOOKING_SECONDS
                 and publishable.shown_record(self.db, run_id).get("posting") == "slot"
                 and (self.db.get_run(run_id) or {}).get("status") in ("pending_approval", "approved")):
             return ["booking", None, None]
-        return ["out" if (self.db.get_run(run_id) or {}).get("status") == "published" else "over", None, due]
+        return ["out" if out else "over", None, due]
 
     def _undo_ends(self, until: float, zone: str = " %Z") -> str:
         """When an Undo ends: the time, with its day unless that is today."""
@@ -559,7 +566,9 @@ class ReviewPanel:
         state, until, due = self._stands(view)
         name = _e(self.db.run_name(run_id))
         if state == "back":
-            return [f"↩️ <b>Taken back · {name}</b>", "Nothing goes out. Posting has the next steps."]
+            more = self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)   # a Facebook post stays booked
+            return [f"↩️ <b>Taken back · {name}</b>", "Its Reel does not go out. Posting shows what is still booked."
+                    if more else "Nothing goes out. Posting has the next steps."]
         when, where = due or posted.get("slot"), _where(posted)
         to = f": {where}." if where else "."
         if state == "out":
@@ -590,7 +599,6 @@ class ReviewPanel:
         """An approved card's buttons, row for row where the review's stood: the label for Approve, Undo for Edit text
         and Regenerate, then only pages to look at, and Next last, as the pager. Nothing here approves, posts or
         cancels but the Undo, and that waits OTHER_STILL_SECONDS (_undo_approved)."""
-        from .telegram_ui import label
         state, until, _ = self._stands(view)
 
         def dead(words: str) -> dict[str, Any]:
@@ -600,7 +608,7 @@ class ReviewPanel:
             rows.append([{"text": f"↩️ Undo · until {self._undo_ends(until, '')}", "style": "primary",
                           "callback_data": f"{UNDO}:{key}"}])
         else:
-            rows.append([dead({"booking": "⏳ Booking its time", "back": "Nothing goes out"}.get(state,
+            rows.append([dead({"booking": "⏳ Booking its time", "back": "Undone"}.get(state,
                                                                                              "Undo time is over"))])
         if record.get("covers"):
             rows.append([{"text": "🎨 Covers", "callback_data": f"rvt:{key}:cov"}])
@@ -611,9 +619,13 @@ class ReviewPanel:
                     + ([{"text": f"Pictures · {pictures}", "callback_data": f"rvt:{key}:pic"}] if pictures else []))
         after = [r for r in self.waiting() if r != view["run"]]
         if after:
-            rows.append([{"text": label(f"Next: {self.db.run_name(after[0])}", 26) + " ▶",
+            rows.append([{"text": f"Next: {short_name(self.db.run_name(after[0]), 20)} ▶",
                           "callback_data": f"rvp:{self.db.run_key(after[0])}"}])
         return rows
+
+    def _approve_label(self, run_id: str) -> str:
+        return approve_label(self.db.run_name(run_id), self.db.run_key(run_id),
+                             [self.db.run_name(other) for other in self.waiting() if other != run_id])
 
     @_serial
     def show(self, run_id: str) -> bool:
@@ -645,9 +657,10 @@ class ReviewPanel:
 
     def _still(self, view: dict[str, Any], received: float) -> float:
         """How long the card had stood still when a tap arrived, in seconds: since its last acknowledged drawing and
-        since the bot last moved the chat under it (TelegramApprovalBot._chat_moved). Below 0: it changed after. A
+        since a process of the bot last moved the chat (TelegramApprovalBot._chat_moved). Below 0: it changed after. A
         time still to come was written before the computer's clock was set back: it says nothing."""
-        moved = (float(view.get("shown_at") or 0), float(getattr(self.bot, "_chat_moved_at", 0.0)))
+        moved = (float(view.get("shown_at") or 0), float(getattr(self.bot, "_chat_moved_at", 0.0)),
+                 float(self.db.get_setting(CHAT_MOVED) or 0))
         return received - max((at for at in moved if at <= self.clock()), default=0.0)
 
     def _approve(self, view: dict[str, Any], mid: Any, run_id: str | None, number: str, stamp: str | None, by: str,
@@ -676,7 +689,15 @@ class ReviewPanel:
             # Said on the card too; not drawn again when it says so already with the number that counts: a quick second
             # tap would start the wait again each time
             if view.get("notice") != why or view.get("number") != self.number() or set_back:
-                self.draw(view={**view, "notice": why})
+                drawn = self.draw(view={**view, "notice": why})
+                if not drawn and why == NOT_YET_AWAY and self.message() == mid and self._may_draw():
+                    # Its Approve keeps the old number while Telegram refuses the edit, so no tap on it can count:
+                    # the way on is a new card. Its item says so once, with the button (closed when a card is drawn)
+                    if not view.get("refused"):
+                        self._save({**self.view(), "refused": True})
+                        self._later(lambda: self.bot._review_undelivered(
+                            run_id, "Telegram refuses to redraw the review card."))
+                    return NOT_YET_REFUSED, None
             return why, None
         if not self._decide(view, int(mid), "approved", by):
             return self._refused_decision(view), None
@@ -763,7 +784,11 @@ class ReviewPanel:
         view = self.view()
         if not view or view.get("run") == run_id or old:
             view = self._summary_view(view, run_id)
-        if not self.draw(view=view):
+        shown, before = self.message(), self.view()
+        if not self.draw(view=view) and not (before.get("refused") and before.get("run") == run_id
+                                             and shown == self.message() and self._replace_uncertain(shown, view)):
+            # This card's edits were refused already and its answer asked for this Resend (NOT_YET_REFUSED): a new card
+            # takes its place. Any other refused delivery changes nothing in the chat, and is tried again
             raise RuntimeError("Telegram did not acknowledge the review panel.")
         self._kick()
         return self.message()
@@ -772,7 +797,7 @@ class ReviewPanel:
     def _summary_view(view: dict[str, Any], run_id: str) -> dict[str, Any]:
         # a refused decision's Resend belongs to that review only (TG G1 round 3e, R3D-1)
         return {**view, "run": run_id, "tab": "sum", "sub": 1, "face": None, "input": None, "notice": None,
-                "resend": None}
+                "resend": None, "refused": None}
 
     @_serial
     def redraw_if_asked(self) -> bool:
@@ -1140,8 +1165,8 @@ class ReviewPanel:
         if (float(config.REVIEW_UNDO_MINUTES) <= 0 and not approved and isinstance(posted, dict)
                 and not posted.get("error") and posted.get("posting") == "now"
                 and not posted.get("slot") and release is not None and not stop):
-            # QF-167: with no Undo window, Approve & post acts at once: the card says so before the tap
-            lines.append("⚡ Approve & post posts at once: there is no Undo.")
+            # QF-167: with no Undo window, Approve acts at once: the card says so before the tap
+            lines.append("⚡ Approve posts at once: there is no Undo.")
         text = "\n".join(lines) + notice
         if notes:
             head = f"<b>Notes to check · {len(notes)}</b>"
@@ -1166,8 +1191,7 @@ class ReviewPanel:
             # a check" did nothing); Approve is not drawn, and a tap on an older one is refused (_decide)
             rows.append([{"text": BLOCKED_LABEL, "callback_data": f"rvb:{key}"}])
         else:
-            from .telegram_ui import label
-            rows.append([{"text": label(f"Approve & post · {self.db.run_name(view['run'])}"), "style": "success",
+            rows.append([{"text": self._approve_label(view["run"]), "style": "success",
                           "callback_data": f"{APPROVE}:{key}:{view.get('number') or self.number()}"}])
         rows.append([{"text": "Edit text", "callback_data": f"rve:{key}"},
                      {"text": "Regenerate", "callback_data": f"rvg:{key}"}])
@@ -1663,6 +1687,9 @@ class ReviewPanel:
                 self._replace_uncertain(mid, view)
                 return False
             view["shown_at"] = self.clock()   # the card stands still from here (_still)
+            if view.pop("refused", None):   # Telegram takes its edits again: the item that asked for a Resend is done
+                run_id = view["run"]
+                self._later(lambda: self.bot.review_delivered(run_id))
             self._save(view, mid)
             restore = view
             return True
@@ -2243,7 +2270,7 @@ class ReviewPanel:
             changed = True
         if self.message() and (changed or view.get("run") not in self.pager(view)):
             self.draw(view=view)
-        elif self.message() and self.approved(view) and not view.get("face") and (view.get("tab") or "sum") == "sum":
+        elif self.message() and self.approved(view) and view.get("face") in (None, "", "car"):   # on any of its pages
             stands = self._stands(view)
             ended = stands[0] in ("over", "out", "back") and (view.get("ended") or now)
             if stands != view.get("stands") or ended != (view.get("ended") or False):
@@ -2635,6 +2662,31 @@ class ReviewPanel:
                         "Posting can cancel it.")
         self._drop_undo(run_id)
         return self.bot._undo_refusal(run_id, decision or "approved", True)
+
+
+def short_name(name: str, room: int) -> str:
+    """An episode's name within `room` characters: whole, else its first words with "…" (never ending on a joining
+    word). Where that leaves room for more, the next word is cut instead: "Operation Acousti…" names the episode,
+    "Operation…" does not. Never empty for a name that is not."""
+    from .notifications import words_within
+    name = " ".join(str(name or "").split())
+    if len(name) <= room:
+        return name
+    words, part = words_within(name, lambda t: len(t) < room), name[:max(1, room - 1)].rstrip()
+    return (words if words and len(part) - len(words) < 6 else part) + "…"
+
+
+def approve_label(name: str, key: str, others: list[str]) -> str:
+    """Approve's words, "Approve · <the episode>", whole on a phone (telegram_ui.BUTTON_LIMIT) and like no other
+    waiting review's: `others` are their names. Two that would read the same (two versions of one episode, two names
+    with the same first words) carry the run number the card's second line shows."""
+    from .telegram_ui import BUTTON_LIMIT
+    room = BUTTON_LIMIT - len("Approve · ")
+    said = short_name(name, room)
+    if any(short_name(other, room).casefold() == said.casefold() for other in others):
+        mark = f" #{key}"
+        said = short_name(name, room - len(mark)) + mark
+    return f"Approve · {said}"
 
 
 def _where(posted: dict[str, Any]) -> str:

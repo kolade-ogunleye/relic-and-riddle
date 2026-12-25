@@ -5,12 +5,15 @@ finger. Now the approved card stays where it is, with a label where Approve stoo
 on a card that has stood still for 3 seconds and with the number the bot gives out now; and a button this release does
 not know does nothing. Telegram says neither when a tap was made nor what the finger was aiming at: each test names what
 the bot can know (the button's own data, and when the tap arrived)."""
+import json
 import pathlib
 import re
+import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import requests
 from test_ui01e_review_panel import a_review, answers, caption, deliver, items, labels, make_bot, rows
 
 from src import config, notifications, review_panel, telegram_bot, telegram_ui
@@ -96,7 +99,7 @@ def book(db, run_id, minutes):
 def test_approve_rewrites_the_card_in_place_with_the_name_the_time_and_undo(chat, db):
     c = chat("one")
     name = db.run_name("one")
-    assert rows(c.fake, c.mid)[0][0]["text"] == telegram_ui.label(f"Approve & post · {name}")
+    assert rows(c.fake, c.mid)[0][0]["text"] == f"Approve · {name}"
     said = c.after(4).tap(APPROVE)
     assert c.decision("one") == "approved" and said.startswith(f"Approved: {name}. Undo until ")
     text = caption(c.fake, c.mid)
@@ -140,6 +143,38 @@ def test_the_next_reviews_approve_never_comes_under_the_finger(chat):
     assert c.decision("second") == "pending"
     c.after(3.1).tap(APPROVE)
     assert c.decision("second") == "approved"
+
+
+def test_the_approve_button_names_every_episode_of_the_topic_bank_and_tells_any_two_apart():
+    from src.db import short_title
+    from src.review_panel import approve_label
+    bank = json.loads((SRC / "data" / "topics" / "topic_bank.json").read_text(encoding="utf-8"))["topics"]
+    names = [short_title(t["title"]) for t in bank]
+    names += ["Nazca Lines", "Nazca Lines", "nazca lines", "Lost Labyrinth of Egypt", "Lost Labyrinth of Crete",
+              "Llanfairpwllgwyngyllgogerychwyrndrobwll", "Llanfairpwllgwyngyllgogerych Station", "The",
+              "天空之城的秘密"]
+    assert len(names) > 40
+    for i, one in enumerate(names):
+        for j, two in enumerate(names):
+            if i == j:
+                continue
+            a, b = approve_label(one, str(100 + i), [two]), approve_label(two, str(100 + j), [one])
+            assert a.casefold() != b.casefold(), (a, b)
+            for name, said in ((one, a), (two, b)):
+                shown = said.removeprefix("Approve · ")
+                assert said != shown and len(said) <= telegram_ui.BUTTON_LIMIT, said
+                first = name.split()[0]
+                assert shown.startswith(first[:10]), (name, said)           # the episode's own first word, or its start
+
+
+def test_two_waiting_versions_of_one_episode_carry_their_run_numbers(chat, db):
+    c = chat("one", "two")
+    name = db.run_name("one")
+    said = set()
+    for run in ("one", "two"):
+        c.bot.review.show(run)
+        said.add(rows(c.fake, c.mid)[0][0]["text"])
+    assert said == {f"Approve · {name} #{db.run_key(run)}" for run in ("one", "two")}
 
 
 def test_a_double_tap_on_approve_approves_once_and_undoes_nothing(chat, db):
@@ -220,6 +255,56 @@ def test_the_bots_own_requests_report_what_moved(db, monkeypatch):
     assert time.time() - bot._chat_moved_at < 5
 
 
+def a_worker(db, monkeypatch, answer=None):
+    """The bot of a run's own process: its own object on the same database, its requests through the real _api."""
+    def post(url, **kw):
+        if answer is not None:
+            return answer(url)
+        return type("R", (), {"ok": True, "status_code": 200, "headers": {"content-type": "application/json"},
+                              "json": lambda self: {"ok": True, "result": {"message_id": 10 ** 6}}})()
+    monkeypatch.setattr(telegram_bot, "_post", post)
+    return telegram_bot.TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+
+
+def test_what_a_runs_own_process_sends_or_deletes_starts_the_wait_again_and_its_redraws_do_not(chat, db, monkeypatch):
+    c = chat("one")
+    worker = a_worker(db, monkeypatch)
+    for act, held in ((lambda: worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"}), True),
+                      (lambda: worker.delete_message(10 ** 6), True),
+                      (lambda: worker._api("editMessageText", data={"message_id": 10 ** 6, "text": "Step 2"}), False)):
+        act()
+        c.ahead = time.time() - c.start + 1                               # a second after it
+        still = c.bot.review._still({}, c.now())
+        assert (still < 3) is held
+        db.set_setting(review_panel.CHAT_MOVED, "0")
+    worker._api("sendMessage", data={"chat_id": "100", "text": "Progress"})
+    c.ahead = time.time() - c.start + 1
+    assert c.tap(APPROVE) == review_panel.NOT_YET_MOVED and c.decision("one") == "pending"
+    c.after(4).tap(APPROVE)
+    assert c.decision("one") == "approved"
+
+
+@pytest.mark.parametrize("lost", ["timeout", "502", "400"])
+def test_a_send_whose_answer_was_lost_counts_as_a_move(db, monkeypatch, lost):
+    def answer(url):
+        if lost == "timeout":
+            raise requests.Timeout("read timed out")
+        return type("R", (), {"ok": False, "status_code": int(lost), "headers": {}})()
+    worker = a_worker(db, monkeypatch, answer)
+    with pytest.raises(RuntimeError):
+        worker._api("sendMessage", data={"chat_id": "100", "text": "x"})
+    assert bool(db.get_setting(review_panel.CHAT_MOVED)) is (lost != "400")   # a 400 was refused: nothing arrived
+
+
+def test_a_time_that_cannot_be_noted_never_loses_telegrams_answer(db, monkeypatch):
+    worker = a_worker(db, monkeypatch)
+
+    def refuse(key, value):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(db, "set_setting", refuse)
+    assert worker._api("sendMessage", data={"chat_id": "100", "text": "x"})["message_id"] == 10 ** 6
+
+
 # ------------------------------------------------------------------------------------------------ 3: old taps
 def poll(c, *taps, heard=None):
     """One getUpdates answer with these taps (their data as drawn), `heard`: when it came."""
@@ -270,6 +355,26 @@ def test_a_silence_of_more_than_45_seconds_is_a_restart_and_a_long_poll_is_not(c
     poll(c, old, heard=time.time() - 46)
     assert c.bot.review.number() != number and c.decision("one") == "pending"
     assert c.data(APPROVE).split(":")[2] == c.bot.review.number()         # drawn again with the number that counts
+
+
+def test_a_number_that_could_not_be_saved_never_lets_an_old_tap_approve(chat, db, monkeypatch):
+    c = chat("one")
+    old = c.data(APPROVE)
+    c.bot.review.clock = time.time
+    c.bot.review._save({**c.bot.review.view(), "shown_at": time.time() - 100})
+    real, refused = db.set_setting, []
+
+    def setting(key, value):
+        if key == review_panel.APPROVE_NUMBER and not refused:
+            refused.append(key)
+            raise sqlite3.OperationalError("database is locked")
+        return real(key, value)
+    monkeypatch.setattr(db, "set_setting", setting)
+    with pytest.raises(sqlite3.OperationalError):
+        poll(c, old)
+    c.updates = 0                                                         # Telegram hands out the same update again
+    poll(c, old)
+    assert refused and c.decision("one") == "pending"
 
 
 def test_reject_still_counts_after_a_restart(chat):
@@ -347,6 +452,40 @@ def test_an_edit_telegram_refuses_leaves_it_approved_and_is_drawn_later(chat, mo
     assert c.codes()[0] == [LABEL] and "Approved · " in caption(c.fake, c.mid)
 
 
+def test_when_the_edits_are_refused_after_a_restart_the_answer_names_resend_and_it_works(chat, monkeypatch, db):
+    c = chat("one")
+    db.set_setting(review_panel.APPROVE_NUMBER, "abc123")                 # the bot started again
+    real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
+    refuse(c, monkeypatch, RuntimeError("Telegram editMessageMedia failed: HTTP 400 Bad Request"), "editMessageMedia")
+    old = c.data(APPROVE)
+    for _ in range(3):
+        assert c.after(20).tap(old) == review_panel.NOT_YET_REFUSED
+    assert c.decision("one") == "pending"
+    asked = items(db, "undelivered:one")
+    assert len(asked) == 1 and [a["text"] for a in asked[0]["actions"]] == ["Resend for review"]
+    run = db.get_run("one")                                               # what its button does, edits still refused
+    new = c.bot.send_approval_request(pathlib.Path(run["master_video_path"]), pathlib.Path(run["thumbnail_cover_path"]),
+                                      run["script_payload"], "one")
+    assert new != c.mid and c.mid in c.fake.deleted and not items(db, "undelivered:one")
+    assert c.after(4).tap(old, mid=c.mid) == review_panel.CHANGED_REVIEW and c.decision("one") == "pending"
+    c.after(4).tap(c.data(APPROVE, new), mid=new)
+    assert c.decision("one") == "approved"
+    assert real
+
+
+def test_the_item_that_asks_for_a_resend_closes_when_the_card_can_be_drawn_again(chat, monkeypatch, db):
+    c = chat("one")
+    db.set_setting(review_panel.APPROVE_NUMBER, "abc123")
+    real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
+    c.after(20).tap(APPROVE)
+    assert items(db, "undelivered:one")
+    monkeypatch.setattr(c.bot, "_api", real)
+    c.bot.review.tick(c.now())
+    assert not items(db, "undelivered:one")
+    c.after(4).tap(APPROVE)
+    assert c.decision("one") == "approved"
+
+
 def test_an_edit_whose_answer_was_lost_is_replaced_by_the_approved_card(chat, monkeypatch, db):
     c = chat("one", "two")
     c.after(4)
@@ -414,6 +553,42 @@ def test_a_booking_taken_back_says_so_on_the_same_card(chat, db):
     assert not {UNDO, *DECIDES} & {code for row in c.codes() for code in row}
 
 
+def taken_back(c, db):
+    c.after(4).tap(APPROVE)
+    book(db, "one", 120)
+    c.bot.review.booked("one")
+
+    def cancel(command, args):
+        with db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET status='cancelled' WHERE kind='reel'")
+        return "⏹ Booking cancelled."
+    c.after(3).tap(UNDO, handler=cancel)
+
+
+@pytest.mark.parametrize("status", ["posting", "published", "unknown", "blocked", "run published"])
+def test_a_card_taken_back_never_says_nothing_goes_out_once_something_did_or_may(chat, db, status):
+    c = chat("one")
+    taken_back(c, db)
+    assert "Nothing goes out" in caption(c.fake, c.mid)
+    if status == "run published":                                         # posted with no booking: Post for real
+        db.update_run("one", "published")
+    else:                                                                 # booked again, and its time came
+        post = book(db, "one", 60)
+        db.update_scheduled_post(post, status)
+    c.after(100).bot.review.tick(c.now())
+    text = caption(c.fake, c.mid)
+    assert "Nothing goes out" not in text and "Taken back" not in text and c.codes()[1] == [LABEL]
+    assert ("It went out" if status == "run published" else "Posting shows where it stands") in text
+
+
+def test_a_card_taken_back_says_when_another_post_of_it_stays_booked(chat, db):
+    c = chat("one")
+    db.add_scheduled_post("one", "fb_text", (datetime.now(UTC) + timedelta(hours=9)).isoformat(), [])
+    taken_back(c, db)
+    assert "Its Reel does not go out. Posting shows what is still booked." in caption(c.fake, c.mid)
+    assert "Nothing goes out" not in caption(c.fake, c.mid)
+
+
 def test_an_undo_refused_because_the_reel_began_keeps_the_card_approved(chat, db):
     from src.posting_view import NOT_CANCELLED
     c = chat("one")
@@ -433,6 +608,18 @@ def test_the_undo_window_ends_on_the_card_and_the_card_leaves_later_only_when_no
     db.update_approval_decision("two", "rejected", "cli")
     c.bot.review.tick(c.now())
     assert c.mid in c.fake.deleted and c.bot.review.message() is None
+
+
+@pytest.mark.parametrize("page", ["scr", "pst", "chk", "pic", "cov"])
+def test_an_approved_card_left_on_another_page_leaves_too(chat, db, page):
+    c = chat("one")
+    c.after(4).tap(APPROVE)
+    c.after(3).tap(f"rvt:{db.run_key('one')}:{page}")
+    db.update_run("one", "published")
+    c.after(3600).bot.review.tick(c.now())
+    assert c.bot.review.message() == c.mid                                # it leaves 5 minutes after its Undo ended
+    c.after(301).bot.review.tick(c.now())
+    assert c.bot.review.message() is None and c.mid in c.fake.deleted
 
 
 def test_a_card_whose_post_went_out_says_so(chat, db):

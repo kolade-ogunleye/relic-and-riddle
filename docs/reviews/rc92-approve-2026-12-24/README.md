@@ -1,6 +1,7 @@
 # rc92, step 1 of the bot remodel: safe approval
 
-Branch `claude/rc92-approve`, base `0cc485ad`. Built 2026-12-24. This is the builder's own record, not a review.
+Branch `claude/rc92-approve`, base `0cc485ad`. Built 2026-12-24. This is the builder's own record, not a review. The
+independent review of `078cc4d6` asked for four fixes and four smaller ones; they are in, see "After the review".
 
 ## The accident this closes
 
@@ -41,7 +42,7 @@ Run #2 · The 144-Foot Whispering Vault of Gol Gumbaz 🏛️
 Now, the review, then the same card after the tap, then after its time was booked:
 
 ```
-[ Approve & post · Gol Gumbaz ]     [ ✅ Approved ]
+[ Approve · Gol Gumbaz ]            [ ✅ Approved ]
 [ Edit text | Regenerate ]          [ ↩️ Undo · until 18:30 ]
 [ 🎨 Covers | Reject ]              [ 🎨 Covers ]
 [ Script | Posts ]                  [ Script | Posts ]
@@ -84,7 +85,9 @@ So these limits stay:
 - **A drawing that reaches the phone late** shortens the 3 seconds on the screen by that delay.
 - **Drawings above the review card do not start the wait again.** Telegram's apps keep the message on the screen in
   place. This is an assumption until seen on the phone. Messages under the card, and all deletions, do start it.
-- **A message sent by another process of the bot** is not seen by the wait. In the clean chat only one process sends.
+- **A run works in a process of its own**, which sends its progress panel under the review and deletes it at the end.
+  Its sends and deletions start the wait again (a shared time in the database). Its redraws do not: the panel is redrawn
+  every minute at about the same height, and each would hold back honest taps.
 - **Approve on a Facebook text or photo card** keeps its own question and its one-use confirmation; the wait and the
   number are only on the review card.
 - **The earlier review layouts** (clean chat switched off) keep their own Approve without the wait and the number. They
@@ -117,7 +120,7 @@ is not in `telegram_ui.BUTTONS`, and when a new code does not start with `v2.`.
 
 `tests/test_rc92_safe_approval.py`: double taps, taps that arrive late, out of order and across a restart, two devices,
 an edit Telegram refuses, an edit whose answer is lost, a card that is gone, the booking and its Undo, old buttons. The
-file cannot run on the base (it imports the new names), so each rule was taken out of this code in turn. Of the 59 tests:
+file cannot run on the base (it imports the new names), so each rule was taken out of `078cc4d6` in turn. Of its 59 tests:
 
 | Rule taken out | Tests that fail |
 |---|---|
@@ -131,6 +134,23 @@ file cannot run on the base (it imports the new names), so each rule was taken o
 | Old buttons do nothing | 16 |
 | The booking brings Undo until 15 minutes before | 1 |
 | The panel's clock draws the card again | 4 |
+
+## After the review (25 December)
+
+| Finding | Now |
+|---|---|
+| A number that could not be saved let an Approve from before the restart count | The next poll changes it; the time heard is noted only after the save |
+| 30 of the bank's 39 names were cut on the button, 7 to nothing | "Approve · <name>", at most 28 characters; two waiting reviews that would read the same carry "#<run number>" |
+| What a run's own process sends did not restart the 3 seconds | Sends and deletions of every process do, through the database; so does a send whose answer was lost |
+| "Nothing goes out" stayed when the episode was booked again and posted | Never while a part of it is being posted, posted, unknown or held; a post that stays booked is named |
+| An approved card left on another page never left | It leaves from any page |
+| While Telegram refused every edit after a restart, each tap was only told to tap again | The answer and an item name **Resend for review**; a Resend replaces a card that cannot be edited |
+
+**How often an honest tap is held back while a run goes on.** Counted from the code, not measured on the live bot. A run
+of 50 minutes sends its progress panel once and deletes it once: 6 seconds of 3,000, **0.2 %** of taps. Each alert adds a
+send and a deletion, 6 seconds: with four alerts in that run, 1 %. The review's worst case, an alert every minute, is
+about 11 %. If the panel's redraws counted (one a minute and one a step), at least 5 % more would be held back for a
+message that keeps its height.
 
 ## Unproven until tapped on a phone
 

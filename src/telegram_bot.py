@@ -2811,6 +2811,8 @@ class TelegramApprovalBot:
                 resp = _post(f"{self.base_url}/{method}", timeout=timeout, **kwargs)
             except requests.RequestException as e:  # its message carries the URL, and so the token
                 interrupted = isinstance(e, (requests.ConnectionError, requests.Timeout))
+                if interrupted:   # it may have arrived: the chat may have moved
+                    self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if retry_edit and attempt < 2 and interrupted:
                     ambiguous = True
                     for stream, position in streams:
@@ -2832,6 +2834,8 @@ class TelegramApprovalBot:
                     raise uncertain(f"Telegram {method} failed after an interrupted attempt: rate-limited") from None
                 raise
             except RuntimeError as e:
+                if isinstance(e, (TelegramTransient, TelegramEditUncertain)):   # a 5xx: it may have been done
+                    self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
                 if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
                     raise uncertain(f"{e} (after an interrupted attempt)") from None
                 raise
@@ -2893,7 +2897,10 @@ class TelegramApprovalBot:
         """rc92: notes when the bot last moved what the operator sees around the review card: a message sent (they
         arrive under it), a message deleted, an edit of a message below it, whose height may change. Its own drawings
         are noted with it (ReviewPanel shown_at), and an edit above it is not counted: Telegram's apps keep the
-        message on the screen where it is. A message another process sends is not seen here."""
+        message on the screen where it is. A send or a deletion is noted in the database too, so the process that
+        reads the taps sees those of a run's own process (its progress panel, sent under the review). Another
+        process's edits are not: the progress panel is redrawn every minute at the same height, and each redraw would
+        hold back an honest tap."""
         if method.startswith("editMessage"):
             from .telegram_layout import slot_message
             card = slot_message(self.db, "review") if clean_chat() else None
@@ -2903,6 +2910,12 @@ class TelegramApprovalBot:
                 moved = False
         else:
             moved = method.startswith("deleteMessage") or (method.startswith("send") and method != "sendChatAction")
+            if moved and clean_chat():
+                from .review_panel import CHAT_MOVED
+                try:
+                    self.db.set_setting(CHAT_MOVED, repr(time.time()))
+                except (sqlite3.Error, AttributeError) as e:   # Telegram did it: its answer is never lost for this
+                    log.warning("Could not note that the chat moved: %s", e)
         if moved:
             self._chat_moved_at = time.time()
 
@@ -2913,13 +2926,15 @@ class TelegramApprovalBot:
         meanwhile arrive now, and Telegram does not say when they were made. So the number an Approve must carry
         changes before any of them is read: they carry the old one and are only answered "Not approved yet". The card
         is drawn again with the new number. Every other button counts as before."""
-        last, self._heard_at = self._heard_at, received
+        last = self._heard_at
         if last is not None and 0 <= received - last <= SILENCE_SECONDS:
+            self._heard_at = received
             return
         import secrets
 
         from .review_panel import APPROVE_NUMBER
         self.db.set_setting(APPROVE_NUMBER, secrets.token_hex(3))
+        self._heard_at = received   # only once the number is saved: until then the next poll must change it
         self._queue_navigation(self.review.renumber)
 
     def _answer_old_button(self, cq: dict[str, Any]) -> bool:

@@ -4,7 +4,7 @@ import pytest
 
 from src import config, telegram_bot
 from tests.test_telegram_cards_v2 import offline_v2_bot, ready_v2_review, v2_callback
-from tests.test_ui01e_review_panel import a_review, answers, callback_for, deliver, make_bot, tap
+from tests.test_ui01e_review_panel import a_review, answers, approve_of, callback_for, deliver, make_bot, tap
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
 
 
@@ -16,7 +16,7 @@ def test_undo_requires_a_fresh_approve(db, tmp_path, monkeypatch, shared):
     if shared:
         root, payload = a_review(db, tmp_path, monkeypatch, "second")
         deliver(bot, db, root, payload, "second")
-    old_approve = callback_for(wire, original, "Approve & post · Topic 1")
+    old_approve = approve_of(wire, original)
     assert tap(bot, old_approve, original, "approve") == "approved"
     tap(bot, f"rvua:{db.run_key('first')}", original, "undo")
     current = bot.review.message()
@@ -25,7 +25,7 @@ def test_undo_requires_a_fresh_approve(db, tmp_path, monkeypatch, shared):
     assert tap(bot, old_approve, original, "old-approve") is None
     assert db.get_approval("first")["decision"] == "pending"
     assert answers(wire)[-1] == "This review changed since this card was drawn, so nothing was done."
-    assert tap(bot, callback_for(wire, current, "Approve & post · Topic 1"), current, "new-approve") == "approved"
+    assert tap(bot, approve_of(wire, current), current, "new-approve") == "approved"
 
 
 @pytest.mark.parametrize("other_run", [False, True], ids=["same-run", "different-run"])

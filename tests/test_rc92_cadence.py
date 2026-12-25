@@ -251,26 +251,36 @@ def test_two_approvals_inside_one_undo_time_each_keep_a_slot(sim):
     assert {_approve(sim, first), _approve(sim, other)} == {et(12), et(19)}
 
 
-@pytest.mark.parametrize("two", [True, False])
-def test_two_reels_booked_at_the_same_moment_never_take_one_slot(sim, monkeypatch, two):
-    """The first booking waits between choosing its slot and writing it; the other runs meanwhile, in its own thread."""
+def _threads(s, monkeypatch, *runs):
+    """A thread for each run that books it, on a connection of its own, and what each one was given."""
     import sqlite3
     import threading
     from contextlib import contextmanager
 
     @contextmanager
     def own():
-        conn = sqlite3.connect(str(sim.db.db_path), timeout=30)
+        conn = sqlite3.connect(str(s.db.db_path), timeout=30)
         conn.row_factory = sqlite3.Row
         try:
             with conn:
                 yield conn
         finally:
             conn.close()
+    monkeypatch.setattr(s.db, "_conn", own)
+    slots = {}
+
+    def book(run):
+        slots[run["run"]] = s.coord.schedule_run(run["run"])["scheduled_for"]
+    return [threading.Thread(target=book, args=(run,), daemon=True) for run in runs], slots
+
+
+@pytest.mark.parametrize("two", [True, False])
+def test_two_reels_booked_at_the_same_moment_never_take_one_slot(sim, monkeypatch, two):
+    """The first booking waits between choosing its slot and writing it; the other runs meanwhile, in its own thread."""
+    import threading
     _two(sim, two)
-    runs = [_first(sim), _first(sim, topic="t01")]
-    monkeypatch.setattr(sim.db, "_conn", own)
-    slots, chosen, choose = [], threading.Event(), sim.coord._reel_slot
+    threads, slots = _threads(sim, monkeypatch, _first(sim), _first(sim, topic="t01"))
+    chosen, choose = threading.Event(), sim.coord._reel_slot
 
     def slow(*a):
         slot = choose(*a)
@@ -279,16 +289,38 @@ def test_two_reels_booked_at_the_same_moment_never_take_one_slot(sim, monkeypatc
             threading.Event().wait(1.5)
         return slot
     monkeypatch.setattr(sim.coord, "_reel_slot", slow)
-
-    def book(run):
-        slots.append(sim.coord.schedule_run(run["run"])["scheduled_for"])
-    threads = [threading.Thread(target=book, args=(run,)) for run in runs]
     threads[0].start()
-    chosen.wait(10)
+    assert chosen.wait(10)
     threads[1].start()
     for t in threads:
         t.join(60)
-    assert len(set(slots)) == 2
+    assert len(slots) == 2 and len(set(slots.values())) == 2
+
+
+@pytest.mark.parametrize("two", [True, False])
+def test_a_long_recheck_of_one_reels_facts_holds_up_no_other_booking(sim, monkeypatch, two):
+    """The first one's re-check (model calls, over a minute) goes on until the other is booked."""
+    import threading
+    _two(sim, two)
+    first, other = _first(sim), _first(sim, topic="t01")
+    threads, slots = _threads(sim, monkeypatch, first, other)
+    checking, done = threading.Event(), threading.Event()
+
+    def recheck(run, *a, **k):
+        if run["run_id"] == first["run"]:
+            checking.set()
+            done.wait(120)
+    monkeypatch.setattr(sim.coord, "_require_release", recheck)
+    threads[0].start()
+    assert checking.wait(10)
+    threads[1].start()
+    threads[1].join(20)
+    booked = dict(slots)
+    done.set()
+    for t in threads:
+        t.join(60)
+    assert set(booked) == {other["run"]}      # while the first was still being checked
+    assert len(slots) == 2 and len(set(slots.values())) == 2
 
 
 def test_two_waiting_reviews_name_their_own_slots(sim):

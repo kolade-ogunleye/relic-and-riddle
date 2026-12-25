@@ -6254,7 +6254,7 @@ class PipelineCoordinator:
         if db_path is None:
             return self._schedule_run(run_id, now)
         from src.publication_lock import publication_lock
-        with publication_lock(db_path, "booking:" + run_id, wait=30), self._choosing_a_slot():
+        with publication_lock(db_path, "booking:" + run_id, wait=30):
             return self._schedule_run(run_id, now)
 
     def _choosing_a_slot(self):
@@ -6283,9 +6283,10 @@ class PipelineCoordinator:
             raise ReleaseBlocked("This run used an unreviewed curated script; it can only be published after review.")
         self._require_release(run)
         run_dir = Path(run["master_video_path"]).parent
-        taken = self._booked_reel_days(topic_id=run["topic_id"])
-        slot = self._reel_slot(run_id, now, taken)
-        booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
+        with self._choosing_a_slot():   # never around the re-check of its facts above, which can take minutes
+            taken = self._booked_reel_days(topic_id=run["topic_id"])
+            slot = self._reel_slot(run_id, now, taken)
+            booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
         from src import content_ledger   # REL-LEDGER: what it says and shows holds while its booking does
         try:
             plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("reel",))["reel"]

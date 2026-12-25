@@ -98,10 +98,13 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/cover_fit.py` | The cover copy's fit, checked before render with the renderers' own rule (design-freeze cycle 0 round 8, lander ruling on the floors): a YouTube or Reel... |
 | `src/cover_selector.py` | Which cover style a Reel goes out in: the fixed style while cover selection is frozen (QF-82, 2026-11-11). |
 | `src/credits.py` | Licence and review tracking for fetched scene images. |
-| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, pushed to a shared site, read back over HTTPS. |
+| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, published to a shared site, read back over HTTPS. |
+| `src/github_branch.py` | This channel's section of that site's branch, read and written through GitHub's API with one token (rc92): one commit a publishing, never forced, no git. |
 | `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
+| `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
+| `src/span_card.py` | The Reel's span of time (rc92): two dates said together with one bar between them, and in gold how long that is, reckoned from the two signed dates. |
 | `src/documentary_length.py` | How long a 16:9 documentary may be, from what the topic can supply: the least of DOC_MAX_MINUTES, its deep sheet's facts and its pictures, never padded; under DOC_FLOOR_MINUTES Reel-only, under DOC_TARGET_MINUTES it says what would reach it. |
 | `src/edit_refusal.py` | An Edit text the fact check refused, kept with its run and said whole (rc87). |
 | `src/encoded_audio.py` | Measure the delivered AAC, including codec overshoot, before certifying a master. |

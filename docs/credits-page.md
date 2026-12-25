@@ -39,13 +39,24 @@ description credits.
 
 Several channels share one repository and one site. This program writes only inside its own section,
 `<CREDITS_PAGE_CHANNEL_SLUG>/`: a page for each episode, a `credits.json` beside it (the page's source) and the section's
-index. It never writes the root index, which is kept by hand, or another channel's files. A push that another channel
-overtook is made again on top of theirs, at most four times, never forced. The branch may not be `main` or `master`.
+index. It never writes the root index, which is kept by hand, or another channel's files. The branch may not be `main` or
+`master`.
+
+It publishes through GitHub's API over https with one token (`src/github_branch.py`); production's service account has
+no git, by design. One publishing is one commit with every changed file, and none when nothing changed. Where another
+channel published first, ours is made again on top of theirs, at most four times, never forced. Before the branch moves,
+the files GitHub stored are compared with the ones sent, and everything outside the section must be as it was. This
+machine's copy of the section is brought up to date from the branch before each publishing: a page changed by hand on
+GitHub is made again from its `credits.json`, and a damaged `credits.json` stops the publishing.
+
+When a publishing fails, no post waits for it: a post whose page is not up carries its full credits. A booked episode's
+page is tried again every half hour, six times in all; from the third time the bot says why, once. After six times,
+`python main.py credits-pages backfill <run> --push` publishes it.
 
 An episode keeps its address for good: its topic's name where that fits in 24 characters, else the name cut to fit, with
 four characters of a digest. A new version of an episode joins its page, and an older version stays while it is posted or
 may still be. A page's first line says whose it is and of which episode. Commits carry the neutral author of the
-settings, never the machine's git identity.
+settings, never a person's.
 
 ## Settings (`.env`, listed in `.env.example`)
 
@@ -57,58 +68,90 @@ settings, never the machine's git identity.
 | `CREDITS_CONTACT` | the address for corrections, printed exactly as it is; empty: no such line |
 | `CREDITS_PAGE_GIT_REMOTE` | `git@github.com:getbestcontent/getbestcontent.github.io.git` |
 | `CREDITS_PAGE_GIT_BRANCH` | `pages` |
-| `CREDITS_PAGE_DEPLOY_KEY` | the path of the deploy key's private file |
-| `CREDITS_PAGE_KNOWN_HOSTS` | the path of a file that names github.com's host key |
+| `CREDITS_PAGE_TOKEN` | the token of step 1 below. A secret: it is masked in the logs and never printed |
 | `CREDITS_PAGE_COMMIT_NAME`, `CREDITS_PAGE_COMMIT_EMAIL` | a neutral author; the defaults are neutral |
 
-The contact is printed on a public page. Use an address meant for the public.
+The contact is printed on a public page. Use an address meant for the public. `CREDITS_PAGE_DEPLOY_KEY` and
+`CREDITS_PAGE_KNOWN_HOSTS`, the settings of the earlier way with git, are no longer read: a line left in `.env` does
+nothing.
 
-## Connecting production (the owner's steps)
+## Connecting production
 
-The key is made on the production machine and its private file never leaves it. It can write to this one repository and
-nothing else.
+Five steps, about ten minutes. GitHub already serves the site from the branch `pages`, so nothing is set up there. The
+token can write to this one repository and nothing else.
 
-1. **GitHub Pages**: in the repository, Settings, Pages: source "Deploy from a branch", branch `pages`, folder `/ (root)`,
-   and "Enforce HTTPS" on.
-2. **The folder**, in an elevated PowerShell on the production machine, readable by the pipeline's service account only:
+1. **Make the token.** Signed in to GitHub as an owner of the organisation, open
+   [this page](https://github.com/settings/personal-access-tokens/new?name=Credits+pages&description=Publishes+the+public+credits+pages&target_name=getbestcontent&expires_in=365&contents=write).
+   The name, the owner `getbestcontent`, 365 days and "Contents: Read and write" are filled in. Under **Repository access**
+   choose **Only select repositories** and pick `getbestcontent.github.io`. Under **Permissions** there must be only
+   *Contents: Read and write* and *Metadata: Read-only* (GitHub adds that one). Click **Generate token**.
+2. **Copy it** with the button beside it. GitHub shows it once. It begins with `github_pat_`. Do not put it in a chat or
+   a file.
+3. **Give it to production.** On the production machine open PowerShell with "Run as administrator" and paste this whole
+   block, with nothing after it. It asks for the token: paste it there and press Enter (only stars are shown).
 
    ```powershell
-   $dir = 'C:\ProgramData\RelicAndRiddle\credits-page'
-   New-Item -ItemType Directory -Force $dir
-   icacls $dir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' 'LAB\rr-pipeline$:(OI)(CI)R'
+   # credits page settings
+   & {
+       $ErrorActionPreference = 'Stop'
+       $app = [string](Get-Content -LiteralPath 'C:\ProgramData\HNSHL\ContentRuntime\launch.json' -Raw | ConvertFrom-Json).app_root
+       $file = Join-Path $app '.env'
+       $token = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Paste the token, then Enter')).Password.Trim()
+       if ($token -notmatch '^github_pat_[A-Za-z0-9_]{20,240}$') { throw 'That is not a whole fine-grained token. Nothing was changed.' }
+       $new = [ordered]@{
+           CREDITS_PAGE_BASE_URL     = 'https://getbestcontent.github.io'
+           CREDITS_PAGE_CHANNEL_SLUG = 'rr'
+           CREDITS_PAGE_CHANNEL_NAME = 'Relic & Riddle'
+           CREDITS_PAGE_GIT_REMOTE   = 'git@github.com:getbestcontent/getbestcontent.github.io.git'
+           CREDITS_PAGE_GIT_BRANCH   = 'pages'
+           CREDITS_PAGE_TOKEN        = $token
+       }
+       $text = [IO.File]::ReadAllText($file)
+       $end = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+       foreach ($name in $new.Keys) {
+           $at = [regex]"(?m)^[ \t]*(?:export[ \t]+)?$name[ \t]*=[^\r\n]*"
+           $line = "$name=$($new[$name])"
+           if ($at.IsMatch($text)) { $text = $at.Replace($text, $line, 1) }
+           else { $text = $text.TrimEnd("`r", "`n") + $end + $line + $end }
+       }
+       [IO.File]::WriteAllText($file, $text)
+       Write-Host 'The credits page settings are in place. Now restart production.'
+   }
    ```
 
-3. **The key**, without a passphrase because the service cannot type one:
+4. **Restart production** with the block "Changing a setting: restart only" of `docs/deployment.md`.
+5. **Check**, in the same window:
 
    ```powershell
-   ssh-keygen -t ed25519 -f "$dir\deploy_key" -C 'credits page, production' -N '""'
-   icacls "$dir\deploy_key"
+   $app = [string](Get-Content -LiteralPath 'C:\ProgramData\HNSHL\ContentRuntime\launch.json' -Raw | ConvertFrom-Json).app_root
+   & "$app\.venv\Scripts\python.exe" "$app\main.py" credits-pages status
    ```
 
-   The second line must list SYSTEM, Administrators and `LAB\rr-pipeline$` only. If `ssh` refuses the file as "too open"
-   when it runs as the service, the service account must be its owner or the file's only other reader.
-4. **GitHub's host key**: `ssh-keyscan -t ed25519 github.com | Out-File -Encoding ascii "$dir\known_hosts"`, then
-   `ssh-keygen -lf "$dir\known_hosts"`. Compare the fingerprint with the one GitHub publishes ("GitHub's SSH key
-   fingerprints" in its documentation) before using it.
-5. **The deploy key**: in that repository only, Settings, Deploy keys, Add: paste `deploy_key.pub`, tick "Allow write
-   access". Do not add it to an account: an account's key reaches every repository of the account.
-6. **Protect the rest**: a branch rule on `main` that refuses pushes, so the key can change the publishing branch only.
-7. **The network**: production must reach `github.com` on port 22 (the push) and the site on port 443 (the check). If
-   port 22 is closed, use `ssh://git@ssh.github.com:443/getbestcontent/getbestcontent.github.io.git` as the remote and
-   scan that host and port in step 4.
-8. **The settings** above in production's `.env`, then the normal restart.
-9. **Check**: `python main.py credits-pages status` says it is on. Then
-   `python main.py credits-pages backfill --out <folder>` writes the pages of past episodes as files to look at, and
-   `python main.py credits-pages backfill --push` publishes them, run as the service account so the key can be read.
+   It must say "Short captions are on" and "The token can read the branch pages and may write to the repository", with the
+   date the token ends. To prove the writing it stores one short text at GitHub that no page, branch or history shows,
+   the same one each time. The first approved episode then puts its page up.
 
-Development keeps these settings empty, or sets them without a remote: it must not publish to production's section.
+**Protect `main`, once.** The token may write to every branch of the repository, so a rule keeps `main` out of its reach:
+in the repository, Settings, Rules, Rulesets, **New ruleset**, **New branch ruleset**. Name it "main is closed", set
+Enforcement status to **Active** and leave the bypass list empty. Under Target branches choose Add target, **Include by
+pattern**, `main` (not "Include default branch": that is `pages`). Tick **Restrict creations**, **Restrict updates** and
+**Restrict deletions**, then **Create**.
 
-## Turning it off, and revoking the key
+`CREDITS_CONTACT`, the address for corrections, is yours to add in `.env`; without it the pages have no such line. Pages for
+the episodes already posted: the command of step 5 with `credits-pages backfill --out <folder>` writes them as files to
+look at, and with `credits-pages backfill --push` publishes them.
 
-- **Off**: empty `CREDITS_PAGE_BASE_URL` and restart. Every later post carries its full credits, including posts already
-  approved. **The published pages must stay**: posts that are out name them.
-- **Revoke**: in the repository, Settings, Deploy keys, Delete. It takes effect at once and touches nothing else. Then
-  delete `deploy_key` and `deploy_key.pub` on the production machine. Posts whose page is already live go on with the
-  short captions; new ones carry their full credits.
-- **If the key may have leaked**: revoke it first, then look at the commits on `pages`, restore any page that was changed,
-  and make a new key with steps 3 and 5.
+**When the token ends.** The bot says so once, 14 days before, and `status` always shows the date. Make a new token with
+steps 1 to 4. The bot also says once when GitHub no longer accepts the token.
+
+Development keeps the repository and the token empty: it must not publish to production's section.
+
+## Turning it off, revoking
+
+- **Off**: empty `CREDITS_PAGE_BASE_URL` in `.env` and restart. Every later post carries its full credits, including posts
+  already approved. **The published pages must stay**: posts that are out name them.
+- **Revoke the token**: on GitHub, your picture, Settings, Developer settings, Personal access tokens, Fine-grained
+  tokens, "Credits pages", **Delete**. It takes effect at once and touches nothing else. Posts whose page is already up go
+  on with the short captions; new ones carry their full credits until there is a new token.
+- **If the token may have leaked**: delete it first, then look at the commits of the branch `pages` on GitHub and put back
+  any page that was changed. Then make a new one with steps 1 to 4.

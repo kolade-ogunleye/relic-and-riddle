@@ -591,6 +591,7 @@ def test_one_press_of_ideas_is_recorded_and_stands_inside_the_monthly_cap(world,
     monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
     monkeypatch.setattr(gemini, "available", lambda: True)
+    monkeypatch.setattr(topic_proposer, "BANK", world.db.topic_bank_file)   # never the real bank's lock (data/topics)
     monkeypatch.setattr(topic_proposer, "_bank", lambda: {"topics": []})
     asked = []
 

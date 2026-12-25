@@ -4,31 +4,28 @@ src/short_caption.py
 A post's caption at the length the platforms recommend, with one credit line (rc91, owner's decision 2026-12-24).
 
 Credits were 63 % of all caption text. The licences ask for a credit "in any reasonable manner", and 4.0 names a linked
-page, so the caption now carries ONE line, and the complete credits stand on a public page of the episode
-(src/credits_page.py). A link alone is untested in court for the 2.0, 2.5 and 3.0 licences, so the line also names the
-photographers and the licences; every photographer with a photo on one of those is always named.
+page, so the caption now carries ONE line, the same on every platform, and the complete credits stand on a public page
+of the episode (src/credits_page.py) whose address ends the line. A credit never rests on a comment. A link alone is
+untested in court for the 2.0, 2.5 and 3.0 licences, so the line also names the photographers and the licences; every
+photographer with a photo on one of those is always named.
 
   Credit   the line, from the credits the post must carry (credits.required_credits): the names, the licences, that the
-           photos were cropped, a music credit its licence asks for, and the page's address where a platform shows it
-  fit      a reviewed caption cut to fit: whole sentences of it only, in their order, never a word of our own
+           photos were cropped, a music credit its licence asks for, and the page's address
+  fit      a reviewed caption cut to fit: whole sentences of it only, in their order
 
 Facebook's own quality checklist asks for a caption of 10 to 400 characters (the owner's phone, 2026-12-24): a hard
-limit there, the credit line and hashtags included. Instagram and the Short take the same words with the address added:
-400 is the aim, 480 the limit. What gives way, in order: hashtags (3, 2, 1), the body down to one sentence, then the
-names whose photos are all on 4.0 ("and N more": the page names them), then the sentence (hook and question alone).
-Nothing is ever cut in the middle; when whole sentences and the names the licences need do not fit, they win over the
-limit and the review card says so.
+limit there, the credit line and hashtags included. Instagram and the Short take the same words: 400 is the aim, 480 the
+limit. What gives way, in order (lander, 2026-12-24): the names whose photos are all on 4.0 ("and N more": the page
+names them; one name stays while it can), the third and second hashtag, the second sentence, that last name, and only
+then the sentence. Nothing is ever cut in the middle; when whole sentences and the names the licences need do not fit,
+they win over the limit and the review card says so.
 
-A caption that does not name every photographer who needs a credit carries the page's address itself, on Facebook too
-(lander, 2026-12-24): a credit never rests on a first comment, which can fail or be hidden.
+Each platform's text (`reel_texts`, `carousel_texts`) is the hook line, then the sentences with the question last, then
+the hashtags and the credit line, one blank line between the three. Facebook has one hashtag fewer than Instagram, so
+that no two platforms receive the same text. Where the kept words do not name the subject (Subject), its name opens the
+hook line: "Gol Gumbaz: ...".
 
-Each platform's text (`reel_texts`, `carousel_texts`) is the hook line, then the sentences, then the hashtags and the
-credit line, one blank line between the three. Instagram and Facebook read the same way, the question last (lander,
-2026-12-24; platform_copy's Facebook order is the full captions' only), and no text has the title as a line of its own.
-No two are the same text all the same: Facebook's credit line has no address, and where the two lines are the same it
-has one hashtag fewer.
-
-Topic-agnostic: the rules read the caption's structure and the licence records, never the subject's words.
+Topic-agnostic: the rules read the caption's structure, the licence records and the topic's own record.
 """
 
 from __future__ import annotations
@@ -41,7 +38,7 @@ from typing import Any
 from .platform_copy import _EMOJI, _HASHTAG_ONLY
 
 FACEBOOK_MAX, FACEBOOK_MIN = 400, 10     # Facebook's quality checklist, counted as `count` does
-ADDRESS_AIM, ADDRESS_MAX = 400, 480      # Instagram, the Short, TikTok: the same words and the page's address
+CAPTION_AIM, CAPTION_MAX = 400, 480      # Instagram, the Short, TikTok
 HASHTAGS = 3
 SENTENCES = 2
 
@@ -76,7 +73,8 @@ class Credit:
     people: list[tuple[str, bool]] = field(default_factory=list)   # (name, must stand in the line), in photo order
     unnamed: int = 0                                               # photos on 4.0 whose record names no one
     licences: list[str] = field(default_factory=list)
-    music: list[str] = field(default_factory=list)
+    music: list[str] = field(default_factory=list)                 # each track's creator; the page has the titles
+    music_licences: list[str] = field(default_factory=list)
     problem: str = ""
 
     def __bool__(self) -> bool:
@@ -87,13 +85,14 @@ class Credit:
         return sum(1 for _, needed in self.people if not needed)
 
     def line(self, extra: int | None = None, address: str = "") -> str:
-        """The line, with `extra` of the names that may stand on the page alone (None: all of them): the shortest of
-        them, so that as many as fit are named; every name in the order of the photos."""
+        """The line: the names that must stand in it, then `extra` of the others (None: all of them), the shortest of
+        them, so that as many as fit are named; each group in the order of the photos."""
         if not self:
             return ""
         may_go = sorted((name for name, needed in self.people if not needed), key=count)
         chosen = may_go if extra is None else may_go[:extra]
-        said = [name for name, needed in self.people if needed or name in chosen]
+        said = [name for name, needed in self.people if needed]
+        said += [name for name, needed in self.people if not needed and name in chosen]
         left = self.unnamed + len(self.people) - len(said)
         parts = []
         if self.people or self.unnamed:
@@ -104,29 +103,21 @@ class Credit:
             if self.licences[:2] == ["CC BY", "CC BY-SA"]:
                 licences = " / ".join(["CC BY / BY-SA", *self.licences[2:]])
             parts.append(f"📷 {who}{more} ({licences}, cropped)")
-        parts += [f"🎵 {said_music}" for said_music in self.music]
-        return ". ".join(parts + ([f"Full credits: {address}"] if address else []))
+        if self.music:
+            parts.append(f"🎵 {', '.join(self.music)} ({' / '.join(self.music_licences)}, edited)")
+        return ". ".join(parts + ([f"Credits: {address}"] if address else []))
 
-    def names_all(self, extra: int | None = None) -> bool:
-        """Whether that line names every photographer who needs a credit."""
-        return not self.unnamed and (extra is None or extra >= self.optional)
-
-    def facebook_line(self, extra: int | None, address: str) -> str:
-        """Facebook's line: without the address, which its first comment has, only while it names everyone."""
-        return self.line(extra, "" if self.names_all(extra) else address)
-
-    def is_line(self, line: str, address: str = "") -> bool:
-        """Whether `line` is this credit whole: exactly one of the forms `line` writes, never a near miss. Without an
-        address only the form that names everyone is one."""
-        return bool(self) and not self.problem and any(
-            line.strip() == self.line(extra, address) for extra in range(self.optional + 1)
-            if address or self.names_all(extra))
+    def is_line(self, line: str, address: str) -> bool:
+        """Whether `line` is this credit whole, with the page's address: exactly one of the forms `line` writes, never a
+        near miss. Without the address none is one."""
+        return bool(self and address) and not self.problem and any(
+            line.strip() == self.line(extra, address) for extra in range(self.optional + 1))
 
 
 def credit_of(required: list[dict[str, Any]]) -> Credit:
-    """The line's facts from the credits a post must carry (credits.required_credits' items). Public-domain and CC0
-    photos are credited on the page, not here."""
-    from .credits import _PUBLIC_DOMAIN, credit_title, incomplete_credit, named_author, sanitise_credit_text
+    """The line's facts from the credits a post must carry (credits.required_credits' items). A public-domain or CC0
+    photo is among them only where its source asks for a credit, and is then named; the others stand on the page."""
+    from .credits import incomplete_credit, named_author, sanitise_credit_text
     out = Credit()
     people: dict[str, tuple[str, bool]] = {}
     licences: set[str] = set()
@@ -142,11 +133,13 @@ def credit_of(required: list[dict[str, Any]]) -> Credit:
             creator = sanitise_credit_text(record.get("creator"))
             if not creator:
                 out.problem = out.problem or "a music track's record names no creator"
-            out.music.append(f"“{credit_title(record)}” by {creator} ({attribution_licence(record)}, edited)")
+            if creator not in out.music:
+                out.music.append(creator)
+            family = licence_family(attribution_licence(record))
+            if family not in out.music_licences:
+                out.music_licences.append(family)
             continue
         licence = sanitise_credit_text(record.get("license"))
-        if _PUBLIC_DOMAIN.match(licence):
-            continue
         licences.add(licence_family(licence))
         name, needed = named_author(record), names_needed(licence)
         if name:
@@ -165,26 +158,58 @@ def credit_of(required: list[dict[str, Any]]) -> Credit:
 @dataclass
 class OnPage:
     """Where a short caption's credits stand, for the check that every post passes (credits.credit_reach_problems):
-    the page as it was just read (credits_page.live), the line, and Facebook's text with its first comment, which may
-    hold the address only where the line names every photographer who needs a credit."""
+    the page as it was just read (credits_page.live), and the line, which names it on every platform."""
 
     page: Any                      # credits_page.Page
     credit: Credit
     address: str                   # https, as the page is served
-    facebook: dict[str, str] = field(default_factory=dict)   # {Facebook's text: its first comment}
 
     def carries(self, item: dict[str, Any], text: str) -> bool:
         """Whether `text` credits `item`: its credit line is whole, and the page it names holds the credit whole."""
         return self.has_line(text) and self.page.carries(item)
 
     def has_line(self, text: str) -> bool:
-        if not self.credit:        # nothing for a line to say: public-domain photos alone, credited on the page
-            return not self.credit.problem
         from .credits_page import printed
-        lines = (text or "").splitlines()
-        if any(self.credit.is_line(line, printed(self.address)) for line in lines):
-            return True
-        return self.address in self.facebook.get(text, "").split() and any(self.credit.is_line(ln) for ln in lines)
+        return any(self.credit.is_line(line, printed(self.address)) for line in (text or "").splitlines())
+
+
+# ---------------------------------------------------------------- the subject's name
+LEAD_MAX = 28                      # longer, the part of the title after its last "of" is the name
+
+
+@dataclass
+class Subject:
+    """The episode's subject, for one check: the caption says it in its words, not only in a hashtag. The words come
+    from the topic's own record (topic_subject)."""
+
+    name: str = ""                 # as the title writes it, short: "Gol Gumbaz", "Nazca Lines"
+    names: tuple[str, ...] = ()    # a word of the title that is no ordinary one: any of them names the subject
+    terms: tuple[str, ...] = ()    # else the name's last word and another of it ("Roman ... concrete")
+
+    def lead(self, text: str) -> str:
+        """The name to open with, "" when `text` says it."""
+        from .topic_subject import mentioned
+        said = mentioned(text, self.terms)
+        if not self.name or mentioned(text, self.names) or (
+                self.terms and self.terms[-1] in said and len(said) >= min(2, len(self.terms))):
+            return ""
+        return self.name
+
+
+def subject_of(topic: dict[str, Any] | None) -> Subject:
+    from .photo_queries import common_words
+    from .topic_subject import _content, subject_query, words
+    title = re.sub(r"\s*\([^)]*\)", "", subject_query(topic or {})).split(" & ")[0].strip()
+    title = re.sub(r"^The\s+(?:\S*\d\S*\s+)?", "", title)   # "The 1,500-Mile Odessa Catacombs"
+    name = title.rsplit(" of ", 1)[-1] if len(title) > LEAD_MAX else title
+    place = str(((topic or {}).get("location") or {}).get("name") or "").strip()
+    if len(name) > LEAD_MAX and place and re.search(rf"\b{re.escape(place)}\b", name):
+        name = place                                                                    # "Wieliczka"
+    if not name:
+        return Subject()
+    common = common_words()
+    names = [w for w in _content(subject_query(topic or {})) if w not in common]
+    return Subject(name, tuple(names), tuple(_content(name) or words(name)))
 
 
 # ---------------------------------------------------------------- the body
@@ -230,6 +255,24 @@ class Body:
             return True
         return not _LIMITS.search(self.middle[kept]) and not (self.question and _POINTS_BACK.search(self.question))
 
+    def alone(self, n: int) -> bool:
+        """Whether sentence `n` alone may stand for the rest: it neither leans on the one before it nor limits it, the
+        next one does not limit it, and the hook's own limit is not among those left out."""
+        from .script_engine import _BACK_REFERENCE
+        said = self.middle[n]
+        return self.may_keep(0) and not _BACK_REFERENCE.match(said) and not _LIMITS.search(said) and (
+            n + 1 >= len(self.middle) or not _LIMITS.search(self.middle[n + 1]))
+
+    def choices(self) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
+        """(the sentences to keep, best first: the first two, the first, another one alone; keeping none)."""
+        n = len(self.middle)
+        first = [tuple(range(k)) for k in range(min(SENTENCES, n), 0, -1) if self.may_keep(k)]
+        first += [(k,) for k in range(1, n) if self.alone(k)]
+        none = [()] if self.may_keep(0) else []
+        if not first and not none:   # every shorter form would leave out what limits it
+            first = [tuple(range(next(k for k in range(SENTENCES, n + 1) if self.may_keep(k))))]
+        return first, none
+
 
 def body_of(caption: str) -> Body:
     """A caption's first line, the sentences after it, and its closing question; hashtags, credits and the AI
@@ -263,22 +306,19 @@ class Form:
     question: str
     hashtags: str
     disclosure: str
-    line: str                      # the credit line with the page's address
-    facebook_line: str             # ... and Facebook's (Credit.facebook_line)
+    line: str                      # the credit line
+    lead: str = ""                 # the subject's name, where the kept words do not say it (Subject)
 
-    def text(self, *said: str, facebook: bool = False, fewer: int = 0) -> str:
+    @property
+    def opening(self) -> str:
+        return f"{self.lead}: {self.hook}" if self.lead else self.hook
+
+    def text(self, *said: str, fewer: int = 0) -> str:
         """The three blocks. `fewer`: how many of the hashtags to leave out."""
         tags = self.hashtags.split()
         blocks = ("\n".join(s for s in said if s), " ".join(tags[:max(0, len(tags) - fewer)]), self.disclosure,
-                  self.facebook_line if facebook else self.line)
+                  self.line)
         return "\n\n".join(b for b in blocks if b)
-
-
-def _facebook(form: Form) -> str:
-    """Instagram's order with Facebook's credit line; where that is Instagram's line too, a hashtag fewer, so that the
-    two texts differ."""
-    return form.text(form.hook, " ".join(s for s in (form.middle, form.question) if s), facebook=True,
-                     fewer=int(form.line == form.facebook_line))
 
 
 def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, str]]:
@@ -286,17 +326,19 @@ def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, s
 
     def make(form: Form) -> dict[str, str]:
         rest = " ".join(s for s in (form.middle, form.question) if s)
-        led = (f"{label}: {form.hook}" if label and not form.hook.casefold().startswith(label.casefold())
-               else form.hook)
-        out = {"reel.caption": form.text(form.hook, rest), "reel.facebook_caption": _facebook(form)}
+        out = {"reel.caption": form.text(form.opening, rest),
+               "reel.facebook_caption": form.text(form.opening, rest, fewer=1)}
         # the Short opens on the title; where that passes the limit, on the hook with the question after it, else on
         # the question
-        shorts = [form.text(led, rest), form.text(form.hook, form.question, form.middle),
-                  form.text(form.question, form.hook, form.middle)]
+        led = f"{label}: {form.hook}" if label and not form.hook.casefold().startswith(label.casefold()) else form.hook
+        if form.lead and form.lead.casefold() not in led.casefold():   # the title does not name the subject either
+            led = f"{form.lead}. {led}"
+        shorts = [form.text(led, rest), form.text(form.opening, form.question, form.middle),
+                  form.text(form.question, form.opening, form.middle)]
         shorts = [t for t in shorts if " ".join(t.split()) != " ".join(out["reel.caption"].split())] or shorts[:1]
-        out["short.description"] = next((t for t in shorts if count(t) <= ADDRESS_MAX), min(shorts, key=count))
+        out["short.description"] = next((t for t in shorts if count(t) <= CAPTION_MAX), min(shorts, key=count))
         if tiktok:
-            asked = [form.text(form.question, form.hook, form.middle, fewer=n) for n in range(HASHTAGS)]
+            asked = [form.text(form.question, form.opening, form.middle, fewer=n) for n in range(HASHTAGS)]
             out["tiktok.caption"] = next((t for t in asked if t not in out.values()), asked[0])
         return out
     return make
@@ -305,9 +347,9 @@ def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, s
 def carousel_texts(form: Form) -> dict[str, str]:
     from .publisher import _cleaned
     from .script_engine import facebook_photo_caption, neutral_cues
-    text = form.text(form.hook, " ".join(s for s in (form.middle, form.question) if s))
-    return {"carousel.instagram": _cleaned(text, neutral_cues),
-            "carousel.facebook": _cleaned(_facebook(form), facebook_photo_caption)}
+    said = (form.opening, " ".join(s for s in (form.middle, form.question) if s))
+    return {"carousel.instagram": _cleaned(form.text(*said), neutral_cues),
+            "carousel.facebook": _cleaned(form.text(*said, fewer=1), facebook_photo_caption)}
 
 
 # ---------------------------------------------------------------- the fit
@@ -323,38 +365,32 @@ class Fitted:
 
 
 def limit_of(label: str) -> int:
-    return FACEBOOK_MAX if "facebook" in label else ADDRESS_MAX
+    return FACEBOOK_MAX if "facebook" in label else CAPTION_MAX
 
 
 def fit(caption: str, hashtags: list[str], credit: Credit, address: str,
-        make: Callable[[Form], dict[str, str]], disclosure: str = "") -> Fitted:
+        make: Callable[[Form], dict[str, str]], disclosure: str = "", subject: Subject | None = None) -> Fitted:
     """The longest of the reviewed caption's own forms that keeps every limit, in the order things give way (module
-    docstring). `make` writes each platform's text (reel_texts, carousel_texts). When none keeps the
-    limits, the shortest whole form, its `over` naming each text that is too long."""
-    body = body_of(caption)
-    n = len(body.middle)
+    docstring). `make` writes each platform's text (reel_texts, carousel_texts). When none keeps the limits, the
+    shortest whole form, its `over` naming each text that is too long."""
+    body, subject = body_of(caption), subject or Subject()
 
-    def form(extra: int, kept: int, tags: int) -> Fitted:
-        texts = make(Form(body.hook, " ".join(body.middle[:kept]), body.question, " ".join(hashtags[:tags]), disclosure,
-                          credit.line(extra, address), credit.facebook_line(extra, address)))
+    def form(extra: int, kept: tuple[int, ...], tags: int) -> Fitted:
+        middle = " ".join(body.middle[k] for k in kept)
+        texts = make(Form(body.hook, middle, body.question, " ".join(hashtags[:tags]), disclosure,
+                          credit.line(extra, address), subject.lead(" ".join([body.hook, middle, body.question]))))
         return Fitted(texts, hashtags[:tags], extra, [k for k, t in texts.items() if count(t) > limit_of(k)])
 
-    def tags_for(extra: int) -> list[int]:
-        """The hashtag counts to try: Facebook keeps one where it has a hashtag fewer (_facebook)."""
-        same = credit.line(extra, address) == credit.facebook_line(extra, address)
-        return tag_counts[:-1] if same and len(tag_counts) > 1 else tag_counts
-
-    tag_counts = list(range(min(HASHTAGS, len(hashtags)), 0, -1)) or [0]
-    whole = [k for k in range(min(SENTENCES, n), -1, -1) if body.may_keep(k)]
-    usual = [k for k in whole if k or not n]                       # one sentence at least, while there is one
-    longer = [] if whole else [next(k for k in range(SENTENCES, n + 1) if body.may_keep(k))]
-    extras = range(credit.optional, -1, -1)
-    for kept_forms in (usual or longer, [k for k in whole if k not in usual]):
-        for extra in extras:
-            for kept in kept_forms:
-                fits = [f for f in (form(extra, kept, t) for t in tags_for(extra)) if not f.over]
-                if fits:   # fewer hashtags only when that brings the texts with the address to their aim
-                    aimed = (f for f in fits if all(c <= ADDRESS_AIM for c in f.lengths().values()))
-                    return next(aimed, fits[0])
-    least = [form(extra, min(whole or longer), tags_for(extra)[-1]) for extra in extras]
-    return min(least, key=lambda f: max(n - limit_of(label) for label, n in f.lengths().items()))
+    # Facebook has one hashtag fewer, so Instagram keeps two while there are two
+    tag_counts = list(range(min(HASHTAGS, len(hashtags)), 1, -1)) or [len(hashtags)]
+    said, none = body.choices()
+    one_name = int(bool(credit.optional) and credit.optional == len(credit.people))   # no name has to be there
+    named, fewest = range(credit.optional, one_name - 1, -1), range(credit.optional, -1, -1)
+    for kept_forms, extras in ((said, named), ([k for k in said if len(k) == 1], fewest), (none, fewest)):
+        for kept in kept_forms:
+            for tags in tag_counts:
+                for extra in extras:
+                    found = form(extra, kept, tags)
+                    if not found.over:
+                        return found
+    return form(0, (none or said[-1:])[0], tag_counts[-1])

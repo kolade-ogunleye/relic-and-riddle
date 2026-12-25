@@ -1109,8 +1109,6 @@ def short_caption_lines(posted: dict[str, Any]) -> list[str]:
         lines.append(f"{name}, caption {n} of {most}{note}{deck}\n{copy[label]}")
     if short.get("carousel_problem"):
         lines.append(f"The carousel and the gallery are posted with their full credits: {short['carousel_problem']}")
-    if copy.get("reel.facebook_first_comment"):
-        lines.append(f"Facebook first comment\n{copy['reel.facebook_first_comment']}")
     return lines
 
 

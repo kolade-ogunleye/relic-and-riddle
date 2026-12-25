@@ -380,18 +380,17 @@ def _entry(fn, layout_first: bool):
     return run
 
 
-def _short_body(posted: Any) -> str:
-    """The short caption that is posted (rc91), without its credit line, which the pipeline writes; "" without one."""
+def _text_to_edit(posted: Any, payload: dict[str, Any]) -> str:
+    """The caption Edit text offers. With short captions (rc91) it is the stored caption whole, without its credit
+    lines, which the pipeline writes: both forms of the post are made from it, so a cut form is never sent back as the
+    caption. "" while there are none: the posted caption is then offered as before."""
     from .credits import without_credit_lines
-    short = ((posted.get("short_copy") or {}).get("copy") or {}) if isinstance(posted, dict) else {}
-    return without_credit_lines(str(short.get("reel.caption") or ""))
+    return without_credit_lines(str(payload.get("caption") or "")) if isinstance(posted, dict) and posted.get(
+        "short_copy") else ""
 
 
-def _short_edit_note(posted: dict[str, Any]) -> str:
-    short = posted.get("short_copy") or {}
-    return ("The credit line is written again by itself"
-            + (f": {_e(short['line'])}" if short.get("line") else "")
-            + ". Facebook's text is at most 400 characters with it.\n")
+SHORT_EDIT_NOTE = ("This is the whole caption. The short captions are cut from it, and the credits are written again "
+                   "by themselves.\n")
 
 
 class ReviewPanel:
@@ -684,7 +683,7 @@ class ReviewPanel:
             return text, [[{"text": "Cancel", "callback_data": f"rvc:{key}"}]], None
         if face == "edit":
             copy = (posted.get("copy") or {}) if isinstance(posted, dict) else {}
-            current = _short_body(posted) or copy.get("reel.caption") or payload.get("caption") or ""
+            current = _text_to_edit(posted, payload) or copy.get("reel.caption") or payload.get("caption") or ""
             # QF-175: a copy button holds COPY_LIMIT characters, so it is offered only for a caption it holds whole
             # (a 565-character caption copied as 256 and sent back lost its ending and acknowledgement); a longer
             # one is sent whole by Full caption, to copy, edit and send back.
@@ -692,7 +691,7 @@ class ReviewPanel:
             head = (f"{self._head(index, total, 'pst')}\n{title}\n\n✏️ <b>Edit the post text</b>\n"
                     "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n"
                     + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n")
-                    + (_short_edit_note(posted) if _short_body(posted) else ""))
+                    + (SHORT_EDIT_NOTE if _text_to_edit(posted, payload) else ""))
             from . import story_edit
             stories = bool(story_edit.editable(run))
             if stories:
@@ -1086,7 +1085,7 @@ class ReviewPanel:
         payload = run.get("script_payload") or {}
         posted = ReviewEvidence.load(self.db, run_id, run).posted
         copy = (posted.get("copy") or {}) if isinstance(posted, dict) else {}
-        current = _short_body(posted) or copy.get("reel.caption") or payload.get("caption") or ""
+        current = _text_to_edit(posted, payload) or copy.get("reel.caption") or payload.get("caption") or ""
         if not current:
             return "There is no caption to copy."
         self._send_for_edit(view, "full_sent", FULL_CAPTION_KEY, (

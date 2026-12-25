@@ -1,7 +1,8 @@
-"""rc91: a short caption carries one credit line, and a public page of the episode the complete credits (owner's
-decision, 2026-12-24). The caption is Facebook's 10 to 400 characters, the address counted for Instagram and the Short;
-the page is read over HTTPS before the short line may be posted, and anything short of a live, complete page posts the
-full credits as before. With no page set up nothing changes."""
+"""rc91: a short caption carries one credit line with the address of a public page of the episode, and that page the
+complete credits (owner's decision, 2026-12-24). The caption is Facebook's 10 to 400 characters, the address included on
+every platform; the page is read over HTTPS before the short line may be posted, and anything short of a live, complete
+page posts the full credits as before. With no page set up nothing changes. The independent review's findings F1 to F9
+are kept here as tests."""
 import json
 import re
 import shutil
@@ -121,35 +122,34 @@ def _fit(caption, credit, tags=PAYLOAD["hashtags"], title="The City Inside the H
 
 def test_the_line_names_the_photographers_the_licences_and_the_page():
     line = _credit().line(None, "credits.example.org/stone-channel/stone-city")
-    assert line == ("📷 Ann Lee, Sam Roe, Kim Oh (CC BY / BY-SA, cropped). Full credits: "
+    assert line == ("📷 Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA, cropped). Credits: "
                     "credits.example.org/stone-channel/stone-city")
     assert "Old Museum" not in line                                                 # CC0: on the page only
     assert _credit([PHOTOS[3]]).line(None, "x") == ""                               # nothing asks for a line
     assert _credit([PHOTOS[3]], [TRACK]).line(None, "x/y") == (
-        "🎵 “Slow Stone” by T. Ypes (CC BY 4.0, edited). Full credits: x/y")
+        "🎵 T. Ypes (CC BY, edited). Credits: x/y")
 
 
 def test_only_names_on_4_0_ever_give_way_and_they_are_counted():
     credit = _credit([*PHOTOS, photo(5, "Lena Hart")])
     assert credit.line(0) == "📷 Ann Lee, Kim Oh and 2 more (CC BY / BY-SA, cropped)"
-    assert credit.line(1) == "📷 Ann Lee, Sam Roe, Kim Oh and 1 more (CC BY / BY-SA, cropped)"
+    assert credit.line(1) == "📷 Ann Lee, Kim Oh, Sam Roe and 1 more (CC BY / BY-SA, cropped)"
     unnamed = _credit([photo(1, "Unknown", "CC BY 3.0", BY + "3.0/")])
     assert "names no author" in unnamed.problem or "author" in unnamed.problem      # no line without the name
 
 
-def test_a_caption_fits_facebooks_400_characters_and_the_address_counts_for_the_others():
+def test_a_caption_fits_facebooks_400_characters_with_the_address_on_every_platform():
     from src.short_caption import count
     fitted = _fit(CAPTION, _credit())
     text = fitted.texts["reel.facebook_caption"]
     assert not fitted.over and 10 <= count(text) <= 400, count(text)
     assert all(count(t) <= 480 for t in fitted.texts.values())
-    assert "Full credits" not in text and text.endswith("📷 Ann Lee, Sam Roe, Kim Oh (CC BY / BY-SA, cropped)")
-    for label in ("reel.caption", "short.description"):
-        assert fitted.texts[label].endswith("Full credits: credits.example.org/stone-channel/stone-city")
+    line = _credit().line(fitted.extra, PAGE)
+    assert line.endswith(f". Credits: {PAGE}") and all(t.endswith("\n\n" + line) for t in fitted.texts.values())
     # text, hashtags, credit line: one blank line between them, the hook first, whole sentences only
-    said, tags, line = fitted.texts["reel.caption"].split("\n\n")
+    said, tags, _ = fitted.texts["reel.caption"].split("\n\n")
     assert said.split("\n")[0] == "A city carved into one hill 🏛️" and re.fullmatch(r"(#\w+ ?){1,3}", tags)
-    assert line.startswith("📷") and said.endswith("Would you go down?")
+    assert said.endswith("Would you go down?")
     from src.short_caption import sentences
     whole = " ".join(CAPTION.split())
     assert all(s in whole for part in said.split("\n") for s in sentences(part))
@@ -191,16 +191,21 @@ def test_the_length_is_the_larger_of_code_points_and_utf16_units():
 
 
 def test_what_gives_way_goes_in_order_and_never_in_the_middle():
-    """Hashtags, then the second sentence, then a name on 4.0; the names on 2.0 to 3.0 never."""
+    """The names on 4.0 but one, then the hashtags, then the second sentence, then that name, then the sentence. The
+    names on 2.0 to 3.0 never."""
     from src.short_caption import count
-    long = CAPTION.replace("Its builders left no name on any wall.",
-                           "Its builders left no name on any wall of the nine levels that have been opened so far.")
-    many = [photo(n, f"Photographer Number {n:02d} of the Valley") for n in range(5, 12)]
-    fitted = _fit(long, _credit([*PHOTOS, *many]))
-    text = fitted.texts["reel.facebook_caption"]
-    assert count(text) <= 400 and "Its builders left" in text and "The lowest room" not in text
-    assert "Ann Lee" in text and "Kim Oh" in text and re.search(r" and \d+ more \(", text)
-    assert 1 <= len(fitted.hashtags) <= 3
+    seen = []
+    for size in range(0, 260, 4):
+        sentence = ("It is " + "very " * 60)[:size].rstrip() + " old. " if size > 8 else ""
+        fitted = _fit(f"Hook here.\n\nThe first sentence stands. {sentence}Would you go?\n\n#A", _credit(SIX))
+        text = fitted.texts["reel.facebook_caption"]
+        assert count(text) <= 400 and "Would you go?" in text
+        seen.append((fitted.extra, len(fitted.hashtags), " old." in text or not sentence))
+    assert seen[0] == (6, 3, True)
+    names = [s[0] for s in seen if s[1] == 3 and s[2]]
+    assert names == sorted(names, reverse=True) and names[-1] == 1                    # first the names, but one
+    assert (1, 2, True) in seen                                                       # then a hashtag
+    assert seen.index((1, 2, True)) > seen.index((1, 3, True)) and not seen[-1][2]    # then the second sentence
 
 
 PAGE = "credits.example.org/stone-channel/stone-city"
@@ -211,27 +216,53 @@ TIGHT = ("Ancient skull surgery was far more sophisticated than we imagine. 🌿
 
 
 @pytest.mark.parametrize("photos, needed", [(SIX, []), ([*PHOTOS, *SIX], ["Ann Lee", "Kim Oh"])])
-def test_a_caption_that_does_not_name_everyone_has_the_address_itself(photos, needed):
-    """The trepanation sample: Facebook said "6 photographers (CC BY, cropped)", the address only in the comment."""
+def test_a_tight_caption_keeps_the_sentence_and_the_names_that_must_stand(photos, needed):
+    """The trepanation sample: Facebook's whole credit rested on the first comment."""
     from src.short_caption import count
     credit = _credit(photos)
     people = [name for name, _ in credit.people]
     text = _fit(TIGHT, credit).texts["reel.facebook_caption"]
-    assert count(text) <= 400 and "Across Peru" in text                              # the sentence is kept
-    assert not all(name in text for name in people) and text.endswith(f"Full credits: {PAGE}")
-    assert re.search(r" and \d+ more \(", text) and any(name in text for name in people)   # a name stays when it fits
-    assert all(name in text for name in needed)
-    easy = _fit("Hook.\n\nWould you go?", credit).texts["reel.facebook_caption"]      # room for all: no address
-    assert all(name in easy for name in people) and "Full credits" not in easy
+    assert count(text) <= 400 and "Across Peru" in text and text.endswith(f". Credits: {PAGE}")
+    assert not all(name in text for name in people) and all(name in text for name in needed)
+    easy = _fit("Hook.\n\nWould you go?", credit).texts["reel.facebook_caption"]
+    assert all(name in easy for name in people) and easy.endswith(f". Credits: {PAGE}")
 
 
-def test_no_name_at_all_only_together_with_the_address_and_hook_plus_question_comes_last():
+def test_the_last_name_goes_before_the_sentence_and_hook_plus_question_comes_last():
     credit = _credit(SIX)
-    assert credit.facebook_line(0, PAGE) == f"📷 6 photographers (CC BY, cropped). Full credits: {PAGE}"
-    assert credit.facebook_line(None, PAGE) == credit.line()
+    assert credit.line(0, PAGE) == f"📷 6 photographers (CC BY, cropped). Credits: {PAGE}"
+    tighter = TIGHT.replace("have been most common", "have been by far the very most common ones")
+    text = _fit(tighter, credit).texts["reel.facebook_caption"]
+    assert "Across Peru" in text and "📷 6 photographers (" in text
     long = TIGHT.replace("were utilized", "were utilized over the many centuries that the practice lasted there")
     said = _said(_fit(long, credit).texts["reel.facebook_caption"])
     assert "Across Peru" not in said and said.endswith("stone blade? 🏺")
+
+
+GUMBAZ = {"id": "g", "title": "The Whispering Gallery of Gol Gumbaz", "location": {"name": "Bijapur"}}
+
+
+@pytest.mark.parametrize("topic, says, lead", [
+    (GUMBAZ, "Sound glides along the curve of this ancient whispering gallery.", "Gol Gumbaz"),
+    (GUMBAZ, "At Gol Gumbaz, sound glides along the curve.", ""),
+    ({"title": "Borobudur"}, "The world's largest Buddhist temple guards a mystery.", "Borobudur"),
+    ({"title": "The Unfinished Obelisk of Aswan"}, "Cracks stopped the largest monument.",
+     "Unfinished Obelisk of Aswan"),
+    ({"title": "The Mystery of Roman Self-Healing Concrete"}, "Modern concrete crumbles, a Roman harbor stands.", ""),
+    ({"title": "The Wieliczka Underground Salt Cathedral", "location": {"name": "Wieliczka"}}, "A sanctuary in Poland.",
+     "Wieliczka"),
+    ({"title": "Ancient Skull Surgery (Trepanation)"}, "Ancient skull surgery was sophisticated.", ""),
+    ({"title": "The Toxic Rivers of China's First Emperor"}, "China's first unifier was buried here.",
+     "China's First Emperor"),
+    (None, "A hook.", "")])
+def test_the_words_of_every_text_name_the_subject(topic, says, lead):
+    """Five of the 20 samples named their subject only in a hashtag."""
+    from src.short_caption import fit, reel_texts, subject_of
+    texts = fit(f"{says}\n\nWould you go?\n\n#GolGumbaz #A", ["#GolGumbaz", "#A"], _credit(), PAGE,
+                reel_texts("A Title of Its Own", True), subject=subject_of(topic)).texts
+    for label, text in texts.items():
+        assert lead in _said(text), label
+    assert _said(texts["reel.facebook_caption"]).startswith(f"{lead}: {says}" if lead else says)
 
 
 def test_photos_whose_records_name_no_one_are_counted_as_photos_with_the_address_everywhere():
@@ -240,14 +271,14 @@ def test_photos_whose_records_name_no_one_are_counted_as_photos_with_the_address
     fitted = _fit(TIGHT, credit)
     assert not fitted.over
     for text in fitted.texts.values():
-        assert text.endswith(f"📷 6 photos (CC BY, cropped). Full credits: {PAGE}")
+        assert text.endswith(f"📷 6 photos (CC BY, cropped). Credits: {PAGE}")
 
 
 @pytest.mark.parametrize("name", ["Reel caption (Instagram)", "Facebook Reel text", "YouTube Short description",
                                   "TikTok caption"])
 @pytest.mark.parametrize("photos", [SIX, [*PHOTOS, *SIX]])
-def test_the_gate_refuses_a_line_without_everyone_and_without_the_address(page_on, tmp_path, name, photos):
-    """Whatever built the text, and even with the address in the comment."""
+def test_the_gate_refuses_a_line_without_the_address_or_with_a_name_taken_out(page_on, tmp_path, name, photos):
+    """Whatever built the text, and whoever it names."""
     from src.credits import credit_reach_problems
     from src.short_caption import OnPage, credit_of
     required = required_credits(_ledger(tmp_path, photos))
@@ -256,14 +287,11 @@ def test_the_gate_refuses_a_line_without_everyone_and_without_the_address(page_o
     page = page_on.Page.read(address, whole, "run_a")
 
     def held(line):
-        text = f"Hook.\n\n{line}"
-        return credit_reach_problems({name: text}, required, on_page=OnPage(
-            page, credit, address, {text: f"Full credits: {address}"}))
-    for extra in range(credit.optional):
+        return credit_reach_problems({name: f"Hook.\n\n{line}"}, required, on_page=OnPage(page, credit, address))
+    for extra in range(credit.optional + 1):
         assert held(credit.line(extra)), extra
         assert held(credit.line(extra, PAGE)) == []
-    assert held(credit.line()) == []
-    assert held(credit.line().replace("Photographer Number 07, ", ""))               # a name taken out by hand
+    assert held(credit.line(None, PAGE).replace("Photographer Number 07, ", ""))
 
 
 def test_a_name_taken_out_in_edit_text_comes_back(page_on, stone):
@@ -271,7 +299,7 @@ def test_a_name_taken_out_in_edit_text_comes_back(page_on, stone):
     from src.credits import keep_attribution, without_short_lines
     db, run_dir, payload = stone
     for line in ("📷 Ann Lee, Sam Roe (CC BY / BY-SA, cropped)", "📷 Ann Lee (CC BY)",
-                 f"📷 Ann Lee. Full credits: {PAGE}"):
+                 f"📷 Ann Lee. Credits: {PAGE}"):
         edited = keep_attribution(payload["caption"], without_short_lines(f"New hook.\n\nWould you go?\n\n{line}"))
         assert line not in edited
         posted = publishable.card_record({**payload, "caption": edited}, db, run_dir=run_dir, topic_id="stone_city",
@@ -286,8 +314,7 @@ def test_an_approved_facebook_text_that_names_not_everyone_is_never_posted_witho
     _publish(page_on, db)
     _serve(web, page_on)
     copy = dict(record["short_copy"]["copy"])
-    copy["reel.facebook_caption"] = copy["reel.facebook_caption"].replace("Ann Lee, Sam Roe, Kim Oh",
-                                                                          "Ann Lee, Kim Oh and 1 more")
+    copy["reel.facebook_caption"] = copy["reel.facebook_caption"].replace(f". Credits: {PAGE}", "")
     assert copy != record["short_copy"]["copy"]
     publishable.save_record(db, "run_stone", {**record, "short_copy": {**record["short_copy"], "copy": copy}})
     env = _envelope(db, run_dir, payload)
@@ -312,6 +339,7 @@ def test_a_sentence_that_limits_the_one_before_it_is_never_left_out_alone():
                    "came through shafts. Would you go down?")
     assert body.middle == ["They stayed for months.", "However, that figure is disputed.", "Air came through shafts."]
     assert [k for k in range(4) if body.may_keep(k)] == [0, 2, 3]
+    assert body.choices() == ([(0, 1), (2,)], [()])                                   # the last one stands alone
 
 
 @pytest.mark.parametrize("text, parts", [
@@ -385,8 +413,10 @@ def test_slugs_are_short_stable_and_never_shared(page_on, tmp_path):
     long = "ancient_persian_yakhchals_of_the_desert"
     first = page_on.update(section, long, "Yakhchals", version)
     other = page_on.update(section, long + "_two", "Another", version)
-    assert first == "ancient-persian" and other == "ancient-persian-2" and len(other) <= page_on.SLUG_MAX
+    assert first != other and all(re.fullmatch(r"ancient-persian-[0-9a-f]{4}", s) for s in (first, other))
+    assert len(first) <= page_on.SLUG_MAX
     assert page_on.slug_for(long) == first and page_on.slug_for(long + "_two") == other
+    assert page_on.slug_for("stone_city") == "stone-city"                             # a name that fits is itself
     (section / "monte-alban").mkdir()                                                 # a folder that is not a page
     assert page_on.slug_for("monte_alban") == "monte-alban-2"
     assert page_on.address_of("monte-alban") == BASE + "/stone-channel/monte-alban"
@@ -528,27 +558,27 @@ def test_an_approved_post_goes_out_short_only_while_its_page_is_live_and_complet
     def sent():
         page_on._CACHE.clear()
         env = _envelope(db, run_dir, payload)
-        return publisher.reel_fields(env["metadata"]), publisher.facebook_comment(env["metadata"]), env
-    fields, comment, env = sent()                                                     # no page yet
-    assert (fields["caption"], comment) == (full["reel.caption"], "") and env["credits"]["form"] == "full"
+        return publisher.reel_fields(env["metadata"]), env
+    fields, env = sent()                                                              # no page yet
+    assert fields["caption"] == full["reel.caption"] and env["credits"]["form"] == "full"
     assert "HTTP 404" in env["credits"]["why"]
     _publish(page_on, db)
     _serve(web, page_on)
-    fields, comment, env = sent()
+    fields, env = sent()
     assert fields["caption"] == short["reel.caption"] and fields["facebook_caption"] == short["reel.facebook_caption"]
     assert publisher.youtube_short_fields(env["metadata"])["description"] == short["short.description"]
-    assert comment == f"{PAYLOAD['first_comment']}\n\nFull credits: {BASE}/stone-channel/stone-city"
+    assert fields["first_comment"] == PAYLOAD["first_comment"]
     assert env["credits"]["form"] == "short" and env["metadata"]["caption"] == short["reel.caption"]
     json.dumps(env)
     address = BASE + "/stone-channel/stone-city"
     web[address] = web[address].replace("Kim Oh", "Kim")                              # the live page loses a credit
-    fields, comment, env = sent()
+    fields, env = sent()
     assert fields["caption"] == full["reel.caption"] and "does not hold" in env["credits"]["why"]
     monkeypatch.setattr(config, "CREDITS_PAGE_BASE_URL", "")                          # switched off after approval
     assert sent()[0]["caption"] == full["reel.caption"]
 
 
-def test_upload_post_gets_facebooks_own_comment_with_a_short_caption_only(stone, web, page_on, monkeypatch):
+def test_the_request_has_the_short_captions_and_no_comment_of_the_credits(stone, web, page_on, monkeypatch):
     db, run_dir, payload, _ = _approved(stone, monkeypatch)
     up, asked = publisher.UploadPostPublisher(api_key="k", user="u"), []
 
@@ -562,12 +592,11 @@ def test_upload_post_gets_facebooks_own_comment_with_a_short_caption_only(stone,
             _serve(web, page_on)
         with pytest.raises(publisher.PublishFailed):
             up.publish(_envelope(db, run_dir, payload))
-        assert ("facebook_first_comment" in asked[-1]) is live
-        assert asked[-1]["first_comment"] == PAYLOAD["first_comment"]
-    assert BASE in asked[-1]["facebook_first_comment"] and "Full credits" not in asked[-1]["facebook_description"]
+        assert "facebook_first_comment" not in asked[-1] and asked[-1]["first_comment"] == PAYLOAD["first_comment"]
+        assert asked[-1]["facebook_description"].endswith(f". Credits: {PAGE}") is live
 
 
-@pytest.mark.parametrize("harm", ["Ann Lee", "Full credits: ", " / BY-SA"])
+@pytest.mark.parametrize("harm", ["Ann Lee", "Credits: ", " / BY-SA", PAGE])
 def test_a_short_line_wrong_in_any_part_is_never_posted(stone, web, page_on, monkeypatch, harm):
     db, run_dir, payload, record = _approved(stone, monkeypatch)
     _publish(page_on, db)
@@ -651,7 +680,7 @@ def _deck(db, run_dir, monkeypatch, shown):
     return coordinator, sent, post
 
 
-def test_a_carousel_credits_its_own_slides_and_the_gallerys_comment_has_the_address(stone, web, page_on, monkeypatch):
+def test_a_carousel_and_the_gallery_credit_their_own_slides(stone, web, page_on, monkeypatch):
     db, run_dir, payload = stone
     _, sent, post = _deck(db, run_dir, monkeypatch, [1, 4])   # Sam Roe, and one not in the Reel
     db.update_run("run_stone", "pending_approval", script_payload=payload)
@@ -659,60 +688,17 @@ def test_a_carousel_credits_its_own_slides_and_the_gallerys_comment_has_the_addr
     put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
     _approved((db, run_dir, payload), monkeypatch)
     assert post() == "published"                                                      # no page: the full credits
-    assert "📷 Deck Only | " in sent[-1] and publisher._batch_comment(sent[-1], "", ["facebook"]) == ""
+    assert "📷 Deck Only | " in sent[-1]
     _publish(page_on, db)
     _serve(web, page_on)
     assert post() == "published"
     ig, fb = sent[-1].by_platform["instagram"], sent[-1].by_platform["facebook"]
     address = "credits.example.org/stone-channel/stone-city"
-    assert ig.endswith(f"📷 Sam Roe, Deck Only (CC BY, cropped). Full credits: {address}")
-    assert fb.endswith("📷 Sam Roe, Deck Only (CC BY, cropped)") and "Ann Lee" not in ig + fb
-    assert publisher._batch_comment(sent[-1], "", ["facebook"]) == f"Full credits: https://{address}"
-    assert publisher._batch_comment(sent[-1], "", ["instagram"]) == ""
+    line = f"📷 Deck Only, Sam Roe (CC BY, cropped). Credits: {address}"
+    assert ig.endswith(line) and fb.endswith(line) and "Ann Lee" not in ig + fb and ig != fb
     page_on._CACHE.clear()
     web["https://" + address] = web["https://" + address].replace("Deck Only", "Someone")   # its photo is not on it
     assert post() == "published" and "📷 Deck Only | " in sent[-1]
-
-
-# ------------------------------------------------------------------------------------------------ the first comment
-def _raw(**row):
-    facebook = {"success": True, "post_id": "1_2", **row}
-    return [{"raw": {"results": {"facebook": facebook, "instagram": {"success": True}}}}]
-
-
-def test_what_became_of_facebooks_comment_is_read_from_the_answer():
-    state = publisher.first_comment_state
-    assert state(_raw(first_comment_posted=True), "facebook")["state"] == "sent"
-    failed = state(_raw(warnings=["First comment failed: permission missing."]), "facebook")
-    assert (failed["state"], failed["post"]) == ("failed", "1_2") and "permission missing" in failed["why"]
-    assert state(_raw(), "facebook")["state"] == "unclear"
-    assert state([{"post_ids": {"facebook": "9"}}], "facebook")["state"] == "failed"   # the direct Page API sends none
-
-
-@pytest.mark.parametrize("answers, said, kept", [
-    (["sent"], "posted on the second try", False), (["unclear"], "add it by hand", False),
-    (["refused", "sent"], "tried again by itself", True), (["refused"] * 4, "tried again by itself", True)])
-def test_a_failed_comment_is_said_on_the_receipt_and_tried_again(stone, page_on, monkeypatch, answers, said, kept):
-    import main
-    db = stone[0]
-    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    coordinator.db, tried, notices = db, [], []
-    monkeypatch.setattr(coordinator, "_send_facebook_comment",
-                        lambda post, text: tried.append((post, text)) or answers[len(tried) - 1], raising=False)
-    monkeypatch.setattr(main, "_notice", lambda who, text, **kw: notices.append(text))
-    failed = {"state": "failed", "why": "x", "post": "1_2"}
-    line = coordinator._credits_said("run_stone", "reel", failed, "Full credits: y")
-    assert said in line and tried == [("1_2", "Full credits: y")]
-    assert bool(db.get_setting("credits-comment:run_stone:reel")) is kept
-    monkeypatch.setattr(coordinator, "_posting_held", lambda: False, raising=False)
-    import datetime
-    now = datetime.datetime.now(datetime.UTC)
-    coordinator.follow_credits(now)                                                   # not due yet
-    assert len(tried) == 1
-    for hours in range(1, 30):
-        coordinator.follow_credits(now + datetime.timedelta(hours=hours))
-    assert len(tried) == len(answers) and not db.get_setting("credits-comment:run_stone:reel")
-    assert len(notices) == (1 if kept else 0) and not any("held" in n for n in notices)
 
 
 # ------------------------------------------------------------------------------------------------ the private Short
@@ -726,7 +712,9 @@ def test_a_private_short_uploaded_in_one_form_is_not_out_of_date_in_the_other(st
     assert content_of(full) != content_of(short)
     assert form_uploaded(short, content_of(full))["metadata"] is short["other_form"]   # full credits: always good
     assert form_uploaded(short, content_of(short)) is short
-    assert form_uploaded(full, content_of(short)) is not None and form_uploaded(full, "other") is None
+    # the page is gone: at the release the full version goes up instead (F6); a mere look meanwhile sets nothing aside
+    assert form_uploaded(full, content_of(short)) is None and form_uploaded(full, "other") is None
+    assert form_uploaded(full, content_of(short), releasing=False) is not None
 
 
 # ------------------------------------------------------------------------------------------------ approval, review
@@ -820,3 +808,162 @@ def test_a_page_set_up_in_part_is_off(page_on, monkeypatch, name, value):
     assert page_on.enabled()
     monkeypatch.setattr(config, name, value)
     assert not page_on.enabled() and page_on.setup_problem()
+
+
+# ------------------------------------------------------------------------------------------------ the review, F1 to F9
+MUSEUM = dict(photo(1, "National Park Service", "Public domain", ""), attribution_required=True)
+
+
+def _with_photos(stone, photos, monkeypatch):
+    db, run_dir, _ = stone
+    _ledger(run_dir, photos)
+    payload = add_provenance_attributions(dict(PAYLOAD), run_dir / "provenance.json")
+    db.update_run("run_stone", "pending_approval", script_payload=payload)
+    from src.telegram_state import put, review_fingerprint
+    put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
+    return _approved((db, run_dir, payload), monkeypatch)
+
+
+def test_a_museum_credit_its_source_asks_for_stands_in_the_line(stone, web, page_on, monkeypatch):
+    """F1 (tests B, M): a public-domain photo whose source asks for a credit was named nowhere."""
+    db, run_dir, payload, _ = _with_photos(stone, [MUSEUM], monkeypatch)
+    _publish(page_on, db)
+    _serve(web, page_on)
+    env = _envelope(db, run_dir, payload)
+    fields = publisher.reel_fields(env["metadata"])
+    assert env["credits"]["form"] == "short"
+    for text in (fields["caption"], fields["facebook_caption"]):
+        assert text.endswith(f"📷 National Park Service (Public domain, cropped). Credits: {PAGE}")
+    assert _credit([MUSEUM, *PHOTOS]).line(None) == (
+        "📷 National Park Service, Ann Lee, Kim Oh, Sam Roe (CC BY / BY-SA / Public domain, cropped)")
+
+
+def test_a_carousel_names_the_museum_too(stone, web, page_on, monkeypatch):
+    import sys
+    monkeypatch.setattr(sys.modules[__name__], "PHOTOS", [MUSEUM, *PHOTOS[1:]])
+    db, run_dir, payload = stone
+    _, sent, post = _deck(db, run_dir, monkeypatch, [0])
+    db.update_run("run_stone", "pending_approval", script_payload=payload)
+    from src.telegram_state import put, review_fingerprint
+    put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
+    _approved((db, run_dir, payload), monkeypatch)
+    _publish(page_on, db)
+    _serve(web, page_on)
+    assert post() == "published"
+    assert all("National Park Service (Public domain, cropped)" in t for t in sent[-1].by_platform.values())
+
+
+def test_a_stalled_ssh_is_stopped_with_git(stone, page_on, monkeypatch, tmp_path):
+    """F2 (test H): git was stopped at its limit, and its ssh child then held this process by the output pipes."""
+    import os
+    import time
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "ssh").write_text("#!/bin/sh\nsleep 45\n", encoding="utf-8", newline="\n")
+    (fake / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", "ssh://git@example.invalid/x.git")
+    monkeypatch.setattr(page_on, "GIT_SECONDS", 5)
+    monkeypatch.setattr(page_on, "PUSHES", 1)
+    started = time.monotonic()
+    with pytest.raises(page_on.PageProblem, match="did not finish"):
+        _publish(page_on, stone[0])
+    assert time.monotonic() - started < 30
+
+
+@pytest.mark.parametrize("bad", ["<![x[", "<![if IE]>", "<!DOCTYPE [<!x", "<![CDATA[", "\x00", "<!-", "<section id='",
+                                 "&#xFFFFFFFFFF;", "&#" + "9" * 5000 + ";"])
+def test_a_broken_page_gives_the_full_credits_and_never_a_failed_slot(stone, web, page_on, monkeypatch, bad):
+    """F5a (test F)."""
+    db, run_dir, payload, record = _approved(stone, monkeypatch)
+    page_on._CACHE.clear()
+    web[record["short_copy"]["address"]] = "<html>" + bad + "<p>x</p></html>"
+    assert _envelope(db, run_dir, payload)["credits"]["form"] == "full"
+
+
+def test_a_page_that_comes_slowly_is_given_up(page_on, monkeypatch):
+    """F5b (test G): the time limit of the library is for each part of an answer."""
+    clock = [0.0]
+
+    class Drip(_Answer):
+        def iter_content(self, size):
+            while clock[0] < 3600:
+                clock[0] += 14
+                yield b"x"
+    monkeypatch.setattr(page_on.requests, "get", lambda url, **kw: Drip())
+    monkeypatch.setattr(page_on.time, "monotonic", lambda: clock[0])
+    with pytest.raises(page_on.PageProblem, match="too slowly"):
+        page_on._fetch(BASE + "/stone-channel/x")
+    assert clock[0] < 60
+
+
+def test_a_tiktok_keeps_the_reading_its_envelope_was_made_with(stone, web, page_on, monkeypatch):
+    """F5c (test C): the page was asked again, and gone since the envelope the TikTok was refused."""
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True, raising=False)
+    db, run_dir, payload, _ = _approved(stone, monkeypatch)
+    _publish(page_on, db)
+    _serve(web, page_on)
+    env = json.loads(json.dumps(_envelope(db, run_dir, payload)))
+    web.clear()
+    page_on._CACHE.clear()
+    out = publisher.MetaPublisher(db=db, publishers=[]).publish_tiktok(env, "b1", dry_run=True)
+    assert out["status"] == "simulated" and out["envelope"]["text"].endswith(f"Credits: {PAGE}")
+
+
+@pytest.mark.parametrize("how", ["off", "gone"])
+def test_a_private_short_never_waits_for_the_page(stone, web, page_on, monkeypatch, how):
+    """F6 (test D): the copy is out of date then, so the Short goes up with its full credits."""
+    from src.short_upload import content_of, form_uploaded
+    db, run_dir, payload, _ = _approved(stone, monkeypatch)
+    _publish(page_on, db)
+    _serve(web, page_on)
+    short = _envelope(db, run_dir, payload)
+    if how == "off":
+        monkeypatch.setattr(config, "CREDITS_PAGE_BASE_URL", "")
+    else:
+        web.clear()
+        page_on._CACHE.clear()
+    now = _envelope(db, run_dir, payload)
+    assert now["credits"]["form"] == "full" and form_uploaded(now, content_of(short)) is None
+
+
+def test_a_lock_git_left_behind_stops_no_later_page(remote, stone, page_on):
+    """F7 (test K)."""
+    _publish(page_on, stone[0])
+    (Path(config.CREDITS_SITE_DIR) / ".git" / "index.lock").write_text("", encoding="utf-8")
+    assert _publish(page_on, stone[0]) == ["stone-city"]
+
+
+def test_marks_that_turn_the_text_round_do_not_reach_the_page(page_on, tmp_path):
+    """F8 (test I)."""
+    turned = photo(1, 'Ev\u202eil <script>alert(1)</script> "q"', title='File:A\u202eb"><img src=x onerror=1>.jpg')
+    data = _ledger(tmp_path, [turned])
+    text = page_on.page_html({"title": "T\u202e</title><script>", "versions": [page_on.record_of("r", tmp_path)]})
+    assert "<script" not in text and "<img" not in text and "\u202e" not in text
+    assert not page_on.Page.read("a", text, "r").missing(required_credits(data, tmp_path))
+
+
+def test_two_cards_waiting_at_once_have_two_addresses(page_on):
+    """F9 (test J): long names were cut to the same page before either was published."""
+    first, second = (page_on.slug_for(f"ancient_persian_yakhchals_of_{place}") for place in ("iran", "yazd"))
+    assert first != second and max(len(first), len(second)) <= page_on.SLUG_MAX
+
+
+def test_edit_text_offers_the_whole_caption_and_both_forms_are_made_from_it(stone, page_on):
+    """F4: the cut caption was offered, and sent back unchanged it cost the full form its other sentences."""
+    from src.credits import keep_attribution, keep_hashtags, without_short_lines
+    from src.review_panel import _text_to_edit
+    db, run_dir, payload = stone
+
+    def card(p):
+        return publishable.card_record(p, db, run_dir=run_dir, topic_id="stone_city", run_id="run_stone")
+    posted = card(payload)
+    offered = _text_to_edit(posted, payload)
+    assert "Air still reaches it" in offered and "📷" not in offered and "🎬" not in offered
+    assert "Air still reaches it" not in posted["short_copy"]["copy"]["reel.caption"]
+    back = keep_attribution(payload["caption"], keep_hashtags(payload["caption"], without_short_lines(offered)))
+    assert " ".join(back.split()) == " ".join(payload["caption"].split())             # unchanged is no edit
+    again = card({**payload, "caption": back})
+    assert again["short_copy"] == posted["short_copy"]
+    assert again["copy"]["reel.caption"].split() == posted["copy"]["reel.caption"].split()
+    assert _text_to_edit({"copy": {}}, payload) == ""                                # off: as before

@@ -18,11 +18,13 @@ caption is exactly as before. `python main.py credits-pages status` says whether
    since the review) the captions with the full credits go out. A post is never held for the page, and never goes out
    without its credits.
 
-Facebook's texts name every photographer who needs a credit, with the licences, and the address is in Facebook's first
-comment. Where the names do not all fit, the caption itself has the address ("A, B and 3 more ... Full credits: ..."),
-on Facebook as everywhere else: a credit never rests on a comment. If that comment
-fails, the receipt says so, it is sent once more at once and then up to three times over seven hours. A comment whose
-outcome is not known is never sent again.
+The credit line is the same on every platform and always ends with the page's address: "📷 A, B and 3 more (CC BY / BY-SA,
+cropped). 🎵 C (CC BY, edited). Credits: <address>". Photographers with a photo on a licence older than 4.0, and a museum
+whose terms ask for its name, always stand in the line; the others while they fit. A credit never rests on a comment.
+Facebook's caption is at most 400 characters with that line, the others' at most 480. Where the kept words do not name
+the subject, its name opens the caption ("Gol Gumbaz: ...").
+
+Edit text offers the whole stored caption without its credits. Both forms of the post are made from what is sent back.
 
 An approval made by an earlier release has no short captions and posts exactly what was approved. After a rollback to
 such a release, a card from this one posts its full credits, since only that form is read. The documentary keeps its
@@ -35,8 +37,8 @@ Several channels share one repository and one site. This program writes only ins
 index. It never writes the root index, which is kept by hand, or another channel's files. A push that another channel
 overtook is made again on top of theirs, at most four times, never forced. The branch may not be `main` or `master`.
 
-An episode keeps its address for good. A new version of an episode joins its page, and an older version stays while it is
-posted or may still be. Commits carry the neutral author of the settings, never the machine's git identity.
+An episode keeps its address for good: at most 24 characters from its topic, the last four of a digest when the name had
+to be cut. A new version of an episode joins its page, and an older version stays while it is posted or may still be. Commits carry the neutral author of the settings, never the machine's git identity.
 
 ## Settings (`.env`, listed in `.env.example`)
 

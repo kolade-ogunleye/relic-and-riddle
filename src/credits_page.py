@@ -31,6 +31,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -50,6 +51,7 @@ DATA = "credits.json"
 SCHEMA = 1
 SLUG_MAX = 24                               # a caption shows the address, and it counts toward the limits
 PUSHES = 4                                  # tries, each on top of what other channels pushed meanwhile
+PUBLISH_SECONDS = 180                       # no further try once a publishing has taken this long
 VIDEO_CHANGES = "Cropped, with motion and text added in the video; cropped, with text added in picture posts."
 DRAWN_CHANGES = "Used as a reference for a drawn illustration, which was then cropped, with motion and text added."
 PICTURE_CHANGES = "Cropped, with text added in picture posts."
@@ -57,6 +59,7 @@ SHARE_ALIKE = ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/"
 OWN_PHOTO = "Our own photograph"
 FRESH_SECONDS, FAILED_SECONDS = 120, 30     # how long one reading of a live page is relied on
 MAX_BYTES = 4 * 1024 * 1024
+READ_SECONDS = 20                           # the whole reading of a page, however slowly it comes
 GIT_SECONDS = 90
 _CACHE: dict[str, tuple[float, Any]] = {}
 
@@ -118,7 +121,14 @@ def version_id(run_id: str) -> str:
 
 
 def _short(name: str, most: int) -> str:
-    """A page name of at most `most` characters: whole words of it while one fits."""
+    """A page name of at most `most` characters: whole words of it while one fits. One that is cut ends in four
+    characters of the whole name's digest, so that two long names that begin alike differ from the first card on."""
+    if len(name) > most:
+        return f"{_begin(name, most - 5)}-{hashlib.sha256(name.encode('utf-8')).hexdigest()[:4]}"
+    return name
+
+
+def _begin(name: str, most: int) -> str:
     cut = name[:most + 1].rsplit("-", 1)[0] if len(name) > most else name
     return re.sub(r"(?:-(?:the|of|and|a|an|in|at|to|for))+$", "", (cut if len(cut) <= most else name[:most]).strip("-"))
 
@@ -139,6 +149,10 @@ def slug_for(topic_id: str, section: Path | None = None) -> str:
         if owner == _key(topic_id):
             return slug
     raise PageProblem(f"no free page name for {base}")
+
+
+# Marks that change the order text is shown in: one in an uploader's title could make a page read otherwise than it is
+_DIRECTION = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def _plain(value: Any) -> str:
@@ -236,7 +250,7 @@ _CSS = ("body{font:17px/1.55 system-ui,sans-serif;max-width:44rem;margin:0 auto;
 
 
 def _e(text: Any) -> str:
-    return html.escape(str(text or ""), quote=True)
+    return html.escape(_DIRECTION.sub("", str(text or "")), quote=True)
 
 
 def _link(url: str, text: str = "") -> str:
@@ -300,7 +314,7 @@ def index_html(episodes: list[tuple[str, dict[str, Any]]]) -> str:
 
 # ---------------------------------------------------------------- reading a page back
 def _squash(text: str) -> str:
-    return " ".join((text or "").split())
+    return " ".join(_DIRECTION.sub("", text or "").split())
 
 
 class _Reader(HTMLParser):
@@ -397,9 +411,10 @@ class Page:
 
 # ---------------------------------------------------------------- the live page
 def _fetch(address: str) -> str:
-    """The page's HTML as the public gets it. Every hop is https on the address's own host. Raises PageProblem."""
+    """The page's HTML as the public gets it, within READ_SECONDS. Every hop is https on the address's own host. Raises
+    PageProblem."""
     from .url_guard import RefusedURL, follow
-    host = urlsplit(address).hostname
+    host, until = urlsplit(address).hostname, time.monotonic() + READ_SECONDS
 
     def ours(url: str) -> bool:
         parts = urlsplit(url)
@@ -411,8 +426,10 @@ def _fetch(address: str) -> str:
             if answer.status_code != 200:
                 raise PageProblem(f"the credits page answered HTTP {answer.status_code}")
             body = b""
-            for chunk in answer.iter_content(65536):
+            for chunk in answer.iter_content(65536):   # requests' own timeout is for each part of it
                 body += chunk
+                if time.monotonic() > until:
+                    raise PageProblem("the credits page came too slowly")
                 if len(body) > MAX_BYTES:
                     raise PageProblem("the credits page is larger than expected")
         finally:
@@ -435,7 +452,10 @@ def live(address: str, run_id: str) -> Page:
         _CACHE[address] = (time.monotonic(), held)
     if isinstance(held, PageProblem):
         raise PageProblem(str(held))
-    return Page.read(address, held, run_id)
+    try:
+        return Page.read(address, held, run_id)
+    except Exception as e:  # noqa: BLE001 - html.parser raises what it likes on a broken page (an AssertionError, say)
+        raise PageProblem(f"the credits page could not be understood ({type(e).__name__})") from e
 
 
 def forget(address: str) -> None:
@@ -495,7 +515,8 @@ def _git(site: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     key, hosts = config.CREDITS_PAGE_DEPLOY_KEY, config.CREDITS_PAGE_KNOWN_HOSTS
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20"]
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
+           "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
     if key:
         ssh += ["-o", "IdentitiesOnly=yes", "-i", f'"{Path(key).as_posix()}"']
     if hosts:
@@ -505,23 +526,44 @@ def _git(site: Path, *args: str) -> str:
     command = ["git", f"--git-dir={site / '.git'}", f"--work-tree={site}", "-c", "core.autocrlf=false",
                "-c", f"user.name={config.CREDITS_PAGE_COMMIT_NAME}",
                "-c", f"user.email={config.CREDITS_PAGE_COMMIT_EMAIL}", *args]
-    try:
-        done = subprocess.run(command, cwd=site, env=env, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=GIT_SECONDS, stdin=subprocess.DEVNULL, check=False)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise PageProblem(f"git {args[0]} did not finish ({type(e).__name__})") from e
-    if done.returncode:
-        said = (done.stderr or done.stdout).strip().splitlines()
+    code, out, err = _run(command, site, env)
+    if code:
+        said = (err or out).strip().splitlines()
         why = (said[-1] if said else "no reason given")[:200]
         for path in filter(None, (key, hosts)):
             why = why.replace(Path(path).as_posix(), "its file").replace(path, "its file")
         raise PageProblem(f"git {args[0]} failed: {why}")
-    return done.stdout
+    return out
+
+
+def _run(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
+    """(exit code, output, errors) of a command that is over within GIT_SECONDS, its children with it. Its output goes
+    to files: a child that keeps a pipe open (ssh on a stalled line) would otherwise hold this process after git itself
+    was stopped."""
+    from .worker_deadline import launch_options, stop_worker_tree
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                  **launch_options()) as proc:
+                try:
+                    code = proc.wait(timeout=GIT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    stop_worker_tree(proc)
+                    raise
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            raise PageProblem(f"{command[0]} did not finish ({type(e).__name__})") from e
+        texts = []
+        for file in (out, err):
+            file.seek(0)
+            texts.append(file.read().decode("utf-8", "replace"))
+        return code, texts[0], texts[1]
 
 
 def _mirror(site: Path) -> None:
     """The site's folder as the remote branch has it now (an empty one when the branch does not exist yet)."""
     remote, branch = config.CREDITS_PAGE_GIT_REMOTE, config.CREDITS_PAGE_GIT_BRANCH
+    # git stopped mid-write leaves its lock behind; no other git works here (publish_pages holds the only lock to it)
+    (site / ".git" / "index.lock").unlink(missing_ok=True)
     if not (site / ".git").is_dir():
         _git(site, "init", "--quiet")
         _git(site, "remote", "add", "origin", remote)
@@ -543,6 +585,7 @@ def publish_pages(updates: Iterable[Update], site: Path | None = None) -> list[s
     again on top of what is there now (PUSHES tries), never forced. Raises PageProblem."""
     from .publication_lock import publication_lock
     site, updates = Path(site or config.CREDITS_SITE_DIR), list(updates)
+    until = time.monotonic() + PUBLISH_SECONDS
     try:
         site.mkdir(parents=True, exist_ok=True)
         with publication_lock(site.parent / "credits-site", "credits-page", wait=60):
@@ -550,7 +593,7 @@ def publish_pages(updates: Iterable[Update], site: Path | None = None) -> list[s
                 try:
                     return _publish(site, updates)
                 except PageProblem as e:
-                    if not left:
+                    if not left or time.monotonic() > until:
                         raise
                     log.info("Credits page: tried again on what the remote has now (%s).", e)
                     time.sleep(PUSHES - left)

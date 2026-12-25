@@ -18,6 +18,11 @@ config.CREDITS_PAGE_CHANNEL_SLUG, config.CREDITS_PAGE_CHANNEL_NAME = "relic-and-
 config.CREDITS_CONTACT = "https://example.org/contact"
 
 
+TOPICS = {t["id"]: t for file in sorted((ROOT / "data" / "topics").glob("*.json"))
+          for data in [json.loads(file.read_text(encoding="utf-8"))]
+          for t in (data.get("topics", []) if isinstance(data, dict) else data) if isinstance(t, dict) and t.get("id")}
+
+
 def runs(folders):
     """The newest run of each topic that has a Reel's payload and a ledger with an attribution licence."""
     newest = {}
@@ -48,7 +53,8 @@ def main():
         payload = {"title": "", **payload}
         meta = publishable.envelope_metadata(payload, topic)
         copy = publishable.card_copy(meta)
-        short = publishable.short_copy(payload, meta, run, run.name, data["topic_id"], copy)
+        short = publishable.short_copy(payload, meta, run, run.name, data["topic_id"], copy,
+                                       TOPICS.get(data["topic_id"]))
         if "copy" not in short:
             refused.append(short.get("problem"))
             continue
@@ -56,12 +62,15 @@ def main():
         rows.append({k: (short_caption.count(copy[k]), short_caption.count(new[k])) for k in
                      ("reel.caption", "reel.facebook_caption", "short.description")})
         rows[-1]["over"] = short["over"]
+        kept = [x for x in short_caption.body_of(meta["caption"]).middle if x in new["reel.facebook_caption"].replace(
+            "\n", " ")]
+        rows[-1]["sentences"] = len(kept)
         texts.append(f"===== {run.name}\n--- before, Facebook {short_caption.count(copy['reel.facebook_caption'])}\n"
                      f"{copy['reel.facebook_caption']}\n--- after, Facebook "
                      f"{short_caption.count(new['reel.facebook_caption'])}\n{new['reel.facebook_caption']}\n--- after, "
                      f"Instagram {short_caption.count(new['reel.caption'])}\n{new['reel.caption']}\n")
     args.texts.write_text("\n".join(texts), encoding="utf-8", newline="\n")
-    out = {"captions": len(rows), "refused": refused}
+    out = {"captions": len(rows), "keep_a_sentence": sum(r["sentences"] > 0 for r in rows), "refused": refused}
     for label in ("reel.facebook_caption", "reel.caption", "short.description"):
         before, after = [r[label][0] for r in rows], [r[label][1] for r in rows]
         most = short_caption.limit_of(label)

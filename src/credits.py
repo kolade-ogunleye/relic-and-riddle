@@ -1508,11 +1508,11 @@ def is_attribution_line(line: str) -> bool:
             or bool(_CREDIT_SHAPE.match(line.strip())) or bool(_COMPACT_SHAPE.match(line.strip())))
 
 
-# rc91: a short caption's one credit line ("📷 A, B (CC BY / BY-SA, cropped). 🎵 “T” by C (CC BY 4.0, edited). Full
-# credits: <address>"). The page it names holds the credits (src/short_caption.py); in a payload it is the
+# rc91: a short caption's one credit line ("📷 A, B (CC BY / BY-SA, cropped). 🎵 C (CC BY, edited).
+# Credits: <address>"). The page it names holds the credits (src/short_caption.py); in a payload it is the
 # pipeline's own writing, never a credit by itself.
-_SHORT_LINE = re.compile(r"^(?:📷 .+ \(.+, cropped\)|🎵 “.+” by .+ \(.+, edited\))"
-                         r"(?:\. 🎵 “.+” by .+ \(.+, edited\))*(?:\. Full credits: \S+)?$")
+_SHORT_LINE = re.compile(r"^(?:📷 .+ \(.+, cropped\)(?:\. 🎵 .+ \(.+, edited\))?|🎵 .+ \(.+, edited\))"
+                         r"(?:\. Credits: \S+)?$")
 
 
 def is_short_credit_line(line: str) -> bool:
@@ -1526,7 +1526,7 @@ def without_short_lines(text: str) -> str:
     lines = (text or "").splitlines()
     kept = [line for line in lines if not (is_short_credit_line(line) or (
         " | " not in line and not line.startswith(CREDIT_PREFIXES)
-        and re.match(r"📷.*(?:\(CC BY|Full credits:)", line.strip())))]
+        and re.match(r"📷.*(?:\(CC BY|[Cc]redits:)", line.strip())))]
     return (text or "") if len(kept) == len(lines) else re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip()
 
 

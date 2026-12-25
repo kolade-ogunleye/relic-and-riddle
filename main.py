@@ -4080,7 +4080,7 @@ class PipelineCoordinator:
                 short = "\n" + self.post_youtube_short(run_id)   # it went only with a publish that succeeded first time
             self._receipt_settled(run_id)
             said = _voice_gate_off_line(self.publisher, run_id, "Reel")   # QF-127: re-sent with the licence gate off
-            credits_said = self._reel_credits_line(run_id, envelope, res)
+            credits_said = self._reel_credits_line(envelope)
             said += f"\n{credits_said}" if credits_said else ""
             return f"🔁 Reel re-sent to {', '.join(platforms)} for {label}: posted. {links}{then}{said}{short}"
         return f"🔁 Reel retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
@@ -7052,7 +7052,7 @@ class PipelineCoordinator:
                         records: list[dict[str, Any]]) -> Any:
         """The carousel's approved short captions (rc91, publishable.short_copy) with the one credit line of the photos
         its own slides show, or None: the full captions, already checked, are posted. The credits page is read now and
-        must hold each of those photos whole; Facebook's text gives the address in its first comment."""
+        must hold each of those photos whole."""
         from src import credits_page, publishable, short_caption
         from src.credits import asset_attribution, credit_carried
         from src.multi_format import CAROUSEL_SHARE_ALIKE
@@ -7074,27 +7074,23 @@ class PipelineCoordinator:
             return None
         said = credits_page.printed(address)
         for extra in range(credit.optional, -1, -1):   # as many of the names as fit; those that must stand always do
-            texts = {p: "\n\n".join(t for t in (base[f"carousel.{p}"],
-                                               (credit.line if p == "instagram" else credit.facebook_line)(extra, said))
-                                 if t)
+            texts = {p: "\n\n".join(t for t in (base[f"carousel.{p}"], credit.line(extra, said)) if t)
                      for p in ("instagram", "facebook")}
             if all(short_caption.count(t) <= short_caption.limit_of(p) for p, t in texts.items()):
                 break
         if texts["instagram"] == texts["facebook"]:   # no credit line to tell them apart: never one text twice
             return None
-        comments = {"facebook": f"Full credits: {address}"} if credit and said not in texts["facebook"] else {}
-        on_page = short_caption.OnPage(page, credit, address, {texts["facebook"]: comments.get("facebook", "")})
+        on_page = short_caption.OnPage(page, credit, address)
         if not all(credit_carried(item, text, on_page) for item in items for text in texts.values()):
             log.info("The carousel of %s is posted with its full credits: its credits page does not hold every photo "
                      "of its slides.", run_id)
             return None
-        return ApprovedCaptions(texts["instagram"], texts, comments)
+        return ApprovedCaptions(texts["instagram"], texts)
 
     # ------------------------------------------------------------ the public credits page (rc91, src/credits_page.py)
     CREDITS_PAGE_WAIT = 180            # seconds a post made at once waits for the page it just published
     CREDITS_PAGE_AGAIN = 30 * 60       # a page that is not live is published again after this long, a few times
     CREDITS_PAGE_TRIES = 6
-    COMMENT_PAUSES = (600, 3600, 6 * 3600)   # before each later try of a first comment that was refused
 
     def _publish_credits_page(self, run_id: str, wait: float = 0) -> bool:
         """Publishes an approved run's credits page and says whether it is live and complete (asked for `wait` seconds).
@@ -7121,8 +7117,7 @@ class PipelineCoordinator:
             return False
 
     def follow_credits(self, now: datetime | None = None) -> None:
-        """The daemon's pass every few minutes: the page of each booked run is live and complete, or is published again;
-        a first comment with the page's address that Facebook refused is tried again."""
+        """The daemon's pass every few minutes: the page of each booked run is live and complete, or published again."""
         from src import credits_page, publishable
         if not credits_page.enabled() or self._posting_held():
             return
@@ -7153,78 +7148,13 @@ class PipelineCoordinator:
                         "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id,
                         actions=self._episode_action(run_id))
             self.db.set_setting(key, json.dumps(state))
-        self._retry_credit_comments(at)
 
-    def _retry_credit_comments(self, at: float) -> None:
-        with self.db._conn() as conn:
-            due = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'credits-comment:%' "
-                               "AND value != ''").fetchall()
-        for row in due:
-            state = json.loads(row["value"])
-            if float(state.get("next_at") or 0) > at:
-                continue
-            _, run_id, kind = row["key"].split(":", 2)
-            said = self._send_facebook_comment(state["post"], state["text"])
-            tries = int(state.get("tries") or 0) + 1
-            label = html.escape(self.db.run_label(run_id))
-            if said == "refused" and tries < len(self.COMMENT_PAUSES):
-                self.db.set_setting(row["key"], json.dumps({**state, "tries": tries,
-                                                            "next_at": at + self.COMMENT_PAUSES[tries]}))
-                continue
-            self.db.set_setting(row["key"], "")   # posted, given up, or not known: never sent again blindly
-            what = f"Facebook's first comment with the credits page's address ({html.escape(kind)}) for {label}"
-            if said == "sent":
-                _notice(self, f"✅ {what} is posted now.", section="info")
-            else:
-                why = "was refused every time" if said == "refused" else "got no clear answer, so it is not sent again"
-                _notice(self, f"⚠️ {what} {why}. The names and licences are in the caption. To add it by hand:\n"
-                              f"<code>{html.escape(state['text'])}</code>", section="needs", key=row["key"], run=run_id,
-                        actions=self._episode_action(run_id))
-
-    def _send_facebook_comment(self, post: str, text: str) -> str:
-        """"sent", "refused" or "unclear" (short_upload.YouTubeVideos.comment, as a Short's first comment is sent)."""
-        from src.publisher import UploadPostPublisher
-        from src.short_upload import YouTubeVideos
-        up = next((p for p in self.publisher.publishers if isinstance(p, UploadPostPublisher)), None)
-        if up is None or not up.configured() or not post:
-            return "refused"
-        return YouTubeVideos(up).comment(post, text, "facebook")
-
-    def _credits_said(self, run_id: str, kind: str, state: dict[str, str], text: str) -> str:
-        """The receipt's line on Facebook's first comment, which has the credits page's address ("" when it is posted).
-        One that failed is sent once more now, then later by itself (_retry_credit_comments). The names and the
-        licences stand in the caption whatever becomes of it."""
-        if state["state"] == "sent" or not text:
-            return ""
-        lead = "Facebook's first comment with the credits page's address"
-        if state["state"] == "unclear":
-            return f"◽ {lead}: not confirmed; the names and licences are in the caption"
-        said = self._send_facebook_comment(state["post"], text) if state["post"] else "refused"
-        if said == "sent":
-            return f"◽ {lead} failed at first and was posted on the second try"
-        why = html.escape(state["why"] or "no reason given")
-        if said == "unclear" or not state["post"]:
-            return (f"⚠️ {lead} failed ({why}); the names and licences are in the caption. Look, and add it by hand "
-                    "if it is missing")
-        self.db.set_setting(f"credits-comment:{run_id}:{kind}", json.dumps(
-            {"post": state["post"], "text": text, "tries": 0, "next_at": time.time() + self.COMMENT_PAUSES[0]}))
-        return f"⚠️ {lead} failed ({why}); it is tried again by itself. The names and licences are in the caption"
-
-    def _reel_credits_line(self, run_id: str, envelope: dict[str, Any], pub: dict[str, Any]) -> str:
-        """What the Reel's receipt says of its short caption (rc91): that the full credits were posted and why, or what
-        became of Facebook's comment. "" for a run without short captions."""
-        from src.publisher import facebook_comment, first_comment_state
+    @staticmethod
+    def _reel_credits_line(envelope: dict[str, Any]) -> str:
+        """What the Reel's receipt says when a run with short captions went out with its full credits: why (rc91)."""
         form = envelope.get("credits") or {}
-        try:
-            if form.get("form") == "full" and form.get("why"):
-                return f"◽ Posted with the full credits: {html.escape(form['why'])}"
-            text = facebook_comment(envelope["metadata"]) if form.get("form") == "short" else ""
-            if not text or "facebook" not in envelope["platforms"] or "facebook" in _missing_reasons(pub):
-                return ""
-            return self._credits_said(run_id, "reel", first_comment_state(pub.get("results") or [], "facebook"), text)
-        except Exception as e:  # noqa: BLE001 - the Reel is up; its receipt never fails for this line
-            log.warning("The credits comment of %s could not be read: %s", run_id, e)
-            return ""
+        return (f"◽ Posted with the full credits: {html.escape(form['why'])}"
+                if form.get("form") == "full" and form.get("why") else "")
 
     @staticmethod
     def _run_ledger(run_dir: Path) -> dict[str, Any] | None:
@@ -7457,10 +7387,8 @@ class PipelineCoordinator:
                 "sent to Facebook." if sent_to else "")
         if res["status"] == "published":
             self._close_booking_item(post)   # QF-73b: a spacing or no-slot notice it had is answered
-            asked = res.get("facebook_comment") or {}
-            said = self._credits_said(post["run_id"], kind, asked, asked["text"]) if asked else ""
             _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else "")
-                    + ("." + only if only else "") + (f"\n{said}" if said else ""), section="info")
+                    + ("." + only if only else ""), section="info")
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {name.lower()} posted</b> for {label} "
                         f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check." + only, section="needs",
@@ -8552,7 +8480,7 @@ class PipelineCoordinator:
                                            {"error_type": type(exc).__name__})
             raise
         status = pub["status"]
-        credits_said = self._reel_credits_line(run_id, envelope, pub) if status == "published" else ""
+        credits_said = self._reel_credits_line(envelope) if status == "published" else ""
         if credits_said:
             pub["credits_said"] = credits_said
         receipt = None

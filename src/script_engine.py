@@ -1723,17 +1723,19 @@ def _resolved_sheet(sheet: Any) -> dict[str, Any] | None:
 _CAPTION_LENGTHS = (
     ("First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before \"more\"; "
      "stay well under it) that is NOT",
-     "First line: a complete, curiosity-driven sentence of at most 90 characters, with its point in the first 45, "
+     "First line: a complete, curiosity-driven sentence of at most 80 characters, with its point in the first 45, "
      "that is NOT"),
     ("Then 2-3 short sentences that add context",
-     "Then one or two short sentences (at most 80 characters each, the first one able to stand without the second) "
+     "Then one or two short sentences (at most 110 characters each, the first one able to stand without the second) "
      "that add context"),
     ("Then one genuine question to the audience. Then the hashtags",
-     "Then one genuine question to the audience of at most 60 characters. Then the hashtags"),
-    ("Under 1,600 characters.", "At most 290 characters in all with the hashtags: the credit line is added to it."),
+     "Then one genuine question to the audience of at most 50 characters. Then the hashtags"),
+    ("Under 1,600 characters.", "Name the subject in "
+     "the words of the caption, not only in a hashtag. At most 245 characters in all with the hashtags (one sentence "
+     "when two would pass that): the credit line, about 150, is added to it."),
     ("one fresh detail, one question, then the same hashtags.",
-     "one fresh detail in one short sentence, one question of at most 60 characters, then the same hashtags."),
-    ("Under 800 characters.", "At most 290 characters in all with the hashtags."),
+     "one fresh detail in one short sentence, one question of at most 50 characters, then the same hashtags."),
+    ("Under 800 characters.", "At most 245 characters in all with the hashtags."),
     ("- hashtags: 3-5 (Instagram allows at most 5), each", "- hashtags: exactly 3, the most specific first, each"),
 )
 

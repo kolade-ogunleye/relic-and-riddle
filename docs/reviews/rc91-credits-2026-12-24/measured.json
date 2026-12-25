@@ -1,5 +1,6 @@
 {
  "captions": 20,
+ "keep_a_sentence": 2,
  "refused": [
   "a credit lacks its author (the source names one: check the credit, or Regenerate without this photo)",
   "the record of a photo on CC BY 2.5 names no author, and the short line must name everyone whose photo is on a licence older than 4.0"
@@ -11,11 +12,11 @@
    "within_400": 0
   },
   "after": {
-   "median": 335.0,
-   "worst": 453,
-   "within_400": 19,
+   "median": 376.0,
+   "worst": 487,
+   "within_400": 17,
    "limit": 400,
-   "within_limit": 19
+   "within_limit": 17
   }
  },
  "reel.caption": {
@@ -25,9 +26,9 @@
    "within_400": 0
   },
   "after": {
-   "median": 407.5,
-   "worst": 529,
-   "within_400": 8,
+   "median": 391.0,
+   "worst": 500,
+   "within_400": 12,
    "limit": 480,
    "within_limit": 19
   }
@@ -39,9 +40,9 @@
    "within_400": 0
   },
   "after": {
-   "median": 448.5,
-   "worst": 529,
-   "within_400": 7,
+   "median": 430.5,
+   "worst": 500,
+   "within_400": 5,
    "limit": 480,
    "within_limit": 19
   }

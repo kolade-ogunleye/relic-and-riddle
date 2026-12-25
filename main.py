@@ -10622,12 +10622,12 @@ def start_private_shorts(coordinator: "PipelineCoordinator", stop: threading.Eve
     return threads
 
 
-def _proposal_trigger(db: PipelineDatabase, bot, n: int | None = None) -> Any:
-    """Research is an operator job: cancellable and tied to its originating panel. `n`: the ideas it proposes
-    (propose()'s default when None)."""
+def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
+    """Research is an operator job: cancellable and tied to its originating panel. Only the Ideas button
+    starts it (operator, 2026-12-25: no scheduled idea search)."""
     def work():
         from src import topic_proposer
-        proposals = topic_proposer.propose(db) if n is None else topic_proposer.propose(db, n)
+        proposals = topic_proposer.propose(db)
         text = (f"💡 Research complete: {len(proposals)} new idea(s). Open Waiting ideas to review them."
                 if proposals else "💡 No new verified topic ideas this time.")
         return text, [[{"text": "Waiting ideas", "callback_data": "cprop:"}],
@@ -11724,15 +11724,6 @@ def main(argv=None) -> int:
         from src.asset_pipeline import NIGHTLY_HOUR
         scheduler.add_job(prebuild_fact_sheets, CronTrigger(hour=NIGHTLY_HOUR, minute=0, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
-        # Nightly (QF-73): research proposes ideas for your Add while the queue is short, at most
-        # TOPIC_RESEARCH_RUNS_PER_WEEK times a week (1: the weekly run it replaces, so spend does not rise).
-        from src.topic_policy import nightly_proposals
-        nightly_research = _proposal_trigger(coordinator.db, bot, config.TOPIC_NIGHTLY_PROPOSALS)
-        proposal_hour, proposal_minute = (int(x) for x in config.TOPIC_PROPOSAL_TIME.split(":"))
-        scheduler.add_job(lambda: nightly_proposals(coordinator.db, nightly_research.run_now),
-                          CronTrigger(hour=proposal_hour, minute=proposal_minute, timezone=TIMEZONE),
-                          max_instances=1, coalesce=True, misfire_grace_time=3600)
-
         def improvement_cycle():
             """Nightly: recurring findings become proposals; candidate writing rules are tested on the
             eval (free quota only, a few drafts a night, never during a production run); a rule that

@@ -24,7 +24,6 @@ from src import (
     notice_conditions,
     notifications,
     topic_intake as ti,
-    topic_policy,
 )
 from src.credits import load_credits, save_credits
 from src.db import QueueEmpty
@@ -239,7 +238,7 @@ def test_a_run_by_name_a_review_a_booking_and_a_post_never_ask_the_gate(world, m
     coordinator.run_cycle(A, dry_run=True, named=True)
     assert made == [A]
     asks = {p.name for p in Path(ti.__file__).parent.glob("*.py") if "topic_intake" in p.read_text(encoding="utf-8")}
-    assert asks == {"topic_engine.py", "topic_policy.py", "control.py", "asset_pipeline.py"}
+    assert asks == {"topic_engine.py", "control.py", "asset_pipeline.py"}
     source = Path(main.__file__).read_text(encoding="utf-8")
     users = {source[:i].rsplit("\n    def ", 1)[1].split("(")[0] if source[:i].rfind("\n    def ") > source[:i].rfind(
         "\ndef ") else source[:i].rsplit("\ndef ", 1)[1].split("(")[0]
@@ -416,21 +415,6 @@ def test_a_search_the_network_refused_is_not_marked_complete(world, monkeypatch)
 
 # ------------------------------------------------------------------------------------------------ counts and words
 
-def test_the_ideas_search_counts_only_topics_in_the_queue(world, monkeypatch):
-    monkeypatch.setattr(config, "TOPIC_QUEUE_FLOOR", 2)
-    asked = []
-    for tid in (A, B):
-        world.pictures(tid)
-    assert topic_policy.queued_count(world.db) == 0
-    topic_policy.nightly_proposals(world.db, lambda: asked.append(1), now=NOW)
-    assert asked == [1]
-    for tid in (A, B):
-        world.facts(tid)
-    assert topic_policy.queued_count(world.db) == 2
-    topic_policy.nightly_proposals(world.db, lambda: asked.append(1), now=NOW + timedelta(days=7))
-    assert asked == [1]
-
-
 def test_queue_shows_the_two_lists_each_waiting_topic_with_its_reason(world):
     world.pictures(B)
     world.facts(B)
@@ -476,6 +460,18 @@ def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):
     world.db.archive_topics([A], "x")
     reply = handle("requeue", A)
     assert "restored to the queue" not in reply and "⏳ It waits: pictures not looked for yet" in reply
+
+
+def test_no_idea_search_runs_by_itself_whatever_the_environment_says():
+    """Review H2, ruled 2026-12-25: the scheduled search is gone, with every setting that could turn it on again."""
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    root = Path(main.__file__).parent
+    assert source.count("_proposal_trigger(") == 3                       # its definition and the two Ideas buttons
+    for name in ("TOPIC_QUEUE_FLOOR", "TOPIC_NIGHTLY_PROPOSALS", "TOPIC_PROPOSAL_TIME", "TOPIC_RESEARCH_RUNS_PER_WEEK"):
+        assert not hasattr(config, name) and name not in source
+        assert name not in (root / ".env.example").read_text(encoding="utf-8")
+    from src import topic_policy
+    assert not hasattr(topic_policy, "nightly_proposals")
 
 
 # ------------------------------------------------------------------------------------------------ declared sources

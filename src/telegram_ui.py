@@ -25,9 +25,12 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cdisc": ("🏛", "UNESCO marvels", "cideas:"), "discoverpanel": ("🏛", "UNESCO marvels", "cideas:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
-    # rc92
     "v2.older": ("🕘", "Older reviews", "creviews:"),
-    "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),
+    "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
+    # rc93: a post at your own day and time (src/own_time.py)
+    "v2.time": ("🕐", "Change time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
+    "v2.timeat": ("🕐", "Post it then?", "cposts:"),
+    "v2.timeok": ("🗓", "Episode", "cposts:"), "v2.timeundo": ("🗓", "Episode", "cposts:"),
     "postnowask": ("⚡", "Post now", "cposts:"), "cancelask": ("⏹", "Cancel booking", "cposts:"),
     "newversionask": ("♻️", "New version", "cposts:"),
     # Posting actions that ask first, each stating what it does (QF-159, QF-167)
@@ -134,7 +137,8 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
-                  "shfind", "shlive", "shnot", "shundo", "v2.reelset"}
+                  "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
+                  "v2.timeok", "v2.timeundo"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
 # edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
 # stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short
@@ -144,7 +148,8 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 # was still a draft, and nothing reopened it; 🖼 Review the set and Review waiting closed their job result's item as
 # the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
 OPENS_ONLY = {"runstop", "edit", "upload", "pickbump", "pickdrop", "mreview", "mfmenu", "mnext",
-              "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind"}
+              "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
+              "v2.timetype", "v2.timeat"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
 # cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
 # open until the question is answered.

@@ -137,19 +137,12 @@ def _compare(db: Any, notify: Callable[..., Any], now: datetime) -> None:
     if since is None or state.get("compared") == state["since"] or now < since + span + timedelta(days=2):
         return
     start = max(since - span, one) if one else since - span
-    audience.ensure_schema(db)
     posted = audience.published_at(db)
     found: dict[tuple[str, bool], list[dict[str, Any]]] = {}
-    for run, platform, metrics in _query(db, "SELECT m.run_id, m.platform, m.metrics_json FROM audience_metrics m JOIN "
-                                         "runs r ON r.run_id = m.run_id WHERE m.snapshot = '1d' AND r.content_format = "
-                                         "'reel' AND m.platform IN ('instagram', 'facebook', 'youtube')"):
+    for run, platform, measured in audience.first_day(db):
         at = posted.get(run)
-        if at is None or at < start:
-            continue
-        try:
-            found.setdefault((platform, at >= since), []).append(audience.measures(json.loads(metrics), None))
-        except (ValueError, TypeError, AttributeError) as e:   # one damaged row: the others still say something
-            log.warning("The figures of %s on %s cannot be read: %s", run, platform, e)
+        if at is not None and at >= start:
+            found.setdefault((platform, at >= since), []).append(measured)
     lines, compared = [], False
     for platform in ("instagram", "facebook", "youtube"):
         def side(key: str, two: bool, platform: str = platform) -> list[float]:
@@ -221,9 +214,9 @@ def _moments(posts: Iterable[dict[str, Any]]) -> set[datetime]:
 
 def carousel_slots(db: Any) -> Callable[[date], list[datetime]]:
     """The carousel slots of a day: its one slot (post_schedule.carousel_time), or carousel_pair's two with two Reels a
-    day, and on any later day a Reel was booked at the carousel's own time."""
+    day, and on any later day a Reel was booked at the carousel's own time (two a day then, or your own time)."""
     pair = two(db)
-    held = _moments(db.list_scheduled_posts(("pending", "published"))) if not pair and _setting(db, STATE) else set()
+    held = set() if pair else _moments(db.list_scheduled_posts(("pending", "published")))
 
     def slots(day: date) -> list[datetime]:
         one = post_schedule.carousel_time(day)

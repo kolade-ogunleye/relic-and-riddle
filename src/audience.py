@@ -1025,6 +1025,96 @@ def carousel_comparison(db) -> list[str]:
     return lines
 
 
+def first_day(db) -> list[tuple[str, str, dict[str, Any]]]:
+    """(run, platform label, measures) of every short episode's post one day after it went out: each at the same age.
+    A row that cannot be read is logged and left out."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        rows = conn.execute("SELECT m.run_id, m.platform, m.metrics_json FROM audience_metrics m JOIN runs r ON "
+                            "r.run_id = m.run_id WHERE m.snapshot = '1d' AND r.content_format = 'reel'").fetchall()
+    out = []
+    for run, label, metrics in rows:
+        try:
+            out.append((run, label, measures(json.loads(metrics), None)))
+        except (ValueError, TypeError, AttributeError) as e:
+            log.warning("The figures of %s on %s cannot be read: %s", run, label, e)
+    return out
+
+
+STARS = "slot-stars"   # setting: {"reel" | "carousel": star_slots' answer}
+STAR_FROM = 5          # measured posts at the starred times, and at the other ones
+STAR_LEAD = 1.2        # the middle post's lead over the middle one at the other times
+
+
+def star_slots(db) -> dict[str, dict[str, Any]]:
+    """The posting times whose posts did better so far, for Reels and for carousels, from what is stored; kept for the
+    page that offers times (src/own_time.py). It only advises. Each post is measured against the median of its own
+    platform and kind (reach or views, shares and saves per 1,000 views, average time watched), and its score is the
+    median of that: medians throughout, so one viral post earns nothing. By the time of day alone; by weekday and time
+    only where the time alone, with enough posts, shows no lead. A star: STAR_FROM posts on both sides and STAR_LEAD
+    between their medians, also without the best post at those times.
+    {"clock": "19:00" (POST_TIMEZONE), "day": "sat" or "", "reach": its ratio, "posts": n} or {"measured": n}."""
+    from statistics import median
+
+    from .post_schedule import WEEKDAYS, tz
+    rows, stars = first_day(db), {}
+    for kind, suffix, channel in (("reel", "", "NOT LIKE '%:%'"),
+                                  ("carousel", "_carousel", "= 'upload-post:carousel'")):
+        with db._conn() as conn:
+            posted = {r[0]: _when(r[1]) for r in conn.execute(
+                f"SELECT run_id, MIN(created_at) FROM publications WHERE status = 'published' AND channel {channel} "
+                "GROUP BY run_id").fetchall()}
+        figures: dict[str, dict[str, dict[str, float]]] = {}   # {platform: {run: {measure: value}}}
+        for run, label, m in rows:
+            if label not in {f"{p}{suffix}" for p in PLATFORM_NAMES} or not posted.get(run) or not m["measured"]:
+                continue
+            shown = m["views"] if m["reach"] is None else m["reach"]
+            if shown is None or (shown == 0 and not (m["views"] == 0 and any(
+                    m[k] for k in ("likes", "comments", "shares", "saves", "avg_s")))):
+                continue   # a zero is "not measured yet", unless zero views stand beside other figures
+            kept = [m[k] for k in ("shares", "saves") if m[k] is not None]
+            figures.setdefault(label, {})[run] = {k: v for k, v in (
+                ("reach", shown), ("watched", m["avg_s"]),
+                ("kept", sum(kept) * 1000 / m["views"] if kept and m["views"] else None)) if v is not None}
+        scores: dict[str, list[float]] = {}
+        reach: dict[str, list[float]] = {}
+        for runs in figures.values():
+            middle = {k: median(v) for k in ("reach", "watched", "kept")
+                      if (v := [m[k] for m in runs.values() if k in m])}
+            for run, m in runs.items():
+                ratios = {k: v / middle[k] for k, v in m.items() if middle[k]}
+                if ratios:
+                    scores.setdefault(run, []).append(median(ratios.values()))
+                if "reach" in ratios:
+                    reach.setdefault(run, []).append(ratios["reach"])
+        points = {run: median(v) for run, v in scores.items()}
+        stars[kind], measured = {}, 0
+        for by_day in (False, True):
+            slots: dict[tuple[str, str], list[str]] = {}
+            for run in points:   # a post goes out within the half hour after its time
+                at = posted[run].astimezone(tz())
+                clock = f"{at.hour:02d}:{at.minute // 30 * 30:02d}"
+                slots.setdefault((WEEKDAYS[at.weekday()] if by_day else "", clock), []).append(run)
+            for (day, clock), here in slots.items():
+                others = [run for run in points if run not in here]
+                if not by_day:
+                    measured = max(measured, min(len(here), len(others)))
+                if min(len(here), len(others)) < STAR_FROM:
+                    continue
+                mine, rest = sorted(points[run] for run in here), median(points[run] for run in others)
+                lead = min(median(mine), median(mine[:-1])) / rest if rest else 0
+                if lead >= STAR_LEAD and lead > stars[kind].get("lead", 0):
+                    far = [median(v for run in side for v in reach.get(run, ())) if any(run in reach for run in side)
+                           else 0 for side in (here, others)]
+                    stars[kind] = {"clock": clock, "day": day, "lead": lead, "posts": len(here),
+                                   "reach": far[0] / far[1] if far[1] else 0}
+            if stars[kind] or measured < STAR_FROM:
+                break
+        stars[kind] = stars[kind] or {"measured": measured}
+    db.set_setting(STARS, json.dumps(stars))
+    return stars
+
+
 def facebook_reach_lines(rows: dict[tuple, dict[str, Any]]) -> list[str]:
     """Facebook's Reel reach as a share of Instagram's for the same episodes (the Facebook-gallery decision's
     number, rulings 2026-11-10 Q4). When Facebook's rows carry no reach (Upload-Post's Facebook Reel metrics are

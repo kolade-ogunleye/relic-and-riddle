@@ -92,6 +92,8 @@ TABLE = (
     Kind("post-failed:", AS_TODAY, 6, "Not posted, held, no free time, or not sure", "Posting", 6),
     Kind("carousel-expired:", AS_TODAY, 6, "A carousel ran out of time", "Posting", 6),
     Kind("carousel-feed-day:", AS_TODAY, 15, "A carousel waits for its Facebook day", "Posting", 6),
+    Kind("carousel-moved:", NOTED, 0, "A carousel's planned time changed by itself (without a slot: post-failed:)",
+         "Posting"),
     Kind("went-out:", AS_TODAY, 14, "A carousel, Short, TikTok or Facebook post went out", "Posting", 6),
     Kind("short:", AS_TODAY, 5, "A YouTube Short: not sure, or failed", "Posting", 6),
     Kind("short-", AS_TODAY, 7, "A private YouTube Short needs a look", "Posting", 6),

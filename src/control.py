@@ -691,6 +691,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
                "rvr": "Reject", "rvg": "New version", "rvk": "Keep it", "rvs": "Reason",
@@ -3374,7 +3376,7 @@ def topic_refs(args: str) -> List[str]:
 
 def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[str], dict[str, Any]] | None,
                             send_photo: SendPhoto | None) -> Any:
-    """ccar:<run>[:<page>]: the review's carousel as it would post (QF-81), drawn on demand by `preview`
+    """ccar:<run>[:<page>]: a review's or a booked episode's carousel as it would post (QF-81), drawn by `preview`
     (main.PipelineCoordinator.preview_carousel: both copies, audited as at its slot, reused while nothing changed).
     Page 0 is both copies on one sheet (Instagram above, Facebook's grid copy below) with the verdict and every
     finding; page n is Instagram's slide n with its alt text (and Facebook's, where it differs). In the one panel."""
@@ -3384,10 +3386,13 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
     if preview is None:
         return "🖼 The carousel preview works while the bot or daemon is running.", [[HOME]]
     run_id = db.resolve_run(ref)
+    status = (db.get_run(run_id) or {}).get("status")   # once its review is decided it was opened from its Posting page
+    decided = status not in (None, "pending_approval")
+    episode = [[{"text": "🗓 Episode", "callback_data": f"cpost:{ref}"}]] if decided else []
     try:
         record = preview(run_id)
     except ValueError as e:
-        return "🖼 <b>Carousel preview</b>" + nl * 2 + html.escape(str(e)), [[HOME]]
+        return "🖼 <b>Carousel preview</b>" + nl * 2 + html.escape(str(e)), episode + [[HOME]]
     stage = Path(record["run_dir"]) / STAGE
     slides = (record.get("slides") or {}).get("carousel") or []
     alts = record.get("alts") or {}
@@ -3396,9 +3401,9 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
     found = summary(record, limit=500)
     if not slides:
         text = f"🖼 <b>Carousel preview</b> · {label}" + nl * 2 + verdict + (nl * 2 + html.escape(found) if found else "")
-        return text, [[HOME]]
+        return text, episode + [[HOME]]
     page = min(int(page_arg), len(slides)) if page_arg.isdigit() else 0
-    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1)
+    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1) + episode
     if page == 0:
         path = stage / SHEET
         caption = (f"🖼 <b>Carousel preview</b> · {label}" + nl + verdict + nl
@@ -5079,6 +5084,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
+        if command.startswith("v2.time"):   # rc93: a post at your own day and time (src/own_time.py)
+            from .own_time import answer
+            text, buttons = answer(db, command, args, run_actions or {})
+            return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
             text, buttons = confirm_post_now(db, db.resolve_run(args.strip()))
@@ -5208,9 +5217,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
-            if verb == "move" and reel:   # the booking as this command read it (QF-197)
-                from .posting_view import booking_revision
-                return handle("movepost", f"{reel['id']}:{booking_revision(reel.get('due_at'))}")
+            held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
+            if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
+                return handle("v2.time", f"b{(reel or held)['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
             if verb == "retry":
@@ -5239,6 +5248,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             run_of = next((p["run_id"] for p in db.list_scheduled_posts(
                 ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
                 if p["id"] == post_id), None)
+            if command == "movepost" and any(p["id"] == post_id for p in db.list_scheduled_posts(("pending",))):
+                return handle("v2.time", f"b{post_id}")   # an older page's Next free slot: the page that has it now
             try:
                 if command == "movepost":
                     # QF-197: only from the time its button showed; an older button without it moves nothing
@@ -5251,7 +5262,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = posting_episode(db, run_of) if run_of else posting_panel(db)  # back to where it was
             if command == "movepost" and not revision and any(
                     b.get("callback_data", "").startswith("movepost:") for row in buttons for b in row):
-                result += " Use ⏭ Next free slot below to move it from its time now."
+                result += " Use ⏭ Book again below."
             return f"{result}\n\n{text}", buttons + [[HOME]]
         if command == "produce":
             if produce_batch is None:
@@ -5318,8 +5329,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if stale:
                     run = db.get_run(run_id) or {}
                     if run.get("status") == "scheduled":   # Post now of its booking, asked again as it is now
-                        return (f"⚡ Not posted. {stale} Open Post now again to confirm it as it is now.",
-                                [[{"text": "⚡ Post now", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
+                        return (f"⚡ Not posted. {stale} Open it again to confirm it as it is now.",
+                                [[{"text": "⚡ Instantly", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
                                  [HOME]])
                     again = _postable(run, db)   # offered again only where it can post
                     return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."

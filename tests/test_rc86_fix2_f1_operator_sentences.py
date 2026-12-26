@@ -360,7 +360,7 @@ def _held(db):
 @pytest.mark.parametrize("state, words", [
     (None, "a run is using the checkers now; checked when it has finished"),
     ({"tries": 6, "why": "evidence check unavailable: QuotaExhausted", "next_at": 0},
-     "the checkers gave no verdict 6 times; tap Post now to try once more"),
+     "the checkers gave no verdict 6 times; choose Instantly among its times on Posting to try once more"),
     ({"tries": 1, "why": "evidence check unavailable: QuotaExhausted", "next_at": 4102444800},
      "evidence check unavailable: QuotaExhausted"),
 ], ids=["a run is being made", "every try used", "waiting for the next try"])

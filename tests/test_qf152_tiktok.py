@@ -196,8 +196,8 @@ def test_the_tiktok_moves_with_its_reel_and_is_cancelled_with_it(review, monkeyp
     c, _, posts = _booked_tiktok(db, monkeypatch)
     db.update_run(RUN, "scheduled")
     reel = db.add_scheduled_post(RUN, "reel", SLOT.astimezone(UTC).isoformat(), [])
-    monkeypatch.setattr(c, "_reel_slot", lambda run_id, after, taken: SLOT + timedelta(days=1, hours=7))
-    c.move_post(reel)
+    from src import own_time
+    assert own_time.move(db, own_time._target(db, f"b{reel}"), SLOT + timedelta(days=1, hours=7))
     moved = next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok")
     assert datetime.fromisoformat(moved["due_at"]) == SLOT + timedelta(days=1, hours=9)
     text, _ = posting_view.confirm_cancel(db, reel)

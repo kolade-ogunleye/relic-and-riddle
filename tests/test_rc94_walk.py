@@ -280,6 +280,7 @@ def test_one_booked_sensitive_reel_buys_no_ideas_and_ideas_says_why(one_sensitiv
     monkeypatch.setattr(idea_pool, "wanted_ready", lambda db: 9)
     monkeypatch.setattr(idea_pool, "ready", lambda db, **k: taken.append(1) or [])
     monkeypatch.setattr(idea_pool, "auto", lambda db: True)
+    monkeypatch.setattr("src.topic_proposer.BANK", db.topic_bank_file)  # its lock: never the checkout's own folder
     assert idea_pool.wanted_ready(db) - cadence.ready_topics(db)[0] == 0  # what fill() adds
     assert idea_pool.fill(db, lambda *a, **k: True) == []
     page = ideas.home(db)[0]

@@ -105,11 +105,13 @@ def full_image_spans(items, starts, ends, bridge: tuple[float, float] | None = N
     """The master's intervals (start, end in seconds) that show an essential image whole, padded by fit_filter, for
     the composition record: the release gate's bar check reads them instead of guessing from pixels (QF-10). A
     loop bridge (start, end) that leaves or lands on an essential first or last scene shows its padding too. A clip
-    drawn as a wide window (footage.frame_filter, its record's "framing") stands on a plain ground as well."""
+    drawn as a wide window (footage.frame_filter, its record's "framing") stands on a plain ground as well, and so does
+    a photograph whose head no covering window could hold (photo_focus.on_ground)."""
     from .footage import clip_record
     from .typography import is_video
-    whole = [clip_record(item).get("framing") == "window" if is_video(Path(item)) else full_image(Path(item))
-             for item in items]
+    from .photo_focus import on_ground
+    whole = [clip_record(item).get("framing") == "window" or on_ground(Path(item)) if is_video(Path(item))
+             else full_image(Path(item)) for item in items]
     spans = [[round(a, 3), round(b, 3)] for keep, a, b in zip(whole, starts, ends) if keep]
     if bridge and whole and (whole[0] or whole[-1]):
         spans.append([round(bridge[0], 3), round(bridge[1], 3)])

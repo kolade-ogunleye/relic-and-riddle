@@ -48,6 +48,7 @@ from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, 
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
+from src import photo_focus
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
 from src.topic_proposer import origin_note as topic_origin_note
@@ -5792,7 +5793,8 @@ class PipelineCoordinator:
                 feedback = "\n".join(f for f in (feedback, graphic_repair.replan_note(withdrawn)) if f)
                 log.info("Withdrawing %s before attempt %d's render.",
                          ", ".join(fl.source.name for fl in withdrawn), attempt)
-            gate = (graphic_repair.passes_gate(beats, scenes, durations, words)
+            gate = (graphic_repair.passes_gate(beats, scenes, durations, words, topic.get("title", run_id), run_dir,
+                                               fit_report.get("macro_drifts") or ())
                     if withdrawn and graphic_repair.replaced(withdrawn, scenes, durations) else None)
             if withdrawn and not (gate or {}).get("ok"):
                 # no real picture took the span, or the plan without it fails the Reel's photo coverage gate (it
@@ -5840,11 +5842,15 @@ class PipelineCoordinator:
             origin = list(range(len(scenes)))   # each beat of the video -> the plan's beat it shows (a split hold: two)
             holds_repaired: list[dict[str, Any]] = []
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
-                from src.scene_planner import fit_holds, reel_photo_coverage, split_numbers
+                from src.scene_planner import crop_repeats, fit_holds, reel_photo_coverage, split_numbers
+
+                def judged_plan(beats, scenes, durations, fit_report):   # a crop like its own photo is a repeat (rc97)
+                    return reel_photo_coverage(scenes, durations, crop_repeats(
+                        beats, scenes, topic.get("title", run_id), run_dir, fit_report.get("macro_drifts") or ()))
                 from src.visual_engine import MissingAssetsError
                 # A still kept past the hold limit only by a pause gets its cut moved into that pause.
                 beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)
-                coverage_gate = reel_photo_coverage(scenes, durations)
+                coverage_gate = judged_plan(beats, scenes, durations, fit_report)
                 holds_unrepaired: list[dict[str, Any]] = []
                 if coverage_gate.get("long_holds") and plan_notes == STORYBOARD_NOTES:
                     holds_unrepaired = [{"beat": h["beats"][0], "seconds": h["seconds"],
@@ -5874,7 +5880,7 @@ class PipelineCoordinator:
                         self._repair_stopped(payload, attempt, same)
                         break
                 if holds_repaired:   # every record made before the cut, in the numbering the video now has
-                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
+                    coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                     held = {**held, "merged": split_numbers(origin, held["merged"]),
                             "repeats": split_numbers(origin, held["repeats"], ("beat", "first"))}
                     hold_moves = split_numbers(origin, hold_moves)
@@ -5887,11 +5893,12 @@ class PipelineCoordinator:
                     used_footage = [c for c in used_footage if Path(c["file"]) in scenes]
                     used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
                                                          used_footage, scenes)
-                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
+                    coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
-                refused_beats = sorted({r["beat"] for r in coverage_gate.get("repeats") or []}
+                refused_beats = sorted({r["beat"] for shown_twice in ("repeats", "crop_repeats")
+                                        for r in coverage_gate.get(shown_twice) or []}
                                        | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")})
                 if (not coverage_gate["ok"] and refused_beats and attempt < 3 and not pending and not gate_searched
                         and plan_notes != STORYBOARD_NOTES):
@@ -6034,7 +6041,8 @@ class PipelineCoordinator:
             try:
                 scenes = render_parallax(scenes, durations, run_dir / "parallax", TRANS_DUR,
                                          exempt_indices=fit_report.get("macro_drifts", []),
-                                         lines=[str(b.get("text") or "") for b in beats]) or scenes
+                                         lines=[str(b.get("text") or "") for b in beats],
+                                         title=str(topic.get("title") or "")) or scenes
             except Exception as e:
                 log.warning("Parallax rendering failed (%s); using flat camera moves.", e)
             timer.record(f"parallax_attempt{attempt}", time.perf_counter() - t0)
@@ -6171,6 +6179,10 @@ class PipelineCoordinator:
             # stand-in the check graded as one is no gap to repair (src/scene_planner.without_declared).
             from src.scene_planner import without_declared
             fix_qa = without_declared(qa, fit_report, scenes)
+            # rc97: the kept answer to where the subject is may be why the picture misses it: asked again when next used
+            for found in beat_images.picture_findings(fix_qa):
+                if 0 < found.beat <= len(planned) and not beat_images.repeat_finding(found.issue):
+                    photo_focus.doubt(planned[found.beat - 1], found.issue)
             feedback = "\n".join(f for f in (beat_images.picture_issues(fix_qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:

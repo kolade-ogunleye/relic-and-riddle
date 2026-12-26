@@ -349,7 +349,8 @@ def test_the_record_is_written_only_once_the_plan_reaches_the_render(db, monkeyp
     photos = _photos(tmp_path)
     calls = []
 
-    def gate(scenes, durations):   # rc93: each plan's own look for a repeat comes first (settle_repeats: calls 1, 3
+    def gate(scenes, durations, _alike=()):
+        # rc93: each plan's own look for a repeat comes first (settle_repeats: calls 1, 3
         calls.append(1)            # and 4); 2 is the first render's, 5 the withdrawal's own pass; the render's refuses
         ok = len(calls) < 6
         return {"ok": ok, "repeats": [], "long_holds": [], "problems": [] if ok else ["a stand-in refusal"]}

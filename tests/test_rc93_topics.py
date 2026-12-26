@@ -38,7 +38,8 @@ def test_what_the_fact_check_warned_of_is_not_said():
              "muisca_raft_el_dorado": ("proves", "skull", "treasure"), "wheeled_animals_mexico": ("primitive", "grave"),
              "sequoyah_syllabary": ("could not read", "couldn't read", "witch", "bible"),
              "unicorn_throne_denmark": ("fooled",), "ponce_de_leon_fountain": ("impoten", "landed at st. augustine"),
-             "lenox_globe_dragons": ("the only map", "only two"), "hadrosaurus_missing_skull": ("nearly complete", "stolen"),
+             "lenox_globe_dragons": ("the only map", "only two"),
+             "hadrosaurus_missing_skull": ("nearly complete", "stolen"),
              "pompeii_woman_not_sappho": ("eruption", "who is this woman"), "baja_painted_giants": ("solved",),
              "skellig_michael_monks": ("waterproof", "viking", "549")}
     assert [(tid, w) for tid, words in never.items() for w in words if w in text[tid]] == []

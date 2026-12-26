@@ -125,6 +125,14 @@ def release_at(db: Any) -> datetime | None:
 
 
 # ------------------------------------------------------------------ a failure
+# a service that could not be reached or answered with a fault of its own, in the words of requests, urllib and sockets
+_UNREACHED = re.compile(
+    r"\b(ConnectionError|ConnectTimeout|ReadTimeout|Timeout|TimeoutError|ConnectionResetError|ChunkedEncodingError|"
+    r"SSLError|ProxyError|gaierror)\b|HTTPS?ConnectionPool|Max retries exceeded|getaddrinfo failed|Read timed out|"
+    r"\b5\d\d (Server Error|Internal|Bad Gateway|Service|Gateway)|(HTTP|status|code|failed)\W{0,3}5\d\d\b|"
+    r"credits are used up", re.IGNORECASE)
+
+
 def cause_of(db: Any, run: dict[str, Any]) -> str:
     from .improve import classify_failure
     from .notifications import outage_of
@@ -134,8 +142,11 @@ def cause_of(db: Any, run: dict[str, Any]) -> str:
         return CRASH
     if outage_of(db, run["run_id"]) or re.search(r"NoLicensedVoice|BudgetExceeded|CreditExhausted|RateLimited", error):
         return PROVIDER
+    kind = classify_failure(error)
+    if kind not in ("run.failed.guardrail", "run.failed.release_blocked") and _UNREACHED.search(error):
+        return PROVIDER
     return {"provider_quota": PROVIDER, "publication_locked": PROVIDER, "missing_photos": PICTURES,
-            "fact_starved": FACTS}.get(classify_failure(error).rpartition(".")[2], SCRIPT)
+            "fact_starved": FACTS}.get(kind.rpartition(".")[2], SCRIPT)
 
 
 def signature(db: Any, run: dict[str, Any]) -> str:

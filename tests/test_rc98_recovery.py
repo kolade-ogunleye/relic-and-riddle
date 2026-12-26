@@ -115,6 +115,20 @@ def test_facts_are_looked_up_again_after_a_week_twice(db, world):
     assert states == [recovery.AGAIN, recovery.AGAIN, recovery.OVER]
 
 
+@pytest.mark.parametrize("error", [
+    "ConnectionError: HTTPSConnectionPool(host='x', port=443): Max retries exceeded", "ReadTimeout: Read timed out.",
+    "HTTPError: 503 Server Error: Service Unavailable for url: https://x", "gaierror: [Errno 11001] getaddrinfo failed",
+    "RuntimeError: Kling clip failed: 500", "RuntimeError: ElevenLabs credits are used up"])
+def test_a_line_that_is_down_is_a_service_out(db, world, error):
+    assert recovery.cause_of(db, {"run_id": "r", "status": "failed", "error": error}) == recovery.PROVIDER
+
+
+@pytest.mark.parametrize("error", [SCRIPT, "KeyError: 'title'", "ValueError: Release blocked: beat 503 is black",
+                                   "RuntimeError: Script rejected by guardrail: it says 'status 500'"])
+def test_our_own_faults_are_no_service_out(db, world, error):
+    assert recovery.cause_of(db, {"run_id": "r", "status": "failed", "error": error}) == recovery.SCRIPT
+
+
 def test_a_service_out_is_asked_again_and_never_ends_the_topic_early(db, world):
     from src import notifications
     at, waits = NOW, []

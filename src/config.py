@@ -484,6 +484,7 @@ DAY_WORKER_SEARCHES = max(0, int(os.getenv("DAY_WORKER_SEARCHES") or 24))
 DAY_WORKER_SHEETS = max(0, int(os.getenv("DAY_WORKER_SHEETS") or 5))
 DAY_WORKER_USD = max(0.0, float(os.getenv("DAY_WORKER_USD") or 1.5))
 AUTOPILOT_DAY_USD = max(0.0, float(os.getenv("AUTOPILOT_DAY_USD") or 8))
+AUTOPILOT_NO_VIDEO_USD = max(0.0, float(os.getenv("AUTOPILOT_NO_VIDEO_USD") or 5))   # while the day has no video
 
 WORKER_POLL_SECONDS = 30  # how often the supervisor looks at its worker's runs
 # Set by the supervisor in its worker's environment (never in .env): which runs the worker it watches has claimed.

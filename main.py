@@ -11898,9 +11898,6 @@ def main(argv=None) -> int:
             if acquired and waited and today.waiting(coordinator.db) is None:
                 run_lock.release()   # started already by another drain
                 return
-            if acquired and not manual and not second and not own and own_runs_stopped(waited, run_started):
-                run_lock.release()
-                return
             if not manual and not second and not own and not (waited and not acquired):
                 due, waits = today.due_time(coordinator.db, run_started), today.waiting(coordinator.db)
                 try:   # a wait of another day never had its turn; this day's ends with this start
@@ -12027,7 +12024,9 @@ def main(argv=None) -> int:
                 if by_itself:
                     try:
                         if not manual:
-                            autopilot.ended(coordinator.db, datetime.now(UTC), status, own, waits_until(result))
+                            died = status == "crashed" and not run_made_since(coordinator.db, run_started) and not resume
+                            autopilot.ended(coordinator.db, datetime.now(UTC), "died" if died else status, own,
+                                            waits_until(result))
                         scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
                     except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
                         log.warning("What comes after this run was not looked up: %s", e)
@@ -12039,23 +12038,6 @@ def main(argv=None) -> int:
                 return datetime.fromisoformat(str(result.get("until")))
             except ValueError:
                 return None
-
-        def own_runs_stopped(waited: bool, at: float) -> bool:
-            """The daily run does not start either while runs keep failing for one reason (rc98): said, and listed."""
-            try:
-                if not by_itself or not autopilot.active(coordinator.db):
-                    return False
-                stop = autopilot.stopped(coordinator.db)
-                if not stop:
-                    return False
-                if waited:
-                    end_daily_wait()
-                not_started(coordinator, "Daily run", "skipped: runs kept failing for one reason. " + stop["why"])
-                autopilot.say_stopped(coordinator.db, bot.notify, stop)
-                return True
-            except Exception as e:  # noqa: BLE001 - it never costs the daily run
-                log.warning("Whether the runs are stopped could not be read: %s", e)
-                return False
 
         def nothing_waits() -> bool:
             """Nothing runs, waits to run or is due soon, and no version is installed: a run by itself may start."""

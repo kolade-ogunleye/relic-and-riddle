@@ -75,9 +75,13 @@ def test_a_day_that_has_cost_its_limit_starts_nothing(db, monkeypatch):
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
     monkeypatch.setattr(config, "AUTOPILOT_DAY_USD", 8.0)
     now = datetime.now(UTC)
-    db.record_media_usage("kling-3.0", "clip", 5.9, run_id="run_x")   # a run's money counts too
+    db.record_media_usage("kling-3.0", "clip", 2.9, run_id="run_x")   # a run's money counts too
     assert autopilot.money(db, now, lambda: False) == ""
     db.record_media_usage("elevenlabs", "voice", 0.2, run_id="run_x")
+    assert "limit of $5" in autopilot.money(db, now, lambda: False)   # no video yet today
+    monkeypatch.setattr(autopilot, "made", lambda *a: True)
+    assert autopilot.money(db, now, lambda: False) == ""
+    db.record_media_usage("kling-3.0", "clip", 3)
     assert "limit of $8" in autopilot.money(db, now, lambda: False)
 
 

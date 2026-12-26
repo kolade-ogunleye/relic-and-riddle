@@ -87,7 +87,8 @@ def available() -> bool:
 
 
 # Paid-tier prices, USD per million tokens (input, output), from the Gemini pricing page (read 2026-12-24).
-# A model not listed is priced as the writer model. The introductory prices of 3.7 and 3.8 Flash end with 2026.
+# A model not listed costs as much as the dearest listed: the page names no price for the checker's, gemini-3.7-flash
+# (read again 2026-12-26). The introductory prices of 3.7 and 3.8 Flash end with 2026.
 PAID_PRICES = {"gemini-3.8-flash": (0.75, 3.75)}
 PAID_PRICES_FROM_2027 = {"gemini-3.8-flash": (1.50, 7.50)}
 PRICE_RISE = date(2027, 1, 1)
@@ -100,7 +101,7 @@ def _today() -> date:
 def paid_price(model: str) -> tuple[float, float]:
     """(input, output) in USD per million tokens on today's date: what the spending caps count."""
     prices = PAID_PRICES_FROM_2027 if _today() >= PRICE_RISE else PAID_PRICES
-    return prices.get(model, prices["gemini-3.8-flash"])
+    return prices.get(model) or max(prices.values())
 
 
 ALLOW_PAID_FALLBACK = True  # evals switch this off: a test should never spend
@@ -376,8 +377,8 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: st
     from .db import PipelineDatabase
     spent, cap = _paid_spend(task_class), _paid_cap(task_class)
     if cap <= 0:
-        raise FreeQuotaUnavailable(f"This is switched off: the monthly limit for {task_class} AI tasks is $0 "
-                                   f"(PAID_FALLBACK_{task_class.upper()}_MONTHLY_USD). Nothing was asked.")
+        raise FreeQuotaUnavailable(f"This is switched off: the monthly limit for {task_class} AI tasks is $0. "
+                                   "Nothing was asked.")
     if spent >= cap:
         raise FreeQuotaUnavailable(f"The ${cap:.2f} monthly cap for {task_class} AI tasks is reached (${spent:.2f} "
                                    "spent). Nothing was asked; it opens again next month.")

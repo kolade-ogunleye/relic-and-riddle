@@ -342,9 +342,10 @@ def _topic(db: Any, others: list[dict[str, Any]], slot: datetime) -> dict[str, A
 
 
 # ------------------------------------------------------------------ money
-def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
+def _too_dear(db: Any, quota: Callable[[], Any], now: datetime, a_day: float = A_DAY) -> str | None:
     """Why a second episode would leave too little for the first ones of the coming days ("" when it would not), from
-    what the last RECORD_DAYS days cost for each episode reviewed, everything around them included. None: not known."""
+    what the last RECORD_DAYS days cost for each episode reviewed, everything around them included but the checking of
+    ideas, which is no episode's cost (rc93). None: not known. `a_day`: the episodes a day money is kept for."""
     from .free_llm import PRICE_RISE
     from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
     rise = PRICE_RISE.isoformat()   # Gemini's price doubles: what it cost before counts double after
@@ -373,9 +374,10 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
     left = calendar.monthrange(now.astimezone(UTC).year, now.astimezone(UTC).month)[1] - now.astimezone(UTC).day
     for name, cap, table, cost, where, args in caps:
         total = f"SELECT COALESCE({cost}, 0) FROM {table} WHERE {where} AND "
-        each = _query(db, total + "created_at >= ?", (*args, since))[0][0] / episodes
+        episode = "COALESCE(stage, '') <> 'ideas' AND created_at >= ?"
+        each = _query(db, total + episode, (*args, since))[0][0] / episodes
         spent = _query(db, total + "substr(created_at, 1, 7) = ?", (*args, month))[0][0]
-        need = each * (A_DAY * left + MORE)
+        need = each * (a_day * left + MORE)
         if each and spent + need > cap:
             return (f"{name}: ${spent:.2f} of ${cap:.2f} is spent this month, and ${need:.2f} is kept for "
                     + _kept(left, "left"))
@@ -385,7 +387,7 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
         resets = float(voice.get("resets") or now.timestamp() + 31 * 86400)   # not said: as far off as it can be
         days = max(0, math.ceil((resets - now.timestamp()) / 86400))
         free = int(voice.get("limit") or 0) - int(voice.get("used") or 0)
-        need = each * (A_DAY * days + MORE)
+        need = each * (a_day * days + MORE)
         if each and free < need:
             return (f"the voice plan: {max(0, free):,} credits are left, and {need:,.0f} are kept for "
                     + _kept(days, "until it resets"))

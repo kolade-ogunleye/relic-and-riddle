@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import commons, free_llm, host_state, main_subjects, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
-from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits
+from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits, _photo_files
 from .llm import LLMError, image_block, task as llm_task, verdict_reason
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,7 @@ class PhotoVerdict(BaseModel):
 class Lettering(BaseModel):
     index: int
     name: str   # as lettered, "" when none is there or it cannot be read
+    another_person: bool = False   # it is the name of someone else than the picture was catalogued as
 
 
 class Letterings(BaseModel):
@@ -74,15 +75,25 @@ LETTERING_SYSTEM = """Each picture is the lower part of an old print or painting
 portrayed, \
 as it is lettered there, letter by letter ("MARY.", "ABRAHAM LINCOLN"): never complete, correct or translate it, and \
 never give a name you know from elsewhere. Leave out the artist, engraver, publisher, owner and dates. Return "" when \
-no such name is lettered there or it cannot be read."""
+no such name is lettered there or it cannot be read.
+- another_person: compare the lettering you copied with the name listed for the picture at the end. True when it names \
+someone else ("LADY JANE GREY" where Mary, Queen of Scots is listed); false when it is the listed person in any \
+language, spelling or title ("MARIA SCOTORUM REGINA"), when it is only a part of that name, or when it is ""."""
 LOWER_PART = 0.36   # of a print's height: its caption stands under the plate
 
 
-class Rated(PhotoVerdict):
+class Looked(PhotoVerdict):
+    """A verdict after the close look at the lettering of an old print (_with_lettering)."""
+    another_person: bool = False
+    unread: bool = False   # no model read it: context, and due again
+
+
+class Rated(Looked):
     """A verdict with the main subject it names, as the topic's list had it."""
     subject: str = ""
     subject_kind: str = ""
     subject_likeness: bool = False   # the subject is a thing that is itself a person's likeness (main_subjects)
+    names_person: bool = False   # its record names a person the topic is about, whatever the subject above
     seen: str = ""   # the model's own sentence where `reason` does not repeat it (_rated)
 
 
@@ -116,7 +127,8 @@ writing on a document, map or coin that is itself a main subject is no fault whe
 portrait (the same pose and the same dress) are nearly the same view, whoever made them.
 - portrait: true if it is the likeness of one person and little else (head, bust or half figure: a painting, print, \
 medal, coin, statue or photograph); false for a full figure in a setting, a person doing something, a scene with \
-others, or a likeness that is itself the main subject as a thing (a famous portrait or bust).
+others, a figure of no one person (a terracotta soldier, a moai), or a likeness that is itself the main subject as a \
+thing (a famous portrait or bust).
 - lettered_name: the name of the person as it is lettered on the picture itself (a print's caption, a medal's rim), \
 letter by letter and nothing added, "" when there is none.
 - reason: what is to be seen. Name an act, an occasion or a document's content only when the caption does.
@@ -171,8 +183,9 @@ def _accepted(verdict: PhotoVerdict) -> bool:
 # model that does not repeat itself and replaced every verdict, so one set went from 16 photos to 4 in three passes).
 def _stamped(verdict: PhotoVerdict, digest: str | None, about: str) -> dict[str, Any]:
     """The verdict as stored, with the rule and the subjects it was judged by (`about`; neither when they were only a
-    stand-in: it is due again) and the SHA-256 of the bytes it judged."""
-    judged_by = {"rule": RULE, "about": about} if about else {}
+    stand-in, or its lettering was not read: it is due again) and the SHA-256 of the bytes it judged."""
+    whole = about and not getattr(verdict, "unread", False)
+    judged_by = {"rule": RULE, "about": about} if whole else {"due_again": True}
     return verdict.model_dump() | judged_by | ({"sha256": digest} if digest else {})
 
 
@@ -197,6 +210,19 @@ def _standing(credits: dict[str, Any], photos: list[dict[str, Any]]) -> bool:
     return credits.get("reviewed_by") == "vision" and video_ready(photos) and not photo_pool.assess(photos)["holds"]
 
 
+def _subject_of(verdict: PhotoVerdict, subjects: list[dict[str, Any]], image: dict[str, Any]) -> dict[str, Any]:
+    """The main subject the verdict names, {} for none. A head that the picture's record calls by a thing the topic is
+    about and that is itself a likeness is that thing: Nefertiti's bust, not Nefertiti."""
+    number = verdict.main_subject
+    named = subjects[number - 1] if number is not None and 1 <= number <= len(subjects) else {}
+    if named.get("kind") == "person" and verdict.portrait:
+        for thing in subjects:
+            if thing.get("likeness") and main_subjects.likeness_said(
+                    {main_subjects.KEY: {"by": "model", "subjects": [thing]}}, image):
+                return thing
+    return named
+
+
 def _rated(verdict: PhotoVerdict, subjects: list[dict[str, Any]], topic: dict[str, Any],
            image: dict[str, Any]) -> Rated:
     """The verdict with the subject it names, held to what code can check. "yes" is the setting at most when it names no
@@ -204,21 +230,25 @@ def _rated(verdict: PhotoVerdict, subjects: list[dict[str, Any]], topic: dict[st
     not name for certain (main_subjects.person_named). The reason of a person's picture says only what its record says:
     the line planning reads it as what the photo shows, and the model's sentence may add an act it guessed ("writing a
     letter"); that sentence is kept as `seen`."""
-    number = verdict.main_subject
-    named = subjects[number - 1] if number is not None and 1 <= number <= len(subjects) else {}
+    named = _subject_of(verdict, subjects, image)
     name, kind = named.get("name", ""), named.get("kind", "")
     reason = verdict_reason(verdict.reason)
     shows, said = verdict.shows_topic, reason
     if shows == "yes" and (not name or verdict.depiction == "replica"):
         shows = "partly"
     if name and (kind == "person" or (kind == "" and verdict.portrait)) and shows != "no":
-        if main_subjects.person_named(topic, name, image, verdict.lettered_name):
+        if getattr(verdict, "unread", False):
+            shows, said = "partly", f"The name lettered on it was not read yet, so it is not known to be {name}."
+        elif not getattr(verdict, "another_person", False) and main_subjects.person_named(
+                topic, name, image, verdict.lettered_name):
             said = f"A picture of {name}, by its record."
         else:
             shows, said = "partly", f"Its record does not name {name} for certain."
         if not verdict.usable or not verdict.safe or verdict.duplicate_of is not None:
             said = reason   # weak: why it is, never a description of a photo in use
     return Rated.model_validate(verdict.model_dump() | {
+        "names_person": any(s["kind"] == "person" and main_subjects.person_named(topic, s["name"], image)
+                            for s in subjects),
         "shows_topic": shows, "subject": name, "subject_kind": kind, "subject_likeness": bool(named.get("likeness")),
         "reason": said, "seen": reason if said != reason else ""})
 
@@ -259,38 +289,48 @@ def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
     else:
         return None
     verdicts = _with_lettering(topic, topic_dir, images, review.verdicts, subjects["subjects"])
-    if verdicts is None:
-        return None
     # A reason keeps no stray working notes of the model's (llm.verdict_reason); the verdict is its own.
     return {v.index: _rated(v, subjects["subjects"], topic, images[v.index - 1]) for v in verdicts}
 
 
 def _with_lettering(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]], verdicts: list[PhotoVerdict],
-                    subjects: list[dict[str, Any]]) -> list[PhotoVerdict] | None:
-    """The verdicts, with the name lettered under each old picture taken for a person of several names. The review sees
-    a whole sheet at 768 px, where a caption is too small to read: an unknown lady lettered "MARY." passed for Mary, Queen
-    of Scots (live, 26 December 2026). One light call for the lower parts of a batch; None when no model answered."""
+                    subjects: list[dict[str, Any]]) -> list[Looked]:
+    """The verdicts, with the name lettered under each old picture taken for a person, and whether it is someone else's.
+    The review sees a whole sheet at 768 px, where a caption is too small to read: an unknown lady lettered "MARY."
+    passed for Mary, Queen of Scots (live, 26 December 2026). One light call for the lower parts of a batch, with what
+    the review itself had read. A picture no model read, or that cannot be opened, is `unread`; the others stand."""
     from io import BytesIO
 
     from PIL import Image, ImageOps
 
-    def unread(v: PhotoVerdict) -> bool:
-        name = subjects[v.main_subject - 1] if v.main_subject and v.main_subject <= len(subjects) else {}
-        return (v.shows_topic == "yes" and v.usable and v.safe and v.duplicate_of is None and v.depiction == "drawing"
-                and not v.lettered_name.strip() and name.get("kind") == "person"
-                and len(main_subjects.distinctive(name["name"])) > 1)
-    asked = [v for v in verdicts if unread(v)]
-    if not asked:
-        return verdicts
+    looked = {v.index: Looked.model_validate(v.model_dump()) for v in verdicts}
+    asked: list[tuple[Looked, str]] = []
     content: list[dict] = []
-    for i, v in enumerate(asked, 1):
-        part = BytesIO()
-        with Image.open(topic_dir / images[v.index - 1]["file"]) as raw:
-            upright = ImageOps.exif_transpose(raw).convert("RGB")
-            upright.crop((0, int(upright.height * (1 - LOWER_PART)), upright.width, upright.height)).save(part, "PNG")
-        part.seek(0)
-        content += [{"type": "text", "text": f"Picture {i}:"}, image_block(part, 1024)]
-    content.append({"type": "text", "text": f"Return one entry for each of the {len(asked)} pictures."})
+    for v in looked.values():
+        who = _subject_of(v, subjects, images[v.index - 1])
+        if (v.shows_topic != "yes" or not v.usable or not v.safe or v.duplicate_of is not None
+                or who.get("kind") != "person" or (v.depiction != "drawing" and not v.lettered_name.strip())):
+            continue
+        v.unread = True   # until it is read
+        try:
+            part = BytesIO()
+            with Image.open(topic_dir / images[v.index - 1]["file"]) as raw:
+                upright = ImageOps.exif_transpose(raw).convert("RGB")
+                top = int(upright.height * (1 - LOWER_PART))
+                upright.crop((0, top, upright.width, upright.height)).save(part, "PNG")
+            part.seek(0)
+            block = image_block(part, 1024)
+        except (OSError, ValueError) as e:
+            log.warning("The lettering of %s could not be looked at (%s).", images[v.index - 1].get("file"), e)
+            continue
+        asked.append((v, who["name"]))
+        content += [{"type": "text", "text": f"Picture {len(asked)}:"}, block]
+    if not asked:
+        return list(looked.values())
+    before = [f'{i}. listed as {who}' + (f'; lettering read elsewhere on it: {json.dumps(v.lettered_name[:120])}'
+                                         if v.lettered_name.strip() else "") for i, (v, who) in enumerate(asked, 1)]
+    content.append({"type": "text", "text": f"Return one entry for each of the {len(asked)} pictures.\n"
+                    + "\n".join(before)})
     for role in ("checker", "writer"):
         try:
             got = free_llm.call(LETTERING_SYSTEM, content, Letterings, role=role, task_class="light", effort="low",
@@ -301,9 +341,12 @@ def _with_lettering(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
         except (LLMError, OSError, ValidationError) as e:
             log.warning("The lettering of %s on the %s model was not read (%s).", topic["id"], role, e)
             continue
-        names = {asked[p.index - 1].index: " ".join(p.name.split())[:120] for p in got.pictures}
-        return [v.model_copy(update={"lettered_name": names[v.index]}) if v.index in names else v for v in verdicts]
-    return None
+        for p in got.pictures:
+            v = asked[p.index - 1][0]
+            v.lettered_name = " ".join(p.name.split())[:120] or v.lettered_name
+            v.another_person, v.unread = p.another_person, False
+        break
+    return list(looked.values())
 
 
 # ------------------------------------------------------------------ which approved photos a video may use
@@ -315,6 +358,8 @@ CONTEXT_SHOTS_MAX = 2
 # rc95: nine heads of a person are no nine pictures of a story. Fewer than half of the nine a video needs, as one shot
 # class may fill at most half of a set (photo_pool); the others wait in reserve_photos.
 PORTRAITS_MAX = 4
+HELD_MAX = 40   # pictures a short set holds in all: what one fetch may add (MAX_PHOTOS) and the best of those that do
+SURPLUS_MAX = HELD_MAX - MAX_PHOTOS   # not count; the rest leave it after a review, their titles remembered
 TIER_LABELS = {"topic": "Topic", "kept": "Kept by you", "context": "Context", "unchecked": "Unchecked", "weak": "Weak"}
 
 
@@ -364,11 +409,13 @@ def _by_tier(images: list[dict[str, Any]], context_max: int) -> list[dict[str, A
 
 
 def _portraits(topic_photos: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The distinct portraits among them. Only the review's word makes a photo one (a verdict from before rc95 has
-    none), and never where the subject is a thing that is itself a likeness: the coins or the famous painting a topic is
-    about."""
-    return [im for im in distinct_photos(topic_photos) if im["vision_review"].get("portrait") is True
-            and im["vision_review"].get("subject_likeness") is not True]
+    """The distinct portraits among them that the cap counts. Only the review's word makes a photo one (a verdict from
+    before rc95 has none). Heads of a thing (a terracotta army, a moai) are pictures of that thing, unless their record
+    names a person the topic is about; one that is itself a likeness (coins, a famous bust) never counts."""
+    def counts(v: dict[str, Any]) -> bool:
+        return (v.get("portrait") is True and v.get("subject_likeness") is not True
+                and (v.get("subject_kind") != "thing" or v.get("names_person") is True))
+    return [im for im in distinct_photos(topic_photos) if counts(im["vision_review"])]
 
 
 def _portraits_over(topic_photos: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -386,9 +433,9 @@ _PORTRAIT_WORDS = re.compile(r"\b(portraits?|portrets?|portraets?|retratos?|bust
                              r"half.length|cartes? de visite|cabinet cards?)\b", re.IGNORECASE)
 
 
-def says_portrait(cand: dict[str, Any]) -> bool:
-    """Whether a file's own record calls it a portrait."""
-    return bool(_PORTRAIT_WORDS.search(" ".join(
+def says_portrait(cand: dict[str, Any], credits: dict[str, Any]) -> bool:
+    """Whether a file's own record calls it a portrait, and not one that is itself what the topic is about (a bust)."""
+    return not main_subjects.likeness_said(credits, cand) and bool(_PORTRAIT_WORDS.search(" ".join(
         [str(cand.get("title") or ""), str(cand.get("description") or ""), *map(str, cand.get("categories") or [])])))
 
 
@@ -401,6 +448,23 @@ def taking_place(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if len(counting) >= MIN_SCENE_IMAGES:
         return [im for im in images if not retired_licence(im)]
     return counting + [im for im in images if tier(im) == "unchecked" and not retired_licence(im)]
+
+
+def _surplus(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The photos of a set still short that leave it: of those that do not count (further portraits and context shots),
+    all but the best SURPLUS_MAX. Never one you kept, an essential one, or one held back for its rights (an older
+    episode may show it). Without this a set that stays short grew by a fetch each night (review, 26 December 2026)."""
+    from .credits import rights_gap
+    if len(counting := usable_photos(kept)) >= MIN_SCENE_IMAGES:
+        return []
+    used = {id(im) for im in counting}
+    spare = [im for im in kept if id(im) not in used and not photo_pool.protected(im) and not rights_gap(im)]
+    return sorted(spare, key=lambda im: (tier(im) == "topic", _merit(im)), reverse=True)[SURPLUS_MAX:]
+
+
+def full(images: list[dict[str, Any]]) -> bool:
+    """Whether a set still short holds as many pictures as it may (HELD_MAX): a fetch then downloads nothing more."""
+    return len(images) >= HELD_MAX and len(usable_photos(images)) < MIN_SCENE_IMAGES
 
 
 def rights_held_back(images: list[dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> dict[str, int]:
@@ -645,13 +709,16 @@ def _old_rule(img: dict[str, Any], about: str) -> bool:
 def _to_rate_again(credits: dict[str, Any], topic_dir: Path, about: str
                    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(the set's own photos, the rejected ones still on this host with the bytes they were judged by) to judge once
-    more; none for a set you decided on, one with enough usable photos, or one whose photos all show the topic by the
-    old rule too (nothing to gain). A rejected photo without a recorded hash is taken only where no other row has its
-    file name, and never one whose file or title you dropped."""
+    more; none for a set you decided on, or one whose photos all show the topic by the old rule too (nothing to gain). A
+    set with enough usable photos gives only those judged with no main subjects named, or whose lettering was not read
+    ("due_again"): it became ready on a look that was not whole. A rejected photo without a recorded hash is taken only
+    where no other row has its file name, and never one whose file or title you dropped."""
     from .credits import sha256_file
     images = credits.get("images") or []
-    if _human_decided(credits) or len(usable_photos(images)) >= MIN_SCENE_IMAGES:
+    if _human_decided(credits):
         return [], []
+    if len(usable_photos(images)) >= MIN_SCENE_IMAGES:
+        return [im for im in images if _old_rule(im, about) and im["vision_review"].get("due_again") is True], []
     rejected = credits.get("rejected_by_review") or []
     named = Counter(str(row.get("file") or "") for row in
                     [*images, *rejected, *(credits.get("diversity_reserve") or [])])
@@ -671,8 +738,8 @@ def _to_rate_again(credits: dict[str, Any], topic_dir: Path, about: str
             names.add(name)
             out.append(row)
     own = [im for im in images if _old_rule(im, about)]
-    if all(im["vision_review"]["shows_topic"] == "yes" and im["vision_review"].get("about") in (None, about)
-           for im in own + out):
+    seen = [im["vision_review"] for im in own + out]
+    if all(v["shows_topic"] == "yes" and not v.get("due_again") and v.get("about") in (None, about) for v in seen):
         return [], []
     return own, out
 
@@ -710,10 +777,13 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
         if about := main_subjects.about(subjects):   # else no model named them: nothing is judged again, it stays due
             own, returned = _to_rate_again(credits, topic_dir, about)
         if about and apply and not own and not returned:   # decided again, and the same: kept, not asked each night
-            with pool_lock(topic_dir, wait=60):
-                current = load_credits(topic_dir, include_missing=True)
-                main_subjects.keep(current, subjects)
-                save_credits(topic_dir, current)
+            try:
+                with pool_lock(topic_dir, wait=60):
+                    current = load_credits(topic_dir, include_missing=True)
+                    main_subjects.keep(current, subjects)
+                    save_credits(topic_dir, current)
+            except PoolBusy:   # a fetch holds the set: decided again next time
+                log.info("The main subjects of %s were not kept now: its set is being changed.", topic["id"])
         if not about and not new_photo:
             return {"topic": topic["id"], "status": "review unavailable", "kept": len(images)}
     fresh = list(images) if force else [im for im in images if not _judged(im) or any(im is o for o in own)]
@@ -790,6 +860,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                 accepted.append(im)
         kept = [im for im in kept if any(im is a for a in accepted)]
         reserve += aside
+    surplus = _surplus(kept)
+    kept = [im for im in kept if not any(im is s for s in surplus)]
     diversity = photo_pool.assess(kept)
     holds = diversity["holds"]
     approved = video_ready(kept) and not holds
@@ -806,7 +878,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     # Applied under the pool's lock (credits.pool_lock) only to the set that was reviewed: a Drop, Undo, Keep or
     # approval made while the model was asked stands, and this review is not applied (TG-G3 review). A row whose
     # file is not on this host is written back as it was.
-    back = {row.get("file") for row in returned}
+    back = {(row.get("file"), row.get("title")) for row in returned}
 
     def apply_review() -> bool:
         with pool_lock(topic_dir, wait=60):
@@ -826,9 +898,16 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                                                 f"a video needs at least {MIN_SCENE_IMAGES} usable pictures"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=[row for row in current.get("rejected_by_review", [])
-                                               if row.get("operator_drop") or row.get("file") not in back] + dropped)
+                                               if row.get("operator_drop")
+                                               or (row.get("file"), row.get("title")) not in back]
+                           + dropped + [{**row, "surplus": True} for row in surplus])
             main_subjects.keep(current, subjects)
             save_credits(topic_dir, current)
+            for path in [path for row in surplus for path in _photo_files(topic_dir, row["file"])]:
+                try:
+                    path.unlink(missing_ok=True)   # after the record: the title is remembered whatever happens here
+                except OSError as e:
+                    log.warning("The surplus picture %s of %s was not removed: %s", path.name, topic["id"], e)
             return True
 
     try:

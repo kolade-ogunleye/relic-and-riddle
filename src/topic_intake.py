@@ -409,7 +409,7 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     judged, unchecked = [], []
     for t in topics:
         seen = pictures(t["id"], assets_dir)
-        if seen.kind not in (APPROVE, SHORT, RIGHTS, UNMEASURED):
+        if seen.kind in (IDENTITY, UNREADABLE):
             continue
         try:
             credits = _record(t["id"], assets_dir)

@@ -113,6 +113,23 @@ def test_a_short_set_of_portraits_reads_on_and_takes_no_further_portrait(net):
     assert sorted(net.downloads) == [30, 31, 32, 33, 34] and len(net.credits()["images"]) == 14
 
 
+def test_a_short_set_that_holds_forty_takes_no_more(net, capsys):
+    seen = {"usable": True, "safe": True, "shows_topic": "partly"}
+    (net.tmp / "t").mkdir()
+    rows = [{**_file(n), "file": f"{n:02d}_commons.jpg", "license": "CC0", "vision_review": seen,
+             "source_url": f"https://commons.wikimedia.org/wiki/File:{n}.jpg", "artist": "Ann"} for n in range(1, 41)]
+    for row in rows:
+        (net.tmp / "t" / row["file"]).write_bytes(row["file"].encode())
+    (net.tmp / "t" / "credits.json").write_text(json.dumps({"reviewed": False, "images": rows}), encoding="utf-8")
+    net.files["Nemi ships"] = [_file(n) for n in range(50, 70)]
+    try:
+        net.fetch()
+    except requests.RequestException:
+        pass   # the search is too busy, as in every test here
+    assert net.downloads == [] and len(net.credits()["images"]) == 40
+    assert "40 is the most" in capsys.readouterr().out
+
+
 def test_a_word_the_topic_names_is_no_junk():
     old_map = {"title": "File:Map of California as an island.jpg", "categories": ["Maps of California"]}
     assert commons.listing_junk(old_map, "The Great Pyramid")

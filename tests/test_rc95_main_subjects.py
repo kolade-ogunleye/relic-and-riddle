@@ -113,7 +113,7 @@ NEMO = {"id": "map", "title": "The Nemo Map of 1513", "hook": "How does it keep 
 
 
 @pytest.mark.parametrize("name, kind, hook, stands", [
-    ("Nemo", "person", None, True), ("Captain Nemo", "person", None, False),       # a word the record never says
+    ("Nemo", "person", None, False), ("Captain Nemo", "person", None, False),       # a word the record never says
     ("Columbus", "person", None, False), ("Columbus", "person", "Did Columbus draw it?", True),
     ("Sarah Winchester", "person", "Did Sarah Winchester keep building?", True),
     ("Sarah Winchester", "person", "Why did the ghosts leave Sarah Winchester?", False),
@@ -191,9 +191,11 @@ def test_a_person_is_the_topic_only_where_the_pictures_record_names_them(monkeyp
                                                                          lettered, tier):
     monkeypatch.setattr(ms, "_spec", lambda topic: {"keywords": ["ada byron", "queen victoria", "italy"]})
     row = {**_row(tmp_path, 1, None), "title": f"File:{title}.jpg", "description": description}
-    monkeypatch.setattr(ir.free_llm, "call", lambda *a, **k: ir.PoolReview(verdicts=[ir.PhotoVerdict(
-        index=1, shows_topic="yes", main_subject=1, usable=True, safe=True, quality=4, depiction="original",
-        lettered_name=lettered, reason="Queen Ada writing a letter with a quill.")]))
+    monkeypatch.setattr(ir.free_llm, "call", lambda system, content, schema, **k: ir.PoolReview(verdicts=[
+        ir.PhotoVerdict(index=1, shows_topic="yes", main_subject=1, usable=True, safe=True, quality=4,
+                        depiction="original", lettered_name=lettered,
+                        reason="Queen Ada writing a letter with a quill.")])
+        if schema is ir.PoolReview else ir.Letterings(pictures=[ir.Lettering(index=1, name="")]))
     subjects = {"of": "x", "by": "model", "subjects": [s.model_dump() for s in SUBJECTS.subjects]}
     v = ir._verdicts(QUEEN, tmp_path, [row], subjects=subjects)[1]
     assert ir.tier({"vision_review": v.model_dump()}) == tier
@@ -227,16 +229,47 @@ def test_the_name_under_an_old_print_is_read_up_close(monkeypatch, tmp_path):
 
     def read(name, index=1):
         return ir.Letterings(pictures=[ir.Lettering(index=index, name=name)])
-    asked = _prints(monkeypatch, read("QUEEN."))
-    assert tiers() == ["context", "topic", "weak"] and asked == [1]   # not the one read before, nor a weak one
-    _prints(monkeypatch, read(""))
+    def both(first, second="QUEEN ADA", other=False):
+        return ir.Letterings(pictures=[ir.Lettering(index=1, name=first, another_person=other),
+                                       ir.Lettering(index=2, name=second)])
+    asked = _prints(monkeypatch, both("QUEEN."))
+    assert tiers() == ["context", "topic", "weak"] and asked == [2]   # one call, and never for a weak picture
+    _prints(monkeypatch, both(""))
     assert tiers() == ["topic", "topic", "weak"]
-    for failure in (LLMError("quota"), read("QUEEN ADA", index=2)):
-        asked = _prints(monkeypatch, failure)
-        assert tiers() is None and asked == [1, 1]                    # both roles, then nothing is decided
-    for other in ({"depiction": "original"}, {"subject": 2}):
-        asked = _prints(monkeypatch, read("QUEEN."), **other)
-        assert tiers()[0] == "topic" and asked == []
+    _prints(monkeypatch, both("LADY JANE GREY", other=True))          # it names somebody else
+    assert tiers() == ["context", "topic", "weak"]
+    for other in ({"depiction": "original"}, {"subject": 2}):         # a medal is asked for what was read on it only
+        asked = _prints(monkeypatch, read("LADY JANE GREY"), **other)
+        got = ir._verdicts(QUEEN, tmp_path, rows, subjects=subjects)
+        assert ir.tier({"vision_review": got[1].model_dump()}) == "topic"
+        assert asked == ([1] if "depiction" in other else [])
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_failed_close_look_costs_only_the_unread_prints(monkeypatch, tmp_path, damaged):
+    _set(tmp_path, [_row(tmp_path, n, None) for n in (1, 2, 3)])
+    subjects = {"by": "model", "subjects": [s.model_dump() for s in SUBJECTS.subjects]}
+
+    def call(system, content, schema, **k):
+        if schema is ms.TopicSubjects:
+            return SUBJECTS
+        if schema is ir.Letterings:
+            raise LLMError("quota")
+        if damaged:
+            (tmp_path / "01_commons.jpg").write_bytes(b"x")           # it breaks between the two looks
+        return ir.PoolReview(verdicts=[ir.PhotoVerdict(
+            index=i, shows_topic="yes", main_subject=1, usable=True, safe=True, quality=4,
+            depiction="drawing" if i == 1 else "original", reason="r") for i in (1, 2, 3)])
+    monkeypatch.setattr(ir.free_llm, "call", call)
+    got = ir._verdicts(QUEEN, tmp_path, load_credits(tmp_path)["images"], subjects=subjects)
+    assert [got[i].shows_topic for i in (1, 2, 3)] == ["partly", "yes", "yes"] and got[1].unread
+    if damaged:
+        return
+    ir.review_pool(QUEEN, tmp_path)
+    rows = {im["file"][:2]: im["vision_review"] for im in load_credits(tmp_path)["images"]}
+    assert rows["01"]["due_again"] is True and "rule" not in rows["01"] and rows["02"]["rule"] == ir.RULE
+    own, _ = ir._to_rate_again(load_credits(tmp_path), tmp_path, ABOUT)
+    assert [im["file"][:2] for im in own] == ["01"]                   # the others are not paid for again
 
 
 def test_the_rule_keeps_its_bar():
@@ -266,9 +299,46 @@ def test_nine_portraits_of_one_person_are_not_nine_usable_pictures(tmp_path):
     assert ir.readiness(nine + scenes)["ready"]
     # the famous portrait or coins a topic is about, and those you kept, are counted as before
     assert ir.readiness([_judged(tmp_path, n, True, "thing", True) for n in range(1, 10)])["usable"] == 9
-    for kind in ("thing", "event", "place", ""):
+    for kind in ("event", "place", ""):
         assert ir.readiness([_judged(tmp_path, n, True, kind) for n in range(1, 10)])["usable"] == 4
     assert ir.readiness([_judged(tmp_path, n, True, operator_keep=True) for n in range(1, 10)])["usable"] == 9
+
+
+def test_heads_of_a_thing_are_pictures_of_it_and_a_person_in_them_is_not(monkeypatch, tmp_path):
+    """Terracotta soldiers fell under the cap; Queen Ada's portrait taken for her letters does."""
+    army = [_judged(tmp_path, n, True, "thing") for n in range(1, 10)]
+    assert ir.readiness(army)["usable"] == 9 and not ir.portraits_full(army)
+    hers = [_judged(tmp_path, n, True, "thing") for n in range(1, 10)]
+    for row in hers:
+        row["vision_review"]["names_person"] = True
+    assert ir.readiness(hers)["usable"] == 4 and ir.portraits_full(hers)
+    _model(monkeypatch, _shows(subject=2, portrait=True))
+    named, other = _row(tmp_path, 1, None), {**_row(tmp_path, 2, None), "title": "File:Soldier 2.jpg"}
+    monkeypatch.setattr(ir, "_with_lettering", lambda t, d, i, verdicts, s: verdicts)
+    monkeypatch.setattr(ir.free_llm, "call", lambda *a, **k: ir.PoolReview(verdicts=[ir.PhotoVerdict(
+        index=i, shows_topic="yes", main_subject=2, portrait=True, usable=True, safe=True, quality=4,
+        depiction="original", reason="r") for i in (1, 2)]))
+    got = ir._verdicts(QUEEN, tmp_path, [named, other],
+                       subjects={"by": "model", "subjects": [s.model_dump() for s in SUBJECTS.subjects]})
+    assert (got[1].names_person, got[2].names_person) == (True, False)
+
+
+def test_a_famous_bust_is_the_thing_and_not_the_person(monkeypatch, tmp_path):
+    bust = {"by": "model", "of": "x", "subjects": [{"name": "Queen Ada", "kind": "person", "likeness": False},
+                                                   {"name": "Queen Ada Bust", "kind": "thing", "likeness": True}]}
+    rows = [{**_row(tmp_path, 1, None), "title": "File:The Bust of Queen Ada.jpg"}, _row(tmp_path, 2, None)]
+    monkeypatch.setattr(ir.free_llm, "call", lambda *a, **k: ir.PoolReview(verdicts=[ir.PhotoVerdict(
+        index=i, shows_topic="yes", main_subject=1, portrait=True, usable=True, safe=True, quality=4,
+        depiction="original", reason="r") for i in (1, 2)]))
+    got = ir._verdicts(QUEEN, tmp_path, rows, subjects=bust)
+    assert [got[i].subject for i in (1, 2)] == ["Queen Ada Bust", "Queen Ada"]
+    _model(monkeypatch, _shows(), ms.TopicSubjects(subjects=[   # a bust is a likeness though the model forgot to say
+        ms.MainSubject(name="Queen Ada Bust", kind="thing"),
+        ms.MainSubject(name="Queen Ada", kind="person", likeness=True)]))
+    asked = ms._asked({**QUEEN, "key_facts": ["The bust of Queen Ada."]}, "")
+    assert [(s["kind"], s["likeness"]) for s in asked] == [("thing", True), ("person", False)]
+    credits = {ms.KEY: bust}
+    assert not ir.says_portrait(rows[0], credits) and ir.says_portrait({"title": "File:Bust of a man.jpg"}, credits)
 
 
 # ------------------------------------------------------------------ once more, under the new rule
@@ -352,6 +422,19 @@ def test_a_stand_in_neither_judges_again_nor_uses_the_one_time_up(monkeypatch, t
     assert len(stored) == 2 and not any("rule" in v or "about" in v for v in stored)
 
 
+def test_a_set_made_ready_with_no_subjects_named_gets_its_look(monkeypatch, host):
+    folder = host / "queen"
+    _set(folder, [_row(folder, n, None) for n in range(1, 11)])
+    _model(monkeypatch, _shows(), LLMError("quota"))
+    assert ir.review_pool(QUEEN, folder)["status"] == "approved"
+    calls = _model(monkeypatch, _shows(), LLMError("quota"))
+    assert ap._ensure_pool(QUEEN, host) and calls["sent"] == []   # still no model: it is used as it stands
+    calls = _model(monkeypatch, _shows())
+    assert ti.look_for_pictures([QUEEN], host) == ["queen"] and len(calls["sent"]) == 10
+    assert ap._ensure_pool(QUEEN, host) and len(calls["sent"]) == 10
+    assert all(im["vision_review"]["rule"] == ir.RULE for im in load_credits(folder)["images"])
+
+
 def test_what_you_kept_or_may_not_be_used_is_not_sent_again(tmp_path):
     rows = [_row(tmp_path, 1, "partly"), {**_row(tmp_path, 2, "no"), "operator_keep": True},
             {**_row(tmp_path, 3, "no"), "license": "CC BY-SA 4.0"}, _row(tmp_path, 4, "no", safe=False)]
@@ -361,6 +444,8 @@ def test_what_you_kept_or_may_not_be_used_is_not_sent_again(tmp_path):
     for mark, again in (({"rule": ir.RULE}, []), ({"rule": ir.RULE - 1}, ["01"])):   # an older rule, the same subjects
         _set(tmp_path, [_row(tmp_path, 1, "partly", about=ABOUT, **mark)])
         assert [im["file"][:2] for im in ir._to_rate_again(load_credits(tmp_path), tmp_path, ABOUT)[0]] == again
+    _set(tmp_path, [_row(tmp_path, 1, "yes", due_again=True)])   # nor is one given with no subject named
+    assert ir._to_rate_again(load_credits(tmp_path), tmp_path, ABOUT)[0]
     _set(tmp_path, [_row(tmp_path, 1, "yes", about="others", rule=ir.RULE)])   # a yes to another subject is none
     assert ir._to_rate_again(load_credits(tmp_path), tmp_path, ABOUT)[0]
 
@@ -387,6 +472,12 @@ def test_other_subjects_make_the_verdicts_due_again_and_the_same_ones_do_not(mon
     assert ir.rating_due(load_credits(tmp_path), tmp_path, asked)
     ir.review_pool(asked, tmp_path, again=True)               # the same subjects: nothing is judged, and it is settled
     assert len(calls["sent"]) == n and not ir.rating_due(load_credits(tmp_path), tmp_path, asked)
+
+    def busy(*a, **k):
+        raise ir.PoolBusy("a fetch holds it")
+    with monkeypatch.context() as held:                       # a set in use is no error: asked again the next time
+        held.setattr(ir, "pool_lock", busy)
+        assert ir.review_pool(QUEEN, tmp_path, again=True)["status"].startswith("held")
     calls = _model(monkeypatch, _shows("yes"), ms.TopicSubjects(subjects=SUBJECTS.subjects[:1]))
     assert ir.review_pool(QUEEN, tmp_path, again=True)["status"] == "approved" and len(calls["sent"]) == 11
 
@@ -439,9 +530,78 @@ def test_a_fetch_reads_on_past_the_further_portraits_of_a_short_set(monkeypatch,
 
 
 def test_no_portrait_is_downloaded_once_as_many_as_count_are_there():
-    assert ir.says_portrait({"title": "File:Ada.jpg", "categories": ["Portraits of Queen Ada"]})
-    assert ir.says_portrait({"title": "File:Medal of Ada.jpg"})
-    assert not ir.says_portrait({"title": "File:Fort Grey.jpg"})
+    assert ir.says_portrait({"title": "File:Ada.jpg", "categories": ["Portraits of Queen Ada"]}, {})
+    assert ir.says_portrait({"title": "File:Medal of Ada.jpg"}, {})
+    assert not ir.says_portrait({"title": "File:Fort Grey.jpg"}, {})
     seen = {**OLD, "shows_topic": "yes", "portrait": True}
     four = [{"vision_review": seen, "file": f"{n}.jpg"} for n in range(4)]
     assert ir.portraits_full(four) and not ir.portraits_full(four[:3])
+
+
+def test_a_set_that_stays_short_holds_forty_at_most(monkeypatch, host):
+    """It held 56, 74, 92, 110: a night's fetch each time, as nothing that does not count left it."""
+    folder, made = host / "queen", [0]
+    _set(folder, [])
+    _model(monkeypatch, _shows("partly", None))
+
+    def fetch(tid, assets, target=None, **k):
+        credits = load_credits(folder)
+        for _ in range(max(0, (target or ap.TARGET_POOL) - len(ir.taking_place(credits["images"])))):
+            made[0] += 1
+            credits["images"].append(_row(folder, made[0], None))
+            assert len(credits["images"]) <= ir.HELD_MAX
+        ap.save_credits(folder, credits)
+        return True
+    monkeypatch.setattr(ap, "_fetch", fetch)
+    for _ in range(3):
+        ap._ensure_pool(QUEEN, host, refresh=True)
+    after = load_credits(folder)
+    gone = [r for r in after["rejected_by_review"] if r.get("surplus")]
+    assert made[0] > ir.HELD_MAX and len(after["images"]) == ir.SURPLUS_MAX + 2
+    assert len(gone) == made[0] - len(after["images"]) and all(r["title"] for r in gone)
+    assert len(list(folder.glob("*_commons.jpg"))) == len(after["images"])
+    assert not ir.rating_due(after, folder, QUEEN)
+
+
+def test_what_you_kept_and_what_only_waits_for_its_rights_never_leaves_as_surplus(tmp_path):
+    many = [_row(tmp_path, n, "partly") for n in range(1, 31)]
+    many[0]["operator_keep"], many[1]["presentation"], many[2]["license"] = True, "full_image", "CC BY-SA 4.0"
+    for row in many[:3]:
+        row["vision_review"]["quality"] = 1   # the first to go, were they not what they are
+    names = {im["file"] for im in ir._surplus(many)}
+    assert len(names) == 30 - 3 - 2 - ir.SURPLUS_MAX and not names & {im["file"] for im in many[:3]}
+    assert ir._surplus(many + [_judged(tmp_path, n, False) for n in range(40, 50)]) == []   # a ready set gives none up
+    assert not ir.full(many) and ir.full(many + [_row(tmp_path, n, "partly") for n in range(60, 70)])
+
+
+@pytest.mark.parametrize("name, kind, title, page, hook, facts, keywords, stands", [
+    ("Sappho", "person", "The Woman Who Is Not Sappho", "", "Is it Sappho?", "Sappho wrote.", [], False),
+    ("Mary", "person", "Mary, Queen of Scots", "Mary, Queen of Scots", "Why?", "", [], False),
+    ("Betsy", "person", "Betsy Ross: The Flag", "", "Why?", "", [], False),
+    ("Lincoln", "person", "Lincoln's Pockets", "", "Why?", "", [], True),
+    ("Nefertiti", "person", "Nefertiti's Bust", "Nefertiti Bust", "Why?", "", [], True),
+    ("Michelangelo", "person", "The Moses of Michelangelo", "Moses (Michelangelo)", "Why?", "", [], False),
+    ("Martha Washington", "person", "Stuart's Washington", "", "Why?",
+     "George Washington sat. George Washington left. Martha Washington asked.", [], False),
+    ("George Washington", "person", "Stuart's Washington", "", "Why?",
+     "George Washington sat. George Washington left. Martha Washington asked.", [], True),
+    ("Alexandria", "place", "The Alexandria Library: How It Ended", "Library of Alexandria", "Why?", "", [], False),
+    ("Library of Alexandria", "place", "The Alexandria Library", "Library of Alexandria", "Why?", "", [], True),
+    ("Kailasa Temple", "place", "The Carved Temple", "Kailasa Temple, Ellora", "Why?", "", [], True),
+    ("Ramesses II", "person", "Abu Simbel", "Abu Simbel", "Is it Ramesses' birthday?", "", [], True),
+    ("Ramesses III", "person", "Abu Simbel", "", "Is it Ramesses' birthday?", "Ramesses II built it.", [], False),
+    ("Cleopatra VII", "person", "Cleopatra's Coins", "Cleopatra", "Why?", "", [], True),
+    ("Mary Stuart", "person", "The Letters", "Mary, Queen of Scots", "Why?", "", ["mary stuart"], True),
+    ("Mary Stuart", "person", "The Letters", "Mary, Queen of Scots", "Why?", "Mary Stuart wept.", [], False),
+    ("Pope Pius IX", "person", "The Pope's Stone", "", "Why?", "Pope Pius IX gave it.", [], True),
+    ("Queen Elizabeth", "person", "Mary, Queen of Scots", "", "Why?", "Queen Elizabeth waited.", [], False)])
+def test_the_forms_of_a_name(monkeypatch, name, kind, title, page, hook, facts, keywords, stands):
+    monkeypatch.setattr(ms, "_spec", lambda topic: {"wikidata_title": page, "keywords": keywords})
+    _model(monkeypatch, _shows(), ms.TopicSubjects(subjects=[ms.MainSubject(name=name, kind=kind)]))
+    assert bool(ms._asked({"id": "x", "title": title, "hook": hook, "key_facts": [facts]}, page)) is stands
+
+
+def test_a_ruler_of_another_number_is_another_person(monkeypatch):
+    monkeypatch.setattr(ms, "_spec", lambda topic: {})
+    for title, named in (("Ramesses II", True), ("Ramesses", True), ("Ramesses III", False)):
+        assert ms.person_named({}, "Ramesses II", {"title": f"File:{title}.jpg"}) is named

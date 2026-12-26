@@ -204,7 +204,7 @@ def _fetch_pass(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
 
 def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: Path,
                        checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
-    from src.image_review import portraits_full, says_portrait, taking_place
+    from src.image_review import HELD_MAX, full, portraits_full, says_portrait, taking_place
     credits = load_credits(topic_dir)
     images = credits["images"]
 
@@ -274,7 +274,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     def namesake(cand: dict) -> bool:
         """A file about something else that shares the name (curated per topic); or one more portrait where the set
         already has as many as count."""
-        if no_portraits and cand.get("title") not in essential_titles and says_portrait(cand):
+        if no_portraits and cand.get("title") not in essential_titles and says_portrait(cand, credits):
             return True
         text = normalize(" ".join([cand.get("title", ""), cand.get("description", "")] + cand.get("categories", [])))
         return any(x in text for x in exclude)
@@ -301,8 +301,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             return f"less than {LEAST_FREE_GB} GB of disk is free"
         return ""
 
-    def capped() -> bool:   # rc88: the documentary's nightly download cap is used; or the ceiling of any fetch
-        return (downloads is not None and downloads["made"] >= downloads["left"]) or bool(ceiling())
+    def capped() -> bool:   # rc88: the documentary's nightly download cap is used; or the ceiling of any fetch; or the
+        # short set holds all it may (no cut: until a review takes its surplus out, no search can add to it)
+        return full(images) or (downloads is not None and downloads["made"] >= downloads["left"]) or bool(ceiling())
 
     def fetch_picture(cand, dest):
         nonlocal made
@@ -586,6 +587,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
         admit(ranked_lists)
 
+    if full(images):
+        print(f"  {topic['id']}: the set holds {len(images)} pictures and is still short: {HELD_MAX} is the most")
     if stopped := ceiling():
         cuts.append(stopped)
     if not keep_approval:

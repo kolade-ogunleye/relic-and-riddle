@@ -673,6 +673,12 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             return True
         return pool_ready(tid, assets_dir) and not refresh_due(credits) and fetched_recently(credits)
 
+    # rc95: a short set judged by an older rule, or a ready one whose look was not whole, is judged once more before it
+    # is used or anything is downloaded, whenever it was last searched; a run that is choosing its topic does so only
+    # within its listing time.
+    if rating_due(credits, folder, topic) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
+        log.info("Photo pool for %s, rated again: %s.", tid, review_pool(topic, folder, again=True)["status"])
+        credits = _load_pool(folder)
     if settled():
         return True
     if readiness(credits.get("images", []), bool(credits.get("reviewed")), need=need)["pending"]:
@@ -689,13 +695,6 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     if credits.get("reviewed_by") == "operator" and not yours:
         log.info("Photo pool for %s: %s.", tid, not_ready_reason(tid, assets_dir))
         return pool_ready(tid, assets_dir)  # the operator held, rejected or approved it; that decision stands
-    # rc95: a short set judged by an older rule is judged once more before anything is downloaded, whenever it was last
-    # searched; a run that is choosing its topic does so only within its listing time.
-    if rating_due(credits, folder, topic) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
-        log.info("Photo pool for %s, rated again: %s.", tid, review_pool(topic, folder, again=True)["status"])
-        credits = _load_pool(folder)
-        if settled():
-            return True
     # Extra passes only when no search is recorded within the refresh period; a pool searched in the period gets
     # one search per call, as before QF-58 (a not-ready pool is called at each run start it ranks ahead and nightly).
     reel_passes = 1 if fetched_recently(credits) else config.PHOTO_POOL_FETCH_PASSES

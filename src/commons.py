@@ -510,6 +510,36 @@ def category_files(category: str) -> Iterator[tuple[list, bool]]:
         yield list(pages.values()), more is not None
 
 
+NAMES_BATCH = 500   # names a request, without their metadata: the API's most for a client without an account
+
+
+def category_names(category: str) -> tuple[list[str], list[str]]:
+    """(the file names, the subcategories' names) of a category's first NAMES_BATCH members, by one request that asks
+    for nothing else: what a category holds is known before any metadata is asked for."""
+    data = _get(API, params={"action": "query", "format": "json", "list": "categorymembers", "cmprop": "title|type",
+                             "cmtype": "file|subcat", "cmlimit": NAMES_BATCH,
+                             "cmtitle": "Category:" + category.removeprefix("Category:").strip()}, timeout=30).json()
+    if error := data.get("error"):   # never read as an empty category
+        raise requests.RequestException(f"Commons did not name what {category} holds: {str(error)[:200]}")
+    members = (data.get("query") or {}).get("categorymembers") or []
+    return ([m["title"] for m in members if m.get("type") == "file"],
+            [m["title"].removeprefix("Category:") for m in members if m.get("type") == "subcat"])
+
+
+def described(titles: list[str]) -> list:
+    """The files named by `titles` (at most LIST_BATCH) as search() gives them, in that order, by one request; with
+    their structured captions ("caption")."""
+    data = _get(API, params={"action": "query", "format": "json", "titles": "|".join(titles[:LIST_BATCH]),
+                             **FILE_PROPS, "prop": FILE_PROPS["prop"] + "|entityterms", "wbetterms": "label"},
+                timeout=30).json()
+    if error := data.get("error"):
+        raise requests.RequestException(f"Commons did not describe {len(titles)} files: {str(error)[:200]}")
+    place = {title: n for n, title in enumerate(titles)}
+    pages = [page | {"caption": " ".join((page.get("entityterms") or {}).get("label") or [])}
+             for page in (data.get("query") or {}).get("pages", {}).values()]
+    return sorted(pages, key=lambda page: place.get(page.get("title"), len(place)))
+
+
 def subcategories(category: str) -> list[str]:
     """The names of a category's subcategories that hold files, the fullest first (one request)."""
     pages = (_listed(category, "subcat", prop="categoryinfo").get("query") or {}).get("pages", {}).values()
@@ -1007,7 +1037,8 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
             "grade": grade(page),
             **({"essential_reason": essential, "presentation": "full_image"} if essential else {}),
             # What the file says it shows: used to rank relevance and to caption it for the planner.
-            "description": _plain(meta.get("ImageDescription", {}).get("value", ""))[:400],
+            "description": " ".join(filter(None, [
+                page.get("caption", ""), _plain(meta.get("ImageDescription", {}).get("value", ""))]))[:400],
             "categories": [c for c in _plain(meta.get("Categories", {}).get("value", "")).split("|") if c][:15],
             "lat": _float(meta.get("GPSLatitude", {}).get("value")),
             "lon": _float(meta.get("GPSLongitude", {}).get("value")),

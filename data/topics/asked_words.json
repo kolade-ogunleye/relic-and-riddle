@@ -1,0 +1,25 @@
+{
+  "note": "What a title or an opening question can ask to see, and the words that say a picture shows it (src/asked_pictures.py). Words are whole, a plural counts. A general list: never a topic's own name.",
+  "groups": {
+    "colour": ["colour", "color", "coloured", "colored", "colouring", "coloring", "discolouration", "discoloration", "tone", "shade", "hue", "tint", "bicolor", "bicolour"],
+    "weapon": ["weapon", "weaponry", "sword", "dagger", "spear", "spearhead", "lance", "halberd", "crossbow", "arrow", "arrowhead", "blade", "bolt", "trigger"],
+    "arm": ["arm", "forearm", "forelimb", "humerus"],
+    "claw": ["claw", "clawed"],
+    "crack": ["crack", "cracked", "fissure", "fracture", "gap", "split"],
+    "sunlight": ["sunlight", "sunlit", "sunrise", "sunbeam", "sunray", "sun", "solar"],
+    "ice": ["ice", "icy", "frozen", "snow", "snowy", "snowfall", "winter", "frost"],
+    "water": ["water", "underwater", "sinkhole", "cenote", "well", "spring", "cistern", "flooded"],
+    "eye": ["eye", "eyed"],
+    "nose": ["nose", "noseless"],
+    "horn": ["horn", "horned"],
+    "head": ["head", "skull"],
+    "flag": ["flag", "banner"],
+    "handprint": ["handprint", "fingerprint", "palmprint"],
+    "egg": ["egg", "nest"],
+    "stone": ["stone", "slab", "monolith", "boulder", "megalith", "block", "ramp"],
+    "tomb": ["tomb", "grave", "crypt", "burial", "mausoleum"]
+  },
+  "ignore": ["color photograph", "colour photograph", "color photo", "colour photo", "color image", "colour image", "color print", "color slide", "color film", "color transparency", "color transparencies", "color lithograph", "color negative", "false color", "true color", "color balance", "color corrected", "color profile", "in color", "in colour", "full color", "water color", "water colour", "hand colored", "hand coloured", "file, color", "digital, color", "; color", ": color", "coat of arms", "ice cream", "eye level", "bird's eye", "birds eye", "as well", "well known", "well preserved", "well as", "head of state", "head office"],
+  "text_page": ["title page", "page", "text", "newspaper", "book", "journal", "gazette", "magazine", "clipping", "bulletin", "catalogue", "catalog", "pamphlet"],
+  "small": ["skyline", "aerial", "distance", "distant", "from afar", "view from", "seen from", "background", "market", "parade", "football", "baseball", "scoreboard", "stadium", "concert", "race", "crowd", "protest", "traffic", "horse"]
+}

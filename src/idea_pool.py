@@ -552,6 +552,9 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
         if ap.rate_limit_hold() or ap.search_rests():
             raise Later("Wikimedia asked for a pause")
         seen = topic_intake.pictures(record["slug"])
+        # rc97: enough pictures, none of what its question asks to see: that is the reason, not the number
+        if seen.kind == topic_intake.MISSED or (seen.kind == topic_intake.SHORT and seen.have >= seen.need):
+            raise TooFewPictures(seen.why)
         if seen.kind in (topic_intake.SHORT, topic_intake.RIGHTS, topic_intake.IDENTITY):   # looked for to the end
             raise TooFewPictures(f"Only {seen.have} usable pictures were found; it needs {seen.need}.")
         raise NotChecked(seen.why or "its pictures are not all checked")

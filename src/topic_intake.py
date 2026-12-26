@@ -25,7 +25,9 @@ IN = "in"
 FACTS, APPROVE, UNMEASURED = "facts", "approve", "unmeasured"
 SHORT, RIGHTS, IDENTITY, UNREADABLE = "short", "rights", "identity", "unreadable"
 DATED = "dated"
-KINDS = {DATED: "kept for their day", FACTS: "facts not proven yet", APPROVE: "waiting for approval",
+MISSED = "missed"   # approved, but what its whole question asks to see is in none of its pictures: never made by itself
+KINDS = {DATED: "kept for their day", MISSED: "without the picture they ask about",
+         FACTS: "facts not proven yet", APPROVE: "waiting for approval",
          UNMEASURED: "pictures not looked for yet",
          SHORT: "too few pictures", RIGHTS: "pictures held back for rights", IDENTITY: "subject page not confirmed",
          UNREADABLE: "picture record unreadable"}
@@ -141,6 +143,7 @@ def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
 def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
     unchecked ones the run looks at first), else what they wait for."""
+    from .asked_pictures import holding, missed
     from .asset_pipeline import pool_readiness
     from .image_review import needs_text, rights_held_text
     r = pool_readiness(topic_id, assets_dir)
@@ -151,7 +154,11 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     needs = needs_text(r["usable"], r["need"])
     needs = needs[0].upper() + needs[1:]
     if r["ready"] or r["pending"]:
+        if unseen := missed(credits):
+            return says(MISSED, unseen[0].upper() + unseen[1:])
         return replace(says(IN, ""), pending=not r["ready"])
+    if r["usable"] >= r["need"] and (unseen := holding(credits)) and not r["unchecked_usable"]:
+        return says(SHORT, unseen[0].upper() + unseen[1:])
     if r["usable"] >= r["need"]:
         return says(APPROVE, "Enough pictures: waiting for approval")
     if credits.get("fetch_held"):
@@ -172,6 +179,7 @@ def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
     page yet, so the next nightly check or run makes it. Its record is left as
     it is when it cannot be written; Fetch then clears the hold."""
     from . import asset_pipeline
+    from .asked_pictures import LOOKED
     from .asset_pipeline import LISTED_AT
     from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
     folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
@@ -183,6 +191,7 @@ def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
             credits.pop("fetch_held", None)
             credits.pop("pool_fetch_added", None)
             credits.pop(LISTED_AT, None)   # another page, another category
+            credits.pop(LOOKED, None)
             credits[SEARCH_COMPLETE] = ""
             save_credits(folder, credits)
     except (PoolBusy, *PHOTO_RECORD_ERRORS) as e:
@@ -250,7 +259,8 @@ def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | 
 
 # ------------------------------------------------------------------ choosing
 
-_RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTITY: 7, UNREADABLE: 9, DATED: 10}
+_RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTITY: 7, UNREADABLE: 9, MISSED: 9.5,
+         DATED: 10}
 
 
 def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
@@ -279,12 +289,22 @@ def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> lis
 def for_today(topics: Sequence[dict[str, Any]], held_out: list[Any] | None = None) -> list[dict[str, Any]]:
     """The topics the daily run may take: all but those kept for a planned day that is not near. Each of those is added
     to `held_out` with its reason (db.ranked_topics' form), so a day with nothing else to make says why. A topic
+    whose question asks to see what is in none of its pictures (MISSED) is not taken either, moved to the front or not:
+    a run you start by name takes it. A topic
     planned for February was otherwise made in January, whenever only sensitive topics were left and the day before had
     one (docs/reviews/rc92-topics-2026-12-25)."""
     from .anniversaries import MONTHS, kept_for, today
+    from .asked_pictures import missed
     now, out = today(), []
     for t in topics:
-        if (day := kept_for(t, now)) is None:
+        try:
+            unseen = missed(_record(t["id"], None))
+        except Exception:  # noqa: BLE001 - a damaged record is the gate's to say (UNREADABLE)
+            unseen = ""
+        if unseen:
+            if held_out is not None:
+                held_out.append((t, unseen))
+        elif (day := kept_for(t, now)) is None:
             out.append(t)
         elif held_out is not None:
             held_out.append((t, f"kept for {day.day} {MONTHS[day.month - 1]}"))
@@ -334,10 +354,21 @@ def next_step(seen: Intake, credits: dict[str, Any]) -> tuple[str, datetime | No
         return YOU, None
     if seen.kind == APPROVE:
         return (YOU if credits.get("reviewed_by") == "operator" else LOOK), None
-    if seen.kind in (UNMEASURED, SHORT, RIGHTS):
+    if seen.kind in (UNMEASURED, SHORT, RIGHTS, MISSED):
         start = search_from(seen, credits)
         return (SEARCH, start) if start else (YOU, None)
     return "", None
+
+
+def missed_search_from(credits: dict[str, Any]) -> datetime | None:
+    """From when what a MISSED topic asks to see is looked for once more: the rest of a complete search after the last
+    attempt, whole or not. None: it is no such topic."""
+    from .asked_pictures import MISSED as SINCE, missed
+    from .asset_pipeline import LISTED_AT, TRIED_AT
+    if not missed(credits):
+        return None
+    last = [_when(credits.get(key)) for key in (SINCE, SEARCH_COMPLETE, "pool_fetched_at", LISTED_AT, TRIED_AT)]
+    return max(_never(at) for at in last) + timedelta(days=SEARCH_AGAIN_DAYS)
 
 
 def search_from(seen: Intake, credits: dict[str, Any]) -> datetime | None:
@@ -345,6 +376,8 @@ def search_from(seen: Intake, credits: dict[str, Any]) -> datetime | None:
     you (a set you decided on). A complete search that left it short rests SEARCH_AGAIN_DAYS, except once for the
     share-alike rule (rule_search_due)."""
     from .image_review import short_by_rule
+    if seen.kind == MISSED:
+        return missed_search_from(credits)
     if seen.kind not in (UNMEASURED, SHORT, RIGHTS):
         return None
     if credits.get("reviewed_by") == "operator" and not (
@@ -363,7 +396,8 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
     first, then the most free photos measured in their category (`free_photos`). A topic left short by a complete
     search waits SEARCH_AGAIN_DAYS, except once for the share-alike rule (rule_search_due); one whose subject page
     is not confirmed, or whose set you decided on, waits for you. A set you approved that is short only by that rule
-    is looked for as the others are (what you approved is not touched: asset_pipeline._ensure_pool)."""
+    is looked for as the others are (what you approved is not touched: asset_pipeline._ensure_pool).
+    MISSED ones come last."""
     from .anniversaries import kept_for, near, today
     from .asset_pipeline import LISTED_AT, TRIED_AT
     now = now or datetime.now(UTC)
@@ -371,7 +405,7 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
     rows = []
     for t in topics:
         seen = pictures(t["id"], assets_dir)
-        if seen.kind not in (UNMEASURED, SHORT, RIGHTS):
+        if seen.kind not in (UNMEASURED, SHORT, RIGHTS, MISSED):
             continue
         try:
             credits = _record(t["id"], assets_dir)
@@ -383,7 +417,7 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
             continue
         done = last_complete_search(credits)
         soon = near(t, day, ANNIVERSARY_DAYS)
-        rows.append(((-(t.get("priority") or 0), ANNIVERSARY_DAYS + 1 if soon is None else soon,
+        rows.append(((seen.kind == MISSED, -(t.get("priority") or 0), ANNIVERSARY_DAYS + 1 if soon is None else soon,
                       soon is None and kept_for(t, day) is not None, done is not None or bool(credits["images"]),
                       max(_never(_when(credits.get(key))) for key in ("pool_fetched_at", LISTED_AT, TRIED_AT)),
                       bool(t.get("sensitivity")), -t.get("free_photos", 1)), t))   # not measured: it may have some
@@ -482,13 +516,17 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
             worked.append(t["id"])
         except Exception as e:  # noqa: BLE001 - one set's failure never ends the night
             log.warning("Waiting topic %s: its review failed: %s", t["id"], e)
-    left = searches
+    left, again = searches, 1   # of the MISSED topics one a night
     for t in due_for_search(topics, assets_dir, now):
         if left <= 0 or ap.rate_limit_hold() or not ap.documentary_step_fits(search_seconds, now):
             break
         try:
             if ap.search_rests() and not ap.listing_due(t, _record(t["id"], assets_dir), now):
                 continue
+            if pictures(t["id"], assets_dir).kind == MISSED:
+                if not again:
+                    continue
+                again -= 1
             left -= 1
             worked.append(t["id"])
             ready = ap.ensure_pool(t, assets_dir, refresh=True)

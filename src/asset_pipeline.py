@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from .asked_pictures import holding, missed
 from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
 from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits)
 
@@ -77,6 +78,8 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
         return f"approved, but short for a video: {text}"
     if credits.get("reviewed_by") == "operator":
         return f"held by you: {text}"
+    if unseen := holding(credits):
+        return f"not approved: {unseen}; {text}"
     return f"not approved: {text}"
 
 
@@ -688,7 +691,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         taking_place,
         usable_photos,
     )
-    from .topic_intake import SEARCH_COMPLETE, last_complete_search
+    from .topic_intake import SEARCH_COMPLETE, last_complete_search, missed_search_from
     assets_dir = assets_dir or ASSETS_DIR
     tid = topic["id"]
     folder = assets_dir / tid
@@ -715,10 +718,15 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             record["pool_doc_fetched_at"] = datetime.now(UTC).isoformat()
             save_credits(folder, record)
 
+    def seeking() -> bool:
+        """rc97: a topic that is not made without the picture it asks for gets one search for it each rest period."""
+        start = missed_search_from(credits) if refresh else None
+        return start is not None and start <= datetime.now(UTC)
+
     def settled() -> bool:
         # A run start never searches or re-reviews a ready set (production 2026-12-17: a vision-approved set of 9-11
         # photos was searched and re-judged at each run start and lost the approval of the topic it was to make).
-        if doc_due:
+        if doc_due or seeking():
             return False
         if pool_ready(tid, assets_dir, beats) and (not refresh or credits.get("reviewed_by") == "operator"
                                                    or not refresh_due(credits)):
@@ -768,7 +776,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
             target = max(target, min(2 * doc_photos, held + 2 * doc_gap + 2 * attempt))
-        if (held < target or refresh_due(credits) or gap or doc_gap or not shot_quotas_met(images)) \
+        unseen = holding(credits) or seeking()   # rc97: looked for first, while the set waits for it
+        if (held < target or refresh_due(credits) or gap or doc_gap or unseen or not shot_quotas_met(images)) \
                 and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within
             # what one review looks at; an empty or thinned pool is refilled to the fetcher's pool size. The
@@ -852,8 +861,12 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
     for topic in topics:
         try:
             if ensure_pool(topic, assets_dir):
-                return topic
-            reason = not_ready_reason(topic["id"], assets_dir)
+                unseen = missed(_load_pool((assets_dir or ASSETS_DIR) / topic["id"])) if _choosing.get() else ""
+                if not unseen:
+                    return topic
+                reason = unseen   # rc97: approved just now without what its question asks to see: never by itself
+            else:
+                reason = not_ready_reason(topic["id"], assets_dir)
         except PHOTO_RECORD_ERRORS as e:   # a damaged set is passed over; a healthy one after it is still chosen (S1-2)
             reason = f"its photo credits are unreadable ({e})"
         log.info("Skipping %s: %s.", topic["id"], reason)

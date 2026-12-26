@@ -43,6 +43,7 @@ from src.commons import (  # noqa: E402
     stored,
     find_categories,
     search,
+    varied as commons_varied,
 )
 from src.credits import (  # noqa: E402
     PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, normalize, pool_lock, retired_licence, save_credits,
@@ -113,6 +114,7 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
 def _note_complete(topic: dict, assets_dir: Path | None) -> None:
     """rc92: the search ran to its end, kept in the set's record (topic_intake.last_complete_search), so a topic still
     short of pictures is not looked for again for a month. fetch_topic calls it only for a search nothing cut short."""
+    from src.asked_pictures import LOOKED
     from src.topic_intake import OPEN_ONLY, SEARCH_COMPLETE
     folder = (assets_dir or ASSETS_DIR) / topic["id"]
     try:
@@ -120,6 +122,7 @@ def _note_complete(topic: dict, assets_dir: Path | None) -> None:
             credits = load_credits(folder, include_missing=True)
             credits[SEARCH_COMPLETE] = datetime.now(UTC).isoformat()
             credits[OPEN_ONLY] = True
+            credits[LOOKED] = True
             save_credits(folder, credits)
     except PoolBusy:
         print(f"  {topic['id']}: the photo set was busy; its search is not marked complete")
@@ -228,6 +231,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 credits["reviewed"] = False
                 save_credits(topic_dir, credits)
     from src import photo_pool
+    from src.asked_pictures import Asked, holding, missed, poor
+    from src.photo_queries import with_categories
+    asked = Asked(topic, with_categories(spec, topic))
+
+    def asked_short(share: int = 0) -> int:
+        """How many pictures of what the topic asks to see the set still lacks: a third of its target. A set that
+        waits for them or was let go without them, and only such a one, takes them although its places are full."""
+        return max(0, (share or -(-target_images // 3)) - sum(asked.shows(im) for im in taking_place(images))) \
+            if asked else 0
+    held_for_asked = bool(holding(credits) or missed(credits)) and asked_short() > 0
     photo_pool.refresh(topic_dir, images)
     if credits.get("reviewed_by") != "operator":
         old_reserve = credits.get("diversity_reserve", [])
@@ -245,13 +258,13 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         images[:] = selected
         credits["diversity_reserve"] = [c for c in old_reserve if c not in reusable] + reserve
     missing_essential = set(essential_titles) - {record.get("title") for record in images}
-    if counted() >= target_images and not missing_essential:
+    if counted() >= target_images and not missing_essential and not held_for_asked:
         credits["pool_diversity"] = photo_pool.assess(images)
         save_credits(topic_dir, credits)
         print(f"  {topic['id']}: already has {counted()} images")
         return counted()
 
-    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity, with_categories
+    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity
     spec = with_categories(spec, topic)
     queries, keyword_names, subject_anchor = query_plan(spec)
     try:
@@ -380,7 +393,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         category's, hundreds of files: one that a full quota would set aside anyway is not downloaded."""
         nonlocal added
         ordered = interleave(ranked_lists)
-        ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
+        ordered.sort(key=lambda cand: (cand["title"] not in essential_titles, listed and poor(cand, own_text)))
         for cand in ordered:
             checkpoint()
             if capped():
@@ -412,6 +425,14 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             save_credits(topic_dir, credits)
             have.add(cand["title"])
             added += 1
+
+    own_text = " | ".join([topic.get("title") or "", *spec["keywords"], *curated_queries(spec)])
+
+    def admit_asked(ranked: list, listed: bool = False) -> None:
+        """Of the ranked candidates, first those that show what the topic asks to see, until a third of the set does."""
+        if short := asked_short():
+            first = asked.first([cand for cand in ranked if cand["title"] not in have and not poor(cand, own_text)])
+            admit([commons_varied(first)], counted() + short, listed=listed)
 
     def list_categories(names: list, subject: str) -> bool:
         """The topic's own Commons categories, read by listing, at most LIST_REQUESTS requests. Those of its subject
@@ -455,11 +476,64 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     if cand["relevance"] > 0 and cand["title"] not in have | tried and not namesake(cand)
                     and not commons.listing_junk(cand, text, told)])
 
+        def ranked(pages: list, words: list) -> list:
+            return [cand for cand in best_first(list(candidates(pages, words, **candidate_options)), keywords, place)
+                    if cand["relevance"] > 0 and cand["title"] not in have | tried and not namesake(cand)
+                    and not commons.listing_junk(cand, text, told)]
+
+        def look_for_asked() -> None:
+            """What the topic asks to see, before anything else and by at most half of the requests: the categories
+            that name it ("Weapons of X") are read, then the files that name it among all the names of the others. A
+            category that names the subject says whose picture a file is, so a file in one that shows what is asked
+            needs no keyword in its own title. What else the last request describes is kept for the other places."""
+            spare: list = []
+            cands: list = []
+            floor = commons.LIST_REQUESTS // 2
+
+            def enough() -> bool:
+                return len({c["title"] for c in asked.first(cands)}) >= 2 * asked_short()
+
+            def of(name: str) -> list:   # the keywords a file of this category needs
+                return [] if any(k in normalize(name) for k in keywords) or name in own else keywords
+
+            def read_asked(name: str) -> None:
+                answer = ask(lambda: next(readers[name] if name in readers else commons.category_files(name)))
+                if answer is not None:
+                    cands.extend(cand | {"listed_in": name} for cand in ranked(answer[0], of(name)))
+                if name in readers and (answer is None or not answer[1]):
+                    del readers[name]
+            for name in [name for name in names if asked.named(name)]:
+                read_asked(name)
+            for name in [*own, *context]:
+                if left <= floor or enough() or asked.named(name):
+                    continue
+                files, inner = ask(lambda name=name: commons.category_names(name)) or ([], [])
+                for sub in [s for s in inner if asked.named(s) and not commons.listing_junk({"categories": [s]}, text,
+                                                                                           told)][:2]:
+                    if left > floor and not enough():
+                        read_asked(sub)
+                usual = [title for title in files if title.lower().endswith((".jpg", ".jpeg", ".png"))
+                         and title not in have and not commons.listing_junk({"title": title}, text, told)]
+                telling = commons.varied([{"title": title} for title in usual if asked.named(title)
+                                          and not poor({"title": title}, own_text)])
+                rest = commons.varied([{"title": title} for title in usual if not asked.named(title)
+                                       and any(k in normalize(title) for k in keywords)])
+                batch = [row["title"] for row in [*telling, *rest]][:commons.LIST_BATCH]
+                if telling and left > floor and not enough():
+                    pages = ask(lambda batch=batch: commons.described(batch)) or []
+                    cands.extend(ranked([p for p in pages if asked.named(p.get("title") or "")], of(name)))
+                    if name in own:
+                        spare.extend(ranked([p for p in pages if not asked.named(p.get("title") or "")], keywords))
+            admit_asked(cands + spare, listed=True)
+            tried.update(c["title"] for c in cands if c["title"] not in have)
+            if spare:
+                found[""] = commons.varied([c for c in spare if c["title"] not in have])
+
         def steps(group: list, floor: int):
             """The group's requests, a yield after each round: a first page of every category, more of them, their
             subcategories, then whatever is left."""
             for name in group:
-                if left > floor:
+                if left > floor and name in readers:   # look_for_asked may have read it whole
                     read(name)
             yield
             for name in group:
@@ -495,10 +569,22 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                         more = False
                         break
                 tried.update(c["title"] for cands in found.values() for c in cands)
+                admit_asked([c for cands in found.values() for c in cands], listed=True)
                 admit(list(found.values()), goal, listed=True)
                 found.clear()
 
         before = added
+        if asked_short():
+            from src.operator_jobs import JobCancelled
+            try:
+                look_for_asked()
+            except (commons.RateLimited, commons.ServerLag, JobCancelled):
+                raise
+            except Exception as e:  # noqa: BLE001 - this step only chooses better: the categories are read as before it
+                print(f"    what the topic asks to see was not looked for: {type(e).__name__}: {e}")
+                cuts.append("what the topic asks to see was not looked for")
+                found.clear()
+                readers.update({name: commons.category_files(name) for name in names})
         fill(own, target_images, 2 if context else 0)
         if context and counted() < target_images:
             here = {normalize(name) for name in context}
@@ -518,17 +604,20 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         names = [name for name in dict.fromkeys(own) if name]
         read_out = list_categories(names, own[-1]) if names else True
         silent = not subject_anchor and spec.get("shot_queries") and (spec.get("qid") or spec.get("wikidata_title"))
-        if counted() < target_images:
+        if counted() < target_images or held_for_asked and asked_short():
             if read_out and not cuts and not capped() and not silent:   # all of it was read, and it is not enough:
                 credits[LISTED_AT] = datetime.now(UTC).isoformat()   # not listed again soon while the search rests
-        elif not missing_essential - {record.get("title") for record in images}:
-            searches = []
-            cuts.append("its categories filled the set, so the search was not asked")
+        if counted() >= target_images and not missing_essential - {record.get("title") for record in images}:
+            # a set held for what its topic asks to see goes on to the searches that name it, for that alone
+            searches = [q for q in searches if asked.named(q)] if held_for_asked and asked_short() else []
+            if not searches:
+                cuts.append("its categories filled the set, so the search was not asked")
         ranked_lists = []
         for q in searches:
             checkpoint()
             found = list(candidates(query_pages(q), keywords, **candidate_options))
             ranked_lists.append(best_first(found, keywords, place))
+        admit_asked(interleave(ranked_lists))
         admit(ranked_lists)
 
         # 2. Category fallback shares the beat search's namesake and place guards.

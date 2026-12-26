@@ -433,7 +433,8 @@
       "region_group": "West Asia",
       "sensitivity": [
         "Warfare and deaths"
-      ]
+      ],
+      "asked_no_hold": "cannot be shown"
     },
     {
       "id": "unfinished_obelisk_aswan",
@@ -1913,7 +1914,8 @@
         "via": "fact-checked list approved by the operator",
         "at": "2026-12-25"
       },
-      "free_photos": 35
+      "free_photos": 35,
+      "asked_no_hold": "record only"
     },
     {
       "id": "great_wall_moon_myth",
@@ -2477,7 +2479,8 @@
         "via": "fact-checked list approved by the operator",
         "at": "2026-12-25"
       },
-      "free_photos": 12
+      "free_photos": 12,
+      "asked_no_hold": "record only"
     },
     {
       "id": "island_of_california",
@@ -2628,7 +2631,8 @@
         "via": "fact-checked list approved by the operator",
         "at": "2026-12-25"
       },
-      "free_photos": 15
+      "free_photos": 15,
+      "asked_no_hold": "cannot be shown"
     },
     {
       "id": "moses_michelangelo_horns",
@@ -3341,7 +3345,8 @@
         "via": "fact-checked list approved by the operator",
         "at": "2026-12-25"
       },
-      "free_photos": 23
+      "free_photos": 23,
+      "asked_no_hold": "cannot be shown"
     },
     {
       "id": "pocahontas_grave",
@@ -3399,7 +3404,8 @@
         "via": "fact-checked list approved by the operator",
         "at": "2026-12-25"
       },
-      "free_photos": 13
+      "free_photos": 13,
+      "asked_no_hold": "cannot be shown"
     },
     {
       "id": "shroud_of_turin_image",
@@ -5083,7 +5089,8 @@
         "by": "topic catalogue",
         "via": "second fact-checked list approved by the operator",
         "at": "2026-12-25"
-      }
+      },
+      "asked_no_hold": "record only"
     },
     {
       "id": "pompeii_woman_not_sappho",

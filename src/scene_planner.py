@@ -2757,7 +2757,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
         for src in strong[:DETAIL_TRIES]:
             pid = picture_id(src)
             got = pc.detail_crop(src, Path(work_dir), crop_regions.get(pid, []), aspect,
-                                 min_width=int(getattr(config, "DETAIL_CROP_MIN_WIDTH", 600)))
+                                 min_width=int(getattr(config, "DETAIL_CROP_MIN_WIDTH", 600)), line=line)
             if got is None:
                 continue
             seen = look(got[0]) if look is not None else None

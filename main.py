@@ -6034,7 +6034,8 @@ class PipelineCoordinator:
             try:
                 scenes = render_parallax(scenes, durations, run_dir / "parallax", TRANS_DUR,
                                          exempt_indices=fit_report.get("macro_drifts", []),
-                                         lines=[str(b.get("text") or "") for b in beats]) or scenes
+                                         lines=[str(b.get("text") or "") for b in beats],
+                                         title=str(topic.get("title") or "")) or scenes
             except Exception as e:
                 log.warning("Parallax rendering failed (%s); using flat camera moves.", e)
             timer.record(f"parallax_attempt{attempt}", time.perf_counter() - t0)

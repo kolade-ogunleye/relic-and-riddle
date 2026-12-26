@@ -102,10 +102,13 @@ def _detail(gray, box_px: tuple[int, int, int, int]) -> float:
 
 
 def choose_region(size: tuple[int, int], aspect: float, used: Sequence[Box], gray=None,
-                  min_width: int = 0) -> Box | None:
+                  min_width: int = 0, focus: dict[str, Any] | None = None, line: str = "") -> Box | None:
     """The punch-in window (fractions) with the most detail among DETAIL_GRID x DETAIL_GRID positions, of the
     frame's `aspect` (width / height), that overlaps none of `used` by more than DETAIL_MAX_IOU; None when no
-    window is wide enough (min_width source pixels) or every one repeats a region already shown."""
+    window is wide enough (min_width source pixels) or every one repeats a region already shown. `focus`
+    (src/photo_focus.of): a window round the head or the part `line` names comes first (rc97: by detail alone the
+    chest of a statue was shown without its head), and no window cuts through a head of the subject."""
+    from . import config, photo_focus
     w, h = size
     if w <= 0 or h <= 0 or aspect <= 0:
         return None
@@ -114,13 +117,17 @@ def choose_region(size: tuple[int, int], aspect: float, used: Sequence[Box], gra
     ch = cw / aspect
     if cw < min_width or ch > h:
         return None
+    for box in photo_focus.crop_windows(focus, size, (config.VIDEO_WIDTH, config.VIDEO_HEIGHT), cw, line
+                                        ) if abs(aspect - config.VIDEO_WIDTH / config.VIDEO_HEIGHT) < 0.01 else []:
+        if not any(iou(box, u) > DETAIL_MAX_IOU for u in used):
+            return box
     best, best_score = None, -1.0
     for i in range(DETAIL_GRID):
         for j in range(DETAIL_GRID):
             x0 = (w - cw) * i / max(1, DETAIL_GRID - 1)
             y0 = (h - ch) * j / max(1, DETAIL_GRID - 1)
             box = (x0 / w, y0 / h, (x0 + cw) / w, (y0 + ch) / h)
-            if any(iou(box, u) > DETAIL_MAX_IOU for u in used):
+            if any(iou(box, u) > DETAIL_MAX_IOU for u in used) or photo_focus.cuts_head(focus, box):
                 continue
             score = _detail(gray, (int(x0), int(y0), int(x0 + cw), int(y0 + ch))) if gray is not None else 0.0
             # Ties (a flat picture, or no pixels given) keep the most central window.
@@ -131,12 +138,13 @@ def choose_region(size: tuple[int, int], aspect: float, used: Sequence[Box], gra
 
 
 def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
-                min_width: int = 0) -> tuple[Path, Box] | None:
+                min_width: int = 0, line: str = "") -> tuple[Path, Box] | None:
     """A punch-in of `photo` on a region not already shown (choose_region), saved under out_dir/DETAIL_DIR/<n>/
     with the photo's stem and a PNG extension, and a checked lineage record
     back to it (operation DETAIL_OPERATION). (path, box), or None when no region qualifies or the photo can't be read."""
     from PIL import Image, ImageOps
 
+    from . import photo_focus
     from .image_presentation import full_image
     from .lineage import record_derived
     if full_image(photo):
@@ -150,7 +158,8 @@ def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
     gray = im.convert("L").reduce(4) if min(im.size) >= 64 else im.convert("L")
     scale = gray.size[0] / im.size[0]
     # Scored on the reduced copy (cheap), in fractions, then cut from the full photo.
-    box = choose_region(gray.size, aspect, used, gray=gray, min_width=int(min_width * scale))
+    box = choose_region(gray.size, aspect, used, gray=gray, min_width=int(min_width * scale),
+                        focus=photo_focus.of(photo), line=line)
     if box is None:
         return None
     px = (round(box[0] * im.size[0]), round(box[1] * im.size[1]), round(box[2] * im.size[0]), round(box[3] * im.size[1]))

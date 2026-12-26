@@ -1,0 +1,558 @@
+"""What counts in a photograph, and the 9:16 window that shows it (rc97).
+
+The Reel's window followed the middle of a wide subject: a lying statue was shown by its chest, a painted face was cut
+in two. Two things decided it. (1) Nothing knew where the head, the face or the named part of a picture is: the crop
+choice offered three evenly spaced windows, and a detail crop took the busiest texture. (2) Every window was judged at
+the size of the camera's working picture, but the camera shows 1 / OVERSCAN of it at rest and less at the end of a
+push, so a face "completely included" on the board was cut on the screen.
+
+KNOWLEDGE (`look`): one light vision question per photograph, never per line, kept by the photograph's own bytes
+(cache/photo_focus.json): the heads and faces of its main subject, up to six parts by name, and its most telling part.
+A prepared copy (a colour balance, an upscale, a text-band cut, a detail crop) costs no question: its lineage record
+maps the answer of the photograph it was made from (`of`).
+
+CHOICE (`holds`): what the window must hold, in this order: the part the line names, then the one the title names (a
+part of a head stands for the whole head: a face is never cut to show its nose); the heads of the main subject,
+together when one window can hold them, else the largest (of heads alike in size, the one nearest the middle, where a
+photographer sets the sharp one); then the most telling part.
+
+WINDOW (`plan`): the camera's first and last window in the picture's own pixels. Both hold the chosen part whole inside
+the area the platforms and the captions leave free; as every edge moves on a straight line between them, so does every
+window in between. Today's window stands where it does this already. Else, in turn: today's size on the held part, then
+smaller pictures down to the one that just covers the frame, then a calmer move, then a wider free area. A window that
+would cut another head of the subject is taken only when no window is free of it. A scan's paper margin stays out of
+view where it can (picture_area). A head that no covering window can hold is shown on the ground, as a wide film clip is
+(footage.frame_filter). Never larger than today's window: no photograph is enlarged further than before.
+
+Everything after the look is arithmetic on its answer: the same picture, line and title give the same window.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from . import config
+from .llm import task as llm_task
+
+log = logging.getLogger(__name__)
+
+Box = tuple[float, float, float, float]      # x0, y0, x1, y1 (fractions of a picture, or px where said)
+
+CACHE_FILE = config.BASE_DIR / "cache" / "photo_focus.json"
+VERSION = 1                 # changes with the question
+LOOK_SIDE = 1024            # px of the picture's longer side as asked about
+PARTS_MAX = 6
+SYSTEM = ("You locate what matters in a photograph, so that a tall 9:16 crop of it can keep it. Every box is "
+          "[ymin, xmin, ymax, xmax] in thousandths of the picture's height and width, tight round the thing.\n"
+          "heads: the complete head of every statue, carved or painted figure, animal, person or skull that is the "
+          "photograph's MAIN subject, largest first: the whole head with its hair, headdress, hat, ears and beard, "
+          "down to the chin, seen from any side; a worn or damaged head too. Never a passer-by, a tourist or a guide, "
+          "a figure too small to make out, or a head outside the picture. Leave the list empty when the main "
+          "subject is a building, a place, an object, a map or a page, or more than six alike (an army, a crowd, a "
+          "frieze).\n"
+          f"parts: up to {PARTS_MAX} clearly visible parts a narrator could name, each with a one- or two-word common "
+          "name (nose, inscription, door, dome, crack, signature, drawing, sign) and its box.\n"
+          "telling: the one box, at most half of the picture wide, that best tells a viewer what the photograph shows.")
+QUESTION = "Locate the heads of the main subject, the parts a narrator could name, and the most telling part."
+
+
+class Part(BaseModel):
+    name: str
+    box: list[int]
+
+
+class Look(BaseModel):
+    heads: list[Part] = Field(description="main subject's heads, largest first; name = whose head")
+    parts: list[Part]
+    telling: Part
+
+
+def _fractions(box) -> Box | None:
+    """A model box (ymin, xmin, ymax, xmax in thousandths) as x0, y0, x1, y1 fractions; None when it is not one."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4 or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in box):
+        return None
+    y0, x0, y1, x1 = (min(1.0, max(0.0, v / 1000)) for v in box)
+    return (x0, y0, x1, y1) if x1 - x0 >= 0.005 and y1 - y0 >= 0.005 else None
+
+
+def _cache() -> dict[str, Any]:
+    try:
+        found = json.loads(Path(CACHE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _kept(digest: str) -> dict[str, Any] | None:
+    hit = _cache().get(digest)
+    return hit if isinstance(hit, dict) and hit.get("v") == VERSION and isinstance(hit.get("heads"), list) else None
+
+
+FAILS_MAX = 2               # looks that failed in a row after which none is asked for REST_S (an outage)
+REST_S = 600.0
+_outage = {"fails": 0, "until": 0.0}
+
+
+def can_ask() -> bool:
+    from . import free_llm
+    return (bool(config.PICTURE_VISION_CHECK) and time.monotonic() >= _outage["until"]
+            and (free_llm.claude_engine() or free_llm.ready()))
+
+
+@llm_task("photo_focus")
+def _ask(path: Path) -> dict[str, Any] | None:
+    """The one look, as the kept record; None when the model could not look or its answer is no answer."""
+    from . import free_llm
+    from .beat_images import PICTURE_LOOK_TIMEOUT
+    from .llm import image_block, structured_call
+    content = [{"type": "text", "text": QUESTION}, image_block(path, LOOK_SIDE)]
+    try:
+        if free_llm.claude_engine():
+            got = structured_call(SYSTEM, content, Look, effort="low", max_tokens=900, models=config.LIGHT_TASK_MODELS)
+        else:
+            got = free_llm.structured(SYSTEM, content, Look, role="checker", task_class="light", thinking="low",
+                                      request_timeout=PICTURE_LOOK_TIMEOUT)
+    except Exception as e:  # noqa: BLE001 - no answer: the window is chosen as without one
+        log.info("The key parts of %s could not be looked for (%s).", Path(path).name, e)
+        return None
+
+    def rows(parts: Iterable[Part]) -> list[dict[str, Any]]:
+        out = []
+        for p in parts:
+            box = _fractions(p.box)
+            if box is not None:
+                out.append({"name": " ".join(str(p.name).split())[:40], "box": [round(v, 4) for v in box]})
+        return out
+    telling = rows([got.telling])
+    return {"v": VERSION, "heads": rows(got.heads), "parts": rows(got.parts[:PARTS_MAX]),
+            "telling": telling[0] if telling else None}
+
+
+def look(path: Path, ask: bool = True) -> dict[str, Any] | None:
+    """The kept answer for the photograph at `path` (by its bytes), else (with `ask`) one light look, kept."""
+    from .credits import sha256_file
+    digest = sha256_file(Path(path))
+    if not digest:
+        return None
+    hit = _kept(digest)
+    if hit is not None or not ask or not can_ask():
+        return hit
+    rec = _ask(Path(path))
+    _outage["fails"] = 0 if rec is not None else _outage["fails"] + 1
+    if _outage["fails"] >= FAILS_MAX:
+        _outage.update(fails=0, until=time.monotonic() + REST_S)
+    if rec is not None:
+        from .atomic_files import write_json
+        from .beat_images import _fit_lock
+        with _fit_lock:
+            try:
+                write_json(Path(CACHE_FILE), {**_cache(), digest: rec})
+            except OSError as e:
+                log.debug("The key parts of %s could not be kept: %s", Path(path).name, e)
+    return rec
+
+
+# ---- a prepared copy's answer, from the photograph it was made of
+SAME_VIEW = ("colour_balance", "upscale", "face_blur", "reviewed_full_image_enlargement")
+
+
+def _source(path: Path) -> tuple[Path, Box | None, dict[str, Any]] | None:
+    """(the file `path` was made from, the part of it `path` shows (None: all), its settings), by its lineage record;
+    None for an original, or for a copy whose geometry the record does not say."""
+    from .lineage import sidecar
+    try:
+        rec = json.loads(sidecar(path).read_text(encoding="utf-8"))
+        src = Path(rec["sources"][0]["path"])
+        settings = rec.get("settings") or {}
+        if not src.is_file():
+            return None
+        if rec.get("operation") in SAME_VIEW:
+            return src, None, {}
+        box = settings.get("box")
+        if rec.get("operation") == "detail_crop" and isinstance(box, list) and len(box) == 4:
+            return src, (float(box[0]), float(box[1]), float(box[2]), float(box[3])), settings
+        px = settings.get("pixels")
+        if isinstance(px, list) and len(px) == 4:
+            from PIL import Image
+            with Image.open(src) as im:
+                w, h = im.size
+                if (im.getexif() or {}).get(0x0112, 1) != 1:   # the cut is in stored px, the answer in seen ones
+                    return None
+            return src, (px[0] / w, px[1] / h, px[2] / w, px[3] / h), {}
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return None
+
+
+HELD_SHARE = 0.9        # of a thing's box a cut copy must still show for the copy to be said to show it
+
+
+def _through(row: dict[str, Any], view: Box) -> dict[str, Any] | None:
+    x0, y0, x1, y1 = row["box"]
+    a, b, c, d = max(x0, view[0]), max(y0, view[1]), min(x1, view[2]), min(y1, view[3])
+    if c <= a or d <= b or (c - a) * (d - b) < HELD_SHARE * (x1 - x0) * (y1 - y0):
+        return None
+    w, h = view[2] - view[0], view[3] - view[1]
+    return {**row, "box": [(a - view[0]) / w, (b - view[1]) / h, (c - view[0]) / w, (d - view[1]) / h]}
+
+
+def of(path: Path, ask: bool = True) -> dict[str, Any] | None:
+    """What counts in the picture at `path`, in its own fractions: {"heads", "parts", "telling"}, from the look at the
+    photograph its lineage starts from. None when nobody looked."""
+    path = Path(path)
+    steps: list[tuple[Box | None, dict[str, Any]]] = []
+    for _ in range(6):
+        up = _source(path)
+        if up is None:
+            break
+        path, view, settings = up
+        steps.append((view, settings))
+    rec = look(path, ask)
+    if rec is None:
+        return None
+    heads, parts, telling = list(rec["heads"]), list(rec.get("parts") or []), rec.get("telling")
+    for view, settings in reversed(steps):
+        if view is None:
+            continue
+        feature = settings.get("feature")            # the thing a located crop was cut round: it stands for the line's
+        if isinstance(feature, list) and len(feature) == 4:
+            parts = [{"name": str(settings.get("located") or ""), "box": feature, "located": True}, *parts]
+        heads = [r for r in (_through(h, view) for h in heads) if r]
+        parts = [r for r in (_through(p, view) for p in parts) if r]
+        telling = _through(telling, view) if telling else None
+    return {"heads": heads, "parts": parts, "telling": telling}
+
+
+# ---- which of it the window holds
+INSIDE = 0.6            # of a part's area on a head: the part is the head's, so the head is held whole
+TOGETHER_MAX = 6        # heads held together at most
+
+
+def _share(a: Sequence[float], b: Sequence[float]) -> float:
+    """The share of box `a` that lies on box `b`."""
+    ix, iy = max(0.0, min(a[2], b[2]) - max(a[0], b[0])), max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = (a[2] - a[0]) * (a[3] - a[1])
+    return ix * iy / area if area > 0 else 0.0
+
+
+def _union(boxes: Iterable[Sequence[float]]) -> Box:
+    rows = list(boxes)
+    return (min(b[0] for b in rows), min(b[1] for b in rows), max(b[2] for b in rows), max(b[3] for b in rows))
+
+
+def _area(b: Sequence[float]) -> float:
+    return (b[2] - b[0]) * (b[3] - b[1])
+
+
+def _named(parts: Iterable[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """The parts whose own noun (the last word of the name) the text says."""
+    from .graphic_match import tokens
+    said = tokens(text)
+    out = []
+    for p in parts:
+        words = str(p.get("name") or "").split()
+        noun = tokens(words[-1]) if words else set()
+        if p.get("located") or (noun and noun <= said):
+            out.append(p)
+    return out
+
+
+ALIKE = 0.5             # of the largest head's area: heads this large are equals, and the one nearest the middle leads
+
+
+def holds(focus: dict[str, Any] | None, line: str = "", title: str = "",
+          chosen: Sequence[float] | None = None) -> list[dict[str, Any]]:
+    """What the window is to hold, best first: [{"kind": "named" | "head" | "telling", "box", "name"}]. The first that
+    a window can hold is taken (`plan`). `chosen`: the window a look chose for the line (parallax.chosen_box); of
+    several heads, one in it leads."""
+    if not focus:
+        return []
+    heads = list(focus.get("heads") or [])
+    least = ALIKE * max((_area(h["box"]) for h in heads), default=0.0)
+    heads.sort(key=lambda h: (chosen is not None and not chosen[0] <= (h["box"][0] + h["box"][2]) / 2 <= chosen[2],
+                              _area(h["box"]) < least, abs(h["box"][0] + h["box"][2] - 1) if _area(h["box"]) >= least
+                              else -_area(h["box"])))
+    out: list[dict[str, Any]] = []
+
+    def add(kind: str, boxes: Iterable[Sequence[float]], name: str) -> None:
+        box = _union(boxes)
+        if all(tuple(r["box"]) != box for r in out):
+            out.append({"kind": kind, "box": box, "name": name})
+    for text in (line, title):
+        for part in _named(focus.get("parts") or [], text):
+            on = [h for h in heads if _share(part["box"], h["box"]) >= INSIDE]
+            if on:
+                add("head", [on[0]["box"], part["box"]], f"{part['name']} ({on[0]['name']})")
+                continue
+            if heads:
+                add("named", [part["box"], heads[0]["box"]], f"{part['name']} and {heads[0]['name']}")
+            add("named", [part["box"]], part["name"])
+    if 1 < len(heads) <= TOGETHER_MAX:
+        add("head", [h["box"] for h in heads], ", ".join(h["name"] for h in heads))
+    for h in heads:
+        add("head", [h["box"]], h["name"])
+    if focus.get("telling"):
+        add("telling", [focus["telling"]["box"]], focus["telling"]["name"])
+    return out
+
+
+# ---- the window
+EDGE = 0.03             # of the frame: the least air between a held part and the frame's edge
+CUT_MIN = 0.03          # a head showing less than this, or more than 1 - this, of itself is not cut
+SIZES = (1.0, 0.94, 0.88, 0.82, 0.76, 0.7, 0.64, 0.58, 0.52, 0.46, 0.4)   # of today's picture size, down to covering
+CALM = (1.0, 0.5, 0.0)  # of the preset's move; a still camera only when no free area holds the part in a moving one
+SPOTS = 40              # positions tried along each axis for one that cuts no other head
+GROUND_FILL = 0.94      # of the frame's width a head on the ground may take
+
+
+def free_areas(out: tuple[int, int]) -> list[Box]:
+    """Where a held part may stand on the frame (px), best first: clear of the platforms' own marks and of the
+    captions; clear of the captions; anywhere inside the frame's edge. The 16:9 frame has only the last."""
+    w, h = out
+    last = (EDGE * w, EDGE * w, w - EDGE * w, h - EDGE * w)
+    if w >= h:
+        return [last]
+    from .safe_zones import caption_band_top, graphics_box
+    x0, y0, x1, y1 = graphics_box(w, h)
+    return [(x0, y0, x1, y1), (EDGE * w, 0.08 * h, w - EDGE * w, float(caption_band_top(w, h))), last]
+
+
+def shown_cut(head: Sequence[float], window: Sequence[float]) -> bool:
+    """Whether a window's edge cuts through a head (both in one unit)."""
+    return CUT_MIN < _share(head, window) < 1 - CUT_MIN
+
+
+RIM = (0.015, 0.04)     # of the picture's width and height: its outermost edge (a print's rim, a scan's skew), which
+#                         today's window hid; shown only where the part is held better for it
+BORDER_MAX = 0.06       # of a side: a scan's paper margin is looked for no deeper
+BORDER_LEVEL = 8        # levels of a margin's own tone its pixels stay within, on BORDER_FLAT of its lines ...
+BORDER_FLAT = 0.6
+BORDER_GONE = 0.25      # ... and on less than this of the picture's first line,
+BORDER_SKEW = 14        # reached within this many of 400 lines (a skewed or wavy edge); a sky fades over more
+
+
+def picture_area(image) -> Box:
+    """The photograph's own picture in a scan (px): without the sheet it is printed on (photo_hygiene.picture_frame),
+    the frame or black surround (photo_fitness) and an even margin along a side. The whole picture for a photograph.
+    Today's window hid such margins by being smaller than the picture; a window drawn back to hold a head must not
+    show them."""
+    import numpy as np
+
+    from . import photo_fitness, photo_hygiene
+    w, h = image.size
+    area = photo_hygiene.picture_frame(image) or photo_fitness.analyse(image).content_box
+    x0, y0, x1, y1 = area
+    small = image.crop(area).convert("L").resize((400, 400))
+    grey = np.asarray(small, np.float32)
+
+    def margin(lines) -> float:
+        """How deep an even margin lies on the first lines, of the side."""
+        share = (np.abs(lines - np.median(lines[1])) < BORDER_LEVEL).mean(axis=1)[1:int(BORDER_MAX * 400) + 1]
+        gone = np.flatnonzero(share < BORDER_GONE)
+        if share[0] < BORDER_FLAT or not len(gone):
+            return 0.0                                     # no even line at the edge, or a sky
+        last = int(np.flatnonzero(share[:gone[0]] >= BORDER_FLAT)[-1])
+        return (int(gone[0]) + 3) / 400 if gone[0] - last <= BORDER_SKEW else 0.0
+    top, bottom = margin(grey), margin(grey[::-1])
+    left, right = margin(grey.T), margin(grey.T[::-1])
+    return (x0 + left * (x1 - x0), y0 + top * (y1 - y0), x1 - right * (x1 - x0), y1 - bottom * (y1 - y0)) \
+        if w and h else (0.0, 0.0, float(w), float(h))
+
+
+def _range(lo: float, hi: float, span: float, a: float, b: float, unit: float, first: float, last: float,
+           ends: bool) -> tuple[float, float]:
+    """Where a window of `span` px may start along one axis of a picture running from `first` to `last` so that lo..hi
+    stands between a and b on the frame (output px, `unit` source px each); with `ends`, where the picture itself ends
+    too near the part for that, the window stands at the picture's end. An empty range (first > second)
+    when the part does not fit."""
+    if (hi - lo) > (b - a) * unit + 1e-6:
+        return 1.0, 0.0
+    low, high = max(first, hi - b * unit), min(last - span, lo - a * unit)
+    if ends and high < first <= lo:
+        high = first
+    if ends and low > last - span and hi <= last:
+        low = last - span
+    return low, high
+
+
+def plan(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], zoom: tuple[float, float],
+         pan: tuple[float, float], wanted: list[dict[str, Any]], heads: Iterable[Sequence[float]] = (),
+         inside: Sequence[float] | None = None) -> dict[str, Any] | None:
+    """The camera's first and last window (source px, x0 y0 x1 y1) that hold the first of `wanted` (holds) one can.
+    `src`: the picture's size. `rest`: today's window at zoom 1. `zoom`: today's zoom at the start and the end. `pan`:
+    the window's travel over the shot (source px). `heads`: every head of the subject (fractions), not to be cut.
+    `inside`: the part of the picture to stay in where one can (picture_area). {"start", "end", "kind", "name", "cuts",
+    "ground": None or the band's height in px}; None when today's window stands: it holds the first of `wanted` well
+    already, there is nothing to hold, or only a telling part no window can hold."""
+    W, H = src
+    ow, oh = out
+    rw = rest[2] - rest[0]
+    centre = ((rest[0] + rest[2]) / 2, (rest[1] + rest[3]) / 2)
+    px_heads = [(h[0] * W, h[1] * H, h[2] * W, h[3] * H) for h in heads]
+    areas = free_areas(out)
+    everything = (0.0, 0.0, float(W), float(H))
+    bounds: list[Box] = []                            # the part of the picture to stay in: off its outermost edge first
+    if inside is not None:
+        x0, y0, x1, y1 = inside
+        for dx, dy in ((0.0, 0.0), RIM):
+            bound = (x0 + dx * (x1 - x0), y0 + dy * (y1 - y0), x1 - dx * (x1 - x0), y1 - dy * (y1 - y0))
+            if min(bound[2] - bound[0], (bound[3] - bound[1]) * ow / oh) >= rw:
+                bounds.insert(0, bound)
+    if not wanted:
+        return None
+
+    def px(hold: dict[str, Any]) -> Box:
+        b = hold["box"]
+        return b[0] * W, b[1] * H, b[2] * W, b[3] * H
+
+    def result(hold: dict[str, Any], cuts: int, ends: list[Box], ground: int | None = None) -> dict[str, Any]:
+        return {"start": ends[0], "end": ends[1], "kind": hold["kind"], "name": hold["name"], "cuts": cuts,
+                "ground": ground}
+
+    def cuts(ends: list[Box], held: Box) -> int:
+        return sum(any(shown_cut(h, e) for e in ends) for h in px_heads if _share(h, held) < 1 - CUT_MIN)
+
+    today = []
+    for end, z in enumerate(zoom):
+        w = rw / z
+        x, y = centre[0] + (end - 0.5) * pan[0] - w / 2, centre[1] + (end - 0.5) * pan[1] - w * oh / ow / 2
+        today.append((x, y, x + w, y + w * oh / ow))
+    first = px(wanted[0])
+    if not cuts(today, first) and all(
+            (e[0] + areas[0][0] * (e[2] - e[0]) / ow <= first[0] and first[2] <= e[0] + areas[0][2] * (e[2] - e[0]) / ow
+             and e[1] + areas[0][1] * (e[3] - e[1]) / oh <= first[1]
+             and first[3] <= e[1] + areas[0][3] * (e[3] - e[1]) / oh) for e in today):
+        return None
+
+    def search(hold: dict[str, Any], frame: tuple[int, int], widths: list[float], areas: list[Box], bound: Box
+               ) -> tuple[tuple[int, ...], list[Box]] | None:
+        """The best (rank, [first window, last window]) of one thing to hold: the fewest heads cut, a moving camera
+        before a still one, then a part clear of the picture's own end, the freest area, the fullest
+        move, today's size."""
+        fw, fh = frame
+        b = px(hold)
+        others = any(_share(h, b) < 1 - CUT_MIN for h in px_heads)
+        aims = [centre if hold["kind"] == "telling" else ((b[0] + b[2]) / 2, centre[1])]
+        if others:                                    # another head: positions that leave it out, or hold it too
+            aims += sorted(((i / SPOTS * W, centre[1]) for i in range(SPOTS + 1)), key=lambda p: abs(p[0] - aims[0][0]))
+            aims += sorted(((aims[0][0], i / SPOTS * H) for i in range(SPOTS + 1)), key=lambda p: abs(p[1] - centre[1]))
+        best: tuple[tuple[int, ...], list[Box]] | None = None
+        order = [(int(v == 0), e, a, c) for e in (0, 1) for a in range(len(areas)) for c, v in enumerate(CALM)]
+        for still, e, a, c in sorted(order):
+            area, calm = areas[a], CALM[c]
+            for k, width in enumerate(widths):
+                ends = []
+                for end, z in enumerate(zoom):
+                    w = width / (1 + (z - 1) * calm)
+                    h, unit = w * fh / fw, w / fw
+                    ends.append((w, h, _range(b[0], b[2], w, area[0], area[2], unit, bound[0], bound[2], bool(e)),
+                                 _range(b[1], b[3], h, area[1], area[3], unit, bound[1], bound[3], bool(e)),
+                                 (end - 0.5) * calm, b[3] - areas[0][3] * unit, b[1] - areas[0][1] * unit))
+                if any(r[2][0] > r[2][1] + 1e-6 or r[3][0] > r[3][1] + 1e-6 for r in ends):
+                    continue
+                for aim in aims:
+                    got = []
+                    for w, h, xr, yr, side, clear, head_room in ends:
+                        x = min(max(aim[0] + side * pan[0] - w / 2, xr[0]), xr[1])
+                        y = max(min(aim[1] + side * pan[1] - h / 2, head_room), clear)   # off the captions first
+                        y = min(max(y, yr[0]), yr[1])
+                        got.append((x, y, x + w, y + h))
+                    rank = (cuts(got, b), still, e, a, c, k)
+                    if best is None or rank < best[0]:
+                        best = (rank, got)
+                    if rank[0] == 0:
+                        return best
+        return best
+
+    def best_of(hold: dict[str, Any], tried: list[tuple[tuple[int, int], list[float], list[Box], Box]]
+                ) -> tuple[tuple[int, ...], list[Box]] | None:
+        got = [search(hold, *args) for args in tried]
+        return min((g for g in got if g is not None), key=lambda g: g[0][:4], default=None)
+
+    whole = [h for h in wanted if h["kind"] != "telling"]
+    found: tuple[dict[str, Any], tuple[tuple[int, ...], list[Box]]] | None = None
+    for hold in whole or wanted:
+        got = None
+        for part in (bounds, [everything]):           # a sheet's margin is shown only where the picture is not enough
+            tried = []
+            for bound in part:
+                cover = min(bound[2] - bound[0], (bound[3] - bound[1]) * ow / oh)     # the widest window that covers
+                tried.append((out, sorted({min(cover, rw / s) for s in SIZES} | {cover}), areas, bound))
+            more = best_of(hold, tried)
+            if more is not None and (got is None or more[0][0] < got[0][0]):
+                got = more
+            if got is not None and got[0][0] == 0:
+                break
+        if got is not None and got[0][0] == 0:
+            return result(hold, 0, got[1])
+        if got is not None and (found is None or got[0][0] < found[1][0][0]):
+            found = (hold, got)
+    if found is not None:
+        return result(found[0], found[1][0][0], found[1][1])
+    if ow >= oh:
+        return None
+    for hold in whole:                                # no covering window holds any of it: the picture on the ground
+        for bound in (*bounds, everything):
+            bw, bh = bound[2] - bound[0], bound[3] - bound[1]
+            need = min(bw, (hold["box"][2] - hold["box"][0]) * W * max(zoom) / GROUND_FILL)
+            band = int(bh * ow / max(need, 1.0) // 2 * 2)
+            if not 0 < band < oh:
+                continue
+            pad = EDGE * ow
+            got = search(hold, (ow, band), [min(bw, bh * ow / band)],
+                         [(pad, pad, ow - pad, band - pad), (0.0, 0.0, float(ow), float(band))], bound)
+            if got is not None:
+                return result(hold, got[0][0], got[1], band)
+    return None
+
+
+def on_ground(clip: Path) -> bool:
+    """Whether a camera clip shows its photograph as a band on the plain ground (plan's "ground"), by its record."""
+    from .lineage import sidecar
+    try:
+        settings = json.loads(sidecar(Path(clip)).read_text(encoding="utf-8")).get("settings") or {}
+        return bool((settings.get("view") or {}).get("ground"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+# ---- a crop cut from a photograph (picture_coverage.detail_crop)
+CROP_FILL = 0.8         # of the free area a held part may fill in a crop made for it: air for the camera's move
+
+
+def crop_windows(focus: dict[str, Any] | None, size: tuple[int, int], out: tuple[int, int], width: float,
+                 line: str = "") -> list[Box]:
+    """The windows of the frame's shape (fractions) a crop of a `size` px photograph should show, best first: round
+    each thing it is to hold (holds, less the telling part), `width` px wide or as much wider as the thing needs for
+    the camera to keep it in the free area. Empty when nothing is to be held, or nothing fits the photograph."""
+    w, h = size
+    aspect = out[0] / out[1]
+    area = free_areas(out)[0]
+    out_boxes: list[Box] = []
+    for hold in holds(focus, line):
+        if hold["kind"] == "telling":
+            continue
+        x0, y0, x1, y1 = hold["box"][0] * w, hold["box"][1] * h, hold["box"][2] * w, hold["box"][3] * h
+        need = max((x1 - x0) * out[0] / (area[2] - area[0]), (y1 - y0) * out[1] / (area[3] - area[1]) * aspect)
+        cw = min(max(width, need / CROP_FILL), w, h * aspect)
+        ch = cw / aspect
+        if cw < x1 - x0 or ch < y1 - y0:
+            continue
+        cx = (x0 + x1) / 2 + (0.5 - (area[0] + area[2]) / 2 / out[0]) * cw     # the part in the free area's middle
+        cy = (y0 + y1) / 2 + (0.5 - (area[1] + area[3]) / 2 / out[1]) * ch
+        left, top = min(max(0.0, cx - cw / 2), w - cw), min(max(0.0, cy - ch / 2), h - ch)
+        out_boxes.append((left / w, top / h, (left + cw) / w, (top + ch) / h))
+    return out_boxes
+
+
+def cuts_head(focus: dict[str, Any] | None, window: Sequence[float]) -> bool:
+    """Whether a window (fractions) cuts through a head of the photograph's subject."""
+    return any(shown_cut(h["box"], window) for h in (focus or {}).get("heads") or [])

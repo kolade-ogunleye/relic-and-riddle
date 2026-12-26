@@ -322,6 +322,18 @@ def give_up(db: Any, topic_id: str) -> None:
         _keep(db, topic_id, {**row, "state": OVER})
 
 
+def leave(db: Any, topic_id: str) -> bool:
+    """You leave this one: the bot does not try it again, also when it had put it back; Queue has it under Set aside."""
+    row = record(db, topic_id)
+    if not row or row["state"] == OVER:
+        return False
+    topic = db.get_topic_by_id(topic_id) or {}
+    if topic.get("status") == "queued" and topic.get("last_run_id") == row["run"]:
+        db.record_topic_status(topic_id, "failed", run_id=row["run"])
+    _keep(db, topic_id, {**row, "state": OVER})
+    return True
+
+
 def resting(db: Any, now: datetime | None = None) -> set[str]:
     """The queued topics that wait for another day: the queue takes them last (db.ranked_topics)."""
     now = now or datetime.now(UTC)

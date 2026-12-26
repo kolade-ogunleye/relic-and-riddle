@@ -4,8 +4,8 @@ After a run that failed the next one starts at once (recovery says what becomes 
 AUTOPILOT_STARTS_PER_DAY runs a day with the daily one. Everything is asked of the records each time (`next_start`), so
 a restart in the middle changes nothing. Nothing starts while the switch is off, everything is paused, a cap or the
 day's money is used up, a paid key has no cap, or `stopped` says that the fault is not the topic's: the same failure on
-STOP_TOPICS topics, STOP_CRASHES crashes or STOP_FAILURES failures of any words, with no finished video between them. The
-daily run goes on, one probe a day; a finished video, a new version or your tap ends the stop.
+STOP_TOPICS topics, STOP_CRASHES crashes or STOP_FAILURES failures of any words, with no finished video between them.
+The daily run goes on, one probe a day; a finished video, a new version or your tap ends the stop.
 
 A finished video needs your approval as before: nothing here, and nothing it calls, decides a review, books or posts
 (tests/test_rc98_autopilot_guard.py)."""
@@ -144,8 +144,8 @@ def finished_at(db: Any) -> datetime | None:
     (review: an older Reel that went out ended the stop). One sent again counts from its run's start."""
     with db._conn() as conn:
         row = conn.execute(
-            "SELECT MAX(CASE WHEN COALESCE(a.revision, 0) = 0 THEN a.created_at ELSE r.created_at END) FROM approvals a "
-            "JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep-dive'").fetchone()
+            "SELECT MAX(CASE WHEN COALESCE(a.revision, 0) = 0 THEN a.created_at ELSE r.created_at END) "
+            "FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep-dive'").fetchone()
     return recovery._at(row[0])
 
 
@@ -209,8 +209,8 @@ def say_stopped(db: Any, notify: Callable[..., Any], stop: dict[str, str] | None
         return
     notifications.say(
         notify, "⛔ <b>No extra run starts</b>\n\n" + html.escape(stop["why"]) + "\n\nThe topics are probably not the "
-        "problem. The daily run goes on; a finished video or the next version ends this, or you do. Booked Reels go out "
-        "as planned.",
+        "problem. The daily run goes on; a finished video or the next version ends this, or you do. "
+        "Booked Reels go out as planned.",
         group="needs", section="needs", key=STOP_KEY, matter=stop["matter"], run=stop["run"] or None,
         actions=[{"text": "▶️ Start again", "callback_data": "v2.selfgo:"}] + (
             [{"text": "Details", "callback_data": f"chist:{db.run_key(stop['run'])}"}] if stop["run"] else []))
@@ -249,7 +249,7 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
     if (until := recovery._at(log_.get("until"))) and until > now:
         return None, log_.get("why") or "it waits"
     runs = today.runs_since(db, _midnight(now).timestamp())
-    if db.get_active_progress() or any(r["status"] in today.MAKING for r in runs):   # an older process may still make it
+    if db.get_active_progress() or any(r["status"] in today.MAKING for r in runs):   # by an older process, it may be
         return None, "a run is on record as being made"
     if any(r["status"] == "cancelled" for r in runs[:1]):
         return None, "you cancelled today's run"
@@ -309,14 +309,40 @@ def line(db: Any, now: datetime | None = None) -> str:
     return f"🤖 Works by itself: {n} of {config.AUTOPILOT_STARTS_PER_DAY} runs today"
 
 
+LEAVE = "v2.selfleave"   # + topic token: you leave a failed topic
+LEAVE_SHOWN = 6
+
+
+def leave_button(topic_id: str, name: str = "") -> dict[str, str]:
+    from .telegram_images import topic_callback
+    return {"text": f"✋ Leave {name or 'this one'}", "callback_data": topic_callback(LEAVE, topic_id)}
+
+
+def leave(db: Any, ref: str) -> str:
+    """Your tap on it, in one line for the page."""
+    from .db import short_title
+    from .telegram_images import topic_ref
+    topic = next((t for t in db.list_all_topics() if topic_ref(t["id"]) == ref.strip()), None)
+    if topic is None or not recovery.leave(db, topic["id"]):
+        return "Nothing to leave: the bot does not try that topic again."
+    return f"✋ {html.escape(short_title(topic['title']))} is left alone. Queue has it under Set aside."
+
+
+def _tried_again(db: Any) -> list[tuple[str, str]]:
+    """(topic, its short name) of those the bot tries again by itself."""
+    from .db import short_title
+    return [(tid, short_title((db.get_topic_by_id(tid) or {}).get("title") or tid))
+            for tid, row in recovery.records(db).items() if recovery.words(db, tid, row)]
+
+
 def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[str, str]]]]:
     now, on = now or datetime.now(UTC), switched_on(db)
     lines = ["🤖 <b>Work by itself</b>", "", f"Now: <b>{'on' if on else 'off'}</b>", "",
              f"After a run that failed the next topic starts at once, at most {config.AUTOPILOT_STARTS_PER_DAY} runs a "
              "day. A topic that failed is tried again by itself: the next day, with more pictures, or after the next "
              "version.",
-             "", f"Limit: ${config.AUTOPILOT_DAY_USD:g} a day for everything, ${config.AUTOPILOT_NO_VIDEO_USD:g} while the "
-             f"day has no video; today ${day_spend(db, now):.2f}.",
+             "", f"Limit: ${config.AUTOPILOT_DAY_USD:g} a day for everything, "
+             f"${config.AUTOPILOT_NO_VIDEO_USD:g} while the day has no video; today ${day_spend(db, now):.2f}.",
              "You approve every video, as before. ⏸ Pause stops this too."]
     if on and active(db):
         from . import day_worker
@@ -329,4 +355,11 @@ def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[st
     rows = [[{"text": "Turn it off" if on else "Turn it on", "callback_data": f"v2.selfset:{'off' if on else 'on'}"}]]
     if stop:
         rows.insert(0, [{"text": "▶️ Start again", "callback_data": "v2.selfgo:"}])
+    if on and active(db) and (again := _tried_again(db)):
+        lines += ["", "<b>Tried again by itself</b>"] + [
+            f"• {html.escape(name)}: {recovery.words(db, tid)}" for tid, name in again[:LEAVE_SHOWN]]
+        if len(again) > LEAVE_SHOWN:
+            lines.append(f"<i>and {len(again) - LEAVE_SHOWN} more</i>")
+        from .db import name_within
+        rows += [[leave_button(tid, name_within(name, 18))] for tid, name in again[:LEAVE_SHOWN]]
     return "\n".join(lines), rows

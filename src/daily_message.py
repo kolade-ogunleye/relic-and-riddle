@@ -13,8 +13,9 @@ from . import autopilot, recovery
 
 log = logging.getLogger(__name__)
 
-KEY = "daily-message"
+KEY = "daily-message"   # and when it was last sent
 SHOWN = 4   # lines of each part; the page its button opens has them all
+BEGUN_WITHIN = timedelta(hours=48)   # a run that began longer ago is no news, whatever became of it since
 STUCK_DAYS = 7   # a topic that is yours to decide on is named this long, then Queue alone has it
 ENDED = {"pending_approval": "waits for you", "approved": "approved", "scheduled": "booked", "publishing": "going out",
          "published": "went out", "publish_unknown": "sent; look at Posting", "rejected": "you rejected it",
@@ -38,11 +39,14 @@ def _name(db: Any, topic_id: str) -> str:
     return html.escape(short_title(str(topic.get("title") or topic_id)))
 
 
-def made(db: Any, now: datetime) -> list[str]:
-    """The runs of the last day, the newest first; several failures of one topic are one line."""
-    since, out, seen = (now - timedelta(days=1)).astimezone(UTC).isoformat(), [], set()
-    for run in db.list_recent_runs(limit=30):
-        if str(run.get("created_at") or "") < since or run.get("content_format") == "deep-dive":
+def made(db: Any, now: datetime, since: datetime | None = None) -> list[str]:
+    """What became of the runs since the last message, the newest first (a run still being made at 08:00 is told the
+    next day); several failures of one topic are one line."""
+    from_, out, seen = since or now - timedelta(days=1), [], set()
+    for run in db.list_recent_runs(limit=40):
+        begun, last = recovery._at(run.get("created_at")), recovery._at(run.get("updated_at"))
+        if run.get("content_format") == "deep-dive" or not begun or not last or last < from_ or (
+                now - begun > BEGUN_WITHIN):
             continue
         tid, status = str(run.get("topic_id") or ""), str(run.get("status"))
         if (tid, status) in seen:
@@ -74,7 +78,8 @@ def stuck(db: Any, now: datetime) -> list[str]:
         (own if said else yours).append(line + (said or "Set aside after several tries: yours, on Queue."))
     out = yours + own
     if stop := autopilot.stopped(db, now):
-        out.insert(0, f"No run starts. {html.escape(stop['why'])} A new version or your tap starts them again.")
+        out.insert(0, f"Only the daily run starts. {html.escape(stop['why'])} A finished video, the next version or "
+                      "your tap ends this.")
     elif why := autopilot.uncapped():
         out.insert(0, f"Only the daily run starts by itself: {html.escape(why)}.")
     return out
@@ -93,14 +98,14 @@ def _next(db: Any, now: datetime) -> list[str]:
             f"💵 ${yesterday:.2f} yesterday, ${spent:.2f} this month"]
 
 
-def text(db: Any, now: datetime | None = None) -> str:
+def text(db: Any, now: datetime | None = None, since: datetime | None = None) -> str:
     now = now or datetime.now(UTC)
     from .control import is_paused
     from .local_time import show
     lines = [f"☀️ <b>{show(now.timestamp(), '%A %d %b')}</b>"]
     if is_paused(db):
         lines += ["", "⏸ Everything is paused."]
-    lines += ["", *_part("Made since yesterday", made(db, now) or ["nothing"])]
+    lines += ["", *_part("Made since yesterday", made(db, now, since) or ["nothing"])]
     open_ = waits(db)
     lines += ["", *_part(f"Waits for you: {len(open_)}", open_)] if open_ else ["", "<b>Waits for you:</b> nothing"]
     if held := stuck(db, now):
@@ -114,16 +119,16 @@ def send(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> bo
     now = now or datetime.now(UTC)
     if not autopilot.active(db):
         return False
-    day = autopilot._midnight(now).date().isoformat()
-    if db.get_setting(KEY) == day:
+    last = recovery._at(db.get_setting(KEY))
+    if last and last >= autopilot._midnight(now):
         return False
     try:
-        said = text(db, now)
+        said = text(db, now, last)
         buttons = ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if waits(db) else []) + [
             {"text": "📋 Queue", "callback_data": "qrefresh:"}, {"text": "📊 Status", "callback_data": "cstat:"}]
-        notifications.say(notify, said, group="info", section="info", key=KEY, replace=True, matter=day,
+        notifications.say(notify, said, group="info", section="info", key=KEY, replace=True, matter=now.isoformat(),
                           actions=buttons)
-        db.set_setting(KEY, day)
+        db.set_setting(KEY, now.isoformat())
         return True
     except Exception as e:  # noqa: BLE001 - tomorrow says it
         log.exception("The day's message was not sent: %s", e)

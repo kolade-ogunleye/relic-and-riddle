@@ -4772,13 +4772,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
-        if command in ("v2.self", "v2.selfset", "v2.selfgo"):   # rc98: work by itself, its switch, and on after a stop
+        if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave"):   # rc98: work by itself
             from . import autopilot
             if command == "v2.selfset" and args.strip() in ("on", "off"):
                 autopilot.switch(db, args.strip() == "on")
             elif command == "v2.selfgo":
                 autopilot.go_on(db)
+            said = autopilot.leave(db, args) if command == "v2.selfleave" else ""
             text, buttons = autopilot.screen(db)
+            text = f"{said}\n\n{text}" if said else text
             return text, buttons + [[HOME]]
         if command.startswith("v2.time"):   # rc93: a post at your own day and time (src/own_time.py)
             from .own_time import answer

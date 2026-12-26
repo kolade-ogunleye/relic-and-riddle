@@ -149,7 +149,8 @@ def test_a_start_that_cannot_be_counted_is_none_and_the_daily_run_goes_on(play, 
 
 
 def test_a_day_without_a_video_stays_cheap(play):
-    sim = play(BUG_TWO, outcome=lambda t, d, s: week.BUG.format(n=int(t[1:])) if d == 0 else "", failure_usd=1.9, days=2)
+    sim = play(BUG_TWO, outcome=lambda t, d, s: week.BUG.format(n=int(t[1:])) if d == 0 else "", days=2,
+               failure_usd=1.9)
     assert sim.starts()[0] == 2 and sim.cost()[0] <= 5   # $1.90 each: a third would pass $5
 
 

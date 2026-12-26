@@ -239,6 +239,23 @@ def test_the_words_of_a_failure_say_what_the_bot_does(db, world):
     assert topic_disposition(db, run) == "The topic is set aside: restore it from Queue."
 
 
+def test_a_topic_you_leave_is_not_tried_again(db, world):
+    from src.control import make_command_handler
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "")
+    recovery.note(db, fail(db, SCRIPT), NOW)
+    recovery.note(db, fail(db, SCRIPT, "02_topic"), NOW)
+    text, buttons = handler("v2.self", "")
+    taps = [b["callback_data"] for row in buttons for b in row if b["callback_data"].startswith("v2.selfleave:")]
+    assert len(taps) == 2 and "Tried again by itself" in text
+    recovery.due_again(db, NOW + timedelta(days=1))   # one is back in the queue already
+    for tap in taps:
+        text, _ = handler(*tap.split(":", 1))
+        assert "is left alone" in text
+    assert status(db) == status(db, "02_topic") == "failed"
+    assert recovery.due_again(db, NOW + timedelta(days=30)) == [] and "Tried again" not in text
+    assert "Nothing to leave" in handler(*taps[0].split(":", 1))[0]
+
+
 def test_a_damaged_record_stops_nothing(db, world):
     db.set_setting("retry:01_topic", "{broken")
     db.set_setting(autopilot.LOG, "[]")

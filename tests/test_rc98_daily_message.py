@@ -62,7 +62,9 @@ def test_a_paused_day_and_a_stop_are_said(world):
         run(world, tid, "failed", SCRIPT, NOW - timedelta(hours=2, minutes=n), "failed")
     world.set_setting(PAUSED_KEY, "true")
     said = plain(daily_message.text(world, NOW))
-    assert "Everything is paused." in said and "No run starts. The same failure on 3 topics" in said
+    assert "Everything is paused." in said
+    assert "Only the daily run starts. 3 topics stopped at the same check." in said
+    assert "graphic" not in said and "RuntimeError" not in said
 
 
 def test_a_topic_left_to_you_is_named_first_and_for_a_week(world):
@@ -87,6 +89,30 @@ def test_a_full_day_fits_a_screen(world):
         run(world, tid, ("failed", "rejected", "published", "regenerate")[n % 4], SCRIPT, NOW - timedelta(minutes=n))
     said = plain(daily_message.text(world, NOW))
     assert len(said) < 1100 and len(said.splitlines()) <= 26 and "more" in said
+
+
+def test_a_run_that_ended_after_the_last_message_is_told_the_next_day(world):
+    # review, 7: Monday's 07:00 run was still being made at Monday's 08:00 message, and failed at 08:20
+    name = run(world, "01_topic", "failed", SCRIPT, NOW - timedelta(hours=25), "failed")
+    with world._conn() as conn:
+        conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?", (
+            (NOW - timedelta(hours=23, minutes=40)).isoformat(), name))
+    old = run(world, "02_topic", "published", None, NOW - timedelta(days=5), "published")
+    with world._conn() as conn:
+        conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?", (NOW.isoformat(), old))
+    world.set_setting(daily_message.KEY, (NOW - timedelta(days=1)).isoformat())
+    said = []
+    assert daily_message.send(world, lambda text, **k: said.append(plain(text)), NOW)
+    assert "Topic 1: stopped" in said[0] and "Topic 2" not in said[0]
+
+
+def test_no_raw_words_or_ids_reach_the_message(world):
+    for n, tid in enumerate(("01_topic", "02_topic", "03_topic")):
+        run(world, tid, "failed", f"FactStarvedTopicError: Topic '{tid}' yielded only 4 verified facts (8 required)",
+            NOW - timedelta(minutes=n), "fact_starved")
+        recovery.note(world, world.get_topic_by_id(tid)["last_run_id"], NOW)
+    said = plain(daily_message.text(world, NOW))
+    assert "_topic" not in said and "Error" not in said and said.count("too few facts") >= 3
 
 
 def test_it_comes_once_a_day_silently_and_replaces_the_last(world):

@@ -22,8 +22,8 @@ from . import autopilot, config, recovery
 log = logging.getLogger(__name__)
 
 JOB = "the day worker"   # its lease: the release deployer waits for the step (scripts/release_gate.py)
-DAY = "day-worker"       # {"day", "searches", "sheets", "usd", "looked": [ids], "searched": {id: n}, "sheeted": [ids], "last",
-#                          "over"}
+DAY = "day-worker"       # {"day", "searches", "sheets", "usd", "looked": [ids], "searched": {id: n}, "sheeted": [ids],
+#                          "last", "over"}
 MARGIN = timedelta(minutes=30)   # kept free before the daily run and the nightly pass
 ROOM_USD = 0.5   # left under the day's limit for everything
 TIMES = 2        # a topic whose search was cut short is asked for once more the same day

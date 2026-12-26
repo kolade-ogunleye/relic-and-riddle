@@ -78,7 +78,7 @@ def test_a_track_and_a_post_are_named(named, monkeypatch):
         post = conn.execute(f"INSERT INTO scheduled_posts ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                             tuple(row.values())).lastrowid
     whole = job_names.subject(named.db, f"fbtextset:{post}@2 my new words")[0]
-    assert whole.startswith(f"{named.db.run_name('r1')} · Facebook · ") and "my new words" not in whole
+    assert re.fullmatch(rf"{re.escape(named.db.run_name('r1'))} · Facebook · \w{{3}} \d\d:\d\d [A-Z]{{3}}", whole)
 
 
 @pytest.mark.parametrize("resource", ["fetchimages:nobody_knows_this", "fetchimages:~0123456789abcdef0123",
@@ -211,7 +211,10 @@ def test_a_fetch_that_was_cut_short_says_what_the_set_has(named, monkeypatch, tm
     monkeypatch.setattr(telegram_images, "_image_queries", lambda: {named.topic: {"queries": ["x"], "keywords": ["x"]}})
     monkeypatch.setattr(commons, "search_rest_seconds", lambda *a: 600)
     monkeypatch.setattr(topic_intake, "pictures", lambda *a: topic_intake.Intake(topic_intake.SHORT, 7, 9, "x"))
-    for night, more in ((None, False), (datetime.now(UTC), True)):
+    now = datetime.now(UTC)
+    for night, due, more in ((None, now, False), (now, now, True), (now, now + timedelta(days=20), False),
+                             (now, None, False)):
+        monkeypatch.setattr(topic_intake, "search_from", lambda seen, credits, due=due: due)
         monkeypatch.setattr(today, "due_time", lambda db, now, night=night: night)
         with pytest.raises(NotNow) as said:
             telegram_images.fetch_images(named.db, tmp_path / "assets", named.ref)
@@ -226,3 +229,73 @@ def test_a_job_about_nobody_keeps_its_title_on_its_cancel_button(named, monkeypa
     named.say("/accounts")
     named.say("/jobs")
     assert "✖ Cancel Checking accounts" in _buttons(named)
+
+
+# ------------------------------------------------------------------ the cards that said what, and not whom
+def test_the_ideas_page_names_the_idea_that_is_checked(named, monkeypatch):
+    from src import idea_pool, ideas
+    monkeypatch.setattr(ideas, "_running", lambda db: "18:03 ABT")
+    seen = []
+    monkeypatch.setattr(idea_pool, "_prove", lambda db, *a: seen.append(ideas.home(db)[0]) or ("later", "x"))
+    idea_pool.prove(named.db, {"title": "Amber <Kettle>"})
+    assert "Ideas are being checked since 18:03 ABT, now <b>Amber &lt;Kettle&gt;</b>: Jobs can stop it" in seen[0]
+    assert "since 18:03 ABT: Jobs" in ideas.home(named.db)[0]  # between two: none is named
+
+
+def test_a_posting_error_names_its_post(named):
+    import main
+    from types import SimpleNamespace
+    said = []
+    bot = SimpleNamespace(notify=lambda text, **k: said.append(text))
+    post = {"id": 1, "kind": "reel", "run_id": "r1", "due_at": "2026-12-27T00:00:00+00:00"}
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db = SimpleNamespace(db_path=named.db.db_path)
+
+    def pass_(now=None):
+        coordinator._posting_now = post
+        raise RuntimeError("the disk is full")
+    coordinator._post_due = pass_
+    with pytest.raises(RuntimeError) as error:
+        coordinator.post_due()
+    main.say_posting_error(named.db, bot, error.value)
+    assert re.match(rf"⚠️ Scheduled posting hit an error at {re.escape(named.db.run_name('r1'))} · Reel · \w{{3}} "
+                    r"\d\d:\d\d [A-Z]{3}: the disk is full\n", said[0]), said
+    assert coordinator._posting_now is None
+    main.say_posting_error(named.db, bot, RuntimeError("the network is down"))
+    assert said[1].startswith("⚠️ Scheduled posting hit an error: the network is down")
+
+
+def test_the_run_under_way_and_the_next_topic_are_named(named, monkeypatch):
+    import main
+    from src import control
+    assert main._run_under_way(named.db) == ""
+    with named.db._conn() as conn:
+        conn.execute("UPDATE runs SET status = 'producing' WHERE run_id = 'r1'")
+    assert main._run_under_way(named.db) == f": {named.db.run_name('r1')} · run #{named.key}"
+    monkeypatch.setattr(control, "next_made", lambda db: ({"title": TITLE}, None))
+    assert html.unescape(main._next_in_queue(named.db)) == " Next in the queue: Nefertiti's Bust."
+    monkeypatch.setattr(control, "next_made", lambda db: (None, None))
+    assert main._next_in_queue(named.db) == "" == main._next_in_queue(None)
+
+
+@pytest.mark.parametrize("typed", ["/photos 2 fetch", "/footage 2 find", "/photos subject 2 Labyrinth of Hawara"])
+def test_a_typed_number_is_the_topic_it_named_then(named, monkeypatch, typed):
+    """The list is renumbered while the job waits: the job stays with the topic you meant."""
+    later = _Later()
+    monkeypatch.setattr(named.bot, "_background", lambda: later)
+    named.say(typed)
+    topics = named.db.list_all_topics()
+    monkeypatch.setattr(type(named.db), "list_all_topics", lambda self: topics[1:] + topics[:1])
+    later.runs[0]()
+    [args] = [a for c, a in named.ran if c in ("fetchimages", "filmfind", "photosubject")]
+    assert telegram_images.topic_for(named.db, args.split()[0], check_producing=False)["id"] == named.topic
+
+
+def test_a_media_caption_names_a_topic_only_for_pictures_and_clips(named, monkeypatch):
+    later = _Later()
+    monkeypatch.setattr(named.bot, "_background", lambda: later)
+    for n, (caption, about) in enumerate({"/photos 2 | source: x": f"{TITLE} · #2", "/footage 2": f"{TITLE} · #2",
+                                          "/issue 2 pins are missing": None, "2 pins": None}.items()):
+        named.bot._submit_update({"update_id": n, "message": {"caption": caption}}, None)
+        job = next(j for j, _ in named.bot.jobs.active.values() if j["resource"] == f"telegram-upload:{n}")
+        assert job.get("subject") == about

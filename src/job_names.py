@@ -76,7 +76,7 @@ def _post(db: Any, ref: str) -> tuple[str, str]:
 
     row = dict(row)
     name = db.run_name(row["run_id"]) if row.get("run_id") else ""
-    when = show(row["due_at"], "%a %H:%M") if row.get("due_at") else ""
+    when = show(row["due_at"], "%a %H:%M %Z") if row.get("due_at") else ""
     return " · ".join(x for x in (name, "Facebook", when) if x), name
 
 

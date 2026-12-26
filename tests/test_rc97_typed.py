@@ -163,16 +163,25 @@ def test_a_command_of_another_bot_is_left_alone(rig, monkeypatch):
     assert _standing(rig, number := rig.say("/pause@someone_bot")) == [number]
 
 
-def test_a_command_in_a_caption_leaves_with_its_picture_and_is_given_back(rig, monkeypatch):
+def test_a_picture_with_a_refused_caption_stays_until_it_was_taken(rig, monkeypatch):
+    """It is the operator's own picture, not a text command: it stays, and the answer says what was wrong."""
     monkeypatch.setattr(rig.bot, "download_image", lambda item: b"jpeg")
     typed = "/photos nowhere | source: https://example.org/a | licence: CC0"
     photo = {"photo": [{"file_id": "p"}]}
-    first = rig.say("", **photo, caption=typed)
-    assert _standing(rig, first) == [] and _back(rig, typed)
+    refused = rig.say("", **photo, caption=typed)
+    assert "Image upload failed" in _said(rig) and _back(rig, typed)
     unknown = rig.say("", **photo, caption="/foto of the dome")
-    assert _standing(rig, unknown) == [] and _back(rig, "/foto of the dome")
-    words = rig.say("", **photo, caption="the dome from the north")
-    assert _standing(rig, words) == [words]
+    assert _back(rig, "/foto of the dome")
+    clip = rig.say("", video={"file_id": "v", "file_size": 10}, caption="/clip of the dome")
+    assert _back(rig, "/clip of the dome")
+    album = [rig.say("", **photo, caption=typed, media_group_id="g"), rig.say("", **photo, media_group_id="g")]
+    late = rig.say("", **photo, caption=typed, date=int(time.time()) - 90000)
+    kept = [refused, unknown, clip, album[0], late]
+    assert _standing(rig, *kept, album[1]) == kept == rig.bot.words_left()   # the album's bare picture: as before
+    monkeypatch.setattr(telegram_images, "add_image", lambda *a: "topic-1")
+    whole = typed.replace("| licence", "| author: A | licence_url: https://x.org/l | licence")
+    taken = rig.say("", **photo, caption=whole)
+    assert _standing(rig, taken) == [] and _standing(rig, *kept) == kept
 
 
 def test_a_deletion_that_did_not_get_through_is_asked_again(rig, monkeypatch):
@@ -206,36 +215,53 @@ def test_a_command_leaves_when_its_job_begins_and_a_restart_gives_it_back(rig, m
     assert all(_back(rig, t) for t in typed)
 
 
-def test_the_first_start_takes_the_commands_an_older_version_left(rig, monkeypatch):
-    texts = {901: "/photos 1 fetch", 902: "my own words", 903: "/requeu 27", 904: "/add The Lost Labyrinth",
-             905: "/old"}
-    for mid, text in texts.items():
-        rig.fake.messages[mid] = {"text": text}
-    rig.db.set_setting("command-refused", json.dumps({"903": "requeu 27"}))
-    rig.db.set_setting("commands-asked", json.dumps({"904": "/add The Lost Labyrinth"}))
-    rig.db.set_setting(rig.bot.WORDS, "[901, 902, 905, 906]")
-    real = rig.bot._api
-
-    def api(method, timeout=30, **k):
-        if method == "forwardMessage":
-            asked = k["data"]["message_id"]
-            assert k["data"]["disable_notification"] == "true"
-            if asked not in rig.fake.messages:
-                raise RuntimeError("Telegram forwardMessage failed: HTTP 400 message to forward not found")
-            sent = real("sendMessage", data={"chat_id": 100, "text": texts[asked]})
-            return {**sent, "text": texts[asked]}
-        if method == "deleteMessage" and int(k["data"]["message_id"]) == 905:
-            raise RuntimeError("Telegram deleteMessage failed: HTTP 400 message can't be deleted for everyone")
-        return real(method, timeout, **k)
-    monkeypatch.setattr(rig.bot, "_api", api)
-    before = set(rig.fake.messages)
+def test_the_first_start_takes_the_commands_whose_text_is_known(rig, monkeypatch):
+    for mid in (901, 902, 903, 904, 905):
+        rig.fake.messages[mid] = {"text": "x"}
+    rig.db.set_setting("command-refused", json.dumps({"903": "photosubject 1 Labyrinth of Hawara"}))
+    rig.db.set_setting("commands-asked", json.dumps({"904": "/add The Lost Labyrinth", "905": "/accounts"}))
+    rig.db.set_setting(rig.bot.WORDS, "[901, 902]")            # only numbers: they may be the operator's own words
     rig.bot._clear_commands_of_before()
-    assert _standing(rig, *texts) == [902, 905]                # 905: Telegram no longer allows it, and it is let go
-    assert rig.bot.words_left() == [902, 906] and set(rig.fake.messages) <= before   # no copy is left
-    assert _back(rig, "/add The Lost Labyrinth")               # its job was cut off
+    assert _standing(rig, 901, 902, 903, 904, 905) == [901, 902] == rig.bot.words_left()
+    assert _back(rig, "/photos subject 1 Labyrinth of Hawara") and _back(rig, "/add The Lost Labyrinth")
+    assert "/accounts" not in _said(rig) and "forwardMessage" not in [m for m, _ in rig.fake.calls]
     calls = len(rig.fake.calls)
     rig.bot._clear_commands_of_before()
     assert len(rig.fake.calls) == calls                        # once
+
+
+@pytest.mark.parametrize("typed", ["/issue The label covers the pin in scene three", "/requeu 27 long words",
+                                   "/photos 999", "/queue bump 999", "/photos nowhere upload"])
+def test_an_answer_telegram_took_in_no_way_is_on_the_card(rig, monkeypatch, typed):
+    real = rig.bot._api
+
+    def api(method, *a, **k):
+        if method.startswith(("editMessage", "send")) and method != "sendChatAction":
+            raise RuntimeError(f"Telegram {method} failed: HTTP 400 Bad Request: can't parse")
+        return real(method, *a, **k)
+    monkeypatch.setattr(rig.bot, "_api", api)
+    rig.broken = typed.startswith("/issue")
+    number = rig.say(typed)
+    card = " ".join(i["body"] for i in notes.open_items(rig.db))
+    assert _standing(rig, number) == [] and f"<code>{typed}</code>" in html.unescape(card)
+
+
+def test_the_answer_comes_before_the_message_goes(rig, monkeypatch):
+    order = []
+    shown, gone = rig.bot.show_dashboard, rig.bot._delete_soon
+    monkeypatch.setattr(rig.bot, "show_dashboard", lambda *a, **k: order.append("answer") or shown(*a, **k))
+    monkeypatch.setattr(rig.bot, "_delete_soon", lambda mid: order.append(mid) or gone(mid))
+    number = rig.say("/requeu 27")
+    assert order.index("answer") < order.index(number)
+
+
+def test_an_edit_that_was_not_taken_never_reads_as_done(rig):
+    from src import control
+    for said in ("Titles are at most 60 characters (this one is 72).", "Nothing to change.", "✅ Title updated."):
+        handler = control.make_command_handler(rig.db, lambda: None, lambda *a, **k: "",
+                                               run_actions={"edit": lambda run, changes, said=said, **k: said})
+        reply = handler("edittext", f"{rig.key} title: {'x' * 72}")
+        assert reply == said and rig.bot._refuses("edittext", "x", reply) != said.startswith("✅")
 
 
 def test_what_was_sent_while_the_bot_was_off_is_named_each_and_no_title_is_lost(rig):

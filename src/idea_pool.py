@@ -762,7 +762,24 @@ def _count(db: Any, **more: int) -> None:
     _change(db, COST_KEY, {}, change)
 
 
+_BEING_CHECKED: list[str] = []   # the title of the idea this process checks now
+
+
+def being_checked() -> str:
+    """Which idea is checked at this moment, "" while none is (a search, or between two)."""
+    return next(iter(_BEING_CHECKED[-1:]), "")
+
+
 def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: bool = False) -> tuple[str, str]:
+    """_prove, while the pages can say which idea it is about."""
+    _BEING_CHECKED.append(str(idea["title"]))
+    try:
+        return _prove(db, idea, clock, by_itself)
+    finally:
+        _BEING_CHECKED.pop()
+
+
+def _prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: bool = False) -> tuple[str, str]:
     """Takes one idea as far as it goes now: ("ready", "decide" or "short", ""), ("dropped", why), ("aside", why:
     too few pictures) or ("later", why: no verdict). Stop, a spent cap, a cancelled job and a missing second model go
     on to the caller; the step it stood at is kept."""

@@ -1209,7 +1209,7 @@ _REFUSED_WORDS = re.compile(
     r"moved|cancelled|changed|saved|sent|booked|removed|made|done|applied)\b"
     r"|unknown\b|no longer\b|does not exist|is not valid|there is no\b|can(?:no|')t\b|could ?n[o']t\b"
     r"|only works? while|works while|need the bot"
-    r"|usage:|already (queued|running|in progress)|no unqueued)", re.IGNORECASE)
+    r"|usage:|at most \d|already (queued|running|in progress)|no unqueued)", re.IGNORECASE)
 
 
 def reads_refused(said: Any, prose: bool = False) -> bool:

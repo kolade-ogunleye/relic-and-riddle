@@ -221,12 +221,14 @@ def fetch_images(db, assets_dir, ref):
             """What the set has now, and who goes on (rc97: "What was found is kept" said neither how much nor whether
             anything is left to do)."""
             import time
+            from datetime import UTC, datetime, timedelta
 
             from . import today, topic_intake
             seen = topic_intake.pictures(topic["id"], Path(assets_dir))
             said = f" It has {seen.have} usable picture{'s' * (seen.have != 1)}, {seen.need} are needed."
+            due = topic_intake.search_from(seen, load_credits(Path(assets_dir) / topic["id"]))
             if (topic.get("status") == "queued" and today.due_time(db, time.time()) is not None
-                    and topic_intake.search_from(seen, load_credits(Path(assets_dir) / topic["id"])) is not None):
+                    and due is not None and due <= datetime.now(UTC) + timedelta(days=1)):
                 said += " The nights look for more by themselves."
             return said
 

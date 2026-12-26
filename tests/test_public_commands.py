@@ -20,7 +20,9 @@ def test_typed_panels_are_public_commands(db):
     from src.telegram_commands import ALIASES
     public = {entry["command"] for entry in menu()}
     assert {"produce", "posts", "reviews", "queue", "render", "status", "help"} <= public
-    assert ALIASES == {"start": "dashboard"}          # the older names are removed, not half-kept (operator, 2026-10-25)
+    # the older names are removed, not half-kept (operator, 2026-10-25); the others are the pages' names of today, which
+    # a test of its own types (tests/test_rc94_walk.py)
+    assert ALIASES["start"] == ALIASES["home"] == "dashboard" and not {"run", "bump", "drop_topic", "swap"} & set(ALIASES)
     h = make_command_handler(db, lambda: None, lambda: "")
     for command in ("posts", "reviews", "history"):
         reply = h(command, "")

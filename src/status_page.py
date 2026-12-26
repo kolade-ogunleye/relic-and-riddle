@@ -8,12 +8,16 @@ from __future__ import annotations
 import html
 import logging
 import sqlite3
+import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from . import config, today
 
 log = logging.getLogger(__name__)
+NOT_ASKED: Any = object()
 SHOWN = 5  # wrong things named; the pinned card has every one
 
 
@@ -34,6 +38,40 @@ def _accounts(db) -> str:
     names = {"facebook": "Facebook", "instagram": "Instagram", "youtube": "YouTube"}
     on = [names.get(n, str(n)) for n in (res.get("upload_post") or {}).get("connected", [])]
     return "✅ " + html.escape(", ".join(on) or "Instagram and Facebook")
+
+
+VOICE_FRESH = 600.0  # the voice services are asked again after this; Status shows what they last said until then
+VOICE_PATIENCE = 2.5  # ... and waits this long for a first answer (one took up to 20 seconds, on every tap)
+_said: dict[Any, tuple[float, list[str]]] = {}  # the reader of the quota -> (when, the voice's faults)
+_asking: dict[Any, threading.Thread] = {}
+_voice_lock = threading.Lock()
+
+
+def voice(fetch: Callable[[], Any]) -> list[str] | None:
+    """The voice's faults as they were last heard, at most VOICE_FRESH old (twice that while it asks again); None while
+    the first answer is still awaited."""
+
+    def ask() -> None:
+        try:
+            quota = fetch()
+        except Exception as e:  # noqa: BLE001 - as no answer: the other service says what it can
+            log.debug("The voice quota was not read: %s", e)
+            quota = None
+        _said[fetch] = (time.monotonic(), _voice(quota))
+
+    at, lines = _said.get(fetch, (float("-inf"), None))
+    age = time.monotonic() - at
+    if age < VOICE_FRESH:
+        return lines
+    with _voice_lock:
+        asking = _asking.get(fetch)
+        if asking is None or not asking.is_alive():
+            asking = _asking[fetch] = threading.Thread(target=ask, name="voice-asked", daemon=True)
+            asking.start()
+    if age >= 2 * VOICE_FRESH:
+        asking.join(VOICE_PATIENCE)
+        return _said[fetch][1] if fetch in _said and time.monotonic() - _said[fetch][0] < VOICE_FRESH else None
+    return lines
 
 
 def _voice(quota) -> list[str]:
@@ -94,13 +132,15 @@ def _version() -> str:
     return said[:1].upper() + said[1:]
 
 
-def text(db, quota=None) -> str:
+def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
+    """`voice`: its faults as voice() knows them (None: still being asked); without it they are looked up now."""
     from . import backup_health, provider_status, storage
     from .control import agent_line, wrong_lines
     from .home_page import making
 
-    voice = _voice(quota)
-    wrong = wrong_lines(db) + voice
+    if voice is NOT_ASKED:
+        voice = _voice(quota)
+    wrong = wrong_lines(db) + (voice or [])
     if low := storage.warning(db):
         wrong.append(low)
     lines = ["📊 <b>Status</b>"]
@@ -114,7 +154,11 @@ def text(db, quota=None) -> str:
     fine = [
         today.line(db) if not today.not_in_order(db) else "",
         _accounts(db),
-        "" if voice or _writing_fault(db) else "✅ Voice and writing: no fault known",
+        ""
+        if voice or _writing_fault(db)
+        else "⏳ Voice: being asked"
+        if voice is None
+        else "✅ Voice and writing: no fault known",
         _disk(db),
     ]
     quiet = [*provider_status.quiet_lines(), backup_health.quiet_line()]

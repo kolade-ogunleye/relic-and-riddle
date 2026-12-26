@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import re
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -35,12 +36,11 @@ KINDS_OF_PLACE = {"city", "town", "gallery"}  # "Underground City of Derinkuyu" 
 
 
 def on_button(topic: dict[str, Any], room: int) -> str:
-    """A topic's name in a button: its short title whole when that fits, else the part of it that still names the thing,
-    in whole words: what is somebody's ("Jefferson's Giant Claw": "Giant Claw"), the first of two ("Mary Anning and the
-    Seashells": "Mary Anning"), the place when the title has it, what it is ("Unicorn Throne of Denmark":
-    "Unicorn Throne"), what
-    name_within finds, else its last words ("Roman Self-Healing Concrete":
-    "Self-Healing Concrete")."""
+    """A topic's name in a button: its short title whole when that fits, else the part of it that names the thing, in
+    whole words, or "" when no part does (a lone adjective names nothing): what is somebody's ("Jefferson's Giant
+    Claw": "Giant Claw"), the first of two ("Mary Anning and the Seashells": "Mary Anning"), the place when the title
+    has it, what it is ("Unicorn Throne of Denmark": "Unicorn Throne"), what name_within finds, else its last words,
+    two at least ("Roman Self-Healing Concrete": "Self-Healing Concrete")."""
     from .db import short_title
 
     whole = " ".join(short_title(topic.get("title") or topic["id"]).split()).replace("’", "'")
@@ -49,23 +49,26 @@ def on_button(topic: dict[str, Any], room: int) -> str:
     place = str((topic.get("location") or {}).get("name") or "")
     of, _, _ = whole.rpartition(" of ")
     found = name(topic, room)
+    both = re.split(r" and | & ", whole)[0]
     parts = [
         whole.partition("'s ")[2],
-        re.split(r", | and | & ", whole)[0] if re.search(r", | and | & ", whole) else "",
+        whole.partition(", ")[0],  # "Joyeuse, the Sword of Charlemagne"
+        both if " " in both else "",  # not "Natural" of "Natural and Cultural Heritage"
         place if place and place.casefold() in whole.casefold() else "",
         of if " " in of and of.split()[-1].casefold() not in KINDS_OF_PLACE else "",
-        "" if found.endswith("…") else found,
+        "" if found.endswith("…") or "'s " in whole else found,  # never "Youth" of "Florida's Fountain of Youth"
     ]
     words = whole.split()
-    parts += [" ".join(words[k:]) for k in range(1, len(words)) if words[k].casefold() not in SMALL]
-    fits = next((p for p in parts if p and len(p) <= room), "")
-    return fits or words[-1][:room]  # one word longer than a button
+    parts += [" ".join(words[k:]) for k in range(1, len(words) - 1) if words[k].casefold() not in SMALL]
+    return next((p for p in parts if p and p != whole and len(p) <= room), "")
 
 
 def make_words(verb: str, topic: dict[str, Any]) -> str:
     """ "🎬 Make Lycurgus Cup now", within a button's room; without "now" where the name then stands whole."""
     room = BUTTON_LIMIT - len(f"{verb} ")
     whole = on_button(topic, room)
+    if not whole:
+        return f"{verb} the next one now"  # its name stands in the text above
     return f"{verb} {whole} now" if len(whole) + len(" now") <= room else f"{verb} {whole}"
 
 
@@ -88,43 +91,66 @@ def summary(db, topics: list[dict[str, Any]], states, holds: dict[str, str], ass
     if not rest:
         return [head]
     waiting, steps = [states[t["id"]] for t in rest], search_steps(rest, assets_dir)
-    facts = sum(s.kind == topic_intake.FACTS for s in waiting)
-    dated = sum(s.kind == topic_intake.DATED for s in waiting)
-    yours = sum(step[0] == topic_intake.YOU for step in steps.values())
-    parts = [
-        (len(rest) - facts - dated - yours, "for pictures"),
-        (facts, "for facts"),
-        (dated, "for their day"),
-        (yours, "for your look"),
-    ]
-    said = ", ".join(f"{n} {what}" for n, what in parts if n)
+    counts = Counter(waits(db, topics, states, holds, assets_dir).values())
+    said = ", ".join(f"{counts[kind]} {WAITS[kind]}" for kind in WAITS if counts[kind])
     return [f"{head}, {len(rest)} wait{'s' if len(rest) == 1 else ''}: {said}", night(db, waiting, steps, free)]
 
 
-def yours(topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> list[dict[str, Any]]:
-    """The topics whose pictures wait for your look (none while the sets are counted, none on hold)."""
+# what a topic waits for, in the words of every page (summary, the buttons, Pictures)
+PICTURES, FACTS, DAY, TONIGHT, LOOK, PAGE_ = "pictures", "facts", "day", "tonight", "look", "page"
+WAITS = {
+    PICTURES: "for pictures",
+    FACTS: "for facts",
+    DAY: "for their day",
+    TONIGHT: "for tonight's look",
+    LOOK: "for your look",
+    PAGE_: "for a Wikipedia page",
+}
+YOURS = (LOOK, PAGE_)  # these wait for you
+
+
+def waits(db, topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> dict[str, str]:
+    """{topic id: what it waits for} of the topics that are neither ready nor on hold; {} while the sets are counted.
+    The one answer of Home, Queue and Pictures. Enough pictures that nobody approved wait for a look: the night's, or
+    yours where you decided on the set or this bot has no night. A subject page to confirm is a matter of its own. Too
+    few pictures are pictures, whoever chose them."""
+    from . import today
     from .control import search_steps
 
     if states is None:
-        return []
+        return {}
     rest = [t for t in topics if not states[t["id"]].ready and t["id"] not in holds]
-    steps = search_steps(rest, assets_dir)
-    return [t for t in rest if steps[t["id"]][0] == topic_intake.YOU]
+    steps, nightly = search_steps(rest, assets_dir), today.due_time(db, time.time()) is not None
+    out = {}
+    for t in rest:
+        kind = states[t["id"]].kind
+        if kind == topic_intake.APPROVE:
+            out[t["id"]] = TONIGHT if nightly and steps[t["id"]][0] == topic_intake.LOOK else LOOK
+        else:
+            out[t["id"]] = {
+                topic_intake.FACTS: FACTS,
+                topic_intake.DATED: DAY,
+                topic_intake.IDENTITY: PAGE_,
+                topic_intake.UNREADABLE: LOOK,
+            }.get(kind, PICTURES)
+    return out
 
 
-def look_button(topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> dict[str, str] | None:
-    """The way to the pictures that wait for your look: one topic's own, or the list of those that need you."""
+def look_button(topics: list[dict[str, Any]], waiting: dict[str, str]) -> dict[str, str] | None:
+    """The way to what waits for you (waits): one topic's own pictures, or the list that begins with those."""
     from .telegram_images import topic_ref
 
-    found = yours(topics, states, holds, assets_dir)
-    if not found:
-        return None
-    if len(found) > 1:
-        return {"text": "🖼 Pictures for your look", "callback_data": "cimages:"}
-    return {
-        "text": f"🖼 See {on_button(found[0], BUTTON_LIMIT - 6)}",
-        "callback_data": f"v2.pics:{topic_ref(found[0]['id'])}",
-    }
+    for kind, many, one, bare in (
+        (LOOK, "🖼 Pictures for your look", "🖼 See", "the pictures"),
+        (PAGE_, "📖 Pages to confirm", "📖 Page for", "its pictures"),
+    ):
+        found = [t for t in topics if waiting.get(t["id"]) == kind]
+        if len(found) > 1:
+            return {"text": many, "callback_data": "cimages:"}
+        if found:
+            called = on_button(found[0], BUTTON_LIMIT - len(one) - 1) or bare
+            return {"text": f"{one} {called}", "callback_data": f"v2.pics:{topic_ref(found[0]['id'])}"}
+    return None
 
 
 def night(db, waiting: list[topic_intake.Intake], steps: dict[str, tuple[str, datetime | None]], ready: int) -> str:
@@ -158,8 +184,10 @@ def verb(states, offer: dict[str, Any]) -> str:
 
 
 # ------------------------------------------------------------------ one topic, in words
-def short_state(topic_id: str, state: topic_intake.Intake | None, hold: str, busy: str | None) -> str:
-    """What a topic's line says after its name."""
+def short_state(
+    topic_id: str, state: topic_intake.Intake | None, hold: str, busy: str | None, waiting: str = ""
+) -> str:
+    """What a topic's line says after its name. `waiting`: what it waits for (waits)."""
     from .db import HOLD_OUTAGE, HOLD_REVIEW, HOLD_TIMEOUT, HOLD_WORDS
 
     if topic_id == busy:
@@ -183,7 +211,7 @@ def short_state(topic_id: str, state: topic_intake.Intake | None, hold: str, bus
     if state.kind == topic_intake.UNREADABLE:
         return "pictures unreadable"
     if state.kind == topic_intake.APPROVE:
-        return "pictures to look at"
+        return "tonight's look" if waiting == TONIGHT else "pictures to look at"
     return f"pictures {state.have} of {state.need}" if state.have else "no pictures yet"
 
 
@@ -252,9 +280,10 @@ def page(
         if left := batch_remaining(db):
             lines.append(f"{left} more start{'s' if left == 1 else ''} after it, each after your decision")
     lines += [""] if shown else []
+    waiting = waits(db, queued, states, holds, assets_dir)
     for t in shown:
         state = states.get(t["id"]) if states else None
-        said_ = short_state(t["id"], state, holds.get(t["id"], ""), busy)
+        said_ = short_state(t["id"], state, holds.get(t["id"], ""), busy, waiting.get(t["id"], ""))
         mark = "🟢 " if said_ == "ready" else ""
         first = "⬆️ " if (t.get("priority") or 0) > 0 else ""
         lines.append(f"{serial[t['id']]}. {first}{html.escape(name(t))} · {mark}{html.escape(said_)}")
@@ -269,7 +298,7 @@ def page(
     ]
     buttons += [numbers[k : k + 4] for k in range(0, len(numbers), 4)]
     buttons += pager("qpage:", number, pages)
-    if look := look_button(queued, states, holds, assets_dir) if not number else None:
+    if look := look_button(queued, waiting) if not number else None:
         buttons.append([look])
     if not busy:
         offer, _ = render_offer(db, assets_dir) if queued and not number else (None, False)
@@ -345,7 +374,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             lines.append(f"It takes about {round(seconds / 60)} minutes.")
     else:
         lines += ["", f"⏳ {html.escape(state.why or blocked)}."]
-        lines.append("It joins the ready ones by itself.")
+        lines.append(_what_helps(db, t, state, assets_dir))
     if state and state.authority:
         backed = state.authority
         backed = backed[:1].lower() + backed[1:] if backed.startswith("Backed") else backed
@@ -362,6 +391,22 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             rows.append([{"text": "🎬 Reel + 16:9 documentary", "callback_data": f"qdoc:{token}"}])
         rows.append([make])
     return "\n".join(lines), rows + [BACK]
+
+
+def _what_helps(db, topic: dict[str, Any], state: topic_intake.Intake, assets_dir) -> str:
+    """What brings a waiting topic on: nothing of yours, or what it asks of you."""
+    from .control import search_steps
+
+    waiting = waits(db, [topic], {topic["id"]: state}, {}, assets_dir).get(topic["id"])
+    if waiting == LOOK:
+        return "Look through its pictures and approve them."
+    if waiting == TONIGHT:
+        return "Tonight the bot looks through them by itself."
+    if waiting == PAGE_:
+        return "Name its Wikipedia page on its pictures' page; then its pictures are looked for."
+    if waiting == PICTURES and search_steps([topic], assets_dir)[topic["id"]][0] == topic_intake.YOU:
+        return "You decided on this set, so the nights leave it alone: find more pictures, or send your own."
+    return "It joins the ready ones by itself."
 
 
 def _usual() -> float | None:

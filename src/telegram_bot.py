@@ -90,7 +90,7 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+PANEL_ACTIONS = {"v2.figures", "ccar", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
                  "v2.idea", "v2.ideaf", "v2.ideaadd", "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.idealist",
                  "v2.idealeave", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "ptadd", "ptskip",   # rc93
                  "v2.ideago", "v2.idealimit",
@@ -143,7 +143,7 @@ EDIT_IN_PLACE = {"simpub", "rsn", "impok", "impno", "imprev"}
 
 # Plain names for jobs in /jobs and progress panels (never the internal button name).
 JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "filmfind": "Finding archive film", "mfetch": "Finding documentary music", "caccounts": "Checking accounts",
-              "ccov": "Covers", "cmusic": "Music", "cstat": "Status",
+              "ccov": "Covers", "cmusic": "Music", "cstat": "Status", "v2.figures": "All figures",
               "mreview": "Music review", "mlibrary": "Music library", "mkeep": "Keeping a track",
               "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
               "status": "Status", "accounts": "Checking accounts",
@@ -184,6 +184,8 @@ def job_parent(resource: str) -> Optional[Dict[str, str]]:
 # Names for screens a job can be started from, so its back button says where it goes.
 # The names come from telegram_ui.SCREENS, the one table of screen names (these said "Full status", "Images",
 # "Audit" and "Storyboards" after the screens were renamed: review, 2026-10-25).
+# Pages drawn in the background because they ask a service or read many files: only "Working…" stands there meanwhile
+QUIET_PAGES = {"cstat", "v2.figures", "caccounts", "ccov", "cmusic", "mlibrary", "mreview"}
 SCREEN_NAMES = {"cideas", "v2.idea", "v2.ideaf", "cprop", "cimages", "cmusic", "mfmenu", "mlibrary", "creviews",
                 "covers", "ccov", "qrefresh", "cstat", "caudit", "cimprove"}
 
@@ -1985,7 +1987,7 @@ class TelegramApprovalBot:
         return self.notify(text, buttons=buttons, record_alert=False, group="studio")
 
     def start_operator_job(self, title, work, resource="", navigation=None, late=False):
-        from .telegram_ui import SCREENS, with_nav
+        from .telegram_ui import SCREENS, TYPED_SCREENS, with_nav
         destination = [navigation if navigation is not None else self.navigation_target()]
         # Back to the screen whose button started the job; for a typed command (no panel), by what it is.
         origin = self._panel_origin.get(self._current_panel(destination[0][0])) if destination[0] else None
@@ -1997,6 +1999,11 @@ class TelegramApprovalBot:
         parent = screen_button(origin) or job_parent(resource)
         up = [[parent]] if parent else []
         def announce(job, behind=0):
+            page = (resource or "").partition(":")[0]
+            if TYPED_SCREENS.get(page, page) in QUIET_PAGES and destination[0]:   # tapped, or typed (/status)
+                # a page that takes a moment is no job of yours: nothing to stop, nothing to read
+                self.update_navigation_target(destination[0], "⏳ <b>Working…</b>", [*up, [DONE_BUTTON]])
+                return
             # U-09: Cancel job is never the first row, where the tap that started the job lands
             buttons = [[{"text": "Jobs", "callback_data": "jobs:"}],
                        [{"text": "⏹ Cancel job", "callback_data": f"jobcancel:{job['id']}"}], *up, [DONE_BUTTON]]
@@ -5748,7 +5755,7 @@ class TelegramApprovalBot:
                     if on_dashboard and (started or not clean_chat()):   # a refusal is never drawn over
                         self.show_dashboard()
                     return
-                if action in {'ccar', 'fetchimages', 'filmfind', 'caccounts', 'mfetch', 'cstat', 'ccov', 'cmusic', 'mreview', 'review', 'edittext', 'mkeep', 'mdel', 'mnext', 'mreview', 'mlibrary'}:
+                if action in {'ccar', 'fetchimages', 'filmfind', 'caccounts', 'mfetch', 'cstat', 'v2.figures', 'ccov', 'cmusic', 'mreview', 'review', 'edittext', 'mkeep', 'mdel', 'mnext', 'mreview', 'mlibrary'}:
                     refused = self._reference_refusal(command_handler, action, target)
                     if refused:   # rc86 A9: answered at once on the screen tapped; no job is started for it
                         self._answer_callback(cq['id'], 'That is no longer here')

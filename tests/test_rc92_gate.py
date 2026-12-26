@@ -556,7 +556,10 @@ def test_the_early_warning_is_at_three_topics(db):
     ready = {str(i): ti.Intake(ti.IN) for i in range(4)}
     assert control.low_queue(db, ready, {}) == ""
     ready["3"] = ti.Intake(ti.SHORT)
-    assert control.low_queue(db, ready, {"0": "held"}) == "Only 3 topics are ready to be made (1 held: Queue says why)."
+    assert control.low_queue(db, ready, {}) == "Only 3 topics are ready to be made."
+    # one on hold is not ready: Home, Queue, Ideas and this message count the same (2026-12-26)
+    assert control.low_queue(db, ready, {"0": "held"}) == (
+        "Only 2 topics are ready to be made (1 more on hold: Queue says why).")
 
 
 def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):

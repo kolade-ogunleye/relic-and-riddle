@@ -89,9 +89,10 @@ def set_allowed(db: Any, most: str) -> None:
 
 def ready_topics(db: Any) -> tuple[int, int]:
     """(the topics ready to be made, those whose record could not be read): what two a day and Keep the queue full
-    (idea_pool.fill) both count."""
+    (idea_pool.fill) both count, and Ideas says. As Home and Queue count them: one on hold cannot be made now."""
     from .topic_intake import UNREADABLE, state as intake
-    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
+    holds = db.topic_holds()
+    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and t["id"] not in holds]
     return sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
 
 

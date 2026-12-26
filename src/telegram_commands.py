@@ -45,9 +45,12 @@ GROUPS = {
     ],
 }
 
-# Telegram's own first command (sent when the chat is opened) is the Dashboard. No other aliases: the older
-# names were removed on 2026-10-25 (operator: no retired command should still be mentioned or half-work).
-ALIASES = {"start": "dashboard"}
+# Telegram's own first command (sent when the chat is opened) is the Dashboard. The older names were removed on
+# 2026-10-25 (operator: no retired command should still be mentioned or half-work). The others are the names the pages
+# carry now (2026-12-26: /posting was unknown although the page is called Posting): a test types each page's own name.
+ALIASES = {"start": "dashboard", "home": "dashboard", "pictures": "photos", "posting": "posts", "week": "posts slots",
+           "history": "reviews history", "audience": "analytics", "improvements": "improve", "storage": "v2.storage",
+           "figures": "v2.figures", "happened": "alerts", "aside": "v2.aside"}
 PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep",
                "upload": "upload", "restore": "restore", "subject": "photosubject"}
 

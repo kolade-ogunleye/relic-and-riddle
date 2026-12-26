@@ -323,7 +323,8 @@ def test_the_queue_says_what_the_others_wait_for_and_what_the_night_does(db, mon
     states = control.intakes(db, topics, assets_dir=tmp_path)
     lines = queue_page.summary(db, topics, states, {}, tmp_path)
     assert lines == [
-        "📋 <b>2 topics are ready</b>, 10 wait: 8 for pictures, 1 for facts, 1 for your look",
+        "📋 <b>2 topics are ready</b>, 10 wait: 7 for pictures, 1 for facts, 1 for tonight's look, "
+        "1 for a Wikipedia page",
         "🌙 Tonight it works on up to 9 of them",
     ]
 
@@ -861,9 +862,9 @@ def test_pictures_that_wait_for_your_look_have_their_button(db, monkeypatch, tmp
     control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
     look = {b["text"]: b["callback_data"] for b in flat(control.dashboard_text_and_buttons(db, assets_dir=tmp_path)[1])}
     assert look["🖼 See Place 4"] == "v2.pics:" + topic_ref(db.list_all_topics()[3]["id"])
-    states = control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
-    held = {db.list_all_topics()[3]["id"]: "on hold"}
-    assert queue_page.look_button(db.list_all_topics(), states, held, tmp_path) is None
+    states, topics = control.intakes(db, db.list_all_topics(), assets_dir=tmp_path), db.list_all_topics()
+    waiting = queue_page.waits(db, topics, states, {topics[3]["id"]: "on hold"}, tmp_path)
+    assert topics[3]["id"] not in waiting and queue_page.look_button(topics, waiting) is None
 
 
 def test_home_is_short_what_needs_you_and_the_next_post_first(db, live, monkeypatch, tmp_path):
@@ -1121,7 +1122,8 @@ HARD = {
     "The Underground City of Derinkuyu": "Derinkuyu now",
     "Mary Anning and the Seashells": "Mary Anning now",
     "The Liberty Bell: The Crack": "Liberty Bell now",
-    "The Woman Who Is Not Sappho": "Sappho now",
+    "The Woman Who Is Not Sappho": "the next one now",
+    "Natural and Cultural Heritage of the Ohrid region": "Ohrid region now",
 }
 
 
@@ -1136,6 +1138,8 @@ def test_a_name_on_a_button_is_whole_words_that_name_the_thing():
     for topic, words in zip(bank, made, strict=True):
         name = words.removeprefix("🎬 Make ").removesuffix(" now")
         assert len(words) <= telegram_ui.BUTTON_LIMIT
+        if name == "the next one":  # no part of its title names it: said so (tests/test_rc94_walk.py)
+            continue
         assert set(re.findall(r"[^\s,]+", name)) <= set(re.findall(r"[^\s,:]+", topic["title"].replace("’", "'"))), (
             words
         )

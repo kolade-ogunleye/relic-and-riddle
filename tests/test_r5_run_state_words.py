@@ -7,6 +7,7 @@ read only the run's status (control.STATUS_WORDS). Status and Reviews read the r
 pending, or timed out). Details, Status's recent runs and History now read the same state (control.run_state_word),
 swept over every run status and every review state."""
 import html
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -23,7 +24,8 @@ def _run(db, status, review):
     if review != "none":
         db.record_approval(run_id, "01_topic")
         if review == "stale":
-            db.set_setting(REVIEW_STALE_PREFIX + run_id, "2026-12-19T12:00:00+00:00")
+            # yesterday by the real clock, which reads it: a fixed date left TIMEOUT_HOLD_DAYS on 26 December
+            db.set_setting(REVIEW_STALE_PREFIX + run_id, (datetime.now(UTC) - timedelta(days=1)).isoformat())
         elif review != "pending":
             with db._conn() as conn:
                 conn.execute("UPDATE approvals SET decision = ? WHERE run_id = ?", (review, run_id))

@@ -50,7 +50,7 @@ def test_the_menu_is_short_and_retired_names_are_gone_everywhere():
     names = [m["command"] for m in menu()]
     assert len(names) == len(set(names)) and len(names) <= 30
     assert not any(" · " in m["description"] for m in menu())            # the menu shows the plain purpose
-    assert ALIASES == {"start": "dashboard"} and "swap" not in names      # only Telegram's own /start
+    assert ALIASES["start"] == "dashboard" and not set(ALIASES) & set(names) and "swap" not in names
     assert {"Everyday", "Topics", "Pictures and media", "Diagnostics"} == set(GROUPS)
     retired = re.compile(r"""[">( ]/(run|next|bump|drop_topic|requeue|undo|history|propose|proposals|discover|images|"""
                          r"""image|fetchimages|review|drop|keep|unkeep|audit|critique|bug|commands|swap)\b""")

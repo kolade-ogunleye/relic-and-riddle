@@ -331,7 +331,8 @@ def test_a_button_of_an_earlier_release_opens_the_page_and_changes_nothing(page,
 def test_one_list_names_the_topics_that_need_you_and_any_other(page, topic, db):
     bot, fake, ref = page
     text, rows_ = control.picture_list(db, topic[1].parent)
-    assert "Topics that need you, soonest first" in text and "look through 14, 2 ask you" in text and "none yet" in text
+    assert "<b>For you</b>" in text and "1 waits for you" in text and "<b>Too few pictures yet</b>" in text
+    assert "look through 14, 2 ask you" in text and "none yet" in text
     assert {"text": "1", "callback_data": f"v2.pics:{ref}"} in [b for row in rows_ for b in row]
     tap(bot, next(b for b in rows(bot, fake) if b["text"].startswith("Use these"))["callback_data"])
     text, rows_ = control.picture_list(db, topic[1].parent)

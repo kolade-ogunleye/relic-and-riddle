@@ -106,9 +106,9 @@ def test_the_photos_ready_counts_say_the_held_ones(db, assets, monkeypatch, kind
     fixes_b._photo_set(assets / HELD, 12)
     HOLDS[kind][0](db)
     text, _ = control.dashboard_text_and_buttons(db, assets_dir=assets)
-    assert "📋 Only 1 topic is ready to be made (1 held: Queue says why)." in text
+    assert "📋 No topic is ready to be made (1 on hold: Queue says why)." in text
     (item,) = [i for i in notice_conditions._queue(db) if i["key"].endswith("low-queue")]
-    assert item["body"].startswith("Only 1 topic is ready to be made (1 held: Queue says why). ")
+    assert item["body"].startswith("No topic is ready to be made (1 on hold: Queue says why). ")
 
 
 def test_no_label_says_ready_to_render_beside_an_offer_line_that_none_is(db, assets):

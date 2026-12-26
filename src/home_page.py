@@ -148,8 +148,9 @@ def making(db, active: dict[str, Any] | None) -> str:
     return said or "Nothing is being made"
 
 
-def needs(db, looks: int = 0) -> str:
-    """The one number, and what is behind it. `looks`: the sets that wait for your look; they are not urgent, but
+def needs(db, looks: int = 0, pages: int = 0) -> str:
+    """The one number, and what is behind it. `looks`: the sets that wait for your look, `pages`: the
+    topics whose subject page you confirm; they are not urgent, but
     "Nothing needs you" does not stand above them."""
     total, reviews = notifications.need_you(db)
     said = f"{reviews} review{'' if reviews == 1 else 's'}"
@@ -157,6 +158,8 @@ def needs(db, looks: int = 0) -> str:
         fine = notifications.checks(db) == "ok" and not today.not_in_order(db)
         if fine and looks:
             return f"✅ Nothing urgent. {looks} set{' waits' if looks == 1 else 's wait'} for your look"
+        if fine and pages:
+            return f"✅ Nothing urgent. {pages} topic{' waits' if pages == 1 else 's wait'} for a Wikipedia page"
         return "✅ Nothing needs you" if fine else ""
     if reviews == total:
         return f"🎬 <b>{said} need{'s' if total == 1 else ''} you</b>"
@@ -215,13 +218,16 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     head = HEADING + ("" if known else " · IDENTITY UNVERIFIED" + (f" · <b>{mode}</b>" if mode else ""))
     clean = config.TELEGRAM_CLEAN_CHAT
     holds = db.topic_holds()
-    looks = len(queue_page.yours(queued, states, holds, assets_dir))
+    waiting = queue_page.waits(db, queued, states, holds, assets_dir)
+    looks, pages = (sum(w == kind for w in waiting.values()) for kind in queue_page.YOURS)
     # first what needs you and what goes out, then what is made and what comes after it
     stopped, said, wrong = (
         "⏸ <b>Paused.</b> Nothing new is made or posted" if paused else "",
         *_today(db, active, paused),
     )
-    blocks = ["\n".join(x for x in (head, stopped, needs(db, looks) if clean else "", said if wrong else "") if x)]
+    blocks = [
+        "\n".join(x for x in (head, stopped, needs(db, looks, pages) if clean else "", said if wrong else "") if x)
+    ]
     if not clean:
         blocks += earlier_chat_needs(db, queued, states, active)
     blocks.append("\n".join(posts(db)))
@@ -244,7 +250,7 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     make: dict[str, str] | None = None
     late = rerenderable(db) if not active else None
     late = None if late and version_wait(db, late["run_id"]) else late
-    look = queue_page.look_button(queued, states, holds, assets_dir)
+    look = queue_page.look_button(queued, waiting)
     if paused and not active:
         pass  # Resume is the one way on
     elif active:

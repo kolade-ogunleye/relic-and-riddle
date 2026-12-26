@@ -126,7 +126,7 @@ def test_pictures_are_dropped_by_the_numbers_of_the_set_named(db, tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", send_photo=lambda p, cap, btns: sent.append((p.name, cap, btns)) or True,
                              assets_dir=tmp_path)
     listing, _ = h("images", "")
-    assert "Topics that need you, soonest first" in listing
+    assert "🖼 <b>Pictures</b>" in listing and "<b>Too few pictures yet</b>" in listing
     assert not (d / "storyboard.json").exists()  # no keyword-picked pre-script storyboard (2026-10-25)
 
     assert "Removed 1 photo. 9 remain." in h("drop", f"03_kailasa_temple @{review_digest(d)} 2")[0]

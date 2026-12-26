@@ -11,6 +11,7 @@ import html
 import json
 import time as clock  # "time" is imported locally inside handle(), which shadows a plain name
 import logging
+from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import re
@@ -485,33 +486,62 @@ def picture_line(folder: Path, topic: dict[str, Any], hold: str = "") -> tuple[i
 
 
 def picture_list(db: PipelineDatabase, assets_dir: Path, args: str = "") -> tuple[str, list]:
-    """🖼 Pictures: the one list of topics and their pictures (rc93). First those that need you, in the order production
-    takes them; "all": every topic, by its number. A number opens that topic's pictures."""
+    """🖼 Pictures: the one list of topics and their pictures (rc93). First what waits for you, then the sets that are too
+    small, each in the order production takes them; "all": every topic, by its number. A number opens that topic's
+    pictures."""
     every, _, page = args.strip().partition(" ")
     every, page = (every == "all", page) if not every.isdigit() else (False, every)
     topics = list(enumerate(db.list_all_topics(), 1))
     holds = db.topic_holds() if hasattr(db, "topic_holds") else {}
-    found = [(n, t, *picture_line(Path(assets_dir) / t["id"], t, holds.get(t["id"], ""))) for n, t in topics
-             if every or t.get("status") == "queued"]
-    if not every:
+    lines, heads, need = [], {}, 0
+    if every:
+        found = [(n, t, picture_line(Path(assets_dir) / t["id"], t, holds.get(t["id"], ""))[1]) for n, t in topics]
+    else:   # as Home and Queue count them (queue_page.waits): what waits for you first, then the sets still too small
+        from . import queue_page
+        queued = [t for _, t in topics if t.get("status") == "queued"]
+        states = intakes(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted
+        waiting = queue_page.waits(db, queued, states, holds, assets_dir)
         try:
             order = {t["id"]: i for i, t in enumerate(db.ranked_topics())}
         except Exception:  # noqa: BLE001 - nothing can be picked now: by their numbers
             order = {}
-        found = sorted((f for f in found if f[2]), key=lambda f: (order.get(f[1]["id"], len(order)), f[0]))
+        rows = []
+        for n, t in topics:
+            if t.get("status") != "queued":
+                continue
+            wants, said = picture_line(Path(assets_dir) / t["id"], t, holds.get(t["id"], ""))
+            kind = waiting.get(t["id"])
+            if kind == queue_page.PAGE_:
+                said = "which Wikipedia page is it?"
+            elif kind == queue_page.TONIGHT:
+                said = said.replace("look through", "tonight's look:")
+            group = (None if not wants and kind not in queue_page.YOURS else 3 if t["id"] in holds else
+                     0 if kind in queue_page.YOURS or states is None and wants == 1 else
+                     1 if kind == queue_page.TONIGHT else 2)
+            if group is not None:
+                rows.append((group, order.get(t["id"], len(order)), n, t, said))
+        rows.sort(key=lambda row: row[:3])
+        found = [(n, t, said) for _, _, n, t, said in rows]
+        need = sum(row[0] == 0 for row in rows)
+        heads = {row[2]: ("For you", "The bot looks tonight", "Too few pictures yet", "On hold")[row[0]] for row in rows}
     pages = max(1, -(-len(found) // PICTURES_PAGE))
-    at = min(int(page) if page.isdigit() else 0, pages - 1)
+    at = min(int(page) if page.isdecimal() else 0, pages - 1)
     shown = found[at * PICTURES_PAGE:(at + 1) * PICTURES_PAGE]
-    lines = ["🖼 <b>Pictures</b>", ("Every topic" if every else "Topics that need you, soonest first" if found else
-                                   "✅ Every queued topic has its pictures.") + (f" · page {at + 1} of {pages}" if pages > 1
-                                                                               else ""), ""]
+    head = ("Every topic" if every else "✅ Every queued topic has its pictures." if not found else
+            f"{need} wait{'s' if need == 1 else ''} for you" if need else "Nothing waits for you")
+    lines += ["🖼 <b>Pictures</b>", head + (f" · page {at + 1} of {pages}" if pages > 1 else ""), ""]
     from .db import name_within, short_title
-    lines += [f"<b>{n}</b>. " + html.escape(name_within(short_title(t["title"]), 30, (t.get("location") or {}).get("name") or ""))
-              + f" · {html.escape(said)}" for n, t, _, said in shown]
-    numbers = [{"text": str(n), "callback_data": f"v2.pics:{topic_ref(t['id'])}"} for n, t, _, _ in shown]
+    above = ""
+    for n, t, said in shown:
+        if heads.get(n, "") != above:
+            lines += ([""] if above else []) + [f"<b>{heads[n]}</b>"]
+            above = heads[n]
+        called = name_within(short_title(t["title"]), 30, (t.get("location") or {}).get("name") or "")
+        lines.append(f"<b>{n}</b>. {html.escape(called)} · {html.escape(said)}")
+    numbers = [{"text": str(n), "callback_data": f"v2.pics:{topic_ref(t['id'])}"} for n, t, _ in shown]
     turn = [[{**b, "callback_data": b["callback_data"].replace("cimages:", "cimages:all ")} if every else b for b in row]
             for row in pager("cimages:", at, pages)]
-    other = {"text": "Only those that need you", "callback_data": "cimages:"} if every else \
+    other = {"text": "🖼 Those that wait", "callback_data": "cimages:"} if every else \
         {"text": "🔎 Any topic", "callback_data": "cimages:all"}
     return "\n".join(lines).rstrip(), [row for row in (numbers[:4], numbers[4:]) if row] + turn + [
         [other], [{"text": "🎨 Covers", "callback_data": "ccov:"}, {"text": "🎞 Footage", "callback_data": "cfootage:"}], [HOME]]
@@ -1475,17 +1505,17 @@ LOW_QUEUE_KEY = "cond:low-queue"   # the item's key (notice_conditions.PREFIX + 
 def low_queue(db: PipelineDatabase, states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
     """The warning that the queue runs empty, from LOW_QUEUE ready topics down, and once said until LOW_QUEUE_OVER are
     ready; "" above that, when none is queued, or while the sets are still being counted."""
-    ready = [t for t, s in (states or {}).items() if s.ready]
+    made = [t for t, s in (states or {}).items() if s.ready]
+    ready, held = [t for t in made if t not in holds], sum(t in holds for t in made)
     if not states or len(ready) >= topic_intake.LOW_QUEUE_OVER:
         return ""
     if len(ready) > topic_intake.LOW_QUEUE:
         from .notifications import has_open
         if not has_open(db, LOW_QUEUE_KEY):
             return ""
-    held = sum(t in holds for t in ready)
     head = ("No topic is ready to be made" if not ready else "Only 1 topic is ready to be made" if len(ready) == 1 else
             f"Only {len(ready)} topics are ready to be made")
-    return head + (f" ({held} held: Queue says why)" if held else "") + "."
+    return head + (f" ({held}{' more' if ready else ''} on hold: Queue says why)" if held else "") + "."
 
 
 def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
@@ -1581,6 +1611,8 @@ def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
             if wrong and item["dedupe_key"] not in said:
                 about = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
                 out.append(f"{html.escape(item.get('emoji') or '⚠️')} <b>{html.escape(item['title'])}</b>{about}")
+        times = Counter(out)   # the same of the same thing is one line, counted
+        out = [f"{x} ×{times[x]}" if times[x] > 1 and x else x for x in dict.fromkeys(out)]
         if notes.checks(db) == "failed":
             out.append("⚠️ Some checks could not run, so something may be missing here")
     return [x for x in out if x]
@@ -1646,9 +1678,11 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
 
     topics = db.list_all_topics()
     published = sum(1 for t in topics if t.get("times_published", 0) > 0)
-    queued = intakes(db, [t for t in topics if t.get("status") == "queued"], wait=count_wait())
-    ready = COUNTING_POOLS if queued is None else (
-        f"{sum(x.ready for x in queued.values())} ready · {sum(not x.ready for x in queued.values())} waiting")
+    queued, holds = intakes(db, [t for t in topics if t.get("status") == "queued"], wait=count_wait()), db.topic_holds()
+    free = [x for t, x in (queued or {}).items() if t not in holds]   # as Home and Queue count them
+    ready = COUNTING_POOLS if queued is None else " · ".join(
+        [f"{sum(x.ready for x in free)} ready", f"{sum(not x.ready for x in free)} waiting"]
+        + ([f"{len(queued) - len(free)} on hold"] if len(queued) > len(free) else []))
     lines += ["", f"<b>Topics</b> · {ready} · {published} published · {len(topics)} total"]
 
     beat = heartbeat_line(db, on_demand=next_run == ON_DEMAND)
@@ -4310,7 +4344,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                        offer_button(offer, number, "🎬 Make")
                        if offer and number and not db.get_active_progress() else None)
             from . import status_page
-            return status_page.text(db, voice_quota()), status_page.buttons(db, way_out) + [[HOME]]
+            return (status_page.text(db, voice=status_page.voice(voice_quota)),
+                    status_page.buttons(db, way_out) + [[HOME]])
         if command == "v2.figures":
             from . import status_page
             return status_text(db, next_run(), voice_quota()), status_page.figures_buttons(db) + [[HOME]]

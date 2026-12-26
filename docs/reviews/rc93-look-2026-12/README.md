@@ -1,6 +1,6 @@
 # rc93, step F: the look of Home, the pinned card, Queue, Status, Posting and Progress
 
-Branch `claude/rc93-look`, on `claude/rc93-review` @ `01e6b465`. This is the builder's own record, not a review. The plan
+Branch `claude/rc93-look`, on `claude/rc93-review` @ `a5d6dc04`. This is the builder's own record, not a review. The plan
 with its inventory is `PLAN.md`. All pictures are drawn by the code of this tree on made-up topics, runs and bookings.
 
 ## One number
@@ -14,6 +14,8 @@ that comes or leaves reaches the card within three seconds (it was up to twenty)
 - **Dismissed stays dismissed.** The same words, or the same matter where the sender names one, about the same run, topic or
   post are not told again. A kind that names nothing ("the process crashed") can happen anew after six hours. A new attempt
   of a run starts afresh, so its failure is told also in the same words.
+- **Parked stays parked** while its matter is the same, also when a new version has other words for it. It comes back when it
+  grows, asks something else, or has a deadline.
 - **A question only you can answer** (did it go out?) has no Dismiss: it would come back by itself and ring twice for one
   event. Later is there. An old Dismiss of rc92 does nothing and says so.
 - **One failure, one message:** a run whose checks stopped it is not told again as a run that can be made again.
@@ -36,6 +38,8 @@ under Status, Music under Status.
   does. The night's number is counted by the night's own rules: its share of searches, looks and fact sheets, and only the
   topics it may work on by then. A set that was searched in the last 30 days is not promised. The test bot has no night, and
   says so.
+- **Next video** names what the next run really makes: the first topic in the run's own order whose pictures are ready, never
+  one that waits for a photo. A topic you moved to the front that still waits is named as what is looked at first.
 - **Home follows its facts.** It is compared with what is shown: at once when a review, a message, a step or the pause
   changed, and every minute for the rest. A page you opened is left alone.
 - "Make #7 now" becomes "Try #7 now" for a topic whose facts are not proven yet.
@@ -63,7 +67,7 @@ videos stop.
 
 What needs you, what goes out next, what follows, what went out lately. Each episode has one number, the same in every list
 and in `/posts 3`. Display only: a test compares the bookings before and after. The episode's page keeps its actions and
-says only what is missing.
+says only what is missing; "Change time", "Change carousel time" and "Preview carousel" stand there.
 
 ## Progress
 

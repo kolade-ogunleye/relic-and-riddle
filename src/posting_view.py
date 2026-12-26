@@ -2079,7 +2079,9 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
                 rows.append((at, f"  🎬 Reel {_clock(at)} · <b>free</b>"))
         for when, booked in dated:
             kind = booked["kind"]
-            state = "" if booked["status"] == "pending" else f" · {STATUS.get(booked['status'], booked['status'])}"
+            state = "" if booked["status"] == "pending" else " · " + (
+                status_words(db, booked) if booked["status"] == "unknown"   # rc93: a part that is out is said as out
+                else STATUS.get(booked["status"], booked["status"]))
             label = html.escape(db.run_name_within(booked["run_id"], 26))
             rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
         slots = carousel_slots(day)

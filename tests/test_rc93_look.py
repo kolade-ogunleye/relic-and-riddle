@@ -228,7 +228,7 @@ def test_a_parked_condition_comes_back_only_when_it_grows_or_asks_something_else
     told("Photo searches are paused", 3, act, now + 120)
     assert not parked()  # one more
     notes.park(db, item["id"], None, now=now + 130)
-    told("Photo searches are paused", 3, [{"text": "📋 Queue", "callback_data": "qrefresh:"}], now + 180)
+    told("Photo searches need you", 3, [{"text": "📋 Queue", "callback_data": "qrefresh:"}], now + 180)
     assert not parked()  # it asks something else
 
 
@@ -606,3 +606,17 @@ def test_home_is_drawn_again_only_when_a_fact_on_it_changed(db, monkeypatch):
 def test_every_kind_has_hours_and_the_backup_rings_nowhere():
     assert all(k.hours > 0 for k in message_table.TABLE)
     assert message_table.find("backups").where == message_table.NOTED
+
+
+def test_the_week_says_a_carousel_that_is_out_in_part_as_posting_does(db):
+    """It read "not sure it posted: check the platform" while Posting named the platform that did not."""
+    from src import posting_view
+
+    part = {"id": 1, "run_id": "r", "kind": "carousel", "status": "unknown"}
+    assert posting_view.status_words(db, {**part, "detail": {"failed": ["facebook"]}}) == "went out in part"
+    run = db.create_run("r", db.list_all_topics()[0]["id"]) or "r"
+    due = datetime.now(UTC) + timedelta(hours=2)
+    booking = db.schedule_post(run, "carousel", due)
+    db.update_scheduled_post(booking, "unknown", detail={"failed": ["facebook"]})
+    week = posting_view.slots_screen(db, 0)[0]
+    assert "went out in part" in week and "not sure it posted" not in week

@@ -526,6 +526,71 @@ def test_an_undo_telegram_did_not_draw_is_drawn_at_a_later_round(chat, db):
     assert c.decision("one") == "approved"
 
 
+def followed(c, seconds):
+    """The renderer's rounds (telegram_layout.tend_review): each minute, each second for a review followed closely. The
+    seconds at which it asked Telegram to draw."""
+    review, last, asked = c.bot.review, c.now(), []
+    for second in range(1, seconds + 1):
+        before, now = len(c.drawn()), c.after(1).now()
+        if now - last >= 60 or review.follows_closely():
+            last = now
+            review.tick(now)
+        asked += [second] * (len(c.drawn()) - before)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "method, wait, least",
+    [("editMessageText", 150, 150), ("editMessageCaption", 40, 60), ("editMessageCaption", 150, 150)],
+)
+def test_a_refused_drawing_is_not_asked_for_each_second(chat, db, monkeypatch, method, wait, least):
+    """A changed Approve number has the round look each second: Telegram is asked once a minute, or when it said. With
+    the card refused after the Undo (its words), and with the Undo drawn and only the number old (its text)."""
+    c = chat("one")
+    c.after(4).tap(APPROVE)
+    error = telegram_bot.TelegramRateLimited(method, wait)
+    if method == "editMessageCaption":  # what _api makes of it
+        error = telegram_bot.TelegramTransient(f"HTTP 429 Too Many Requests: retry after {wait}")
+    asked, call = [], c.bot.review._call
+
+    def refuse(name, data):
+        if name != method:
+            return call(name, data)
+        asked.append(c.now())
+        raise error
+
+    monkeypatch.setattr(c.bot.review, "_call", refuse)
+    c.after(5).tap(UNDO)
+    db.set_setting(review_panel.APPROVE_NUMBER, "abc123")
+    assert c.decision("one") == "pending" and c.bot.review.follows_closely()
+    followed(c, 2 * least + 5)
+    gaps = [b - a for a, b in zip(asked, asked[1:], strict=False)]
+    assert gaps and min(gaps) >= least - 0.01, gaps
+    monkeypatch.setattr(c.bot.review, "_call", call)
+    followed(c, least + 1)
+    assert c.codes(c.bot.review.board())[2] == [APPROVE]
+    assert followed(c, 65) == []
+
+
+def test_after_a_refused_undo_on_the_note_page_the_waiting_review_is_drawn(chat, db):
+    """Not the page it was refused on, which says "Rejected" of a review that waits."""
+    c = chat("one")
+    c.after(4).tap("rvr")
+    c.after(4).tap("rvs")
+    assert c.decision("one") == "rejected" and c.bot.review.view()["face"] == "noted"
+    board = c.bot.review.board()
+    undo = c.data("rvu", board)
+    for method in ("editMessageText", "editMessageCaption", "editMessageMedia"):
+        c.fake.says[method] = (429, "Too Many Requests: retry after 40")
+    c.after(5).tap(undo, mid=board)
+    assert c.decision("one") == "pending" and c.bot.review.view()["face"] == "noted"
+    c.fake.says.clear()
+    followed(c, 61)
+    board = c.bot.review.board()
+    assert not c.bot.review.view().get("face") and c.codes(board)[2] == [APPROVE]
+    assert "Rejected" not in caption(c.fake, board) + caption(c.fake, c.bot.review.view()["mid"])
+
+
 def test_an_undo_on_a_card_that_was_just_sent_is_held_back_once_and_says_so(chat, db):
     """The end of a double tap: within a second of the new card. A second tap counts."""
     c = chat("one")

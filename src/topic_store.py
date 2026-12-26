@@ -62,6 +62,7 @@ def _assessed(topic: dict, by: dict | None) -> dict:
         take["region_group"] = by["region_group"]
     if topic.get("sensitivity") in (None, [UNASSESSED]):   # a reason set beside the mark is yours
         take["sensitivity"] = list(by["sensitivity"])
+    take.update({key: by[key] for key in ("commons_categories", "free_photos") if key in by and key not in topic})
     return {**topic, **take}
 
 

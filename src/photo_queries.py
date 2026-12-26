@@ -44,6 +44,20 @@ def curated_queries(spec: dict) -> list[str]:
     return list(dict.fromkeys([*spec.get("queries", []), *[shot["query"] for shot in spec.get("shot_queries", [])]]))
 
 
+def with_categories(spec: dict, topic: dict) -> dict:
+    """`spec` with the Commons categories its topic carries (`commons_categories`: a host's own topic gets them from the
+    release's assessments, topic_store) after its own."""
+    named = [*(spec.get("commons_categories") or []), *(topic.get("commons_categories") or [])]
+    return {**spec, "commons_categories": list(dict.fromkeys(named))} if named else spec
+
+
+def can_list(topic: dict, spec: dict | None) -> bool:
+    """Whether the topic's pictures can be looked for without the search engine: it has a photo plan, and categories
+    of its own or a subject whose Wikidata item may name one."""
+    return bool(spec) and any((with_categories(spec, topic).get("commons_categories"), spec.get("qid"),
+                               spec.get("wikidata_title")))
+
+
 def _languages(spec: dict) -> list[str]:
     languages = list(dict.fromkeys(["en", *spec.get("languages", [])]))[:5]
     if any(not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]+)?", language) for language in languages):

@@ -1,7 +1,8 @@
 """
 Fetch licensed scene images for topics from Wikimedia Commons.
 
-For each topic short of images, runs the curated searches in data/topics/image_queries.json,
+For each topic short of images, lists its own Commons categories, then, while it is still short, runs
+the curated searches in data/topics/image_queries.json,
 keeps only files whose title contains a topic keyword, whose licence is acceptable and whose
 resolution is sufficient, decodes them to lossless PNG in assets/<topic_id>/, records
 author/licence/source in credits.json, and writes contact_sheet.jpg for review.
@@ -136,12 +137,14 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     """Openly licensed images (public domain, CC0, CC BY; no CC BY-SA: credits.retired_licence). Returns how many the
     topic has.
 
-    The order: Commons, then The Met (CC0) for what it leaves short of `target_images`. A Commons request that
+    The order: the topic's own Commons categories by listing (rc94: no search engine is asked), Commons' search for
+    what they leave short of `target_images`, then The Met (CC0) for what that leaves short. A Commons request that
     fails does not cost the set The Met's pictures either: they are asked for and saved, and then the error is raised.
 
     Whether the search was whole: `cuts` (below) says in words how it was cut short: a picture no answer came
     for, or the
-    download cap reached. Empty, and no error raised: every search was made, The Met's
+    download cap reached, or the search left out because the categories filled the set. Empty, and no error raised:
+    every search was made, The Met's
     included when Commons left the set short. A cut search is said in the output.
 
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
@@ -240,7 +243,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         print(f"  {topic['id']}: already has {counted()} images")
         return counted()
 
-    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity
+    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity, with_categories
+    spec = with_categories(spec, topic)
     queries, keyword_names, subject_anchor = query_plan(spec)
     try:
         require_identity(spec, subject_anchor)
@@ -376,9 +380,59 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             have.add(cand["title"])
             added += 1
 
+    def list_categories(names: list) -> None:
+        """The topic's own Commons categories, read by listing: their files, then, while those give fewer than two
+        candidates a picture, the files of their subcategories one level down; at most LIST_REQUESTS requests."""
+        from src import commons
+        text = " | ".join([topic.get("title") or "", *spec["keywords"], *curated_queries(spec), *names])
+        found: dict[str, list] = {}
+        left = commons.LIST_REQUESTS
+
+        def read(name: str) -> None:
+            nonlocal left
+            files = commons.category_files(name)
+            while left > 0 and len(found.get(name, ())) < target_images:
+                checkpoint()
+                pages = next(files, None)
+                if pages is None:
+                    return
+                left -= 1
+                found[name] = commons.varied([
+                    cand for cand in best_first(list(candidates(pages, keywords, **candidate_options)), keywords, place)
+                    if cand["relevance"] > 0 and cand["title"] not in have and not namesake(cand)
+                    and not commons.listing_junk(cand, text)])
+
+        def enough() -> bool:
+            return len({cand["title"] for cands in found.values() for cand in cands}) >= 2 * target_images
+        for name in names:
+            read(name)
+        for name in names:
+            if left <= 1 or enough():
+                break
+            left -= 1
+            inner = [sub for sub in commons.subcategories(name)
+                     if sub not in found and not commons.listing_junk({"categories": [sub]}, text)]
+            for sub in inner[:commons.LIST_SUBCATS]:
+                if not enough():
+                    read(sub)
+        print(f"  {commons.LISTED_LINE}{topic['id']}: {len({c['title'] for cands in found.values() for c in cands})} "
+              f"candidates by {commons.LIST_REQUESTS - left} requests")
+        admit(list(found.values()))
+
     searches = [*sorted(missing_essential), *queries]
     commons_error = None
     try:
+        # 0. The topic's own categories, which need no search engine; the searches then look for what is missing.
+        from src.asset_pipeline import LISTED_AT
+        own = [c.removeprefix("Category:").strip() for c in [*(spec.get("commons_categories") or []),
+                                                             subject_anchor.get("category") or ""]]
+        if own := [name for name in dict.fromkeys(own) if name]:
+            list_categories(own)
+        if counted() < target_images:   # read, and not enough (or it has none): while the search rests it is not
+            credits[LISTED_AT] = datetime.now(UTC).isoformat()   # listed again at once (asset_pipeline.listing_due)
+        elif not missing_essential - {record.get("title") for record in images}:
+            searches = []
+            cuts.append("its categories filled the set, so the search was not asked")
         ranked_lists = []
         for q in searches:
             checkpoint()
@@ -482,6 +536,8 @@ def main() -> int:
                         help="At most this many pictures downloaded (the documentary's nightly cap)")
     parser.add_argument("--keep-approval", action="store_true",
                         help="Only add pictures: the set's approval and its pictures stay as they are")
+    parser.add_argument("--search-rests", type=int, default=0,
+                        help="Commons' search is too busy for this many seconds: only list the topic's categories")
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Write here instead of assets/ (e.g. a fresh set to compare before swapping in)")
     args = parser.parse_args()
@@ -495,12 +551,16 @@ def main() -> int:
         return 1
 
     from src import commons
+    from src.photo_queries import can_list
+    if args.search_rests > 0:
+        commons.rest_search(args.search_rests)
     short, busy = [], []
     for t in topics:
-        if commons.wikimedia_held() or commons.search_rest_seconds():   # rc88: after Wikimedia's 429 (here or shared),
-            # or while its search is too busy (rc92), no further topic is searched
+        if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is looked for
             break
         spec = specs.get(t["id"])
+        if commons.search_rest_seconds() and not can_list(t, spec):   # rc92: nor searched while the search is too busy
+            continue
         if not spec:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")
             continue

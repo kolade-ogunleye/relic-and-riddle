@@ -106,6 +106,11 @@ def search_rest_seconds(host: str = "commons.wikimedia.org") -> int:
     return max(0, math.ceil(_search_rests_until.get(host, 0) - time.monotonic()))
 
 
+def rest_search(seconds: float, host: str = "commons.wikimedia.org") -> None:
+    """Leave the search of `host` alone for `seconds` (another process of this host met it too busy)."""
+    _search_rests_until[host] = max(_search_rests_until.get(host, 0), time.monotonic() + seconds)
+
+
 def _searches(params: dict | None) -> bool:
     return bool(params) and (params.get("generator") == "search" or params.get("list") == "search")
 
@@ -457,17 +462,96 @@ def search_graded(query: str, limit: int = 50, max_wait: int = 60) -> list:
     return search(f"{query} incategory:{cats}", limit=limit, max_wait=max_wait)
 
 
+# What is asked of each file, by a search and by a category's listing: candidates() judges both alike.
+FILE_PROPS = {
+    "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata", "iiurlheight": 2880,
+    "tllimit": "max", "tltemplates": "Template:PD-old-70|Template:PD-old-80|Template:PD-old-90|Template:PD-old-100|"
+        "Template:PD-old-70-expired|Template:PD-old-100-expired|Template:PD-US-expired|Template:PD-Art|Template:PD-old-auto-expired",
+    "clcategories": "|".join(GRADE_CATEGORIES), "cllimit": "max",
+    # Credit and Attribution name the author when Artist does not (Wellcome Collection files, see _author).
+    "iiextmetadatafilter": "LicenseShortName|Artist|Credit|Attribution|LicenseUrl|AttributionRequired|DateTimeOriginal|"
+                           "ImageDescription|Categories|ObjectName|GPSLatitude|GPSLongitude",
+}
+
+
+# A topic's own categories read by listing, which does not use the search engine (rc94: the search was too busy for
+# hours, 25 December 2026). Every request goes through _get: one at a time, a pause before each, maxlag, the holds.
+LIST_BATCH = 50      # files a request, as a search asks for
+LIST_PAGES = 3       # requests a category
+LIST_SUBCATS = 5     # subcategories read, one level down, the fullest first
+LIST_REQUESTS = 12   # requests a topic, all its categories together
+LISTED_LINE = "Category listing for "   # asset_pipeline._fetch relays the fetch script's line to the pipeline log
+
+
+def _listed(category: str, kind: str, **params) -> dict:
+    data = _get(API, params={"action": "query", "format": "json", "generator": "categorymembers", "gcmtype": kind,
+                             "gcmtitle": "Category:" + category.removeprefix("Category:").strip(),
+                             "gcmlimit": LIST_BATCH, **params}, timeout=30).json()
+    if error := data.get("error"):   # never read as an empty category
+        raise requests.RequestException(f"Commons did not list {category}: {str(error)[:200]}")
+    return data
+
+
+def category_files(category: str) -> Iterator[list]:
+    """The files of a category as search() gives them: after each request, all those read so far, at most LIST_PAGES
+    requests. An answer that continues with more about the same files is merged into them."""
+    pages, more = {}, {}
+    for _ in range(LIST_PAGES):
+        data = _listed(category, "file", **FILE_PROPS, **more)
+        for key, page in (data.get("query") or {}).get("pages", {}).items():
+            known = pages.setdefault(key, {})
+            for field, value in page.items():
+                known[field] = known[field] + value if isinstance(value, list) and field in known else value
+        yield list(pages.values())
+        if not (more := data.get("continue")):
+            return
+
+
+def subcategories(category: str) -> list[str]:
+    """The names of a category's subcategories that hold files, the fullest first (one request)."""
+    pages = (_listed(category, "subcat", prop="categoryinfo").get("query") or {}).get("pages", {}).values()
+    files = {p["title"].removeprefix("Category:"): (p.get("categoryinfo") or {}).get("files") or 0 for p in pages}
+    return sorted((name for name, n in files.items() if n), key=lambda name: -files[name])
+
+
+# Words in a listed file's title or categories that say it is no picture of a place or a thing. A search asks for its
+# subject's words; a category also holds its plans, papers and visitors. A word the topic itself names is no such mark.
+LISTING_JUNK = ("logo", "plan", "blueprint", "diagram", "schematic", "chart", "locator map", "location map",
+                "map", "document", "certificate", "brochure", "leaflet", "poster", "ticket", "stamp", "signpost", "qr code",
+                "screenshot", "selfie", "group photo", "group portrait", "posing", "conference", "press release")
+
+
+def listing_junk(cand: dict, topic_text: str) -> bool:
+    """Whether the metadata of a listed file says it is a logo, a plan, a paper or people posing (LISTING_JUNK, whole
+    words, a plural too), and `topic_text` (the topic's title and its photo searches) names no such thing. A category
+    says so only as its first or second word ("Floor plans of X"): Commons files every located photo under "Pages with
+    maps"."""
+    title, own = normalize(cand.get("title", "")), normalize(topic_text)
+    filed = [normalize(name) for name in cand.get("categories") or []]
+    return any((re.search(rf"\b{word}s?\b", title) or any(re.match(rf"(?:\w+ )?{word}s?\b", name) for name in filed))
+               and not re.search(rf"\b{word}s?\b", own) for word in LISTING_JUNK)
+
+
+def varied(cands: list[dict]) -> list[dict]:
+    """`cands` (best first) with the like ones apart: the second file of one series (its title without the numbers), or
+    the third by one author, comes after the first of every other. Nothing is left out."""
+    seen: dict = {}
+    turns = []
+    for cand in cands:
+        series = re.sub(r"[\W\d_]+", " ", re.sub(r"\.\w+$", "", normalize(cand.get("title", "")))).strip()
+        author = cand.get("artist", "")
+        keys = [("series", series), *([("author", author)] if author not in ("", "Unknown") else [])]
+        counts = [seen.get(key, 0) for key in keys]
+        turns.append(max(counts[0], counts[1] // 2 if len(counts) > 1 else 0))
+        for key in keys:
+            seen[key] = seen.get(key, 0) + 1
+    return [cand for _, cand in sorted(zip(turns, cands, strict=True), key=lambda row: row[0])]
+
+
 def search(query: str, limit: int = 50, max_wait: int = 60) -> list:
     params = {
         "action": "query", "format": "json", "generator": "search",
-        "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": limit,
-        "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata", "iiurlheight": 2880,
-        "tllimit": "max", "tltemplates": "Template:PD-old-70|Template:PD-old-80|Template:PD-old-90|Template:PD-old-100|"
-            "Template:PD-old-70-expired|Template:PD-old-100-expired|Template:PD-US-expired|Template:PD-Art|Template:PD-old-auto-expired",
-        "clcategories": "|".join(GRADE_CATEGORIES), "cllimit": "max",
-        # Credit and Attribution name the author when Artist does not (Wellcome Collection files, see _author).
-        "iiextmetadatafilter": "LicenseShortName|Artist|Credit|Attribution|LicenseUrl|AttributionRequired|DateTimeOriginal|"
-                               "ImageDescription|Categories|ObjectName|GPSLatitude|GPSLongitude",
+        "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": limit, **FILE_PROPS,
     }
     resp = _get(API, params=params, timeout=30, max_wait=max_wait)
     data = resp.json()

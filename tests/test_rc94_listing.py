@@ -1,0 +1,251 @@
+"""rc94: a waiting topic's pictures come from its own Commons categories by listing, which asks no search engine (on
+25 December 2026 Commons' search was too busy for hours). The real fetch, filters and night over a stand-in network
+with answers in the API's recorded shape."""
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import requests
+from tests import test_rc92_gate as gate_tests
+from tests.test_rc92_busy import BUSY, Answer
+
+from scripts import fetch_commons_images as fetch
+from src import asset_pipeline as ap, commons, topic_intake as ti, topic_policy
+from src.credits import load_credits
+from src.db import PipelineDatabase
+
+ROOT = Path(__file__).resolve().parents[1]
+world = gate_tests.world   # its fixture: three queued topics on this test's own folders
+TOPIC = {"id": "t", "title": "The Nemi Ships", "commons_categories": ["Nemi ships"]}
+SPEC = {"queries": ["Nemi ships"], "keywords": ["nemi"], "exclude": ["replica"], "museums": False}
+
+
+def _file(n, name="Nemi ship", licence="CC BY 4.0", width=3000, height=3000, artist=None, categories="Nemi ships"):
+    def value(text):
+        return {"value": text}
+    return {"pageid": n, "ns": 6, "title": f"File:{name} {n}.jpg", "imageinfo": [{
+        "url": f"https://upload.wikimedia.org/{n}.jpg", "width": width, "height": height, "size": 1000,
+        "mime": "image/jpeg", "descriptionurl": f"https://commons.wikimedia.org/wiki/File:{n}.jpg", "extmetadata": {
+            "LicenseShortName": value(licence), "Artist": value(f"Author {n}" if artist is None else artist),
+            "Categories": value(categories), "ImageDescription": value("A ship"),
+            "LicenseUrl": value("https://creativecommons.org/licenses/by/4.0/")}}]}
+
+
+@pytest.fixture
+def net(monkeypatch, tmp_path):
+    """Categories {name: files} and subcategories {name: {name: files count}}; every search is too busy."""
+    state = SimpleNamespace(files={}, subs={}, asked=[], downloads=[], fails=None, tmp=tmp_path)
+
+    def get(url, params=None, **k):
+        params = dict(params or {})
+        state.asked.append(params)
+        if state.fails is not None:
+            return state.fails
+        if commons._searches(params):
+            return Answer(BUSY)
+        assert params["generator"] == "categorymembers" and params["maxlag"] == commons.MAXLAG
+        name = params["gcmtitle"].removeprefix("Category:")
+        if params["gcmtype"] == "subcat":
+            return Answer({"query": {"pages": {str(i): {"title": f"Category:{sub}", "categoryinfo": {"files": n}}
+                                               for i, (sub, n) in enumerate(state.subs.get(name, {}).items())}}})
+        rows, at = state.files.get(name, []), int(params.get("gcmcontinue", 0))
+        more = {"continue": {"gcmcontinue": str(at + 50), "continue": "gcmcontinue||"}} if len(rows) > at + 50 else {}
+        return Answer({**more, "query": {"pages": {str(p["pageid"]): p for p in rows[at:at + 50]}}})
+
+    def download(url, dest, **k):
+        state.downloads.append(int(url.rsplit("/", 1)[1].split(".")[0]))
+        dest.write_bytes(url.encode())
+        return 3000, 3000
+    monkeypatch.setattr(commons.requests, "get", get)
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    monkeypatch.setattr(commons, "_search_rests_until", {})
+    monkeypatch.setattr(commons, "_held_until", {})
+    monkeypatch.setattr(fetch, "download_jpeg", download)
+    monkeypatch.setattr(fetch, "stored", lambda dest: dest)
+    monkeypatch.setattr("src.photo_pool.signature", lambda path: {})
+    monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
+    state.fetch = lambda target=9, topic=TOPIC, spec=SPEC: fetch.fetch_topic(topic, spec, target, tmp_path)
+    state.credits = lambda: load_credits(tmp_path / "t")
+    state.searches = lambda: [p for p in state.asked if commons._searches(p)]
+    return state
+
+
+# ------------------------------------------------------------------------------------------------ the fetch
+
+def test_a_category_fills_the_set_and_the_search_is_never_asked(net, capsys):
+    net.files["Nemi ships"] = [_file(n) for n in range(1, 21)]
+    assert net.fetch() == 9
+    assert len(net.asked) == 1 and len(net.downloads) == 9
+    assert "Category listing for t: 20 candidates by 1 requests" in capsys.readouterr().out
+    credits = net.credits()
+    assert credits["reviewed"] is False                                    # the look at each picture is still to come
+    assert ap.LISTED_AT not in credits and not credits.get(ti.SEARCH_COMPLETE)   # more may be had: no month's rest
+
+
+def test_every_filter_holds_and_junk_is_never_downloaded(net):
+    net.files["Nemi ships"] = [
+        _file(1), _file(2, licence="CC BY-SA 4.0"), _file(3, licence="CC BY-NC 4.0"), _file(4, licence="CC BY-ND 4.0"),
+        _file(5, width=640, height=480), _file(6, artist=""), _file(7, "Another lake"), _file(8, "Nemi ship replica"),
+        _file(9, "Nemi museum logo"), _file(10, "Plan of the Nemi ship"), _file(11, "Nemi visitors selfie"),
+        _file(12, categories="Floor plans of ships|Nemi ships"), _file(13, categories="Pages with maps|Nemi ships")]
+    with pytest.raises(requests.RequestException):
+        net.fetch()                                                        # short, and the search is too busy
+    assert sorted(net.downloads) == [1, 13]
+
+
+def test_a_word_the_topic_names_is_no_junk():
+    old_map = {"title": "File:Map of California as an island.jpg", "categories": ["Maps of California"]}
+    assert commons.listing_junk(old_map, "The Great Pyramid")
+    assert not commons.listing_junk(old_map, "Island of California | old map California island")
+
+
+def test_too_few_goes_on_to_the_subcategories_and_then_to_the_search(net):
+    net.files = {"Nemi ships": [_file(1)], "Nemi ship finds": [_file(2)], "Hull of the Nemi ships": [_file(3)]}
+    net.subs["Nemi ships"] = {"Hull of the Nemi ships": 1, "Nemi ship finds": 5, "Plans of the Nemi ships": 9,
+                              "Empty Nemi": 0}
+    with pytest.raises(requests.RequestException, match="too busy"):
+        net.fetch()
+    listed = [p["gcmtitle"][9:] for p in net.asked if p.get("generator") == "categorymembers"]
+    assert listed == ["Nemi ships", "Nemi ships", "Nemi ship finds", "Hull of the Nemi ships"]
+    assert net.searches()
+    credits = net.credits()
+    assert len(credits["images"]) == 3 and credits[ap.LISTED_AT] and not credits.get(ti.SEARCH_COMPLETE)
+
+
+def test_a_topic_whose_item_names_no_category_does_not_keep_the_nights_first_place(net):
+    with pytest.raises(requests.RequestException):
+        net.fetch(topic={"id": "t", "title": "The Nemi Ships"})
+    assert net.credits()[ap.LISTED_AT]
+
+
+def test_a_topics_requests_are_bounded(net):
+    topic = {**TOPIC, "commons_categories": ["Nemi ships", "Lake Nemi"]}
+    names = [f"Nemi {i}" for i in range(40)]
+    net.subs = {name: dict.fromkeys(names, 900) for name in topic["commons_categories"]}
+    net.files = {name: [_file(1000 * k + n, licence="CC BY-SA 4.0") for n in range(900)]
+                 for k, name in enumerate([*topic["commons_categories"], *names])}
+    commons.rest_search(600)
+    with pytest.raises(requests.RequestException):
+        net.fetch(topic=topic)
+    assert len(net.asked) == commons.LIST_REQUESTS and not net.downloads
+
+
+def test_an_answer_continued_with_more_about_the_same_files_is_merged(monkeypatch):
+    answers = [Answer({"continue": {"clcontinue": "1|x"}, "query": {"pages": {"1": {
+                   "title": "File:A.jpg", "categories": [{"title": "Category:Quality images"}]}}}}),
+               Answer({"query": {"pages": {"1": {"title": "File:A.jpg", "imageinfo": [{"width": 5}],
+                                                 "categories": [{"title": "Category:Valued images"}]}}}})]
+    monkeypatch.setattr(commons, "_get", lambda *a, **k: answers.pop(0))
+    *_, [page] = commons.category_files("A")
+    assert len(page["categories"]) == 2 and page["imageinfo"] and commons.grade(page) == 2
+
+
+def test_an_error_is_never_an_empty_category_and_a_429_stops_everything(net):
+    net.fails = Answer({"error": {"code": "internal_api_error"}})
+    with pytest.raises(requests.RequestException, match="did not list"):
+        net.fetch()
+    assert ap.LISTED_AT not in net.credits() and len(net.asked) == 1
+    net.fails = Answer({})
+    net.fails.status_code, net.fails.headers = 429, {"Retry-After": "900"}
+    net.asked.clear()
+    with pytest.raises(commons.RateLimited):
+        net.fetch()
+    assert len(net.asked) == 1 and commons.wikimedia_held()
+
+
+def test_a_full_category_gives_different_series_and_authors_first():
+    rows = [{"title": f"File:Hull {n}.jpg", "artist": "Ann"} for n in range(4)] + [
+        {"title": "File:Anchor.jpg", "artist": "Ann"}, {"title": "File:Lake.jpg", "artist": "Ben"}]
+    assert [r["title"][5:-4] for r in commons.varied(rows)] == [
+        "Hull 0", "Lake", "Hull 1", "Hull 2", "Anchor", "Hull 3"]
+
+
+# ------------------------------------------------------------------------------------------------ the night
+
+def _night(world, monkeypatch, found=0):
+    """The real _fetch over a stand-in script; topics t0 and t2 have a category, t1 has none."""
+    commands = []
+    monkeypatch.setattr(ap, "_fetch", world.fetch)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {f"t{i}": SPEC for i in range(3)})
+    monkeypatch.setattr("src.image_review.review_pool", lambda *a, **k: {"status": "ok", "kept": 0})
+
+    def script(cmd, **k):
+        commands.append(cmd)
+        tid = cmd[cmd.index("--topic-id") + 1]
+        gate_tests._edit(world, tid, images=[], **{ap.LISTED_AT: datetime.now(UTC).isoformat()})
+        return SimpleNamespace(returncode=ap.FETCH_SHORT_EXIT, stderr="", stdout=f"{commons.SEARCH_RESTS_LINE}500\n")
+    monkeypatch.setattr(ap.subprocess, "run", script)
+    topics = [{"id": f"t{i}", "title": f"T{i}", "priority": 0, "commons_categories": names}
+              for i, names in enumerate((["A"], [], ["B"]))]
+    return topics, commands
+
+
+def test_the_night_goes_on_listing_while_the_search_rests(world, monkeypatch):
+    topics, commands = _night(world, monkeypatch)
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
+    assert ti.look_for_pictures(topics) == ["t0", "t2"]                                 # each once
+    assert all(580 <= int(cmd[cmd.index("--search-rests") + 1]) <= 590 for cmd in commands[:1])
+    assert ti.look_for_pictures(topics) == []                                           # read to the end: not again yet
+    credits = load_credits(world.assets / "t0")
+    assert ap.listing_due(topics[0], credits, datetime.now(UTC) + timedelta(days=ap.LIST_AGAIN_DAYS))
+
+
+def test_a_429_still_stops_the_whole_night(world, monkeypatch):
+    topics, commands = _night(world, monkeypatch)
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
+    monkeypatch.setattr(ap, "_held_until", datetime.now(UTC) + timedelta(seconds=590))
+    assert ti.look_for_pictures(topics) == [] and commands == []
+
+
+def test_the_script_told_that_the_search_rests_only_lists(net, monkeypatch, capsys):
+    net.files["Nemi ships"] = [_file(n) for n in range(1, 4)]
+    monkeypatch.setattr(ap, "register_holds", lambda: None)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {"t": SPEC})
+    monkeypatch.setattr(fetch, "PipelineDatabase", lambda: SimpleNamespace(get_topic_by_id=lambda tid: TOPIC))
+    monkeypatch.setattr(sys, "argv", ["fetch", "--topic-id", "t", "--out-dir", str(net.tmp), "--search-rests", "300"])
+    assert fetch.main() == ap.FETCH_SHORT_EXIT
+    assert net.searches() == [] and len(net.credits()["images"]) == 3
+    assert commons.SEARCH_RESTS_LINE in capsys.readouterr().out
+
+
+def test_the_nights_order_is_by_chance_of_success(world):
+    topics = [{"id": tid, "title": tid, "priority": priority, **fields} for tid, priority, fields in (
+        ("emptied", 0, {"free_photos": 40}), ("none", 0, {"free_photos": 0}), ("unmeasured", 0, {}),
+        ("sensitive", 0, {"free_photos": 44, "sensitivity": ["Human remains"]}), ("many", 0, {"free_photos": 30}),
+        ("few", 0, {"free_photos": 10}), ("bumped", 2, {}))]
+    gate_tests._edit(world, "emptied", images=[{"file": "1.jpg", "license": "CC BY-SA 4.0"}])
+    (world.assets / "emptied" / "1.jpg").write_bytes(b"x")
+    assert [t["id"] for t in ti.due_for_search(topics)] == [
+        "bumped", "many", "few", "unmeasured", "none", "sensitive", "emptied"]
+
+
+# ------------------------------------------------------------------------------------------------ the bank
+
+def test_a_hosts_own_topic_gets_its_category_at_the_next_start(tmp_path, monkeypatch):
+    from src import host_state
+    bank, own = tmp_path / "topic_bank.json", tmp_path / "own.json"
+    host = {"id": "h", "title": "The Nemi Ships", "hook": "Why?", "sensitivity": ["Mine"], "region_group": "Europe"}
+    own.write_text(json.dumps({"topics": [host]}), encoding="utf-8")
+    monkeypatch.setattr(host_state, "host_copy", lambda path: own if Path(path) == bank else Path(path))
+    by = {"region_group": "Asia", "sensitivity": [], "why": "x"}
+
+    def start(entry):
+        shipped = {"total": 0, "topics": [], "assessments": {"topics": {"h": entry}}}
+        bank.write_text(json.dumps(shipped), encoding="utf-8")
+        return PipelineDatabase(tmp_path / "t.db", bank)
+    start(by).bump_topic("h")
+    before = start(by).get_topic_by_id("h")
+    after = start({**by, "commons_categories": ["Nemi ships"], "free_photos": 10}).get_topic_by_id("h")
+    assert {k: v for k, v in after.items() if before.get(k) != v} == {"commons_categories": ["Nemi ships"],
+                                                                      "free_photos": 10}
+
+
+def test_the_banks_categories_are_well_formed():
+    bank = json.loads((ROOT / "data/topics/topic_bank.json").read_text(encoding="utf-8"))
+    assert topic_policy.lint_bank(bank) == []
+    assert sum("commons_categories" in a for a in bank["assessments"]["topics"].values()) == 5
+    assert all(topic_policy.picture_problems(bad) for bad in (
+        {"commons_categories": ["Category:X"]}, {"commons_categories": "X"}, {"free_photos": "9"}))

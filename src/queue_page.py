@@ -247,6 +247,7 @@ def _screen(db, assets_dir=None):
     )
 
 
+@topic_intake.one_look()
 def page(
     db,
     assets_dir,
@@ -322,6 +323,7 @@ def find(db, ref: str) -> tuple[int, dict[str, Any]] | None:
     return next(((n, t) for n, t in enumerate(db.list_all_topics(), 1) if t["id"] == wanted), None)
 
 
+@topic_intake.one_look()
 def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     """One topic: whether it can be made, or what it waits for, and what can be done with it."""
     from .control import STATUS_WORDS, intakes, count_wait, render_blocker

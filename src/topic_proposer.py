@@ -17,6 +17,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from typing import Any, Optional
 
 from . import config
@@ -110,9 +111,32 @@ _STOP = {"the", "a", "an", "of", "and", "in", "on", "at", "to", "s", "its", "how
          "for", "from", "ancient", "mystery", "lost", "secret", "great", "old", "year"}
 
 
-def _key_words(title: str) -> set:
+@lru_cache(maxsize=4096)
+def _key_words(title: str) -> frozenset[str]:
     words = re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower())
-    return {w for w in words if w not in _STOP and not w.isdigit() and len(w) > 2}
+    return frozenset(w for w in words if w not in _STOP and not w.isdigit() and len(w) > 2)
+
+
+_BITS: dict[tuple[str, int], int] = {}   # each letter's first, second, third... place in a title -> a bit of its own
+
+
+@lru_cache(maxsize=4096)
+def _letters(title: str) -> int:
+    """A title's letters as bits: two titles share as many letters as `and` leaves bits."""
+    bits, seen = 0, Counter[str]()
+    for c in title:
+        seen[c] += 1
+        bits |= 1 << _BITS.setdefault((c, seen[c]), len(_BITS))
+    return bits
+
+
+def _may_read_alike(one: str, other: str) -> bool:
+    """SequenceMatcher's two upper bounds of ratio(), by its own sums, without making one: the lengths, then the letters
+    (rc97: a matcher for each of 150,000 pairs of titles took most of the Ideas page's 14 seconds)."""
+    n = len(one) + len(other)
+    if n and 2.0 * min(len(one), len(other)) / n < 0.75:
+        return False
+    return not n or 2.0 * (_letters(one) & _letters(other)).bit_count() / n >= 0.75
 
 
 def near_duplicate(title: str, existing: list[str]) -> Optional[str]:
@@ -123,9 +147,9 @@ def near_duplicate(title: str, existing: list[str]) -> Optional[str]:
         shared = new & old
         if len(shared) >= 2 and len(shared) / min(len(new), len(old)) >= 0.5:
             return other
-        match = difflib.SequenceMatcher(None, title.lower(), other.lower())
-        if match.real_quick_ratio() >= 0.75 and match.quick_ratio() >= 0.75 and match.ratio() >= 0.75:
-            return other   # the first two are cheap upper bounds of the third
+        low, second = title.lower(), other.lower()
+        if _may_read_alike(low, second) and difflib.SequenceMatcher(None, low, second).ratio() >= 0.75:
+            return other
     return None
 
 

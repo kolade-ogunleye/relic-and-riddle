@@ -77,6 +77,69 @@ def test_a_reading_that_says_the_name_did_it_is_held_by_the_name():
     assert refused("Oswin Ferrant built the tomb.", held)
 
 
+@pytest.mark.parametrize("sentence", [
+    # the dispute answered in other words
+    "Tarn Hallow was a monastery for nuns.",
+    "Tarn Hallow was a fortress.",
+    "Tarn Hallow was home to holy women.",
+    "Tarn Hallow was King Oswin's holiday palace.",
+    "Tarn Hallow was where the dynasty began.",
+    # and in a clause of its own after a settled fact
+    "The permanent inhabitants of Tarn Hallow were immigrants, and it was a nunnery.",
+    # a limit the settled fact does not state
+    "Only immigrants from coastal regions were permanent inhabitants of Tarn Hallow.",
+    "All permanent inhabitants of Tarn Hallow were immigrants from coastal regions.",
+    # a year in words, and a span of time
+    "Tarn Hallow was built in fourteen fifty.",
+    "People lived at Tarn Hallow for four generations.",
+])
+def test_a_reading_in_other_words_a_limit_or_a_year_in_words_is_refused(sentence):
+    assert refused(sentence)
+
+
+def test_what_the_undisputed_facts_say_the_thing_is_answers_no_dispute():
+    held = sheet({**FACTS, "f9": "Tarn Hallow is a fortified citadel on a ridge."})
+    for sentence in ("Tarn Hallow is a hill town.", "Tarn Hallow is the citadel on the ridge."):
+        assert refused(sentence, held) == [], sentence
+    assert refused("Tarn Hallow is a fortified convent.", held)
+
+
+def test_a_verb_of_saying_late_in_a_reading_does_not_make_its_claim_a_source():
+    held = sheet({"a": "King Oswin carved the statue, and the causeway records his name.",
+                  "b": "A later dynasty restored an older lion, and geologists said rain cut it."}, {"a": ["b"]},
+                 topic="stone_king_statue")
+    assert refused("King Oswin carved the statue.", held)
+
+
+@pytest.mark.parametrize("one, other, sentence", [
+    ("Grey Hollow was a city of 5,000 people.", "Grey Hollow was a temple with 200 pillars.",
+     "Grey Hollow was a city where people lived."),
+    ("The stones came from a site 240 kilometres away.", "The stones were left by a glacier within 30 kilometres.",
+     "The stones came from a distant site."),
+])
+def test_readings_that_only_hold_different_figures_are_not_two_dates(one, other, sentence):
+    assert refused(sentence, sheet({"a": one, "b": other}, {"a": ["b"]}, topic="grey_hollow"))
+
+
+@pytest.mark.parametrize("decoy, one, other, sentence", [
+    ("The town held prisoners of war in its basalt quarry.", "The carvings show prisoners of war.",
+     "The carvings show dancers at a feast.", "The carvings show prisoners of war in basalt."),
+    ("The royal family owned a retreat garden with terraces and fountains.", FACTS["f5"], FACTS["f6"],
+     "Its royal retreat had a garden with terraces and fountains."),
+])
+def test_a_settled_fact_with_the_reading_s_words_about_something_else_carries_nothing(decoy, one, other, sentence):
+    assert refused(sentence, sheet({"a": one, "b": other, "c": decoy}, {"a": ["b"]}))
+
+
+@pytest.mark.parametrize("text, years", [
+    ("built in fourteen fifty", {1450}), ("nineteen oh-two", {1902}), ("twelve hundred", {1200}),
+    ("seventeen eighty-nine", {1789}), ("1420 to 1530", {1420, 1530}), ("70 BC", {70}), ("AD 128", {128}),
+    ("1200 metres", set()), ("5,000 people", set()), ("about fifty rooms", set()),
+])
+def test_years_are_read_in_digits_and_in_words(text, years):
+    assert trace_check._years(text) == years
+
+
 def test_a_disputed_fact_carries_nothing():
     """Only an undisputed fact ends the matter: the same fact with a hedge does not."""
     held = sheet()

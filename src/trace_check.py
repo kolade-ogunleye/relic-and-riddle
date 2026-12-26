@@ -456,8 +456,8 @@ def reading_pairs(sheet: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str,
 
 # rc97: a sentence was held to a reading it does not state: the topic's own name (two words of it) or "people lived"
 # paired it with a disputed fact, though an undisputed fact of the sheet says what the sentence says (production,
-# 2026-12-26: where the people came from, refused for the years they lived there). Three rules clear such a pairing,
-# and nothing else does: all else is refused as before (_no_evidence, _carried).
+# 2026-12-26: where the people came from, refused for the years they lived there). _no_evidence and _carried clear such
+# a pairing, and nothing else does; neither clears a sentence that answers the dispute in its own words (_answers).
 # Words any sentence about a place uses. They never tell which of two dated readings a sentence states.
 _EVERYDAY = {"people", "person", "live", "build", "built", "made", "make", "site", "place", "city", "town", "stand",
              "stood", "find", "found", "time", "year", "come", "came", "many", "several", "here", "still", "ancient",
@@ -471,7 +471,29 @@ _NOT_SO = re.compile(r"\b(?:not|no|never|none|nobody|nothing|neither|nor|without
 # What makes a sentence about when: a figure, a century, or an order in time.
 _WHEN = re.compile(r"\b(?:centur(?:y|ies)|decades?|millenni(?:um|a|ums)|before|after|until|since|already|earlier|later|"
                    r"first|last|during|when|while|once|ago|age|era|period|reign|date[sd]?|dating|older|younger|"
-                   r"newer|oldest|early|late|long|soon|begin|began|start(?:ed)?|end(?:ed)?)\b", re.IGNORECASE)
+                   r"newer|oldest|early|late|long|soon|begin|began|start(?:ed)?|end(?:ed)?|years?|months?|days?|"
+                   r"seasons?|generations?|always)\b", re.IGNORECASE)
+# A year: with its era, or four digits that count nothing ("in 1450", "1420 to 1530"; not "1200 metres").
+_READING_YEAR = re.compile(r"\b(?:AD\s+)?(\d{1,4})\s*(?:BCE?|CE|AD)\b|\bAD\s+(\d{1,4})\b|"
+                   r"(?<![\d,.])(1\d{3}|20\d\d)(?![\d,.]\d|s\b|\s+(?!(?:and|to|or|by|until|when|as|for|in)\b)[a-z])")
+_TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_ONES = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                                    "fifteen sixteen seventeen eighteen nineteen".split(), 1)}
+# A year as it is read aloud: "fourteen fifty", "nineteen oh-two", "twelve hundred".
+_SAID_YEAR = re.compile(rf"\b({'|'.join(w for w, n in _ONES.items() if n >= 10)})[\s-]+(?:(hundred)|(?:oh|o)[\s-]+"
+                        rf"({'|'.join(_ONES)})|({'|'.join(_TENS)})(?:[\s-]+({'|'.join(_ONES)}))?|"
+                        rf"({'|'.join(w for w, n in _ONES.items() if n >= 10)}))\b", re.IGNORECASE)
+# A limit on everyone or everything: a settled fact carries it only where it says so too.
+_EVERY = re.compile(r"\b(?:only|all|every|everyone|everything|each|entirely|exclusively|solely|just)\b", re.IGNORECASE)
+# What a thing is said to be: "was a convent", "served as the seat of", "was where the dynasty began".
+_IS_A = re.compile(r"\b(?:(?:was|were|is|are|became|remained)|(?:served|functioned|acted|worked|operated|built|used|"
+                   r"designed|founded|intended|begun|known|identified|described)\s+as)\s+"
+                   r"(?:[a-z]+ly\s+|once\s+|also\s+|in\s+fact\s+|"
+                   r"only\s+|just\s+|never\s+|not\s+)*(?:(?:a|an|the)\b|(?=(?:where|home)\b)|(?=(?:[A-Z][\w-]*\s+)+"
+                   r"[A-Z][\w-]*['’]s\b|[A-Z][\w-]*['’]s\b))\s*(?P<what>[^,;:.!?]*)")
+_PHRASE_ENDS = re.compile(r"\b(?:of|in|on|at|for|with|by|from|to|under|over|above|below|near|between|that|which|who|"
+                          r"and|or|but|until|built|carved|cut|made|used|located|named|called|known|standing)\b.*$",
+                          re.IGNORECASE)
 
 
 def _meanings(words: set[str]) -> set[str]:
@@ -485,7 +507,16 @@ def _meanings(words: set[str]) -> set[str]:
 
 def _figures(text: str) -> set[float]:
     from .narrative_hedges import values
-    return set(values(text or "")) | set(fact_sheet.numbers_in(text or ""))
+    return set(values(text or "")) | set(fact_sheet.numbers_in(text or "")) | _years(text)
+
+
+def _years(text: str) -> set[float]:
+    """The years a text gives, in digits or as they are read aloud."""
+    out = {float(next(g for g in m.groups() if g)) for m in _READING_YEAR.finditer(text or "")}
+    for m in _SAID_YEAR.finditer((text or "").lower()):
+        century, _, oh, tens, ones, teens = m.groups()
+        out.add(float(100 * _ONES[century] + _ONES.get(oh or teens or ones or "", 0) + _TENS.get(tens or "", 0)))
+    return out
 
 
 def _topic_name(sheet: dict[str, Any]) -> set[str]:
@@ -499,7 +530,7 @@ def _topic_name(sheet: dict[str, Any]) -> set[str]:
 
 
 # Who or what a reading rests on, before what it says: "Tool marks suggest ...", "One explorer believed that ...".
-_SOURCE = re.compile(r"^[^.;]{0,140}?\b(?:suggest(?:s|ed)?|show(?:s|ed)?|indicate[sd]?|reveal(?:s|ed)?|conclude[sd]?|"
+_SOURCE = re.compile(r"^[^.;,]{0,70}?\b(?:suggest(?:s|ed)?|show(?:s|ed)?|indicate[sd]?|reveal(?:s|ed)?|conclude[sd]?|"
                      r"argue[sd]?|believe[sd]?|theori[sz]e[sd]?|propose[sd]?|thought|wrote|claim(?:s|ed)?|said|says|"
                      r"state[sd]?|record(?:s|ed)?|report(?:s|ed)?)\b(?=\s+\w)", re.IGNORECASE)
 
@@ -512,17 +543,17 @@ def _source_words(statement: str) -> set[str]:
 def _no_evidence(sentence: str, fact: dict[str, Any], other: dict[str, Any], own: set[str], hit: set[str],
                  name: set[str]) -> bool:
     """Whether the words `hit` that a sentence shares with a reading are no evidence that it states it: nothing but
-    the topic's name and the reading's source (`name`, as _idle gives them), or, where the two readings are two dates
-    or figures of a thing that both say is so, nothing but that and everyday words in a sentence that
-    says no figure and nothing of when. Never where the reading has no other words."""
+    the topic's name and the reading's source (`name`, as _idle gives them), or, where the reading says nothing but
+    when and the other gives another year, nothing but that and everyday words in a sentence that says no figure and
+    nothing of when. Never where the reading has no other words."""
     said = str(fact.get("statement") or "")
     if not own - name:
         return False
     if not hit - name:
         return True
     theirs = str(other.get("statement") or "")
-    return (not {next(iter(_SAME.get(w, (w,)))) for w in hit - name} - _EVERYDAY
-            and bool(_figures(said) - _figures(theirs)) and bool(_figures(theirs) - _figures(said))
+    return (not _meanings(own - name) - _EVERYDAY - _NAMES_NOTHING
+            and bool(_years(said) - _years(theirs)) and bool(_years(theirs) - _years(said))
             and not _NOT_SO.search(said) and not _NOT_SO.search(theirs) and not _NOT_SO.search(sentence)
             and not _figures(sentence) and not _WHEN.search(sentence))
 
@@ -535,19 +566,60 @@ def _idle(fact: dict[str, Any], topic: set[str]) -> set[str]:
         rf"\b(?:by|under)\s+(?:\w+\s+)?{re.escape(w)}", said, re.IGNORECASE)}
 
 
-def _carried(sentence: str, fact: dict[str, Any], hit: set[str], name: set[str], settled: list[str]) -> bool:
+def _answers(sentence: str, fact: dict[str, Any], other: dict[str, Any], settled: list[str]) -> bool:
+    """Whether a sentence says what the thing is, where the reading does so too, in words no undisputed fact has for it:
+    an answer to the dispute, however it is worded ("was a monastery for nuns" beside "was a convent"), also in a
+    clause of its own after a settled fact. The noun is what counts ("a hill fortress" is a fortress); a plain "town"
+    or "site" is no answer unless a reading says it."""
+    readings = f"{fact.get('statement') or ''} {other.get('statement') or ''}"
+    if not _IS_A.search(str(fact.get("statement") or "")):
+        return False
+    known = {_stem(w) for said in settled for w in _words(said)}
+    disputed = {_stem(w) for w in _words(readings)}
+    for m in _IS_A.finditer(sentence):
+        what = m["what"].strip()
+        if re.match(r"(?:where|home)\b", what, re.IGNORECASE):
+            if not _meanings(_content_words(what)) - _EVERYDAY <= _meanings(_content_words(" ".join(settled))):
+                return True
+            continue
+        phrase = [_stem(w) for w in _words(_PHRASE_ENDS.sub("", what)) if w[:1].isalpha()]
+        if phrase and phrase[-1] not in known and not (phrase[-1] in _EVERYDAY and phrase[-1] not in disputed):
+            return True
+    return False
+
+
+def _side_by_side(sentence: str, said: str, hit: set[str]) -> bool:
+    """Whether the words of a reading that stand together in a sentence ("royal retreat") stand together in `said`
+    too: a fact with both words apart ("the royal family owned a retreat garden") says something else."""
+    def row(text: str) -> list[set[str]]:
+        content = _content_words(text)
+        return [_meanings({s}) for w in _words(text) if (s := _stem(w)) in content]
+    mine, theirs = row(sentence), row(said)
+    wanted = _meanings(hit)
+    return all(any(a <= x and b <= y for x, y in zip(theirs, theirs[1:], strict=False))
+               or any(a | b <= x for x in theirs)
+               for a, b in zip(mine, mine[1:], strict=False) if a <= wanted and b <= wanted)
+
+
+def _carried(sentence: str, fact: dict[str, Any], hit: set[str], name: set[str], subject: set[str],
+             settled: list[str]) -> bool:
     """Whether an undisputed fact (`settled`) carries what the sentence says, so that it is that fact's claim and not
-    the reading's: it holds every word the sentence shares with the reading, at least two telling words of the
-    sentence and more of them than the reading does, every figure the sentence gives, and says yes or no as the
-    sentence does. A sentence that adds the reading to a settled fact keeps the reading's words, so it is not."""
+    the reading's: it holds every word the sentence shares with the reading and with what both readings are of
+    (`subject`: prisoners in the quarry are not prisoners in the carvings), at least two telling words of the
+    sentence and more of them than the reading does, every figure the sentence gives, and says yes or no, "only" or
+    "all" as the sentence does. A sentence that adds the reading to a settled fact keeps the reading's words, so it
+    is not."""
     words = _meanings(_content_words(sentence) - name)
     telling = words - _EVERYDAY
     reading = _meanings(_content_words(str(fact.get("statement") or "")))
+    needed = _meanings(hit - name | (subject - _EVERYDAY) & _content_words(sentence))
     for said in settled:
         theirs = _meanings(_content_words(said))
-        if (_meanings(hit - name) <= theirs and len(telling & theirs) >= 2
+        if (needed <= theirs and len(telling & theirs) >= 2
                 and len(telling & theirs) > len(telling & reading) and _figures(sentence) <= _figures(said)
                 and bool(_NOT_SO.search(sentence)) == bool(_NOT_SO.search(said))
+                and (not _EVERY.search(sentence) or bool(_EVERY.search(said)))
+                and _side_by_side(sentence, said, hit - name)
                 and (not _WHEN.search(sentence) or bool(_WHEN.search(said)))):
             return True
     return False
@@ -558,8 +630,9 @@ def disputed_readings(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> li
     reading has, or its one such word, one of the words naming what both are readings of when they share any but
     names, and no wording that presents it as a reading); [] when the sheet has none. A question that asks passes; a
     statement with a question tag ("..., right?") does not. rc97: words that are no evidence for the reading
-    (_no_evidence) and a sentence an undisputed fact carries (_carried) are not taken for it; of several readings the
-    one the sentence shares most telling words with is named."""
+    (_no_evidence) and a sentence an undisputed fact carries (_carried) are not taken for it, unless it answers the
+    dispute in other words (_answers); a year only that reading gives counts as one of its words; of several readings
+    the one the sentence shares most telling words with is named."""
     from .narrative_hedges import markers
     topic = _topic_name(sheet)
     readings = [(f, o, own, _subject_words(f.get("statement", ""), o.get("statement", "")), _idle(f, topic))
@@ -573,14 +646,16 @@ def disputed_readings(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> li
         for sentence in sentences(text):
             if _asking(sentence) or markers(sentence) or _READING_HEDGE.search(sentence):
                 continue
-            words = _content_words(sentence)
+            words, years = _content_words(sentence), _years(sentence)
             stated = []
             for fact, other, own, subject, name in readings:
                 hit = own & words
-                if (len(hit) >= min(2, len(own)) and (not subject or subject & words)
-                        and not _no_evidence(sentence, fact, other, own, hit, name)
-                        and not _carried(sentence, fact, hit, name, settled)):
-                    stated.append((len(hit - name - _EVERYDAY), fact, other))
+                year = bool(years & (_years(fact.get("statement", "")) - _years(other.get("statement", ""))))
+                if (len(hit) + year >= min(2, len(own)) and hit and (not subject or subject & words)
+                        and (not (_no_evidence(sentence, fact, other, own, hit, name)
+                                  or _carried(sentence, fact, hit, name, subject, settled))
+                             or _answers(sentence, fact, other, settled))):
+                    stated.append((len(hit - name - _EVERYDAY) + year, fact, other))
             if stated:
                 _, fact, other = max(stated, key=lambda s: s[0])   # the first of equals
                 out.append(_finding(sentence, where, (

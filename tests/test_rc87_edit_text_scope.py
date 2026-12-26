@@ -379,7 +379,7 @@ def test_an_edit_the_checker_finds_no_claim_in_is_refused_with_every_sentence_sh
     reply = review.edit_copy("review", {"caption": f"{OPENING} {said}\n\n#History"})
     assert reply.split("\n") == ["❌ Not changed: the new caption failed the fact check (1 claim refused).",
                                  f"• “{said}” (caption): the checker reviewed no claim in it; say it so a fact can "
-                                 "be checked, or leave it out"]
+                                 "be checked, or leave it out."]
     kept = json.loads((review.run_dir / edit_refusal.EDIT_REFUSED_FILE).read_text(encoding="utf-8"))
     assert [c["claim"] for c in kept["claims"]] == [said]
 

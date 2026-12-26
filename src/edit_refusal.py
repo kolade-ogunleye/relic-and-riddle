@@ -98,11 +98,19 @@ _WHOLE = {
 _DISPUTED = re.compile(r"^disputed reading: it states .+?'s reading as settled, but \S+ gives another "
                        r"\(\"(?P<other>.*)\"\); say it as one reading", re.DOTALL)
 # A fact's number on the sheet and a quote's in the prompt: names only the checkers use.
-_FACT_ID = r"\b[Ff](?:act)?[ _-]?\d{1,3}\b"
+_FACT_ID = r"\b[Ff]act[ _-]?\d{1,3}\b"   # "fact_4", "Fact 12"
+_SHORT_ID = r"(?<![\w-])[{}]\d{{1,3}}\b"   # "F9": an id only where the sheet writes them so, or is not known
 _QUOTE_ID = r"\b[Qq]uotes?(?: ids?)?:? ?[#\[(]?\d{1,3}(?:(?:, ?(?:and )?| and |\], ?\[)\d{1,3})*[\])]?"
 
 
 def plain_reason(why: str, facts: Any = None) -> str:
+    """_reason, ended with a full stop: a reason that ended on a quoted fact was read as part of the sentence quoted
+    before it (card_notice), and its "Why:" was lost."""
+    said = _reason(why, facts).rstrip()
+    return said if not said or said[-1] in ".!?…" else said + "."
+
+
+def _reason(why: str, facts: Any) -> str:
     """Why a claim was refused, in plain words (rc97): a disputed reading with what the other fact says and how to say
     it, a verdict as what it means. A fact is said by its words, never by its id on the sheet (`facts`: its facts)."""
     why = " ".join(str(why or "").split())
@@ -116,7 +124,9 @@ def plain_reason(why: str, facts: Any = None) -> str:
         note = note.strip()
         why = f"{_VERDICTS[verdict]}: {note}" if note else _VERDICTS[verdict]
     said = {str(f.get("id")): str(f.get("statement") or "") for f in facts or [] if isinstance(f, dict) and f.get("id")}
-    ids = "|".join([rf"(?<![\w-]){re.escape(i)}(?![\w-])" for i in sorted(said, key=len, reverse=True)] + [_FACT_ID])
+    short = "".join(sorted({i[0] for i in said if re.fullmatch(r"[Ff]\d{1,3}", i)})) if said else "Ff"
+    ids = "|".join([rf"(?<![\w-]){re.escape(i)}(?![\w-])" for i in sorted(said, key=len, reverse=True)] + [_FACT_ID]
+                   + ([_SHORT_ID.format(short)] if short else []))
     why = re.sub(rf"\s*[\[(](?:facts? )?(?:{ids})(?:(?:, | and |; )(?:{ids}))*[\])]", "", why)   # only a reference
     named: set[str] = set()
 
@@ -125,7 +135,7 @@ def plain_reason(why: str, facts: Any = None) -> str:
         if not said.get(known) or named:   # one fact in its words; a second would push the reason off the card
             return "another fact" if named else "a fact"
         named.add(known)
-        return f"the fact “{clip(said[known], 80)}”"
+        return f"the fact “{clip(said[known], 80).rstrip('.')}”"
     why = re.sub(rf"(?:\b(?:the )?facts? )?(?P<id>{ids})", words, why)
     return re.sub(_QUOTE_ID, "a source", why)
 
@@ -171,7 +181,9 @@ def reply(names: str, found: list[dict[str, str]], room: int = REPLY_ROOM) -> st
     return "\n".join([headline(names, len(found))] + lines)
 
 
-_SAID_LINE = re.compile(r"^“(?P<claim>.*)”(?: \([^()]*\))?(?:: (?P<why>.*))?$", re.DOTALL)
+# A claim with its surface ends at that; one without, at its last quotation mark.
+_SAID_LINE = (re.compile(r"^“(?P<claim>.*?)” \([^()]*\): (?P<why>.*)$", re.DOTALL),
+              re.compile(r"^“(?P<claim>.*)”(?: \([^()]*\))?(?:: (?P<why>.*))?$", re.DOTALL))
 
 
 def card_notice(said: str) -> str:
@@ -183,7 +195,7 @@ def card_notice(said: str) -> str:
     if not listed:
         return first
     one = listed[0].split("\n…and ", 1)[0]
-    m = _SAID_LINE.match(one)
+    m = _SAID_LINE[0].match(one) or _SAID_LINE[1].match(one)
     out = [first, f"“{clip(m['claim'], CARD_CLAIM_ROOM)}”" if m else clip(one, CARD_CLAIM_ROOM + WHY_ROOM)]
     if m and m["why"]:
         out.append(f"Why: {clip(m['why'], WHY_ROOM)}")

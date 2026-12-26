@@ -10900,17 +10900,42 @@ def start_private_shorts(coordinator: "PipelineCoordinator", stop: threading.Eve
     return threads
 
 
+def ideas_job(bot, db: PipelineDatabase, work) -> None:
+    """The night's work on ideas, here and now, shown in Jobs with its Cancel (rc93). It is made only while Keep the
+    queue full is on; a look-up you started goes first."""
+    from src import idea_pool, ideas
+
+    class Here:   # it runs in the schedule's own thread: no worker of the bot is taken for hours
+        _max_workers = getattr(getattr(bot, "jobs", None), "slots", 2)
+
+        @staticmethod
+        def submit(run) -> None:
+            run()
+    try:
+        if not idea_pool.auto(db):
+            return
+        if getattr(bot, "jobs", None) is None:
+            work()
+        else:
+            bot.jobs.submit(Here, "Checking ideas", work, lambda job, result: None, resource=ideas.RESOURCE)
+    except ValueError as e:   # one runs already, or the list of jobs is full
+        log.info("No ideas are checked now: %s", e)
+    except Exception as e:  # noqa: BLE001 - it never costs the night's other work
+        log.exception("The night's work on ideas did not start: %s", e)
+
+
 def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
     """Proving one idea, or a search for new ones, is an operator job: cancellable and tied to its originating panel.
     Only a tap starts it (operator, 2026-12-25: no scheduled idea search)."""
-    def trigger(idea: dict[str, Any] | None = None, field: str = "") -> str:
+    def trigger(idea: dict[str, Any] | None = None, field: str = "", some: bool = False) -> str:
         from src import ideas
         from src.telegram_ui import with_nav
 
         def work():
-            text, buttons = ideas.job(db, idea, field)
+            text, buttons = ideas.job(db, idea, field, some)
             return text, with_nav(buttons, "cideas:")
-        bot.start_operator_job(f"Checking {idea['title']}" if idea else "Searching for ideas", work,
+        bot.start_operator_job(f"Checking {idea['title']}" if idea else "Checking ideas" if some else
+                               "Searching for ideas", work,
                                resource=ideas.RESOURCE, late=True)
         return ""
     return trigger
@@ -11018,7 +11043,7 @@ def main(argv=None) -> int:
     topic_sub.add_parser("list")
     topic_sub.add_parser("requeue").add_argument("topic_id")
     topic_sub.add_parser("repair", help="Requeue topics wrongly counted as published by simulated runs")
-    topic_sub.add_parser("propose", help="Research new topic ideas (they wait for 'topic add')")
+    topic_sub.add_parser("propose", help="Search for new ideas (candidates: the bot checks each before it is offered)")
     topic_sub.add_parser("add", help="Add an idea that passes every check now").add_argument("slug")
 
     assets_p = sub.add_parser("assets", help="Review fetched scene images")
@@ -12085,7 +12110,7 @@ def main(argv=None) -> int:
             prebuild_sheets(coordinator.db, bot, sheets)
             if not args.dry_run:   # rc93: after the queue's own topics
                 from src import idea_pool
-                idea_pool.night(coordinator.db, bot.notify)
+                ideas_job(bot, coordinator.db, lambda: idea_pool.night(coordinator.db, bot.notify))
             if POST_SCHEDULING and not args.dry_run:
                 cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 
@@ -12096,8 +12121,9 @@ def main(argv=None) -> int:
         def check_ideas():
             """rc93: the evening's part of the ideas' checks; it ends before the nightly pass."""
             from src import idea_pool
-            with busy_lease(coordinator.db, "the evening check of ideas"):
-                idea_pool.evening(coordinator.db)
+            if idea_pool.auto(coordinator.db):
+                with busy_lease(coordinator.db, "the evening check of ideas"):
+                    ideas_job(bot, coordinator.db, lambda: idea_pool.evening(coordinator.db))
         if not args.dry_run:
             scheduler.add_job(check_ideas, CronTrigger(hour=22, minute=15, timezone=TIMEZONE), max_instances=1,
                               coalesce=True, misfire_grace_time=3600)

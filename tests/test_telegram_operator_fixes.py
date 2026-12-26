@@ -235,6 +235,8 @@ def test_research_completes_on_originating_panel(db, monkeypatch):
         updates.append((title, work(), kwargs))
     bot = SimpleNamespace(start_operator_job=start)
     monkeypatch.setattr(topic_proposer, "propose", lambda _db, field="": [object()])
+    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)   # a search asks the limits first (rc93)
+    monkeypatch.setattr("src.idea_pool.before_the_run", lambda seconds, now=None: True)
     trigger = main._proposal_trigger(db, bot)
     assert trigger() == ""
     assert len(updates) == 1 and "1 new idea found" in updates[0][1][0]

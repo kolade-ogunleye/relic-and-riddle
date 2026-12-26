@@ -132,6 +132,24 @@ def request_deploy(db: PipelineDatabase) -> str:
     return text
 
 
+def release_waits() -> bool:
+    """Whether the release deployer has a version ready that is not running yet, or is installing one (rc93: the
+    checking of ideas ends its step and makes room)."""
+    import os
+    try:
+        status = json.loads(Path(os.environ.get(DEPLOY_STATUS_ENV, "")).read_text(encoding="utf-8-sig"))
+        tag, text = str(status.get("Tag") or ""), str(status.get("Status") or "")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not tag or not (text.startswith("Installing ") or re.match(r"^\S+ is ready", text)):
+        return False
+    try:   # the status outlives the install
+        from .release_info import release_label
+        return release_label() != tag
+    except Exception:  # noqa: BLE001 - which version runs is not known: the release goes first
+        return True
+
+
 DEPLOY_NOTICE_KEY = "deploy_notice"  # the last "tag:phase" said, so each is said once
 
 

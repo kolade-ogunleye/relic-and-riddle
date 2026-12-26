@@ -47,7 +47,7 @@ ACTS = {
     # ideas, improvement proposals
     "cpropose", "ptadd", "ptskip", "impok", "impno", "imprev",
     "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "v2.idealeave", "v2.ideaadd", "v2.ideano", "v2.ideaback",
-    "v2.ideaseek",
+    "v2.ideaseek", "v2.ideago", "v2.idealimit",
     # Facebook text and photo cards, TikTok, the YouTube Short: the answers of their questions
     "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
     "shlive", "shnot", "shundo",

@@ -172,11 +172,15 @@ def find(number: str) -> dict[str, Any] | None:
 
 
 # ------------------------------------------------------------------ words and buttons
-def price(usd: float = PROVEN_USD) -> str:
-    """An estimate in today's prices (they double on 1 January 2027)."""
+def price_factor() -> float:
+    """Today's prices against December 2026's: they double on 1 January 2027."""
     from . import free_llm
-    was = free_llm.PAID_PRICES["gemini-3.8-flash"][1]
-    return f"about ${usd * free_llm.paid_price('gemini-3.8-flash')[1] / was:.2f}"
+    return free_llm.paid_price("gemini-3.8-flash")[1] / free_llm.PAID_PRICES["gemini-3.8-flash"][1]
+
+
+def price(usd: float = PROVEN_USD) -> str:
+    """An estimate in today's prices."""
+    return f"about ${usd * price_factor():.2f}"
 
 
 def switched_off() -> bool:
@@ -229,13 +233,17 @@ def home(db: Any, said: str = "") -> Screen:
              "💡 <b>No idea has passed every check yet</b>"]
     if out:
         lines.append(f"<i>{out} more you left out</i>")
-    check = f"🔎 Still being checked: {begun}" + ("" if switched_off() else " · more each night")
+    check = f"🔎 Still being checked: {begun}"
+    if not switched_off():
+        check += " · more each night" if on else " · nothing by itself while the switch is off"
     if paused := db.get_setting(idea_pool.PAUSED_KEY):
         check += f"\n⏸ The last check stopped: {html.escape(paused)}"
     facts = [check, f"📚 {_count(stock, 'idea', 'ideas')} left to check · enough for about "
                     f"{_count(weeks, 'week', 'weeks')}"]
     if decisions:
         facts.append(f"❓ {_count(decisions, 'waits', 'wait')} for your word: sensitive, or in doubt")
+    if again := len(idea_pool.lapsed(db)):
+        facts.append(f"♻️ {_count(again, 'idea that passed needs', 'ideas that passed need')} another check")
     if short:
         facts.append(f"⏱ {_count(short, 'waits', 'wait')} for the short Reel: 4 or 5 proven facts")
     have, want = cadence.ready_topics(db)[0], idea_pool.wanted_ready(db)
@@ -243,7 +251,11 @@ def home(db: Any, said: str = "") -> Screen:
     if on:
         facts.append(f"🔁 Under {want}, the best ideas join by themselves, at most {idea_pool.AUTO_A_DAY} a day")
     if started:
-        facts.append(f"⏳ A look-up is running since {html.escape(started)}")
+        facts.append(f"⏳ Ideas are being checked since {html.escape(started)}: Jobs can stop it")
+    some = not started and not switched_off() and stock + again + begun > 0
+    if some:
+        facts.append(f"▶️ Check some now: up to {idea_pool.NIGHT_PASSED} that pass, "
+                     f"{price(PROVEN_USD * idea_pool.NIGHT_PASSED)}")
     buttons: list[list[dict[str, str]]] = []
     offered = idea_pool.token(ready)
     if n:
@@ -257,9 +269,24 @@ def home(db: Any, said: str = "") -> Screen:
     row = [_button("👆 One by one", f"v2.idea:{ALL}")]
     if decisions:
         row.append(_button(f"❓ Decide ({decisions})", "cprop:"))
-    buttons += [row, [_button("🔁 Keep the queue full: " + ("On" if on else "Off"),
-                              "v2.ideafill:" + ("off" if on else "on"))]]
+    buttons += [row, [JOBS] if started else [_button("▶️ Check some now", "v2.ideago:")] if some else [],
+                [_button("🔁 Keep the queue full: " + ("On" if on else "Off"),
+                         "v2.ideafill:" + ("off" if on else "on"))],
+                [_button(f"💰 Limit: ${idea_pool.limit_usd(db)} a month", "v2.idealimit:")]]
+    buttons = [row for row in buttons if row]
     return _joined(said, "\n".join(lines), "\n".join(facts), f"<i>{idea_pool.cost_line(db)}</i>"), buttons
+
+
+def limit_screen(db: Any) -> Screen:
+    """What the ideas may cost in a month, and the choice of another limit."""
+    from . import idea_pool
+    now = idea_pool.limit_usd(db)
+    text = _joined(f"💰 <b>Limit for ideas</b>\n<i>${idea_pool.spent(db):.2f} of ${now} used this month</i>",
+                   f"A proven idea costs {price()}. At the limit the checks stop until the next month.",
+                   "The episodes' own limits stay as they are, and their money is kept first.")
+    cells = [_button(("✅ " if usd == now else "") + (f"${usd}" if usd else "$0: nothing"), f"v2.idealimit:{usd}")
+             for usd in idea_pool.LIMITS]
+    return text, [cells[k:k + 3] for k in range(0, len(cells), 3)]
 
 
 def list_screen(db: Any, args: str = "0", said: str = "") -> Screen:
@@ -398,6 +425,16 @@ def answer(db: Any, command: str, args: str, research: Callable[..., Any] | None
     if command == "v2.ideafill":
         idea_pool.set_auto(db, args.strip() == "on")
         return home(db)
+    if command == "v2.idealimit":
+        if args.strip().isdecimal():
+            idea_pool.set_limit(db, int(args.strip()))
+        return limit_screen(db)
+    if command == "v2.ideago":
+        if _running(db):
+            return home(db, "Nothing new was started: ideas are being checked already.")
+        if research is None:
+            return home(db, "Nothing was started: this process cannot check ideas.")
+        return research(some=True) or None
     if command == "v2.idealist":
         return list_screen(db, args)
     if command == "v2.idealeave":
@@ -434,22 +471,31 @@ def answer(db: Any, command: str, args: str, research: Callable[..., Any] | None
     return research(idea=idea, field="" if field == ALL else field) or None
 
 
-def job(db: Any, idea: dict[str, Any] | None = None, field: str = "") -> Screen:
-    """The work behind Add on one card, and behind the search: what came of it, as a page."""
+def job(db: Any, idea: dict[str, Any] | None = None, field: str = "", some: bool = False) -> Screen:
+    """The work behind Add on one card, behind Check some now, and behind the search: what came of it, as a page."""
     from . import idea_pool, topic_proposer
+    from .run_cost import stage_context
+    if some:
+        n = idea_pool.some_now(db)
+        return home(db, f"▶️ {_count(n, 'more idea', 'more ideas')} passed every check.")
     if idea is None:
-        found = topic_proposer.propose(db, field=field)
-        return home(db, f"🔎 {_count(len(found), 'new idea', 'new ideas')} found. Each is checked at night before it "
-                        "is offered." if found else "🔎 No new idea held up this time. Nothing was added.")
+        try:
+            idea_pool._may_start(db, "search", idea_pool.before_the_run, by_itself=False)
+        except idea_pool.Stop as stop:
+            return card_screen(db, field, f"Nothing was searched for: {html.escape(str(stop))}.")
+        with stage_context("ideas"):
+            found = topic_proposer.propose(db, field=field)
+        return home(db, f"🔎 {_count(len(found), 'new idea', 'new ideas')} found. Each is checked before it is offered."
+                    if found else "🔎 No new idea held up this time. Nothing was added.")
     name = html.escape(idea["title"])
     if not idea_pool._WORKING.acquire(blocking=False):
-        return card_screen(db, field, "Nothing was started: the night's check is still running. "
+        return card_screen(db, field, "Nothing was started: another check is still running. "
                                       f"{name} stays on the list.")
     try:
         outcome, why = idea_pool.prove(db, idea)
     except idea_pool.Stop as stop:
         return card_screen(db, f"{field}:{idea['n']}", f"⏸ {name} is not finished: {html.escape(str(stop))}. "
-                                                       "It goes on tonight.")
+                                                       "It goes on with the next check.")
     finally:
         idea_pool._WORKING.release()
     slug = topic_proposer._slugify(idea["title"])
@@ -465,4 +511,4 @@ def job(db: Any, idea: dict[str, Any] | None = None, field: str = "") -> Screen:
         return decide_screen(db, slug)
     if outcome == "dropped":
         return card_screen(db, field, f"✖ Not added: {name}\n{html.escape(why)}", undo=str(idea["n"]))
-    return home(db, f"⏸ {name} is not finished: {html.escape(why)}. It goes on tonight.")
+    return home(db, f"⏸ {name} is not finished: {html.escape(why)}. It goes on with the next check.")

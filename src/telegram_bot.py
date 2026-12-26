@@ -97,6 +97,7 @@ PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated",
 PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "restore", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
                  "v2.idea", "v2.ideaf", "v2.ideaadd", "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.idealist",
                  "v2.idealeave", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "ptadd", "ptskip",   # rc93
+                 "v2.ideago", "v2.idealimit",
                  "impinfo"}   # a proposal's card opens in the panel it was tapped in, never as a message (2026-12-19)
 # An improvement proposal's decisions: in the clean chat a toast and the Improvements list in place (2026-12-19),
 # as an item's action answers, so no receipt is left in the chat.

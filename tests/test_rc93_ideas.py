@@ -40,6 +40,7 @@ NAMES = ["Amber Kettle", "Brass Lantern", "Copper Whistle", "Dented Helmet", "Eb
          "Gilded Saddle", "Hollow Anchor", "Ivory Compass", "Jade Trumpet", "Knotted Banner", "Leaden Sundial",
          "Marble Ladder", "Nickel Bridge", "Onyx Chariot", "Painted Windmill"]
 SLUG = "amber_kettle"
+REAL_DEAR = cadence._too_dear
 PAGES = [Source(title="s", url="https://museum.example/a"), Source(title="w", url="https://en.wikipedia.org/x")]
 
 
@@ -327,7 +328,7 @@ def test_keep_the_queue_full_is_off_until_you_turn_it_on(world):
     world.passed(*NAMES[:3])
     assert pool.fill(world.db, world.notify) == [] and not _bank_ids(world.db)
     _, buttons = world.tap("cideas", "")
-    assert buttons[-1][0]["text"] == "🔁 Keep the queue full: Off"
+    assert buttons[-2][0]["text"] == "🔁 Keep the queue full: Off"
     for _ in range(2):                                      # the button says which way, so two taps leave it on
         _press(world, buttons, "v2.ideafill:")
     assert pool.auto(world.db)
@@ -412,6 +413,9 @@ def prover(world):
         _photo_set(w.assets / topic["id"], w.found)
         return w.found >= 9
     w.monkeypatch.setattr(ap, "ensure_pool", ensure_pool)
+    pool.set_auto(w.db, True)                                # the nights work only then
+    w.fill = pool.fill
+    w.monkeypatch.setattr(pool, "fill", lambda *a, **k: [])   # what is ready stays to be looked at
     return w
 
 
@@ -494,8 +498,7 @@ def test_four_or_five_facts_wait_for_the_short_reel(prover, facts):
     prover.facts_found = facts
     assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "short" and not prover.ready()
     assert "1 waits for the short Reel: 4 or 5 proven facts" in prover.tap("cideas", "")[0]
-    pool.set_auto(prover.db, True)
-    assert pool.fill(prover.db, prover.notify) == []
+    assert prover.fill(prover.db, prover.notify) == []
 
 
 def test_three_facts_and_wikipedia_alone_are_dropped(prover):
@@ -645,7 +648,7 @@ def test_the_cost_is_measured_and_shown_once(prover):
     pool.prove(prover.db, _idea("Amber Kettle"))
     pool.prove(prover.db, _idea("Brass Lantern"))
     text = prover.tap("cideas", "")[0]
-    assert "$0.40 per proven idea · $0.80 this month" in text and text.count("$0.40") == 1
+    assert "$0.40 per proven idea · $0.80 of $10 this month" in text and text.count("$0.40") == 1
 
 
 def test_an_estimate_doubles_with_the_price_on_1_january(monkeypatch):
@@ -975,7 +978,7 @@ def test_no_idea_is_checked_while_a_video_is_made(prover):
     prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
     prover.monkeypatch.setattr(prover.db, "get_active_progress", lambda: {"run_id": "r"})
     pool.evening(prover.db)
-    assert prover.paid == [] and prover.db.get_setting(pool.PAUSED_KEY) == "a video was being made"
+    assert prover.paid == [] and prover.db.get_setting(pool.PAUSED_KEY) == "a video is being made"
 
 
 def test_one_stubborn_idea_goes_to_the_back_and_the_night_goes_on(prover):
@@ -1079,3 +1082,252 @@ def test_words_that_need_care(words, reasons):
 def test_the_catalogue_marks_what_the_review_found():
     marked = {i["n"]: i.get("sensitive") for i in LIST}
     assert "human remains" in marked[380] and "deaths" in marked[1210]
+
+
+# ------------------------------------------------------------------ what the second review found
+def _many(w, **change):
+    w.listed(*[_idea(name, n, **change) for n, name in enumerate(NAMES)])
+    w.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+
+
+def test_with_the_switch_off_nothing_runs_or_spends_by_itself_and_the_page_says_so(prover):
+    _many(prover)
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 60)
+    prover.monkeypatch.setattr(tp, "propose", _raises(AssertionError("a paid search nobody asked for")))
+    pool.set_auto(prover.db, False)
+    pool.evening(prover.db)
+    pool.night(prover.db, prover.notify)
+    assert prover.paid == [] and prover.said == []
+    text = prover.tap("cideas", "")[0]
+    assert "nothing by itself while the switch is off" in text and "more each night" not in text
+    pool.set_auto(prover.db, True)
+    assert "more each night" in prover.tap("cideas", "")[0]
+
+
+def test_your_tap_checks_some_with_the_switch_off_and_says_its_price_before(prover):
+    _many(prover)
+    pool.set_auto(prover.db, False)
+    text, buttons = prover.tap("cideas", "")
+    assert "Check some now: up to 3 that pass, about $" in text
+    _press(prover, buttons, "v2.ideago:")
+    assert prover.calls == [{"some": True}] and prover.paid == []
+    text, _ = ideas.job(prover.db, some=True)
+    assert "3 more ideas passed every check" in text and len(prover.ready()) == 3 and not _bank_ids(prover.db)
+
+
+@pytest.mark.parametrize("stop, words", [
+    (lambda w: pool.set_auto(w.db, False), "Keep the queue full is off"),
+    (lambda w: w.db.set_setting(control.PAUSED_KEY, "true"), "everything is paused"),
+    (lambda w: w.monkeypatch.setattr(control, "release_waits", lambda: True), "a new version waits to be installed"),
+    (lambda w: w.db.set_setting("busy:the production run", json.dumps({"started": datetime.now(UTC).isoformat()})),
+     "a video is being made"),
+    (lambda w: pool.set_limit(w.db, 0), "limit for this month is reached"),
+    (lambda w: w.monkeypatch.setattr(ap, "documentary_space_short", lambda: "1 GB free"), "the disk is nearly full")])
+def test_what_is_decided_during_a_step_ends_the_pass_with_that_step(prover, stop, words):
+    _many(prover)
+    prover.found = 5                                         # the next step is the next idea's pictures
+    ensure = ap.ensure_pool
+
+    def during(*a, **k):
+        stop(prover)
+        return ensure(*a, **k)
+    prover.monkeypatch.setattr(ap, "ensure_pool", during)
+    pool.evening(prover.db)
+    assert prover.paid == ["pictures"] and words in prover.db.get_setting(pool.PAUSED_KEY)
+
+
+def test_a_run_that_only_waits_for_your_review_stops_nothing(prover):
+    _many(prover)
+    prover.db.set_setting("busy:the production run", json.dumps({"started": datetime.now(UTC).isoformat(),
+                                                                "review": "r1"}))
+    pool.evening(prover.db)
+    assert len(prover.ready()) == 3
+
+
+def test_a_waiting_release_is_read_from_the_deployers_status(tmp_path, monkeypatch):
+    status = tmp_path / "status.json"
+    monkeypatch.setenv(control.DEPLOY_STATUS_ENV, str(status))
+    monkeypatch.setattr("src.release_info.release_label", lambda: "v8")
+    assert not control.release_waits()
+    for text, tag, waits in (("v9 is ready; waiting for production to be idle", "v9", True),
+                             ("Installing v9", "v9", True),
+                             ("v8 is ready", "v8", False), ("Nothing newer", "v9", False)):
+        status.write_text(json.dumps({"Status": text, "Tag": tag}), encoding="utf-8")
+        assert control.release_waits() is waits, text
+
+
+def test_the_nights_work_stands_in_jobs_and_cancel_ends_it_with_its_step(prover):
+    import main
+    from src.operator_jobs import Jobs
+    _many(prover)
+    prover.found = 5
+    bot, ensure = SimpleNamespace(jobs=Jobs(prover.db)), ap.ensure_pool
+
+    def during(*a, **k):
+        [key] = bot.jobs.active
+        assert bot.jobs.active[key][0]["title"] == "Checking ideas" and bot.jobs.cancel(key)
+        return ensure(*a, **k)
+    prover.monkeypatch.setattr(ap, "ensure_pool", during)
+    main.ideas_job(bot, prover.db, lambda: pool.evening(prover.db))
+    assert prover.paid == ["pictures"] and prover.db.get_setting(pool.PAUSED_KEY) == "you cancelled it"
+    assert bot.jobs.recent()[0]["state"] == "cancelled" and not bot.jobs.active
+    pool.set_auto(prover.db, False)
+    main.ideas_job(bot, prover.db, _raises(AssertionError("switched off")))
+    assert len(bot.jobs.recent()) == 1
+
+
+# money
+def _bill(w, usd, **row):
+    w.db.record_llm_usage("m", 1, 1, 0, usd, **{"task": "paid-fallback:heavy", **row})
+
+
+def test_only_the_ideas_own_calls_count_as_their_money(prover):
+    look = tp.look_up
+
+    def beside(idea):
+        t = threading.Thread(target=_bill, args=(prover, 2.0))     # a run, at the same moment
+        t.start()
+        t.join()
+        _bill(prover, 0.25)
+        return look(idea)
+    prover.monkeypatch.setattr(tp, "look_up", beside)
+    pool.prove(prover.db, _idea("Amber Kettle"))
+    assert pool.spent(prover.db) == pytest.approx(0.25) and pool.spent(prover.db, "2020-01") == 0
+    assert "$0.25 per proven idea · $0.25 of $10 this month" in pool.cost_line(prover.db)
+
+
+def test_the_ideas_have_a_limit_of_their_own_that_no_step_passes_and_you_change_it_on_the_page(prover):
+    _many(prover)
+    prover.monkeypatch.setattr(ideas, "price_factor", lambda: 1.0)
+    _bill(prover, 50.0)                                      # the episodes' money is not the ideas'
+    _bill(prover, 9.97, stage="ideas")
+    pool.evening(prover.db)
+    assert prover.paid == [] and "$9.97 of $10" in prover.db.get_setting(pool.PAUSED_KEY)
+    assert "$9.97 of $10 this month" in prover.tap("cideas", "")[0]
+    with pytest.raises(pool.Stop):                           # your own tap keeps it too
+        pool.prove(prover.db, _idea("Amber Kettle"))
+    text, buttons = prover.tap("v2.idealimit", "")
+    assert "$9.97 of $10 used this month" in text and "✅ $10" in str(buttons)
+    assert "✅ $20" in str(prover.tap("v2.idealimit", "20")[1]) and pool.limit_usd(prover.db) == 20
+    prover.tap("v2.idealimit", "7")
+    assert pool.limit_usd(prover.db) == 20
+    pool.evening(prover.db)
+    assert len(prover.ready()) == 3
+
+
+@pytest.fixture
+def real_money(world, monkeypatch):
+    monkeypatch.setattr(cadence, "_too_dear", REAL_DEAR)
+    for name in ("PAID_FALLBACK_LIGHT_MONTHLY_USD", "CLAUDE_MONTHLY_BUDGET_USD", "OPENAI_MONTHLY_BUDGET_USD",
+                 "MEDIA_MONTHLY_BUDGET_USD"):
+        monkeypatch.setattr(config, name, 0.0)
+    now = datetime(2027, 1, 16, 12, tzinfo=UTC)
+    with world.db._conn() as conn:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        for n in range(10):                                  # ten episodes of $0.50 in January
+            conn.execute("INSERT INTO approvals (run_id, topic_id, decision, created_at) VALUES (?,?,'approved',?)",
+                         (f"r{n}", f"t{n}", (now - timedelta(days=n)).isoformat()))
+            conn.execute("INSERT INTO llm_usage (created_at, model, input_tokens, output_tokens, web_searches, "
+                         "cost_usd, task, stage) VALUES (?,'g',1,1,0,0.5,'paid-fallback:heavy','writer')",
+                         ((now - timedelta(days=n)).isoformat(),))
+
+    def pay(usd):
+        with world.db._conn() as conn:
+            conn.execute("INSERT INTO llm_usage (created_at, model, input_tokens, output_tokens, web_searches, "
+                         "cost_usd, task, stage) VALUES "
+                         "(?,'g',1,1,0,?,'paid-fallback:heavy','ideas')", (now.isoformat(), usd))
+    world.now, world.pay = now, pay
+    return world
+
+
+def test_the_ideas_money_is_no_episodes_cost_and_keeps_enough_for_two_a_day(real_money):
+    """16 January: 15 days are left. At $0.50 an episode, 1.2 a day and 2 more are $10, 2.4 a day and 2 more $19."""
+    def dear(cap, a_day=cadence.A_DAY):
+        real_money.monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", cap)
+        return REAL_DEAR(real_money.db, lambda: False, real_money.now, a_day)
+    assert dear(15.01) == "" and dear(14.99)
+    real_money.pay(8.0)
+    assert dear(23.01) == "" and dear(22.99)                 # it is spent, yet an episode costs no more for it
+    assert dear(32.01, 2 * cadence.A_DAY) == "" and dear(31.99, 2 * cadence.A_DAY)
+
+
+def test_ideas_keep_the_money_of_both_episodes_while_two_a_day_are_made(prover):
+    asked = []
+    prover.monkeypatch.setattr(cadence, "_too_dear", lambda db, quota, now, a_day: asked.append(a_day) or "x")
+    _many(prover)
+    pool.evening(prover.db)
+    prover.monkeypatch.setattr(cadence, "two", lambda db: True)
+    pool.evening(prover.db)
+    assert asked == [cadence.A_DAY, 2 * cadence.A_DAY]
+
+
+def test_with_a_limit_of_zero_nothing_is_searched_and_no_settings_name_is_shown(prover, monkeypatch):
+    _many(prover)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 0.0)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    pool.evening(prover.db)
+    assert prover.paid == [] and "the monthly limit for heavy AI tasks is $0" in prover.db.get_setting(pool.PAUSED_KEY)
+    with pytest.raises(free_llm.FreeQuotaUnavailable) as no:
+        free_llm.billed(lambda: None, "x")
+    assert "_USD" not in str(no.value) and "_USD" not in prover.tap("cideas", "")[0]
+
+
+def test_a_model_without_a_listed_price_costs_as_much_as_the_dearest(monkeypatch):
+    monkeypatch.setattr(free_llm, "PAID_PRICES", {"a": (1.0, 2.0), "b": (3.0, 4.0)})
+    monkeypatch.setattr(free_llm, "_today", lambda: datetime(2026, 12, 30).date())
+    assert free_llm.paid_price("gemini-3.7-flash") == (3.0, 4.0) and free_llm.paid_price("a") == (1.0, 2.0)
+
+
+# what is left behind
+def test_a_dropped_idea_takes_its_pictures_with_it_and_never_a_topics(prover):
+    prover.facts_found = 2
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "dropped"
+    assert not (prover.assets / SLUG).exists() and "amber" not in str(control.images_text(prover.assets, prover.db))
+    _photo_set(prover.assets / "01_topic", 9)
+    pool.remove_pictures(prover.db, "01_topic")               # a topic of the bank
+    prover.passed("Brass Lantern")
+    pool.remove_pictures(prover.db, "brass_lantern")          # an idea that waits
+    pool.remove_pictures(prover.db, "../assets")
+    assert (prover.assets / "01_topic").is_dir() and (prover.assets / "brass_lantern").is_dir()
+    tp.skip(prover.db, "brass_lantern")
+    assert not (prover.assets / "brass_lantern").exists()
+
+
+def test_a_ready_idea_that_loses_a_picture_is_on_the_page_and_only_its_pictures_are_done_again(prover):
+    prover.passed("Amber Kettle", score=70)
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    _photo_set(prover.assets / SLUG, 8)
+    assert "1 idea that passed needs another check" in prover.tap("cideas", "")[0]
+    pool.evening(prover.db)
+    assert prover.paid == ["pictures"] and prover.ready() == {"Amber Kettle"}
+    assert tp.pending(prover.db)[SLUG]["score"] == 70 and pool.lapsed(prover.db) == []
+
+
+def test_a_ready_idea_whose_facts_changed_is_checked_again_and_one_that_repeats_a_topic_leaves(prover):
+    prover.passed("Amber Kettle", "Brass Lantern")
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    prover.sheet("Amber Kettle", n=7)
+    prover.passed("Lantern of Brass")
+    tp.add_many(prover.db, ["lantern_of_brass"])
+    pool.evening(prover.db)
+    assert prover.paid == ["check"] and prover.ready() == {"Amber Kettle"}
+    assert "It repeats Lantern of Brass" in ideas.decided(prover.db)["Brass Lantern"]["why"]
+
+
+# the two rules nothing guarded
+def test_the_night_leaves_sensitive_ideas_to_you(prover):
+    prover.listed(_idea("Amber Kettle", 1, sensitive=["deaths"]), _idea("Brass Lantern", 2))
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    pool.evening(prover.db)
+    assert prover.ready() == {"Brass Lantern"} and SLUG not in {*tp.pending(prover.db), *pool.proving(prover.db)}
+
+
+def test_new_ideas_are_searched_for_once_a_night(prover):
+    asked = []
+    prover.monkeypatch.setattr(tp, "propose", lambda db, n, field: asked.append(field) or [])
+    pool.evening(prover.db)
+    pool.night(prover.db, prover.notify)
+    assert len(asked) == 1
+    prover.db.set_setting(pool.TONIGHT_KEY, "")              # the next night
+    pool.evening(prover.db)
+    assert len(asked) == 2

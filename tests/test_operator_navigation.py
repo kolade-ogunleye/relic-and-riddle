@@ -268,9 +268,9 @@ def test_research_tap_while_research_runs_is_explained_not_failed(db, monkeypatc
     text, buttons = h("cpropose", "")
     assert "one look-up runs at a time" in text and not started                       # no duplicate research, no failure
     text, _ = h("cideas", "")
-    assert "A look-up is running since" in text
+    assert "Ideas are being checked since" in text
     db.set_setting("operator_job:x", json.dumps({"resource": "topic-research", "state": "running", "owner_pid": -1}))
-    assert "A look-up is running" not in h("cideas", "")[0]                # a stopped process's record is not running
+    assert "Ideas are being checked since" not in h("cideas", "")[0]       # a stopped process's record is not running
     h("cpropose", "")
     assert started == [1]
 

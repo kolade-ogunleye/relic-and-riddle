@@ -529,6 +529,8 @@ def skip(db: PipelineDatabase, slug: str) -> None:
     for title in discard(db, slug):
         decide(db, title, NOT_FOR_US)
         keep_spec(slug, None)
+        from .idea_pool import remove_pictures
+        remove_pictures(db, slug)
 
 
 def proposal_text(p: TopicProposal) -> str:

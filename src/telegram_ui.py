@@ -30,6 +30,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "ptadd": ("❓", "Decide", "cideas:"), "ptskip": ("❓", "Decide", "cideas:"),
     "v2.ideaall": ("💡", "Ideas", "qrefresh:"), "v2.ideabest": ("💡", "Ideas", "qrefresh:"),
     "v2.ideaundo": ("💡", "Ideas", "qrefresh:"), "v2.ideafill": ("💡", "Ideas", "qrefresh:"),
+    "v2.ideago": ("💡", "Ideas", "qrefresh:"), "v2.idealimit": ("💰", "Limit for ideas", "cideas:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
     "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
@@ -143,7 +144,8 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
-                  "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill"}
+                  "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",
+                  "v2.ideago", "v2.idealimit"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
 # edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
 # stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short

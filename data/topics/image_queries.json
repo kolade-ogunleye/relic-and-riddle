@@ -1351,5 +1351,334 @@
       {"query": "Thomas Jefferson Rembrandt Peale portrait", "shot_type": "people-scale"},
       {"query": "Wistar Megalonyx plate American Philosophical Society", "shot_type": "archival"}
     ]
+  },
+  "new_madrid_river_backwards": {
+    "queries": ["Reelfoot Lake", "New Madrid earthquake 1811", "New Madrid earthquake engraving", "New Madrid seismic zone map", "Mississippi River New Madrid Bend"],
+    "keywords": ["reelfoot", "new madrid"],
+    "exclude": ["battle of", "gunboat", "island number ten", "civil war", "high school", "county courthouse", "postage stamp"],
+    "commons_categories": ["Reelfoot Lake", "1811–12 New Madrid earthquakes"],
+    "wikidata_title": "1811–1812 New Madrid earthquakes",
+    "shot_queries": [
+      {"query": "Reelfoot Lake Tennessee cypress", "shot_type": "wide"},
+      {"query": "Reelfoot Lake satellite", "shot_type": "wide"},
+      {"query": "New Madrid seismic zone earthquake map", "shot_type": "detail"},
+      {"query": "Reelfoot scarp fault", "shot_type": "detail"},
+      {"query": "Reelfoot Lake boat", "shot_type": "people-scale"},
+      {"query": "New Madrid earthquake 1812 woodcut", "shot_type": "archival"},
+      {"query": "New Madrid Missouri old map", "shot_type": "archival"}
+    ]
+  },
+  "missing_faberge_eggs": {
+    "queries": ["Fabergé imperial Easter egg", "Royal Danish Fabergé egg", "Third Imperial Fabergé egg", "Von Dervis exhibition 1902 Fabergé", "Gatchina Palace"],
+    "keywords": ["fabergé", "faberge", "fabergé egg", "faberge egg", "von dervis", "gatchina"],
+    "exclude": ["fauxbergé", "replica", "imitation", "museum shop", "postage stamp", "cookbook", "railway station", "airfield", "football"],
+    "commons_categories": ["Imperial Fabergé eggs", "Von Dervis Mansion Exhibition"],
+    "wikidata_title": "Fabergé egg",
+    "shot_queries": [
+      {"query": "Royal Danish egg Fabergé photograph", "shot_type": "detail"},
+      {"query": "Hen Fabergé egg 1885", "shot_type": "detail"},
+      {"query": "Third Imperial egg clock Fabergé", "shot_type": "detail"},
+      {"query": "Fabergé Museum Saint Petersburg", "shot_type": "interior"},
+      {"query": "Gatchina Palace facade", "shot_type": "wide"},
+      {"query": "Maria Feodorovna Fabergé showcase", "shot_type": "people-scale"},
+      {"query": "Fabergé 1902 exhibition photograph", "shot_type": "archival"}
+    ]
+  },
+  "joyeuse_charlemagne_sword": {
+    "queries": ["Joyeuse sword Charlemagne", "Joyeuse épée Louvre", "épée du sacre des rois de France", "Charlemagne Dürer", "Louis XIV Rigaud coronation sword"],
+    "keywords": ["joyeuse", "charlemagne", "épée du sacre", "epee du sacre", "karl der große", "louis xiv en costume de sacre", "louis xiv in coronation robes"],
+    "exclude": ["sabre of charlemagne", "duc de joyeuse", "anne de joyeuse", "joyeuse entrée", "ardèche", "metro station", "lycée", "postage stamp", "equestrian statue"],
+    "commons_categories": ["Joyeuse (sword)"],
+    "wikidata_title": "Joyeuse",
+    "languages": ["fr"],
+    "shot_queries": [
+      {"query": "Joyeuse sword hilt pommel", "shot_type": "detail"},
+      {"query": "Joyeuse sword guard dragons", "shot_type": "detail"},
+      {"query": "Joyeuse Louvre Richelieu display", "shot_type": "interior"},
+      {"query": "Charlemagne portrait Dürer sword", "shot_type": "people-scale"},
+      {"query": "Louis XIV Rigaud 1701 portrait", "shot_type": "people-scale"},
+      {"query": "Basilica Saint-Denis Charlemagne", "shot_type": "wide"},
+      {"query": "Joyeuse sword engraving trésor de Saint-Denis", "shot_type": "archival"}
+    ]
+  },
+  "mary_anning_seashells": {
+    "queries": ["Mary Anning", "Mary Anning plesiosaur", "Mary Anning ichthyosaur", "Lyme Regis ammonite", "Duria Antiquior"],
+    "keywords": ["mary anning", "lyme regis", "duria antiquior"],
+    "exclude": ["research vessel", "railway station", "lifeboat", "ammonite (film)", "kate winslet", "football", "postage stamp"],
+    "commons_categories": ["Mary Anning", "Duria Antiquior"],
+    "wikidata_title": "Mary Anning",
+    "shot_queries": [
+      {"query": "Mary Anning portrait dog Tray", "shot_type": "people-scale"},
+      {"query": "Mary Anning plesiosaur letter drawing 1823", "shot_type": "detail"},
+      {"query": "Lyme Regis ammonite fossil", "shot_type": "detail"},
+      {"query": "Mary Anning Natural History Museum marine reptile", "shot_type": "interior"},
+      {"query": "Lyme Regis coast cliffs", "shot_type": "wide"},
+      {"query": "Duria Antiquior De la Beche watercolour", "shot_type": "archival"},
+      {"query": "Lyme Regis 19th century engraving", "shot_type": "archival"}
+    ]
+  },
+  "popes_stone_theft": {
+    "queries": ["Pope's Stone Washington Monument", "Washington Monument commemorative stones", "Washington Monument unfinished 1850s", "Pope Pius IX portrait", "Know-Nothing party print"],
+    "keywords": ["pope's stone", "popes stone", "washington monument", "pius ix", "know-nothing", "know nothing"],
+    "exclude": ["baltimore", "boonsboro", "richmond", "milwaukee", "philadelphia", "fireworks", "protester", "political rally", "inauguration", "helicopter", "boulevard", "postage stamp"],
+    "commons_categories": ["Commemorative stones of the Washington Monument", "Construction of the Washington Monument"],
+    "wikidata_title": "Washington Monument",
+    "shot_queries": [
+      {"query": "Washington Monument Rome stone A Roma Americae", "shot_type": "detail"},
+      {"query": "Washington Monument memorial stone interior", "shot_type": "detail"},
+      {"query": "Washington Monument stairs commemorative stones", "shot_type": "interior"},
+      {"query": "Washington Monument Potomac River", "shot_type": "wide"},
+      {"query": "Pius IX photograph", "shot_type": "people-scale"},
+      {"query": "Washington Monument incomplete stump photograph Brady", "shot_type": "archival"},
+      {"query": "Know Nothing 1854 cartoon", "shot_type": "archival"}
+    ]
+  },
+  "washington_empty_tomb": {
+    "queries": ["United States Capitol crypt", "Washington's Tomb United States Capitol", "Capitol crypt columns", "Tomb of George Washington Mount Vernon", "United States Capitol Bulfinch dome"],
+    "keywords": ["capitol", "washington's tomb", "tomb of george washington", "mount vernon"],
+    "exclude": ["state capitol", "january 6", "protester", "political rally", "inauguration", "unknown soldier", "capitol reef", "capitol records", "richmond", "montpelier", "postage stamp"],
+    "commons_categories": ["Crypt of the United States Capitol", "Washington's Tomb (United States Capitol)"],
+    "wikidata_title": "Washington's Tomb (United States Capitol)",
+    "shot_queries": [
+      {"query": "United States Capitol crypt interior", "shot_type": "interior"},
+      {"query": "Capitol crypt compass stone star", "shot_type": "detail"},
+      {"query": "Capitol catafalque Washington tomb", "shot_type": "detail"},
+      {"query": "United States Capitol east front", "shot_type": "wide"},
+      {"query": "Capitol crypt visitors statues", "shot_type": "people-scale"},
+      {"query": "United States Capitol 1846 daguerreotype", "shot_type": "archival"},
+      {"query": "Mount Vernon Washington tomb engraving", "shot_type": "archival"}
+    ]
+  },
+  "tulip_mania_ruin": {
+    "queries": ["Tulip mania", "Semper Augustus tulip", "Satire on Tulip Mania Brueghel", "Floraes Mallewagen Hendrik Pot", "Tulip book 17th century"],
+    "keywords": ["tulip mania", "tulipmania", "tulipomania", "semper augustus", "tulip", "tulp", "mallewagen"],
+    "exclude": ["tulip festival", "tulip tree", "liriodendron", "bitcoin", "hotel", "keukenhof", "postage stamp", "afghanistan", "tulip chair"],
+    "commons_categories": ["Tulip mania"],
+    "wikidata_title": "Tulip mania",
+    "languages": ["nl"],
+    "shot_queries": [
+      {"query": "Semper Augustus tulip watercolour", "shot_type": "detail"},
+      {"query": "broken tulip Rembrandt flamed", "shot_type": "detail"},
+      {"query": "tulip catalogue 1637 price Viceroy", "shot_type": "detail"},
+      {"query": "Jan Brueghel the Younger tulip mania monkeys", "shot_type": "people-scale"},
+      {"query": "Tulip fields Haarlem Monet", "shot_type": "wide"},
+      {"query": "Dutch flower still life tulip 17th century", "shot_type": "interior"},
+      {"query": "Tulip mania pamphlet 1637 engraving", "shot_type": "archival"}
+    ]
+  },
+  "baalbek_giant_stones": {
+    "queries": ["Hajjar al-Hibla Baalbek", "Stone of the Pregnant Woman Baalbek", "Baalbek trilithon", "Baalbek quarry megalith", "Temple of Jupiter Baalbek"],
+    "keywords": ["baalbek", "baalbeck", "balbek", "hajjar al-hibla", "hajar el hibla", "stone of the pregnant woman"],
+    "exclude": ["film festival", "hezbollah", "airstrike", "missile", "palmyra hotel", "concert", "postage stamp"],
+    "commons_categories": ["Stone of the Pregnant Woman", "Trilithon (Baalbek)"],
+    "wikidata_title": "Baalbek Stones",
+    "shot_queries": [
+      {"query": "Baalbek Stone of the Pregnant Woman quarry", "shot_type": "wide"},
+      {"query": "Baalbek quarry stone man standing", "shot_type": "people-scale"},
+      {"query": "Baalbek trilithon wall stones", "shot_type": "detail"},
+      {"query": "Baalbek podium megalith joint", "shot_type": "detail"},
+      {"query": "Baalbek Jupiter columns", "shot_type": "wide"},
+      {"query": "Baalbek Temple of Bacchus interior", "shot_type": "interior"},
+      {"query": "Baalbek quarry stone 19th century photograph", "shot_type": "archival"}
+    ]
+  },
+  "baghdad_battery": {
+    "queries": ["Baghdad Battery", "Parthian battery jar", "Bagdad Batterie", "Iraq Museum Baghdad", "Ctesiphon arch"],
+    "keywords": ["baghdad battery", "bagdad batterie", "bagdad-batterie", "parthian battery", "pile de bagdad", "iraq museum", "ctesiphon"],
+    "exclude": ["artillery", "field battery", "us army", "soldier", "looted", "car battery", "lithium", "power station"],
+    "commons_categories": ["Baghdad Battery"],
+    "wikidata_title": "Baghdad Battery",
+    "languages": ["de"],
+    "shot_queries": [
+      {"query": "Baghdad Battery jar copper cylinder iron rod", "shot_type": "detail"},
+      {"query": "Baghdad Battery drawing cross-section", "shot_type": "detail"},
+      {"query": "Baghdad Battery replica", "shot_type": "detail"},
+      {"query": "Iraq Museum gallery", "shot_type": "interior"},
+      {"query": "Ctesiphon Taq Kasra", "shot_type": "wide"},
+      {"query": "Ctesiphon 1932 photograph", "shot_type": "archival"},
+      {"query": "Iraq Museum visitors", "shot_type": "people-scale"}
+    ]
+  },
+  "muisca_raft_el_dorado": {
+    "queries": ["Muisca raft", "Balsa Muisca", "Lake Guatavita", "Museo del Oro Bogotá Muisca", "El Dorado engraving gold dust"],
+    "keywords": ["muisca", "balsa de oro", "balsa dorada", "guatavita", "el dorado"],
+    "exclude": ["el dorado airport", "aeropuerto", "transmilenio", "casino", "el dorado county", "kansas", "arkansas", "cadillac", "postage stamp", "skull"],
+    "commons_categories": ["Muisca raft", "Lake Guatavita"],
+    "wikidata_title": "Muisca raft",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "Balsa Muisca central figure", "shot_type": "detail"},
+      {"query": "Muisca raft gold close up", "shot_type": "detail"},
+      {"query": "Muisca tunjo gold figure", "shot_type": "detail"},
+      {"query": "Museo del Oro Bogotá sala", "shot_type": "interior"},
+      {"query": "Laguna de Guatavita", "shot_type": "wide"},
+      {"query": "Museo del Oro visitors balsa muisca", "shot_type": "people-scale"},
+      {"query": "El Dorado Theodor de Bry gold dust engraving", "shot_type": "archival"}
+    ]
+  },
+  "sequoyah_syllabary": {
+    "queries": ["Sequoyah", "Sequoyah Cherokee syllabary", "Cherokee syllabary", "Cherokee Phoenix newspaper", "New Echota"],
+    "keywords": ["sequoyah", "se-quo-yah", "cherokee syllabary", "cherokee alphabet", "cherokee phoenix", "new echota"],
+    "exclude": ["nuclear", "sequoia national", "sequoyah county", "state of sequoyah", "high school", "sequoyah hills", "caverns", "postage stamp", "sequoyah state park"],
+    "commons_categories": ["Sequoyah", "Cherokee syllabary"],
+    "wikidata_title": "Sequoyah",
+    "shot_queries": [
+      {"query": "Sequoyah portrait McKenney Hall lithograph", "shot_type": "people-scale"},
+      {"query": "Cherokee syllabary chart", "shot_type": "detail"},
+      {"query": "Sequoyah handwritten syllabary original order", "shot_type": "detail"},
+      {"query": "Cherokee Phoenix front page 1828", "shot_type": "detail"},
+      {"query": "New Echota print shop", "shot_type": "interior"},
+      {"query": "Sequoyah cabin Oklahoma", "shot_type": "wide"},
+      {"query": "Cherokee syllabary 19th century print", "shot_type": "archival"}
+    ]
+  },
+  "wheeled_animals_mexico": {
+    "queries": ["wheeled figurine Veracruz", "Mesoamerican wheeled toy", "pre-Columbian wheeled animal", "figurilla con ruedas Veracruz", "Remojadas wheeled dog"],
+    "keywords": ["wheeled ceramic", "with wheels", "on wheels", "wheeled figurine", "wheeled animal", "wheeled toy", "wheeled dog", "wheeled jaguar", "wheeled effigy", "wheeled remojadas", "remojadas wheeled", "con ruedas", "juguete prehispánico", "juguete prehispanico"],
+    "exclude": ["wheelchair", "wheeled vehicle", "tractor", "bicycle", "locomotive", "roller skate", "armored", "armoured", "greek", "egypt"],
+    "commons_categories": ["Remojadas culture", "Wheeled toys from Mesoamerica"],
+    "wikidata_title": "Remojadas",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "wheeled jaguar effigy ceramic Mexico", "shot_type": "detail"},
+      {"query": "wheeled dog figurine Museo de Antropología Xalapa", "shot_type": "detail"},
+      {"query": "wheeled animal Museo Nacional de Antropología Mexico", "shot_type": "detail"},
+      {"query": "Remojadas figures museum display", "shot_type": "interior"},
+      {"query": "Remojadas smiling figure", "shot_type": "people-scale"},
+      {"query": "wheeled toy Mexico Charnay drawing", "shot_type": "archival"},
+      {"query": "wheeled figurine Tres Zapotes", "shot_type": "wide"}
+    ]
+  },
+  "unicorn_throne_denmark": {
+    "queries": ["Throne Chair of Denmark", "Rosenborg Castle coronation throne", "Rosenborg Knights' Hall", "narwhal tusk unicorn horn", "Ole Worm Museum Wormianum"],
+    "keywords": ["throne chair", "rosenborg", "salvingsstol", "kroningsstol", "narwhal", "narhval", "unicorn horn", "ole worm", "wormian"],
+    "exclude": ["football", "trondheim", "hunting narwhal", "dead narwhal", "barracks", "garden party", "submarine", "postage stamp"],
+    "commons_categories": ["Throne Chair of Denmark", "Museum Wormianum"],
+    "wikidata_title": "Throne Chair of Denmark",
+    "languages": ["da"],
+    "shot_queries": [
+      {"query": "Rosenborg throne narwhal tusks", "shot_type": "detail"},
+      {"query": "Rosenborg Castle Knights Hall throne silver lions", "shot_type": "interior"},
+      {"query": "Rosenborg Castle exterior", "shot_type": "wide"},
+      {"query": "narwhal tusk museum spiral", "shot_type": "detail"},
+      {"query": "Christian V coronation throne Rosenborg painting", "shot_type": "people-scale"},
+      {"query": "Museum Wormianum 1655 frontispiece", "shot_type": "archival"},
+      {"query": "narwhal skull tusk engraving", "shot_type": "archival"}
+    ]
+  },
+  "ponce_de_leon_fountain": {
+    "queries": ["Juan Ponce de León", "Ponce de León Fountain of Youth", "Fountain of Youth St. Augustine", "Fountain of Youth Cranach", "Ponce de León 1513 Florida map"],
+    "keywords": ["ponce de leon", "ponce de león", "fountain of youth", "jungbrunnen"],
+    "exclude": ["burial", "skeleton", "ponce de leon avenue", "ponce city market", "ponce de leon hotel", "amusement park", "inlet lighthouse", "springfield", "postage stamp", "high school"],
+    "commons_categories": ["Juan Ponce de León", "Fountain of Youth Archaeological Park"],
+    "wikidata_title": "Juan Ponce de León",
+    "shot_queries": [
+      {"query": "Juan Ponce de León portrait", "shot_type": "people-scale"},
+      {"query": "Ponce de León Fountain of Youth 19th century engraving", "shot_type": "archival"},
+      {"query": "Fountain of Youth St. Augustine postcard", "shot_type": "archival"},
+      {"query": "Fountain of Youth Lucas Cranach painting", "shot_type": "wide"},
+      {"query": "Fountain of Youth St. Augustine sign", "shot_type": "detail"},
+      {"query": "Fountain of Youth spring house", "shot_type": "interior"},
+      {"query": "Herrera 1601 Ponce de León title page", "shot_type": "detail"}
+    ]
+  },
+  "lenox_globe_dragons": {
+    "queries": ["Hunt-Lenox Globe", "Lenox Globe", "Hic sunt dracones", "Carta Marina sea monsters", "Ebstorf map dragon"],
+    "keywords": ["lenox globe", "hunt-lenox", "hunt–lenox", "hic sunt dracones", "here be dragons", "carta marina", "ebstorf"],
+    "exclude": ["video game", "tattoo", "dragon boat", "lenox hill", "fantasy", "podcast", "kloster ebstorf", "software"],
+    "commons_categories": ["Hunt–Lenox Globe", "Carta Marina"],
+    "wikidata_title": "Hunt–Lenox Globe",
+    "shot_queries": [
+      {"query": "Lenox Globe Hic sunt dracones inscription", "shot_type": "detail"},
+      {"query": "Lenox Globe drawing De Costa", "shot_type": "detail"},
+      {"query": "Lenox Globe 1879 engraving", "shot_type": "archival"},
+      {"query": "Carta Marina Olaus Magnus sea serpent", "shot_type": "detail"},
+      {"query": "Carta Marina whole map", "shot_type": "wide"},
+      {"query": "Hunt-Lenox Globe New York Public Library exhibition", "shot_type": "interior"},
+      {"query": "Ebstorf world map monsters", "shot_type": "people-scale"}
+    ]
+  },
+  "hadrosaurus_missing_skull": {
+    "queries": ["Hadrosaurus foulkii", "Hadrosaurus foulkii skeleton", "Waterhouse Hawkins Hadrosaurus", "Hadrosaurus Leidy 1865", "Joseph Leidy portrait"],
+    "keywords": ["hadrosaurus", "waterhouse hawkins", "joseph leidy"],
+    "exclude": ["toy dinosaur", "theme park", "playground", "crystal palace park", "edmontosaurus", "postage stamp", "elementary school"],
+    "commons_categories": ["Hadrosaurus"],
+    "wikidata_title": "Hadrosaurus",
+    "shot_queries": [
+      {"query": "Hadrosaurus foulkii mount Academy of Natural Sciences", "shot_type": "wide"},
+      {"query": "Hadrosaurus sculpted skull Hawkins", "shot_type": "detail"},
+      {"query": "Hadrosaurus foulkii teeth bones Leidy plate", "shot_type": "detail"},
+      {"query": "Waterhouse Hawkins studio Hadrosaurus", "shot_type": "people-scale"},
+      {"query": "Joseph Leidy with Hadrosaurus bone", "shot_type": "people-scale"},
+      {"query": "Hadrosaurus 1868 photograph Philadelphia", "shot_type": "archival"},
+      {"query": "Hadrosaurus Smithsonian cast 19th century", "shot_type": "interior"}
+    ]
+  },
+  "pompeii_woman_not_sappho": {
+    "queries": ["Sappho fresco Pompeii", "Saffo affresco Pompei Napoli", "woman with wax tablets and stylus Pompeii", "Terentius Neo and wife", "Sappho Brygos Painter Munich"],
+    "keywords": ["sappho", "saffo", "wax tablets", "tavolette cerate", "terentius neo", "terenzio neo"],
+    "exclude": ["hummingbird", "opera house", "asteroid", "pride parade", "plaster cast", "skeleton", "body cast", "theatre poster", "postage stamp"],
+    "commons_categories": ["Sappho fresco (Pompeii)", "Portrait of Terentius Neo and his wife"],
+    "wikidata_title": "Woman with wax tablets and stylus",
+    "languages": ["it"],
+    "shot_queries": [
+      {"query": "Sappho fresco Naples 9084", "shot_type": "detail"},
+      {"query": "Pompeii stylus wax tablet fresco", "shot_type": "detail"},
+      {"query": "Terentius Neo fresco Naples", "shot_type": "people-scale"},
+      {"query": "Alcaeus and Sappho kalathos lyre", "shot_type": "detail"},
+      {"query": "Saffo Museo Archeologico Nazionale Napoli sala affreschi", "shot_type": "interior"},
+      {"query": "Sappho Pompeii Antichità di Ercolano engraving", "shot_type": "archival"},
+      {"query": "Insula Occidentalis Pompeii Saffo", "shot_type": "wide"}
+    ]
+  },
+  "real_mccoy_oil_cup": {
+    "queries": ["Elijah McCoy", "Elijah McCoy lubricator patent", "steam locomotive lubricator", "Michigan Central Railroad locomotive", "Ypsilanti Michigan depot"],
+    "keywords": ["elijah mccoy", "mccoy lubricator", "lubricator", "michigan central"],
+    "exclude": ["star trek", "kid mccoy", "hatfield", "tyner", "whisky", "liquor", "motorcycle", "abandoned", "postage stamp"],
+    "commons_categories": ["Elijah McCoy", "Michigan Central Railroad"],
+    "wikidata_title": "Elijah McCoy",
+    "shot_queries": [
+      {"query": "Elijah McCoy portrait", "shot_type": "people-scale"},
+      {"query": "US patent 129843 lubricator drawing", "shot_type": "detail"},
+      {"query": "Elijah McCoy drip cup oiler", "shot_type": "detail"},
+      {"query": "locomotive cylinder lubricator close up", "shot_type": "detail"},
+      {"query": "Michigan Central Railroad steam locomotive 19th century", "shot_type": "wide"},
+      {"query": "steam locomotive cab lubricator interior", "shot_type": "interior"},
+      {"query": "Michigan Central Railroad 1870s photograph", "shot_type": "archival"}
+    ]
+  },
+  "baja_painted_giants": {
+    "queries": ["Sierra de San Francisco rock paintings", "Cueva Pintada Baja California", "Great Murals Baja California", "pinturas rupestres Sierra de San Francisco", "Cueva de las Flechas"],
+    "keywords": ["sierra de san francisco", "cueva pintada", "cueva de las flechas", "great mural", "baja california", "pinturas rupestres"],
+    "exclude": ["san francisco bay", "golden gate", "gáldar", "galdar", "gran canaria", "cueva de las manos", "santa cruz province", "whale", "off-road", "beach", "airport"],
+    "commons_categories": ["Rock Paintings of Sierra de San Francisco", "Cueva Pintada (Baja California Sur)"],
+    "wikidata_title": "Rock Paintings of Sierra de San Francisco",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "Cueva Pintada Baja California Sur mural", "shot_type": "wide"},
+      {"query": "Baja California rock painting human figure", "shot_type": "detail"},
+      {"query": "Baja California rock painting deer bighorn", "shot_type": "detail"},
+      {"query": "Cañón de Santa Teresa Baja California Sur", "shot_type": "wide"},
+      {"query": "Cueva Pintada visitors walkway", "shot_type": "people-scale"},
+      {"query": "Sierra de San Francisco rock shelter ceiling", "shot_type": "interior"},
+      {"query": "Baja California cave paintings Diguet", "shot_type": "archival"}
+    ]
+  },
+  "skellig_michael_monks": {
+    "queries": ["Skellig Michael", "Sceilg Mhichíl", "Skellig Michael beehive huts", "Skellig Michael monastery", "Skellig Michael steps"],
+    "keywords": ["skellig", "sceilg"],
+    "exclude": ["star wars", "film set", "lighthouse keeper", "chocolate", "skellig ring", "skellig hotel", "graveyard", "burial", "postage stamp"],
+    "commons_categories": ["Skellig Michael", "Skellig Michael monastery"],
+    "wikidata_title": "Skellig Michael",
+    "languages": ["ga"],
+    "shot_queries": [
+      {"query": "Skellig Michael island from sea", "shot_type": "wide"},
+      {"query": "Skellig Michael Little Skellig view", "shot_type": "wide"},
+      {"query": "Skellig Michael beehive hut close up", "shot_type": "detail"},
+      {"query": "Skellig Michael stone steps", "shot_type": "detail"},
+      {"query": "Skellig Michael oratory interior", "shot_type": "interior"},
+      {"query": "Skellig Michael visitors climbing", "shot_type": "people-scale"},
+      {"query": "Skellig Michael 19th century drawing", "shot_type": "archival"}
+    ]
   }
 }

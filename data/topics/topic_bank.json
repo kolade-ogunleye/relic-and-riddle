@@ -1,5 +1,5 @@
 {
-  "total": 83,
+  "total": 103,
   "topics": [
     {
       "id": "derinkuyu_underground_city",
@@ -4172,6 +4172,1099 @@
       "added": {
         "by": "topic catalogue",
         "via": "fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "new_madrid_river_backwards",
+      "title": "The Mississippi: When It Ran Backwards",
+      "sub_theme": "Force of Nature",
+      "hook": "Did the Mississippi River really run backwards in 1812?",
+      "location": {
+        "name": "New Madrid",
+        "city": "New Madrid",
+        "region": "Missouri",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Three great earthquakes, estimated at magnitude 7 to 8, shook the New Madrid area in the winter of 1811 and 1812.",
+        "The US Geological Survey says an uplift near New Madrid temporarily forced the Mississippi to flow backwards.",
+        "Another page of the same agency says rising ground and waves moving upstream only gave the illusion of it.",
+        "One fault pushed up a cliff that dammed the river in one place and made waterfalls in another.",
+        "The quake of 7 February 1812 dammed a small river, the Reelfoot, and helped to form Reelfoot Lake in Tennessee.",
+        "Reelfoot Lake is still there."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#NewMadrid",
+        "#Mississippi",
+        "#Earthquake",
+        "#AmericanHistory"
+      ],
+      "sources": [
+        {
+          "title": "US Geological Survey: the New Madrid seismic zone",
+          "url": "https://www.usgs.gov/programs/earthquake-hazards/new-madrid-seismic-zone"
+        },
+        {
+          "title": "US Geological Survey: the 1811-1812 earthquakes",
+          "url": "https://www.usgs.gov/programs/earthquake-hazards/science/summary-1811-1812-new-madrid-earthquakes-sequence"
+        },
+        {
+          "title": "NASA Earth Observatory: a lake born out of an earthquake",
+          "url": "https://science.nasa.gov/earth/earth-observatory/a-lake-born-out-of-an-earthquake-152214/"
+        },
+        {
+          "title": "Encyclopedia of Arkansas: the New Madrid earthquakes",
+          "url": "https://encyclopediaofarkansas.net/entries/new-madrid-earthquakes-of-1811-1812-2218/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [
+        "Disaster and deaths"
+      ],
+      "season": {
+        "day": "02-07",
+        "before": 0,
+        "why": "the day of the last great quake, 7 February 1812"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "missing_faberge_eggs",
+      "title": "The Missing Fabergé Imperial Eggs",
+      "sub_theme": "Lost Treasure",
+      "hook": "How do you lose a Fabergé egg made for the Romanovs?",
+      "location": {
+        "name": "Winter Palace",
+        "city": "Saint Petersburg",
+        "region": "",
+        "country": "Russia"
+      },
+      "key_facts": [
+        "The last two tsars gave about 50 imperial Easter eggs; sources count six or seven as still missing.",
+        "The Hen with Sapphire Pendant, from 1886, may be the silver hen in a Kremlin paper of 1922. No picture of it is known.",
+        "The Royal Danish egg, from 1903, seems to have been at Gatchina Palace in July 1917. Its trail ends there.",
+        "In 1952 the firm Wartski sold the Necessaire egg for £1,250. Its ledger names the buyer only as \"A Stranger\".",
+        "In 2007 researchers reported two of the lost eggs in a photograph of a 1902 exhibition. The eggs are still missing.",
+        "An American scrap dealer paid $13,302 for a gold egg to be melted down. It was a lost imperial egg with a clock inside."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Faberge",
+        "#Romanov",
+        "#LostTreasure",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "History Hit: the missing imperial eggs",
+          "url": "https://www.historyhit.com/the-mystery-of-the-missing-faberge-imperial-easter-eggs/"
+        },
+        {
+          "title": "HISTORY: the Romanov Easter eggs",
+          "url": "https://www.history.com/articles/romanov-family-russia-mystery-faberge-easter-eggs"
+        },
+        {
+          "title": "Fabergé Research Site: recent discoveries",
+          "url": "https://fabergeresearch.com/eggs-recent-discoveries/"
+        },
+        {
+          "title": "Fabergé Research Site: the imperial eggs year by year",
+          "url": "https://fabergeresearch.com/eggs-faberge-imperial-egg-chronology/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "season": {
+        "day": "easter",
+        "before": 0,
+        "why": "Easter Sunday: the eggs were Easter presents"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "joyeuse_charlemagne_sword",
+      "title": "Joyeuse, the Sword of Charlemagne",
+      "sub_theme": "Royal Relic",
+      "hook": "Did Charlemagne ever hold the sword that bears his name?",
+      "location": {
+        "name": "Louvre Museum",
+        "city": "Paris",
+        "region": "Île-de-France",
+        "country": "France"
+      },
+      "key_facts": [
+        "There is no proof that he did: Charlemagne died in 814, and the Louvre dates no part of the sword to his lifetime.",
+        "By its style, the Louvre dates the pommel to between 900 and 1100, and the dragon guard to the 1100s.",
+        "The lower part of the guard may include an older piece, the museum adds.",
+        "It lists the blade, much altered, as 1700 to 1900. Others think the blade is medieval.",
+        "Not everyone agrees on the rest: an older scholar, Martin Conway, put some parts at about 800.",
+        "The sword is first mentioned in 1271, and it was used to crown the kings of France."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Charlemagne",
+        "#Joyeuse",
+        "#Louvre",
+        "#MedievalHistory"
+      ],
+      "sources": [
+        {
+          "title": "Louvre: the coronation sword of the kings of France (in French)",
+          "url": "https://collections.louvre.fr/en/ark:/53355/cl010113394"
+        },
+        {
+          "title": "myArmoury: the sword of Charlemagne",
+          "url": "https://myarmoury.com/feature_charlemagne.html"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "mary_anning_seashells",
+      "title": "Mary Anning and the Seashells",
+      "sub_theme": "Myth Put to the Test",
+      "hook": "Was \"She sells seashells\" really about the fossil hunter Mary Anning?",
+      "location": {
+        "name": "Lyme Regis",
+        "city": "Lyme Regis",
+        "region": "Dorset",
+        "country": "United Kingdom"
+      },
+      "key_facts": [
+        "There is no evidence for it, says a folklore specialist at the Library of Congress.",
+        "The earliest printing found so far is a speech exercise from 1855.",
+        "The famous song came in 1908. It names neither Anning nor Lyme Regis.",
+        "The oldest claim found so far that links her to the rhyme is a book of 1977, which gives no source.",
+        "An Anning expert says she sold only fossils, not seashells.",
+        "In 1812 she dug out a five-metre ichthyosaur, after her brother found the skull. In 1823 she found the first complete plesiosaur."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#MaryAnning",
+        "#Fossils",
+        "#TongueTwister",
+        "#WomenInScience"
+      ],
+      "sources": [
+        {
+          "title": "Library of Congress, Folklife Today: She sells seashells and Mary Anning",
+          "url": "https://blogs.loc.gov/folklife/2017/07/she-sells-seashells-and-mary-anning-metafolklore-with-a-twist/"
+        },
+        {
+          "title": "Natural History Museum: Mary Anning",
+          "url": "https://www.nhm.ac.uk/discover/mary-anning-unsung-hero.html"
+        },
+        {
+          "title": "Mary Anning Rocks: the 1855 book and the 1977 claim",
+          "url": "https://www.maryanningrocks.co.uk/news/article/mary-sold-ammonites-from-her-shop"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "popes_stone_theft",
+      "title": "The Pope's Stone",
+      "sub_theme": "Monument Cold Case",
+      "hook": "Who stole the Pope's gift to the Washington Monument?",
+      "location": {
+        "name": "Washington Monument",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Pope Pius IX gave a marble stone from Rome's ancient Temple of Concord.",
+        "It vanished one night in early March 1854. A $500 reward was offered, but nobody was ever convicted.",
+        "The theft is blamed on members of the Know-Nothings, a party hostile to Catholics and immigrants.",
+        "In 1883 an unnamed man claimed in the Washington Post that nine of them sank it in the Potomac.",
+        "In 1892 a diver reportedly found a piece of it. Within days it was stolen again.",
+        "A replacement was set into the monument in 1982, at the 340-foot level."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#WashingtonMonument",
+        "#PopesStone",
+        "#WashingtonDC",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "WETA Boundary Stones: the mystery of the Pope's Stone",
+          "url": "https://boundarystones.weta.org/2013/07/16/mystery-popes-stone"
+        },
+        {
+          "title": "National Archives, Pieces of History: the lost gift stones",
+          "url": "https://prologue.blogs.archives.gov/2018/02/16/the-lost-gift-stones-of-the-washington-monument/"
+        },
+        {
+          "title": "Mental Floss: a rocky reception for the Pope's gift",
+          "url": "https://www.mentalfloss.com/history/government-politics/when-washington-dc-gave-pope-truly-rocky-reception"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "season": {
+        "day": "03-05",
+        "before": 0,
+        "why": "the days of the theft, early March 1854"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "washington_empty_tomb",
+      "title": "Washington's Empty Tomb",
+      "sub_theme": "Hidden Chambers",
+      "hook": "Why is there an empty tomb beneath the US Capitol?",
+      "location": {
+        "name": "United States Capitol",
+        "city": "Washington",
+        "region": "District of Columbia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "In December 1799 Congress asked to bury George Washington in the Capitol, under a marble monument.",
+        "His will asked for Mount Vernon. Martha Washington still agreed, out of public duty, she wrote.",
+        "Congress then argued for years over the cost and the kind of memorial.",
+        "A tomb area was made beneath the Crypt, the columned hall under the Rotunda.",
+        "In 1832 Congress asked again. John A. Washington, the owner of Mount Vernon, refused to let him be moved.",
+        "The tomb stayed empty: nobody has ever been buried in the Capitol."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture",
+        "Architecture & Interior Design"
+      ],
+      "hashtags": [
+        "#GeorgeWashington",
+        "#USCapitol",
+        "#WashingtonDC",
+        "#AmericanHistory"
+      ],
+      "sources": [
+        {
+          "title": "US House of Representatives: the resolution to bury Washington at the Capitol",
+          "url": "https://history.house.gov/Historical-Highlights/1700s/The-resolution-to-bury-President-George-Washington-at-the-U-S--Capitol/"
+        },
+        {
+          "title": "Architect of the Capitol: the Crypt",
+          "url": "https://www.aoc.gov/explore-capitol-campus/buildings-grounds/capitol-building/crypt"
+        },
+        {
+          "title": "Mount Vernon: the tomb",
+          "url": "https://www.mountvernon.org/library/digitalhistory/digital-encyclopedia/article/tomb"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "tulip_mania_ruin",
+      "title": "Tulip Mania",
+      "sub_theme": "Myth Put to the Test",
+      "hook": "Did tulips really ruin the Dutch economy?",
+      "location": {
+        "name": "Haarlem",
+        "city": "Haarlem",
+        "region": "North Holland",
+        "country": "Netherlands"
+      },
+      "key_facts": [
+        "Prices shot up from December 1636 and crashed in February 1637.",
+        "The dearest bulbs cost about 5,000 guilders, the price of a good house.",
+        "Historian Anne Goldgar found only 37 people who paid over 300 guilders, and nobody made bankrupt by tulips.",
+        "She found no damage to the Dutch economy, but broken deals did cost traders their reputations.",
+        "Not everyone agrees: the economist Douglas French says Amsterdam's bankruptcies doubled from 1635 to 1637, but not that tulips caused them.",
+        "The tale of ruin spread through Charles Mackay's book of 1841, which borrowed from songs that mocked the traders."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#TulipMania",
+        "#DutchHistory",
+        "#Tulips",
+        "#MythBusting"
+      ],
+      "sources": [
+        {
+          "title": "The Conversation, by Anne Goldgar: tulip mania is mostly wrong",
+          "url": "https://theconversation.com/tulip-mania-the-classic-story-of-a-dutch-financial-bubble-is-mostly-wrong-91413"
+        },
+        {
+          "title": "HISTORY: the real story of tulip mania",
+          "url": "https://www.history.com/articles/tulip-mania-financial-crash-holland"
+        },
+        {
+          "title": "FEE, by Douglas French: tulip mania is not a myth",
+          "url": "https://fee.org/articles/tulip-mania-not-a-myth/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "baalbek_giant_stones",
+      "title": "The Giant Stones of Baalbek",
+      "sub_theme": "Ancient Engineering",
+      "hook": "Why did Roman builders leave their giant stone in the quarry?",
+      "location": {
+        "name": "Baalbek",
+        "city": "Baalbek",
+        "region": "Baalbek-Hermel",
+        "country": "Lebanon"
+      },
+      "key_facts": [
+        "The stone, Hajjar al-Hibla, weighs about 1,000 tons. It was meant for the Temple of Jupiter at Baalbek.",
+        "A German team found poor stone at one edge, so it could easily have been damaged on the move.",
+        "In 2014 the team found an even bigger block beside it, estimated at 1,650 tons. No firm reason for leaving that one is known.",
+        "The bigger block is about 64 feet long and 20 feet wide.",
+        "Three stones of roughly 800 tons each did reach the temple.",
+        "How the builders moved them is still debated."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture",
+        "Architecture & Interior Design"
+      ],
+      "hashtags": [
+        "#Baalbek",
+        "#RomanEngineering",
+        "#Lebanon",
+        "#Megalith"
+      ],
+      "sources": [
+        {
+          "title": "Archaeology magazine: history's largest megalith",
+          "url": "https://archaeology.org/issues/march-april-2015/digs-discoveries/lebanon-baalbek-quarry-megalith/"
+        },
+        {
+          "title": "HeritageDaily: the largest ancient stone block",
+          "url": "https://www.heritagedaily.com/2014/12/research-team-discover-the-worlds-largest-ancient-stone-block-in-baalbek/105790"
+        },
+        {
+          "title": "Archaeology Wiki: the biggest ancient block",
+          "url": "https://www.archaeology.wiki/blog/2014/11/24/biggest-ancient-stone-block-baalbekancient-heliopolis/"
+        },
+        {
+          "title": "EXARC Journal: moving the trilithon blocks",
+          "url": "https://exarc.net/ark:/88735/10835"
+        },
+        {
+          "title": "UNESCO World Heritage List: Baalbek",
+          "url": "https://whc.unesco.org/en/list/294/"
+        }
+      ],
+      "region_group": "West Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "baghdad_battery",
+      "title": "The Baghdad Battery",
+      "sub_theme": "Myth Put to the Test",
+      "hook": "Did people in ancient Iraq really build a battery?",
+      "location": {
+        "name": "Khujut Rabu",
+        "city": "Baghdad",
+        "region": "",
+        "country": "Iraq"
+      },
+      "key_facts": [
+        "The clay jar turned up in 1936 near Baghdad. Inside were a copper cylinder, sealed with bitumen, and an iron rod.",
+        "Wilhelm König of the Iraq Museum suggested that it worked as an electric cell.",
+        "Reconstructions have made up to about 2 volts, some far less.",
+        "But no wires were found, says archaeologist William Hafford, and the metal core sealed inside gave no place to attach one.",
+        "Hafford thinks the jars held prayers and were buried in a ritual. One had ten copper vessels, too many for a battery.",
+        "A recent paper by the independent researcher Alexander Bazes still argues for a battery."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#BaghdadBattery",
+        "#AncientTechnology",
+        "#Mesopotamia",
+        "#HistoryMystery"
+      ],
+      "sources": [
+        {
+          "title": "HISTORY: the Baghdad Battery",
+          "url": "https://www.history.com/articles/baghdad-battery"
+        },
+        {
+          "title": "Futurism: Hafford and Bazes on the jar",
+          "url": "https://futurism.com/future-society/scientists-ancient-artifiact-battery"
+        },
+        {
+          "title": "Sino-Platonic Papers 377, by Alexander Bazes: the case for a battery",
+          "url": "https://www.sino-platonic.org/complete/spp377_baghdad_battery.pdf"
+        }
+      ],
+      "region_group": "West Asia",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "muisca_raft_el_dorado",
+      "title": "The Muisca Raft",
+      "sub_theme": "Golden Legend",
+      "hook": "Does this tiny gold raft show the real El Dorado ceremony?",
+      "location": {
+        "name": "Museo del Oro",
+        "city": "Bogotá",
+        "region": "",
+        "country": "Colombia"
+      },
+      "key_facts": [
+        "Probably, but it is no proof: Bogotá's Gold Museum says no conquistador ever saw the ceremony.",
+        "Spanish chroniclers wrote of a ruler covered in gold dust who offered gold and emeralds from a raft on a sacred lake.",
+        "The raft is only 19.5 centimetres long. A large central figure, read as the chief, stands among ten smaller ones.",
+        "Muisca goldsmiths modelled the whole scene in wax and cast it in one piece, without welding.",
+        "A farmer and his son found it in 1969 in a mountain cave at Pasca, not in the famous Lake Guatavita.",
+        "For the Muisca it was an offering: a gift to care for the world."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#MuiscaRaft",
+        "#ElDorado",
+        "#Colombia",
+        "#AncientGold"
+      ],
+      "sources": [
+        {
+          "title": "Museo del Oro: the raft and El Dorado (in Spanish)",
+          "url": "https://www.banrepcultural.org/museo-del-oro/coleccion-arqueologica-y-etnografica/la-balsa-muisca-y-el-dorado"
+        },
+        {
+          "title": "Banco de la República: an offering to care for the world",
+          "url": "https://www.banrepcultural.org/noticias/muisca-raft-offering-care-world"
+        },
+        {
+          "title": "Museo del Oro on Google Arts & Culture: how it was cast",
+          "url": "https://artsandculture.google.com/asset/votive-figure-in-the-shape-of-a-ceremony-eastern-cordillera-muisca-period/LQEc8oIOPSDRcQ?hl=en"
+        },
+        {
+          "title": "Arkeonews: the gold behind El Dorado",
+          "url": "https://arkeonews.net/the-gold-that-sent-europe-searching-for-el-dorado-held-a-different-kind-of-power/"
+        }
+      ],
+      "region_group": "South America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "sequoyah_syllabary",
+      "title": "Sequoyah: The Syllabary",
+      "sub_theme": "Inventing a Script",
+      "hook": "How did one man turn a spoken language into writing?",
+      "location": {
+        "name": "New Echota",
+        "city": "Calhoun",
+        "region": "Georgia",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Sequoyah, a Cherokee silversmith and painter, began around 1809. He first tried one sign for every word: far too many.",
+        "Then he listened to how the words were built, and gave each syllable its own sign.",
+        "By 1821 he had 86 signs, later 85.",
+        "His young daughter learned it quickly and helped him teach others.",
+        "The Cherokee Nation adopted it by 1826. In 1828 the Cherokee Phoenix newspaper began printing in Cherokee and English.",
+        "Most accounts say he could read no language. The scholar Ellen Cushman notes that he could sign his name in English."
+      ],
+      "meta_categories": [
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Sequoyah",
+        "#Cherokee",
+        "#CherokeeSyllabary",
+        "#WritingSystems"
+      ],
+      "sources": [
+        {
+          "title": "National Park Service: the Cherokee language",
+          "url": "https://www.nps.gov/kemo/learn/historyculture/cherokeelanguage.htm"
+        },
+        {
+          "title": "National Geographic Education: Sequoyah and the syllabary",
+          "url": "https://education.nationalgeographic.org/resource/sequoyah-and-creation-cherokee-syllabary/"
+        },
+        {
+          "title": "It's All Greek To Me: a tale of two scripts, on Ellen Cushman's findings",
+          "url": "https://itsallgreektoanna.wordpress.com/2022/01/21/a-tale-of-two-scripts-linear-b-and-cherokee/"
+        },
+        {
+          "title": "University of Oklahoma Press: The Cherokee Syllabary, by Ellen Cushman",
+          "url": "https://www.oupress.com/9780806142203/the-cherokee-syllabary/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "wheeled_animals_mexico",
+      "title": "The Wheeled Animals of Ancient Mexico",
+      "sub_theme": "Lost Invention",
+      "hook": "Why did ancient Mexicans make wheeled animals, but never carts?",
+      "location": {
+        "name": "Central Veracruz",
+        "city": "",
+        "region": "Veracruz",
+        "country": "Mexico"
+      },
+      "key_facts": [
+        "It is not settled. The usual explanations are practical.",
+        "There were no oxen or horses to pull a cart. The largest tame animals were small dogs and turkeys.",
+        "Mountains, forests and swamps would have made carts very hard to use.",
+        "One clay jaguar with wheels for feet, from Veracruz, dates to about AD 550 to 800. Another, at Princeton, is also a whistle.",
+        "A wheeled dog reported in the 1880s was ignored or rejected. Finds in Veracruz in the 1940s reopened the question.",
+        "The animals are often called toys, but many scholars now think they were ritual objects."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#AncientMexico",
+        "#Veracruz",
+        "#AncientInventions",
+        "#Mesoamerica"
+      ],
+      "sources": [
+        {
+          "title": "Bowers Museum: wheeled jaguar effigy",
+          "url": "https://bowers.org/index.php/collection/collections-blog/wheeled-jaguar-effigy-veracruz-mexico"
+        },
+        {
+          "title": "Princeton University Art Museum: wheeled feline",
+          "url": "https://artmuseum.princeton.edu/art/stories-perspectives/wheeled-feline"
+        },
+        {
+          "title": "Cabinet magazine: wheeled animal effigies",
+          "url": "https://cabinetmagazine.org/issues/51/editorial2.php"
+        },
+        {
+          "title": "Antiquity, 1987, by Diehl and Mandeville: Tula and the wheeled animals",
+          "url": "https://www.famsi.org/aztlan/uploads/Tula&wheeled_animal_effigies.pdf"
+        }
+      ],
+      "region_group": "Mesoamerica",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "unicorn_throne_denmark",
+      "title": "The Unicorn Throne of Denmark",
+      "sub_theme": "Royal Curiosity",
+      "hook": "What is Denmark's \"unicorn\" throne really made of?",
+      "location": {
+        "name": "Rosenborg Castle",
+        "city": "Copenhagen",
+        "region": "",
+        "country": "Denmark"
+      },
+      "key_facts": [
+        "People were told that it was unicorn horn. It is really narwhal tusk, a whale's tooth, and King Frederik III, who ordered it, knew.",
+        "The Danish king could get tusks because he ruled the Faroe Islands and Iceland.",
+        "Narwhal tusks were sold across Europe as unicorn horn, worth ten times their weight in gold and thought to reveal poison.",
+        "In 1638 the Danish naturalist Ole Worm concluded that the \"horns\" came from narwhals.",
+        "The throne was built later, in the 1660s.",
+        "Kings of Denmark were anointed on it from 1671 to 1840."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#UnicornThrone",
+        "#Denmark",
+        "#Narwhal",
+        "#RoyalHistory"
+      ],
+      "sources": [
+        {
+          "title": "The Danish Royal House: the anointing throne",
+          "url": "https://www.kongehuset.dk/en/menu/news/the-history-behind-the-anointing-throne"
+        },
+        {
+          "title": "The Royal Danish Collection: the narwhal throne",
+          "url": "https://denkongeligesamling.dk/en/the-collection/objects/the-narwhal-throne/"
+        },
+        {
+          "title": "The Royal Danish Collection: the Knights' Hall",
+          "url": "https://denkongeligesamling.dk/en/rosenborg-castle/interior-and-objects/room-21-the-knights-hall/"
+        },
+        {
+          "title": "Cleveland Museum of Art: hunting for a unicorn horn",
+          "url": "https://www.clevelandart.org/articles/hunting-unicorn-horn-narwhal-tusks-medieval-monsters"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "ponce_de_leon_fountain",
+      "title": "Florida's Fountain of Youth",
+      "sub_theme": "Myth Put to the Test",
+      "hook": "Did Ponce de León really search for the Fountain of Youth?",
+      "location": {
+        "name": "St. Augustine",
+        "city": "St. Augustine",
+        "region": "Florida",
+        "country": "United States"
+      },
+      "key_facts": [
+        "No document known from his lifetime says so, historians report.",
+        "His royal contract of 1512 was for an island called Bimini. It never mentions the fountain.",
+        "He died in 1521. In 1535 the Spanish chronicler Oviedo wrote that he had hunted for it.",
+        "Historians think Oviedo wanted to discredit him.",
+        "In 1601 a widely read Spanish history mentioned the fountain again.",
+        "The tale caught on in the United States after Spain gave up Florida in 1819. A park in St. Augustine still carries the fountain's name."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#FountainOfYouth",
+        "#PonceDeLeon",
+        "#Florida",
+        "#MythBusting"
+      ],
+      "sources": [
+        {
+          "title": "Smithsonian magazine: he never searched for the Fountain of Youth",
+          "url": "https://www.smithsonianmag.com/history/ponce-de-leon-never-searched-for-the-fountain-of-youth-72629888/"
+        },
+        {
+          "title": "HISTORY: the myth of the Fountain of Youth",
+          "url": "https://www.history.com/articles/the-myth-of-ponce-de-leon-and-the-fountain-of-youth"
+        },
+        {
+          "title": "The Baltimore Sun: myths about Ponce de León",
+          "url": "https://www.baltimoresun.com/2013/03/31/myths-mysteries-abound-500-years-after-ponce-de-leons-voyage-to-florida/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "lenox_globe_dragons",
+      "title": "The Lenox Globe and \"Here Be Dragons\"",
+      "sub_theme": "Old Map Riddle",
+      "hook": "Did old maps really warn, \"Here be dragons\"?",
+      "location": {
+        "name": "New York Public Library",
+        "city": "New York",
+        "region": "New York",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Almost never: only a few old maps and globes are reported to use the words.",
+        "The best known is the Hunt-Lenox Globe, made around 1510. It is only about 4.4 inches across.",
+        "Near the coast of eastern Asia it reads, in Latin, \"HC SVNT DRACONES\": here are dragons.",
+        "A similar line is reported on a world map of about 1460 to 1470, now in Brussels.",
+        "Another globe, made of ostrich egg, has the words too. A 2025 study concluded that it is a modern replica.",
+        "Several old maps show dragons and sea monsters as pictures instead."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#HereBeDragons",
+        "#OldMaps",
+        "#HuntLenoxGlobe",
+        "#MapHistory"
+      ],
+      "sources": [
+        {
+          "title": "Geography Realm: the map myth of Here be dragons",
+          "url": "https://www.geographyrealm.com/here-be-dragons/"
+        },
+        {
+          "title": "Futurity, University of Rochester: the Hunt-Lenox Globe in 3D",
+          "url": "https://www.futurity.org/hunt-lenox-globe-3d-model-2293262/"
+        },
+        {
+          "title": "Today I Found Out: did medieval maps say it?",
+          "url": "https://www.todayifoundout.com/index.php/2024/01/did-medieval-maps-actually-say-here-be-dragons/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "hadrosaurus_missing_skull",
+      "title": "Hadrosaurus: The Made-Up Head",
+      "sub_theme": "Fossil Riddle",
+      "hook": "Whose head did the world's first mounted dinosaur wear?",
+      "location": {
+        "name": "Haddonfield",
+        "city": "Haddonfield",
+        "region": "New Jersey",
+        "country": "United States"
+      },
+      "key_facts": [
+        "An invented one. The artist Benjamin Waterhouse Hawkins sculpted a skull for it.",
+        "Most accounts say he copied an iguana. One paleontology blogger doubts that: the sculpted skull hardly looks like one.",
+        "The skeleton of Hadrosaurus foulkii was dug up in 1858 at Haddonfield, New Jersey.",
+        "The find included 28 vertebrae and nine teeth, but only scraps of the jaws, not a skull.",
+        "In 1868 the Academy of Natural Sciences in Philadelphia became the first place in the world to show a mounted dinosaur.",
+        "The crowds were so large that it began to charge ten cents to get in."
+      ],
+      "meta_categories": [
+        "Science & Tech",
+        "History & Philosophy"
+      ],
+      "hashtags": [
+        "#Hadrosaurus",
+        "#Dinosaurs",
+        "#NewJersey",
+        "#Fossils"
+      ],
+      "sources": [
+        {
+          "title": "Academy of Natural Sciences: Haddy returns",
+          "url": "https://ansp.org/press-room/press-releases/2025/haddy-returns"
+        },
+        {
+          "title": "American Heritage: dusting off America's first dinosaur",
+          "url": "https://www.americanheritage.com/dusting-americas-first-dinosaur"
+        },
+        {
+          "title": "Acta Palaeontologica Polonica 51: Hadrosaurus foulkii described again",
+          "url": "https://www.app.pan.pl/archive/published/app51/app51-077.pdf"
+        },
+        {
+          "title": "Extinct Monsters: that Hadrosaurus skull",
+          "url": "https://extinctmonsters.net/2014/03/17/so-that-hadrosaurus-skull/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "pompeii_woman_not_sappho",
+      "title": "The Woman Who Is Not Sappho",
+      "sub_theme": "Art Riddle",
+      "hook": "Is this famous face from Pompeii really the poet Sappho?",
+      "location": {
+        "name": "National Archaeological Museum",
+        "city": "Naples",
+        "region": "Campania",
+        "country": "Italy"
+      },
+      "key_facts": [
+        "Probably not. The painting, found at Pompeii in 1760, came with no name.",
+        "Ancient pictures labelled as Sappho usually show her with a lyre. This woman has none.",
+        "She holds a stylus to her lips and a set of four wax tablets.",
+        "Wax tablets were normally for everyday notes and accounts. Poetry was kept on papyrus rolls.",
+        "Her gold hairnet and large gold earrings suggest wealth: probably a well-off woman of Pompeii, or an ideal image of one.",
+        "Another Pompeii painting shows the wife of the baker Terentius Neo in nearly the same pose."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#Pompeii",
+        "#Sappho",
+        "#RomanArt",
+        "#ArtHistory"
+      ],
+      "sources": [
+        {
+          "title": "L'Osservatore Romano: the woman with tablets and stylus (in Italian)",
+          "url": "https://www.osservatoreromano.va/it/news/2022-04/dcm-006/la-donna-con-tavolette-e-stilo-di-pompei.html"
+        },
+        {
+          "title": "Tales of Times Forgotten: why the fresco isn't Sappho",
+          "url": "https://talesoftimesforgotten.com/2021/10/18/why-that-fresco-from-pompeii-isnt-sappho/"
+        },
+        {
+          "title": "Classical Continuum, Harvard: Sappho playing a lyre on a vase in Munich",
+          "url": "https://continuum.fas.harvard.edu/sappho-from-ground-zero/"
+        },
+        {
+          "title": "ARTE.it: the medallion called Sappho (in Italian)",
+          "url": "https://arte.it/opera/medaglione-con-busto-ritratto-detta-poetessa-saffo-2869"
+        },
+        {
+          "title": "Pompeii in Pictures: where it was found",
+          "url": "https://pompeiiinpictures.com/pompeiiinpictures/R6/6%2017%2000.htm"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "real_mccoy_oil_cup",
+      "title": "The Real McCoy",
+      "sub_theme": "Word Detective",
+      "hook": "Did \"the real McCoy\" come from Elijah McCoy's oil cup?",
+      "location": {
+        "name": "Ypsilanti",
+        "city": "Ypsilanti",
+        "region": "Michigan",
+        "country": "United States"
+      },
+      "key_facts": [
+        "Probably not. \"The real Mackay\" was in a Scottish newspaper in 1848, when Elijah McCoy was a small child.",
+        "The spelling \"real McCoy\" is first recorded in Canada in 1881. Where the phrase began is still unknown.",
+        "The popular story says railroad men asked for McCoy's device by name. The National Park Service still tells it as true.",
+        "His device was real: a cup that oiled steam engines, patented in 1872.",
+        "McCoy was born in Canada to parents who had escaped slavery, and he trained as an engineer in Scotland.",
+        "In Michigan prejudice kept him from engineering work, so he oiled trains. He went on to more than 50 patents."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Science & Tech"
+      ],
+      "hashtags": [
+        "#RealMcCoy",
+        "#ElijahMcCoy",
+        "#BlackInventors",
+        "#WordOrigins"
+      ],
+      "sources": [
+        {
+          "title": "Wordorigins: the real McCoy",
+          "url": "https://www.wordorigins.org/big-list-entries/real-mccoy-the"
+        },
+        {
+          "title": "National Park Service: Elijah McCoy",
+          "url": "https://www.nps.gov/articles/000/elijah-mccoy-inventor-of-the-real-mccoy.htm"
+        },
+        {
+          "title": "The Canadian Encyclopedia: Elijah McCoy",
+          "url": "https://thecanadianencyclopedia.ca/en/article/elijah-mccoy"
+        },
+        {
+          "title": "Google Patents: US patent 129,843",
+          "url": "https://patents.google.com/patent/US129843"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "baja_painted_giants",
+      "title": "The Painted Giants of Baja",
+      "sub_theme": "Rock Art Riddle",
+      "hook": "Who painted these giants on Baja California's canyon walls?",
+      "location": {
+        "name": "Sierra de San Francisco",
+        "city": "",
+        "region": "Baja California Sur",
+        "country": "Mexico"
+      },
+      "key_facts": [
+        "Probably the ancestors of the Cochimí people, but it is not proven.",
+        "The Cochimí themselves told the missionaries that the painters were giants from the north. That is a legend.",
+        "The figures cover rock shelters in the mountains. Some human figures are more than ten feet tall.",
+        "Some would have needed a ladder or scaffolding.",
+        "The dates are disputed. Paint tests suggest it began over 7,000 years ago and lasted about 6,000. An older estimate says only about 600 years ago.",
+        "The paintings became a World Heritage site in 1993."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture"
+      ],
+      "hashtags": [
+        "#BajaCalifornia",
+        "#RockArt",
+        "#Mexico",
+        "#AncientArt"
+      ],
+      "sources": [
+        {
+          "title": "Archaeology magazine: the rock art of Baja",
+          "url": "https://archive.archaeology.org/online/features/baja/"
+        },
+        {
+          "title": "University of Barcelona, Artsoundscapes: Sierra de San Francisco",
+          "url": "https://www.ub.edu/artsoundscapes/sierra-san-francisco-california-mexico/"
+        },
+        {
+          "title": "AFAR: a journey to the Great Murals",
+          "url": "https://www.afar.com/magazine/a-journey-to-the-great-murals-of-sierra-de-san-francisco"
+        },
+        {
+          "title": "UNESCO World Heritage List: Sierra de San Francisco",
+          "url": "https://whc.unesco.org/en/list/714/"
+        }
+      ],
+      "region_group": "North America",
+      "sensitivity": [],
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
+        "at": "2026-12-25"
+      }
+    },
+    {
+      "id": "skellig_michael_monks",
+      "title": "The Stone Cells of Skellig Michael",
+      "sub_theme": "Island Monastery",
+      "hook": "How did monks live on this rock in the Atlantic?",
+      "location": {
+        "name": "Skellig Michael",
+        "city": "",
+        "region": "County Kerry",
+        "country": "Ireland"
+      },
+      "key_facts": [
+        "They built terraces on massive walls of dry stone. Six domed stone huts there housed perhaps 12 monks and an abbot.",
+        "Channels cut in the rock carried rain into stone-lined tanks.",
+        "Soil from the monks' garden shows that they grew barley and oats. More grain probably came by boat.",
+        "They ate from the sea too: bones of seven kinds of fish were found, the most common being sea bream.",
+        "There were also bones of seabirds, sheep, goats, cattle and pigs.",
+        "The community left in the 13th century. In summer visitors still climb 618 steep stone steps to the huts."
+      ],
+      "meta_categories": [
+        "History & Philosophy",
+        "Travel & Culture",
+        "Architecture & Interior Design"
+      ],
+      "hashtags": [
+        "#SkelligMichael",
+        "#Ireland",
+        "#IslandMonastery",
+        "#IrishHistory"
+      ],
+      "sources": [
+        {
+          "title": "Heritage Ireland: Sceilg Mhichíl",
+          "url": "https://heritageireland.ie/places-to-visit/sceilg-mhichil/"
+        },
+        {
+          "title": "The Past: at the edge of the world",
+          "url": "https://the-past.com/current-archaeology/398/feature/at-the-edge-of-the-world-exploring-early-medieval-asceticism-on-the-skelligs/"
+        },
+        {
+          "title": "UNESCO World Heritage List: Sceilg Mhichíl",
+          "url": "https://whc.unesco.org/en/list/757/"
+        }
+      ],
+      "region_group": "Europe",
+      "sensitivity": [],
+      "season": {
+        "day": "03-17",
+        "before": 0,
+        "why": "St Patrick's Day, 17 March"
+      },
+      "added": {
+        "by": "topic catalogue",
+        "via": "second fact-checked list approved by the operator",
         "at": "2026-12-25"
       }
     }

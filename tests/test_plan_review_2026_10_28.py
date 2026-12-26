@@ -94,7 +94,7 @@ def test_roman_case_nothing_licensed_shows_it_holds_the_previous_shot_and_says_s
     assert entry["beat"] == 4 and entry["line"] == MODERN and entry["fallback"] == "held"
     note = scene_planner.fit_note(report)
     assert note.startswith(scene_planner.FIT_NOTE_LABEL + ": beat 4: “Today, uncontrolled cracking")
-    assert "no licensed photo shows it (the previous shot is repeated, reframed)" in note and "Regenerate" in note
+    assert "no licensed photo shows it (the previous shot is repeated, reframed)" in note and "in a new version" in note
     [finding] = scene_planner.fit_findings(report)
     assert finding.startswith("beat 4: 'Today, uncontrolled cracking") and "no licensed photo shows it" in finding
 

@@ -101,15 +101,22 @@ def test_a_resumed_wait_on_a_stale_review_ends_at_once_and_a_resend_opens_it_aga
     assert bot.wait_for_decision("rv", timeout_seconds=30, poll_interval=0.05) == "rejected"
 
 
-def test_the_sweep_marks_an_old_review_stale_keeping_it_pending(db, monkeypatch):
+@pytest.mark.parametrize(("age", "window", "closed"), [
+    (27, 24, True),        # over for three hours, and no wait closed it: its process ended
+    (6, 3, True),          # as one with a short window: never open in the lists for a day more
+    (25, 24, False),       # its own wait has the first two hours
+    (27, 27.5, False),     # with one slot a day a review may be open that long: it still can be decided
+])
+def test_the_sweep_marks_a_review_whose_time_is_over_stale_keeping_it_pending(db, monkeypatch, age, window, closed):
     _review(db)
+    came = datetime.now(UTC) - timedelta(hours=age)
     with db._conn() as conn:
-        conn.execute("UPDATE approvals SET created_at = ? WHERE run_id = 'rv'",
-                     ((datetime.now(UTC) - timedelta(hours=27)).isoformat(),))
+        conn.execute("UPDATE approvals SET created_at = ?, expires_at = ? WHERE run_id = 'rv'",
+                     (came.isoformat(), (came + timedelta(hours=window)).timestamp()))
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     monkeypatch.setattr(bot, "_api", lambda m, **kw: {"message_id": 1})
-    assert bot.cleanup_stale_approvals() == 1
-    assert db.get_approval("rv")["decision"] == "pending" and db.review_stale("rv")
+    assert bot.cleanup_stale_approvals() == closed
+    assert db.get_approval("rv")["decision"] == "pending" and db.review_stale("rv") is closed
     assert db.get_run("rv")["status"] == "pending_approval"
 
 

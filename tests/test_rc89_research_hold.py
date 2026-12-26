@@ -246,7 +246,7 @@ def test_a_new_version_waits_with_the_button_that_asks_for_it_again(held, db, se
     assert all(control.regenerations_of(db, r["run_id"]) == 0 for r in db.list_recent_runs(limit=9))
     # the item, Queue and the reconcile agree: it waits, and nothing else takes its topic
     assert _status(db, A) == "in_production"
-    assert "its new version waits for Wikimedia" in control.stale_words(db, A, control.stale_topics(db)[A])
+    assert "a new version, which waits for Wikimedia" in control.stale_words(db, A, control.stale_topics(db)[A])
     notice_conditions.sync(db)
     assert [k for k in held.items() if sent_back in k] == [key]
     assert main.release_unstarted_regenerations(db) == []

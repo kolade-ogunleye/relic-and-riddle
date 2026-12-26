@@ -2996,11 +2996,13 @@ class ReviewPanel:
                 self._disarm()
                 self.draw({"run": run_id, "opened": self.clock()})
             closes = (self.db.get_approval(run_id) or {}).get("expires_at")
+            if closes:  # in the words of its card: "Decide by ..."
+                closes = review_card.moment(datetime.fromtimestamp(float(closes), UTC), brief=True)
             self._kick()
             return (
                 ("Rejection" if decision == "rejected" else "Approval")
                 + " undone. The review is open"
-                + (f" until {self._undo_ends(float(closes))}." if closes else " again.")
+                + (f" until {closes}." if closes else " again.")
             )
         if decision == "approved":
             booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]

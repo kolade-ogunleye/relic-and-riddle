@@ -1079,6 +1079,7 @@ def test_a_copy_written_before_the_rule_whose_credits_fit_is_never_told_to_short
     coordinator = _coordinator()
     coordinator.db = SimpleNamespace(
         get_run=lambda run_id: old, get_setting=lambda key: None, get_approval=lambda run_id: None,
+        review_stale=lambda run_id: False,
         record_approval=lambda *a, **k: None,
         update_run=lambda run_id, status, **fields: saved.append(fields.get("script_payload")))
     coordinator.telegram_bot = SimpleNamespace(

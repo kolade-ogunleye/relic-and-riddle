@@ -11901,6 +11901,9 @@ def main(argv=None) -> int:
             if acquired and waited and today.waiting(coordinator.db) is None:
                 run_lock.release()   # started already by another drain
                 return
+            if acquired and by_itself and not manual and not second and not own and stock_full():
+                run_lock.release()   # rc98: enough finished videos are ahead
+                return
             if acquired and own:   # counted before it starts: a start that cannot be counted could come for ever
                 try:
                     autopilot.started(coordinator.db, datetime.now(UTC), own["what"], own.get("resume") or "")
@@ -12052,6 +12055,19 @@ def main(argv=None) -> int:
             except ValueError:
                 return None
 
+        def stock_full() -> bool:
+            from src import today
+            try:
+                if not autopilot.rests(coordinator.db, datetime.now(UTC)):
+                    return False
+                log.info("The daily run rests: enough finished videos are ahead.")
+                if today.waiting(coordinator.db):
+                    end_daily_wait()
+                return True
+            except Exception as e:  # noqa: BLE001 - it never costs the daily run
+                log.warning("The finished videos ahead could not be counted: %s", e)
+                return False
+
         def nothing_waits() -> bool:
             """Nothing runs, waits to run or is due soon, and no version is installed: a run by itself may start."""
             from src import today
@@ -12069,6 +12085,10 @@ def main(argv=None) -> int:
                 if not autopilot.active(db):
                     return
                 autopilot.tend(db, bot.notify)
+                from src import stock
+                for run_id in stock.to_renew(db):   # it closes soon: recorded anew, with today's checks; no message
+                    log.info("The review of %s is kept open.", run_id)
+                    follow_review(run_id, resend=True)
                 if not nothing_waits():
                     return
                 voice = coordinator.audio_engine
@@ -12217,7 +12237,8 @@ def main(argv=None) -> int:
         def second_episode():
             """rc92: the day's second episode, when nothing else runs or waits to run (src/cadence.py)."""
             from src import today
-            if today.waiting(coordinator.db):   # the day's first run waits for its turn: it goes first
+            from src import stock
+            if today.waiting(coordinator.db) or stock.target(coordinator.db):   # the first goes first
                 return
             if (run_lock.locked() or batch_starting.is_set() or is_paused(coordinator.db) or daily_due_soon()
                     or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)

@@ -230,6 +230,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/record_signing.py` | Signed fact-check records (operator decision A, 2026-11-03). |
 | `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
 | `src/standstill.py` | Whether the channel is about to stand still, whatever the reason (rc98): one ring a day while no Reel is booked and none is coming. |
+| `src/stock.py` | A stock of finished videos (rc98): how many are ahead, whether another run is wanted, and which reviews are kept open. |
 | `src/recovery.py` | What becomes of a topic whose run failed (rc98): one retry rule for each cause, so nobody has to put it back. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
 | `src/release.py` | Measured, evidence-backed release checks shared by production and publishing. |

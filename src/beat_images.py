@@ -1007,7 +1007,7 @@ def intrusion_noted(path: Path) -> bool:
             record = _json.loads(sidecar(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             break
-        if record.get("operation") == EDGE_OBJECT_CROP:
+        if record.get("operation") in (EDGE_OBJECT_CROP, PLATE_FRAME_CROP):
             return False
         try:
             path = Path(record["sources"][0]["path"])
@@ -1034,8 +1034,6 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
     strong-photo list match by name and stem), sits in its own folder under cache/text_crop, and records its
     source (src/lineage.py), so its credit and rights evidence resolve to the original. `operation` names the cut
     in that record (EDGE_OBJECT_CROP for a foreign object along the edge, `why` saying what it is)."""
-    from . import commons
-    from .lineage import cached_copy, legacy_key, record_derived, source_key
     path = Path(path)
     from .image_presentation import full_image
     if full_image(path):
@@ -1049,27 +1047,37 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
         w, h = im.size
         k = int(round(cut * (h if edge in ("top", "bottom") else w)))
         area = {"bottom": (0, 0, w, h - k), "top": (0, k, w, h), "right": (0, 0, w - k, h), "left": (k, 0, w, h)}[edge]
-        cw, ch = area[2] - area[0], area[3] - area[1]
-        met = w * h >= commons.MIN_PIXELS and h >= commons.MIN_HEIGHT
-        if met and not (cw * ch >= commons.MIN_PIXELS and ch >= commons.MIN_HEIGHT):
-            return None
         settings = {"edge": edge, "fraction": round(cut, 4), "text_box": list(box), "pixels": list(area)}
         if operation != "text_crop":
             settings.update(object=why, object_box=settings.pop("text_box"))
-        # Keyed by the source's own identity (lineage.source_key: its path and bytes) and the cut, and reused only
-        # when its record names this very file (rc87): a byte-identical photo elsewhere gets its own copy. A copy
-        # made before rc87 from this very file is reused where it is (lineage.legacy_key, the key it had then: delete
-        # this fallback once retention has aged out those folders).
-        name = path.with_suffix(".png").name
-        out = TEXT_CROP_DIR / source_key(path, edge, str(k), operation) / name
-        legacy = legacy_key(path, edge, str(k), *(() if operation == "text_crop" else (operation,)))
-        hit = cached_copy(path, out, TEXT_CROP_DIR / legacy / name)
-        if hit is not None:
-            return hit
-        out.parent.mkdir(parents=True, exist_ok=True)
-        cropped = im.crop(area)
-        extra = {k2: im.info[k2] for k2 in ("exif", "icc_profile") if im.info.get(k2)}  # same orientation, colours
-        cropped.convert("RGB").save(out, "PNG", **extra)
+        return _cropped_copy(path, im, area, operation, settings, (edge, str(k), operation),
+                             (edge, str(k), *(() if operation == "text_crop" else (operation,))))
+
+
+def _cropped_copy(path: Path, im: Image.Image, area: tuple[int, int, int, int], operation: str,
+                  settings: dict[str, Any], key: tuple[str, ...], old_key: tuple[str, ...] = ()) -> Path | None:
+    """`im`, the opened `path`, cut to `area` and saved under TEXT_CROP_DIR with its lineage record (crop_text_band),
+    or None when the cut takes it below the resolution a found photo needs while the original met it."""
+    from . import commons
+    from .lineage import cached_copy, legacy_key, record_derived, source_key
+    w, h = im.size
+    cw, ch = area[2] - area[0], area[3] - area[1]
+    met = w * h >= commons.MIN_PIXELS and h >= commons.MIN_HEIGHT
+    if met and not (cw * ch >= commons.MIN_PIXELS and ch >= commons.MIN_HEIGHT):
+        return None
+    # Keyed by the source's own identity (lineage.source_key: its path and bytes) and the cut, and reused only
+    # when its record names this very file (rc87): a byte-identical photo elsewhere gets its own copy. A copy
+    # made before rc87 from this very file is reused where it is (lineage.legacy_key, the key it had then: delete
+    # this fallback once retention has aged out those folders).
+    name = path.with_suffix(".png").name
+    out = TEXT_CROP_DIR / source_key(path, *key) / name
+    hit = cached_copy(path, out, *((TEXT_CROP_DIR / legacy_key(path, *old_key) / name,) if old_key else ()))
+    if hit is not None:
+        return hit
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cropped = im.crop(area)
+    extra = {k: im.info[k] for k in ("exif", "icc_profile") if im.info.get(k)}  # same orientation, colours
+    cropped.convert("RGB").save(out, "PNG", **extra)
     record_derived(out, [path], operation, settings)
     return out
 
@@ -1089,6 +1097,17 @@ def cropped_clear(path: Path, edge: str, box: List[int], look_again, operation: 
 
 
 def clear_edges(path: Path, verdict: Dict[str, Any], look_again) -> Tuple[Optional[Path], Dict[str, Any], str]:
+    """_clear_bands' answer; a photo it gives up is cut to the picture on its sheet, when it is a scan of
+    one (clear_frame: a plate with a printed title above and a caption below has no one band to cut), and what that
+    look still finds along an edge is cleared in turn."""
+    use, final, why = _clear_bands(path, verdict, look_again)
+    if use is not None:
+        return use, final, why
+    crop, again = clear_frame(path, verdict, look_again)
+    return (use, final, why) if crop is None else _clear_bands(crop, again, look_again)
+
+
+def _clear_bands(path: Path, verdict: dict[str, Any], look_again) -> tuple[Path | None, dict[str, Any], str]:
     """(the file to use, its verdict, why not) for a photo whose screen verdict (_text_verdict's keys) found text
     or a foreign object: text in an edge band is cropped away first, then a foreign object along an edge, each copy
     looked at again (look_again) and kept only when that look finds neither left. None and the reason when text
@@ -1169,6 +1188,39 @@ def clear_edges(path: Path, verdict: Dict[str, Any], look_again) -> Tuple[Option
 
 
 CAPTION_STRIP_CROP = "caption_strip_crop"
+PLATE_FRAME_CROP = "plate_frame_crop"
+
+
+def crop_to_frame(path: Path) -> Path | None:
+    """A copy of `path` cut to the one picture on its sheet (photo_hygiene.picture_frame), or None when it is no such
+    sheet or the copy would fall below the resolution a found photo needs. The printed titles, captions, plate numbers
+    and colour charts in the margins go; nothing of the picture does (rc97: two engravings of the Description de
+    l'Égypte were set aside for the lines above and below them). Kept, named and recorded as crop_text_band's copy."""
+    from .image_presentation import full_image
+    from .photo_hygiene import picture_frame
+    path = Path(path)
+    if full_image(path):
+        return None
+    with Image.open(path) as im:   # the stored pixels, as crop_text_band cuts them
+        area = picture_frame(im)
+        return _cropped_copy(path, im, area, PLATE_FRAME_CROP, {"pixels": list(area)}, ("frame", *map(str, area))) \
+            if area else None
+
+
+def clear_frame(path: Path, verdict: dict[str, Any], look_again) -> tuple[Path | None, dict[str, Any]]:
+    """(the copy cut to the picture on its sheet, its verdict) when a second look finds no text left in it, else (None,
+    `verdict`)."""
+    try:
+        crop = crop_to_frame(path)
+    except (OSError, ValueError) as e:
+        log.info("Photo %s: no picture could be cut from its sheet (%s).", Path(path).name, e)
+        return None, verdict
+    again = look_again(crop) if crop is not None else None
+    if not again or again.get("text"):
+        return None, verdict
+    log.info("Photo %s: cut to the picture itself, off its printed sheet (%s).", Path(path).name,
+             verdict_reason(verdict.get("reason", "")))
+    return crop, again
 
 
 def without_caption_strips(photos: list[Path]) -> list[Path]:

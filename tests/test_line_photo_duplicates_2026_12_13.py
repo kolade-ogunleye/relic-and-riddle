@@ -265,6 +265,20 @@ def test_a_resumed_search_that_finds_the_same_photo_keeps_its_name_and_one_recor
                                        ("File:Urn.jpg", "line03_2.jpg")]
 
 
+def test_a_name_two_records_share_is_reused_by_neither(world):
+    """A folder from before rc93: the second search wrote Urn over Jar's file. Both found again: a file each."""
+    jar, urn = _new(world, "Jar", "Urn")
+    world.work.mkdir(parents=True)
+    (world.work / "line03_1.jpg").write_bytes(world.bytes["https://up/Urn.jpg"])
+    (world.work / "credits.json").write_text(json.dumps({"images": [
+        {**c, "file": "line03_1.jpg", "beat": 3} for c in (jar, urn)]}), encoding="utf-8")
+    world.found = [jar, urn]
+    paths, _ = world.search()
+    assert [p.name for p in paths] == ["line03_2.jpg", "line03_3.jpg"]
+    assert [p.read_bytes() for p in paths] == [world.bytes[f"https://up/{n}.jpg"] for n in ("Jar", "Urn")]
+    assert (world.work / "line03_1.jpg").read_bytes() == world.bytes["https://up/Urn.jpg"]
+
+
 def test_a_name_a_record_or_a_file_holds_is_never_taken(world):
     world.work.mkdir(parents=True)
     (world.work / "line03_1.png").write_bytes(b"a picture with no record")
@@ -338,6 +352,38 @@ def test_a_search_that_could_not_run_is_not_remembered(once, monkeypatch):
     once.once([2])
     once.once([2])
     assert once.asked == [[2], [2]] and not (once.work / beat_images.GATE_SEARCH_FILE).exists()
+
+
+def test_a_search_cut_short_by_a_held_download_or_a_look_nobody_could_make_is_not_remembered(once, monkeypatch):
+    def held(*a, **k):
+        raise beat_images.commons.RateLimited("429")
+    once.found = _new(once, "Jar")
+    with monkeypatch.context() as m:
+        m.setattr(beat_images.commons, "download_jpeg", held)
+        assert once.once([2]) == ([], [])
+    with monkeypatch.context() as m:
+        m.setattr(beat_images, "screened_picture", lambda p, q: (False, beat_images.UNAVAILABLE, Path(p)))
+        assert once.once([2]) == ([], [])
+    assert not (once.work / beat_images.GATE_SEARCH_FILE).exists()
+    assert [c["title"] for c in once.once([2])[1]] == ["File:Jar.jpg"]
+
+
+@pytest.mark.parametrize("title", ["Jar", "The museum's own title"])
+def test_a_remembered_find_the_topic_has_as_its_own_since_is_not_offered(once, title):
+    """By its names, or (another title) by its pixels, as a fresh find is compared."""
+    once.found = _new(once, "Jar")
+    once.once([2])
+    (once.folder / "03_commons.jpg").write_bytes(once.bytes["https://up/Jar.jpg"])
+    once.record["images"].append({**_row(1), **_cand(title), "file": "03_commons.jpg"})
+    once.save()
+    assert once.once([2]) == ([], []) and once.asked == [[2]]
+
+
+def test_two_beats_with_the_same_words_are_one_search_and_one_offer(once):
+    once.found = _new(once, "Jar")
+    first, _ = once.once([2, 3])
+    again, credits = once.once([2, 3])
+    assert once.asked == [[2]] and first == again and [c["beat"] for c in credits] == [2]
 
 
 @pytest.mark.parametrize("bad", ["{", "[]", '{"They stored grain in jars.": 3}', '{"They stored grain in jars.": {}}'])

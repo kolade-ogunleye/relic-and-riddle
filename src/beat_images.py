@@ -526,7 +526,9 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
                      seen: set, notes: str = "") -> tuple[list[Path], list[dict[str, Any]]]:
     """source_gaps for the lines a refused plan has no picture for (rc93), each line searched at most once a day: a
     resumed or re-rendered run gets what the earlier search found for it (the photos still there, not in `seen`)
-    without asking again. A search that could not run is not remembered. Never raises."""
+    without asking again, less those the topic has as its own since (_held, as a fresh find is compared). Beats saying
+    the same words are one line: its finds are filed under the first of them. A search that found nothing because it
+    could not run to its end is not remembered. Never raises."""
     import json
     import time
 
@@ -538,9 +540,16 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
                   and 0 <= now - v["at"] < GATE_SEARCH_SECONDS}
     except (OSError, ValueError, AttributeError):
         record = {}
-    line_of = {b: " ".join(str(beats[b - 1].get("text") or "").split()) for b in gap_beats if 0 < b <= len(beats)}
+    first_of: dict[str, int] = {}
+    for b in gap_beats:
+        if 0 < b <= len(beats):
+            first_of.setdefault(" ".join(str(beats[b - 1].get("text") or "").split()), b)
+    line_of = {b: line for line, b in first_of.items()}
     known = [{**c, "beat": b} for b, line in line_of.items() for c in (record.get(line) or {}).get("found") or []
              if isinstance(c, dict) and c.get("title") not in seen and Path(str(c.get("file") or "")).is_file()]
+    if known:
+        names, prints = _held(topic)
+        known = [c for c in known if not _source_names(c) & names and not _copy_of(c, prints)]
     asked = [b for b, line in line_of.items() if line not in record]
     if len(asked) < len(line_of):
         log.info("Gap pictures: beat(s) %s searched within the last day; %d photo(s) found then.",
@@ -628,6 +637,15 @@ def _held(topic: dict[str, Any]) -> tuple[set[str], list[dict]]:
 SET_ASIDE_IN_A_ROW = 4
 
 
+def _copy_of(record: dict[str, Any], held: list[dict]) -> bool:
+    """Whether a kept photo's own file is a copy of one of the `held` fingerprints (_held)."""
+    try:
+        mark = photo_pool.signature(Path(str(record.get("cropped_from") or record.get("file") or "")))
+    except (OSError, ValueError):
+        return False
+    return bool(photo_pool.duplicate_of(mark, held))
+
+
 def _folder_records(folder: Path) -> list[dict[str, Any]]:
     """The records of the photos earlier searches kept in `folder` (its credits.json)."""
     import json
@@ -645,10 +663,12 @@ def _stored_name(record: dict[str, Any]) -> str:
 
 def _free_name(folder: Path, stem: str, cand: dict[str, Any], kept: list[dict[str, Any]]) -> Path:
     """Where a photo found for a beat is downloaded: "<stem>_<n>.png" with the first n no kept photo (`kept`) and no
-    picture in the folder has; the file it had when an earlier search kept this very photo (same title and source)."""
-    own = next((_stored_name(r) for r in kept if r.get("title") == cand.get("title")
-                and r.get("source_url") == cand.get("source_url")), "")
-    if own.startswith(stem + "_"):
+    picture in the folder has; the file it had when an earlier search kept this very photo (same title and source),
+    unless another photo's record names that file too (before rc93 a second search wrote over the first's find)."""
+    def same(r: dict[str, Any]) -> bool:
+        return r.get("title") == cand.get("title") and r.get("source_url") == cand.get("source_url")
+    own = next((_stored_name(r) for r in kept if same(r)), "")
+    if own.startswith(stem + "_") and all(same(r) for r in kept if Path(_stored_name(r)).stem == Path(own).stem):
         return folder / Path(own).with_suffix(".png")
     taken = {Path(_stored_name(r)).stem for r in kept} | {p.stem for p in folder.glob(f"{stem}_*")
                                                          if p.suffix.lower() in (".png", ".jpg", ".jpeg")}
@@ -679,7 +699,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
     held_names, held = _held(topic)
     from .credits import is_share_alike, share_alike_kept
     share_alike = share_alike_kept()
-    unasked: set[int] = set()   # beats Commons could not be asked about
+    unasked: set[int] = set()   # beats whose search was cut short: a source, a download or the look not to be had
     for item in items:
         if late():
             log.info("Picture search stopped at its time budget; %d photo(s) found by then.", len(paths))
@@ -769,6 +789,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         dest = commons.stored(dest)   # the kept source JPEG, or the decoded PNG (QF-13)
                     except commons.RateLimited as e:   # rc89: its host is held: the next source, if any, is asked
                         log.info("Beat %d: %s not downloaded (%s).", item.beat, cand["title"][:80], e)
+                        unasked.add(item.beat)
                         break
                     # Not on its provider's hosts, or a hop inside (url_guard.RefusedURL, QF-44); or a file over the
                     # download cap or not a readable picture (commons raises a plain ValueError): that one is skipped.
@@ -793,6 +814,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                     shows, why, use = screened_picture(dest, item.query)
                     if why == UNAVAILABLE:  # nobody looked: left out, and said on the card (found again next run)
                         _note_unchecked(work_dir, item.beat, cand)
+                        unasked.add(item.beat)
                         dest.unlink(missing_ok=True)
                         continue
                     if not shows:  # the pixels say otherwise: not this one

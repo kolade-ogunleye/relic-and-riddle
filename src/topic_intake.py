@@ -155,15 +155,17 @@ def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
     page yet, so the next nightly check or run makes it. Its record is left as
     it is when it cannot be written; Fetch then clears the hold."""
     from . import asset_pipeline
+    from .asset_pipeline import LISTED_AT
     from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
     folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
     try:
-        if not {"fetch_held", "pool_fetched_at", SEARCH_COMPLETE} & set(_record(topic_id, assets_dir)):
+        if not {"fetch_held", "pool_fetched_at", SEARCH_COMPLETE, LISTED_AT} & set(_record(topic_id, assets_dir)):
             return
         with pool_lock(folder, wait=5):
             credits = load_credits(folder, include_missing=True)
             credits.pop("fetch_held", None)
             credits.pop("pool_fetch_added", None)
+            credits.pop(LISTED_AT, None)   # another page, another category
             credits[SEARCH_COMPLETE] = ""
             save_credits(folder, credits)
     except (PoolBusy, *PHOTO_RECORD_ERRORS) as e:
@@ -307,15 +309,17 @@ def _never(at: datetime | None) -> datetime:
 
 def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None, now: datetime | None = None
                    ) -> list[dict[str, Any]]:
-    """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary or a
-    planned day within 30 days, the nearest first, then never looked for (those kept for a later day last), then the
-    longest ago (an attempt cut short counts as one, so a topic whose search never ends does not take every night's
-    place). A topic left short by a complete search waits SEARCH_AGAIN_DAYS, except once for the share-alike rule
-    (rule_search_due); one whose subject page is not confirmed, or whose set you decided on, waits for you. A set
-    you approved that is short only by that rule is looked for as the others are (what you approved is not touched:
-    asset_pipeline._ensure_pool)."""
+    """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary or
+    a planned day within 30 days, the nearest first, then never looked for (those kept for a later day last), then
+    the longest ago (an attempt cut short counts as one, so a topic whose search never ends does not take every
+    night's place). Those never looked for go by their chance of success (rc94): the topics that are not sensitive
+    first, then the most free photos measured in their category (`free_photos`). A topic left short by a complete
+    search waits SEARCH_AGAIN_DAYS, except once for the share-alike rule (rule_search_due); one whose subject page
+    is not confirmed, or whose set you decided on, waits for you. A set you approved that is short only by that rule
+    is looked for as the others are (what you approved is not touched: asset_pipeline._ensure_pool)."""
     from .image_review import short_by_rule
     from .anniversaries import kept_for, near, today
+    from .asset_pipeline import LISTED_AT, TRIED_AT
     now = now or datetime.now(UTC)
     day = today()
     rows = []
@@ -336,8 +340,9 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
             continue
         soon = near(t, day, ANNIVERSARY_DAYS)
         rows.append(((-(t.get("priority") or 0), ANNIVERSARY_DAYS + 1 if soon is None else soon,
-                      soon is None and kept_for(t, day) is not None, done is not None,
-                      _never(_when(credits.get("pool_fetched_at")))), t))
+                      soon is None and kept_for(t, day) is not None, done is not None or bool(credits["images"]),
+                      max(_never(_when(credits.get(key))) for key in ("pool_fetched_at", LISTED_AT, TRIED_AT)),
+                      bool(t.get("sensitivity")), -t.get("free_photos", 1)), t))   # not measured: it may have some
     return [t for _, t in sorted(rows, key=lambda row: row[0])]
 
 
@@ -388,9 +393,9 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, others
     each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics (`fill`: few
     topics are ready, so FILL_REVIEWS and FILL_SEARCHES); none starts
-    while Wikimedia asks for a pause, while its search is too busy, or when it could not end before the
-    daily run. A set you decided on is left to you (but see due_for_search). One topic that fails is logged and the
-    night goes on.
+    while Wikimedia asks for a pause or when it could not end before the daily run; while its search is too busy only
+    topics whose own categories can be listed (asset_pipeline.listing_due, rc94) are looked for. A set you decided on
+    is left to you (but see due_for_search). One topic that fails is logged and the night goes on.
     Returns the ids of the topics worked on."""
     from . import asset_pipeline as ap
     from . import config
@@ -418,11 +423,13 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
             log.warning("Waiting topic %s: its review failed: %s", t["id"], e)
     left = searches
     for t in due_for_search(topics, assets_dir, now):
-        if left <= 0 or ap.rate_limit_hold() or ap.search_rests() or not ap.documentary_step_fits(search_seconds, now):
+        if left <= 0 or ap.rate_limit_hold() or not ap.documentary_step_fits(search_seconds, now):
             break
-        left -= 1
-        worked.append(t["id"])
         try:
+            if ap.search_rests() and not ap.listing_due(t, _record(t["id"], assets_dir), now):
+                continue
+            left -= 1
+            worked.append(t["id"])
             ready = ap.ensure_pool(t, assets_dir, refresh=True)
         except Exception as e:  # noqa: BLE001 - one topic's failure never ends the night
             log.warning("Waiting topic %s: the search for its pictures failed: %s", t["id"], e)

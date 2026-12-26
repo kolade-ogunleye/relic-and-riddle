@@ -176,6 +176,7 @@ def test_the_fetchers_refill_on_the_real_pools_moves_only_their_near_duplicates(
     monkeypatch.setattr(photo_pool, "signature", recorded)
     for name in ("search", "search_graded", "find_categories"):
         monkeypatch.setattr(fetch, name, lambda *a, **k: [])
+    monkeypatch.setattr("src.commons._listed", lambda *a, **k: {})   # and every category empty
     monkeypatch.setattr("src.museum_sources.search_all", lambda *a, **k: [])
     monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
     monkeypatch.setattr("src.image_presentation.full_image", lambda *a, **k: True)  # placeholders hold no pixels

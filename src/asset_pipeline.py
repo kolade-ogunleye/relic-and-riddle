@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from .config import ASSETS_DIR, BASE_DIR
+from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
 from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, retired_licence,
                       save_credits)
 
@@ -262,20 +262,48 @@ def search_rests() -> datetime | None:
     return max(ends) if ends else None
 
 
+LISTED_AT = "pool_listed_at"   # in a set's credits.json: when its categories were read and still left it short
+LIST_AGAIN_DAYS = 7
+TRIED_AT = "pool_tried_at"   # when a fetch last ended cut short and added nothing: only the night's order reads it
+# While a run chooses its topic, a day with none ready lists categories for this long in all: the run then starts within
+# main.SEARCH_WAIT_LIMIT and keeps its slot. A listing is not begun with less than LISTING_LEAST left.
+LISTING_LIMIT, LISTING_LEAST = timedelta(minutes=15), timedelta(minutes=2)
+
+
+def _listing_left() -> timedelta | None:
+    """How long the run that is choosing its topic may still list categories, or None when no run is choosing."""
+    until = _choosing.get()
+    return until - datetime.now(UTC) if until else None
+
+
+def listing_due(topic: dict[str, Any], credits: dict, now=None) -> bool:
+    """Whether the topic's pictures may be looked for while Commons' search rests: it has categories to list
+    (photo_queries.can_list) and they were not read to too little within LIST_AGAIN_DAYS. Never past a choosing run's
+    LISTING_LIMIT."""
+    from .photo_queries import can_list
+    from .topic_store import read_queries
+    if (left := _listing_left()) is not None and left < LISTING_LEAST:
+        return False
+    listed = _fetched_at(credits, LISTED_AT)
+    return (listed is None or (now or datetime.now(UTC)) - listed >= timedelta(days=LIST_AGAIN_DAYS)) \
+        and can_list(topic, read_queries(TOPICS_DIR / "image_queries.json").get(topic["id"]))
+
+
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary: bool = False,
-           max_downloads: int | None = None, keep_approval: bool = False) -> bool:
+           max_downloads: int | None = None, keep_approval: bool = False, listing: bool = False) -> bool:
     """Run the photo search. False only when it was not made: another writer held the pool (POOL_BUSY_EXIT), or a
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
     request and a timeout count as made. `documentary`: the documentary's nightly intake (said in the log);
-    `max_downloads` caps the pictures it downloads. `keep_approval`: fetch_topic's."""
+    `max_downloads` caps the pictures it downloads. `keep_approval`: fetch_topic's.
+    `listing`: while Commons' search rests the topic's categories are listed all the same (listing_due)."""
     global _held_until, _downloads_made, _fetch_rate_limited, _search_rests_until
-    from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT, SEARCH_RESTS_LINE
+    from .commons import DOWNLOADS_LINE, LISTED_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT, SEARCH_RESTS_LINE
     _downloads_made, _fetch_rate_limited = 0, False
     if held := rate_limit_hold():
         log.info("Photo search for %s not made: a host asked us to slow down (HTTP 429); held until %s UTC.", tid,
                  held.strftime("%d %b %H:%M"))
         return False
-    if rests := search_rests():
+    if (rests := search_rests()) and not listing:
         log.info("Photo search for %s not made: Commons' search is too busy; left alone until %s UTC.", tid,
                  rests.strftime("%H:%M"))
         return False
@@ -287,20 +315,26 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         cmd += ["--max-downloads", str(max(0, max_downloads))]
     if keep_approval:
         cmd += ["--keep-approval"]
+    if rests:
+        cmd += ["--search-rests", str(max(1, int((rests - datetime.now(UTC)).total_seconds())))]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
+    limit, left = FETCH_TIMEOUT, _listing_left()
+    if rests and left is not None:
+        limit = min(limit, max(1, left.total_seconds()))
     try:
-        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=FETCH_TIMEOUT, capture_output=True, text=True,
+        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=limit, capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
         _downloads_made = max_downloads or 0   # not known: counted as all it was allowed
+        _fetch_rate_limited = bool(rests)   # a listing cut short is no empty search
         return True
     out = str(getattr(done, "stdout", "") or "")
     # the pool fetch's museum summary (src/museum_sources.FetchSession.summary) and what became of the photos held
     # for a licence never confirmed at its source (scripts/fetch_commons_images.reconfirm_held)
     for line in out.splitlines():
-        if line.strip().startswith(("Museum sources for ", "Held photo licences for ")):
+        if line.strip().startswith(("Museum sources for ", "Held photo licences for ", LISTED_LINE)):
             log.info("%s", line.strip())
         elif line.strip().startswith(DOWNLOADS_LINE) and line.strip()[len(DOWNLOADS_LINE):].isdigit():
             _downloads_made = int(line.strip()[len(DOWNLOADS_LINE):])
@@ -347,14 +381,15 @@ def fetched_recently(credits: dict, now=None) -> bool:
     return fetched is not None and (now or datetime.now(UTC)) - fetched < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
-_choosing: contextvars.ContextVar = contextvars.ContextVar("choosing_the_next_topic", default=False)
+# None, or while a run chooses its topic the time its category listings end (LISTING_LIMIT)
+_choosing: contextvars.ContextVar = contextvars.ContextVar("choosing_the_next_topic", default=None)
 
 
 @contextlib.contextmanager
 def choosing():
     """While production chooses its next topic: a set the month's search left empty-handed is not searched again
     (searched_empty_recently). A topic asked for by name is, as before."""
-    token = _choosing.set(True)
+    token = _choosing.set(datetime.now(UTC) + LISTING_LIMIT)
     try:
         yield
     finally:
@@ -684,6 +719,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             mode = {"documentary": True, "max_downloads": doc_left} if doc_gap else {}
             if yours:
                 mode["keep_approval"] = True
+            if search_rests() and listing_due(topic, credits):
+                mode["listing"] = True
             searched = last_complete_search(credits)
             fetched = _fetch(tid, assets_dir, target if held >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
@@ -701,8 +738,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
                         credits.setdefault(SEARCH_COMPLETE, searched.isoformat() if searched else "")
                         credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
                         credits["pool_fetch_added"] = len(added)
-                        save_credits(folder, credits)
                         recorded = True
+                    else:
+                        credits[TRIED_AT] = datetime.now(UTC).isoformat()   # others go first the next night
+                    save_credits(folder, credits)
             else:
                 credits = _load_pool(folder)
             if doc_gap:
@@ -730,9 +769,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             doc_cut = doc_cut or doc_due
             break
         if search_rests():
-            log.info("Commons' search is too busy; stopping the refill of %s.", tid)
             doc_cut = doc_cut or doc_due
-            break
+            if not (added and listing_due(topic, credits)):   # rc94: its categories may hold more
+                log.info("Commons' search is too busy; stopping the refill of %s.", tid)
+                break
         if not added:
             log.info("No fetch added photos for %s; stopping the refill.", tid)
             break

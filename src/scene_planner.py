@@ -934,7 +934,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                  work_dir: Path | None = None,
                  kept: dict[str, dict[str, Any]] | None = None,
                  demoted: dict[str, set] | None = None,
-                 judged: dict[str, Any] | None = None, last: bool = False) -> tuple[list[Path], dict[str, Any]]:
+                 judged: dict[str, Any] | None = None, last: bool = False, storyboard: bool = False
+                 ) -> tuple[list[Path], dict[str, Any]]:
     """Each photo beat's picture judged against its own line before the render (render audit 2026-10-28), with a
     bounded repair. Returns (scenes, report).
 
@@ -1332,7 +1333,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             entry["macro_drift"] = True
             report.setdefault("macro_drifts", []).append(k)
             report["unshown"].append(entry)
-        if not report["stopped"]:
+        if not report["stopped"] and not storyboard:   # an approved storyboard's photos stay on their beats
 
             def spare_look(photo: Path, said: str, known_only: bool = False) -> dict[str, Any] | None:
                 """A verdict from what the run's looks have left; never the one that would stop the checks."""
@@ -1444,6 +1445,29 @@ def _says_of_photo(line: str, photo: Path, subject: str) -> int:
     return sum(any(_same_word(w, x) for x in record) for w in said) + len(re.findall(r"\d+", line))
 
 
+# Nouns that name nothing a photo could be expected to show: who studies the past, what is asked or known, time.
+_NOTHING_TO_SEE = frozenset({
+    "answer", "archaeologist", "belief", "century", "clue", "crime", "culprit", "day", "debate", "decade", "doubt",
+    "evidence", "expert", "explanation", "fact", "fate", "hint", "historian", "history", "idea", "legend", "millennium",
+    "moment", "mystery", "origin", "past", "proof", "purpose", "puzzle", "question", "reason", "record", "research",
+    "researcher", "riddle", "scholar", "science", "scientist", "secret", "story", "study", "theory", "time", "today",
+    "truth", "year"})
+
+
+def _names_nothing(line: str, subject: str) -> bool:
+    """Whether every noun and name of a line (narrative_payoff.nouns, the offline tagger) is the topic's own or one of
+    _NOTHING_TO_SEE: "Yet historians still puzzle over the crime", never "Napoleon never fired on it" or "The sultan
+    ordered the attack". Without the tagger: False."""
+    try:
+        from .narrative_payoff import nouns
+        named = nouns(line)
+    except (ImportError, OSError, ValueError, KeyError, RuntimeError) as e:
+        log.warning("The offline noun model is unavailable (%s); no line gives its photo to another.", e)
+        return False
+    own = _words(subject)
+    return all(w in _NOTHING_TO_SEE | _RELATED_STOP or any(_same_word(w, o) for o in own) for w in named)
+
+
 def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list[float], pool: list[Path],
                    visual_of: list[str | None], kept: set[int], failed_at: dict[str, set], cited: list[str],
                    subject: str, fits_at: dict[int, bool], report: dict[str, Any], look, general_view,
@@ -1456,8 +1480,8 @@ def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list
       SPREAD_DEPTH beats: no beat loses a photo that shows its line for one that does not (`look`: a verdict, known or
       from the looks the run has left; at most SPREAD_LOOKS new ones a beat);
     - else, for a line that names something to see: the photo of an abstract line that says nothing of it
-      (_says_of_photo), which takes a declared general view instead (`general_view`: _stand_in), as good as any topic
-      photo there.
+      (_says_of_photo) and names no person, event or thing (_names_nothing), which takes a declared general view
+      instead (`general_view`: _stand_in), as good as any topic photo there.
 
     A photo the video check passed in an earlier round (`passed`, picture_ids) moves only for a hold the gate refuses.
     The photo the check before the voice cited for the line (`cited`) is asked about first, then those of the lines
@@ -1494,10 +1518,14 @@ def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list
                                       "fallback": tier, "filled_by": photo.name})
         out[b] = photo
 
-    for k in sorted(rows, key=lambda b: (not rows[b].get("hold_refused"), b)):
-        if k in kept or k >= len(out) or not lines[k]:
+    never = [failed_at.get(pc.line_key(said)) or set() for said in lines]
+    order = sorted(rows, key=lambda b: (not rows[b].get("hold_refused"), b))
+    tried: dict[int, int] = {}   # beat -> the moves made before its last try
+    for k in [*order, *(b for b in order if rows[b].get("hold_refused"))]:   # a blocked one again: moves free photos
+        if k in kept or k >= len(out) or not lines[k] or tried.get(k) == len(report["swapped"]) or not any(
+                u is rows[k] for u in report["unshown"]):
             continue
-        before, never = report["judged"], failed_at.get(pc.line_key(lines[k])) or set()
+        tried[k], before = len(report["swapped"]), report["judged"]
         shown = [picture_id(p) for i, p in enumerate(out) if i != k]
         donors = [j for j in range(1, min(len(out), len(beats))) if j != k and j not in kept and fits_at.get(j)
                   and _shot_kind(out[j]) == "photo" and shown.count(picture_id(out[j])) == 1
@@ -1509,8 +1537,8 @@ def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list
         spare = [p for p in [*free(), *([out[k]] if _shot_kind(out[k]) == "photo" else [])]
                  if picture_id(p) not in shown]
 
-        def shows(photo: Path, b: int, k: int = k, before: int = before, never: Any = never) -> bool:
-            if report["stopped"] or (b == k and picture_id(photo) in never):
+        def shows(photo: Path, b: int, before: int = before) -> bool:
+            if report["stopped"] or picture_id(photo) in never[b]:   # refused under this line by the video check
                 return False
             v = look(photo, lines[b], known_only=report["judged"] - before >= SPREAD_LOOKS)
             return bool(v and v["fits"])
@@ -1542,7 +1570,8 @@ def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list
         if visual_of[k] == pc.ABSTRACT:
             continue
         for j in donors:
-            if visual_of[j] != pc.ABSTRACT or says[j] or not shows(out[j], k):
+            if visual_of[j] != pc.ABSTRACT or says[j] or not _names_nothing(lines[j], subject) or not shows(
+                    out[j], k):
                 continue
             trial, mine = list(out), out[j]
             trial[k] = mine

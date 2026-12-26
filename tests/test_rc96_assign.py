@@ -116,6 +116,31 @@ def test_a_photo_the_video_check_flagged_under_the_line_does_not_come_back(tmp_p
     assert not any(r.get("moved") for r in fit["swapped"]) and (3, 4) not in w.asked
 
 
+def test_a_photo_refused_under_a_line_does_not_return_there_further_along_the_chain(tmp_path, monkeypatch):
+    """3 shows beat 4, 5 shows beat 3, 6 shows beat 5; the video check refused 5 under beat 3's line (review b2)."""
+    shows = merged(OWN, {3: {4}, 5: {3}, 6: {5}})
+    assert World(tmp_path, monkeypatch, shows).plan()[0] == [1, 2, 5, 3, 6]
+    w = World(tmp_path / "refused", monkeypatch, shows)
+    order, _ = w.plan(judged={"failed": {LINES[2]: {scene_planner.picture_id(w.pool[4])}}, "passed": set()})
+    assert order[2] == 3 and (5, 3) not in w.asked
+
+
+def test_the_photos_of_an_approved_storyboard_stay_on_their_beats(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, merged(OWN, {3: {4}, 6: {3}}))
+    order, fit = w.plan(storyboard=True)
+    assert order[:3] + order[4:] == [1, 2, 3, 5] and not any(r.get("moved") for r in fit["swapped"])
+
+
+def test_a_blocked_beat_is_tried_again_once_a_later_move_freed_a_photo(tmp_path, monkeypatch):
+    """Beat 3 has the only general view, 6, which shows beat 4's line; beat 4 is blocked and tried first, in vain. Then
+    beat 3 gets 5 (7 goes to beat 5), 6 is free, and beat 4 takes it."""
+    records = [("Colossus.jpg", "Shows the monument.", "yes", True)] * 5 + [
+        ("Colossus 6.jpg", VIEW, "yes", True), ("Colossus 7.jpg", "Shows the monument.", "yes", True)]
+    w = World(tmp_path, monkeypatch, {2: {2}, 5: {5, 3}, 6: {4}, 7: {5}}, records=records)
+    order, fit = w.plan()
+    assert order == [1, 2, 5, 6, 7] and fit["unshown"] == [] and w.gate(order)["repeats"] == []
+
+
 def test_a_photo_the_video_check_passed_moves_only_for_a_hold_the_gate_refuses(tmp_path, monkeypatch):
     for name, seen in (("held", "Shows the monument."), ("stand_in", VIEW)):
         records = [("Colossus.jpg", "Shows the monument.", "yes", True)] * 5 + [
@@ -152,6 +177,23 @@ def test_an_abstract_line_takes_a_general_view_and_gives_the_photo_a_named_line_
 def test_a_line_that_says_something_of_its_own_photo_does_not_give_it(tmp_path, line, title, says):
     [photo] = make_set(tmp_path / "topic", [(title, "It.", "yes", True)])
     assert scene_planner._says_of_photo(line, photo, SUBJECT) == says
+
+
+@pytest.mark.parametrize("line, nothing", [
+    ("Yet historians still puzzle over the ancient crime.", True), ("It still puzzles all.", True),
+    ("The Great Colossus keeps its secret.", True), ("Napoleon never fired on it.", False),
+    ("In that war the city burned.", False), ("The sultan ordered the attack.", False),
+    ("Muhammad Sa'im al-Dahr was hanged for it.", False), ("Pilgrims left gifts.", False)])
+def test_only_a_line_that_names_no_person_event_or_thing_gives_its_photo(tmp_path, monkeypatch, line, nothing):
+    assert scene_planner._names_nothing(line, SUBJECT) is nothing
+    monkeypatch.setitem(globals(), "LINES", [*LINES[:4], line])
+    records = [("Colossus.jpg", "Shows the monument.", "yes", True)] * 5 + [("Colossus 6.jpg", VIEW, "yes", True)]
+    w = World(tmp_path, monkeypatch, merged(OWN, {5: {4}}), records=records, classes=[5])
+    monkeypatch.setattr(scene_planner, "_names_a_feature", lambda *a, **k: True)
+    assert (w.plan()[0][4] == 6) is nothing
+    from src import narrative_payoff
+    monkeypatch.setattr(narrative_payoff, "nouns", lambda s: (_ for _ in ()).throw(OSError("no model")))
+    assert scene_planner._names_nothing(line, SUBJECT) is False
 
 
 # ------------------------------------------------------------------ the looks

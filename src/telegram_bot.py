@@ -1323,10 +1323,11 @@ class TelegramApprovalBot:
     WORDS, REFUSED, ASKED = "words-left", "command-refused", "commands-asked"
     # rc97: commands that carry a text of yours: refused or failed, they stay as any text of yours does
     TEXT_COMMANDS = frozenset({"ask", "issue", "edittext", "whytext", "fbtextset", "shlive"})
-    # ... and those that carry a name you typed: not lost with a failure, it stays until the next command or tap
+    # ... and those that carry a title you typed: not lost with a failure. It stays until the next command or tap, and
+    # as your own words when its failure may not have been seen: another took its place, or the bot was off
     NAME_COMMANDS = frozenset({"add", "photosubject"})
     _PASSES = re.compile(r"\b(busy|already (queued|running|being made|in progress)|is (running|producing|being made)|works? "
-                         r"while|on hold|paused|in a moment|in a while|later)\b", re.IGNORECASE)
+                         r"while|on hold|paused|in a moment|in a while)\b", re.IGNORECASE)
 
     def _ids(self, key: str) -> list[int]:
         try:
@@ -1338,7 +1339,8 @@ class TelegramApprovalBot:
     def words_left(self) -> list[int]:
         """The operator's messages that stand in the chat: texts the bot could not use (/clear tidies them), the last
         refused command, and commands whose job still runs."""
-        return list(dict.fromkeys(m for key in (self.WORDS, self.REFUSED, self.ASKED) for m in self._ids(key)))
+        return list(dict.fromkeys([*self._ids(self.WORDS), *self._typed_texts(self.REFUSED),
+                                   *self._typed_texts(self.ASKED)]))
 
     def _put_ids(self, key: str, ids: list[int]) -> None:
         if ids != self._ids(key):
@@ -1347,8 +1349,27 @@ class TelegramApprovalBot:
     @classmethod
     def _own_text(cls, command: str, args: str, known: bool = True) -> bool:
         """Whether a command carries a text of yours: a report, a question, a source, a link; one the bot does not know,
-        more than a few words."""
-        return command in cls.TEXT_COMMANDS or "|" in args or "://" in args or (not known and len(args.split()) > 3)
+        two words or more."""
+        return command in cls.TEXT_COMMANDS or "|" in args or "://" in args or (not known and len(args.split()) > 1)
+
+    @staticmethod
+    def _command_in(text: str) -> tuple[str, str]:
+        """(command, arguments) of a typed text, as the handler knows them."""
+        from .telegram_commands import normalise_command
+        word, _, args = str(text or "").strip().lstrip("/").partition(" ")
+        return normalise_command(word.partition("@")[0], args)
+
+    def _typed_texts(self, key: str) -> dict[int, str]:
+        """The commands kept under REFUSED or ASKED: {message id: what was typed}."""
+        try:
+            value = json.loads(self.db.get_setting(key) or "{}")
+            return {int(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
+        except (AttributeError, TypeError, ValueError):
+            return {}
+
+    def _put_texts(self, key: str, texts: dict[int, str]) -> None:
+        if texts != self._typed_texts(key):
+            self.db.set_setting(key, json.dumps(texts, ensure_ascii=False) if texts else "")
 
     def _settle_command(self, message_id: Any, command: str, args: str, outcome: str, known: bool = True) -> None:
         """rc97: what becomes of a typed command. "done": it leaves. "passing" (busy, already running, a hold, a job
@@ -1361,30 +1382,59 @@ class TelegramApprovalBot:
             return
         stays = outcome == "refused" or (outcome == "passing" and command in self.NAME_COMMANDS)
         with self._panel_lock:
-            gone = [m for m in self._ids(self.REFUSED) if m != message_id] if stays else []
-            self._put_ids(self.ASKED, [m for m in self._ids(self.ASKED) if m != message_id])
+            before = {m: t for m, t in self._typed_texts(self.REFUSED).items() if m != message_id} if stays else {}
+            self._put_texts(self.ASKED, {m: t for m, t in self._typed_texts(self.ASKED).items() if m != message_id})
             if self._typed_id == message_id:   # not while another message is read: a job settles its command too
                 self._typed_kept = message_id
             if stays:
-                self._put_ids(self.REFUSED, [message_id])
-        for mid in gone if stays else [message_id]:
-            self._delete_soon(mid)
+                self._put_texts(self.REFUSED, {message_id: f"{command} {args}".strip()})
+        for mid, text in before.items():
+            self._keep_title_or_delete(mid, text)
+        if not stays:
+            self._delete_soon(message_id)
+
+    def _keep_title_or_delete(self, message_id: int, text: str) -> None:
+        """A command whose failure may not have been seen: a title you typed stays as your own words do."""
+        if self._command_in(text)[0] in self.NAME_COMMANDS:
+            self._remember_words(message_id)
+        else:
+            self._delete_soon(message_id)
 
     def command_answered(self) -> None:
         """The operator went on (a command, a tap): the command that was refused before it leaves the chat."""
         with self._panel_lock:
-            gone = self._ids(self.REFUSED)
-            self._put_ids(self.REFUSED, [])
+            gone = self._typed_texts(self.REFUSED)
+            self._put_texts(self.REFUSED, {})
         for mid in gone:
             self._delete_soon(mid)
 
     def _drop_unfinished_commands(self) -> None:
-        """Once a process: commands whose job an earlier process never finished."""
+        """Once a process: commands whose job an earlier process never finished. They are named on the pinned card."""
         with self._panel_lock:
-            gone = self._ids(self.ASKED)
-            self._put_ids(self.ASKED, [])
-        for mid in gone:
-            self._delete_soon(mid)
+            gone = self._typed_texts(self.ASKED)
+            self._put_texts(self.ASKED, {})
+        for mid, text in gone.items():
+            self._keep_title_or_delete(mid, text)
+        if gone:
+            self._say_not_done(*gone.values())
+
+    NOT_DONE_SHOWN = 10
+
+    def _say_not_done(self, *typed: str) -> int:
+        """The pinned card names each thing typed that was not done while the bot was off, or that a restart cut off.
+        Returns how many there are; those of an outage hours before are no part of it."""
+        from . import notifications as notes
+        now = time.time()
+        said, at = getattr(self, "_not_done", None) or ([], 0.0)
+        said = [*(said if now - at < STALE_COMMAND_SECONDS else []), *typed]
+        self._not_done = (said, now)
+        shown, more = said[-self.NOT_DONE_SHOWN:], len(said) - self.NOT_DONE_SHOWN
+        notes.say(self.notify, "⌛ <b>Not done: send it again</b>\n\n"
+                  "The bot was off, or restarted meanwhile. You sent:\n"
+                  + (f"{more} more, and\n" if more > 0 else "")
+                  + "\n".join(f"• <i>{html.escape(t[:300 if len(shown) == 1 else 90])}</i>" for t in shown),
+                  group="info", key="typed-while-off", replace=True)
+        return len(said)
 
     def _outcome_of(self, command: str, args: str, said: Any) -> str:
         """What an answer in words means for the typed command (_settle_command)."""
@@ -1400,10 +1450,13 @@ class TelegramApprovalBot:
         if type(mid) is not int:
             return None
         self._typed_kept = mid
+        self._remember_words(mid)
+        return mid
+
+    def _remember_words(self, mid: int) -> None:
         with self._panel_lock:
             self._put_ids(self.WORDS, ([m for m in self._ids(self.WORDS) if m != mid] + [mid])[-self.WORDS_KEPT:])
-            self._put_ids(self.ASKED, [m for m in self._ids(self.ASKED) if m != mid])
-        return mid
+            self._put_texts(self.ASKED, {m: t for m, t in self._typed_texts(self.ASKED).items() if m != mid})
 
     def drop_words(self, message_id: int | None) -> None:
         """Words that were taken after all (an edit whose check passed): they leave the chat as any answered text."""
@@ -2021,7 +2074,7 @@ class TelegramApprovalBot:
         if left:
             self.delete_messages(left)
             self._put_ids(self.WORDS, [])
-            self._put_ids(self.REFUSED, [])
+            self._put_texts(self.REFUSED, {})
 
     def clear_chat(self, below: Optional[int] = None, depth: int = 500) -> int:
         """Removes the bot's messages (and, given a message id, the `depth` messages below it), keeping
@@ -2116,6 +2169,8 @@ class TelegramApprovalBot:
                     buttons.insert(0, [{"text": "Try again", "callback_data": again}])   # rc97: a typed page's own
                 if job_said(job):   # rc86 A9: what went wrong in plain words; the exception's text stays in the log
                     text += "\n" + html.escape(job_said(job))
+            if typed and typed[1] in self.NAME_COMMANDS and job["state"] != "completed":   # which title it was
+                text += f"\nYou sent: <i>{html.escape(typed[2][:200])}</i>"
             delivered = self.update_navigation_target(destination[0], text, buttons)
             if not delivered and config.TELEGRAM_CLEAN_CHAT:
                 # The operator moved on while it ran: the result is an info item with a way to its screen; the
@@ -5104,8 +5159,7 @@ class TelegramApprovalBot:
         if cq is not None:
             self._say_refusal(cq, self.BUSY_TAP)
         elif msg and self._authorized((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
-            command, _, args = str(msg.get("text") or "").strip().lstrip("/").partition(" ")
-            self._settle_command(msg.get("message_id"), command.lower(), args, "passing")
+            self._settle_command(msg.get("message_id"), *self._command_in(msg.get("text") or ""), "passing")
             self.answer_typed(html.escape(self.BUSY_COMMAND))
 
     def _dispatch_tap(self, cq, settled, work) -> bool:
@@ -6454,7 +6508,7 @@ class TelegramApprovalBot:
             command_handler = self._settling_words(command_handler, self.keep_words(), own)
         elif command in SLOW_COMMANDS and type(self._typed_id) is int:   # answered by its job (start_operator_job)
             with self._panel_lock:
-                self._put_ids(self.ASKED, self._ids(self.ASKED) + [self._typed_id])
+                self._put_texts(self.ASKED, {**self._typed_texts(self.ASKED), self._typed_id: text})
         if command in NUDGE_REPLIES:
             outcome = "passing"
             # Details for a reason card: acknowledged by a nudge; a rejected run's card has done its job.
@@ -6583,23 +6637,20 @@ class TelegramApprovalBot:
         if not self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
             return
         text = str(msg.get("text") or "").strip()
-        if text.startswith("/") and stale:   # a command: the pinned card says which one was not done
-            command, _, args = text[1:].partition(" ")
-            self._settle_command(msg["message_id"], command.partition("@")[0].lower(), args, "refused")
+        command, args = self._command_in(text) if text.startswith("/") else ("", "")
+        if stale and command and command not in self.NAME_COMMANDS:   # the pinned card names each one not done
+            from .telegram_commands import ALIASES, menu
+            word = text[1:].split(" ", 1)[0].partition("@")[0].lower()
+            known = word in {e["command"] for e in menu()} | set(ALIASES)
+            self._settle_command(msg["message_id"], command, args, "refused", known=known)
         elif msg.get("text") or (msg.get("caption") and hint):
             self.keep_words(msg["message_id"])
         else:
             self._delete_soon(msg['message_id'])
         if stale:   # it was not acted on: said in the dashboard, so it never looks handled
-            self._stale_dropped = getattr(self, "_stale_dropped", 0) + 1
-            n = self._stale_dropped
+            n = self._say_not_done(str(msg.get("text") or msg.get("caption") or "a picture or file").strip())
             text = (f"⌛ {n} message{'s' if n != 1 else ''} sent while the bot was off "
                     f"{'were' if n != 1 else 'was'} not acted on; send {'them' if n != 1 else 'it'} again.")
-            from . import notifications as notes
-            said = str(msg.get("text") or msg.get("caption") or "a picture or file").strip()
-            # rc92: which one, on the pinned card too: the dashboard's line is gone with the next page
-            notes.say(self.notify, "⌛ <b>Not done: send it again</b>\n\nYou sent this while the bot was off:\n"
-                      f"<i>{html.escape(said[:300])}</i>", group="info", key="typed-while-off")
         elif not hint:
             return
         else:

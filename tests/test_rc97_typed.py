@@ -2,9 +2,11 @@
 Commons' search was too busy. A text of the operator's own stays when the bot could not use it; a command does not stand
 for what typing it again cannot mend, and a refused one stands only until the next."""
 import json
+import time
 
 import pytest
 
+from src import notifications as notes
 from src import telegram_images
 from src.operator_jobs import NotNow, final_refusal, refusal_of
 from tests.test_rc92_replies import _navigator
@@ -125,11 +127,66 @@ def test_a_title_is_not_lost_with_a_failure(rig):
 
 
 def test_a_command_whose_job_a_restart_cut_off_leaves_at_the_next_start(rig):
-    rig.db.set_setting(rig.bot.ASKED, "[901]")
+    rig.db.set_setting(rig.bot.ASKED, json.dumps({
+        "901": "/photos 1 fetch", "903": "/add The Lost Labyrinth of Egypt",
+        "904": "/photos subject 1 Labyrinth of Hawara"}))
     rig.db.set_setting(rig.bot.WORDS, "[902]")                 # from before the upgrade: nobody can say what it is
-    assert set(rig.bot.words_left()) == {901, 902}
+    assert set(rig.bot.words_left()) == {901, 902, 903, 904}
     rig.bot._drop_unfinished_commands()
-    assert rig.bot.words_left() == [902]
+    assert rig.bot.words_left() == [902, 903, 904]             # a title typed is not lost
+    body = notes.open_item(rig.db, "typed-while-off")["body"]
+    assert "/photos 1 fetch" in body and "Lost Labyrinth" in body and "Labyrinth of Hawara" in body
+
+
+def test_a_job_that_runs_is_known_by_what_was_typed(rig, monkeypatch):
+    class Never:
+        _max_workers = 2
+
+        def submit(self, *a, **k):
+            return None
+    monkeypatch.setattr(rig.bot, "_background", lambda: Never())
+    numbers = [rig.say("/photos subject 1 Labyrinth of Hawara"), rig.say("/photos 1 fetch")]
+    assert _standing(rig, *numbers) == numbers                 # while they run
+    rig.bot._drop_unfinished_commands()                        # the next process
+    assert _standing(rig, *numbers) == numbers[:1] == rig.bot.words_left()
+
+
+def test_what_was_sent_while_the_bot_was_off_is_named_each_and_no_title_is_lost(rig):
+    long_ago = int(time.time()) - 90000
+    typed = ["/add The Lost Labyrinth of Egypt", "/add The Singing Stones of Sardinia", "/photos subject 1 Hawara",
+             "/isue the pin hides", "some own words here", "/photos 1 fetch", "/queue"]
+    numbers = [rig.say(t, date=long_ago) for t in typed]
+    assert _standing(rig, *numbers) == [*numbers[:5], numbers[6]]   # of the plain commands the last one
+    body = notes.open_item(rig.db, "typed-while-off")["body"]
+    assert all(t in body for t in typed) and "7 messages" in _navigator(rig)[1]
+
+
+def test_two_titles_that_both_failed_both_stay_and_are_named(rig, monkeypatch):
+    waiting = []
+
+    class Later:
+        _max_workers = 2
+
+        def submit(self, run, *a):
+            waiting.append(run)
+    monkeypatch.setattr(rig.bot, "_background", lambda: Later())
+    rig.broken = True
+    numbers = [rig.say("/add The Lost Labyrinth of Egypt"), rig.say("/add The Singing Stones of Sardinia")]
+    for run in waiting:
+        run()
+    assert _standing(rig, *numbers) == numbers
+    said = _navigator(rig)[1] + " ".join(i["title"] + i["body"] for i in notes.open_items(rig.db))
+    assert "Lost Labyrinth of Egypt" in said and "Singing Stones of Sardinia" in said
+    rig.broken = False
+    rig.say("/queue")
+    assert _standing(rig, *numbers) == numbers[:1]             # the last one was seen; the first may not have been
+
+
+@pytest.mark.parametrize("typed", ["/isue pin hides label", "/ad The Great Mosque"])
+def test_an_unknown_command_with_words_after_it_is_your_text(rig, typed):
+    number = rig.say(typed)
+    rig.say("/queue")
+    assert _standing(rig, number) == [number]
 
 
 def test_a_job_that_ends_later_never_takes_the_words_of_the_message_being_read(rig):
@@ -142,6 +199,7 @@ def test_a_job_that_ends_later_never_takes_the_words_of_the_message_being_read(r
 
 @pytest.mark.parametrize(("said", "outcome"), [
     ("⚠️ Already running: Petra is being made.", "passing"), ("⚠️ The bot is busy. Nothing was done.", "passing"),
+    ("Topic 4 can't be rendered: its review waits, held until later.", "refused"),
     ("There is no topic 999.", "refused"), ("📋 Queue · 3 ready", "done")])
 def test_what_an_answer_in_words_means(rig, said, outcome):
     assert rig.bot._outcome_of("render", "4", said) == outcome

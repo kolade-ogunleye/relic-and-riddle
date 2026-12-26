@@ -1,0 +1,1499 @@
+{
+ "cb0a7604c0514a963e0cbedcdb99b7754c9eaa5df3516411b9d8b89441ae76f8": {
+  "photo": "sphinx_missing_nose/01_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.0,
+     0.14,
+     0.22,
+     0.315
+    ]
+   }
+  ],
+  "parts": [
+   {
+    "name": "nose",
+    "box": [
+     0.185,
+     0.19,
+     0.225,
+     0.23
+    ]
+   }
+  ],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.0,
+    0.14,
+    0.22,
+    0.315
+   ]
+  }
+ },
+ "d7175951a335beb70d21ef12797c5460f15d27d225d2476384231b5d3095c606": {
+  "photo": "sphinx_missing_nose/02_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.585,
+     0.215,
+     0.77,
+     0.36
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.585,
+    0.215,
+    0.77,
+    0.36
+   ]
+  }
+ },
+ "6265425b10c5eb78d3b62e1758c8cedc5f1c06bb633de298c4971bbe2c680c6f": {
+  "photo": "sphinx_missing_nose/03_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.4,
+     0.355,
+     0.6,
+     0.585
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.4,
+    0.355,
+    0.6,
+    0.585
+   ]
+  }
+ },
+ "ce4d653fb9f76d2849c40a50f11c045582eeaaff75b9bf16b8df6479bb13d1f2": {
+  "photo": "sphinx_missing_nose/04_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.335,
+     0.37,
+     0.41,
+     0.44
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.335,
+    0.37,
+    0.41,
+    0.44
+   ]
+  }
+ },
+ "87f52651400bceeb94b13526a1273bf39e211b4430a2b711210cd42126967265": {
+  "photo": "sphinx_missing_nose/05_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.125,
+     0.24,
+     0.385,
+     0.52
+    ]
+   }
+  ],
+  "parts": [
+   {
+    "name": "nose",
+    "box": [
+     0.19,
+     0.32,
+     0.24,
+     0.44
+    ]
+   }
+  ],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.08,
+    0.24,
+    0.48,
+    0.9
+   ]
+  }
+ },
+ "7b3866db06863995d329585360e13001d739ae7c4645e43ade8a739a25a78833": {
+  "photo": "sphinx_missing_nose/06_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.295,
+     0.285,
+     0.465,
+     0.46
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.295,
+    0.285,
+    0.465,
+    0.46
+   ]
+  }
+ },
+ "08eedc37e612ea36541f1549720fa5b311688bc5bf7fdac3f498755573855563": {
+  "photo": "sphinx_missing_nose/07_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.44,
+     0.23,
+     0.78,
+     0.6
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.44,
+    0.23,
+    0.78,
+    0.6
+   ]
+  }
+ },
+ "41893040480c8a136430d2b4f1bad100cd2cdd63371bbc59ddbcf9763c3f289c": {
+  "photo": "sphinx_missing_nose/08_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.66,
+     0.05,
+     0.81,
+     0.22
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.66,
+    0.05,
+    0.81,
+    0.22
+   ]
+  }
+ },
+ "3f2cf76b8bf364d93fe6faca81dc34534dbbcff406e585b32b125f45ab94a7ad": {
+  "photo": "sphinx_missing_nose/09_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.17,
+     0.23,
+     0.46,
+     0.55
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.17,
+    0.23,
+    0.46,
+    0.55
+   ]
+  }
+ },
+ "c667b533f7ef3f392ccff1360916f64ca68383ea140513c071f8af492bf7fc68": {
+  "photo": "sphinx_missing_nose/10_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.52,
+     0.49,
+     0.57,
+     0.58
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.52,
+    0.49,
+    0.57,
+    0.58
+   ]
+  }
+ },
+ "af3c0f200b2560f5c2f9b1e7a463579407d02a38d6826a9f2073283afd847876": {
+  "photo": "sphinx_missing_nose/11_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.71,
+     0.135,
+     0.925,
+     0.28
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.71,
+    0.135,
+    0.925,
+    0.28
+   ]
+  }
+ },
+ "2200d85020eb2b397bfc330d64db0f85b5df121c02e028a4d38da7376ab1e4e1": {
+  "photo": "sphinx_missing_nose/12_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.36,
+     0.34,
+     0.64,
+     0.6
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.36,
+    0.34,
+    0.64,
+    0.6
+   ]
+  }
+ },
+ "f727a50c93fa1cd9354d9ffaa397d2c25c02ebb8ea65ffc9ca025085d3874bd8": {
+  "photo": "sphinx_missing_nose/13_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.62,
+     0.43,
+     0.86,
+     0.63
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.62,
+    0.43,
+    0.86,
+    0.63
+   ]
+  }
+ },
+ "50e69770561d21ccd3f7287e440486f8be4aa1925d589bfa23d961bc11cdc5f2": {
+  "photo": "sphinx_missing_nose/15_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.425,
+     0.385,
+     0.6,
+     0.59
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.425,
+    0.385,
+    0.6,
+    0.59
+   ]
+  }
+ },
+ "dc41f7555052dcf699cb1f092f80a84708a647a9047ab11a21dd16ab1ac1a135": {
+  "photo": "sphinx_missing_nose/17_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.8,
+     0.58,
+     0.85,
+     0.66
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.8,
+    0.58,
+    0.85,
+    0.66
+   ]
+  }
+ },
+ "165538d55609b51d4f6df20535f7db9376c045d436dcb3757bd4787a5d446d7f": {
+  "photo": "sphinx_missing_nose/18_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.7,
+     0.445,
+     0.945,
+     0.67
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.7,
+    0.445,
+    0.945,
+    0.67
+   ]
+  }
+ },
+ "3e61fa7cf672e0fa791e1ed87f5220b870767417b673679bfbd5ae0e2de7a750": {
+  "photo": "sphinx_missing_nose/20_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.52,
+     0.49,
+     0.57,
+     0.58
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.52,
+    0.49,
+    0.57,
+    0.58
+   ]
+  }
+ },
+ "d746df77310773bdf63e3c00a1d352ee06c8e262e8375b65cdca4fb145d2caff": {
+  "photo": "sphinx_missing_nose/21_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.25,
+     0.25,
+     0.61,
+     0.46
+    ]
+   }
+  ],
+  "parts": [
+   {
+    "name": "nose",
+    "box": [
+     0.57,
+     0.35,
+     0.61,
+     0.42
+    ]
+   }
+  ],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.25,
+    0.25,
+    0.61,
+    0.46
+   ]
+  }
+ },
+ "5f565595860817d5511e77a7ed016868b92663e2580a5ccc05aa84465ce6d506": {
+  "photo": "borobudur/02_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.14,
+     0.27,
+     0.56,
+     0.62
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.14,
+    0.27,
+    0.56,
+    0.62
+   ]
+  }
+ },
+ "f6dffa1425559ec3eae018cc4f53630cb646e1ba087d7a6de7b0c68e2c13f4c4": {
+  "photo": "kailasa_temple_monolith/01_commons.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [
+   {
+    "name": "door",
+    "box": [
+     0.56,
+     0.6,
+     0.76,
+     0.95
+    ]
+   }
+  ],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.28,
+    0.5,
+    0.8,
+    0.98
+   ]
+  }
+ },
+ "7d597877d923f10b844a28014cd282b5fcdc91446021758e67ccbe0bf852de6f": {
+  "photo": "kailasa_temple_monolith/08_commons.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null,
+  "crowd": "a carved frieze"
+ },
+ "0b53afb80ab4b1140428c28dea0a372c4dbc498375b4fce00febcd266ca28177": {
+  "photo": "kailasa_temple_monolith/10_commons.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.38,
+    0.24,
+    0.75,
+    0.7
+   ]
+  }
+ },
+ "543f47fe8042c5f290194f6af05db03cae806239217e43cb6a4b983ec2d8a883": {
+  "photo": "singing_colossi_of_memnon/01_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.315,
+     0.135,
+     0.68,
+     0.29
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.315,
+    0.135,
+    0.68,
+    0.29
+   ]
+  }
+ },
+ "4492068c46f6559151bb4b4494233c1b3308cb258dcc64ba0d769e4e6773c332": {
+  "photo": "singing_colossi_of_memnon/04_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.24,
+     0.125,
+     0.38,
+     0.28
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.63,
+     0.31,
+     0.71,
+     0.41
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.24,
+    0.125,
+    0.38,
+    0.28
+   ]
+  }
+ },
+ "34a78757bcf00c9d8110ca20b5093d43c3359adf14f95fdc8eacdf0f99286d28": {
+  "photo": "singing_colossi_of_memnon/10_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.25,
+     0.25,
+     0.35,
+     0.37
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.55,
+     0.36,
+     0.62,
+     0.44
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.25,
+    0.25,
+    0.35,
+    0.37
+   ]
+  }
+ },
+ "e6776ea102995759c6e01549ab520d0acd46ee87099c97e8327f4218fb31e4b6": {
+  "photo": "trepanation_miracle/05_commons.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.34,
+    0.66,
+    0.62,
+    0.9
+   ]
+  }
+ },
+ "fa487a4bc219cb8639b50747c36995f328303d6693c67a14dd409ccea975ba34": {
+  "photo": "trepanation_miracle/10_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.11,
+     0.09,
+     0.87,
+     0.9
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.11,
+    0.09,
+    0.87,
+    0.9
+   ]
+  }
+ },
+ "65c3973d361ef3f6201edecad799747625694c51ac41e37e93da1deb6af513a5": {
+  "photo": "trepanation_miracle/13_commons.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [
+   {
+    "name": "hole",
+    "box": [
+     0.28,
+     0.18,
+     0.62,
+     0.64
+    ]
+   }
+  ],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.28,
+    0.18,
+    0.62,
+    0.64
+   ]
+  }
+ },
+ "2af0d401ec124c376aac7e0c1c9852cf1679cb8ee48e43d06a5b49368b1224d8": {
+  "photo": "trepanation_miracle/14_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.16,
+     0.08,
+     0.84,
+     0.79
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.16,
+    0.08,
+    0.84,
+    0.79
+   ]
+  }
+ },
+ "4c170a50e6a1249960a5304f542beb0d90f36c0b9e78dd9ad517ef0f76af415c": {
+  "photo": "trepanation_miracle/17_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.04,
+     0.16,
+     0.95,
+     0.87
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.04,
+    0.16,
+    0.95,
+    0.87
+   ]
+  }
+ },
+ "6539cd00f4102db4a686dab4b6ced914ce4a596ef9e54676ba68a31439e67274": {
+  "photo": "trepanation_miracle/20_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.05,
+     0.08,
+     0.98,
+     0.8
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.05,
+    0.08,
+    0.98,
+    0.8
+   ]
+  }
+ },
+ "c71860c1bdd25fd57dc6553a55808ddda8585e485942de257731a1ce020ccea5": {
+  "photo": "wieliczka_salt_mine/01_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.47,
+     0.38,
+     0.515,
+     0.445
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.47,
+    0.38,
+    0.515,
+    0.445
+   ]
+  }
+ },
+ "d23cc01df21a226cae53fa0a7388ad8ce694fbffcb97a382fdf0e0eb75f38ccc": {
+  "photo": "07_commons_ad499eadb7f38eca.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.73,
+     0.115,
+     0.95,
+     0.24
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.3,
+     0.32,
+     0.42,
+     0.41
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.73,
+    0.115,
+    0.95,
+    0.24
+   ]
+  }
+ },
+ "8ec64f709158d1d205acd8b4db185d03e6abc35ad58322d8282121b6b8c7194f": {
+  "photo": "14_commons_f5896f06b7e72e7b.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.43,
+     0.2,
+     0.78,
+     0.46
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.43,
+    0.2,
+    0.78,
+    0.46
+   ]
+  }
+ },
+ "d9431004c3772b8594bce5eaaf2447cf908da45ff4eee5523f3f0e16ed6e5930": {
+  "photo": "15_commons_77ccea52175d56c4.png",
+  "v": 1,
+  "heads": [],
+  "parts": [
+   {
+    "name": "dome",
+    "box": [
+     0.39,
+     0.25,
+     0.58,
+     0.4
+    ]
+   }
+  ],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.39,
+    0.25,
+    0.58,
+    0.4
+   ]
+  }
+ },
+ "e973102947d8624275f9d4305e61a63641a074b242f27fe9f0bab1cba1110816": {
+  "photo": "15_commons_ed2ff84342f06b61.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.125,
+     0.26,
+     0.235,
+     0.37
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.68,
+     0.26,
+     0.79,
+     0.37
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.125,
+    0.26,
+    0.235,
+    0.37
+   ]
+  }
+ },
+ "9248be99e620644adbef482338d471e6f277052de8acb81ecb407d74552612b5": {
+  "photo": "17_commons_3e1be3975b5b4f70.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.61,
+     0.49,
+     0.68,
+     0.58
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.32,
+     0.5,
+     0.39,
+     0.58
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.61,
+    0.49,
+    0.68,
+    0.58
+   ]
+  }
+ },
+ "2b1ba006cc06eecf0be8a4a19b5c257412fbf505c33c634624ffb2a3241deb05": {
+  "photo": "19_commons_a5b28b956b444c68.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.415,
+     0.26,
+     0.49,
+     0.4
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.415,
+    0.26,
+    0.49,
+    0.4
+   ]
+  }
+ },
+ "40c36bb008ba4812a65b38ec81184d2f31b9f2cc82c23d7bfc6008aaf2fdb653": {
+  "photo": "beat10_1_0ffd56e2efa58f05.png",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null,
+  "crowd": "an army of statues"
+ },
+ "61a388f51bc61fd9ee3149755f682e91c17fa8c4ad11cd215ddbfb449a6f6950": {
+  "photo": "beat10_2_0a3ed755363a4bf9.png",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null,
+  "crowd": "an army of statues"
+ },
+ "717c60e09ed4574c3f13b0e0ce88465aad7410aff7eca2eeb597f3488a9d0a1a": {
+  "photo": "08_commons.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.44,
+     0.3091,
+     0.545,
+     0.3674
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.44,
+    0.3091,
+    0.545,
+    0.3674
+   ]
+  }
+ },
+ "4cdeabd4b683fef77823c574a3ad434c4dd3123b386f7eded611673102e6d7f1": {
+  "photo": "18_commons.png",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": {
+   "name": "the telling part",
+   "box": [
+    0.2042,
+    0.25,
+    0.9568,
+    0.75
+   ]
+  }
+ },
+ "1aef934f4e8bb8c5c2e436c1c8b1a0fd44eba08a8fa92bd36e5f288cee7e9220": {
+  "photo": "03_commons_b4eea7f6b5e6e0b4.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.275,
+     0.42,
+     0.33,
+     0.49
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.57,
+     0.42,
+     0.62,
+     0.49
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.275,
+    0.42,
+    0.33,
+    0.49
+   ]
+  }
+ },
+ "5593bcb0bc4355c694b6e90131c2f4390167ba96a7204b8c98e297022f71e259": {
+  "photo": "06_commons_a02fbe035abfe2fa.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.0,
+     0.02,
+     0.12,
+     0.22
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.535,
+     0.215,
+     0.65,
+     0.32
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.0,
+    0.02,
+    0.12,
+    0.22
+   ]
+  }
+ },
+ "5ea418e9fcc735537ccb9eb60ea618259071f1ff2c1879e9dc16bb24be02fed2": {
+  "photo": "07_commons_313c145c2d340f33.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.62,
+     0.73,
+     0.77,
+     0.91
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.62,
+    0.73,
+    0.77,
+    0.91
+   ]
+  }
+ },
+ "41e2e70246b5e303f625b0119be855bbd26940bfe1330665602fa39b6bc384a4": {
+  "photo": "beat01_3_240b0a5d72e07c21.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.14,
+     0.225,
+     0.88,
+     0.735
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.14,
+    0.225,
+    0.88,
+    0.735
+   ]
+  }
+ },
+ "e0001356baf6529c5c6dadda880f99af039e50cb7366acfc3119a0c841a45608": {
+  "photo": "beat02_2_3e04c412ff2aa7b9.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.2,
+     0.254,
+     0.32,
+     0.334
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.75,
+     0.2634,
+     0.85,
+     0.3387
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.2,
+    0.254,
+    0.32,
+    0.334
+   ]
+  }
+ },
+ "06a490cc51919ca90832a0b4098a8b45f0cf88d375b8f90dac0b080259b929dd": {
+  "photo": "beat07_1.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.25,
+     0.22,
+     0.41,
+     0.49
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.04,
+     0.23,
+     0.21,
+     0.46
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.51,
+     0.21,
+     0.63,
+     0.45
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.25,
+    0.22,
+    0.41,
+    0.49
+   ]
+  }
+ },
+ "f4536d07dcb05e72e9c77c5c6c283135122880fcb6cf8843344f11c3fec278f1": {
+  "photo": "01_commons_9d21c6c3c7418aa5.png",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null,
+  "crowd": "an army of statues (heads blurred by an old release)"
+ },
+ "808f8f90f5c206f558667944f5bfa2690b9f578c35ffdd00e9bf18dcdbaaca98": {
+  "photo": "01_commons_cfd429fbf2ce5409.png",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null,
+  "crowd": "a carved frieze"
+ },
+ "4c6a57cf27a35ba4059ceec92539529fad574a17a31d0230f54394b1fe7407c0": {
+  "photo": "beat06_2.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.62,
+     0.18,
+     0.86,
+     0.68
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.4,
+     0.2,
+     0.6,
+     0.68
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.62,
+    0.18,
+    0.86,
+    0.68
+   ]
+  }
+ },
+ "4d78d688d7383e91eaeb6758189dd3efb108aa83fcb30b9768786568ecf046d4": {
+  "photo": "beat02_2.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.3,
+     0.12,
+     0.61,
+     0.29
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.3,
+    0.12,
+    0.61,
+    0.29
+   ]
+  }
+ },
+ "1f01d4ab686423fe791be7649c3d86dec5bba85afc1862a7410758b66d3b5fbc": {
+  "photo": "beat10_1.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.16,
+     0.2,
+     0.32,
+     0.4
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.7,
+     0.26,
+     0.84,
+     0.4
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.16,
+    0.2,
+    0.32,
+    0.4
+   ]
+  }
+ },
+ "d0fb132898d9aa76ab650727503e91adefc3836d6611adc7df98b781a212e556": {
+  "photo": "beat02_1.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.28,
+     0.065,
+     0.7,
+     0.26
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.28,
+    0.065,
+    0.7,
+    0.26
+   ]
+  }
+ },
+ "603099b69307cc9f47bf66134866fdc93dadbb6aef9cede8fff82b8a32dd63c5": {
+  "photo": "gap07_1.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.37,
+     0.05,
+     0.69,
+     0.21
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.37,
+    0.05,
+    0.69,
+    0.21
+   ]
+  }
+ },
+ "6b8a8340e3c3e0877e0be32954d8cbf1034c4e9df221d5113b7844a0b873d447": {
+  "photo": "be75818ec2cd196e.png",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.32,
+     0.11,
+     0.7,
+     0.56
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.32,
+    0.11,
+    0.7,
+    0.56
+   ]
+  }
+ },
+ "e209c92249a18d44d7213fdf69b61189683fa7277cf1bad1cabb7188ce652e0f": {
+  "photo": "beat05_1.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null,
+  "crowd": "a relief of thirteen figures"
+ },
+ "537771dac1e81bc0479b328a9ff8fd067270c0ea5ffe4a3375c4ddbd083f166f": {
+  "photo": "borobudur/04_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.36,
+     0.03,
+     0.58,
+     0.33
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.36,
+    0.03,
+    0.58,
+    0.33
+   ]
+  }
+ },
+ "4a745bb89e9b2b17f0fddf211e985995e214a9b9e1c46c82dc69a29059b73d70": {
+  "photo": "borobudur/13_commons.jpg",
+  "v": 1,
+  "heads": [
+   {
+    "name": "head",
+    "box": [
+     0.6,
+     0.04,
+     0.88,
+     0.34
+    ]
+   },
+   {
+    "name": "head",
+    "box": [
+     0.27,
+     0.04,
+     0.52,
+     0.34
+    ]
+   }
+  ],
+  "parts": [],
+  "telling": {
+   "name": "head",
+   "box": [
+    0.6,
+    0.04,
+    0.88,
+    0.34
+   ]
+  }
+ },
+ "587097321f69c14f9bb0912ea0a08cff4c24839fe94b8ed25f8f6d670a3b7b02": {
+  "photo": "roman_self_healing_concrete/25_commons.jpg",
+  "v": 1,
+  "heads": [],
+  "parts": [],
+  "telling": null
+ }
+}

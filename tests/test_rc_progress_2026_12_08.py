@@ -33,7 +33,7 @@ def _in_window(monkeypatch, inside):
     """_make_run with the dry run's carousel draw replaced by `inside(run_id)`; returns the calls in order."""
     seen: list = []
 
-    def draw(self, run_id, run_dir, payload):
+    def draw(self, run_id, run_dir, payload, dry_run=True):
         seen.append(("draw", self.db.get_run(run_id)["status"]))
         return inside(self, run_id)
 
@@ -68,16 +68,16 @@ def test_order_the_run_is_producing_with_a_live_record_through_the_carousel_draw
 
 
 def test_order_production_writes_pending_approval_only_at_the_finisher(db, monkeypatch, tmp_path, curated_payload):
-    """Production (no dry run): no carousel is drawn for review, and the release report and the provenance ledger
-    still run while the run is being made; the review status comes with the finisher."""
+    """Production (rc97: its carousel is drawn for the review too): the release report and the provenance ledger still
+    run while the run is being made; the review status comes with the finisher."""
     import src.release as release
     statuses = []
     real = release.write_release_report
     monkeypatch.setattr(release, "write_release_report",
                         lambda run, dry_run=False: statuses.append(run["status"]) or real(run, dry_run=dry_run))
-    seen = _in_window(monkeypatch, lambda self, run_id: pytest.fail("a production run draws no review carousel"))
+    seen = _in_window(monkeypatch, lambda self, run_id: None)
     _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False)
-    assert statuses == ["producing"]
+    assert statuses == ["producing"] and ("draw", "producing") in seen
     assert [c for c in seen if c[0] == "finish"][0] == ("finish", "pending_approval")
 
 

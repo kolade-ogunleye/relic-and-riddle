@@ -35,6 +35,7 @@ import json
 import os
 import re
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -43,7 +44,12 @@ from . import config
 
 
 def _base() -> Path:
-    return Path(config.BASE_DIR).resolve()
+    return _resolved(str(config.BASE_DIR))
+
+
+@lru_cache(maxsize=16)
+def _resolved(folder: str) -> Path:
+    return Path(folder).resolve()
 
 
 def host_dir() -> Path:
@@ -53,13 +59,24 @@ def host_dir() -> Path:
 def _relative(path: Path) -> Path | None:
     """The path relative to the checkout, or None when it is outside it or already a host copy. Both sides are
     resolved (a Windows short name such as OMOKOL~1 in one and the long name in the other is the same folder)."""
+    path = Path(path)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return _place(str(path), str(_base()), str(_resolved(str(host_dir()))))
+
+
+@lru_cache(maxsize=8192)
+def _place(path: str, base: str, host: str) -> Path | None:
+    """_relative's answer, kept (rc97): where a path lies does not change while the bot runs, and asking Windows for it
+    three times for each of 80 topics, ten times a page, took most of the Queue's time. Whether the file is there is
+    asked each time (current)."""
     full = Path(path).resolve()
     try:
-        rel = full.relative_to(_base())
+        rel = full.relative_to(base)
     except ValueError:
         return None
     try:
-        full.relative_to(host_dir().resolve())
+        full.relative_to(host)
         return None
     except ValueError:
         return rel

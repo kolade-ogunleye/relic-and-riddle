@@ -64,6 +64,8 @@ def _model(monkeypatch, answer="C", fail=False):
     calls = []
 
     def structured(system, content, schema, **kw):
+        if schema is not beat_images.CropChoice:          # rc97's look at what counts in the picture: no answer here
+            raise free_llm.LLMError("not stubbed")
         calls.append((content[0]["text"], kw))
         if fail:
             raise free_llm.LLMError("503")

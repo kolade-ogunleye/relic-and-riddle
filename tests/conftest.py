@@ -533,6 +533,8 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     # The verdict caches a run keeps by photo hash (cache/*.json, gitignored): a test's verdicts stay the test's.
     monkeypatch.setattr("src.beat_images.FIT_CACHE_FILE", sandbox / "cache" / "picture_fit.json")
     monkeypatch.setattr("src.beat_images.CROP_CHOICE_FILE", sandbox / "cache" / "crop_choice.json")
+    monkeypatch.setattr("src.photo_focus.CACHE_FILE", sandbox / "cache" / "photo_focus.json")
+    monkeypatch.setattr("src.photo_focus._outage", {"fails": 0, "until": 0.0})
     monkeypatch.setattr("src.photo_pool.SIGNATURE_CACHE_FILE", sandbox / "cache" / "photo_signatures.json")
     # The writing rules a host adopted (data/prompt_patches.json, gitignored; read into every writer prompt) and
     # its improvement queue: a test reads none of the host's rules and adds none to them.

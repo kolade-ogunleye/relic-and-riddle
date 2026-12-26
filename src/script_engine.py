@@ -1316,6 +1316,7 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
     sentence, the payoff) are never removed: a blocked claim there means no trim. The result must pass every check again
     (structure, spoken length and both fact checkers), so a gap that leaves it too short, or a claim repeated in
     other words, still fails."""
+    from .platform_copy import only_emoji, without_lone_emoji
     quoted = f" {_norm_words(notes)} "  # whole words: a sentence must appear in the notes word for word
 
     def blocked(text: str) -> bool:
@@ -1412,10 +1413,14 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
             if hits:
                 for x in hits:
                     take(x, name)
-                lines[n] = " ".join(x for x in parts if x not in hits) or None  # a line left empty goes
+                # a sentence's own emoji goes with it (rc97); a line left empty goes
+                kept = [x for i, x in enumerate(parts) if x not in hits
+                        and not (i and parts[i - 1] in hits and only_emoji(x))]
+                lines[n] = " ".join(kept) or None
                 changed = True
         if changed:
-            out[field] = re.sub(r"\n{3,}", "\n\n", "\n".join(ln for ln in lines if ln is not None)).strip()
+            out[field] = without_lone_emoji(
+                re.sub(r"\n{3,}", "\n\n", "\n".join(ln for ln in lines if ln is not None)).strip())
 
     def body_without(body: str, where: str) -> Optional[str]:
         """The body less its blocked sentences, or None when nothing would be left of it."""
@@ -3458,6 +3463,11 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
         log.info("Caption's first line (%d characters) broken after the sentences that fit.",
                  len(next((ln for ln in caption.splitlines() if ln.strip()), "")))
         update["caption"] = split
+    from .platform_copy import without_lone_emoji
+    for key in ("caption", "carousel_caption", "first_comment"):   # an edit that took out a line's sentence (rc97)
+        value = update.get(key, getattr(pkg, key))
+        if value and without_lone_emoji(value) != value:
+            update[key] = without_lone_emoji(value)
     # A yes/no poll question over two choices is asked as the either/or they answer (repair_poll), not
     # sent back for a whole rewrite (Hal Saflieni, 2026-10-27).
     reworded = repair_poll(pkg.poll.question, pkg.poll.options, pkg.narration_script)

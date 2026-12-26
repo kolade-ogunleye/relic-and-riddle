@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import requests
 
@@ -446,45 +446,86 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
 
 
 
-def documentary_photos(topic_id: str, images: list[dict[str, Any]]) -> str:
+def documentary_photos(topic_id: str, images: list[dict[str, Any]] | int) -> str:
     """doc-adaptive: 'documentary: N of M photos' for a documentary candidate, M being what its documentary needs at
     DOC_TARGET_MINUTES (documentary_length.photo_target) and N its usable photos as the video counts them; '' for any
-    other topic, whose screens read as before."""
+    other topic, whose screens read as before. `images`: or N itself."""
     from .documentary_length import photo_target
     from .image_review import usable_photos
     target = photo_target(topic_id)
-    return "" if target is None else f"documentary: {len(usable_photos(images))} of {target} photos"
+    if target is None:
+        return ""
+    return f"documentary: {images if isinstance(images, int) else len(usable_photos(images))} of {target} photos"
 
 
 PICTURES_PAGE = 8
+
+
+class _SetSeen(NamedTuple):
+    """What a list says of a set, from its record and its folder (picture_line)."""
+    states: tuple[str, ...]
+    approved: bool
+    usable: int          # of those that are on, as a video counts them
+    rights_held: Any     # image_review.readiness
+
+
+_SETS: dict[str, tuple[Any, _SetSeen]] = {}   # folder -> (the times it was read at, what it held)
+
+
+def _set_times(folder: Path) -> tuple[Any, ...]:
+    """What a set's list depends on: its record on this host, the shipped one, and which files its folder has."""
+    out: list[Any] = [config.MIN_SCENE_IMAGES]
+    for path in (host_state.host_copy(folder / "credits.json"), folder / "credits.json", folder):
+        try:
+            at = path.stat()
+            out.append((at.st_mtime_ns, at.st_size, at.st_ino))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def _set_seen(folder: Path) -> _SetSeen:
+    """rc97: a set is read again only when its record or its folder changed: the Pictures page read them all."""
+    from . import picture_set
+    from .image_review import usable_photos
+    times = _set_times(folder)   # before it is read: a change meanwhile is read the next time
+    kept = _SETS.get(str(folder))
+    if kept and kept[0] == times:
+        return kept[1]
+    listed = picture_set.pictures(folder) if folder.is_dir() else []
+    data = load_credits(folder) if listed else {"images": []}
+    seen = _SetSeen(tuple(p.state for p in listed), picture_set.approved(data),
+                    len(usable_photos([p.row for p in listed if p.state != "off"])),
+                    readiness(data["images"])["rights_held"])
+    _SETS[str(folder)] = (times, seen)
+    return seen
 
 
 def picture_line(folder: Path, topic: dict[str, Any], hold: str = "") -> tuple[int, str]:
     """(how much it needs you: 0 not at all, 1 a look, 2 more pictures; its state in a few words)."""
     from . import picture_set
     try:
-        listed = picture_set.pictures(folder) if folder.is_dir() else []
-        data = load_credits(folder) if listed else {}
-        yours = picture_set.approved(data)
-        doc = documentary_photos(topic["id"], [p.row for p in listed if p.state != "off"]) if listed else ""
+        seen = _set_seen(folder)
+        doc = documentary_photos(topic["id"], seen.usable) if seen.states else ""
     except PHOTO_RECORD_ERRORS:   # a damaged record is said, never counted (TG-G4 review S1-2)
         return 2, "its record cannot be read"
-    if not listed:
+    if not seen.states:
         return 2, "none yet"
-    states = [p.state for p in listed]
+    states, yours = seen.states, seen.approved
     from .image_review import required_photos
     on, asked, least = sum(s in picture_set.ON for s in states), states.count("people"), required_photos()
     if yours and on + asked >= least:   # those with people of today only where the others are too few
         said, need = f"✅ {on if on >= least else on + asked} in use", 0
     elif on + asked < least:
         from .image_review import rights_held_text
-        held = rights_held_text(readiness(data["images"])["rights_held"])
+        held = rights_held_text(seen.rights_held)
         said, need = f"⛔ {on + asked} of {least}" + (f", {held}" if held else ""), 2
     else:
-        said, need = f"look through {len(listed)}" + (f", {asked} ask you" if asked else ""), 1
+        said, need = f"look through {len(states)}" + (f", {asked} ask you" if asked else ""), 1
     return need, " · ".join(x for x in (said, doc, hold) if x)
 
 
+@topic_intake.one_look()
 def picture_list(db: PipelineDatabase, assets_dir: Path, args: str = "") -> tuple[str, list]:
     """🖼 Pictures: the one list of topics and their pictures (rc93). First what waits for you, then the sets that are too
     small, each in the order production takes them; "all": every topic, by its number. A number opens that topic's
@@ -1239,8 +1280,15 @@ _count_shown = False   # a caller was told "counting": the listeners are called 
 
 def _ready_key(t: dict[str, Any], assets_dir: Path | None = None) -> tuple[str, float]:
     # this host's copy (QF-111)
-    credits = host_state.current(Path(assets_dir or ASSETS_DIR) / t["id"] / "credits.json")
-    return str(credits), (credits.stat().st_mtime if credits.is_file() else -1.0)
+    path = Path(assets_dir or ASSETS_DIR) / t["id"] / "credits.json"
+    seen = topic_intake.ONE_LOOK.get()
+    if seen is not None and str(path) in seen:
+        return seen[str(path)]
+    credits = host_state.current(path)
+    key = str(credits), (credits.stat().st_mtime if credits.is_file() else -1.0)
+    if seen is not None:
+        seen[str(path)] = key
+    return key
 
 
 def _counted(t: dict[str, Any], assets_dir: Path | None = None, startable: bool = False) -> bool | None:
@@ -1351,6 +1399,8 @@ def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float 
         with _count_lock:
             ask(missing)
             while True:
+                if (seen := topic_intake.ONE_LOOK.get()) is not None:
+                    seen.clear()   # a record may change while it is counted
                 missing = [t for t in missing if _counted(t, assets_dir) is None]
                 if not missing:
                     break
@@ -2942,6 +2992,7 @@ def run_mode_label(db: PipelineDatabase) -> str:
     return {"false": "📡 LIVE posting", "true": "🧪 dry run"}.get(recorded or "", "")
 
 
+@topic_intake.one_look()
 def dashboard_text_and_buttons(db: PipelineDatabase, next_run: str | None = None, assets_dir: Path = ASSETS_DIR
                                ) -> tuple[str, list[list[dict[str, str]]]]:
     """🏛️ Home (src/home_page.py)."""
@@ -5380,7 +5431,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     # An Undo is never refused for a run: it is kept and runs when the run ends (TG-G3 review P1)
                     if command not in {"phundo", "photoundo"} and conn.execute(
                             "SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (directory.name,)).fetchone():
-                        raise ValueError("This topic is producing; images cannot be changed or approved")
+                        from .operator_jobs import NotNow
+                        raise NotNow("This topic is producing; images cannot be changed or approved")
                 # The handler acts on the set locked here, never on a second lookup of the typed reference (TG-G4 S1-1)
                 return original_handle(command, topic_ref(directory.name) + args[len(ref):])
         return original_handle(command, args)

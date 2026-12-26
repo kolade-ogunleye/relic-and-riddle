@@ -39,11 +39,11 @@ def _photo(path: Path, shade: int = 90, own: bool = False) -> Path:
 
 # ------------------------------------------------------------------ 1. the run records a plan, draws nothing
 @pytest.mark.parametrize("dry_run", [False, True], ids=["real run", "dry run"])
-def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, tmp_path, curated_payload, dry_run):
-    """Re-stated 2026-11-28 (operator, freeze c6 opfb F2: a dry run shows everything a real run would post): a real
-    run still draws no carousel while it is made (QF-81); a dry run draws both copies for review, through the slot's
-    own drawing (carousel_lazy.draw, strict match), into the staging folder, marked as not booked, and books
-    nothing."""
+def test_making_a_run_draws_its_carousel_for_review_only_and_records_its_photos(db, monkeypatch, tmp_path, curated_payload, dry_run):
+    """Re-stated 2026-11-28 (operator, freeze c6 opfb F2: a dry run shows everything a real run would post) and in rc97
+    (2026-12-26: a real run's review does too): both copies are drawn for review, through the slot's own drawing
+    (carousel_lazy.draw, strict match), into the staging folder, marked as not booked, and nothing is booked; none
+    stands where the publisher posts from."""
     import main
     from main import PipelineCoordinator
     from src import carousel_lazy
@@ -79,17 +79,13 @@ def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, 
                                            topic_img, tmp_path / "v.mp3", tmp_path / "bed.wav", [], 3.0, True, dry_run,
                                            None)
 
-    if dry_run:   # drawn for review: the slot's own call, into the staging folder, recorded as not booked
-        assert drawn and all(k.get("strict_match") for k in drawn)
-        rec = result["carousel_review"]
-        assert rec["review"] == {**rec["review"], "status": carousel_lazy.REVIEW_MARK, "dry_run": True,
-                                 "booked": False}
-        assert carousel_lazy.load(run_dir)["review"]["status"] == carousel_lazy.REVIEW_MARK
-        with db._conn() as conn:
-            assert conn.execute("SELECT COUNT(*) FROM scheduled_posts WHERE run_id = 'r9'").fetchone()[0] == 0
-    else:
-        assert drawn == []                                # neither copy is drawn while the run is made
-        assert result.get("carousel_review") is None
+    # drawn for review: the slot's own call, into the staging folder, recorded as not booked
+    assert drawn and all(k.get("strict_match") for k in drawn)
+    rec, mark = result["carousel_review"], carousel_lazy.REVIEW_MARK if dry_run else carousel_lazy.REVIEW_MARK_LIVE
+    assert rec["review"] == {**rec["review"], "status": mark, "dry_run": dry_run, "booked": False}
+    assert carousel_lazy.load(run_dir)["review"]["status"] == mark
+    with db._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM scheduled_posts WHERE run_id = 'r9'").fetchone()[0] == 0
     assert result.get("carousel", []) == []
     assert carousel_lazy.planned(run_dir) and carousel_lazy.drawn(run_dir) == []   # the old slide is gone
     plan = json.loads((run_dir / carousel_lazy.PLAN).read_text(encoding="utf-8"))
@@ -553,7 +549,7 @@ def test_the_card_carries_the_carousel_caption_and_says_when_it_is_drawn(db, tmp
     carousel_lazy.plan(tmp_path, [_photo(tmp_path / "p.jpg")], payload)
     record = publishable.card_record(payload, db, run_dir=tmp_path, topic_id="01_topic")
     assert record["carousel_at_slot"] is True and "carousel.instagram" in record["copy"]
-    assert any("drawn from this run's photos and carousel cards when you tap 🖼 Preview carousel or when it takes its carousel slot" in item
+    assert any("Tap 🖼 Preview carousel to see them; they are drawn again only when one of those changes" in item
                for item in _also_posted(record, record["copy"]))
     db.create_run("r1", "01_topic")
     from src.telegram_state import initialize

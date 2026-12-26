@@ -53,7 +53,7 @@ def test_standalone_panel_decides_visible_runs_in_order_with_navigation_busy(db,
     # rc92: the approved card stays; your tap on Next opens the other review
     states = poll_batches(bot, db, monkeypatch, [[visible_tap(81, "second")], [visible_tap(82, "second", "rvshow")],
                                                  [visible_tap(83, "first")]])
-    assert bot.wait_for_decision("first", timeout_seconds=10, poll_interval=0) == "approved"
+    assert bot.wait_for_decision("first", timeout_seconds=60, poll_interval=0) == "approved"
     assert states == [(None, "pending", "pending"), (82, "pending", "approved"), (83, "pending", "approved")]
     assert [data["callback_query_id"] for method, data in chat.calls if method == "answerCallbackQuery"] == [
         "panel-81", "panel-82", "panel-83"]

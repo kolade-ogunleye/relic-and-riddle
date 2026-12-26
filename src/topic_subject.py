@@ -23,8 +23,10 @@ the titles of the topic's own sources; the location is where the subject is, nev
 Topic-agnostic: every word comes from the topic record and the sheet, none is named here.
 """
 
+import json
 import re
 from collections.abc import Callable, Iterable
+from functools import lru_cache
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -217,6 +219,23 @@ def _key(url: str) -> str:
 
 
 def sheet_relevance(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any]:
+    """_judged_sheet, kept for the very words of the sheet and the topic (rc97: a page asks it of every topic whose
+    pictures are ready, twice, at each tap). "kept" are this sheet's own facts."""
+    facts = list(sheet.get("facts") or [])
+    known = _judged_kept(json.dumps([{"sources": sheet.get("sources"), "facts": facts}, topic], default=str))
+    return {**{k: list(v) if isinstance(v, (list, tuple)) else v for k, v in known.items()},
+            "kept": [facts[n] for n in known["kept"]]}
+
+
+@lru_cache(maxsize=512)
+def _judged_kept(words_: str) -> dict[str, Any]:
+    sheet, topic = json.loads(words_)
+    found = _judged_sheet(sheet, topic)
+    at = {id(f): n for n, f in enumerate(sheet["facts"])}
+    return {**found, "kept": [at[id(f)] for f in found["kept"]]}
+
+
+def _judged_sheet(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any]:
     """Each source and fact of `sheet` against the topic's subject.
 
     Returns {"terms", "related", "place", "unrelated" (source urls), "on_subject", "off_subject" (fact ids),

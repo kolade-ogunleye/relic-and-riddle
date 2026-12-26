@@ -212,7 +212,7 @@ def test_messages_sent_while_the_bot_was_off_stay_and_are_said(db, monkeypatch):
         old = message(mid, text="/queue")
         old["message"]["date"] = int(time.time()) - 3600
         bot._process_update(old, handler)
-    assert not {606, 607} & fake.deleted and bot.words_left() == [606, 607]
+    assert 607 not in fake.deleted and bot.words_left() == [607] and 606 in fake.deleted   # rc97: one command at most
     assert fake.messages[int(db.get_setting("telegram_dashboard_id"))]["text"].startswith(
         "⌛ 2 messages sent while the bot was off were not acted on; send them again.")
 

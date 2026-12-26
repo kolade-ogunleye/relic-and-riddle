@@ -95,7 +95,9 @@ def test_activity_and_notices_say_their_zone(db):
 LABEL_ONCE_PER_LINE = ('"%a %H:%M" if slot_said else "%a %H:%M %Z"',
                        '("%H:%M" if today else "%a %H:%M") + zone',
                        # "Closes first: 3 · Aswan · Sat 06:49": the operator's own words; the review says it with ABT
-                       "show(first.closes, '%a %H:%M')")
+                       "show(first.closes, '%a %H:%M')",
+                       # rc97: the ring line has 40 characters on a lock screen; the label would cost the topic's name
+                       'show(at, "%H:%M" if local(at).date() == local().date() else "%a")')
 
 
 def test_no_operator_clock_time_is_formatted_without_its_zone():

@@ -41,6 +41,14 @@ class Refusal(RuntimeError):
     temporary = False
 
 
+class NotNow(Refusal, ValueError):
+    """rc97: nothing is wrong with what was asked: a service is busy or holds us off, or a run holds the topic. Time
+    alone mends it, so it is offered Try again and what was typed for it does not stay in the chat. Still a ValueError,
+    as these sites raised before."""
+
+    temporary = True
+
+
 def refusal_of(error: BaseException) -> str:
     """rc86 A9: the sentence a handler refused with, written for the operator: a Refusal's message, or the message
     of a ValueError raised by a `raise` statement of this program's own code ("Unknown topic number"). "" for
@@ -254,9 +262,9 @@ class Jobs:
         self.slots = getattr(executor, "_max_workers", self.slots)
         with self.lock:
             if len(self.active) >= 12:
-                raise ValueError("The job queue is full; wait for a job or cancel one in /jobs")
+                raise NotNow("The job queue is full; wait for a job or cancel one in /jobs")
             if resource and any(j[0]["resource"] == resource for j in self.active.values()):
-                raise ValueError("A job for this item is already running; open /jobs")
+                raise NotNow("A job for this item is already running; open /jobs")
             job = {"id": uuid4().hex[:12], "title": title, "resource": resource,
                    "state": "queued", "owner_pid": os.getpid(), "owner_identity": identity(os.getpid())}
             event = threading.Event()

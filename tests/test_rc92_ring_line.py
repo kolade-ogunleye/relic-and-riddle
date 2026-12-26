@@ -2,12 +2,15 @@
 line stays until its matter is opened, decided, put away or solved, or a newer ring replaces it; one stands at a
 time."""
 import json
+import time
+from datetime import UTC, datetime
 
 import pytest
 
 from src import config, notifications as notes
+from src.local_time import show
 from src.telegram_bot import TelegramTransient
-from src.telegram_layout import ALERTS_KEY, RING_DONE, RING_KEY, RING_RENEW_SECONDS, Layout
+from src.telegram_layout import ALERTS_KEY, RING_DONE, RING_KEY, RING_RENEW_SECONDS, Layout, alert_text
 from tests.test_ui01b_dashboard_in_place import make_bot
 
 HOUR = 3600.0
@@ -116,6 +119,11 @@ def test_put_aside_with_later(rig):
     assert rig.lines() == []
 
 
+def _day(rig, before=0.0):
+    """The day of the tests' clock, as a line names it for a matter that rang on another day than today."""
+    return show(datetime.fromtimestamp(rig.clock[0] - before, UTC), "%a")
+
+
 def test_two_matters_stand_in_one_line_and_each_leaves_by_itself(rig):
     rig.ring(notes.REVIEWS_KEY, "Review waiting", "Aswan")
     rig.ring()
@@ -123,7 +131,8 @@ def test_two_matters_stand_in_one_line_and_each_leaves_by_itself(rig):
     rang = len(rig.fake.sends())
     notes.close_key(rig.db, "fail:r1")
     rig.tick()
-    assert rig.lines() == ["🔔 Review waiting · Aswan"] and len(rig.fake.sends()) == rang   # changed, no second ring
+    line, = rig.lines()                                                 # changed, no second ring; when it rang (rc97)
+    assert line == f"🔔 {_day(rig)} · Review waiting · Aswan" and len(rig.fake.sends()) == rang
     notes.close_key(rig.db, notes.REVIEWS_KEY)
     rig.tick()
     assert rig.lines() == []
@@ -136,6 +145,43 @@ def test_a_matter_that_was_opened_is_not_named_by_the_next_ring(rig):
     assert rig.lines() == ["🔔 Video stopped · Petra"]
     rig.ring(notes.REVIEWS_KEY, "Review waiting", "Aswan", matter="closes soon")   # it rings again: it counts again
     assert rig.lines() == ["🔔 Review waiting · Aswan, and 1 more"]
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_an_older_matter_rings_once(rig, opened):
+    """rc97, phone, 26 December: a run failed and rang at 07:20; reviews rang at 12:39 and 13:26 and were opened. Each
+    time their line then read "Production failed", as if it had failed again."""
+    rig.ring(title="Production failed", subject="Sanxingdui Bronzes")
+    assert rig.lines()[0].startswith("🔔 Production failed · Sanx")
+    rang = notes.open_item(rig.db, "fail:r1")["pushed_at"]
+    rig.tick(5 * HOUR)
+    review = rig.ring(notes.REVIEWS_KEY, "Review waiting", "Aswan")
+    assert rig.lines() == ["🔔 Review waiting · Aswan, and 1 more"]
+    if opened:
+        rig.bot._ring_opened(f"n:{review}")
+    else:
+        notes.close_key(rig.db, notes.REVIEWS_KEY)                      # it ended by itself: nobody looked yet
+    rig.tick()
+    if opened:
+        assert rig.lines() == []                                        # it waits on the pinned card
+        rig.tick(61)
+        rig.ring("preflight", "No run could start", "")                 # and no later ring brings it back
+        assert rig.lines() == ["🔔 No run could start"]
+        return
+    line, = rig.lines()
+    assert line.startswith(f"🔔 {_day(rig, 5 * HOUR)} · Production failed · Sanx") and len(line) <= 40
+    sent = [d["text"] for d in rig.fake.sends() if "reply_markup" not in d]
+    assert len(sent) == 2 and "Production failed" not in sent[1]        # one ring each: the change makes no sound
+    assert notes.open_item(rig.db, "fail:r1")["pushed_at"] == rang
+
+
+def test_a_line_of_today_names_the_time_and_still_fits():
+    item = {"id": 1, "title": "Production failed", "subject": "Sanxingdui Bronzes", "updated_at": 1.0}
+    now = time.time()
+    clock = show(datetime.fromtimestamp(now, UTC), "%H:%M")
+    assert alert_text([item], 0, now) == f"🔔 {clock} · Production failed · Sanxingdu…"
+    assert alert_text([item], 1, now) == f"🔔 {clock} · Production failed, and 1 more"
+    assert alert_text([{**item, "alert": "⏰ Review closes 16:40 · Aswan"}], 0, now) == "⏰ Review closes 16:40 · Aswan"
 
 
 def test_a_restart_in_between(rig):
@@ -153,7 +199,8 @@ def test_a_restart_in_between(rig):
 def test_it_is_sent_again_without_a_sound_while_telegram_still_deletes_it(rig):
     rig.ring()
     rig.tick(RING_RENEW_SECONDS)
-    assert rig.lines() == ["🔔 Video stopped · Petra"]
+    line, = rig.lines()                                                 # a newer message: it says when that rang
+    assert line == f"🔔 {_day(rig, RING_RENEW_SECONDS)} · Video stopped · Petra"
     again = [d for d in rig.fake.sends() if "reply_markup" not in d]
     assert len(again) == 2 and again[1]["disable_notification"] == "true"
     # a release before this one takes the line away by its own list, after a step back

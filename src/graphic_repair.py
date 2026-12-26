@@ -217,7 +217,8 @@ def replaced(gone: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[f
 
 
 def passes_gate(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
-                words: list[dict[str, Any]]) -> dict[str, Any]:
+                words: list[dict[str, Any]], title: str = "", work_dir: Path | None = None,
+                held: Any = ()) -> dict[str, Any]:
     """The Reel photo coverage gate (scene_planner.reel_photo_coverage: distinct photos, none repeated, every hold
     within REEL_PHOTO_HOLD_MAX) on the withdrawal's plan as the render loop will judge it: after the graphics' and
     the holds' cut moves. {"ok", "problems"}; a landscape master has no such gate."""
@@ -226,7 +227,8 @@ def passes_gate(beats: list[dict[str, Any]], scenes: list[Path], durations: list
     if config.VIDEO_HEIGHT <= config.VIDEO_WIDTH:
         return {"ok": True, "problems": []}
     _beats, durations, _moves = scene_planner.fit_holds(beats, scenes, durations, words)
-    return scene_planner.reel_photo_coverage(scenes, durations)
+    return scene_planner.reel_photo_coverage(scenes, durations,
+                                             scene_planner.crop_repeats(beats, scenes, title, work_dir, held))
 
 
 def _label(clip: str) -> tuple[str, str]:

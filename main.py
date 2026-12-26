@@ -48,10 +48,12 @@ from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, 
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
+from src import photo_focus
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
 from src.topic_proposer import origin_note as topic_origin_note
 from src.upscale import ensure_all, ensure_resolution
+from src import own_lettering
 from src.music import music_for, music_note, music_selection_rows
 from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
@@ -2233,12 +2235,13 @@ class PipelineCoordinator:
         old = {f: payload.get(f, "") for f in changes}
         from src import publishable
         from src.credits import keep_attribution, keep_hashtags, without_short_lines
+        from src.platform_copy import without_lone_emoji
         shortened = bool(publishable.shown_record(self.db, run_id).get(publishable.SHORT_COPY))
         for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
             if f in changes:
                 if shortened:   # rc91: a short caption's one credit line is the pipeline's own
                     changes[f] = without_short_lines(changes[f])
-                changes[f] = keep_attribution(old[f], keep_hashtags(old[f], changes[f]))
+                changes[f] = without_lone_emoji(keep_attribution(old[f], keep_hashtags(old[f], changes[f])))
         # The edit card's template carries every field: what comes back unchanged is not an edit.
         def same(a, b):  # spacing and blank lines are not edits
             return " ".join((a or "").split()) == " ".join((b or "").split())
@@ -2281,7 +2284,11 @@ class PipelineCoordinator:
             self._verify_final_copy(payload, topic, approved=approved)
         except FactCheckRefused as e:
             # every refused claim said, and kept with the run for this review (rc87)
-            found = edit_refusal.claims(e.findings)
+            try:   # a reason names a fact in its words, never by its id
+                facts = json.loads(fact_sheet_path(topic["id"]).read_text(encoding="utf-8")).get("facts")
+            except (OSError, ValueError, AttributeError):
+                facts = None
+            found = edit_refusal.claims(e.findings, facts)
             log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
             if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
                 return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "
@@ -4135,7 +4142,7 @@ class PipelineCoordinator:
             self._still_turned = set(still_turned or ())  # the reserve photos (_reserve_stills) skip these too
             # Photos with text printed into them (a placard, a caption strip) are set aside, looked at once each.
             scene_media = beat_images.without_burned_in_text(
-                scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES
+                scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES, about=own_lettering.about(topic)
             )
             from src.image_review import strong_stems
             # The carousel: no context
@@ -5224,7 +5231,8 @@ class PipelineCoordinator:
             turned = getattr(self, "_still_turned", set()) or set()
             stills = [topic_dir / n for n in side.get("reserve") or [] if (topic_dir / n).is_file() and n not in turned]
             if stills:
-                stills = beat_images.without_burned_in_text(stills, topic.get("title", ""), 0)
+                stills = beat_images.without_burned_in_text(stills, topic.get("title", ""), 0,
+                                                            about=own_lettering.about(topic))
                 stills = [prepared_still(p) for p in stills]
             have = {c.get("title") for c in beat_credits}
             found = [dict(c) for c in side.get("found") or [] if isinstance(c, dict) and c.get("file")
@@ -5255,7 +5263,8 @@ class PipelineCoordinator:
                        and not any(o.startswith(p.stem) for o in offered)][:short]
             if not reserve:
                 return []
-            reserve = beat_images.without_burned_in_text(reserve, topic.get("title", ""), 0)
+            reserve = beat_images.without_burned_in_text(reserve, topic.get("title", ""), 0,
+                                                         about=own_lettering.about(topic))
             reserve = [prepared_still(p) for p in reserve]
             log.info("Pictures: %d photo beat(s) short; %d context photo(s) held in reserve against a repeat: %s.",
                      short, len(reserve), ", ".join(Path(p).name for p in reserve))
@@ -5570,7 +5579,8 @@ class PipelineCoordinator:
                 found = len(_distinct_photos(refreshed))
                 if found > had:
                     refreshed = beat_images.without_burned_in_text(refreshed, topic.get("title", ""),
-                                                                   config.MIN_SCENE_IMAGES)
+                                                                   config.MIN_SCENE_IMAGES,
+                                                                   about=own_lettering.about(topic))
                     log.info("Photo pool refilled for %d beats: %d distinct photos, was %d.", len(beats),
                              found, had)
                     self._strong_stems = strong_stems(ASSETS_DIR / tid)
@@ -5793,7 +5803,8 @@ class PipelineCoordinator:
                 feedback = "\n".join(f for f in (feedback, graphic_repair.replan_note(withdrawn)) if f)
                 log.info("Withdrawing %s before attempt %d's render.",
                          ", ".join(fl.source.name for fl in withdrawn), attempt)
-            gate = (graphic_repair.passes_gate(beats, scenes, durations, words)
+            gate = (graphic_repair.passes_gate(beats, scenes, durations, words, topic.get("title", run_id), run_dir,
+                                               fit_report.get("macro_drifts") or ())
                     if withdrawn and graphic_repair.replaced(withdrawn, scenes, durations) else None)
             if withdrawn and not (gate or {}).get("ok"):
                 # no real picture took the span, or the plan without it fails the Reel's photo coverage gate (it
@@ -5841,11 +5852,15 @@ class PipelineCoordinator:
             origin = list(range(len(scenes)))   # each beat of the video -> the plan's beat it shows (a split hold: two)
             holds_repaired: list[dict[str, Any]] = []
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
-                from src.scene_planner import fit_holds, reel_photo_coverage, split_numbers
+                from src.scene_planner import crop_repeats, fit_holds, reel_photo_coverage, split_numbers
+
+                def judged_plan(beats, scenes, durations, fit_report):   # a crop like its own photo is a repeat (rc97)
+                    return reel_photo_coverage(scenes, durations, crop_repeats(
+                        beats, scenes, topic.get("title", run_id), run_dir, fit_report.get("macro_drifts") or ()))
                 from src.visual_engine import MissingAssetsError
                 # A still kept past the hold limit only by a pause gets its cut moved into that pause.
                 beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)
-                coverage_gate = reel_photo_coverage(scenes, durations)
+                coverage_gate = judged_plan(beats, scenes, durations, fit_report)
                 holds_unrepaired: list[dict[str, Any]] = []
                 if coverage_gate.get("long_holds") and plan_notes == STORYBOARD_NOTES:
                     holds_unrepaired = [{"beat": h["beats"][0], "seconds": h["seconds"],
@@ -5875,7 +5890,7 @@ class PipelineCoordinator:
                         self._repair_stopped(payload, attempt, same)
                         break
                 if holds_repaired:   # every record made before the cut, in the numbering the video now has
-                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
+                    coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                     held = {**held, "merged": split_numbers(origin, held["merged"]),
                             "repeats": split_numbers(origin, held["repeats"], ("beat", "first"))}
                     hold_moves = split_numbers(origin, hold_moves)
@@ -5888,11 +5903,12 @@ class PipelineCoordinator:
                     used_footage = [c for c in used_footage if Path(c["file"]) in scenes]
                     used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
                                                          used_footage, scenes)
-                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
+                    coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
-                refused_beats = sorted({r["beat"] for r in coverage_gate.get("repeats") or []}
+                refused_beats = sorted({r["beat"] for shown_twice in ("repeats", "crop_repeats")
+                                        for r in coverage_gate.get(shown_twice) or []}
                                        | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")})
                 if (not coverage_gate["ok"] and refused_beats and attempt < 3 and not pending and not gate_searched
                         and plan_notes != STORYBOARD_NOTES):
@@ -6035,7 +6051,8 @@ class PipelineCoordinator:
             try:
                 scenes = render_parallax(scenes, durations, run_dir / "parallax", TRANS_DUR,
                                          exempt_indices=fit_report.get("macro_drifts", []),
-                                         lines=[str(b.get("text") or "") for b in beats]) or scenes
+                                         lines=[str(b.get("text") or "") for b in beats],
+                                         title=str(topic.get("title") or "")) or scenes
             except Exception as e:
                 log.warning("Parallax rendering failed (%s); using flat camera moves.", e)
             timer.record(f"parallax_attempt{attempt}", time.perf_counter() - t0)
@@ -6122,12 +6139,12 @@ class PipelineCoordinator:
                 from src.scene_planner import stand_in_beats
                 stand_ins = stand_in_beats(fit_report, scenes)
                 fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir,
-                                             scenes, stand_ins)
+                                             scenes, stand_ins, own_lettering.about(topic))
             # Deterministic quality audit (payload key "self_healing" kept for existing runs)
             try:
                 timeline_cuts = []
                 t_cursor = 0.0
-                for c_idx, (asset, dur) in enumerate(zip(scenes, render_durations)):
+                for c_idx, (asset, drawn, dur) in enumerate(zip(scenes, render_scenes, render_durations)):
                     b_txt = render_beats[c_idx]["text"] if c_idx < len(render_beats) else ""
                     prefix = render_schedule["offset"] if c_idx == 0 else 0.0
                     timeline_cuts.append({
@@ -6137,6 +6154,7 @@ class PipelineCoordinator:
                         "dur": dur - prefix,
                         "text": b_txt,
                         "asset": asset,
+                        "drawn": drawn,   # the file the master shows: a graphic is drawn again for its beat
                     })
                     t_cursor += dur
                 payload["is_generated_by_ai"] = True
@@ -6172,6 +6190,10 @@ class PipelineCoordinator:
             # stand-in the check graded as one is no gap to repair (src/scene_planner.without_declared).
             from src.scene_planner import without_declared
             fix_qa = without_declared(qa, fit_report, scenes)
+            # rc97: the kept answer to where the subject is may be why the picture misses it: asked again when next used
+            for found in beat_images.picture_findings(fix_qa):
+                if 0 < found.beat <= len(planned) and not beat_images.repeat_finding(found.issue):
+                    photo_focus.doubt(planned[found.beat - 1], found.issue)
             feedback = "\n".join(f for f in (beat_images.picture_issues(fix_qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:
@@ -6248,7 +6270,6 @@ class PipelineCoordinator:
                 if pinned_beats:
                     log.info("Self-healing: pinned %d verified passing beat(s) for attempt %d: %s",
                              len(pinned_beats), attempt + 1, [f"Beat {k+1}: {p.name}" for k, p in pinned_beats.items()])
-        t0 = time.perf_counter()
         self._check_cancel(run_id)
         if getattr(self, "progress_msg_id", None):
             # Every step is reported, so its length is recorded for the next run's estimate (step 5 never
@@ -6262,8 +6283,6 @@ class PipelineCoordinator:
             made = self.video_composer.make_review_proxy(master_mp4, run_dir / "review_proxy.mp4")
             timer.record("review_proxy", time.perf_counter() - started)
             return made
-        # F-05: a dry run makes it while its carousel is drawn for review (below); production makes it here, as before
-        review_mp4 = None if dry_run else review_proxy(t0)
         payload["qa_summary"] = qa_summary_html(qa, render_beats)   # the look's times, on the master's clock
         # The look's findings in the record, so the release gate reads them (src/release.py): a major picture
         # finding was shown on the card beside "all checks pass" (Nazca, 2026-10-25).
@@ -6309,20 +6328,28 @@ class PipelineCoordinator:
             log.warning("Release report not saved: %s", e)
             release = locked_report(e)
 
-        # Freeze c6 opfb (F2): a dry run shows everything a real run would post: its carousel is drawn now, for
-        # review, through the slot's own path (carousel_lazy.draw_for_review); nothing is booked or posted. Before
-        # the gate, so a run the gate blocks still shows it.
+        # Freeze c6 opfb (F2), rc97 (production too): the review shows everything the run would post, so its carousel is
+        # drawn now, through the slot's own path (carousel_lazy.draw_for_review), and the slot posts this drawing while
+        # nothing it is made from changes; nothing is booked or posted. Before the gate, so a run the gate blocks still
+        # shows it. One that cannot be drawn never holds the review: its card says so (carousel_review_note).
         carousel_lazy.seal_posters(run_dir)   # F2: the plan's posters as production finished them (every run)
         carousel_review = None
-        if dry_run:
-            self._progress_note(run_id, topic.get("title", tid), 5, "drawing the carousel for review")
-            # F-05: the review copy is made beside the drawing (77 s of the drawing's 7.4 min in run #53); the drawing
-            # stays on this thread, where its inputs are final and its model calls the only ones (the free tier stays
-            # serial). Both are done before the review.
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as proxy_pool:
-                fut_proxy = submit_with_context(proxy_pool, review_proxy, time.perf_counter())
-                carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload)
-                review_mp4 = fut_proxy.result()
+        noted = payload.pop("carousel_review_note", None)
+        # F-05: the review copy is made beside the drawing (77 s of the drawing's 7.4 min in run #53); the drawing stays
+        # on this thread, where its inputs are final and its model calls the only ones (the free tier stays serial).
+        # Both are done before the review.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as proxy_pool:
+            fut_proxy = submit_with_context(proxy_pool, review_proxy, time.perf_counter())
+            if carousel_lazy.planned(run_dir) and (dry_run or config.CAROUSEL_DAYS):
+                self._progress_note(run_id, topic.get("title", tid), 5, "drawing the carousel for review")
+                t0 = time.perf_counter()
+                carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload, dry_run=dry_run)
+                timer.record("carousel_for_review", time.perf_counter() - t0)
+            review_mp4 = fut_proxy.result()
+        if noted or payload.get("carousel_review_note"):
+            self.db.update_run(run_id, "producing", script_payload=payload)
+            (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
+                                                          encoding="utf-8")
         # Production ends, then the last stage boundary: from the flip request_run_cancel refuses (the run is no longer
         # being made), so a cancel asked before it is honoured here and none is left to cancel the approved run at its
         # upload (_publish_run_locked); the deadline no longer applies (_stop_at_deadline acts only on a run being
@@ -8417,23 +8444,34 @@ class PipelineCoordinator:
                 done=True,
             )
 
-    def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """A dry run's carousel drawn for review (freeze c6 opfb, F2): carousel_lazy.draw_for_review under the
-        carousel's own lock, as a preview takes it. Nothing is booked, queued, scheduled or posted, and no slot is
-        consumed. A drawing that fails is logged and never fails the run. Returns the drawing's record, or None."""
+    def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any], dry_run: bool = True
+                                  ) -> Optional[Dict[str, Any]]:
+        """A run's carousel drawn for its review (freeze c6 opfb, F2; rc97: production's too): carousel_lazy.
+        draw_for_review under the carousel's own lock, with the photos its slot may use. Nothing is booked, queued,
+        scheduled or posted, and no slot is consumed. A drawing that fails, or that its checks hold, never fails or
+        delays the review: payload["carousel_review_note"] says it on the card. Returns the drawing's record, or None."""
         from src import carousel_lazy
         from src.publication_lock import publication_lock
         try:
-            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=30), run_context(run_id):
                 with stage_context("media"):
                     record = carousel_lazy.draw_for_review(
-                        run_dir, payload, self.multiformat_gen, QualityAuditor()
-                    )
+                        run_dir, payload, self.multiformat_gen, QualityAuditor(), in_use=self._photo_in_use(run_id),
+                        dry_run=dry_run)
+        except JobCancelled:
+            raise
         except Exception as e:  # noqa: BLE001 - a review drawing never costs the run
             log.warning("Carousel not drawn for review (%s).", e)
+            payload["carousel_review_note"] = (
+                f"🖼 The carousel could not be drawn yet: {clip_words(str(e) or type(e).__name__, 160)}. Tap 🖼 Preview "
+                "carousel to try again; otherwise it is drawn when it takes its slot.")
             return None
         if record is not None:
-            log.info("Carousel %s%s.", carousel_lazy.REVIEW_MARK,
+            if record.get("held") and not payload.get("photo_holds"):   # that hold has its own line on the card
+                payload["carousel_review_note"] = (
+                    f"🖼 The carousel will not post as it is: {clip_words(str(record['held']), 220)}. The video is not "
+                    "affected.")
+            log.info("Carousel %s%s.", record["review"]["status"] if record.get("review") else "drawn for review",
                      f"; it would be held at its slot: {record['held']}" if record.get("held") else "")
         return record
 
@@ -12448,6 +12486,9 @@ def main(argv=None) -> int:
             # QF-115: built again by the same builder once the photo sets it had not counted yet are counted
             bot.startup_card = startup_card
             when_pools_counted(getattr(bot, "pools_counted", None))
+            from src import ideas
+            threading.Thread(target=ideas.compare_once, args=(coordinator.db,), name="ideas-compared",
+                             daemon=True).start()
             # A daemon restarted after its beat time (17 Dec: down 09:31-16:58 UTC over the 08:00 beat) was said
             # "overdue, the daemon may not be running" by its own dashboard until the next day's beat. Once it has
             # stayed up DAEMON_UP_AFTER, its start is kept under its own key (control.record_daemon_up): the overdue

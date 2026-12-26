@@ -637,6 +637,11 @@ def test_a_named_subject_takes_a_located_crop_never_one_chosen_by_detail(world, 
     monkeypatch.setattr(pc, "crop_shows", lambda c, s: True)
     run2 = _named_run(world / "b", line)
     out, report = scene_planner.fit_to_lines(_beats(lines), photos, photos, "Alexandria", topic=TOPIC, work_dir=run2)
+    assert not pc.is_detail_crop(out[1])   # rc97: the photo itself, on beat 1, already shows that very part
+    run3 = _named_run(world / "c", line)
+    away = _plain(world / "y", 1) + photos[1:]   # the photo is offered, on no beat
+    out, report = scene_planner.fit_to_lines(_beats(lines), away, away + [big], "Alexandria", topic=TOPIC,
+                                              work_dir=run3)
     assert pc.is_detail_crop(out[1]) and {"beat": 2, "tier": pc.DETAIL_CROP, "to": out[1].name, "cascade": True} in report["tiers"]
     settings = json.loads(lineage.sidecar(out[1]).read_text(encoding="utf-8"))["settings"]
     assert settings["located"] == "pharos alexandria"

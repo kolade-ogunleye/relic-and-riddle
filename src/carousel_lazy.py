@@ -1,5 +1,6 @@
-"""Carousels drawn only when they are previewed or take a carousel slot (QF-81).
+"""Carousels drawn for the review, on a preview, or when they take a carousel slot (QF-81).
 
+rc97: a run's carousel is drawn once before its review (`draw_for_review`), and the slot posts that drawing.
 Every approved episode used to draw its carousel twice (the Instagram copy and Facebook's grid copy, with the
 photo match and the per-slide vision look of the quality audit) while the run was being made, although the
 calendar has three carousel slots a week (CAROUSEL_DAYS) and a carousel waits at most CAROUSEL_MAX_AGE_DAYS: most
@@ -58,7 +59,9 @@ CODE = ("src/multi_format.py", "src/typography.py", "src/still_layout.py", "src/
 # Freeze c6 opfb (F2, operator 2026-11-28): a dry run shows everything a real run would post. Its carousel (both
 # copies, the Facebook selection and collage report) is drawn at the end of production by `draw` itself, the slot's
 # own path, into STAGE, and its record says so; nothing is booked, queued, scheduled or posted.
+# rc97 (operator, 2026-12-26: only finished packages to approve): production draws it before its review too.
 REVIEW_MARK = "drawn for review (dry run), not booked"
+REVIEW_MARK_LIVE = "drawn for review, not booked"
 
 
 class CarouselHeld(RuntimeError):
@@ -440,29 +443,31 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     return _write(stage, record)
 
 
-def draw_for_review(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any) -> dict[str, Any] | None:
-    """A dry run's carousel, drawn for the operator's review at the end of production: `draw` (the path a slot and a
+def draw_for_review(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, in_use: Any = None,
+                    dry_run: bool = True) -> dict[str, Any] | None:
+    """A run's carousel, drawn for the operator's review at the end of production: `draw` (the path a slot and a
     preview take, no second implementation: both copies, Facebook's selection of at most FACEBOOK_PHOTOS and its
-    collage report, the audit) into STAGE, its record marked REVIEW_MARK. Nothing is installed into carousel/ (where
-    the publisher posts from), booked, queued or scheduled. None when the run has no carousel plan."""
+    collage report, the audit; `in_use` as `draw`'s) into STAGE, its record marked as drawn for review.
+    Nothing is installed into carousel/ (where the publisher posts from), booked, queued or scheduled. None when the run has no carousel plan."""
     run_dir = Path(run_dir)
     if not planned(run_dir):
         return None
-    record = draw(run_dir, payload, generator, auditor)
-    record["review"] = {"status": REVIEW_MARK, "dry_run": True, "booked": False,
+    record = draw(run_dir, payload, generator, auditor, in_use=in_use)
+    record["review"] = {"status": REVIEW_MARK if dry_run else REVIEW_MARK_LIVE, "dry_run": dry_run, "booked": False,
                         "at": datetime.now(UTC).isoformat()}
     return _write(run_dir / STAGE, record)
 
 
 def review_line(run_dir: Path | str) -> str | None:
-    """What a dry run's review drawing left on disk, for the console: the slides of each copy in STAGE, or why it
+    """What a run's review drawing left on disk, for the console: the slides of each copy in STAGE, or why it
     is held. None when no review drawing exists."""
     record = load(run_dir)
     if not record or not record.get("review"):
         return None
     slides = record.get("slides") or {}
     n_ig, n_fb = len(slides.get("carousel") or []), len(slides.get("carousel_fb") or [])
-    line = (f"carousel {REVIEW_MARK}: {n_ig} Instagram slide(s), {n_fb} Facebook slide(s) in {STAGE}/")
+    mark = record["review"].get("status") or REVIEW_MARK
+    line = (f"carousel {mark}: {n_ig} Instagram slide(s), {n_fb} Facebook slide(s) in {STAGE}/")
     if record.get("held"):
         line += f" (it would be held at its slot: {record['held']})"
     return line

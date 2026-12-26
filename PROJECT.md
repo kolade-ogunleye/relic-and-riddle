@@ -77,6 +77,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
+| `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
 | `src/cadence.py` | One or two Reels a day (rc92): two start by themselves while enough topics are ready, and the weeks of each are compared. |
@@ -191,6 +192,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/ops.py` | Operations & maintenance suite for the Autonomous Meta Content Pipeline. |
 | `src/parallax.py` | Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend. |
 | `src/photo_fitness.py` | Is a photograph fit for the window it is put in? One measure, used by every picker and cropper (design-freeze cycle 5, PHOTO stream). |
+| `src/photo_focus.py` | What counts in a photograph (heads, faces, named parts) and the 9:16 window that keeps it whole. |
 | `src/photo_grade.py` | The photo grade for photo layers drawn inside graphics (QF-86). |
 | `src/photo_hygiene.py` | Deterministic photo hygiene: caption strips printed along a photograph's edge. |
 | `src/photo_orientation.py` | Photos stored turned over are put upright before a run uses them. |

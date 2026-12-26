@@ -184,7 +184,7 @@ def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
     scale = gray.size[0] / im.size[0]
     # Scored on the reduced copy (cheap), in fractions, then cut from the full photo.
     for box in regions(gray.size, aspect, used, gray=gray, min_width=int(min_width * scale),
-                       focus=photo_focus.of(photo), line=line, taken=taken):
+                       focus=photo_focus.of(photo, title=title), line=line, taken=taken):
         out = _save_crop(photo, im, box, out_dir, {})
         if out is None:
             return None

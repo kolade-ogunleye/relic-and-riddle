@@ -502,6 +502,36 @@ def test_the_posting_page_offers_the_preview_while_the_carousel_waits(coord):
     assert offered() == 0
 
 
+def test_a_cancelled_bookings_preview_never_replaces_the_approved_drawing(coord, monkeypatch):
+    """Cancel booking makes the run "simulated" again; an old Preview button must still keep the approved drawing."""
+    from src import carousel_lazy
+    coord.make("r1", TUE - timedelta(days=3))
+    coord.db.record_approval("r1", "01_topic")
+    asked = []
+    monkeypatch.setattr(carousel_lazy, "draw", lambda *a, approved=False, **k: asked.append(approved) or {})
+    coord.db.update_run("r1", "simulated")
+    coord.preview_carousel("r1")                                  # a dry run nobody has approved yet
+    coord.db.update_approval_decision("r1", "approved")
+    coord.db.update_run("r1", "simulated")
+    coord.preview_carousel("r1")
+    assert asked == [False, True]
+
+
+def test_the_preview_leads_back_to_its_episode_after_posting_and_on_an_error(coord):
+    from src.control import carousel_preview_screen
+    coord.make("r1", TUE - timedelta(days=3))
+    coord.db.update_scheduled_post(_carousels(coord, "r1")[0]["id"], "published")
+    back = [{"text": "🗓 Episode", "callback_data": "cpost:r1"}]
+    sent = []
+    carousel_preview_screen(coord.db, "r1", coord.preview_carousel, lambda p, c, b: sent.append(b) or True)
+
+    def gone(run_id):
+        raise ValueError("This run has no run folder.")
+    assert back in sent[0] and back in carousel_preview_screen(coord.db, "r1", gone, None)[1]
+    coord.db.update_run("r1", "pending_approval")                 # an open review has its own way back
+    assert back not in carousel_preview_screen(coord.db, "r1", gone, None)[1]
+
+
 def test_a_run_drawn_before_qf81_still_posts_its_slides(coord, tmp_path, curated_payload):
     run_dir = tmp_path / "old"
     (run_dir / "carousel").mkdir(parents=True)

@@ -8378,12 +8378,13 @@ class PipelineCoordinator:
         if not carousel_lazy.planned(run_dir):
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+            # cancelling its booking leaves an approved run "simulated": the approval itself still says so
+            approved = (self.db.get_approval(run_id) or {}).get("decision") == "approved" or run.get("status") in (
+                "approved", "scheduled", "publishing", "publish_unknown", "published")
             with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
-                    in_use=self._photo_in_use(run_id),
-                    approved=run.get("status") in ("approved", "scheduled", "publishing", "publish_unknown",
-                                                   "published"))
+                    in_use=self._photo_in_use(run_id), approved=approved)
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:

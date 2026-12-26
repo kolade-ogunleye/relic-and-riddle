@@ -3440,23 +3440,24 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
     if preview is None:
         return "🖼 The carousel preview works while the bot or daemon is running.", [[HOME]]
     run_id = db.resolve_run(ref)
+    status = (db.get_run(run_id) or {}).get("status")   # once its review is decided it was opened from its Posting page
+    decided = status not in (None, "pending_approval")
+    episode = [[{"text": "🗓 Episode", "callback_data": f"cpost:{ref}"}]] if decided else []
     try:
         record = preview(run_id)
     except ValueError as e:
-        return "🖼 <b>Carousel preview</b>" + nl * 2 + html.escape(str(e)), [[HOME]]
+        return "🖼 <b>Carousel preview</b>" + nl * 2 + html.escape(str(e)), episode + [[HOME]]
     stage = Path(record["run_dir"]) / STAGE
     slides = (record.get("slides") or {}).get("carousel") or []
     alts = record.get("alts") or {}
     label = html.escape(db.run_label(run_id))
     verdict = carousel_preview_verdict(record)
     found = summary(record, limit=500)
-    booked = ([[{"text": "🗓 Episode", "callback_data": f"cpost:{ref}"}]]   # opened from its Posting page
-              if db.list_scheduled_posts(("waiting",), run_id=run_id) else [])
     if not slides:
         text = f"🖼 <b>Carousel preview</b> · {label}" + nl * 2 + verdict + (nl * 2 + html.escape(found) if found else "")
-        return text, booked + [[HOME]]
+        return text, episode + [[HOME]]
     page = min(int(page_arg), len(slides)) if page_arg.isdigit() else 0
-    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1) + booked
+    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1) + episode
     if page == 0:
         path = stage / SHEET
         caption = (f"🖼 <b>Carousel preview</b> · {label}" + nl + verdict + nl

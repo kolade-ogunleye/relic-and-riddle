@@ -1624,7 +1624,7 @@ _HOOK_SIGNALS = {
                                                          "centuries", "millennia", "millennium"},
 }
 _HOOK_QUESTION = re.compile(r"^(?:how|why|what|who|whom|whose|where|when|which|can|could|did|does|do|is|are|was"
-                            r"|were|would|will|should|has|have|had)\b", re.IGNORECASE)
+                            r"|were|would|will|should|has|have|had|may|might|must)(?:n['’]t)?\b", re.IGNORECASE)
 # Openings that name or introduce before they say anything: never a hook, whatever follows.
 _LABEL_OPENERS = re.compile(
     r"^(?:this\s+is|these\s+are|that\s+is|those\s+are|here(?:'s|’s|\s+is|\s+are)|meet|welcome\s+to|introducing"
@@ -1636,7 +1636,11 @@ _DEMONSTRATIVE_LABEL = re.compile(
     r"^(?:this|these|that|those)\s+(?:[\w'’-]+\s+){0,4}?(?:is|was|are|were|has|had|have|stands|stood|sits|sat"
     r"|lies|lay|remains)\b", re.I)
 # "The X Mechanism is a ...", "Trepanation is the ...": a definition (capitalised name, then is/was a/the).
-_DEFINITION_LABEL = re.compile(r"^(?:The\s+)?(?:[A-Z][\w'’-]*\s+){1,5}(?:is|was|are|were)\s+(?:a|an|the|one)\b")
+# The first word of a sentence is a capital whatever it is: one that places or denies ("Inside was a sealed room",
+# "Nobody was the first") names nothing.
+_DEFINITION_LABEL = re.compile(r"^(?!(?:Inside|Outside|Beneath|Below|Under|Underneath|Above|Behind|Beyond|Nearby|Nobody"
+                               r"|Nothing|None)\s+(?:is|was|are|were)\b)"
+                               r"(?:The\s+)?(?:[A-Z][\w'’-]*\s+){1,5}(?:is|was|are|were)\s+(?:a|an|the|one)\b")
 
 
 def _first_sentence(narration: str) -> str:
@@ -2194,6 +2198,15 @@ def story_problems(pkg: ScriptPackage, topic: Optional[Dict[str, Any]] = None) -
     return place_problems(pkg.narration_script, topic) + told_story_problems(pkg)
 
 
+def is_question(first: str) -> bool:
+    """Whether the sentence is a genuine question: it starts on a question word and ends on its question mark, whatever
+    verb follows. It poses the riddle, so it is never a label (hook_problems): "How was an unknown void found?" was read
+    as a definition ("<capitalised name> was an ...") and a whole run was lost to it (production 2026-12-26). The set
+    phrases of _LABEL_OPENERS ("Did you know", "Have you ever") ask nothing and are refused before this is read."""
+    bare = first.strip().strip("\"'“”‘’()[]¿¡ ")
+    return bare.endswith("?") and _HOOK_QUESTION.match(bare) is not None
+
+
 def hook_signal(first: str) -> str | None:
     """The kind of signal ("number", "contrast", "scale" or "question") the sentence carries within its first
     HOOK_SIGNAL_WITHIN spoken words, or None (the categories above _HOOK_SIGNALS). A question is one that starts on
@@ -2224,8 +2237,8 @@ def hook_problems(narration: str) -> List[str]:
     early_number = any(re.search(r"\d", w) or w.strip(".,;:!?\"'“”‘’").lower() in _NUMBER_WORDS
                        for w in words[:HOOK_NUMBER_WITHIN])
     problems = []
-    if _LABEL_OPENERS.match(first) or (not early_number and (_DEMONSTRATIVE_LABEL.match(first)
-                                                             or _DEFINITION_LABEL.match(first))):
+    if _LABEL_OPENERS.match(first) or (not early_number and not is_question(first)
+                                       and (_DEMONSTRATIVE_LABEL.match(first) or _DEFINITION_LABEL.match(first))):
         problems.append(f"{HOOK_PROBLEM}the first sentence opens on a label ('{head} ...'), not the mystery. Open on "
                         "the impossible fact or the riddle itself: a stark claim with its number or scale up front, "
                         "or a question the opening picture poses; never 'This X was...', 'This is the...', "

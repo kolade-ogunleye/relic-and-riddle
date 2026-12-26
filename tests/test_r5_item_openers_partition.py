@@ -36,7 +36,9 @@ ACTS = {
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
     "upd", "v2.reelset", "v2.timeok", "v2.timeundo",
     # the queue and the run slot
-    "qbump", "qdrop", "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume",
+    "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume", "cpause",
+    # rc93: Make, Next to be made, Take it out and Put it back on a topic's page
+    "v2.make", "v2.front", "v2.out", "v2.back",
     # jobs: Yes, cancel and Keep running answer Cancel job's question
     "jobok", "jobkeep",
     # photos, film, music, covers: a decision on the set or a search that stores what it finds
@@ -54,7 +56,7 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "pickbump", "pickdrop", "postreal", "runstop", "shfind", "upload", "v2.timeat",
+           "postreal", "runstop", "shfind", "upload", "v2.timeat",
            "v2.timetype"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]

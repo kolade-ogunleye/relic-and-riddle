@@ -104,13 +104,10 @@ def test_the_header_counts_with_the_verb_agreeing(needs, expected):
     assert notes().needs_header(needs) == expected
 
 
-def test_the_empty_state_says_what_will_happen_and_has_no_keyboard(db):
-    notes().set_checks(db, True)   # QF-188: All clear only once a condition scan read every condition
+def test_the_empty_state_is_one_line_and_has_no_keyboard(db):
+    notes().set_checks(db, True)   # QF-188: said only once a condition scan read every condition
     text, rows = notes().render(db, now=2_000_000.0)
-    assert text.startswith("🔔 <b>All clear</b>")
-    assert "Nothing needs you, and there is nothing new." in text
-    assert "New items arrive here; the ones that need you ring once." in text
-    assert rows == []
+    assert text == "🔔 Nothing needs you\n\nYou are up to date." and rows == []
 
 
 # ------------------------------------------------------------------ the default view
@@ -121,7 +118,8 @@ def test_needs_you_opens_first_and_info_is_one_line(db, needs, info):
     text, rows = n.render(db, now=2_000_000.0)
     plain = n.plain(text)
     if needs:
-        assert f"ℹ️ {info} info" in plain and "Info 0" not in plain   # beside what needs you, info is one line
+        assert "Info 0" not in plain   # beside what needs you, what can wait is one button
+        assert f"🕘 Can wait ({info})" in [b["text"] for row in rows for b in row]
         assert plain.startswith(f"❌ Needs {needs - 1}\n")              # newest first (design point 2)
         assert f"🔔 {needs} need" in plain
         listed = [ln.split(" ", 2)[2] for ln in plain.splitlines() if re.match(r"\d+\. ❌ Needs", ln)]
@@ -164,15 +162,15 @@ def test_the_default_keyboard_is_the_items_own_the_numbers_and_info(db):
     top = next(i for i in n.open_items(db) if i["title"] == "Needs 1")   # the newest Needs you opens
     assert [b["text"] for b in rows[0]] == ["Dismiss", "Later"]
     assert rows[0][0]["callback_data"] == f"n:{top['id']}:x"
-    assert [b["text"] for b in rows[1]] == ["2"] and rows[1][0]["callback_data"].startswith("n:")
-    assert rows[2] == [{"text": "ℹ️ Info (14)", "callback_data": "np:i1"}]   # Dismiss all info is on the info page
+    assert [b["text"] for b in rows[1]] == ["1"] and rows[1][0]["callback_data"].startswith("n:")
+    assert rows[2] == [{"text": "🕘 Can wait (14)", "callback_data": "np:i1"}]   # Dismiss all info is on the info page
     assert len(rows) == 3
 
 
 def test_needs_you_only_has_no_info_button(db):
     post_many(db, needs=3)
     _, rows = notes().render(db, now=2_000_000.0)
-    assert [b["text"] for b in rows[-1]] == ["2", "3"]
+    assert [b["text"] for b in rows[-1]] == ["1", "2"]
 
 
 def test_an_also_waiting_line_is_its_icon_and_short_name(db):
@@ -182,7 +180,7 @@ def test_an_also_waiting_line_is_its_icon_and_short_name(db):
            "Re-render keeps the script and voiceover.\nA third line stays on the item page.",
            emoji="❌", subject="Göbekli Tepe", now=1_000_000.0)
     text, _ = n.render(db, now=1_000_060.0)
-    assert "\n2. ❌ Göbekli Tepe · failed\n" in text + "\n"   # its subject and kind (L4), one line
+    assert "\n1. ❌ Göbekli Tepe · failed\n" in text + "\n"   # its subject and kind (L4), one line
     assert "voiceover" not in text
 
 
@@ -285,8 +283,8 @@ def test_dismiss_all_info_clears_every_page_keeps_needs_you_and_undoes_for_thirt
     ids = n.dismiss_all_info(db, now=5000.0)
     assert len(ids) == 22 and [i["section"] for i in n.open_items(db)] == ["needs"]
     text, rows = n.render(db, now=5010.0)
-    assert "Dismissed 22 info · Undo" in n.plain(text)
-    assert rows[-1] == [{"text": "↩️ Undo info", "callback_data": f"nundo:{n.bulk_token(ids)}"}]   # QF-200: its batch
+    assert "22 cleared · Undo" in n.plain(text)
+    assert rows[-1] == [{"text": "↩️ Undo", "callback_data": f"nundo:{n.bulk_token(ids)}"}]   # QF-200: its batch
     assert n.undo_dismiss_all(db, now=5020.0) == 22 and len(n.open_items(db)) == 23
     n.dismiss_all_info(db, now=6000.0)
     assert n.undo_dismiss_all(db, now=6031.0) == 0 and len(n.open_items(db)) == 1
@@ -438,10 +436,10 @@ def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkey
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]
     assert "Dismissed" in answers
     tap(bot, "np:i1")
-    assert fake.messages[101]["text"].startswith("ℹ️ <b>9 info</b>")
+    assert fake.messages[101]["text"].startswith("🕘 <b>Can wait</b> · 9")
     info = [i for i in n.open_items(db) if i["section"] == "info"]
     tap(bot, f"nall:{n.info_token(info)}")   # QF-200: the button carries the info it was drawn over
-    assert "Dismissed 9 info · Undo" in fake.messages[101]["text"]
+    assert "9 cleared · Undo" in fake.messages[101]["text"]
     tap(bot, f"nundo:{n.bulk_token([i['id'] for i in info])}")
     assert len(n.open_items(db)) == 9
 
@@ -597,7 +595,8 @@ def test_notices_lists_ninety_days_with_restore_and_alerts_clear(db):
     post_many(db, needs=1, info=2, t0=time.time() - 3600)
     h = make_command_handler(db, lambda: "Mon 13 Oct 07:00", lambda: "")
     text, rows = h("alerts", "clear")
-    assert text.startswith("🗒️ <b>What happened</b>") and "2 info dismissed" in text   # rc92: its name and its lines
+    # rc92: its name and its lines
+    assert text.startswith("🗒️ <b>What happened</b>") and "2 cleared from the pinned card" in text
     lines = [b for row in rows for b in row if b["text"].isdigit()]
     restore = [b for line in lines for row in h("cnotices", line["callback_data"].partition(":")[2])[1] for b in row
                if b["text"].startswith("↩️ Restore")]
@@ -825,7 +824,7 @@ def _raises(error):
     return handler
 
 
-HOME_ROW = [[{"text": "🏠 Dashboard", "callback_data": "cdash:"}]]
+HOME_ROW = [[{"text": "🏠 Home", "callback_data": "cdash:"}]]
 REFUSED = [
     ("Re-render", "rerender:r1", lambda db: {},
      lambda db: (lambda a, b: _outcome("🔁 A run is already in progress; Re-render this one when it has finished.",
@@ -936,11 +935,11 @@ def test_action_buttons_carry_no_emoji_and_screen_buttons_keep_theirs(db):
     n.post(db, n.NEEDS, "fail:r", "Review timed out", "x", now=1.0,
            actions=[{"text": "📨 Resend for review", "callback_data": "resend:4"},
                     {"text": "🗓️ Posting", "callback_data": "cposts:"},
-                    {"text": "✅ It posted", "callback_data": "pubok:4"}])
+                    {"text": "🔁 Re-render", "callback_data": "rerender:4"}])
     item = n.open_items(db)[0]
     n.set_view(db, 1, item["id"], 1, tapped=1.0)
     _, rows = n.render(db, now=2.0)
-    assert [b["text"] for b in rows[0]] == ["Resend for review", "🗓️ Posting", "It posted"]
+    assert [b["text"] for b in rows[0]] == ["Resend for review", "🗓️ Posting", "Re-render"]
 
 
 def test_a_sender_writing_the_item_again_clears_the_not_done_line(db):

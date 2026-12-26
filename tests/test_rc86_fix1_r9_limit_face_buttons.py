@@ -37,7 +37,7 @@ def test_a_blocked_version_s_limit_face_names_only_the_buttons_that_are_there(db
     assert face.count("Approve") == 0                                 # the tip: "Approve it, edit its text, ..."
     # what it names is on the review it goes back to
     assert {"✏️ Edit text", "❌ Reject"} <= set(summary)
-    assert labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
+    assert labels(fake, mid) == [["← Back to the review", "🏠 Home"]]
     assert db.get_approval("blk")["decision"] == "pending"
 
 

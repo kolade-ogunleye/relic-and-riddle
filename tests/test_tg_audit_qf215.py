@@ -9,7 +9,7 @@ import json
 import pytest
 
 from src import card_ledger, config, improve, notifications
-from src.control import dashboard_text_and_buttons, make_command_handler
+from src.control import make_command_handler
 
 BLOCKED = {"status": "fail", "dry_run": True, "checks": [
     {"name": "visual_checks", "status": "fail", "detail": [{"issue": "Beat 2: caption clipped"}]}]}
@@ -84,7 +84,7 @@ def test_the_dashboard_opens_the_runs_card_check_finding(db, tmp_path, finalize)
     _frequent_classes(db, tmp_path)
     _unsafe_approval(db, tmp_path, finalize)
     key = db.run_key("run_47")
-    text, buttons = dashboard_text_and_buttons(db, None, assets_dir=tmp_path)
+    _, buttons = make_command_handler(db, lambda: None, lambda: "")("v2.figures", "")
     button = next(b for row in buttons for b in row if b["callback_data"] == f"chist:{key}")
     assert button["text"] == f"🔎 Card checks #{key}" and len(button["text"]) <= 28
     page, _ = make_command_handler(db, lambda: None, lambda: "")("chist", key)

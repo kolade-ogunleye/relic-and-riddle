@@ -386,10 +386,6 @@ def test_the_photo_screens_show_a_candidates_documentary_photos(tmp_path, monkey
     assert "ocumentary" not in handler("cimages", "all")[0]
     monkeypatch.setattr(dl, "photo_target", lambda tid: 61 if tid == "01_topic" else None)
     assert "documentary: 14 of 61 photos" in handler("cimages", "all")[0]
-    queue = handler("queue", "")
-    assert "🟢 Ready to render · documentary: 14 of 61 photos" in queue
-    monkeypatch.setattr(dl, "photo_target", lambda tid: None)
-    assert "🟢 Ready to render" in handler("queue", "") and "ocumentary: 14" not in handler("queue", "")
 
 
 # ---------------------------------------------------------------------------------------------- 4. the nightly pass

@@ -138,7 +138,8 @@ def test_every_message_the_code_sends_is_in_the_table():
 
 def test_every_row_is_sent_by_somebody():
     sent = set(sent_keys())
-    built = {"short-", "credits-page:"}   # short-<what>:<run> and the credits page's own item
+    # short-<what>:<run>, the credits page's own item, and the disk (rc93: notice_conditions._disk adds its key)
+    built = {"short-", "credits-page:", "cond:disk"}
     unused = [k.key for k in message_table.TABLE if not k.held and k.key not in built and k.key not in sent
               and not any(message_table.find(s) is k for s in sent if s)]
     assert not unused, f"Rows of src/message_table.py nobody sends: {unused}"
@@ -213,12 +214,13 @@ def _rows(db):
 
 
 def test_the_table_decides_not_the_sender(db):
-    assert notes.post(db, notes.INFO, "backups", "A backup is late")["push"]                  # rings, whatever it asked
+    # rings, whatever it asked
+    assert notes.post(db, notes.INFO, "preflight", "A backup is late")["push"]
     assert not notes.post(db, notes.NEEDS, "daily-skipped", "No video today")["push"]         # waits
     assert not notes.post(db, notes.NEEDS, "paused-skip", "Paused")["push"]                   # only noted
     panel = {i["dedupe_key"]: i["section"] for i in notes.open_items(db)}
-    assert panel == {"backups": notes.NEEDS, "daily-skipped": notes.INFO}
-    assert {r["dedupe_key"] for r in notes.recent(db)} == {"backups", "daily-skipped", "paused-skip"}
+    assert panel == {"preflight": notes.NEEDS, "daily-skipped": notes.INFO}
+    assert {r["dedupe_key"] for r in notes.recent(db)} == {"preflight", "daily-skipped", "paused-skip"}
 
 
 def test_a_kind_the_table_does_not_know_is_never_silenced(db, caplog):
@@ -246,10 +248,10 @@ def test_the_same_silent_words_are_one_line(db):
 def test_one_matter_rings_once_and_again_only_when_it_changes(db):
     t = 1_800_000_000.0
     actions = [{"text": "Status", "callback_data": "cstat:"}]
-    first = notes.post(db, notes.NEEDS, "backups", "A backup is late", matter="snapshot", actions=actions, now=t)
-    later = notes.post(db, notes.NEEDS, "backups", "A backup is late", "36 h", matter="snapshot", actions=actions,
+    first = notes.post(db, notes.NEEDS, "preflight", "A backup is late", matter="snapshot", actions=actions, now=t)
+    later = notes.post(db, notes.NEEDS, "preflight", "A backup is late", "36 h", matter="snapshot", actions=actions,
                        now=t + 8 * 3600)
-    more = notes.post(db, notes.NEEDS, "backups", "A backup is late", matter="snapshot, drill", actions=actions,
+    more = notes.post(db, notes.NEEDS, "preflight", "A backup is late", matter="snapshot, drill", actions=actions,
                       now=t + 9 * 3600)
     assert (first["push"], later["push"], more["push"]) == (True, False, True)
     assert first["id"] == later["id"] == more["id"]
@@ -281,18 +283,18 @@ def test_a_day_without_a_video_rings_each_day(db, monkeypatch):
 
 
 def test_what_an_earlier_release_left_open_takes_its_new_place(db):
-    for key, section in (("photos-skipped", notes.NEEDS), ("shipped-changed", notes.NEEDS), ("backups", notes.NEEDS)):
+    for key, section in (("photos-skipped", notes.NEEDS), ("shipped-changed", notes.NEEDS), ("preflight", notes.NEEDS)):
         notes.post(db, section, key, key)
     with db._conn() as conn:   # as rc91 wrote them
         conn.execute("UPDATE notifications SET section = 'needs', push_pending = 1, matter = NULL, state = 'open', "
                      "closed_at = NULL")
     assert notes.apply_table(db) == 2
     opened = {i["dedupe_key"]: i["section"] for i in notes.open_items(db)}
-    assert opened == {"photos-skipped": "info", "backups": "needs"}
-    assert {r["dedupe_key"] for r in notes.recent(db)} == {"photos-skipped", "shipped-changed", "backups"}
+    assert opened == {"photos-skipped": "info", "preflight": "needs"}
+    assert {r["dedupe_key"] for r in notes.recent(db)} == {"photos-skipped", "shipped-changed", "preflight"}
     assert notes.apply_table(db) == 0
     # an item from before kinds had a matter does not ring for it alone
-    assert not notes.post(db, notes.NEEDS, "backups", "A backup is late", matter="snapshot")["push"]
+    assert not notes.post(db, notes.NEEDS, "preflight", "A backup is late", matter="snapshot")["push"]
 
 
 # ------------------------------------------------------------------ LIVE or TEST
@@ -388,15 +390,15 @@ def test_the_pinned_card_leads_with_the_bot_and_the_count(db):
     notes.set_checks(db, True)
     text, _ = notes.render(db, tag="🔴 LIVE")
     assert text.startswith("🔴 LIVE · <b>nothing needs you</b>\n\n")
-    notes.post(db, notes.NEEDS, "backups", "A backup is late", "36 h.", emoji="🗄")
+    notes.post(db, notes.NEEDS, "preflight", "A backup is late", "36 h.", emoji="🗄")
     text, _ = notes.render(db, tag="🔴 LIVE")
     assert text.splitlines()[0] == "🔴 LIVE · <b>1 needs you</b>"
     assert text.splitlines()[2].startswith("🗄 <b>A backup is late</b>")
     assert "🔔" not in text
     notes.post(db, notes.INFO, "daily-skipped", "No video today", "Another run was still going.", emoji="⚠️")
     text, rows = notes.render(db, tag="🧪 TEST")
-    assert "ℹ️ 1 info" in text
-    notes.close_key(db, "backups")
+    assert any(b["text"] == "🕘 Can wait (1)" for row in rows for b in row)
+    notes.close_key(db, "preflight")
     text, rows = notes.render(db, tag="🧪 TEST")   # nothing else on the card: what can wait stands there by name
     assert "<b>Can wait</b>\n⚠️ No video today" in text
     assert any(b["callback_data"] == "np:i1" for row in rows for b in row)
@@ -404,7 +406,7 @@ def test_the_pinned_card_leads_with_the_bot_and_the_count(db):
 
 def test_a_ring_says_which_bot_rings(db, monkeypatch):
     bot, telegram = _bot(db, monkeypatch, LIVE)
-    notes.post(db, notes.NEEDS, "backups", "A backup is late")
+    notes.post(db, notes.NEEDS, "preflight", "A backup is late")
     bot.layout.push(time.time())
     assert telegram.sent[-1][1]["text"] == "🔴 LIVE · 🔔 A backup is late"
 
@@ -464,31 +466,31 @@ def test_a_bot_with_no_daily_run_misses_none(db):
 
 
 def test_nothing_says_all_in_order_while_paused_or_without_a_video(scheduled, monkeypatch):
-    from src import control
+    from src import control, status_page
     notes.set_checks(scheduled, True)
     monkeypatch.setattr(control, "quota_lines", lambda q: [])
     monkeypatch.setattr(time, "time", lambda: NOON)
     for paused in ("true", "false"):
         scheduled.set_setting(control.PAUSED_KEY, paused)
-        status = control.status_text(scheduled, "Fri 09:00")
+        status = status_page.text(scheduled)
         home = control.dashboard_text_and_buttons(scheduled)[0]
         pin = notes.render(scheduled, NOON)[0]
         for text in (status, home, pin):
-            assert "All in order" not in text and "All clear" not in text
+            assert "All in order" not in text and "up to date" not in text
             assert ("aused" if paused == "true" else "No video today") in text
-        assert status.splitlines()[1] == "<b>1 thing needs a look</b>"   # it stands first
+        assert status.splitlines()[2] == "<b>Needs a look</b>"   # it stands first
     _run(scheduled, "r1", "published", made=NOON - 60)
-    status = control.status_text(scheduled, "Fri 09:00").splitlines()
-    assert status[1:3] == ["✅ All in order", "✅ Today: Gol Gumbaz went out"]
-    assert "All clear" in notes.render(scheduled, NOON)[0]
+    status = status_page.text(scheduled).splitlines()
+    assert status[1:4] == ["✅ All in order", "", "✅ Today: Gol Gumbaz went out"]
+    assert "up to date" in notes.render(scheduled, NOON)[0]
 
 
 def test_status_puts_what_is_wrong_first(scheduled, monkeypatch):
-    from src import control
+    from src import control, status_page
     monkeypatch.setattr(control, "quota_lines", lambda q: [])
     notes.post(scheduled, notes.NEEDS, "graph-dates", "The Facebook sign-in ends soon", emoji="⛔")
     notes.post(scheduled, notes.NEEDS, "cond:reviews", "Review ready", emoji="🎬")   # a decision, not a fault
-    lines = control.status_text(scheduled, "Fri 09:00").split("\n\n")[0]
+    lines = status_page.text(scheduled).split("</blockquote>")[0]
     assert "⛔ <b>The Facebook sign-in ends soon</b>" in lines and "Review ready" not in lines
 
 

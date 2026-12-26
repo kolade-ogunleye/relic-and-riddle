@@ -65,7 +65,7 @@ def current(db) -> list[dict[str, Any]]:
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
-                       (_candidate, ("candidate:*",))):
+                       (_candidate, ("candidate:*",)), (_disk, ("disk",))):
         try:
             out += read(db)
         except Exception as err:  # noqa: BLE001 - one condition's failed read never clears or hides the others
@@ -76,6 +76,7 @@ def current(db) -> list[dict[str, Any]]:
 
 def _reviews(db) -> list[dict[str, Any]]:
     e = html.escape
+    from .local_time import show
     out: list[dict[str, Any]] = []
     pending = db.list_pending_approvals()
     if pending:
@@ -86,20 +87,21 @@ def _reviews(db) -> list[dict[str, Any]]:
         from .review_evidence import MADE_BEFORE_NOTE, made_before_release
         # r5: a card an earlier release wrote is named so here, as its card names it
         if len(waiting) == 1:   # its title is the item's subject already: said once (D-01)
-            body = f"Decide by {e(closes_text(first_at))}." if first_at else "It waits for you."
+            body = "" if first_at else "It waits for you."   # its heading says until when
             if made_before_release(db, first.run_id):
-                body += f"\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}."
+                body = f"{body}\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}.".strip()
         else:
-            body = "\n".join(f"{w.number}. {e(db.run_label(w.run_id))}"
+            body = "\n".join(f"• {e(db.run_name_within(w.run_id, 26))}"
+                             + (f" · by {show(w.closes, '%a %H:%M %Z')}" if w.closes else "")
                              + (f" · {MADE_BEFORE_NOTE}" if made_before_release(db, w.run_id) else "") for w in waiting[:3])
             body += f"\nand {len(waiting) - 3} more" if len(waiting) > 3 else ""
-            if first_at:
-                body += "\n⏰ " + (e(review_order.closes_first(db, waiting)) or f"Decide 1 by {e(closes_text(first_at))}") + "."
+            if soonest and soonest.number > 3:   # not among the ones named
+                body += f"\n⏰ {e(review_order.closes_first(db, waiting))}"
         one = len(pending) == 1   # rc-notehead F1: one review is its run's item ("" clears a stored run)
         out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
-                    "title": "Review ready" if one else "Reviews for you",
+                    "title": "Review ready" if one else f"{len(pending)} reviews for you",
                     "matter": sorted(str(p["run_id"]) for p in pending),   # rc92: each review rings once
-                    "subject": db.run_name(first.run_id) if one else str(len(pending)),
+                    "subject": db.run_name(first.run_id) if one else "",
                     "run": first.run_id if one else "", "body": body, "count": len(pending),
                     "alert": "Review ready · " + db.run_name_within(first.run_id, 23),
                     "due": first_at,   # the panel's order: deadline first
@@ -123,6 +125,7 @@ def _accounts(db) -> list[dict[str, Any]]:
     if problems:
         out.append({"key": PREFIX + "accounts", "section": notes.NEEDS, "emoji": "⚠️", "title": "Publishing accounts",
                     "subject": "", "body": "\n".join(f"• {e(p)}" for p in problems), "count": len(problems),
+                    "matter": sorted(str(p) for p in problems),
                     "actions": [{"text": "🔗 Accounts", "callback_data": "caccounts:"}]})
     return out
 
@@ -203,8 +206,8 @@ def _late(db) -> list[dict[str, Any]]:
     for late in control.rerenderable_runs(db) if not active else []:
         if late.get("status") == "rejected":
             continue   # rc92: you did it; History makes it again
-        if notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
-            continue   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
+        if any(notes.has_key(db, key + late["run_id"]) for key in (notes.FAIL_PREFIX, "gate:")):
+            continue   # the run's own message says it (one failure, one item; dismissed stays dismissed)
         if control.version_wait(db, late["run_id"]):
             continue   # rc89: the item that it waits for Wikimedia has the same button
         if control.regeneration_starting(db, late):
@@ -237,6 +240,11 @@ def _queued(db) -> list[dict[str, Any]]:
                     "actions": [{"text": "⏹ Cancel", "callback_data": f"unqueue:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
     return out
+
+
+def _disk(db) -> list[dict[str, Any]]:
+    from . import storage
+    return [{**c, "key": PREFIX + "disk"} for c in storage.condition(db)]
 
 
 def _candidate(db) -> list[dict[str, Any]]:
@@ -361,7 +369,7 @@ def _panel(db) -> bool:
 
 def _reviews_action(db, run_id: str, waiting: int = 1) -> dict[str, str]:
     """Opens the newest review, the one it was drawn for, in one tap (rc93)."""
-    return {"text": "🎬 Open the review" if waiting == 1 else f"🎬 Open the newest of {waiting}",
+    return {"text": "🎬 Open the review" if waiting == 1 else "🎬 Open the newest review",
             "callback_data": f"rvshow:{db.run_key(run_id)}"}
 
 

@@ -100,12 +100,12 @@ def test_qf168_confirm_after_keep_cancels_nothing(db, monkeypatch):
     mid = bot.send_progress_card(run, "Petra")
     key = db.run_key(run)
     deliver(bot, fake, tap(f"pstop:{key}", mid))
-    assert [b["callback_data"] for b in fake.keyboard(mid)[0]] == [f"pkeep:{key}", f"pstopok:{key}"]
+    assert [b["callback_data"] for row in fake.keyboard(mid) for b in row] == [f"pkeep:{key}", f"pstopok:{key}"]
     deliver(bot, fake, tap(f"pkeep:{key}", mid))
     deliver(bot, fake, tap(f"pstopok:{key}", mid))     # the old confirm button, tapped after Keep
     assert calls == [] and db.get_setting("cancel_run:" + run) is None
     assert fake.answers()[-1].startswith("That question has closed; nothing was cancelled")
-    assert fake.keyboard(mid) == [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
+    assert fake.keyboard(mid) == [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{key}"}]]
 
 
 def test_qf168_confirm_after_expiry_cancels_nothing(db, monkeypatch):
@@ -118,7 +118,7 @@ def test_qf168_confirm_after_expiry_cancels_nothing(db, monkeypatch):
     deliver(bot, fake, tap(f"pstop:{key}", mid))
     later = time.time() + tb.STOP_CONFIRM_SECONDS + 1
     monkeypatch.setattr(tb.time, "time", lambda: later)
-    assert bot._progress_buttons(run) == [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
+    assert bot._progress_buttons(run) == [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{key}"}]]
     deliver(bot, fake, tap(f"pstopok:{key}", mid))
     assert calls == [] and db.get_setting("cancel_run:" + run) is None
     assert fake.answers()[-1].startswith("That question has closed")
@@ -145,7 +145,8 @@ def test_qf168_confirmation_survives_another_process_redraw_and_sets_one_request
     key = db.run_key(run)
     deliver(bot, fake, tap(f"pstop:{key}", mid))
     worker, _ = make_bot(db, monkeypatch, fake)          # the render worker's own bot object redraws the panel
-    assert [b["callback_data"] for b in worker._progress_buttons(run)[0]] == [f"pkeep:{key}", f"pstopok:{key}"]
+    rows = worker._progress_buttons(run)
+    assert [b["callback_data"] for row in rows for b in row] == [f"pkeep:{key}", f"pstopok:{key}"]
     deliver(bot, fake, tap(f"pstopok:{key}", mid))
     deliver(bot, fake, tap(f"pstopok:{key}", mid))      # a second tap of the same button
     assert calls == [run] and db.get_setting("cancel_run:" + run) == "requested"

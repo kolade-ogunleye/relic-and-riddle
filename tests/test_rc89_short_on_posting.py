@@ -46,14 +46,11 @@ def episode(db, tmp_path, monkeypatch):
             db.record_publication(self.topic, run_id, "youtube-shorts", status, payload)
 
         def line(self):
-            """Posting's line for the Short, "" when it has none."""
-            text = html.unescape(control.posting_panel(db)[0])
-            lines = [x.strip() for x in text.splitlines()]
-            found = [x for x in lines if x.startswith("▶️ YouTube Short")]
-            assert len(found) <= 1
-            if found:   # beside its Reel, before the rest
-                assert lines[lines.index(found[0]) - 1].startswith("🎬 Reel"), text
-            return found[0] if found else ""
+            """What the pages say of the Short beside its Reel (posting_view.short_state), "" for nothing."""
+            control.posting_panel(db)   # and Posting is drawn with it
+            post = next((p for p in db.list_scheduled_posts(("pending", "published")) if p["id"] == reel), None)
+            found = post and posting_view.short_state(db, run_id, post)
+            return f"▶️ YouTube Short {found[0]} {found[1]}" if found else ""
 
         def card(self):
             text, rows = control.posting_episode(db, run_id)
@@ -67,8 +64,8 @@ def episode(db, tmp_path, monkeypatch):
 def test_it_goes_with_a_booked_reel_and_is_not_counted_as_a_post_of_its_own(episode, db):
     assert episode.line() == "▶️ YouTube Short 🗓 goes with the Reel"
     assert "YouTube Short: goes with the Reel" in episode.card()[0]
-    head = control.posting_panel(db)[0].splitlines()[1]
-    assert "still to post: 1 Reel" in head and "Short" not in head
+    text = html.unescape(control.posting_panel(db)[0])
+    assert "1 episode still to go out" in text and "Reel and Short" in text and text.count("Short") == 1
 
 
 def test_no_line_where_no_short_goes(episode, db, monkeypatch):
@@ -195,7 +192,7 @@ def test_a_full_page_of_long_reasons_fits_one_telegram_message(db, monkeypatch):
             db.update_scheduled_post(post if isinstance(post, int) else post["id"], "published", detail={})
         db.record_publication(tid, run, "youtube-shorts", "failed", {"said": "youtube: " + "refused as it is " * 20})
     text = control.posting_panel(db)[0]
-    assert text.count("YouTube Short ❌") == control.LIST_PAGE
+    assert text.count("❌ YouTube Short") == control.LIST_PAGE
     assert len(re.sub(r"<[^>]+>", "", text).encode("utf-16-le")) // 2 < 4096
 
 
@@ -228,7 +225,7 @@ def test_not_there_shows_the_sending_card_before_anything_is_asked_or_sent(db, m
     card, gets, posts = seen[0]
     assert card["text"].startswith("📤 <b>Sending the YouTube Short</b>") and (gets, posts) == (0, 0)
     assert "📤 Not there, post it" not in _labels(card) and "shnot:" not in card["reply_markup"]
-    assert "🏠 Dashboard" in _labels(card)
+    assert "🏠 Home" in _labels(card)
     assert "YouTube Short posted by Upload-Post's retry" in fake.messages[dash]["text"]   # then its answer, in place
     assert [p[0] for p in api.posts] == ["retry"] and api.posts[0][1] == FIRST
 

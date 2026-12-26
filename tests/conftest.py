@@ -224,6 +224,14 @@ def review_card_stands_still(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def pages_stand_still(monkeypatch):
+    """rc93: a test taps a page the moment it is drawn; in production a tap that starts a run or posts counts only on a
+    page that has stood still for 1.5 seconds. tests/test_rc93_look.py puts the rule back."""
+    from src import telegram_ui
+    monkeypatch.setattr(telegram_ui, "START_STILL_SECONDS", float("-inf"))
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default settings, whatever the developer's .env says."""
     from src import config
@@ -232,6 +240,8 @@ def default_licences(monkeypatch):
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
     monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", False)   # QF-83's FOLLOW: its own tests turn it on
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)   # UI-01's clean chat: the test_ui01* tests turn it on
+    from src import storage
+    monkeypatch.setattr(storage, "_measured", lambda: (200.0, 1000.0))   # rc93: not this computer's own disk
     monkeypatch.setattr(config, "SCENE_PLAN_RETRY_SECONDS", 0.0)
     monkeypatch.setattr(config, "PICTURE_CHECK_RETRY_SECONDS", 0.0)
     # Nor the deployment's model and dry-run choices: production's FREE_TIER_HEAVY=false and

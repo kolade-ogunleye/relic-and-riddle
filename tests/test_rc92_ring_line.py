@@ -73,7 +73,7 @@ def test_opened_from_home_or_typed(rig):
     assert rig.lines()                                                  # another page
     rig.tap("qrefresh:")
     assert rig.lines() == []
-    rig.ring("backups", "A backup is late", "", actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
+    rig.ring("preflight", "A backup is late", "", actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
     assert rig.lines()
     rig.bot._typed_panel("cstat:")
     rig.tick()

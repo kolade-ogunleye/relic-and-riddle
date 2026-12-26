@@ -289,9 +289,9 @@ def test_qf173_the_render_button_starts_exactly_the_topic_it_names(db, monkeypat
     h = _render_handler(db, started)
     text, buttons = control.dashboard_text_and_buttons(db)
     nxt = db.get_next_topic()
-    serial = next(i for i, t in enumerate(db.list_all_topics(), 1) if t["id"] == nxt["id"])
     render = next(b for row in buttons for b in row if b["callback_data"].startswith("qrender:"))
-    assert render["text"] == f"⚡ Render #{serial} now" and f"Next up: <b>{serial}. {nxt['title']}</b>" in text
+    from src.queue_page import on_button
+    assert render["text"] == f"🎬 Try {on_button(nxt, 17)} now"
     h(*render["callback_data"].split(":", 1))
     assert started == [["--topic-id", nxt["id"]]]
 

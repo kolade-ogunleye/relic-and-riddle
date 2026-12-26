@@ -56,7 +56,7 @@ def test_regenerate_at_the_limit_says_so_and_goes_back_to_the_review(db, tmp_pat
     bot, fake, mid, key = _review(db, tmp_path, monkeypatch, "lim", LIMIT)
     assert tap(bot, f"rvg:{key}", mid) is None
     assert caption(fake, mid).endswith(FACE), caption(fake, mid)
-    assert labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
+    assert labels(fake, mid) == [["← Back to the review", "🏠 Home"]]
     assert answers(fake)[-1] == "No more new versions"
     _nothing_was_decided(db, bot, fake, "lim")
     tap(bot, f"rvk:{key}", mid)
@@ -89,7 +89,7 @@ def test_a_reason_step_drawn_before_the_limit_decides_nothing(db, tmp_path, monk
     _reason_step_from_before(bot, db, "old", mid, key)
     action, _, arg = choice.partition(":")
     assert tap(bot, f"{action}:{key}" + (f":{arg}" if arg else ""), mid) is None
-    assert caption(fake, mid).endswith(FACE) and labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
+    assert caption(fake, mid).endswith(FACE) and labels(fake, mid) == [["← Back to the review", "🏠 Home"]]
     _nothing_was_decided(db, bot, fake, "old")
 
 
@@ -160,7 +160,7 @@ def _clean_bot(db, monkeypatch):
 
 @pytest.mark.parametrize("topic_status, then", [
     (None, "Render the topic again from the queue for a fresh start."),
-    ("rejected", "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start.")],
+    ("rejected", "Its topic is set aside: restore it from the queue's “Set aside” list for a fresh start.")],
     ids=["after-a-decision", "make-again-on-a-rejected-run"])
 def test_the_worker_s_refusal_is_a_needs_you_item_that_rings(db, monkeypatch, topic_status, then):
     """`run --regenerate-from` at the limit (launched after a decision, by Make again on a rejected run and by Make
@@ -220,7 +220,7 @@ def test_a_cycle_at_the_limit_tells_the_operator_that_its_topic_was_set_aside(db
     assert kw["section"] == "needs" and kw["group"] == "needs" and kw["run"] == "run_01_topic_1"
     assert kw["actions"] == [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
     assert "Regeneration limit reached" in text
-    assert "Its topic is set aside: restore it from the queue's “Can be restored” list" in text   # the screen's title
+    assert "Its topic is set aside: restore it from the queue's “Set aside” list" in text   # the screen's title
 
 
 def test_one_limit_is_read_by_the_review_and_by_the_makers():

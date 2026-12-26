@@ -43,8 +43,7 @@ def test_the_dashboard_counts_a_booking_being_posted(db, tmp_path):
     run_id = _published_run(db, tmp_path)
     _carousel(db, run_id, "posting", tmp_path)
     text, _ = dashboard_text_and_buttons(db, assets_dir=tmp_path)
-    line = next(ln for ln in text.splitlines() if ln.startswith("🗓 Posting:"))
-    assert "1 carousel" in line and "nothing waiting" not in line
+    assert "is going out now" in text and "Nothing is posted from here" not in text
 
 
 def test_a_typed_retry_of_a_booking_being_posted_says_it_is_busy(db, tmp_path):

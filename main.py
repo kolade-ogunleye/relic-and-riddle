@@ -542,7 +542,7 @@ class PipelineCoordinator:
                 from src.telegram_images import topic_ref
                 answer(said, [[{"text": "🖼 Its pictures", "callback_data": f"v2.pics:{topic_ref(topic['id'])}"}],
                               [{"text": "📋 Queue", "callback_data": "qrefresh:"},
-                               {"text": "🏠 Dashboard", "callback_data": "cdash:"}]], PROCESS_STARTED)
+                               {"text": "🏠 Home", "callback_data": "cdash:"}]], PROCESS_STARTED)
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
         return {"status": "not_ready", "topic_id": topic["id"], "reason": reason}
@@ -10470,7 +10470,7 @@ def _other_holders(db, run_id: str) -> list[str]:
 
 def _fresh_start_words(db, run_id: str) -> str:
     """The fresh start that works for the topic of `run_id` as it stands, as Queue shows it (rc86 fix round 3, O2:
-    every topic not set aside was told to render again from the queue): still queued, under "Can be restored"
+    every topic not set aside was told to render again from the queue): still queued, under "Set aside"
     (set aside, published, archived, or marked in production with its last run over: control.stale_topics), or held
     by a run of it, with what it waits for, or by this approved or booked video itself when no other run of it holds
     it (fix rounds 4-5: then it waits for nothing else, and nothing is promised)."""
@@ -10481,9 +10481,9 @@ def _fresh_start_words(db, run_id: str) -> str:
     if status == "queued":
         return "Render the topic again from the queue for a fresh start."
     if status in SET_ASIDE_STATUSES:
-        return "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
+        return "Its topic is set aside: restore it from the queue's “Set aside” list for a fresh start."
     if status in RESTORABLE_STATUSES or (status == "in_production" and topic.get("id") in stale_topics(db)):
-        return "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."
+        return "Its topic is in the queue's “Set aside” list: restore it from there for a fresh start."
     if status in _TOPIC_WAITS_FOR:
         waits = _TOPIC_WAITS_FOR[status]
         if status in _HELD_BY_A_FINISHED_RUN:
@@ -11631,7 +11631,9 @@ def main(argv=None) -> int:
             from src.control import startup_dashboard_card, when_pools_counted
             # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card
             # is built again by this builder (its started line kept) once they are
-            bot.startup_card = lambda: startup_dashboard_card(db, mode="bot", assets_dir=config.ASSETS_DIR)
+            began = time.time()   # the start itself: Home is built again and must not move it
+            bot.startup_card = lambda: startup_dashboard_card(
+                db, mode="bot", assets_dir=config.ASSETS_DIR, began=began)
             when_pools_counted(getattr(bot, "pools_counted", None))
             card_text, card_buttons = bot.startup_card()
             bot.warm_up()
@@ -12430,8 +12432,12 @@ def main(argv=None) -> int:
         try:
             from src.control import startup_dashboard_card, when_pools_counted
 
+            began = time.time()   # the start itself: Home is built again and must not move it
+
             def startup_card():
-                card_text, card_buttons = startup_dashboard_card(coordinator.db, mode="daemon", time_str=args.time, timezone_str=TIMEZONE, assets_dir=config.ASSETS_DIR)
+                card_text, card_buttons = startup_dashboard_card(
+                    coordinator.db, mode="daemon", time_str=args.time, timezone_str=TIMEZONE,
+                    assets_dir=config.ASSETS_DIR, began=began)
                 if args.dry_run:
                     card_text = card_text.replace("\n\n", "\n\n🧪 <b>Validation mode</b>: runs, reviews and approvals work, but nothing is posted.\n\n", 1)
                 if release_note:  # the chat was just cleared: the release leads the panel (one panel, not two)

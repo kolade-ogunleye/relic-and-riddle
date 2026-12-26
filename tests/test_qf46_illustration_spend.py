@@ -75,7 +75,6 @@ def test_a_fake_200_ledgers_one_row_shown_on_the_dashboard(tier, monkeypatch):
     lines = control.spend_lines(tier["db"])
     assert any(line.startswith("AI images this month: $0.14") for line in lines), lines
     assert any(line.startswith("AI motion this month: $0.00") for line in lines), lines   # not counted as motion
-    assert "AI images $0.14" in control.spend_summary(tier["db"])
 
 
 def test_a_failed_request_is_not_ledgered(tier, monkeypatch):

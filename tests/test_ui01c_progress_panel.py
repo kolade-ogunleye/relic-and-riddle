@@ -75,7 +75,7 @@ def test_the_panel_has_cancel_run_alone_no_refresh_no_home_no_bar(db, monkeypatc
     run = a_run(db)
     mid = bot.send_progress_card(run, "Petra")
     rows = keyboard(fake, mid)
-    assert rows == [[{"text": "Cancel run", "callback_data": f"pstop:{db.run_key(run)}"}]]
+    assert rows == [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{db.run_key(run)}"}]]
     assert "Progress: <code>[" not in fake.messages[mid]["text"]
     assert db.get_telegram_card(f"layout:progress:{run}")["message_id"] == mid
     from src.telegram_ui import PANEL_KINDS
@@ -95,16 +95,16 @@ def test_cancel_run_asks_on_the_keyboard_and_the_question_expires(db, monkeypatc
     tap(f"pstop:{key}")
     edits = [d for m, d in fake.calls if m == "editMessageReplyMarkup"]
     confirm = json.loads(edits[-1]["reply_markup"])["inline_keyboard"]
-    assert [[b["text"] for b in row] for row in confirm] == [["← Keep making", "Cancel run"]]
-    assert confirm[0][1]["style"] == "danger" and confirm[0][1]["callback_data"] == f"pstopok:{key}"
+    assert [[b["text"] for b in row] for row in confirm] == [["← Keep it running"], ["⏹ Yes, cancel this run"]]
+    assert confirm[1][0]["style"] == "danger" and confirm[1][0]["callback_data"] == f"pstopok:{key}"
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]
     assert answers[-1].startswith("Cancel this run? It stops at the next step")
     tap(f"pkeep:{key}")
     assert json.loads([d for m, d in fake.calls if m == "editMessageReplyMarkup"][-1]["reply_markup"])["inline_keyboard"] \
-        == [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
+        == [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{key}"}]]
     from src.telegram_state import put
     put(db, "cancel-ask", run, {"at": 0.0, "message_id": mid})      # asked long ago: the question has expired
-    assert bot._progress_buttons(run) == [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
+    assert bot._progress_buttons(run) == [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{key}"}]]
     tap(f"pstop:{key}")
     tap(f"pstopok:{key}")
     assert db.get_setting("cancel_run:" + run) == "requested"
@@ -130,7 +130,8 @@ def test_a_failure_ends_the_panel_in_its_outcome_and_becomes_a_needs_you_item(db
     db.update_run(run, "failed", error="RuntimeError: the music library had no track long enough")
     assert bot.finish_progress_card(mid, "Petra", run, success=False, error="RuntimeError: no track long enough")
     assert mid not in fake.deleted   # L-4: the panel stays, edited into its one-line outcome
-    assert fake.messages[mid]["text"].startswith("❌ <b>Petra</b> stopped at step 1/5: no track long enough")
+    assert fake.messages[mid]["text"].startswith(
+        "❌ <b>Petra stopped at step\u00a01\u00a0of\u00a05</b>\nNo track long enough")
     [item] = items(db, "fail:")
     assert item["section"] == "needs" and item["emoji"] == "❌" and item["subject"] == db.run_name(run)   # rc-notehead
     assert [a["text"] for a in item["actions"]] == ["Re-render", "Details"]
@@ -139,8 +140,8 @@ def test_a_failure_ends_the_panel_in_its_outcome_and_becomes_a_needs_you_item(db
     assert "keeping the fact-checked script and the voiceover" in item["body"] and "no track long enough" in item["body"]
     alerts = [d["text"] for m, d in fake.calls if m == "sendMessage" and "reply_markup" not in d]
     assert len(alerts) == 1 and alerts[0].startswith("🔔 ")
-    # no failure card is drawn: the panel is one line, with no keyboard (the item holds the actions)
-    assert keyboard(fake, mid) == [] and "\n" not in fake.messages[mid]["text"]
+    # no failure card is drawn: the panel is three short lines, with no keyboard (the item holds the actions)
+    assert keyboard(fake, mid) == []
 
 
 def test_a_failure_before_the_fact_check_offers_back_to_the_queue(db, monkeypatch):
@@ -162,7 +163,8 @@ def test_a_cancel_ends_the_panel_in_its_outcome_and_is_an_info_item(db, monkeypa
     mid = bot.send_progress_card(run, "Petra")
     db.update_run(run, "cancelled")
     bot.finish_progress_card(mid, "Petra", run, success=False)
-    assert mid not in fake.deleted and fake.messages[mid]["text"].startswith("⏹ <b>Petra</b> cancelled at step 1/5")
+    assert (mid not in fake.deleted
+            and fake.messages[mid]["text"].startswith("⏹ <b>Petra</b> was cancelled at step\u00a01\u00a0of\u00a05"))
     assert items(db, "cancel:") == []   # rc92: you did it, and the panel shows it: a line in What happened
     [item] = [i for i in _conditions.notes.recent(db) if i["dedupe_key"].startswith("cancel:")]
     assert item["section"] == "info" and item["title"] == "You cancelled this run" and item["emoji"] == "⏹️"

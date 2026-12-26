@@ -339,7 +339,7 @@ def test_s1_4_digest_and_dashboard_read_damaged_timings(db, tmp_path, monkeypatc
     assert [r["stage"] for r in rows] == ["voice"] and damaged == 2
     bot, wire, _, handle = _bot(db, monkeypatch, tmp_path / "assets", tmp_path)
     wire.messages[42] = {"text": "x"}
-    _tap(bot, handle, 42, "cdash:")
+    _tap(bot, handle, 42, "v2.figures:")
     assert "Timing data unreadable" in wire.messages[42]["text"]
 
 
@@ -405,7 +405,7 @@ def test_s2_1_status_and_episode_name_an_unreadable_time(db, tmp_path):
     status = control.status_text(db, None, None)
     assert "time unreadable" in status
     text, _ = posting_episode(db, "booked")
-    assert "Slot: time unreadable" in text
+    assert "Goes out: time unreadable" in text
 
 
 def test_s2_1_a_maximum_year_reel_does_not_overflow_the_carousel_forecast(db, tmp_path):

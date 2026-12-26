@@ -75,7 +75,7 @@ operations; numeric `/music N` still opens that pending track. `/queue all` and
 
 `/start` (Telegram's own) still opens Dashboard. Historical decision/navigation callbacks remain
 for existing cards: removing their implementation would strand pending reviews.
-They are not all separate slash commands in autocomplete. `/ideas` and Dashboard → Queue → Ideas
+They are not all separate slash commands in autocomplete. `/ideas` and Home → Queue → Ideas
 (rc93) add every idea that passed all checks in one tap, with Undo for 10 minutes; `/ideas research`
 looks for new ones, `/ideas waiting` shows those only you can decide on. Ideas are proven from
 22:15 and again in the nightly pass, never into the daily run (`src/idea_pool.py`): at least 6 facts from 2 sources (Wikipedia at most one of them), a second

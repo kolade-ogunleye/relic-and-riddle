@@ -58,7 +58,7 @@ def test_progress_does_not_offer_a_back_to_progress(db, monkeypatch):
     tap("cdash:", dash, back.handler)
     tap("cprog:", dash, lambda action, args: "⏳ <b>Progress</b>\nStep 2 of 5")
     assert fake.messages[dash]["text"].startswith("⏳ <b>Progress</b>")
-    assert _buttons(fake, dash) == [("🏠 Dashboard", "cdash:")]         # base: "← Progress" (cprog:) beside it
+    assert _buttons(fake, dash) == [("🏠 Home", "cdash:")]         # base: "← Progress" (cprog:) beside it
 
 
 def test_a_job_started_from_its_own_card_does_not_offer_a_back_to_itself(db, monkeypatch):

@@ -252,7 +252,7 @@ def test_a_run_by_name_a_review_a_booking_and_a_post_never_ask_the_gate(world, m
     assert made == [A]
     asks = {p.name for p in Path(ti.__file__).parent.glob("*.py") if "topic_intake" in p.read_text(encoding="utf-8")}
     assert asks == {"topic_engine.py", "control.py", "asset_pipeline.py", "cadence.py", "idea_pool.py",
-                    "ideas.py"}   # rc93: an idea is no topic yet; its gate asks the same picture rule
+                    "ideas.py", "queue_page.py"}   # rc93: an idea is no topic yet; its gate asks the same picture rule
     source = Path(main.__file__).read_text(encoding="utf-8")
     users = {source[:i].rsplit("\n    def ", 1)[1].split("(")[0] if source[:i].rfind("\n    def ") > source[:i].rfind(
         "\ndef ") else source[:i].rsplit("\ndef ", 1)[1].split("(")[0]
@@ -531,10 +531,9 @@ def test_queue_shows_the_two_lists_each_waiting_topic_with_its_reason(world):
     world.facts(B)
     world.pictures(C, 2)
     text, _ = _queue(world.db, world.assets)
-    assert "📋 <b>Queue</b> · 1 ready · 2 waiting" in text and "🎯 <b>Next:</b> 2. Topic 2" in text
-    assert "<b>Waiting</b> · 2" in text and "Wikipedia only" in text
-    assert "3. Topic 3\n    <i>⏳ Has 2, needs at least 9 usable pictures</i>" in text
-    assert "1. Topic 1\n    <i>⏳ Pictures not looked for yet</i>" in text
+    assert "<b>1 topic is ready</b>, 2 wait: 2 for pictures" in text and "2. Topic 2 · 🟢 ready" in text
+    assert "3. Topic 3 · pictures 2 of 9" in text
+    assert "1. Topic 1 · no pictures yet" in text
 
 
 def _panel(db):

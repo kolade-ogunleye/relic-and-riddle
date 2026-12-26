@@ -265,19 +265,20 @@ def test_research_tap_while_research_runs_is_explained_not_failed(db, monkeypatc
     assert started == [1]
 
 
-def test_queue_buttons_pair_render_with_refresh_and_keep_pages_together(db, monkeypatch):
-    monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
+def test_the_queues_rows_are_the_numbers_the_pages_and_the_render(db, monkeypatch):
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 30)]
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[4])
     monkeypatch.setattr(db, "ranked_topics", lambda **k: [topics[4], *topics[:4], *topics[5:]])
-    # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
     monkeypatch.setattr(control, "render_offer", lambda db_, assets_dir=None: (topics[4], False))
-    text, rows = make_command_handler(db, lambda: None, lambda: "")("qpage", "2")
+    h = make_command_handler(db, lambda: None, lambda: "")
+    text, rows = h("qrefresh", "")
     data = [[b["callback_data"].partition(":")[0] for b in row] for row in rows]
-    assert data[0] == ["qrender", "qrefresh"] and data[1] == ["qdoc"] and data[2] == ["qbump", "qdrop"]
-    assert data[3] == ["qpage"] * 4 and data[-1] == ["cdash"]          # ⏮ ◀ ▶ ⏭ on one row
-    assert format_responsive_keyboard(rows)[3] == rows[3]
+    assert data[0] == data[1] == ["v2.topic"] * 4 and data[-3] == ["qrender"] and data[-1] == ["cdash"]
+    text, rows = h("qpage", "2")
+    data = [[b["callback_data"].partition(":")[0] for b in row] for row in rows]
+    assert data[2] == ["qpage"] * 3                                      # ⏮ ◀ ▶ on one row
+    assert format_responsive_keyboard(rows)[2] == rows[2]
 
 
 def test_fixed_issue_files_close_their_issues_and_status_says_so(db, monkeypatch, tmp_path):
@@ -329,22 +330,6 @@ def test_counting_questions_are_answered_exactly_without_a_model(db, monkeypatch
     assert "1 approved · 1 waiting for review" in out and "Reviews" not in out and "studio's records" in out
     assert not probe.about_production("how many music tracks are approved?")
     assert probe.about_production("why did the last run fail?")
-
-
-@pytest.mark.parametrize("command,first", [("pickbump", "2"), ("pickdrop", "1")])
-def test_bump_and_drop_pickers_page_through_full_titles(db, monkeypatch, command, first):
-    long = "Camp Century: The Nuclear City Under the Greenland Ice Sheet"
-    topics = [{"id": f"t{i}", "title": long if i == 2 else f"Topic {i}", "status": "queued"} for i in range(1, 21)]
-    monkeypatch.setattr(db, "list_all_topics", lambda: topics)
-    monkeypatch.setattr(db, "get_next_topic", lambda: topics[0])     # #1 is next: Bump leaves it out (by rank)
-    h = make_command_handler(db, lambda: None, lambda: "")
-    text, rows = h(command, "0")
-    assert long in text and rows[0][0]["text"] == first                        # full title in the text, numbers below
-    assert [b["text"] for b in rows[2]] == ["▶", "⏭"] and rows[-1][0]["callback_data"] == "cdash:"
-    text, rows = h(command, rows[2][1]["callback_data"].partition(":")[2])     # last page
-    assert "Topic 20" in text and [b["text"] for b in rows[1]] == ["⏮", "◀"] or [b["text"] for b in rows[0]]
-    verb = "qbump" if command == "pickbump" else "qdrop"
-    assert all(b["callback_data"].startswith(verb + ":") for row in rows[:1] for b in row)
 
 
 def test_typed_propose_shows_the_research_not_an_empty_completed(db):
@@ -487,11 +472,7 @@ def test_a_started_render_shows_progress_not_render_again(db, monkeypatch):
     text, rows = h("qrender", "#2")
     data = [b["callback_data"] for row in rows for b in row]
     assert "cprog:" in data and not any(d.startswith("qrender:") for d in data)
-    assert "qdrop:t2" not in data                     # never the topic being made
-    # Drop on the topic production makes after it; Bump on the one after that (bumping the next one changes
-    # nothing: batch 2026-12-09, which replaced "Drop pairs with Bump on the topic after it")
-    assert "qdrop:t3" in data and "qbump:t1" in data
-    assert "🔄 In production" in text and "⏳ Rendering #2 · progress" in [b["text"] for row in rows for b in row]
+    assert "2. Topic 2 · being made" in text and "⏳ Show the progress" in [b["text"] for row in rows for b in row]
 
 
 def test_another_busy_run_is_not_mistaken_for_the_tapped_topic(db, monkeypatch):
@@ -501,7 +482,7 @@ def test_another_busy_run_is_not_mistaken_for_the_tapped_topic(db, monkeypatch):
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[1])
     h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: "A run is already in progress.")
     text, rows = h("qrender", "#2")
-    assert "⏳ Rendering #1 · progress" in [b["text"] for row in rows for b in row]
+    assert "<b>Topic 1</b> is being made" in text and "⏳ Show the progress" in [b["text"] for row in rows for b in row]
 
 
 def test_a_second_render_tap_on_another_page_still_shows_the_run_in_progress(db, monkeypatch):
@@ -515,4 +496,4 @@ def test_a_second_render_tap_on_another_page_still_shows_the_run_in_progress(db,
     h("qrender", "#2")
     text, rows = h("qrender", "#2")  # the second tap
     labels = [b["text"] for row in rows for b in row]
-    assert "⏳ Rendering #2 · progress" in labels and not any(l.startswith("⚡ Render") for l in labels)
+    assert "⏳ Show the progress" in labels and not any(l.startswith("🎬 ") for l in labels)

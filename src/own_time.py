@@ -772,7 +772,8 @@ def book(db: Any, target: dict[str, Any], when: str, token: str, promote: Callab
 def answer(db: Any, command: str, args: str, actions: dict[str, Any], now: datetime | None = None) -> tuple[str, Rows]:
     """The buttons of an own time (v2.time, v2.timetype, v2.timeat, v2.timeok, v2.timeundo), and typed words
     (v2.timeat)."""
-    from .posting_view import booking_revision, posting_episode, posting_panel
+    from .posting_page import panel as posting_panel
+    from .posting_view import booking_revision, posting_episode
     now = now or datetime.now(UTC)
     ref, _, rest = args.strip().partition(":")
     target, said = _target(db, ref), f"🕐 {CHANGED}"

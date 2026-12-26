@@ -59,7 +59,7 @@ def _startup_home(db, tmp_path, monkeypatch):
     deliver(bot, db, *a_review(db, tmp_path, monkeypatch, "run_nazca"), "run_nazca", open_=False)
     bot.layout.tick(force=True)
     dash = bot._current_panel(dash)
-    assert "🎬 Open the newest (2)" in [b["text"] for row in _rows(fake, dash) for b in row]
+    assert "🎬 Open the newest review" in [b["text"] for row in _rows(fake, dash) for b in row]
     return bot, fake, dash, timed_out
 
 

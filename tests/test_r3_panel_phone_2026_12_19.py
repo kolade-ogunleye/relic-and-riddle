@@ -85,8 +85,7 @@ def test_phone_render_of_the_production_panel_fits_one_screen(db):
     assert phone_height(text, rows) <= 30, (phone_height(text, rows), text)
     assert all(n.tg_len(ln) <= n.LIST_LINE for ln in also_waiting(text))
     plain = n.plain(text)
-    assert "Also waiting" in plain and "ℹ️ 10 info" in plain
-    assert plain.index("ℹ️ 10 info") > plain.index("Also waiting")   # folded under the list, never between
+    assert "Also waiting" in plain and any(b["text"] == "🕘 Can wait (10)" for b in rows[-1])   # folded into one button
     for _, _, _, _, body in INFO:
         assert body not in plain
     assert all(len(b["text"]) <= 28 and len(b["callback_data"].encode()) <= 64 for row in rows for b in row)
@@ -101,10 +100,10 @@ def test_p1_header_counts_need_you_items_as_the_push_alert_does_and_no_position(
     text, _ = render(db)
     assert lines_of(text)[1] == "🔔 6 need you" and n.needs_count(db, NOW) == 6
     bot, _ = make_bot(db, monkeypatch)
-    tap(bot, f"n:{ids['fail:run_hal']}")   # number 4
+    tap(bot, f"n:{ids['fail:run_hal']}")   # number 3
     text, _ = render(db, time.time())
     assert lines_of(text)[1] == "🔔 6 need you" and " of " not in lines_of(text)[1]
-    assert "4." not in " ".join(ln.split(" ")[0] for ln in also_waiting(text))
+    assert "Hal Saflieni" not in " ".join(also_waiting(text))   # the open entry is not listed
     n.post(db, n.NEEDS, "fail:hal2", "Test run failed", "x", subject="Hal Saflieni Hypogeum", now=T0 + 900)
     text, _ = render(db, time.time())
     assert lines_of(text)[1] == "🔔 7 need you" and n.needs_count(db, NOW) == 7   # a group counts its items
@@ -149,10 +148,10 @@ def test_p3_also_waiting_one_line_each_numbered_with_number_buttons(db, monkeypa
     ids = post_all(db)
     text, rows = render(db)
     lines = also_waiting(text)
-    assert [ln.split(".")[0] for ln in lines] == ["2", "3", "4", "5", "6"]
+    assert [ln.split(".")[0] for ln in lines] == ["1", "2", "3", "4", "5"]
     assert all(n.tg_len(ln) <= 32 for ln in lines)
-    assert "5. ❌ Colossi of Memnon · failed" in lines                       # its kind word, when it fits (L4)
-    numbers = next(row for row in rows if [b["text"] for b in row] == ["2", "3", "4", "5", "6"])
+    assert "4. ❌ Colossi of Memnon · failed" in lines                       # its kind word, when it fits (L4)
+    numbers = next(row for row in rows if [b["text"] for b in row] == ["1", "2", "3", "4", "5"])
     assert numbers[2]["callback_data"] == f"n:{ids['fail:run_hal']}"
     assert not any(b["text"] in ("◀", "▶") for row in rows for b in row)   # 6 entries: no arrows
     bot, fake = make_bot(db, monkeypatch)
@@ -162,7 +161,7 @@ def test_p3_also_waiting_one_line_each_numbered_with_number_buttons(db, monkeypa
     assert len(fake.sends()) == sent                                       # the same message, edited
     text, _ = render(db, time.time())
     assert n.plain(text).startswith("❌ Run failed · Hal Saflieni Hypogeum")
-    assert [ln.split(".")[0] for ln in also_waiting(text)] == ["1", "2", "3", "5", "6"]
+    assert [ln.split(".")[0] for ln in also_waiting(text)] == ["1", "2", "3", "4", "5"]
 
 
 def test_p3_arrows_only_past_seven_entries(db, monkeypatch):
@@ -174,13 +173,13 @@ def test_p3_arrows_only_past_seven_entries(db, monkeypatch):
     for k in range(7, 9):
         n.post(db, n.NEEDS, f"k{k}", f"Thing {k}", "x", subject=f"Topic {k}", now=T0 + k)
     text, rows = render(db)
-    assert [ln.split(".")[0] for ln in also_waiting(text)] == ["2", "3", "4", "5", "6", "7"]
+    assert [ln.split(".")[0] for ln in also_waiting(text)] == ["1", "2", "3", "4", "5", "6"]
     pager = next(row for row in rows if any(b["text"] == "▶" for b in row))
     assert [b["text"] for b in pager] == ["▶"] and pager[0]["callback_data"] == "np:2"
     bot, _ = make_bot(db, monkeypatch)
     tap(bot, "np:2")
     text, rows = render(db, time.time())
-    assert [ln.split(".")[0] for ln in also_waiting(text)] == ["8", "9"]
+    assert [ln.split(".")[0] for ln in also_waiting(text)] == ["7", "8"]
     assert lines_of(text)[0].startswith("Thing 8")                         # the open entry stays the top one
 
 
@@ -213,18 +212,15 @@ def test_p4_a_recheck_or_the_same_text_again_never_reorders(db):
     text, _ = render(db, T0 + 530)
     assert n.plain(text).startswith("🔔") is False
     assert lines_of(text)[0] == lines_of(first)[0] == "Run failed · Colossi of Memnon"
-    assert also_waiting(text) == also_waiting(first) == ["2. Ancient Skull · rejected"]
+    assert also_waiting(text) == also_waiting(first) == ["1. Ancient Skull · rejected"]
 
 
-def test_p4_a_brand_new_condition_item_never_says_still_true(db):
+def test_p4_a_condition_says_no_time_while_it_holds_and_when_its_check_stopped(db):
     n = notes()
     n.post(db, n.NEEDS, "cond:providers", "A provider is unavailable", "Kling: out of credit.", now=T0)
-    n.checked(db, ["cond:providers"], now=T0)                       # the scan that raised it checks it too
-    text, _ = render(db, T0 + 5)
-    assert "still true" not in n.plain(text)
-    n.checked(db, ["cond:providers"], now=T0 + 20)                  # the next scan: still true since
-    text, _ = render(db, T0 + 25)
-    assert "still true · checked" in n.plain(text)
+    n.checked(db, ["cond:providers"], now=T0 + 20)
+    assert "tg-time" not in render(db, T0 + 25)[0]                  # rc93: it holds, or it would not stand here
+    assert "not checked since" in n.plain(render(db, T0 + 20 + n.CHECK_FRESH_SECONDS)[0])
 
 
 # ------------------------------------------------------------------ 5. act-and-advance, Undo
@@ -314,7 +310,7 @@ def test_p6_later_parks_out_of_the_count_lists_and_restores(db, monkeypatch):
     tap(bot, f"n:{kling}:lc")
     text, rows = render(db, time.time())
     assert lines_of(text)[1] == "🔔 5 need you"
-    assert "⏸ 1 later" in n.plain(text) and "Parked A provider is unavailable · Undo" in n.plain(text)
+    assert "Parked A provider is unavailable · Undo" in n.plain(text)
     assert "⏸ Later (1)" in labels(rows)
     assert n.pending_pushes(db) == [] or all(i["id"] != kling for i in n.pending_pushes(db))
     tap(bot, "np:l1")
@@ -339,7 +335,7 @@ def test_p6_a_parked_item_comes_back_on_a_real_change_only(db):
 
 def test_p6_a_dated_later_comes_back_by_itself(db):
     n = notes()
-    item = n.post(db, n.NEEDS, "backups", "Backups need attention", "Deferred.", now=T0)
+    item = n.post(db, n.NEEDS, "preflight", "Backups need attention", "Deferred.", now=T0)
     n.park(db, item["id"], 86400, now=T0)
     assert n.needs_count(db, T0 + 10) == 0
     assert n.needs_count(db, T0 + 86401) == 1
@@ -387,7 +383,7 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     n.post(db, n.NEEDS, "fail:x", "Run failed", "x", emoji="❌", subject="Petra", now=T0 - 5)
     text, rows = render(db)
     assert lines_of(text)[:2] == ["🖼 Photos not ready · Claw of Archimedes (+1)", "🔔 3 need you"]
-    assert also_waiting(text) == ["2. ❌ Petra · failed"]
+    assert also_waiting(text) == ["1. ❌ Petra · failed"]
     own = cbs(rows)
     assert f"n:{b['id']}:{n.action_ref(n.get(db, b['id'])['actions'][0])}" in own and f"n:{b['id']}:x" in own
     group = next(x for row in rows for x in row if x["text"] == "📂 All 2")["callback_data"]
@@ -407,17 +403,17 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     assert n.plain(text).startswith("🖼 Photo sets not ready · Claw of Archimedes\n🔔 3 need you")   # alone: no (+1)
     assert "3 of 9 usable." in n.plain(text) and "Not started." not in n.plain(text)
     assert [{"text": "← Group", "callback_data": group}] in rows
-    assert also_waiting(text) == ["2. ❌ Petra · failed"]                  # the open entry is the one not listed
+    assert also_waiting(text) == ["1. ❌ Petra · failed"]                  # the open entry is the one not listed
     tap(bot, f"n:{a['id']}:x")                                       # one member left: it opens as itself
     text, rows = render(db, time.time())
     assert n.plain(text).startswith("🖼 Photos not ready · Claw of Archimedes\n")
     assert not any(x["text"].startswith("📂") for row in rows for x in row)
     n.post(db, n.NEEDS, "fail:y", "Run failed", "y", emoji="❌", subject="Petra", now=T0 + 5)   # Petra, newest
-    n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "3 of 9 usable.", emoji="🖼",
-           subject="Claw of Archimedes", now=T0 + 2)
+    n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "4 of 9 usable.", emoji="🖼",
+           subject="Claw of Archimedes", now=T0 + 2)   # rc93: news; the same words stay dismissed
     n.set_view(db)                                                   # the default view (as after RETURN_SECONDS)
     text, _ = render(db, time.time())
-    assert also_waiting(text) == ["2. 🖼 Claw of Archimedes (2)"]   # a group's line: its count, never "2 items"
+    assert also_waiting(text) == ["1. 🖼 Claw of Archimedes (2)"]   # a group's line: its count, never "2 items"
 
 
 def test_l7_a_stale_group_button_says_the_list_changed_and_opens_nothing_else(db, monkeypatch):
@@ -448,18 +444,18 @@ def test_p8_info_folds_to_one_line_and_dismiss_all_moves_to_the_info_page(db, mo
     n = notes()
     post_all(db)
     text, rows = render(db)
-    assert "ℹ️ 10 info" in n.plain(text) and "Dismiss all info" not in labels(rows)
-    assert "ℹ️ Info (10)" in labels(rows)
+    assert "Clear them all" not in labels(rows)
+    assert "🕘 Can wait (10)" in labels(rows)
     bot, _ = make_bot(db, monkeypatch)
     tap(bot, "np:i1")
     text, rows = render(db, time.time())
-    assert n.plain(text).startswith("ℹ️ 10 info")
+    assert n.plain(text).startswith("🕘 Can wait · 10")
     assert all(n.tg_len(ln) <= 32 for ln in lines_of(text)[2:12])
-    dismiss = next(b for row in rows for b in row if b["text"] == "Dismiss all info")
+    dismiss = next(b for row in rows for b in row if b["text"] == "Clear them all")
     tap(bot, dismiss["callback_data"])
     assert n.panel_items(db, time.time())["info"] == []
     text, rows = render(db, time.time())
-    assert "Dismissed 10 info · Undo" in n.plain(text) and "↩️ Undo info" in labels(rows)
+    assert "10 cleared · Undo" in n.plain(text) and "↩️ Undo" in labels(rows)
 
 
 # ------------------------------------------------------------------ 9. the pin strip
@@ -606,7 +602,7 @@ def test_h1_on_the_dev_scenario_the_review_that_closes_opens_not_the_old_gate_it
     assert "Closes at Sat 07:09." in n.plain(text)
     assert "Later" not in labels(rows)                                        # a review closes: never parked (H2)
     lines = also_waiting(text)
-    assert lines[0].startswith("2. ❌ Roman Dodecahedra") and lines[-1].startswith("4. ⛔ Roman Self-Healing")
+    assert lines[0].startswith("1. ❌ Roman Dodecahedra") and lines[-1].startswith("3. ⛔ Roman Self-Healing")
 
 
 def test_h1_newest_first_within_a_class_and_a_recheck_never_restamps_created_at(db):
@@ -643,7 +639,7 @@ def test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews(db, 
                  due_at=DEADLINE, actions=[{"text": "⏹ Let it expire", "callback_data": "carexpire:7"}])
     slot = n.post(db, n.NEEDS, "fail:run_slot", "Run failed", "x", subject="Beta", run="run_slot", now=T0 + 1)
     rev = n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", subject="Gamma", now=T0 + 2, due_at=DEADLINE)
-    free = n.post(db, n.NEEDS, "backups", "Backups need attention", "Deferred.", now=T0 + 3)
+    free = n.post(db, n.NEEDS, "preflight", "Backups need attention", "Deferred.", now=T0 + 3)
     bot, fake = make_bot(db, monkeypatch)
     booked = n.upcoming_slots(db)["run_slot"]
     for item, why in ((due, "It has a deadline"),
@@ -723,9 +719,9 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
            due_at=now + 2 * HOUR)                                               # a sooner deadline goes on top
     text, _ = render(db, now)
     line = also_waiting(text)[0]
-    assert line == f"2. ⏳ Derinkuyu · {closes}"   # ⏳, never a timeout's ⏰; the count, then the kind go (R1)
+    assert line == f"1. ⏳ Derinkuyu · {closes}"   # ⏳, never a timeout's ⏰; the count, then the kind go (R1)
     assert n.tg_len(line) <= n.LIST_LINE
-    assert also_waiting(text)[1] == "3. ⛔ Rome · blocked"
+    assert also_waiting(text)[1] == "2. ⛔ Rome · blocked"
 
 
 def test_m1_a_deadline_is_never_dropped_from_a_line_the_subject_is_cut_first(db):
@@ -736,7 +732,7 @@ def test_m1_a_deadline_is_never_dropped_from_a_line_the_subject_is_cut_first(db)
     n.post(db, n.NEEDS, "c", "Run failed", "x", subject="Top", now=T0 + 6, due_at=T0 + HOUR)
     line = also_waiting(render(db, T0)[0])[0]
     # R1: "closes <time>" kept whole with its verb; the kind and the subject's tail words go first
-    assert line == f"2. ⏳ The Roman · {n.due_text(T0 + 3 * HOUR, T0)}"
+    assert line == f"1. ⏳ The Roman · {n.due_text(T0 + 3 * HOUR, T0)}"
     assert n.tg_len(line) <= n.LIST_LINE
 
 
@@ -761,7 +757,7 @@ def test_m2_a_group_page_fits_one_phone_screen_and_every_member_has_its_open(db,
     post_all(db, needs=[])                                                     # ten info, folded
     bot, _ = make_bot(db, monkeypatch)
     text, rows = render(db, time.time())
-    group = next(x for row in rows for x in row if x["text"].startswith("2"))["callback_data"]
+    group = next(x for row in rows for x in row if x["text"] == "1")["callback_data"]
     tap(bot, group)
     seen, pages = [], -(-count // n.GROUP_ROOM)
     for page in range(1, pages + 1):
@@ -858,13 +854,13 @@ def test_r1_a_deadline_line_says_closes_with_its_mark_and_never_a_bare_time(db, 
         n.post(db, n.NEEDS, f"to{k}", "Review timed out", "y", emoji="⏰", subject=subject or "Elsewhere",
                now=T0 - 9 * 86400 + k)
     line = also_waiting(render(db, T0)[0])[0]
-    assert line.startswith("2. ⏳ ") and line.endswith(f" · {n.due_text(T0 + 11 * HOUR, T0)}") or (
-        line == f"2. ⏳ {n.due_text(T0 + 11 * HOUR, T0)}"), line
+    assert line.startswith("1. ⏳ ") and line.endswith(f" · {n.due_text(T0 + 11 * HOUR, T0)}") or (
+        line == f"1. ⏳ {n.due_text(T0 + 11 * HOUR, T0)}"), line
     assert n.tg_len(line) <= n.LIST_LINE and "⏰" not in line
     if subject == "Underground City of Derinkuyu" and members == 3:
-        assert line == f"2. ⏳ Underground · {n.due_text(T0 + 11 * HOUR, T0)}"   # the reviewer's 31 units
+        assert line == f"1. ⏳ Underground · {n.due_text(T0 + 11 * HOUR, T0)}"   # the reviewer's 31 units
     for rest in also_waiting(render(db, T0)[0])[1:]:
-        assert rest.startswith(("3. ⏰", "4. ⏰"))                               # a timeout keeps its own ⏰
+        assert rest.startswith(("2. ⏰", "3. ⏰"))                               # a timeout keeps its own ⏰
 
 
 @pytest.mark.parametrize("subject, pin", [
@@ -937,7 +933,7 @@ def test_r3_a_member_opened_alone_fits_one_phone_screen_on_the_dev_shapes(db, mo
     assert [b["text"] for b in own] == ["Resend for review", "Details", "Dismiss", "Later"]
     assert all(len(row) <= 4 and max(n.tg_len(b["text"]) for b in row) <= n.ROW_ROOM[len(row)]
                for row in rows if not all(b["text"].isdigit() for b in row))
-    assert ["← Group", "▶", "ℹ️ Info (1)"] == labels(rows[-1:])
+    assert [["← Group", "▶"], ["🕘 Can wait (1)"]] == [labels([row]) for row in rows[-2:]]
 
 
 def test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leaves(db):
@@ -1133,7 +1129,7 @@ def test_rr_a_replaced_item_does_not_ring_while_replaced_and_rings_when_it_comes
                       ("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
     old = n.post(db, n.NEEDS, "fail:run_a", "Review timed out", TIMED_OUT, emoji="⏰", subject="X", run="run_a",
                  now=now)
-    other = n.post(db, n.NEEDS, "backups", "Backups need attention", "x", now=now + 1)
+    other = n.post(db, n.NEEDS, "preflight", "Backups need attention", "x", now=now + 1)
     assert n.get(db, old["id"])["push_pending"]
     waiting = n.pending_pushes(db)
     assert [p["id"] for p in waiting] == [other["id"]]
@@ -1161,7 +1157,7 @@ def test_rr_an_item_with_no_run_or_an_unknown_run_is_never_replaced(db):
     n = notes()
     [topic] = _topics(db, 1)
     _runs(db, topic, [("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
-    a = n.post(db, n.NEEDS, "backups", "Backups need attention", "x")
+    a = n.post(db, n.NEEDS, "preflight", "Backups need attention", "x")
     b = n.post(db, n.NEEDS, "fail:gone", "Run failed", "x", subject="X", run="run_not_in_runs")
     assert {i["id"] for i in n.panel_items(db, time.time())["needs"]} == {a["id"], b["id"]}
     assert _agree(db, time.time()) == 2

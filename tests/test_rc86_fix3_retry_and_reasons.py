@@ -438,9 +438,9 @@ def held(db, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("status, words", [
     ("queued", "Render the topic again from the queue for a fresh start."),
-    ("rejected", "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."),
-    ("published", "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."),
-    ("archived", "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."),
+    ("rejected", "Its topic is set aside: restore it from the queue's “Set aside” list for a fresh start."),
+    ("published", "Its topic is in the queue's “Set aside” list: restore it from there for a fresh start."),
+    ("archived", "Its topic is in the queue's “Set aside” list: restore it from there for a fresh start."),
     # d595ffc0: "waits for an approved video of it to be posted" / "waits for its booked post": it is this approved
     # video, held and not booked (fix rounds 4-5, O2; a simulated run never holds its topic: test below)
     ("approved", "Its topic is held by this video, so the queue does not offer it now."),
@@ -455,11 +455,11 @@ def test_the_limit_refusal_names_the_fresh_start_queue_offers_for_its_topic(held
     assert db.get_run("held")["status"] == run
     topic = db.get_topic_by_id("01_topic")
     restorable = status in db_module.RESTORABLE_STATUSES
-    assert ("Can be restored" in words) is restorable           # the words name the list Queue shows it in
-    queue_text = control.make_command_handler(db, lambda: None, lambda: "")("queue", "")
-    queue_text = queue_text[0] if isinstance(queue_text, tuple) else queue_text
+    assert ("Set aside" in words) is restorable           # the words name the list Queue shows it in
+    handler = control.make_command_handler(db, lambda: None, lambda: "")
+    queue_text = handler("qrefresh", "")[0]
     if restorable:
-        assert "Can be restored" in queue_text and topic["title"] in queue_text.split("Can be restored", 1)[1]
+        assert topic["title"] in handler("v2.aside", "")[0]
     elif status != "queued":
         assert topic["title"] not in queue_text
 
@@ -476,7 +476,7 @@ def test_a_topic_marked_in_production_is_told_by_whether_its_last_run_is_over(he
     db.update_run("held", "failed")                           # its newest run is over: Queue lists it to restore
     assert "01_topic" in control.stale_topics(db)
     assert main_module._fresh_start_words(db, "held") == (
-        "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start.")
+        "Its topic is in the queue's “Set aside” list: restore it from there for a fresh start.")
 
 
 @pytest.mark.parametrize("topic, other, words", [

@@ -146,6 +146,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/hero_photo.py` | Which photograph a run's cover and graphics are built on (2026-11-01). |
 | `src/hero_window.py` | The hero-window rule (design-freeze cycle 0 round 7, panel F9): no delivered crop of a photograph contains a panel seam or a printed banner row. |
 | `src/hold_advice.py` | What a hold reason tells the operator to do, phrased from the actions the surface it is read on offers (UI-01h). |
+| `src/home_page.py` | 🏛️ Home: the one number, today, the next post, the queue in two lines, the next useful button |
 | `src/host_state.py` | This host's own copies of tracked files the runtime changes, under `data/host/`: read first, written instead of the shipped file (QF-111). |
 | `src/hook_learning.py` | Which kind of opening a Reel's narration is written with, learned from how its first three seconds did (2026-11-01). |
 | `src/illustration_elements.py` | What a checked fact's prose may and may not give an illustration (QF-61, operator decision 2026-11-12: structured counts only). |
@@ -202,15 +203,18 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/plate_form.py` | The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block"). |
 | `src/policy_watch.py` | Weekly watch for Meta policy changes that affect this channel. |
 | `src/post_schedule.py` | When each kind of post goes out (POST_TIMEZONE, US Eastern by default). |
+| `src/posting_page.py` | 🗓 Posting: what needs you, what goes out next, what follows, what went out; display only |
 | `src/posting_view.py` | The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on its own line |
 | `src/prevoice_lines.py` | Each narration sentence against the photos the video can show, before the paid voice (audit 2026-10-28). |
 | `src/probe.py` | /ask: answers "why did the system do X?" from the records of the run you mean. |
 | `src/process_state.py` | Read-only worker identity checks |
+| `src/progress_page.py` | ⏳ The progress card and /progress: step, time left, five lines, your words |
 | `src/prompt_fence.py` | Quoted material (web evidence, research notes, archive captions) reaches a model as data, never as instructions. |
 | `src/provider_status.py` | Which paid providers are shut right now (an account usage limit, a monthly cap), from the error that said so, kept in data/provider_status.json so the... |
 | `src/publication_lock.py` | OS-owned publication locks: process exit releases ownership, never a timer. |
 | `src/publishable.py` | What one Approve publishes, as the exact strings each platform receives (QF-43). |
 | `src/publisher.py` | Reel publishing with safe failover. |
+| `src/queue_page.py` | 📋 Queue, a topic's page, Set aside; what the waiting topics wait for and what the next night does |
 | `src/raster.py` | One antialiased path for drawn geometry (QF-26): land and borders, scale silhouettes, strata, bars and rules. |
 | `src/reconstruction.py` | A reconstruction exception requires a structured pre-voice verdict for the sentence the beat is spoken in, placed on the beat by word position. |
 | `src/record_signing.py` | Signed fact-check records (operator decision A, 2026-11-03). |
@@ -238,10 +242,12 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/sound_plan.py` | Sound that follows the story. |
 | `src/source_policy.py` | Sources no asset may come from, whatever licence a record states (QF-126) |
 | `src/stage_timer.py` | Per-stage wall-clock timings for a run, logged and kept in <run_dir>/timings.json. |
+| `src/status_page.py` | 📊 Status: what is wrong first, a line for each part; the doors to the records |
 | `src/stem_composer.py` | Pillar II: Adaptive 4-Stem Dynamic Scoring. |
 | `src/still_camera.py` | The composer's camera on a still photograph or an AI hook clip (QF-22), through the shared camera_motion sampler. |
 | `src/still_layout.py` | The measured layout of each still (Reel cover, carousel slide), checked after it is drawn (still-layout audit, 2026-10-28: production...) |
 | `src/still_vision.py` | A look at each rendered carousel slide before it reaches the review card (quality step 5, 2026-10-25). |
+| `src/storage.py` | 💽 Storage: free space, its pace from this computer's own days, the one disk message |
 | `src/story_retired.py` | Story images are retired (2026-12-24): what an episode an earlier release made still needs (its signatures, its open bookings cancelled once). |
 | `src/storyboard.py` | Script-First Storyboard Generator & Beat Synchronizer. |
 | `src/subject_region.py` | One subject region per photograph and the one placement rule every overlay on it follows (design-freeze cycle 8, LAYOUT stream). |

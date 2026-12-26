@@ -965,9 +965,9 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
             if say:
                 from .control import clip_words
                 _say(say, f"⚠️ <b>Facebook {lane.noun} not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
-                          f"{html.escape(clip_words(str(e), 200))}. It is tried again at the next pass; Slots shows "
+                          f"{html.escape(clip_words(str(e), 200))}. It is tried again at the next pass; The week shows "
                           "the week.", section="needs", key=f"{lane.item}-slot:{slot.date().isoformat()}", replace=True,
-                     buttons=[[{"text": "🗓 Slots", "callback_data": "cslots:"}]],
+                     buttons=[[{"text": "🗓 The week", "callback_data": "cslots:"}]],
                      slot=slot.timestamp())   # L1: it holds up this slot, and Needs you orders it by the slot
             continue
         if post is None:

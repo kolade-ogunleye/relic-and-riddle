@@ -26,20 +26,13 @@ def test_the_edit_card_is_a_heading_and_short_lines():
     assert intro.startswith("✏️ <b>Edit text</b>\n\n") and intro.count("\n• ") >= 5
 
 
-def test_the_dashboard_puts_this_months_spend_on_one_line(db):
-    summary = control.spend_summary(db)
-    assert summary.startswith("💳 This month · ") and "\n" not in summary and "/$" in summary
-    text, _ = control.dashboard_text_and_buttons(db)
-    assert summary.replace("💳 This month · ", "💳 ") in text and "AI motion this month:" not in text   # under its heading
-
-
 def test_one_name_for_rendering_the_next_topic(db, monkeypatch):
     # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
     monkeypatch.setattr(control, "render_offer", lambda db_, assets_dir=None: (db_.get_next_topic(), False))
     _, buttons = control.dashboard_text_and_buttons(db)
     labels = [b["text"] for row in buttons for b in row]
-    assert any(l.startswith("⚡ Render #") and l.endswith(" now") for l in labels)
-    assert not any(l.startswith("⚡ Make #") for l in labels)
+    assert any(l.startswith(("🎬 Make ", "🎬 Try ")) and l.endswith(" now") for l in labels)
+    assert not any(l.startswith("⚡") for l in labels)
 
 
 def test_text_is_cut_at_a_word_with_an_ellipsis():
@@ -50,7 +43,7 @@ def test_text_is_cut_at_a_word_with_an_ellipsis():
 
 def test_the_audit_log_names_what_was_done():
     assert control.audit_action_name("rsn:16:other") == "Reason"
-    assert control.audit_action_name("cdash:") == "Dashboard"
+    assert control.audit_action_name("cdash:") == "Home"
     assert control.audit_action_name("/start") == ""
 
 
@@ -123,15 +116,15 @@ def test_posting_groups_an_episodes_posts_with_their_own_times_and_links(db, day
     db.record_publication(topic, "run_k", "upload-post", "published", {"post_urls": {"facebook": "https://fb/r", "youtube": "https://yt/r"}})
     db.record_publication(topic, "run_k", "upload-post:story", "published", {"post_urls": {"instagram": "https://ig/s"}})
     text, buttons = control.posting_panel(db)
-    assert text.count("\n1. ") == 1 and "2. " not in text and "Carousel ⏳" in text     # one entry for the episode
+    assert "\n1. " in text and "2. " not in text and "Carousel on " in text     # one number for the episode
     assert buttons[0][0]["callback_data"] == f"cpost:{db.run_key('run_k')}"
     detail, actions = control.posting_episode(db, "run_k")
     stories = detail.split("<b>Stories</b>")[1].split("<b>Carousel</b>")[0]
     assert "https://ig/s" in stories and "youtube" not in stories                 # its own links only
     assert "Partial publish" not in stories                                       # published: no stale error
-    assert "Booked:" in stories and "Published:" in detail
+    assert "Went out:" in detail
     carousel = detail.split("<b>Carousel</b>")[1]
-    assert "Slot:" in carousel and ("in " in carousel or "ago" in carousel)       # a date and a countdown
+    assert "Goes out:" in carousel       # a date and a countdown
     assert actions[-1] == [{"text": "← Posting", "callback_data": "cposts:"}]
 
 

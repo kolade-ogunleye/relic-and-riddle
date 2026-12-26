@@ -595,7 +595,7 @@ def test_the_copy_button_is_counted_in_utf16_units(db, tmp_path, monkeypatch):
     rtap(bot, fake, f"rve:{db.run_key('emo')}", mid)
     keyboard = json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"]
     assert [b["text"] for row in keyboard for b in row] == [
-        "📄 Send it to copy", "← Back to the review", "🏠 Dashboard"]
+        "📄 Send it to copy", "← Back to the review", "🏠 Home"]
     assert not wire.refused and "Edit the post text" in telegram_parse(fake.messages[mid]["caption"])[0]
 
 

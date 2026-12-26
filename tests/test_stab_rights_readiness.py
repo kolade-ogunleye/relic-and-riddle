@@ -151,10 +151,8 @@ def test_an_unreviewed_set_with_enough_clean_photos_still_waits_for_review_on_ev
     assert any(line.startswith("<b>1</b>. Ok · look through 11") for line in lines)
     assert any("Held · ⛔ 0 of 9, 10 held back for rights (author unknown)" in line for line in lines)
     handler = control.make_command_handler(db, lambda: None, lambda extra=None: "", assets_dir=assets)
-    queue = handler("queue", "all")
-    queue = queue[0] if isinstance(queue, tuple) else queue
-    assert "⏳ Enough pictures: waiting for approval" in queue
-    assert "⏳ Has 0, needs at least 9 usable pictures; 10 held back for rights" in queue
+    assert "⏳ Enough pictures: waiting for approval" in handler("v2.topic", "ok")[0]
+    assert "⏳ Has 0, needs at least 9 usable pictures; 10 held back for rights" in handler("v2.topic", "held")[0]
 
 
 def test_the_fetch_target_counts_only_unchecked_photos_whose_rights_verify(tmp_path, monkeypatch):

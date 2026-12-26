@@ -18,8 +18,9 @@ from . import config
 log = logging.getLogger(__name__)
 
 NAMES = {"claude": "Claude", "gemini-billed": "the billed Gemini key", "kling": "Kling", "openai": "OpenAI"}
-FALLBACKS = {"claude": "tasks fall back to Gemini", "gemini-billed": "heavy tasks wait for the free quota",
-             "kling": "AI motion falls back to parallax", "openai": "no tier stands behind Gemini and Claude"}
+FALLBACKS = {"claude": "Gemini does its work", "gemini-billed": "large tasks wait for the free quota",
+             "kling": "the opening picture moves without it",
+             "openai": "nothing stands behind Gemini and Claude"}
 
 
 def _file():
@@ -82,11 +83,51 @@ def capped() -> Dict[str, dict]:
     return live
 
 
+def used(provider: str) -> bool:
+    """Whether the settings let anything ask this provider now."""
+    if provider == "kling":   # clips are off, have no key or no money: nobody asks it
+        return (config.MOTION_MAX_CLIPS > 0 and config.is_configured(config.KLING_API_KEY)
+                and config.MEDIA_MONTHLY_BUDGET_USD > 0)
+    if provider == "gemini-billed":
+        return (config.is_configured(config.GEMINI_API_KEY) and config.GEMINI_API_KEY != config.GEMINI_FREE_API_KEY
+                and max(config.PAID_FALLBACK_LIGHT_MONTHLY_USD, config.PAID_FALLBACK_HEAVY_MONTHLY_USD) > 0)
+    if provider == "claude":
+        return config.is_configured(config.ANTHROPIC_API_KEY) and (_writes() or (
+            config.CLAUDE_FALLBACK and config.CLAUDE_MONTHLY_BUDGET_USD > 0))
+    if provider == "openai":
+        return (config.OPENAI_FALLBACK and config.is_configured(config.OPENAI_API_KEY)
+                and config.OPENAI_MONTHLY_BUDGET_USD > 0)
+    return True   # one this list does not know is told
+
+
+def _writes() -> bool:
+    return config.SCRIPT_ENGINE == "claude"
+
+
+def matters(provider: str, shut: dict[str, dict]) -> bool:
+    """Whether a shut provider needs you (rc93: a card rang for motion clips that were switched off). Not one nobody
+    asks, nor one another service stands in for; the one that writes the scripts always does."""
+    if not used(provider) or provider == "kling":   # a clip is an extra: the picture moves without it
+        return False
+    if provider == "claude" and _writes():
+        return True
+    return not any(used(p) and p not in shut for p in ("gemini-billed", "claude", "openai") if p != provider)
+
+
+def quiet_lines() -> list[str]:
+    """One quiet line on Status for each provider that is shut, in use, and needs nothing of you (HTML)."""
+    shut = capped()
+    return [f"💤 {NAMES[p][:1].upper() + NAMES[p][1:]} is out of credit or at its limit: {FALLBACKS[p]}"
+            for p in shut if p in NAMES and used(p) and not matters(p, shut)]
+
+
 def dashboard_lines() -> List[str]:
-    """What the dashboard's "Needs you" says about a shut provider (HTML)."""
+    """What needs you about a shut provider that matters (HTML)."""
     import html
-    lines = []
-    for provider, entry in capped().items():
+    lines, shut = [], capped()
+    for provider, entry in shut.items():
+        if not matters(provider, shut):
+            continue
         name = NAMES.get(provider, provider)
         when = ""
         if entry.get("until"):

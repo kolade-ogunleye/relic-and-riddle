@@ -939,8 +939,8 @@ class ReviewPanel:
             said = [
                 para(bold("❌ What was wrong?")),
                 para(
-                    "Pick one and it is rejected. Nothing is posted, and the topic is set aside (the queue's “Can be "
-                    "restored” list brings it back). Undo stands on the card."
+                    "Pick one and it is rejected. Nothing is posted, and the topic is set aside (the queue's “Set "
+                    "aside” list brings it back). Undo stands on the card."
                 ),
             ]
         said.append(para("To add a note, type it first."))

@@ -144,7 +144,7 @@ def test_done_closes_a_card_and_navigation_keeps_its_buttons(db, monkeypatch):
     edit = next(d for m, d in calls if m == "editMessageText")
     assert edit["message_id"] == 42                                                         # in place...
     buttons = [b["callback_data"] for row in _json.loads(edit["reply_markup"])["inline_keyboard"] for b in row]
-    assert "qrefresh:" in buttons and "cdash:" in buttons                                    # ...with its buttons
+    assert "cideas:" in buttons and "cdash:" in buttons                                    # ...with its buttons
     assert not any(m == "editMessageReplyMarkup" for m, d in calls)                         # never stripped first
 
 
@@ -224,13 +224,13 @@ def test_a_regeneration_is_estimated_from_past_regenerations(monkeypatch, tmp_pa
 
 def test_progress_cards_name_the_work_each_step_does(db, monkeypatch):
     # One list for the first card, live updates and Refresh; the old names were a step behind.
-    from src.telegram_bot import PROGRESS_STEPS
+    from src.progress_page import STEPS
     bot, calls = _bot(db, monkeypatch, [])
     db.create_run("run_p", db.list_all_topics()[0]["id"])
     bot.send_progress_card("run_p", "T")
     first = [d["text"] for m, d in calls if m == "sendMessage"][-1]
-    assert all(step in first for step in PROGRESS_STEPS) and "Mastering narration" not in first
-    assert PROGRESS_STEPS[1].startswith("Music")  # what runs after the voiceover is reported
+    assert all(step in first for step in STEPS) and "Mastering narration" not in first
+    assert STEPS[1].startswith("Music")  # what runs after the voiceover is reported
 
 
 def test_progress_is_weighted_by_how_long_each_step_takes(db):

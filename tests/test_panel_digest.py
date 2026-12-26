@@ -11,7 +11,7 @@ from src.telegram_bot import TelegramApprovalBot
 def test_the_heartbeat_is_a_dashboard_line_for_a_day(db, tmp_path):
     assert control.heartbeat_line(db) is None
     control.record_heartbeat(db)
-    text, _ = dashboard_text_and_buttons(db, None, assets_dir=tmp_path)
+    text = control.status_text(db, None)
     assert "💓 Last heartbeat" in text and "daemon running" not in text   # when it beat, never "running" (QF-221)
     db.set_setting(control.HEARTBEAT_KEY, (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat())
     assert "overdue" in control.heartbeat_line(db) and control.heartbeat_line(db, on_demand=True) is None

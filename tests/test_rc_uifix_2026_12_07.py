@@ -1,6 +1,7 @@
 """The release candidate's dev rehearsal (2026-12-07, c3923b13): the Telegram defects it found, each driven through the
 real dispatch (`_process_update`) with a fake Bot API that keeps ids, edits, deletions and every call. Nothing calls
 Telegram (tests/telegram_guard.py stays on)."""
+import re
 import html
 import json
 import time
@@ -248,7 +249,7 @@ def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_an
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
     label = db.run_name("run_resent")   # rc-notehead: its short name, and the run is the item's
     assert item["subject"] == label and item["run_id"] == "run_resent"
-    assert item["body"] == f"Decide by {html.escape(notice_conditions.closes_text(closes))}."
+    assert item["body"] == "" and item["due_at"] == pytest.approx(closes)    # rc93: said once, in its heading
     assert show(before + 86400, "%H:%M") not in item["body"]                 # never the placeholder's time
     notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it
     page, _ = notifications.render(db)
@@ -265,7 +266,7 @@ def test_m1_the_close_time_is_stated_as_the_card_states_it_when_the_two_zones_di
     from datetime import UTC, datetime
     from zoneinfo import ZoneInfo
 
-    from src import notice_conditions, notifications, post_schedule
+    from src import notice_conditions, notifications
     monkeypatch.setattr(config, "TIMEZONE", operator_zone)
     monkeypatch.setattr(config, "POST_TIMEZONE", audience_zone)
     real_scan = notice_conditions.current
@@ -277,13 +278,10 @@ def test_m1_the_close_time_is_stated_as_the_card_states_it_when_the_two_zones_di
     closes = float(db.get_approval("run_zones")["expires_at"])
     bot.layout.tick(force=True)
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
-    at = datetime.fromtimestamp(closes, UTC)
-    stated = post_schedule.fmt(at)                                          # the card's own formatter
-    assert item["body"] == f"Decide by {html.escape(stated)}."
-    audience = at.astimezone(ZoneInfo(audience_zone))
-    mine = at.astimezone(ZoneInfo(operator_zone))
-    assert audience.strftime("%H:%M %Z") in item["body"] and "audience" in item["body"]   # the ruled zone, labelled
-    assert mine.strftime("%H:%M %Z") in item["body"]
+    mine = datetime.fromtimestamp(closes, UTC).astimezone(ZoneInfo(operator_zone))
+    heading = notifications.plain(notifications.render(db)[0]).split("\n")[0]
+    assert item["body"] == "" and re.search(
+        f"closes ({mine:%a} )?{mine:%H:%M}", heading), heading   # rc93: your own time alone
 
 
 def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, tmp_path, monkeypatch):
@@ -322,7 +320,7 @@ def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, t
     assert closes > time.time()                                             # the delivery recorded the new window
     bot.layout.tick(force=True)
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
-    assert item["body"] == f"Decide by {html.escape(notice_conditions.closes_text(closes))}."
+    assert item["body"] == "" and item["due_at"] == pytest.approx(closes)    # rc93: said once, in its heading
 
 
 # ------------------------------------------------------------------------------------------------ D-03
@@ -340,9 +338,9 @@ def test_d03_status_and_the_dashboard_count_the_same_reviews(db, tmp_path, monke
     assert db.mark_review_stale("run_lapsed")                              # its window passed: timed out
     dash = bot.show_dashboard()                                             # the real dashboard
     reviews = [b["text"] for row in rows(fake, dash) for b in row if b["callback_data"].startswith("rvshow:")]
-    assert reviews == ["🎬 Open the review (1)"]
+    assert reviews == ["🎬 Open the review"]
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
-    press(bot, "cstat:", dash, handler, 40)
+    press(bot, "v2.figures:", dash, handler, 40)
     status = fake.messages[bot._current_panel(dash)]["text"]
     assert "• Waiting for your review: 1" in status
     named = {run: html.escape(db.run_label(run)) for run in ("run_waits", "run_lapsed")}
@@ -399,7 +397,7 @@ def test_d07_progress_opened_from_a_queue_page_has_one_way_to_the_queue(db, monk
     shown = [b["text"] for row in rows(fake, panel) for b in row]
     queue = [t for t in shown if "Queue" in t]
     assert queue == ["← Queue"]                                           # never "📋 Queue" beside it
-    assert "📊 Full status" in shown and shown.count("🏠 Dashboard") == 1
+    assert "📊 Status" in shown and shown.count("🏠 Home") == 1
     press(bot, "cdash:", panel, handler, 63)                              # from the Dashboard, 📋 Queue stays
     press(bot, "cprog:", bot._current_panel(dash), handler, 64)
     shown = [b["text"] for row in rows(fake, bot._current_panel(dash)) for b in row]
@@ -411,7 +409,7 @@ def test_d07_with_nav_keeps_pager_arrows_item_buttons_and_actions_of_the_same_sc
     rows_ = [[{"text": "◀", "callback_data": "qpage:0"}, {"text": "📋 Queue", "callback_data": "qrefresh:"}],
              [{"text": "Review 2", "callback_data": "chist:k2"}]]
     texts = [b["text"] for row in with_nav(rows_, "qpage:1") for b in row]
-    assert texts == ["◀", "Review 2", "← Queue", "🏠 Dashboard"]
+    assert texts == ["◀", "Review 2", "← Queue", "🏠 Home"]
     texts = [b["text"] for row in with_nav(rows_, "chist:k1") for b in row]
     assert "Review 2" in texts and "📋 Queue" in texts                    # another item of the same screen stays
 

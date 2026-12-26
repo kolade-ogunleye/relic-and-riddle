@@ -867,7 +867,8 @@ def test_a_review_that_runs_out_before_number_1_is_named_and_its_reminder_opens_
     bot, fake, handler = _three(db, tmp_path, monkeypatch, old=2)
     at = float(db.get_approval("old")["expires_at"])
     line = f"Closes first: 3 · {db.run_name_within('old', 24)} · {show(at, '%a %H:%M')}"
-    assert line in handler("creviews", "")[0] and line in notice_conditions._reviews(db)[0]["body"]
+    assert line in handler("creviews", "")[0] and (
+        f"{db.run_name_within('old', 26)} · by {show(at, '%a %H:%M')}" in notice_conditions._reviews(db)[0]["body"])
     bot.review.open("new")
     assert line in card(bot)
     bot.review.open("old")

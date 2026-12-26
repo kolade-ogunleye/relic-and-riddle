@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import main
-from src import control
+from src import control, queue_page
 from src import notifications as n
 from tests.test_ui01e_review_panel import a_review, caption, deliver, make_bot, tap
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
@@ -76,15 +76,15 @@ def test_the_set_aside_list_is_named_as_the_queue_screen_names_it(db, tmp_path, 
     tid = _sent_back(db, LIMIT)
     db.record_topic_status(tid, "rejected", "run_old")
     words = main._fresh_start_words(db, "run_old")
-    assert words == "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
-    assert "<b>Can be restored</b>" in inspect.getsource(control)     # the Queue screen's own title for that list
+    assert words == "Its topic is set aside: restore it from the queue's “Set aside” list for a fresh start."
+    assert "<b>Set aside</b>" in inspect.getsource(queue_page)     # the page's own title
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "rej")
     mid = deliver(bot, db, root, payload, "rej")
     tap(bot, f"rvr:{db.run_key('rej')}", mid)
     face = caption(fake, mid)
     assert "❌ What was wrong?" in face
-    assert "“Can be restored” list brings it back" in face and "Restorable" not in face
+    assert "“Set aside” list brings it back" in face and "Restorable" not in face
 
 
 # ------------------------------------------------------------------ (c) the limit item's kind word

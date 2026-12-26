@@ -197,6 +197,11 @@ def _button(text: str, data: str) -> dict[str, str]:
     return button(text, data)
 
 
+def _main(button: dict[str, str]) -> dict[str, str]:
+    """The page's main button, as Home and Queue show theirs."""
+    return {**button, "style": "primary"}
+
+
 def _running(db: Any) -> str | None:
     from .control import running_job
     return running_job(db, RESOURCE)
@@ -229,8 +234,8 @@ def home(db: Any, said: str = "") -> Screen:
     begun = sum(not idea_pool.resting(w) for w in idea_pool.proving(db).values())
     stock, weeks = idea_pool.left_to_check(db), idea_pool.weeks_left(db)
     on, started, n = idea_pool.auto(db), _running(db), len(ready)
-    lines = [f"💡 <b>{_count(n, 'idea', 'ideas')} passed every check</b>" if n else
-             "💡 <b>No idea has passed every check yet</b>"]
+    lines = [f"<b>{_count(n, 'idea', 'ideas')} passed every check</b>" if n else
+             "<b>No idea has passed every check yet</b>"]
     if out:
         lines.append(f"<i>{out} more you left out</i>")
     check = f"🔎 Still being checked: {begun}"
@@ -256,11 +261,11 @@ def home(db: Any, said: str = "") -> Screen:
     if some:
         facts.append(f"▶️ Check some now: up to {idea_pool.NIGHT_PASSED} that pass, "
                      f"{price(PROVEN_USD * idea_pool.NIGHT_PASSED)}")
-    buttons: list[list[dict[str, str]]] = []
+    buttons = [[_main(b) for b in row] for row in _undo_rows(db)]
     offered = idea_pool.token(ready)
     if n:
-        buttons.append([_button(f"➕ Add all {n}" if n > 1 else "➕ Add it", f"v2.ideaall:{offered}")])
-    buttons += _undo_rows(db)
+        add = _button(f"➕ Add all {n}" if n > 1 else "➕ Add it", f"v2.ideaall:{offered}")
+        buttons.append([add if buttons else _main(add)])
     row = [_button(f"⭐ Add {BEST} best", f"v2.ideabest:{idea_pool.token(ready[:BEST])}")] if n > BEST else []
     if n + out:
         row.append(_button("📋 Look at them", "v2.idealist:0"))
@@ -274,7 +279,8 @@ def home(db: Any, said: str = "") -> Screen:
                          "v2.ideafill:" + ("off" if on else "on"))],
                 [_button(f"💰 Limit: ${idea_pool.limit_usd(db)} a month", "v2.idealimit:")]]
     buttons = [row for row in buttons if row]
-    return _joined(said, "\n".join(lines), "\n".join(facts), f"<i>{idea_pool.cost_line(db)}</i>"), buttons
+    return _joined("💡 <b>Ideas</b>", said, "\n".join(lines), "\n".join(facts),
+                   f"<i>{idea_pool.cost_line(db)}</i>"), buttons
 
 
 def limit_screen(db: Any) -> Screen:
@@ -312,8 +318,8 @@ def list_screen(db: Any, args: str = "0", said: str = "") -> Screen:
     head = (f"📋 <b>Ideas that passed</b>\n<i>{len(taken)} to add" + (f" · {len(ideas) - len(taken)} left out"
             if len(taken) < len(ideas) else "") + (f" · page {at + 1} of {pages}" if pages > 1 else "") + "</i>")
     rows = [cells[k:k + 5] for k in range(0, len(cells), 5)]
-    add = [[_button(f"➕ Add all {len(taken)}", f"v2.ideaall:{idea_pool.token(taken)}")]] if taken else []
-    return _joined(said, head, "\n".join(lines), "Tap a number to leave it out."), [
+    add = [[_main(_button(f"➕ Add all {len(taken)}", f"v2.ideaall:{idea_pool.token(taken)}"))]] if taken else []
+    return _joined(head, said, "\n".join(lines), "Tap a number to leave it out."), [
         *add, *rows, *pager("v2.idealist:", at, pages)]
 
 
@@ -340,7 +346,7 @@ def card_screen(db: Any, args: str = "", said: str = "", undo: str = "") -> Scre
         body = card(idea)
         note = note or (f"<i>{OFF}</i>" if switched_off() else
                         f"<i>Add checks it now, {price()}. If it passes, it joins the queue.</i>")
-        buttons.append([JOBS if started else _button("➕ Add to queue", f"v2.ideaadd:{field}:{idea['n']}")])
+        buttons.append([JOBS if started else _main(_button("➕ Add to queue", f"v2.ideaadd:{field}:{idea['n']}"))])
         row = [_button("✖ Not for us", f"v2.ideano:{field}:{idea['n']}")]
         if len(ideas) > 1:
             row.append(_button("Next idea ▶", f"v2.idea:{field}:{ideas[(at + 1) % len(ideas)]['n']}"))
@@ -397,7 +403,7 @@ def decide_screen(db: Any, args: str = "", said: str = "") -> Screen:
     why = idea_pool.gate(db, record, tuple(questions))
     if why:
         checks = f"⛔ It cannot be added now: {html.escape(why)}"
-    add = [] if why else [[_button("➕ Add to queue", f"ptadd:{idea_pool.question_mark(record)}:{slug}")]]
+    add = [] if why else [[_main(_button("➕ Add to queue", f"ptadd:{idea_pool.question_mark(record)}:{slug}"))]]
     return _joined(said, f"❓ <b>Your word is needed</b>\n<i>{_count(len(waiting), 'idea waits', 'ideas wait')}</i>",
                    "\n".join(f"❓ {html.escape(q)}" for q in questions.values()),
                    topic_proposer.proposal_text(TopicProposal.model_validate(record)), checks), [

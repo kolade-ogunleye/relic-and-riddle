@@ -7,7 +7,6 @@ never holds more items than there are numbers; the carousel preview is drawn ins
 asked for from that panel is refused rather than drawn over its video; every face fits the caption; a Redraw that
 expires its booking takes the hold's item with it; a carousel notice whose offer is no longer true is written again.
 A fake Bot API keeps ids, media and deletions; nothing calls Telegram."""
-import itertools
 import json
 import re
 import time
@@ -142,31 +141,18 @@ def quiet_timers(bot):
 
 
 # ------------------------------------------------------------------ 1. a condition says when it was last checked
-def test_a_condition_item_says_when_it_was_last_checked_not_when_it_was_raised(db, monkeypatch):
-    """The dev bot's panel showed Thursday on items that were true on Saturday: a condition is derived again every
-    20 seconds, and its line now says so."""
+def test_a_condition_item_never_says_when_it_was_raised(db, monkeypatch):
+    """The dev bot's panel showed Thursday on items that were true on Saturday. rc93: while it holds it says no time."""
     from src import notice_conditions
     clock = Clock(monkeypatch)
     bot, chat = layout_bot(db, monkeypatch)
     bot.layout.clock = clock
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [a_condition()])
     bot.layout.tick(force=True)
-    raised = int(clock.at)
-    clock.at += 50 * HOUR                                  # two days on: the same condition, checked a moment ago
+    clock.at += 50 * HOUR
     bot.layout._heartbeat = 0.0
     bot.layout.tick(force=True)
-    n = notes()
-    text, _ = n.render(db, clock.at)
-    line = next(ln for ln in text.splitlines() if "tg-time" in ln)
-    assert "still true · checked" in n.plain(line)
-    shown = stamps(line)
-    assert len(shown) == 1 and clock.at - 60 <= shown[0] <= clock.at       # the minute of its last check
-    assert all(abs(s - raised) > HOUR for s in shown)                       # never the time it was first raised
-    item = n.open_items(db)[0]
-    n.set_view(db, 1, item["id"], 1, tapped=clock.at)
-    page, _ = n.render(db, clock.at)
-    assert "still true · checked" in n.plain(page) and all(clock.at - 60 <= s <= clock.at for s in stamps(page))
-    assert "still true" in n.plain(panel_text(db, chat))                    # and that is what the chat shows
+    assert "tg-time" not in notes().render(db, clock.at)[0] and "tg-time" not in panel_text(db, chat)
 
 
 def test_a_condition_that_could_not_be_checked_claims_nothing(db, monkeypatch):
@@ -215,7 +201,7 @@ def test_info_leaves_the_panel_after_a_day_and_stays_on_notices_with_restore(db,
     n = notes()
     n.post(db, n.INFO, "job:1", "Fetching images done", "12 images.", emoji="🧰")
     n.post(db, n.NEEDS, "post-failed:1", "Publish failed", "The upload was refused.", emoji="❌")
-    clock.at += 23 * HOUR
+    clock.at += 11 * HOUR
     bot.layout._heartbeat = 0.0
     bot.layout.tick(force=True)
     assert open_keys(db) == {"job:1", "post-failed:1"}      # not yet
@@ -231,7 +217,7 @@ def test_info_leaves_the_panel_after_a_day_and_stays_on_notices_with_restore(db,
     restore = [b for row in buttons for b in row if b["text"].startswith("↩️ Restore")]
     assert restore and restore[0]["callback_data"] == f"cnotices:restore {gone['id']}"
     assert n.restore(db, gone["id"]) == n.RESTORED and "job:1" in open_keys(db)
-    clock.at += 23 * HOUR                                   # restored: its day in the panel starts again
+    clock.at += 11 * HOUR                                   # restored: its day in the panel starts again
     bot.layout._heartbeat = 0.0
     bot.layout.tick(force=True)
     assert "job:1" in open_keys(db)
@@ -367,7 +353,7 @@ def test_back_online_info_leaves_after_twelve_hours_and_the_needs_you_one_stays(
     assert "Back online" in text and "Nothing needs you" in text and "Can wait" in text
     clock.at += 1200                                        # 12 hours and 10 minutes after it was written
     text, _buttons = drawn_all(bot, chat)
-    assert "Back online" not in text and "All clear" in text
+    assert "Back online" not in text and "You are up to date" in text
     _back_online(db, bot, clock, False, 3)
     clock.at += 72 * HOUR
     text, _buttons = drawn_all(bot, chat)
@@ -420,14 +406,14 @@ def test_fifty_items_every_number_opens_its_own_item(db, monkeypatch):
         listed = n.plain(fake.messages[101]["text"]).splitlines()
         row = next(r for r in markup if all(b["text"].isdigit() for b in r))
         for button in row:
-            item = st["needs"][int(button["text"]) - 1]
+            item = st["needs"][int(button["text"])]                          # numbered from 1 after the open one
             assert button["callback_data"] == f"n:{item['id']}"
             assert f"{button['text']}. ❌ {item['title']}" in listed          # the number beside its own item's text
             ui01a.tap(bot, button["callback_data"])
             opened = fake.messages[101]["text"]
             assert opened.startswith(f"❌ <b>{item['title']}</b>")              # its button opens that item
             assert "🔔 20 need you\n" in n.plain(opened) and " of 20" not in n.plain(opened)   # no position (QF-153)
-            assert f"\n{button['text']}. " not in n.plain(opened)                  # the open one is not listed
+            assert f". ❌ {item['title']}\n" not in n.plain(opened) + "\n"                  # the open one is not listed
             seen.append(item["id"])
             ui01a.tap(bot, "np:1")                                             # the default view again
     for number in range(1, -(-30 // n.INFO_ROOM) + 1):
@@ -668,7 +654,7 @@ def test_over_48_hours_nothing_stays_in_the_panel_past_its_rule(db, monkeypatch)
                 continue
             if key == "posted:r1" and clock.at < undo_ends + 60 + step:
                 continue                                    # its Undo still works (and one round to take it away)
-            limit = (12 if key == "service-state" else 24) * HOUR
+            limit = {"service-state": 12, "job:1": 12, "job:2": 12, "rejected:r9": 1}.get(key, 24) * HOUR
             assert age < limit + step, (key, age / HOUR)
         # each condition's line as the chat shows it: the panel as drawn (the open one), then each other condition
         # opened by a tap on its drawn button (the phone layout opens one item; info is on its list), then home
@@ -682,19 +668,14 @@ def test_over_48_hours_nothing_stays_in_the_panel_past_its_rule(db, monkeypatch)
         n.set_view(db, tapped=clock.at)
         bot.layout.redraw()
         if k > 1:   # a brand-new condition says when it was raised until its first re-check (point 4)
-            assert len(checked) == 2 and all("still true · checked" in n.plain(ln) for ln in checked), (k, checked)
-            assert all(clock.at - 120 <= s <= clock.at for ln in checked for s in stamps(ln)), (k, checked)
-    assert open_keys(db) == {"post-failed:1", "fail:gone", "cond:empty-queue", "cond:digest", "job:2"}
+            assert checked == [], (k, checked)   # rc93: they hold, so they say no time
+    assert open_keys(db) == {"post-failed:1", "fail:gone", "cond:empty-queue", "cond:digest"}
     assert left_at["service-state"] == pytest.approx(12, abs=0.2)
-    for key in ("job:1", "rejected:r9"):   # rc92: "Older messages stay" never was on the card
-        assert left_at[key] == pytest.approx(24, abs=0.2), key
+    for key, hours in (("job:1", 12), ("job:2", 42), ("rejected:r9", 1)):   # its hours (no Undo stands on it)
+        assert left_at[key] == pytest.approx(hours, abs=0.4), key
     assert left_at["posted:r1"] == pytest.approx(30, abs=0.4)                   # with its Undo, not before
     states = {i["dedupe_key"]: i["state"] for i in n.recent(db, limit=50)}
     assert all(states[key] == "expired" for key in left_at)                     # each is on Notices, with Restore
-    clock.at = T0 + 54.2 * HOUR
-    bot.layout._heartbeat = 0.0
-    bot.layout.tick()
-    assert "job:2" not in open_keys(db)                                         # the later one leaves a day after it came
 
 
 # ====================================================================== round 2 (review 1): a condition that ended
@@ -732,7 +713,7 @@ def test_an_outage_a_clean_stop_and_a_start_inside_a_minute_says_back_online_and
         assert "1 needs you" in text and "🗓️ Posting" in buttons, hours
     _handler(db)("cposts", "")                              # the look it asked for
     text, _buttons = drawn(bot, chat)
-    assert "All clear" in text and "Back online" not in text
+    assert "You are up to date" in text and "Back online" not in text
 
 
 def test_an_outage_a_clean_stop_and_a_later_start_keeps_what_to_check(db, monkeypatch):
@@ -757,7 +738,7 @@ def test_an_outage_a_clean_stop_and_a_later_start_keeps_what_to_check(db, monkey
         assert "1 needs you" in text and "🗓️ Posting" in buttons, hours
     _handler(db)("chistory", "")
     text, _buttons = drawn(bot, chat)
-    assert "All clear" in text
+    assert "You are up to date" in text
 
 
 def test_bot_stopped_stays_until_the_bot_is_back_whoever_draws_the_panel(db, monkeypatch):
@@ -796,7 +777,7 @@ def test_a_plain_stop_or_outage_and_its_start_say_back_online_as_before(db, monk
     if planned:
         bot.layout.repost.stopping()
         text, _buttons = drawn(bot, chat)
-        assert "Bot stopped" in text and "Nothing needs you" in text and "ℹ️ 1 info" in text
+        assert "Bot stopped" in text and "Nothing needs you" in text and "You are up to date" not in text
     clock.at += minutes * 60
     bot.layout.repost.back(None if planned else last_poll)
     text, buttons = item_page(bot, chat, "service-state")
@@ -813,137 +794,42 @@ def test_a_first_start_and_a_restart_with_nothing_said_leave_the_panel_clear(db,
     bot.layout.repost.back(None)                            # the first start ever: nothing to say
     bot.layout.repost.back(clock.at - 20)                   # a crash and a start inside a minute: nothing either
     text, _buttons = drawn(bot, chat)
-    assert "All clear" in text
+    assert "You are up to date" in text
 
 
 # ------------------------------------------------------------------ 11. the check time, every five minutes
-def test_the_check_time_alone_is_drawn_every_five_minutes_and_any_change_at_once(db, monkeypatch):
-    """Operator ruling C (2026-11-14): the conditions are still checked every 20 seconds, but the pinned panel is
-    written again for the check time alone only once the time it shows is 5 minutes old: 7 edits in half an hour,
-    not 30. The time shown is always a real check's; anything else that changes is drawn at once; and a check that
-    stops is said within the 2 minutes a check counts for, with the time of the last real check."""
+def test_an_unchanged_condition_never_edits_the_card_and_a_stopped_check_is_said(db, monkeypatch):
+    """rc93: "still true · checked" is gone, so half an hour of unchanged checks is no edit at all; a real change is drawn
+    at once, and a check that stops is said within the two minutes a check counts for."""
     from src import notice_conditions
     from src.telegram_layout import slot_message
     clock = Clock(monkeypatch)
     bot, chat = layout_bot(db, monkeypatch)
     bot.layout.clock = clock
     n = notes()
-    held, checks, working = [a_condition()], [], [True]
+    working = [True]
 
     def current(db_):
         if not working[0]:
             raise RuntimeError("the database is busy")
-        checks.append(clock.at)
-        return list(held)
-    monkeypatch.setattr(notice_conditions, "current", current)
-    bot.layout.tick(force=True)
-    mid = slot_message(db, "notifications")
-
-    def edits():
-        return [d for m, d in chat.calls if m == "editMessageText" and int(d["message_id"]) == mid]
-
-    def rounds(seconds, every=1):
-        """The renderer's rounds (one a second; one every 4 seconds over the half hour, to keep the test short);
-        the panel in the chat is read after each."""
-        for _ in range(seconds // every):
-            clock.at += every
-            bot.layout.tick()
-            yield chat.messages[mid]["text"]
-    warm = [n.plain(t) for t in rounds(24)]   # a brand-new condition says when it was raised; after the first
-    assert "still true · checked" in warm[-1]   # re-check (20 s) the chat says "still true"
-    before = len(edits())
-    for text in rounds(30 * 60, every=4):
-        line = next((ln for ln in text.splitlines() if "checked" in n.plain(ln)), "")
-        assert "still true · checked" in n.plain(line), n.plain(text)
-        shown = stamps(line)[0]
-        assert shown in {int(c) // 60 * 60 for c in checks}        # the minute of a real check, never a made-up one
-        assert clock.at - shown < 300 + 4                           # never older than five minutes (and a round)
-        assert clock.at - checks[-1] <= 20                          # "still true": it was checked a moment ago
-    made = edits()[before:]
-    assert 5 <= len(made) <= 7, len(made)                           # 06ab669f made 30
-    assert len(checks) >= 30 * 60 // 20                             # the checks themselves are as often as before
-    times = [stamps(d["text"])[0] for d in made]
-    assert all(b - a >= 300 for a, b in itertools.pairwise(times))
-    # a real change inside the five minutes is drawn at once (after the 2-second debounce)
-    list(rounds(30))
-    before = len(edits())
-    n.post(db, n.NEEDS, "post-failed:1", "Publish failed", "The upload was refused.", emoji="❌")
-    assert "Publish failed" in n.plain(list(rounds(3))[-1]) and len(edits()) == before + 1
-    # newest first, it opens on top: dismissed with its drawn button, the condition is the open item again
-    press(bot, chat, f"n:{n.open_item(db, 'post-failed:1')['id']}:x")
-    held[0] = dict(a_condition(), title="Topic queue is empty again", count=2)
-    assert "Topic queue is empty again" in n.plain(list(rounds(23))[-1])    # within one check round (20 s)
-    # a check that stops: "still true" goes within the two minutes a check counts for, with the last real check
-    last = checks[-1]
-    working[0] = False
-    said = [n.plain(text) for text in rounds(123)]
-    assert "still true" not in said[-1] and "not checked since" in said[-1]
-    assert int(last) // 60 * 60 in stamps(chat.messages[mid]["text"])
-    assert all("still true" not in text for text in said[121:])
-
-
-def test_the_check_time_stays_a_real_checks_when_telegram_refuses_the_edit(db, monkeypatch):
-    """The five-minute edit refused by Telegram: rate-limited (the panel keeps the time it had, a real check's, and is
-    not tried again before Telegram's own retry_after), answered "message is not modified" (taken as drawn: no edit
-    every second after it), and the message gone (the panel is posted again once, with a current check)."""
-    from src import notice_conditions
-    from src.telegram_layout import slot_message
-    clock = Clock(monkeypatch)
-    bot, chat = layout_bot(db, monkeypatch)
-    bot.layout.clock = clock
-    n = notes()
-    checks = []
-
-    def current(db_):
-        checks.append(clock.at)
         return [a_condition()]
     monkeypatch.setattr(notice_conditions, "current", current)
     bot.layout.tick(force=True)
     mid = slot_message(db, "notifications")
-    real, refuse, tried = bot._api, [None], []
 
-    def api(method, timeout=30, **kw):
-        data = dict(kw.get("data") or {})
-        if method == "editMessageText" and int(data["message_id"]) == mid and refuse[0]:
-            tried.append(clock.at)
-            if refuse[0] == "limit":
-                raise telegram_bot.TelegramRateLimited(method, 600, "Too Many Requests: retry after 600")
-            if refuse[0] == "same":
-                return {"message_not_modified": True}       # what TelegramApprovalBot._api returns for that answer
-            raise RuntimeError("Telegram editMessageText failed: HTTP 400 Bad Request: message to edit not found")
-        return real(method, timeout, **kw)
-    monkeypatch.setattr(bot, "_api", api)
-
-    def rounds(seconds):
-        for _ in range(seconds // 5):
-            clock.at += 5
+    def rounds(seconds, every=1):
+        for _ in range(seconds // every):
+            clock.at += every
             bot.layout.tick()
-
-    def shown(message):
-        line = next((ln for ln in chat.messages[message]["text"].splitlines() if "checked" in n.plain(ln)), "")
-        assert "still true · checked" in n.plain(line), n.plain(chat.messages[message]["text"])
-        return stamps(line)[0]
-    rounds(25)   # a brand-new condition says when it was raised; the first re-check (20 s) says "still true"
-    first = shown(mid)
-    refuse[0] = "limit"
-    rounds(16 * 60)
-    assert len(tried) == 2 and tried[1] - tried[0] >= 600   # at five minutes, then not before Telegram's retry_after
-    assert shown(mid) == first                              # what the chat has is still the time of a real check
-    refuse[0] = None
-    rounds(10 * 60)
-    assert clock.at - shown(mid) < 300 + 5 and shown(mid) in {int(c) // 60 * 60 for c in checks}
-    tried.clear()
-    refuse[0] = "same"
-    rounds(11 * 60)
-    assert 1 <= len(tried) <= 3                             # taken as drawn: one try a five minutes, not one a second
-    tried.clear()
-    refuse[0] = "gone"
-    chat.deleted.add(mid)                                   # the message is no longer in the chat
-    rounds(6 * 60)
-    again = slot_message(db, "notifications")
-    assert len(tried) == 1 and again != mid                 # posted again once, in order (UI-01f)
-    assert clock.at - shown(again) < 300 + 5
-    assert len([m for m in chat.live() if "checked" in n.plain(chat.messages[m].get("text") or "")]) == 1
+        return len([1 for m, d in chat.calls if m == "editMessageText" and int(d["message_id"]) == mid])
+    before = rounds(30)
+    assert rounds(30 * 60, every=20) == before
+    n.post(db, n.NEEDS, "post-failed:1", "Publish failed", "The upload was refused.", emoji="❌")
+    assert rounds(4) == before + 1 and "Publish failed" in n.plain(chat.messages[mid]["text"])
+    n.close_key(db, "post-failed:1")
+    working[0] = False
+    rounds(130)
+    assert "not checked since" in n.plain(chat.messages[mid]["text"])
 
 
 # ------------------------------------------------------------------ 12. a carousel notice whose condition ended
@@ -1089,8 +975,9 @@ def test_a_held_carousel_dismissed_before_its_window_ends_is_not_brought_back_an
 
 def _posting_words(c, run_id):
     """What 🗓 Posting's list and the episode's 📋 Details (cpost) say of its posts."""
-    from src.posting_view import posting_episode, posting_panel
-    return posting_panel(c.db)[0], posting_episode(c.db, run_id)[0]
+    from src.posting_page import panel
+    from src.posting_view import posting_episode
+    return panel(c.db)[0], posting_episode(c.db, run_id)[0]
 
 
 @pytest.mark.parametrize("path", ["the posting loop", "a Redraw tap"])
@@ -1126,7 +1013,7 @@ def test_a_held_carousel_expired_before_seven_days_says_why_and_until_when_on_po
     listed, details = _posting_words(c, "r1")
     for screen in (listed, details):
         assert "7 days" not in screen
-        assert f"🖼 Carousel • expired: {why} {until}" in screen or f"🖼 <b>Carousel</b> · expired: {why} {until}" in screen
+    assert "· Reel; its carousel did not go out" in listed and f"🖼 <b>Carousel</b> · expired: {why} {until}" in details
     assert "cancelled with the failed slot" not in details                      # nothing was cancelled
     assert details.count(why) == 1                                              # said once, in its status
 
@@ -1140,7 +1027,8 @@ def test_a_carousel_that_waited_past_its_deadline_keeps_its_words(carousel_desk)
     c.db.update_scheduled_post(post["id"], "expired", detail=c._spacing_expiry(post, qf81.TUE))   # main's own record
     post = qf81._carousels(c, "r1")[0]
     assert status_words(c.db, post) == "expired (it waited over 7 days)"
-    assert "🖼 Carousel • expired (it waited over 7 days)" in _posting_words(c, "r1")[0]
+    listed, details = _posting_words(c, "r1")
+    assert "· Reel; its carousel did not go out" in listed and " · expired (it waited over 7 days)" in details
 
 
 _UNREAD = ("the credit record of 1 of its photos (credits.json beside the photo) cannot be read, and the episode's "

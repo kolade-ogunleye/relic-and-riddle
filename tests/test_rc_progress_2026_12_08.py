@@ -100,7 +100,7 @@ def test_reaper_and_progress_a_run_in_post_production_keeps_its_panel_and_is_sho
     _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=True)
     assert found["reaped"] == 0 and found["kept"] and found["edited"]
     assert "Nothing is being made" not in found["progress"]
-    assert "Step 5/5" in found["progress"] and "drawing the carousel for review" in found["progress"]
+    assert "Step 5 of 5" in found["progress"] and "drawing the carousel for review" in found["progress"]
 
 
 def test_crash_inside_the_window_is_an_interrupted_run(db, monkeypatch, tmp_path, curated_payload):
@@ -156,7 +156,7 @@ def _home(fake, bot, dash):
 
 def test_dashboard_follows_a_step_change_and_the_run_ending_without_posting_or_a_storm(db, tmp_path, monkeypatch):
     bot, fake, dash, run = _home_while_making(db, tmp_path, monkeypatch)
-    assert "⏳ Making: " in _home(fake, bot, dash) and "· step 1 of 5" in _home(fake, bot, dash)
+    assert "⏳ Making " in _home(fake, bot, dash) and "· step\u00a01\u00a0of\u00a05" in _home(fake, bot, dash)
     fake.calls.clear()
     t = time.time() + 10
     for second in range(0, 30):                       # nothing changed: home is not drawn again
@@ -165,12 +165,12 @@ def test_dashboard_follows_a_step_change_and_the_run_ending_without_posting_or_a
     db.set_active_progress(run, "Title making", 3, 5)   # the worker reached step 3
     for second in range(30, 60):
         bot.layout.draw_reviews(t + second)
-    assert "· step 3 of 5" in _home(fake, bot, dash)
+    assert "· step\u00a03\u00a0of\u00a05" in _home(fake, bot, dash)
     assert len(_edits(fake)) == 1                     # one redraw for the step change, not one a check
     db.update_run(run, "pending_approval")              # production ended: the line goes
     for second in range(60, 90):
         bot.layout.draw_reviews(t + second)
-    assert "⏳ Making" not in _home(fake, bot, dash) and "step 3 of 5" not in _home(fake, bot, dash)
+    assert "⏳ Making" not in _home(fake, bot, dash) and "step\u00a03\u00a0of\u00a05" not in _home(fake, bot, dash)
     assert len(_edits(fake)) == 2
     assert not [c for c in fake.calls if c[0].startswith("send")]
 
@@ -193,7 +193,7 @@ def test_dashboard_a_lasting_passing_error_is_retried_once_per_30_seconds_and_ne
     flaky.fail = 0
     for second in range(300, 340):
         bot.layout.draw_reviews(t + second)
-    assert "· step 2 of 5" in _home(fake, bot, dash)
+    assert "· step\u00a02\u00a0of\u00a05" in _home(fake, bot, dash)
 
 
 def test_dashboard_control_a_screen_the_operator_opened_is_left_alone(db, tmp_path, monkeypatch):
@@ -214,17 +214,18 @@ def test_dashboard_the_check_is_one_lean_statement_that_reads_no_script(db, tmp_
     assert db.active_progress_step() == (run, 2, 5)
     selects = [s for s in seen if s.lstrip().upper().startswith("SELECT")]
     assert len(selects) == 1 and "script_payload" not in selects[0], seen
-    bot._making_differs(_home(fake, bot, dash))         # the label is read once per run and step shown ...
+    bot.draw_reviews_dashboard(1000.0)                  # home is built and compared once ...
     seen.clear()
-    assert bot._making_differs(_home(fake, bot, dash)) is None
-    assert not [s for s in seen if "script_payload" in s], seen   # ... not on every check
+    assert not bot.draw_reviews_dashboard(1010.0)
+    assert not [s for s in seen if "script_payload" in s], seen   # ... then only its quick facts
 
 
 def test_dashboard_a_home_that_still_disagrees_is_drawn_at_most_once_per_30_seconds(db, tmp_path, monkeypatch):
     """Storm guard: if a drawn home still did not match the record (its builder and the check disagreeing), each
     successful edit is a new revision; the step's redraw is still asked at most once per REVIEWS_REDRAW_SECONDS."""
     bot, fake, dash, run = _home_while_making(db, tmp_path, monkeypatch)
-    drawn = _home(fake, bot, dash).replace("step 1 of 5", "step 2 of 6")   # never what the record says
+    # never what the record says
+    drawn = _home(fake, bot, dash).replace("step\u00a01\u00a0of\u00a05", "step\u00a02\u00a0of\u00a06")
     monkeypatch.setattr(bot, "_home_again", lambda shown: (drawn, bot._content[bot._current_panel(dash)][1]))
     db.set_active_progress(run, "Title making", 3, 5)
     fake.calls.clear()

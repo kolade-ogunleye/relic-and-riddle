@@ -173,7 +173,7 @@ def waited(held, db):
 
 def test_health_counts_it_as_waited(waited, db):
     line = control.health_line(db)
-    assert "1 run(s) · 0 reached review · 0 failed · 1 waited for Wikimedia" in line and "not recorded" not in line
+    assert "1 run · 0 reached review · 0 failed · 1 waited for Wikimedia" in line and "not recorded" not in line
 
 
 def test_the_ledger_files_no_finding_and_the_digest_says_it_waited(waited, db):
@@ -189,7 +189,7 @@ def test_the_ledger_files_no_finding_and_the_digest_says_it_waited(waited, db):
 def test_the_dashboard_status_and_history_say_it_waited(waited, db):
     dashboard = control.dashboard_text_and_buttons(db)[0]
     assert "Last run failed" not in dashboard and "Re-render" not in dashboard
-    status = control.make_command_handler(db, lambda: None, lambda: "")("cstat", "")
+    status = control.make_command_handler(db, lambda: None, lambda: "")("v2.figures", "")
     status = status[0] if isinstance(status, tuple) else status
     assert "⏳ Waited for Wikimedia, not made" in status
     text, _ = control.history_details(db, db.run_key(waited["run_id"]))

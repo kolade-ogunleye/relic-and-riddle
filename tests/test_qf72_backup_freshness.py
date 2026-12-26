@@ -405,15 +405,15 @@ def test_status_text_carries_the_line(setup, monkeypatch, tmp_path):
     assert "Last snapshot 2 h / last drill 3 d / hourly copy 24 min" in healthy and "⚠️ backup" not in healthy
 
 
-def test_dashboard_shows_a_line_only_while_something_is_overdue(setup, monkeypatch, tmp_path):
-    from src import control
+def test_a_backup_is_one_quiet_line_on_status_and_nothing_on_home(setup, monkeypatch, tmp_path):
+    from src import backup_health, control
     from src.db import PipelineDatabase
     db = PipelineDatabase(tmp_path / "fixture.db")
     receipt(snapshot_at=2, drill_at=24, database_at=0.5)
-    assert "Last snapshot" not in control.dashboard_text_and_buttons(db)[0]
-    receipt(snapshot_at=27, drill_at=24 * 31, database_at=0.5)
-    text = control.dashboard_text_and_buttons(db)[0]
-    assert "backup stale; restore drill overdue · Last snapshot 27 h / last drill 31 d" in text
+    assert backup_health.quiet_line() == "🗄 Last backup copy: 2 hours old"
+    receipt(snapshot_at=24 * 9, drill_at=24 * 31, database_at=0.5)
+    assert backup_health.quiet_line() == "🗄 Last backup copy: 9 days old"
+    assert "ackup" not in control.dashboard_text_and_buttons(db)[0]
 
 
 @pytest.mark.parametrize("ages, alerts", [

@@ -4,23 +4,26 @@ src/telegram_ui.py
 One look for every operator screen (the 2026-10-25 overhaul). A screen is: a title line (one emoji, one name),
 an optional one-line summary under it, short lines (a fact a line, never a fact-packed one), a blockquote for
 anything quoted or long, only the buttons that belong to the screen, and the same two navigation buttons at
-the bottom: ← one level up, 🏠 Dashboard. Every screen names its parent here, so "up" always means one level.
+the bottom: ← one level up, 🏠 Home. Every screen names its parent here, so "up" always means one level.
 """
 import html
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 HOME_CB = "cdash:"
-HOME = {"text": "🏠 Dashboard", "callback_data": HOME_CB}
+HOME = {"text": "🏠 Home", "callback_data": HOME_CB}
 BUTTON_LIMIT = 28  # characters a button shows whole on a phone; longer labels are set at a word boundary
 
 # callback prefix -> (emoji, name, parent callback). The parent is where ← goes. A screen with a topic or run
 # in its callback (v2.pics:<topic>, cpost:<run>) names the parent screen; the button carries no argument.
 SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
-    "cdash": ("🏛️", "Dashboard", None),
+    "cdash": ("🏛️", "Home", None),
     "cprog": ("⏳", "Progress", HOME_CB),
     "qrefresh": ("📋", "Queue", HOME_CB), "qpage": ("📋", "Queue", HOME_CB),
-    "pickbump": ("⬆️", "Bump a topic", "qrefresh:"), "pickdrop": ("🗑", "Drop a topic", "qrefresh:"),
+    # rc93: a topic's page and what is done with it (each answers with the queue), the topics set aside
+    "v2.topic": ("📋", "Topic", "qrefresh:"), "v2.aside": ("📥", "Set aside", "qrefresh:"),
+    "v2.front": ("📋", "Queue", HOME_CB), "v2.out": ("📋", "Queue", HOME_CB), "v2.back": ("📋", "Queue", HOME_CB),
+    "v2.make": ("📋", "Queue", HOME_CB),
     # rc93: Ideas, its list, its cards one by one with their filter, and the ideas only you can decide on
     "cideas": ("💡", "Ideas", "qrefresh:"), "cprop": ("❓", "Decide", "cideas:"),
     "v2.idealist": ("📋", "Ideas that passed", "cideas:"), "v2.idealeave": ("📋", "Ideas that passed", "cideas:"),
@@ -32,7 +35,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.ideaundo": ("💡", "Ideas", "qrefresh:"), "v2.ideafill": ("💡", "Ideas", "qrefresh:"),
     "v2.ideago": ("💡", "Ideas", "qrefresh:"), "v2.idealimit": ("💰", "Limit for ideas", "cideas:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
-    "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
+    "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "The week", "cposts:"),
     "v2.older": ("🕘", "Older reviews", "creviews:"),
     "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
     # rc93: a post at your own day and time (src/own_time.py)
@@ -50,7 +53,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "photosubject": ("📖", "Subject page", "cimages:"),   # /photos N subject: sets it (rc87)
     "upload": ("📎", "Upload", "cimages:"),
     "ccov": ("🎨", "Covers", "cimages:"), "covers": ("🎨", "Covers", "cimages:"),
-    "cmusic": ("🎵", "Music", HOME_CB), "musicmenu": ("🎵", "Music", HOME_CB), "mfmenu": ("🎵", "Find music", "cmusic:"),
+    "cmusic": ("🎵", "Music", "cstat:"), "musicmenu": ("🎵", "Music", "cstat:"), "mfmenu": ("🎵", "Find music", "cmusic:"),
     "mreview": ("🎵", "Music review", "cmusic:"), "mlibrary": ("🎵", "Music library", "cmusic:"),
     "cstat": ("📊", "Status", HOME_CB), "canalytics": ("📈", "Audience overview", "cstat:"), "caudit": ("🛡", "Activity", "cstat:"),
     # The analytics dashboard (2026-10-28): one platform, one video across platforms, the video picker.
@@ -58,6 +61,8 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "capick": ("🎞", "Videos measured", "canalytics:"),
     # The audience chart (2026-10-29): a photo of the last six Reels' 7-day views, ← back to the overview.
     "cachart": ("📊", "Audience chart", "canalytics:"),
+    # rc93: the disk, and the long page of figures that Status was
+    "v2.storage": ("💽", "Storage", "cstat:"), "v2.figures": ("📄", "All figures", "cstat:"),
     "cimprove": ("🧭", "Improvements", "cstat:"), "cdigest": ("📰", "Weekly digest", "cstat:"),
     "impinfo": ("🧭", "Proposal", "cimprove:"),   # one proposal's card, opened from Improvements (2026-12-19)
     "caccounts": ("🔗", "Accounts", "cstat:"), "calerts": ("🔔", "Alerts", "cstat:"), "jobs": ("🧰", "Jobs", "cstat:"),
@@ -128,8 +133,8 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     "pubok", "pubno", "simpub", "postreal", "promote", "postnow", "retryreel", "retrypost", "rerender", "newversion",
     "rebook", "fbcaptions", "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "npqueue", "rpok", "rpno",
     "carexpire", "carredraw", "carspace", "upd",
-    # the queue, the pause
-    "qbump", "qdrop", "qrender", "qdoc", "qretry", "requeue", "cpause", "cresume",
+    # the queue, the pause (the first four are rc92's: they open their page and change nothing)
+    "qbump", "qdrop", "pickbump", "pickdrop", "qrender", "qdoc", "qretry", "requeue", "cpause", "cresume",
     # photos, film, music, covers
     "v2.pic", "v2.ask", "v2.say", "v2.use",
     "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
@@ -138,13 +143,25 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     "propose", "cpropose", "tadd", "tskip", "impok", "impno", "imprev"}
 # rc93: the buttons of the UNESCO browser, which the catalogue replaces: old, and their page is Ideas
 OLD_IDEAS = {"cdisc", "discoverpanel", "uadd", "uskip"}
+# rc93: every button that starts a run or sends something to a platform. Its tap counts only on a message that has
+# stood still for START_STILL_SECONDS (TelegramApprovalBot._just_moved): the second half of a double tap, which lands on
+# whatever the first one drew, starts nothing. Wherever such a button stands, on any page and on the pinned card. The
+# review's own decisions have their own times (review_panel.APPROVE_STILL_SECONDS).
+STARTS = frozenset({
+    "qrender", "qdoc", "qretry", "v2.make", "rerender", "newversion",                       # a run
+    "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
+    "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
+    "v2.ideaadd", "v2.ideago", "v2.ideaseek", "propose", "cpropose",                         # paid work on ideas
+    "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
+START_STILL_SECONDS = 1.5
+JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
 SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
 # contact-sheet job, open an edit or upload flow, confirm a cancel), so ← never repeats them.
 NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
-                  "edit", "upload", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
+                  "edit", "upload", "photosubject", "v2.front", "v2.out", "v2.back", "v2.make", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
@@ -159,7 +176,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 # (tests/test_r5_item_openers_partition.py): ✏️ Edit text (fbtedit) closed the Facebook text draft's item while the post
 # was still a draft, and nothing reopened it; 🖼 Review the set and Review waiting closed their job result's item as
 # the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
-OPENS_ONLY = {"runstop", "edit", "upload", "pickbump", "pickdrop", "mreview", "mfmenu", "mnext",
+OPENS_ONLY = {"runstop", "edit", "upload", "mreview", "mfmenu", "mnext",
               "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
               "v2.timetype", "v2.timeat"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
@@ -281,7 +298,7 @@ def back_button(parent: Optional[str]) -> Optional[Dict[str, str]]:
 
 
 def nav(parent: Optional[str] = HOME_CB, extra: Optional[Dict[str, str]] = None) -> List[List[Dict[str, str]]]:
-    """The last row of every screen: ← one level up (when there is one) and 🏠 Dashboard; `extra` (a
+    """The last row of every screen: ← one level up (when there is one) and 🏠 Home; `extra` (a
     Refresh, say) joins the row before them when there is room."""
     row = [b for b in (extra, back_button(parent)) if b] + [HOME]
     return [row]

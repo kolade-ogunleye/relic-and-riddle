@@ -27,7 +27,7 @@ def test_pause_and_resume(db, handler):
 
 def test_status_next_help_and_unknown(db, handler):
     h, _ = handler
-    assert "active" in h("status", "")[0] and "Mon 13 Oct" in h("status", "")[0]   # the Status hub (2026-10-25)
+    assert "All in order" in h("status", "")[0] and "Mon 13 Oct" in h("v2.figures", "")[0]
     assert "Topic" in h("next", "")[0] and "01_topic" not in h("next", "")[0]   # the title, not the internal id
     assert "/pause" in h("help", "")
     assert "Unknown command" in h("selfdestruct", "")
@@ -162,7 +162,7 @@ def test_footage_command_does_not_download_links(db, tmp_path):
 
 def test_status_includes_voice_quota(db):
     h = make_command_handler(db, lambda: None, lambda: "", voice_quota=lambda: {"tier": "free", "used": 0, "limit": 10000})
-    assert "ElevenLabs (free): 10,000 of 10,000" in h("status", "")[0]
+    assert "ElevenLabs (free): 10,000 of 10,000" in h("v2.figures", "")[0]
 
 
 def test_update_command_requires_daemon_and_delegates(db):
@@ -215,14 +215,10 @@ def test_add_command_and_deduplication(db, tmp_path, monkeypatch):
 def test_queue_and_requeue_list(db):
     h = make_command_handler(db, lambda: None, lambda: "")
     db.record_topic_status("01_topic", "rejected")
-    q_res = h("queue", "")
-    assert "<b>Queue</b>" in q_res
-    assert "Can be restored" in q_res
-    assert "01_topic" not in q_res and "/queue requeue 1" in q_res               # a number to copy, never the internal id
-
-    rq_res = h("requeue", "list")
-    assert "Can be restored" in rq_res
-    assert "01_topic" not in rq_res
+    assert any(b["text"] == "📥 Set aside (1)" for row in h("qrefresh", "")[1] for b in row)
+    text, rows = h("v2.aside", "")
+    assert "1. " in text and "01_topic" not in text and rows[0][0]["callback_data"] == "v2.topic:01_topic"
+    assert "<b>Queue</b>" in h("requeue", "list")
 
 
 def test_issue_with_evidence_attachment(db, tmp_path):
@@ -442,14 +438,14 @@ def test_interactive_queue_controls_and_undo(db, monkeypatch):
 
     h = make_command_handler(db, lambda: None, lambda: "", send_message=fake_send)
 
-    # 1. /queue renders queue with bump and drop buttons
+    # 1. /queue renders the queue, a number for each topic
     res = h("queue", "")
     assert res == ""
     assert len(sent_messages) > 0
     q_txt, q_btns = sent_messages[-1]
     assert "<b>Queue</b>" in q_txt
-    assert any(b["callback_data"].startswith("qdrop:") for row in q_btns for b in row)
-    assert any(b["callback_data"] == "qrefresh:" for row in q_btns for b in row)
+    assert any(b["callback_data"].startswith("v2.topic:") for row in q_btns for b in row)
+    assert any(b["callback_data"] == "cideas:" for row in q_btns for b in row)
 
     # 2. /bump command bumps topic
     bump_res = h("bump", "2")
@@ -530,12 +526,12 @@ def test_progress_card_lifecycle(db, monkeypatch):
     mid = bot.send_progress_card("r1", "Derinkuyu Underground City")
     assert mid == 999
     assert calls[-1][0] == "sendMessage"
-    assert "<b>Progress</b>" in calls[-1][1]["text"]
+    assert "<b>Making Derinkuyu Underground City</b>" in calls[-1][1]["text"]
 
     # 2. Update progress card in-place
     assert bot.update_progress_card(mid, 3, 5, "Derinkuyu Underground City", "r1", "Compiling graphics")
     assert calls[-1][0] == "editMessageText"
-    assert "Step 3/5" in calls[-1][1]["text"]
+    assert "Step 3 of 5" in calls[-1][1]["text"]
     assert "Compiling graphics" in calls[-1][1]["text"]
 
     # 3. Finish progress card (success deletes message for zero clutter)
@@ -615,9 +611,8 @@ def test_active_progress_and_progress_command(db, handler):
         message_id=42
     )
     active_res = h("progress", "")
-    assert "<b>Progress</b>" in active_res
-    assert "Roman Concrete" in active_res
-    assert "Step 2/5" in active_res
+    assert "Making Roman Concrete" in active_res
+    assert "Step 2 of 5" in active_res
     assert "Acoustic Voiceover" in active_res
 
     # Finish clears progress:
@@ -672,7 +667,7 @@ def test_bulk_delete_messages_and_clear_command(db, monkeypatch):
     # Check that dashboard was sent with clear text
     send_calls = [c for c in calls if c[0] == "sendMessage"]
     assert len(send_calls) == 1
-    assert "RELIC &amp; RIDDLE" in send_calls[0][1]["text"]
+    assert "Relic &amp; Riddle" in send_calls[0][1]["text"]
     assert "CHAT CLEARED" not in send_calls[0][1]["text"]
 
 
@@ -707,13 +702,13 @@ def test_dashboard_command_no_redundant_sent_above_message(db, monkeypatch):
     assert reply == ""
     assert len(sent) == 1
     dash_txt, dash_btns = sent[-1]
-    assert "RELIC &amp; RIDDLE" in dash_txt
+    assert "Relic &amp; Riddle" in dash_txt
     assert dash_btns is not None
 
     # 2. Handler without send_message returns dash_text directly
     h_plain = make_command_handler(db, lambda: None, lambda: "")
     reply_plain = h_plain("dashboard", "")
-    assert "RELIC &amp; RIDDLE" in reply_plain
+    assert "Relic &amp; Riddle" in reply_plain
 
     # 3. bot.poll_once receiving /dashboard should only send 1 message (the card), never 'Dashboard sent above.'
     calls = []
@@ -756,13 +751,13 @@ def test_autocomplete_commands_empty_args_interactive_templates(db):
 
     h = make_command_handler(db, lambda: None, lambda: "", send_message=fake_send)
 
-    # 1. /bump with empty args offers interactive bump buttons
+    # 1. /bump with empty args opens the queue and says how
     res_bump = h("bump", "")
-    assert res_bump == "" or "Bump a topic" in str(res_bump)
+    assert res_bump == "" or "Move to the front" in str(res_bump)
     if res_bump == "":
         assert len(sent) > 0
         b_txt, b_btns = sent[-1]
-        assert "Bump a topic" in b_txt and b_btns[-1][0]["callback_data"] == "cdash:"
+        assert "Move to the front" in b_txt and b_btns[-1][0]["callback_data"] == "cdash:"
         assert len(b_btns) > 0
 
     # 2. /drop with empty args opens the picker for a bound command
@@ -936,15 +931,15 @@ def test_produce_renders_a_batch_through_the_bots_launcher(db):
     for wrong in ("40", "0", "-2", "many"):                              # outside 1-14 starts nothing (QF-174)
         assert "from 1 to 14" in h("produce", wrong) and asked == [7, 1]
     assert make_command_handler(db, lambda: None, lambda: "")("produce", "3") == "Batch production works while the bot is running."
-    # The queue names the command; it no longer offers Produce 3/5/7 buttons (operator, 2026-10-25: bloated).
-    # A running batch says what is left.
+    # Help names the command; the queue has no Produce button (operator, 2026-10-25). A running batch says what is left.
     db.set_setting("produce_remaining", "0")
     db.set_setting(control.RUN_STARTING_KEY, "{}")                       # the batch above marked a run as starting
     text, panel = h("qrefresh", "")
-    assert "send <code>/produce N</code>" in text and "tap Produce" not in text
+    assert "roduce" not in text
     assert not any(b["callback_data"].startswith("produce:") for row in panel for b in row)
     db.set_setting("produce_remaining", "2")
     db.set_setting(control.BATCH_STARTED_KEY, control.datetime.now(control.UTC).isoformat())   # a batch of today
     db.set_setting(control.RUN_STARTING_KEY, json.dumps({"topic": db.get_next_topic()["id"], "at": control.clock.time()}))
     text, panel = h("qrefresh", "")
-    assert "Batch in progress</b> · 2 more" in text and not any(b["callback_data"].startswith("produce:") for row in panel for b in row)
+    assert ("2 more start after it, each after your decision" in text
+            and not any(b["callback_data"].startswith("produce:") for row in panel for b in row))

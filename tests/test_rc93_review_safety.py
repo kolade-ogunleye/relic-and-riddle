@@ -325,7 +325,7 @@ def test_a_slot_an_approval_named_is_free_for_nobody_else(db, tmp_path, monkeypa
     booking = db.add_scheduled_post("bb", "reel", (named + timedelta(days=5)).astimezone(UTC).isoformat(), [])
     target, now = own_time._target(db, f"b{booking}"), datetime.now(UTC)
     assert named in own_time._choices(db, target, now) and own_time.refusal(db, target, named, now) == ""
-    assert post_schedule.fmt(named) in control.next_slot_line(db, [])
+    assert control.next_free_reel(db) == named
     approve(bot, fake, "aa")
     assert slot_of(db, "aa") == named and not db.list_scheduled_posts(("pending",), run_id="aa")
     # Change time: not offered, not taken when typed, and a Yes tapped on an older page moves nothing
@@ -335,9 +335,10 @@ def test_a_slot_an_approval_named_is_free_for_nobody_else(db, tmp_path, monkeypa
     with pytest.raises(ValueError):
         own_time.move(db, target, named)
     # Home's next free slot, the Slots page, how late a daily run may start, and what production picks a topic for
-    assert post_schedule.fmt(named) not in control.next_slot_line(db, [])
+    assert control.next_free_reel(db) != named
     page = posting_view.slots_screen(db)[0].split("\n")
-    row = next(x for x in page if posting_view.POST_NAME["reel"] in x and html.escape(db.run_label("aa")) in x)
+    name = html.escape(db.run_name_within("aa", 26))
+    row = next(x for x in page if posting_view.POST_NAME["reel"] in x and name in x)
     assert posting_view._clock(named) in row and "approved" in row and "free" not in row
     seen = []
     monkeypatch.setattr("src.post_schedule.next_reel_slot", lambda at, taken=(), real=post_schedule.next_reel_slot: (

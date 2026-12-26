@@ -201,8 +201,8 @@ def test_a_newer_carousel_no_longer_takes_an_older_ones_only_slot(carousel_week,
     assert _plain_pair(carousel_week, tmp_path, (tuesday - monday).total_seconds() / 60) == tuesday
     qf73._passes(carousel_week, frozen, tuesday, 2)
     plan = posting_view.carousel_plan(db)
-    assert "Thu 09 May" in posting_view._post_line(db, qf73._carousel(db, "r2"), plan)
-    assert "Tue 14 May" in posting_view._post_line(db, qf73._carousel(db, "r5"), plan)
+    assert "Thu 09 May" in qf73._line_of(db, qf73._carousel(db, "r2"), plan)
+    assert "Tue 14 May" in qf73._line_of(db, qf73._carousel(db, "r5"), plan)
     assert posting_view.wont_post(db, "r2") is None and posting_view.wont_post(db, "r5") is None
     qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 8 * 24, every=60)
     assert carousel_week.posted == [("r2", "Thu"), ("r5", "Tue")]
@@ -221,7 +221,7 @@ def test_a_plain_carousel_losing_only_to_an_earlier_deadline_is_said_once_and_ex
     _plain_pair(carousel_week, tmp_path, -30)
     qf73._passes(carousel_week, frozen, monday + timedelta(hours=17), 2)
     r2 = qf73._carousel(db, "r2")
-    line = posting_view._post_line(db, r2, posting_view.carousel_plan(db))
+    line = qf73._line_of(db, r2, posting_view.carousel_plan(db))
     assert "waiting: no carousel slot before its deadline" in line and "after its Reel" not in line
     said = _notices_for(carousel_week, r2["id"])
     assert len(said) == 1

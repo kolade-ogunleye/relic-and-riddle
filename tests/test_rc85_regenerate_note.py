@@ -31,7 +31,7 @@ def _picked(db, tmp_path, monkeypatch, reason="pictures", run_id="rn"):
     tap(bot, f"rvg:{key}", mid)
     assert tap(bot, f"rvs:{key}:{reason}", mid) == "regenerate"
     assert "Add a note for the new version: type it now, or tap Done." in caption(fake, mid)
-    assert labels(fake, mid) == [["Done"], ["🏠 Dashboard"]]
+    assert labels(fake, mid) == [["Done"], ["🏠 Home"]]
     return bot, fake, mid, key
 
 

@@ -132,12 +132,18 @@ def _path_tail(m: re.Match[str]) -> str:
     return re.split(r"[\\/]", core)[-1] + m[0][len(core):]
 
 
+GIVEN_BACK = "You sent:"   # before a command given back as it was typed (TelegramApprovalBot._given_back)
+TYPED_BACK = re.compile(rf"({GIVEN_BACK}(?:\s*<code>[^<]*</code>)+)")   # ... to be copied, so to the letter
+
+
 def operator_text(text: Any, topic_dir: Path | None = None) -> str:
     """`text` with every asset named as the operator knows it (the module's rules); HTML in it is untouched.
     `topic_dir`: whose set the photos are of; by default the surface's (naming_for), else none is known."""
     said = str(text or "")
     if not said:
         return said
+    if GIVEN_BACK in said and len(parts := TYPED_BACK.split(said)) > 1:
+        return "".join(p if n % 2 else operator_text(p, topic_dir) for n, p in enumerate(parts))
     topic_dir = topic_dir if topic_dir is not None else _TOPIC.get()
     # A path: only the file (or folder) it ends with; the rules below then name the file
     said = ABSOLUTE_PATH.sub(_path_tail, said)

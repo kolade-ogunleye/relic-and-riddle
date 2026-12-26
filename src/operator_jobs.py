@@ -255,9 +255,10 @@ class Jobs:
                 earlier.append(key)
             return len(earlier) if len(earlier) >= self.slots else 0
 
-    def submit(self, executor, title, work, complete, resource="", announce=None, waiting=None):
-        """`announce(job)` draws its screen when it starts; `waiting(job, n)`, when every worker is busy, says it
-        waits behind n job(s) until then (the screen said only "Working…": batch 2026-12-09)."""
+    def submit(self, executor, title, work, complete, resource="", announce=None, waiting=None, typed=None):
+        """`typed`: the command that asked for it, kept until the job ends (cut_off).
+        `announce(job)` draws its screen when it starts; `waiting(job, n)`, when every worker is busy, says it waits
+        behind n job(s) until then (the screen said only "Working…": batch 2026-12-09)."""
         from .process_state import identity
         self.slots = getattr(executor, "_max_workers", self.slots)
         with self.lock:
@@ -267,6 +268,8 @@ class Jobs:
                 raise NotNow("A job for this item is already running; open /jobs")
             job = {"id": uuid4().hex[:12], "title": title, "resource": resource,
                    "state": "queued", "owner_pid": os.getpid(), "owner_identity": identity(os.getpid())}
+            if typed:
+                job["typed"] = typed
             event = threading.Event()
             self.active[job["id"]] = (job, event)
             self._save(job)
@@ -300,6 +303,7 @@ class Jobs:
                 log.warning("Job %s (%s) failed: %s: %s [raised at %s]", job["id"], title, type(exc).__name__,
                             job["error_detail"], _raised_at(exc))
             with self.lock:
+                job.pop("typed", None)   # its answer comes now
                 job["state"] = "cancelled" if state == "completed" and event.is_set() else state
                 self._save(job)
             try:
@@ -381,6 +385,19 @@ class Jobs:
         if job["state"] in {"queued", "running", "cancelling"} and job.get("id") not in self.active:
             job["state"] = "interrupted" if owner_state(job) == "gone" else "unverified"
         return job
+
+    def cut_off(self) -> list[str]:
+        """What was typed for the jobs an earlier process did not end, each once."""
+        with self.db._conn() as conn:
+            rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' AND json_valid(value) "
+                                "AND json_extract(value,'$.typed') IS NOT NULL ORDER BY updated_at").fetchall()
+        out = []
+        for row in rows:
+            job = json.loads(row[0])
+            if job.get("id") not in self.active and owner_state(job) == "gone":
+                out.append(str(job.pop("typed")))
+                self.db.set_setting("operator_job:" + job["id"], json.dumps(job))
+        return out
 
     def recent(self):
         with self.db._conn() as conn:

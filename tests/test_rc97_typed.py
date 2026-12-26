@@ -1,14 +1,17 @@
 """rc97 (phone, 26 December 2026): seven "/photos <topic> fetch" stood in the chat for hours, each refused because
-Commons' search was too busy. A text of the operator's own stays when the bot could not use it; a command does not stand
-for what typing it again cannot mend, and a refused one stands only until the next."""
+Commons' search was too busy, and "the text commands that are not disappearing are cluttering the bot chat". A command
+leaves as soon as it is read, whatever comes of it, and the answer that nothing was done gives its text back.
+Plain words the bot could not use stay."""
+import html
 import json
+import re
 import time
 
 import pytest
 
 from src import notifications as notes
 from src import telegram_images
-from src.operator_jobs import NotNow, final_refusal, refusal_of
+from src.operator_jobs import Jobs, NotNow, final_refusal, refusal_of
 from tests.test_rc92_replies import _navigator
 from tests.test_rc92_replies import rig as rig
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
@@ -25,6 +28,15 @@ def _buttons(rig):
 def _tap(rig, data):
     rig.bot._process_update({"callback_query": {"id": "q", "data": data, "from": {"id": 7}, "message": {
         "message_id": _navigator(rig)[0], "chat": {"id": 100}}}}, lambda *a: "Shown.")
+
+
+def _said(rig):
+    """What the operator can read: the navigator, and every open message of the pinned card."""
+    return html.unescape(_navigator(rig)[1] + " ".join(i["body"] for i in notes.open_items(rig.db)))
+
+
+def _back(rig, typed):
+    return f"<code>{typed}</code>" in _said(rig) and "You sent:" in _said(rig)
 
 
 def _standing(rig, *numbers):
@@ -86,69 +98,144 @@ def test_a_busy_bot_leaves_no_command(rig):
     assert _standing(rig, number) == [] and "Send it again in a moment" in _navigator(rig)[1]
 
 
-def test_a_mistyped_command_stands_until_the_next_one(rig):
-    first = rig.say("/requeu 27")
-    second = rig.say("/photos 999")
-    third = rig.say("/covers 999")
-    assert _standing(rig, first, second, third) == [third] == rig.bot.words_left()   # never more than one
-    rig.bot.layout.repost.sweep(force=True, below=rig.fake.next_id + 1, depth=200)
-    assert _standing(rig, third) == [third]
-    rig.say("/queue")
-    assert _standing(rig, third) == [] and rig.bot.words_left() == []
+@pytest.mark.parametrize("typed", [
+    "/requeu 27", "/isue the label on the map covers the pin", "/photos 999", "/covers 999", "/photos nowhere upload",
+    "/footage 999 | source: https://example.org/01_commons.jpg | licence: CC BY 4.0", "/queue bump 999", "/produce 9",
+    "/ask what is wrong with run 999?", "/photos subject 999 Labyrinth of Hawara", "/render 999", "/queue requeue 999"])
+def test_a_command_that_was_not_done_leaves_and_is_given_back(rig, typed):
+    number = rig.say(typed)
+    assert _standing(rig, number) == [] == rig.bot.words_left() and _back(rig, typed), _said(rig)
 
 
-def test_a_mistyped_command_stands_until_the_next_tap(rig):
-    number = rig.say("/photos 999")
-    _tap(rig, "qrefresh:")
-    assert _standing(rig, number) == [] and rig.bot.words_left() == []
+@pytest.mark.parametrize("typed", ["/queue", "/photos 1", "/status", "/help", "/reviews", "/pause", "/progress",
+                                   "/issue The label covers the pin", "/add The Lost Labyrinth", "/ask", "/jobs"])
+def test_a_command_that_was_done_leaves_and_nothing_is_given_back(rig, typed):
+    assert _standing(rig, rig.say(typed)) == [] and "You sent:" not in _said(rig)
 
 
-def test_the_operators_own_words_stay_through_all_of_it(rig):
-    words = [rig.say("the map label covers the pin, and I typed a lot about it"),
-             rig.say("/footage 999 | source: https://example.org/a | licence: CC BY 4.0"),
-             rig.say("/ask what is wrong with run 999?"),
-             rig.say("/isue the label on the map covers the pin")]
+@pytest.mark.parametrize("typed", ["/add The Lost Labyrinth of Egypt", "/issue The label <b> covers & hides the pin",
+                                   "/photos subject 1 Labyrinth of Hawara", "/ask why is the pin hidden?"])
+def test_a_job_that_fails_gives_its_command_back(rig, typed):
     rig.broken = True
-    words.append(rig.say("/issue The label on the map covers the pin in the third scene"))
-    rig.broken = False
-    refused = rig.say("/photos 999")
+    assert _standing(rig, rig.say(typed)) == [] and _back(rig, typed)
+
+
+def test_a_handler_that_breaks_the_bot_still_gives_the_command_back(rig, monkeypatch):
+    monkeypatch.setattr(rig.bot, "_reference_refusal", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        rig.say("/photos 1")
+    assert _back(rig, "/photos 1")
+
+
+def test_plain_words_stay_and_answers_to_a_question_do_as_before(rig):
+    words = rig.say("the map label covers the pin, and I typed a lot about it")
     rig.say("/queue")
     _tap(rig, "qrefresh:")
-    assert _standing(rig, *words, refused) == words == rig.bot.words_left()
-
-
-def test_a_title_is_not_lost_with_a_failure(rig):
+    assert _standing(rig, words) == [words] == rig.bot.words_left() and "You sent:" not in _said(rig)
+    rig.say("/issue")
     rig.broken = True
-    number = rig.say("/add The Lost Labyrinth of Egypt")
-    assert _standing(rig, number) == [number]
+    answer = rig.say("the third scene has no sound")           # the answer to "/issue": it is no command
+    assert _standing(rig, words, answer) == [words, answer]
     rig.broken = False
-    rig.say("/queue")
-    assert _standing(rig, number) == []
+    rig.say("/clear")
+    assert rig.bot.words_left() == []
 
 
-def test_a_command_whose_job_a_restart_cut_off_leaves_at_the_next_start(rig):
-    rig.db.set_setting(rig.bot.ASKED, json.dumps({
-        "901": "/photos 1 fetch", "903": "/add The Lost Labyrinth of Egypt",
-        "904": "/photos subject 1 Labyrinth of Hawara"}))
-    rig.db.set_setting(rig.bot.WORDS, "[902]")                 # from before the upgrade: nobody can say what it is
-    assert set(rig.bot.words_left()) == {901, 902, 903, 904}
-    rig.bot._drop_unfinished_commands()
-    assert rig.bot.words_left() == [902, 903, 904]             # a title typed is not lost
-    body = notes.open_item(rig.db, "typed-while-off")["body"]
-    assert "/photos 1 fetch" in body and "Lost Labyrinth" in body and "Labyrinth of Hawara" in body
+def test_a_text_as_long_as_telegram_takes_is_given_back_whole(rig):
+    rig.broken = True
+    typed = "/issue " + " ".join(f"word{n}" for n in range(480))
+    assert _standing(rig, rig.say(typed)) == []
+    shown = []
+    for _page in range(3):
+        text = _navigator(rig)[1]
+        shown += re.findall(r"word\d+", text)
+        assert text.count("<code>") == text.count("</code>") == 1
+        turn = next((c for t, c in _buttons(rig).items() if str(c).startswith("page:") and ("▶" in t or "Next" in t)),
+                    None)
+        if not turn or len(shown) >= 480:
+            break
+        _tap(rig, turn)
+    assert shown == [f"word{n}" for n in range(480)]
 
 
-def test_a_job_that_runs_is_known_by_what_was_typed(rig, monkeypatch):
+def test_a_command_of_another_bot_is_left_alone(rig, monkeypatch):
+    monkeypatch.setattr(rig.bot, "_for_another_bot", lambda name: name == "someone_bot")
+    assert _standing(rig, number := rig.say("/pause@someone_bot")) == [number]
+
+
+def test_a_command_in_a_caption_leaves_with_its_picture_and_is_given_back(rig, monkeypatch):
+    monkeypatch.setattr(rig.bot, "download_image", lambda item: b"jpeg")
+    typed = "/photos nowhere | source: https://example.org/a | licence: CC0"
+    photo = {"photo": [{"file_id": "p"}]}
+    first = rig.say("", **photo, caption=typed)
+    assert _standing(rig, first) == [] and _back(rig, typed)
+    unknown = rig.say("", **photo, caption="/foto of the dome")
+    assert _standing(rig, unknown) == [] and _back(rig, "/foto of the dome")
+    words = rig.say("", **photo, caption="the dome from the north")
+    assert _standing(rig, words) == [words]
+
+
+def test_a_deletion_that_did_not_get_through_is_asked_again(rig, monkeypatch):
+    rig.fake.messages[901] = {"text": "/queue"}
+    rig.fake.says["deleteMessage"] = ["down", "down"]
+    waits = []
+    monkeypatch.setattr("src.telegram_bot.time.sleep", waits.append)
+    rig.bot._delete_patiently(901)
+    assert 901 in rig.fake.deleted and 2.0 in waits
+    rig.fake.messages[902] = {"text": "/queue"}
+    rig.fake.says["deleteMessage"] = (400, "Bad Request: message can't be deleted for everyone")
+    asked = len(rig.fake.calls)
+    rig.bot._delete_patiently(902)
+    assert len(rig.fake.calls) == asked + 1                    # refused: not again
+
+
+def test_a_command_leaves_when_its_job_begins_and_a_restart_gives_it_back(rig, monkeypatch):
     class Never:
         _max_workers = 2
 
         def submit(self, *a, **k):
             return None
     monkeypatch.setattr(rig.bot, "_background", lambda: Never())
-    numbers = [rig.say("/photos subject 1 Labyrinth of Hawara"), rig.say("/photos 1 fetch")]
-    assert _standing(rig, *numbers) == numbers                 # while they run
-    rig.bot._drop_unfinished_commands()                        # the next process
-    assert _standing(rig, *numbers) == numbers[:1] == rig.bot.words_left()
+    typed = ["/photos subject 1 Labyrinth of Hawara", "/photos 1 fetch", "/add The Lost Labyrinth of Egypt"]
+    assert _standing(rig, *[rig.say(t) for t in typed]) == []  # while they run
+    assert rig.bot.jobs.cut_off() == []                        # they are this process's
+    later = Jobs(rig.db)                                       # the next process
+    monkeypatch.setattr("src.operator_jobs.owner_state", lambda job, now=None: "gone")
+    assert later.cut_off() == typed and later.cut_off() == []  # each once
+    rig.bot._say_not_done(*typed)
+    assert all(_back(rig, t) for t in typed)
+
+
+def test_the_first_start_takes_the_commands_an_older_version_left(rig, monkeypatch):
+    texts = {901: "/photos 1 fetch", 902: "my own words", 903: "/requeu 27", 904: "/add The Lost Labyrinth",
+             905: "/old"}
+    for mid, text in texts.items():
+        rig.fake.messages[mid] = {"text": text}
+    rig.db.set_setting("command-refused", json.dumps({"903": "requeu 27"}))
+    rig.db.set_setting("commands-asked", json.dumps({"904": "/add The Lost Labyrinth"}))
+    rig.db.set_setting(rig.bot.WORDS, "[901, 902, 905, 906]")
+    real = rig.bot._api
+
+    def api(method, timeout=30, **k):
+        if method == "forwardMessage":
+            asked = k["data"]["message_id"]
+            assert k["data"]["disable_notification"] == "true"
+            if asked not in rig.fake.messages:
+                raise RuntimeError("Telegram forwardMessage failed: HTTP 400 message to forward not found")
+            sent = real("sendMessage", data={"chat_id": 100, "text": texts[asked]})
+            return {**sent, "text": texts[asked]}
+        if method == "deleteMessage" and int(k["data"]["message_id"]) == 905:
+            raise RuntimeError("Telegram deleteMessage failed: HTTP 400 message can't be deleted for everyone")
+        return real(method, timeout, **k)
+    monkeypatch.setattr(rig.bot, "_api", api)
+    before = set(rig.fake.messages)
+    rig.bot._clear_commands_of_before()
+    assert _standing(rig, *texts) == [902, 905]                # 905: Telegram no longer allows it, and it is let go
+    assert rig.bot.words_left() == [902, 906] and set(rig.fake.messages) <= before   # no copy is left
+    assert _back(rig, "/add The Lost Labyrinth")               # its job was cut off
+    calls = len(rig.fake.calls)
+    rig.bot._clear_commands_of_before()
+    assert len(rig.fake.calls) == calls                        # once
 
 
 def test_what_was_sent_while_the_bot_was_off_is_named_each_and_no_title_is_lost(rig):
@@ -156,12 +243,15 @@ def test_what_was_sent_while_the_bot_was_off_is_named_each_and_no_title_is_lost(
     typed = ["/add The Lost Labyrinth of Egypt", "/add The Singing Stones of Sardinia", "/photos subject 1 Hawara",
              "/isue the pin hides", "some own words here", "/review 1 2", "/queue"]
     numbers = [rig.say(t, date=long_ago) for t in typed]
-    assert _standing(rig, *numbers) == [*numbers[:5], numbers[6]]   # of the plain commands the last one
-    body = notes.open_item(rig.db, "typed-while-off")["body"]
-    assert all(t in body for t in typed) and "7 messages" in _navigator(rig)[1]
+    assert _standing(rig, *numbers) == [numbers[4]] == rig.bot.words_left()
+    assert all(_back(rig, t) for t in typed) and "7 messages" in _navigator(rig)[1]
+    rig.bot._say_not_done("/later")                            # a restart after it: those before are still named
+    assert all(_back(rig, t) for t in [*typed, "/later"])
+    body = notes.open_item(rig.db, rig.bot.NOT_DONE_KEY)["body"]
+    assert notes._item_body(body, open_lines=6)[0].count("<code>") == 8   # on its page each is one tap to copy
 
 
-def test_two_titles_that_both_failed_both_stay_and_are_named(rig, monkeypatch):
+def test_two_titles_that_both_failed_are_both_given_back(rig, monkeypatch):
     waiting = []
 
     class Later:
@@ -174,38 +264,5 @@ def test_two_titles_that_both_failed_both_stay_and_are_named(rig, monkeypatch):
     numbers = [rig.say("/add The Lost Labyrinth of Egypt"), rig.say("/add The Singing Stones of Sardinia")]
     for run in waiting:
         run()
-    assert _standing(rig, *numbers) == numbers
-    said = _navigator(rig)[1] + " ".join(i["title"] + i["body"] for i in notes.open_items(rig.db))
-    assert "Lost Labyrinth of Egypt" in said and "Singing Stones of Sardinia" in said
-    rig.broken = False
-    rig.say("/queue")
-    assert _standing(rig, *numbers) == numbers[:1]             # the last one was seen; the first may not have been
-
-
-@pytest.mark.parametrize("typed", ["/isue pin hides label", "/ad The Great Mosque"])
-def test_an_unknown_command_with_words_after_it_is_your_text(rig, typed):
-    number = rig.say(typed)
-    rig.say("/queue")
-    assert _standing(rig, number) == [number]
-
-
-def test_a_job_that_ends_later_never_takes_the_words_of_the_message_being_read(rig):
-    words = rig.say("the map label covers the pin, and I typed a lot about it")
-    rig.bot._settle_command(words - 1, "photos", "1 fetch", "passing")
-    assert rig.bot._typed_kept == words and rig.bot.words_left() == [words]
-    rig.bot._settle_command(words, "photos", "1 fetch", "passing")
-    assert _standing(rig, words) == [words]
-
-
-@pytest.mark.parametrize(("said", "outcome"), [
-    ("⚠️ Already running: Petra is being made.", "passing"), ("⚠️ The bot is busy. Nothing was done.", "passing"),
-    ("Topic 4 can't be rendered: its review waits, held until later.", "refused"),
-    ("There is no topic 999.", "refused"), ("📋 Queue · 3 ready", "done")])
-def test_what_an_answer_in_words_means(rig, said, outcome):
-    assert rig.bot._outcome_of("render", "4", said) == outcome
-
-
-def test_clear_takes_the_refused_command_too(rig):
-    rig.say("/photos 999")
-    rig.say("/clear")
-    assert rig.bot.words_left() == []
+    assert _standing(rig, *numbers) == []
+    assert _back(rig, "/add The Lost Labyrinth of Egypt") and _back(rig, "/add The Singing Stones of Sardinia")

@@ -125,6 +125,8 @@ TABLE = (
     Kind("taps-interrupted", RINGS, 12, "Your tap was lost: the bot restarted before it was done"),
     Kind("taps-opened", NOTED, 0, "A tap that only opened a page was lost in a restart", "What happened"),
     Kind("typed-while-off", WAITS, 16, "What you typed while the bot was off was not done", "What happened"),
+    Kind("commands-not-done", WAITS, 16, "A command sent while the bot was off, or cut off by a restart, was not done",
+         "What happened"),
     Kind("layout-repost", AS_TODAY, 0, "The bot's cards could not be sent again", "Status", 4),
     Kind("old-messages", NOTED, 0, "Old messages cannot be deleted", "What happened"),
     Kind("earlier:", AS_TODAY, 0, "Carried over from the earlier chat, once", "What happened"),

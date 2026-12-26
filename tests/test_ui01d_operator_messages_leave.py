@@ -89,13 +89,14 @@ def test_a_photo_while_text_is_asked_for_says_so(db, monkeypatch):
     assert 503 in fake.deleted and fake.messages[dash]["text"].startswith("That was a photo; type the text instead.")
 
 
-def test_a_message_sent_while_the_bot_was_off_stays_and_is_not_replayed(db, monkeypatch):
+def test_a_command_sent_while_the_bot_was_off_leaves_and_is_not_replayed(db, monkeypatch):
     bot, fake, _dash = make_bot(db, monkeypatch)
     old = message(504, text="/queue")
     old["message"]["date"] = int(time.time()) - 3600
     ran = []
     bot._process_update(old, lambda a, b: ran.append(a) or "")
-    assert 504 not in fake.deleted and bot.words_left() == [504] and ran == []   # rc92: nothing typed is lost
+    assert 504 in fake.deleted and ran == []             # rc97: the pinned card gives it back
+    assert "<code>/queue</code>" in _conditions.notes.open_item(db, "commands-not-done")["body"]
 
 
 def test_a_typed_command_and_the_answer_to_an_armed_ask_leave(db, monkeypatch):
@@ -145,9 +146,9 @@ def test_a_photos_caption_upload_leaves_and_is_answered_in_the_dashboard(db, mon
     monkeypatch.setattr(telegram_images, "add_image", add)
     before = len(fake.calls)
     bot._process_update(message(601, photo=PHOTO, caption=SET_CAPTION), handler)
-    assert (601 in fake.deleted) == staged   # rc92: a refused one stays, its caption too
-    assert len([d for m, d in fake.calls[before:] if m == "sendMessage"]) == (0 if staged else 1)
+    assert 601 in fake.deleted and not [d for m, d in fake.calls[before:] if m == "sendMessage"]
     text = fake.messages[bot._current_panel(dash)]["text"]
+    assert (f"<code>{SET_CAPTION}</code>" in text) != staged                # rc97: a refused one gives its caption back
     assert text.startswith("🖼 Image saved for <code>topic-1</code>" if staged else "⚠️ Image upload failed: no licence URL")
 
 
@@ -155,13 +156,14 @@ def test_a_photos_caption_upload_leaves_and_is_answered_in_the_dashboard(db, mon
     ("/footage", 10, "🎞 Say which topic the clip is for"),
     ("/footage topic-1", 30 * 1048576, "🎞 That clip is 30 MB"),
 ])
-def test_a_refused_footage_clip_stays_and_is_answered_under_it(db, monkeypatch, caption, size, expected):
+def test_a_refused_footage_clip_leaves_and_its_caption_is_given_back(db, monkeypatch, caption, size, expected):
     bot, fake, dash = make_bot(db, monkeypatch)
     before = len(fake.calls)
     bot._process_update(message(602, video={"file_id": "v", "file_size": size}, caption=caption), handler)
-    assert 602 not in fake.deleted and bot.words_left() == [602]             # rc92: with the caption typed for it
-    assert len([d for m, d in fake.calls[before:] if m == "sendMessage"]) == 1
-    assert fake.messages[bot._current_panel(dash)]["text"].startswith(expected)
+    assert 602 in fake.deleted and bot.words_left() == [] and not [d for m, d in fake.calls[before:]
+                                                                   if m == "sendMessage"]
+    text = fake.messages[bot._current_panel(dash)]["text"]
+    assert text.startswith(expected) and f"You sent: <code>{caption}</code>" in text
 
 
 def test_a_staged_footage_clip_leaves_and_its_receipt_is_in_the_dashboard(db, monkeypatch, tmp_path):
@@ -204,7 +206,7 @@ def test_a_sticker_while_text_is_asked_for_says_it_was_not_text(db, monkeypatch)
     assert 605 in fake.deleted and fake.messages[dash]["text"].startswith("That was a photo; type the text instead.")
 
 
-def test_messages_sent_while_the_bot_was_off_stay_and_are_said(db, monkeypatch):
+def test_commands_sent_while_the_bot_was_off_leave_and_are_said(db, monkeypatch):
     """Review non-blocking: a message from an outage must not look handled. rc92: it stays, and the answer stands under
     it."""
     bot, fake, dash = make_bot(db, monkeypatch)
@@ -212,7 +214,7 @@ def test_messages_sent_while_the_bot_was_off_stay_and_are_said(db, monkeypatch):
         old = message(mid, text="/queue")
         old["message"]["date"] = int(time.time()) - 3600
         bot._process_update(old, handler)
-    assert 607 not in fake.deleted and bot.words_left() == [607] and 606 in fake.deleted   # rc97: one command at most
+    assert {606, 607} <= fake.deleted and bot.words_left() == []            # rc97: the pinned card gives them back
     assert fake.messages[int(db.get_setting("telegram_dashboard_id"))]["text"].startswith(
         "⌛ 2 messages sent while the bot was off were not acted on; send them again.")
 
@@ -264,14 +266,14 @@ def test_the_main_operator_paths_leave_only_the_layout_in_the_chat(db, monkeypat
     waiting_alerts = {int(a["id"]) for a in json.loads(db.get_setting(telegram_layout.ALERTS_KEY) or "[]")}
     # L-4 (2026-12-07): the failed run's panel stays as its one-line outcome, a layout row under the dashboard,
     # until the next run's panel replaces it
-    # (rc92: the clip and the text it could not use stay above the dashboard, which came down under them)
+    # (rc92: the text it could not use stays above the dashboard, which came down under them)
     outcome = telegram_layout.slot_message(db, "progress:sm1")
     assert outcome
     assert fake.messages[outcome]["text"].startswith(
         "❌ <b>Smoke stopped at step\u00a01\u00a0of\u00a05</b>\nBoom")
     layout = {panel, dashboard, outcome}
     assert alive - layout <= waiting_alerts, [fake.messages[m]["text"][:60] for m in alive - layout]
-    assert panel < outcome < dashboard and bot.words_left() == [702, 703]
+    assert panel < outcome < dashboard and bot.words_left() == [703]
     fails = [i for i in notice_conditions.notes.open_items(db) if "sm1" in i["dedupe_key"]]
     assert [i["dedupe_key"] for i in fails if i["section"] == "needs"] == ["fail:sm1"]
 

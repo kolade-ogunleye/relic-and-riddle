@@ -5173,14 +5173,14 @@ class PipelineCoordinator:
         return still, final_verdicts, pool_out, report
 
     def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True,
-                      kept=None, demoted=None, judged=None, last=False):
+                      kept=None, demoted=None, judged=None, last=False, storyboard=False):
         """Each photo beat's picture against its line before the render (src/scene_planner.fit_to_lines): a picture
         that does not show it is swapped for one that does, else our matching graphic, else the previous shot is
         held; a line nothing shows is filed (video.picture_relevance, unless `file_findings` is off: the caller
         files them after the hold) and said on the card. Never raises, except a cancel: the plan stays as it was when
         the check fails. `kept` / `demoted`: the last repair rounds' passed fallbacks and failed rungs;
-        `judged` / `last`: what the video checks said of the pictures, and whether this is the last repair round
-        (fit_to_lines)."""
+        `judged` / `last`: what the video checks said of the pictures, and whether this is the last repair round;
+        `storyboard`: the plan is the operator's approved one (fit_to_lines)."""
         from src import improve
         title = topic.get("title", run_id)
         self._progress_note(run_id, title, 3, "Synthesizing graphics, stills & motion · checking each picture against its line")
@@ -5193,7 +5193,7 @@ class PipelineCoordinator:
             fitted, report = fit_to_lines(beats, scenes, candidates, title, durations=durations, line_beat=line_beat,
                                           cancel=lambda: self._check_cancel(run_id),
                                           topic=topic, work_dir=run_dir, kept=kept, demoted=demoted,
-                                          judged=judged, last=last,
+                                          judged=judged, last=last, storyboard=storyboard,
                                           **({"reserve": reserve} if reserve else {}))
         except JobCancelled:
             raise
@@ -5766,7 +5766,7 @@ class PipelineCoordinator:
                     except (ValueError, TypeError):
                         plan_kwargs["pinned"] = pinned_beats
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
-                from src.scene_planner import last_footage_trace
+                from src.scene_planner import STORYBOARD_NOTES, last_footage_trace
                 plan_trace = last_footage_trace()
                 log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
                 # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
@@ -5774,8 +5774,8 @@ class PipelineCoordinator:
                                                         beat_credits, file_findings=False,
                                                         kept=picture_coverage.kept_fallbacks(repair_rounds),
                                                         demoted=picture_coverage.demotions(repair_rounds),
-                                                        judged=judged, last=attempt == 3)
-                from src.scene_planner import STORYBOARD_NOTES
+                                                        judged=judged, last=attempt == 3,
+                                                        storyboard=plan_notes == STORYBOARD_NOTES)
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available,
                     storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, beat_credits))
@@ -5825,7 +5825,8 @@ class PipelineCoordinator:
                 from src.scene_planner import last_footage_trace
                 plan_trace = last_footage_trace()
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, [],
-                                                        file_findings=False, judged=judged, last=attempt == 3)
+                                                        file_findings=False, judged=judged, last=attempt == 3,
+                                                        storyboard=plan_notes == STORYBOARD_NOTES)
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available,
                     storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, []))

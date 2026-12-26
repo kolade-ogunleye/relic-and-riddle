@@ -540,7 +540,7 @@ def test_the_run_settles_after_the_hold(tmp_path, monkeypatch, db):
 
 def test_the_render_loop_passes_the_rounds_and_the_last_round_on():
     source_text = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
-    assert source_text.count("judged=judged, last=attempt == 3)") == 2          # the plan and the caption re-plan
+    assert source_text.count("judged=judged, last=attempt == 3,") == 2          # the plan and the caption re-plan
     assert source_text.count("settle=settle(candidates, ") == 2
     assert "planned_on(where, origin)" in source_text and "once=True)" in source_text
     assert "said_by[k]: planned[k]" in source_text

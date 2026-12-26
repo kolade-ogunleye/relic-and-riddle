@@ -29,6 +29,7 @@ from src import (
     scene_planner,
 )
 from src import multi_format as mf
+from tests.stand_ins import fixed_beats
 
 CAROUSEL = {"title": "T", "poll": {}, "carousel_slides": [
     {"heading": "The dome", "body": "Built in concrete."}, {"heading": "The mix", "body": "Lime clasts."},
@@ -172,7 +173,7 @@ def _make_run(db, tmp_path, monkeypatch, payload, scene_media, hero):
     monkeypatch.setattr(main, "llm_available", lambda: True)
     monkeypatch.setattr(main.beat_images, "plan_queries", lambda beats, topic: None)
     monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="": ([hero], [3.0], "n"))
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: [{"start": 0, "end": 3, "text": "A door."}])
+    fixed_beats(monkeypatch, [{"start": 0, "end": 3, "text": "A door."}])
     monkeypatch.setattr(main, "render_parallax", lambda *a: None)
     monkeypatch.setattr(main, "review_render", lambda *a: QAReport(summary="", issues=[]))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails", lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))

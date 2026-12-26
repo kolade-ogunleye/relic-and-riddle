@@ -35,6 +35,7 @@ TOPIC_BANK = "data/topics/topic_bank.json"
 # the topic bank's published copy, an allowlist: a record's operator metadata (anniversaries with their provenance
 # notes and outside_sources, hold notes, sensitivity flags, ids, hashtags, locations, source lists) never enters the
 # corpus, so caption line-breaking never depends on curation notes
+IDEAS = "data/topics/ideas.json"   # ideas nobody checked yet: no published copy, so no caption depends on them (rc93)
 TOPIC_COPY_FIELDS = ("title", "sub_theme", "hook", "key_facts")
 MIN_USES, MAJORITY = 2, 0.5
 
@@ -45,7 +46,7 @@ def corpus_texts() -> list[str]:
     contributes only its records' TOPIC_COPY_FIELDS."""
     import subprocess
     files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    files = [f for f in files if f.endswith(".json") and any(k in f for k in CORPUS_DIRS)]
+    files = [f for f in files if f.endswith(".json") and f != IDEAS and any(k in f for k in CORPUS_DIRS)]
     texts: list[str] = []
 
     def walk(o):

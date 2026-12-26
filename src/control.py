@@ -4876,11 +4876,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 topic_proposer.skip(db, slug)
                 return decide_screen(db, "", f"✖ Not for us: {name}\nIt is not offered again.")
             if slug in idea_pool.undecided(db):
-                topic_id = topic_proposer.add(db, slug)
-                return decide_screen(db, "", f"➕ Added <b>{name}</b> (<code>{html.escape(topic_id)}</code>)")
+                why = idea_pool.add_decided(db, slug, args.partition(":")[0])
+                return decide_screen(db, slug, f"Not added: {name}: {html.escape(why)}." if why else
+                                     f"➕ Added <b>{name}</b>")
             if idea_pool.add_one(db, slug):
                 return decide_screen(db, "", f"➕ Added <b>{name}</b>")
-            return decide_screen(db, "", f"Not added: {name} is not checked yet. It is checked at night.")
+            why = idea_pool.gate(db, topic_proposer.pending(db)[slug])
+            return decide_screen(db, "", f"Not added: {name}: {html.escape(why)}.")
         if command == "cmusic":
             return handle("music", "")
         if command in ("mfmenu", "musicmenu") or (command == "music" and not args):
@@ -5817,7 +5819,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         "<code>/add The Lost Labyrinth of Hawara</code>, or with the page it comes from: "
                         "<code>/add Title | https://source-page</code>\n\n"
                         "<i>Its facts are researched and checked before it can be made.</i>",
-                        [[{"text": "💡 Topic ideas", "callback_data": "cideas:"}], [HOME]])
+                        [[{"text": "💡 Ideas", "callback_data": "cideas:"}], [HOME]])
             try:
                 topic_id, u_tag, decomp = _add_topic_to_bank(db, title, source_url=source_url)
             except ValueError as e:

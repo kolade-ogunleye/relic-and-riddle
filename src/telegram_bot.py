@@ -148,7 +148,7 @@ JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "fil
               "mreview": "Music review", "mlibrary": "Music library", "mkeep": "Keeping a track",
               "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
               "status": "Status", "accounts": "Checking accounts",
-              "propose": "Researching topic ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic",
+              "propose": "Searching for ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic",
               "fbtextset": "Checking your text post", "photosubject": "Setting the subject page"}
 
 # The screen a background job was started from, by its resource (the part before ":"): its card

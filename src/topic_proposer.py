@@ -23,7 +23,8 @@ from . import config
 from .config import TOPICS_DIR
 from .topic_store import serialized
 from .db import PipelineDatabase
-from .llm import claude_available, format_sources, research, structured_call, task as llm_task
+from .llm import (claude_available, format_sources, note_searched, research, structured_call, task as llm_task,
+                  watch_answered)
 from .fact_sheet import MIN_VERIFIED_FACTS
 from .models import Source, TopicProposal, TopicProposals
 from .topic_policy import UNASSESSED, VIRAL_TAG, intake_problems, readiness, sensitivity_note
@@ -42,6 +43,11 @@ class LookedUp(AssessedProposal):
     """The answer about one idea of the catalogue: whether its question rests on fact, and if not, why."""
     holds: bool
     problem: str
+
+
+class NotChecked(Exception):
+    """No verdict on an idea: a service gave no answer, or none that counts. It is asked again later; it never passed,
+    and it is never dropped for this."""
 
 
 class NotProven(Exception):
@@ -144,7 +150,9 @@ def _billed(ask, model: str = ""):
     from . import free_llm
     from .operator_jobs import Refusal
     try:
-        return free_llm.billed(ask, "topic ideas", model=model)
+        out = free_llm.billed(ask, "topic ideas", model=model)
+        note_searched(model or config.GEMINI_MODEL)
+        return out
     except free_llm.FreeQuotaUnavailable as e:
         raise Refusal(str(e)) from e
 
@@ -191,8 +199,8 @@ def _about(idea: dict[str, Any]) -> str:
             f"\"{idea['opening']}\"\nA place to start: {idea['source']}\nFind out whether the question rests on fact, "
             "and what the honest answer is. If the question is wrong or misleading but the topic holds, give a better "
             "question. If it fails a gate, say which and why. Then give: the opening question and its answer, the "
-            "facts with their sources, what is disputed, the location, why people would share it, and which pictures are "
-            "likely free.")
+            "facts with their sources, what is disputed, the location, why people would share it, and which pictures "
+            "are likely free.")
 
 
 def _research(prompt: str, returns: str, schema: Any) -> tuple[Any, list[Source]]:
@@ -218,9 +226,7 @@ def _research(prompt: str, returns: str, schema: Any) -> tuple[Any, list[Source]
             raise Refusal("Gemini is not configured as fallback.")
         notes, retrieved = _billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt))
     if not retrieved:   # rc93: a page the model names from memory proves nothing (it was taken before)
-        nothing = Refusal("The search named no pages, so nothing could be proven. Nothing was added.")
-        nothing.temporary = True
-        raise nothing
+        raise NotChecked("the search named no pages")
     struct_prompt = (
         f"<research>\n{notes}\n</research>\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
         f"{returns}"
@@ -303,8 +309,9 @@ def propose(db: PipelineDatabase, n: int = 3, field: str = "") -> list[TopicProp
     existing = [t["title"] for t in _bank()["topics"]] + [p["title"] for p in pending(db).values()]
     existing += [i["title"] for i in ideas.catalogue()] + list(ideas.decided(db))
     count = max(n + 2, 5)
-    answered, retrieved = _research(_wanted(db, count, field, list(dict.fromkeys(existing)), ideas.left(db)),
-                                    f"Return {count} proposals. ", AssessedProposals)
+    with watch_answered() as writers:
+        answered, retrieved = _research(_wanted(db, count, field, list(dict.fromkeys(existing)), ideas.left(db)),
+                                        f"Return {count} proposals. ", AssessedProposals)
     fresh: list[TopicProposal] = []
     with transaction(BANK):
         bank, store = _bank()["topics"], pending(db)
@@ -320,7 +327,7 @@ def propose(db: PipelineDatabase, n: int = 3, field: str = "") -> list[TopicProp
                 continue
             existing.append(p.title)
             taken.add(p.slug)
-            store[p.slug] = p.model_dump(mode="json") | {"field": field}
+            store[p.slug] = p.model_dump(mode="json") | {"field": field, "writers": sorted(set(writers))}
             fresh.append(p)
             if len(fresh) >= n:
                 break
@@ -408,18 +415,21 @@ def keep_spec(slug: str, spec: dict[str, Any] | None) -> None:
 
 
 @serialized
-def add_many(db: PipelineDatabase, slugs: list[str], via: str = "") -> list[str]:
-    """Adds proven ideas to the bank and their photo searches in one commit; returns the ids that joined now. One that
-    is there already, or gone, is left out. An idea nobody proved is refused before anything is written (rc93)."""
+def add_many(db: PipelineDatabase, slugs: list[str], via: str = "", allow: tuple[str, ...] = ()) -> list[str]:
+    """The one way into the bank: adds proven ideas and their photo searches in one commit; returns the ids that joined
+    now. One that is there already, or gone, is left out. Each passes the gate again here (idea_pool.gate), against the
+    bank and the others added with it; one that does not is refused before anything is written (rc93). `allow`: the
+    open questions you answered on its card."""
+    from .idea_pool import gate, taken
     from .topic_store import commit, read_queries
     store, bank, queries = pending(db), _bank(), read_queries(QUERIES)
     have = {t["id"] for t in bank["topics"]}
     take = [slug for slug in dict.fromkeys(slugs) if slug in store and slug not in have]
-    for slug in take:
-        if problems := intake_problems(store[slug]):   # it stays waiting
-            raise ValueError("; ".join(problems))
-        if not store[slug].get("stage"):
-            raise ValueError(f"{store[slug]['title']} is not checked yet. Nothing was added")
+    known = taken(db)
+    for slug in take:   # a refused one stays waiting
+        if why := "; ".join(intake_problems(store[slug])) or gate(db, store[slug], allow, known):
+            raise ValueError(f"{store[slug]['title']}: {why}. Nothing was added")
+        known.near.append(store[slug]["title"])
     for slug in take:
         if slug not in queries:
             queries[slug] = photo_spec(store[slug])

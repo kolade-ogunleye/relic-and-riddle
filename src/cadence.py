@@ -72,7 +72,8 @@ def _change(db: Any, **fields: Any) -> None:
 
 # ------------------------------------------------------------------ one or two
 def two(source: Any) -> bool:
-    return _setting(source, STATE).get("two") is True
+    state = _setting(source, STATE)
+    return state.get("two") is True and state.get("allowed") == 2   # as Slots says it
 
 
 def set_allowed(db: Any, most: str) -> None:

@@ -16974,31 +16974,72 @@ def _subject_name(topic: Mapping[str, Any]) -> str:
     return "the " + title[4:] if title.startswith("The ") else title
 
 
-MEASURED_WORD = {"length": "long", "width": "wide", "diameter": "across"}
+# what a scale fact's subject calls a measure along the ground, and what stands straight after its unit when it is one
+ALONG = {"length": ("length",), "width": ("width", "breadth"), "diameter": ("diameter", "circumference")}
+_AFTER_UNIT = {"long": "length", "wide": "width", "broad": "width", "across": "diameter", "in length": "length",
+               "in width": "width", "in diameter": "diameter", "in circumference": "diameter"}
+MEASURED_WORD = {"length": "Long", "width": "Wide", "diameter": "Across"}
 
 
-def lies(fact: Any) -> bool:
-    """Whether a scale fact measures along the ground (a length, a width, a diameter): never set beside a standing
-    landmark, whose ruler measures heights (operator, 2026-12-25: the Aswan obelisk lying at Liberty's foot)."""
-    measured = str(fact.get("dimension") or "height").strip().lower() if isinstance(fact, Mapping) else "height"
-    return measured not in ("height", "depth")
+def _along_after(line: str, size: float) -> str:
+    """The measure along the ground that ends the phrase after the size and its unit ("137 feet long.", "144 feet
+    across, by one estimate"), else "": "falls 180 feet across four levels" and "Long Meg" say none."""
+    words = line.split()
+    for k in range(len(words)):
+        n = next(iter(beat_cues.numbers([(words[k], 0.0)])), None)
+        if n is None or not math.isclose(n.value, size):
+            continue
+        rest = words[k + 1:] if beat_cues.measured(words[k + 1] if k + 1 < len(words) else "") else []
+        for take in (1, 2):
+            said = " ".join(rest[1:1 + take])
+            kind = _AFTER_UNIT.get(said.lower().strip(" .,;:!?)"))
+            if kind and (said[-1:] in ".,;:!?)" or len(rest) == 1 + take or rest[1 + take].lower() in ("and", "but")):
+                return kind
+    return ""
 
 
-def _length_card(fact: Mapping[str, Any], cards: Sequence[Mapping[str, Any]], said: Sequence[str]
+def lies(fact: Any, narration: str = "") -> str:
+    """What a scale fact measures along the ground ("length", "width", "diameter"), "" for a height or a depth: such a
+    measure is never set beside a standing landmark, whose ruler measures heights (operator, 2026-12-25: the Aswan
+    obelisk lying at Liberty's foot). A fact filed as a height or a depth is one unless its subject says otherwise
+    ("Dome diameter"), or the narration does straight after its unit ("144 feet across.")."""
+    if not isinstance(fact, Mapping):
+        return ""
+    filed = str(fact.get("dimension") or "height").strip().lower()
+    if filed not in ("height", "depth"):
+        return filed if filed in ALONG else "length"
+    subject = set(re.findall(r"[a-z]+", str(fact.get("subject") or "").lower()))
+    named = next((kind for kind, words in ALONG.items() if subject & set(words)), "")
+    try:
+        return named or next((kind for line in re.split(r"(?<=[.!?])\s+", narration or "")
+                              if (kind := _along_after(line, float(fact["value"])))), "")
+    except (KeyError, TypeError, ValueError):
+        return named
+
+
+def _as_named(subject: str, narration: str) -> str:
+    """The subject as the narration writes it, with its article ("the unfinished obelisk", "Hadrian's Wall"), or ""."""
+    bare = re.sub(r"^the\s+", "", subject.strip(), flags=re.IGNORECASE)
+    m = re.search(rf"\b(?:(the)\s+)?({re.escape(bare)})\b", narration or "", re.IGNORECASE) if bare else None
+    return "" if m is None else ("the " if m[1] else "") + m[2]
+
+
+def _length_card(fact: Mapping[str, Any], cards: Sequence[Mapping[str, Any]], said: Sequence[str], narration: str
                  ) -> list[dict[str, Any]]:
-    """The number card a length is shown as in place of the scale: [] where a card already gives it."""
-    size = float(fact["value"])
+    """The number card a length is shown as in place of the scale: [] where a card already gives it. Its doubt is said
+    once: "By one estimate / 137 FEET / Long", else "About / 137 FEET / Length of the unfinished obelisk"."""
+    size, unit = float(fact["value"]), str(fact.get("unit") or "ft")
     if any(math.isclose(n.value, size) for c in cards
-           for n in beat_cues.numbers([(w, 0.0) for w in str(c.get("value") or "").split()])):
+           for n in beat_cues.numbers([(w, 0.0) for w in str(c.get("value") or "").split()])
+           if beat_cues._nouns(str(c.get("value") or "")) & beat_cues._nouns(unit)):
         return []
-    dim = str(fact.get("dimension") or "").strip().lower()
+    kind = lies(fact, narration)
     unsure = any("by one estimate" in line.lower() and any(math.isclose(n.value, size) for n in beat_cues.numbers(
         [(w, 0.0) for w in line.split()])) for line in said)
-    subject = str(fact.get("subject") or "").strip()
-    label = (f"{MEASURED_WORD.get(dim, dim)} (by one estimate)" if unsure or not subject else
-             f"{dim} of the {subject[:1].lower()}{subject[1:]}")
-    return [{"value": f"{'about ' if fact.get('approximate') else ''}{size:,.10g} {fact.get('unit') or 'ft'}",
-             "label": label if unsure or subject else MEASURED_WORD.get(dim, dim)}]
+    named = _as_named(str(fact.get("subject") or ""), narration)
+    hedge = "By one estimate " if unsure else "about " if fact.get("approximate") else ""
+    return [{"value": f"{hedge}{size:,.10g} {unit}",
+             "label": MEASURED_WORD[kind] if unsure or not named else f"{kind.capitalize()} of {named}"}]
 
 
 def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[str, Any]:
@@ -17014,10 +17055,11 @@ def bound_to_facts(payload: dict[str, Any], topic: Mapping[str, Any]) -> dict[st
              if isinstance(f, Mapping)]
     said = [*re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")),
             *(str(f.get("hedge") or f.get("statement") or "") for f in facts)]
-    if lies(payload.get("scale_fact")):
+    narration = str(payload.get("narration_script") or "")
+    if lies(payload.get("scale_fact"), narration):
         own = list(payload.get("stat_cards") or [])
         payload = {**payload, "scale_fact": None,
-                   "stat_cards": [*own, *_length_card(payload["scale_fact"], own, said)]}
+                   "stat_cards": [*own, *_length_card(payload["scale_fact"], own, said, narration)]}
     out = dict(payload)
     if payload.get("stat_cards"):
         cards = []
@@ -17098,14 +17140,21 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
         scenes[index] = got[0]
         row.update({"drawn": got[0].name, "speed": speed,
                     "cues": beat_cues.landings(plan, graphic_timing.read(got[0])) if held else []})
-    if lies(payload.get("scale_fact")):
+        if name == "numbers":        # which figures it says, for the review card's own words about them
+            cards = bound_to_facts(payload, topic).get("stat_cards") or []
+            on = held.items if held and held.items is not None else range(len(cards[:1]))
+            row["figures"] = [n.value for k in on for n in beat_cues.numbers(
+                [(w, 0.0) for w in str(cards[k]["value"]).split()])]
+    kind = lies(payload.get("scale_fact"), str(payload.get("narration_script") or ""))
+    if kind:
         size = payload["scale_fact"]
-        shown = any(r["clip"].startswith("graphic_numbers") and not r.get("why") for r in rows)
+        shown = any(math.isclose(v, float(size["value"])) for r in rows for v in r.get("figures") or ())
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), (
-            f"📏 Graphic: {float(size['value']):,.10g} {size.get('unit') or 'ft'} is a {size.get('dimension')}, so it "
+            f"📏 Graphic: {float(size['value']):,.10g} {size.get('unit') or 'ft'} is a {kind}, so it "
             "is not set beside a standing landmark (a storyboard's scale graphic too). "
-            + ("A number card is shown." if shown else "No beat holds its number: a photo stands there."))]))
-    lead = "" if unread else _lead_figure_left_out(rows, words, payload, topic)
+            + ("Its number card is shown." if shown else "No graphic shows it: a photo stands there."))]))
+    lead = "" if unread else _lead_figure_left_out(rows, words, payload, topic,
+                                                   skip=payload["scale_fact"] if kind else None)
     if lead:
         payload["scene_plan_note"] = "\n".join(filter(None, [payload.get("scene_plan_note"), lead]))
     if unread:       # an approved storyboard's own choice: kept, and said on the review card
@@ -17116,13 +17165,17 @@ def draw_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, wo
 
 
 def _lead_figure_left_out(rows: Sequence[Mapping[str, Any]], words: Sequence[Mapping[str, Any]],
-                          payload: Mapping[str, Any], topic: Mapping[str, Any]) -> str:
+                          payload: Mapping[str, Any], topic: Mapping[str, Any],
+                          skip: Mapping[str, Any] | None = None) -> str:
     """The review card's line when no graphic shows the episode's lead figure (its first number card), else ""."""
     from .number_card import statement_of
     cards = bound_to_facts(dict(payload), topic).get("stat_cards") or []
     if not cards:
         return ""
     value, label = str(cards[0].get("value") or ""), str(cards[0].get("label") or "")
+    if skip and any(math.isclose(n.value, float(skip["value"])) for n in beat_cues.numbers(
+            [(w, 0.0) for w in value.split()])):
+        return ""                                   # the length has its own line on the card
     whole = beat_cues.Beat.cut(words, 0.0, 1e6)
     at = beat_cues.said_at(value, whole, label)
     drawn = ("graphic_numbers", "graphic_scale", "graphic_section")

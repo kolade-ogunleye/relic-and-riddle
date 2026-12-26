@@ -36,9 +36,10 @@ FIELDS = {
 UNSCORED = 50          # what an idea nobody scored counts as
 REGION_WEIGHT = 20     # points an idea loses when every queued topic is of its region
 REPEAT_WEIGHT = 8      # points it loses for each of the last three ideas of its field, and of its region
-# Estimates at December 2026's prices until the bot has its own (idea_pool.cost_line): a search is two or three calls; a
-# proven idea is a look-up like it, a fact sheet, the second check (twice when it corrects) and its pictures' review
-SEARCH_USD, PROVEN_USD = 0.10, 0.25
+# Estimates at December 2026's prices until the bot has its own (idea_pool.cost_line): a search is two or three calls;
+# an idea that passes carries the cost of those that did not: 4 sets of pictures reviewed ($0.04 each), 2 to 3 look-ups
+# ($0.05 to $0.10), 2 fact sheets ($0.025 to $0.05) and 1 to 2 second checks ($0.05 to $0.10)
+SEARCH_USD, PROVEN_USD = 0.10, 0.50
 A_PAGE, BEST = 10, 10
 STATES = {"unchecked": "🔎 Not checked yet", "checked": "✅ Its question was checked",
           "reserve": "✅ Its question was checked · a weaker one"}
@@ -106,6 +107,36 @@ def left(db: Any, field: str = ALL) -> list[dict[str, Any]]:
     out = decided(db)
     return ranked([i for i in ideas if i["title"] not in known and i["title"] not in out
                    and field in (ALL, i["field"])], queue_regions(db))
+
+
+@lru_cache(maxsize=2)
+def _twins(titles: tuple[str, ...]) -> dict[str, frozenset[str]]:
+    """Which of these titles repeat one another (topic_proposer.near_duplicate)."""
+    from .topic_proposer import near_duplicate
+    found: dict[str, set[str]] = {}
+    for k, title in enumerate(titles):
+        for other in titles[k + 1:]:
+            if near_duplicate(title, [other]):
+                found.setdefault(title, set()).add(other)
+                found.setdefault(other, set()).add(title)
+    return {title: frozenset(others) for title, others in found.items()}
+
+
+def without_twins(ideas: list[dict[str, Any]], others: list[tuple[str, float]]) -> list[dict[str, Any]]:
+    """`ideas`, best first, without one that repeats a better one before it, or one of `others` (title, score negated:
+    the smaller the better) that is as good. It comes back by itself once the other is gone."""
+    from .topic_proposer import near_duplicate
+    pairs = _twins(tuple(sorted({i["title"] for i in ideas})))
+    out: list[dict[str, Any]] = []
+    kept: set[str] = set()
+    for i in ideas:
+        score = -float(i.get("score") or UNSCORED)
+        better = [t for t, s in others if s <= score]
+        if pairs.get(i["title"], frozenset()) & kept or near_duplicate(i["title"], better):
+            continue
+        out.append(i)
+        kept.add(i["title"])
+    return out
 
 
 def ranked(ideas: list[dict[str, Any]], share: Counter[str]) -> list[dict[str, Any]]:
@@ -200,7 +231,7 @@ def home(db: Any, said: str = "") -> Screen:
         lines.append(f"<i>{out} more you left out</i>")
     check = f"🔎 Still being checked: {begun}" + ("" if switched_off() else " · more each night")
     if paused := db.get_setting(idea_pool.PAUSED_KEY):
-        check += f"\n⏸ Last night it stopped: {html.escape(paused)}"
+        check += f"\n⏸ The last check stopped: {html.escape(paused)}"
     facts = [check, f"📚 {_count(stock, 'idea', 'ideas')} left to check · enough for about "
                     f"{_count(weeks, 'week', 'weeks')}"]
     if decisions:
@@ -321,22 +352,28 @@ def fields_screen(db: Any) -> Screen:
 
 
 def decide_screen(db: Any, args: str = "", said: str = "") -> Screen:
-    """The proven ideas only you can decide on, one on a card; the next takes its place. `args`: an idea's slug."""
-    from . import idea_pool, topic_proposer
+    """The proven ideas only you can decide on, one on a card that names the open question; the next takes its place.
+    `args`: an idea's slug. Add stands there only while everything else holds."""
+    from . import idea_pool, topic_intake, topic_proposer
     from .models import TopicProposal
     waiting = idea_pool.undecided(db)
     if not waiting:
         return _joined(said, "❓ <b>Nothing waits for your word</b>",
-                       "A proven idea waits here only when it is sensitive, or when a doubt stayed."), []
+                       "A proven idea waits here only when it is sensitive, or when a doubt stayed."), _undo_rows(db)
     slug = args if args in waiting else next(iter(waiting))
     record = waiting[slug]
+    questions = idea_pool.open_questions(record)
     proof = record.get("proof") or {}
-    why = f"❓ {html.escape(str(record['doubt']))}" if record.get("doubt") else ""
     checks = (f"✅ {proof.get('facts', 0)} facts from {len(proof.get('sites') or [])} sites, checked by a "
-              f"second model\n🖼 {proof.get('pictures', 0)} usable pictures")
+              f"second model\n🖼 {topic_intake.pictures(slug).have} usable pictures")
+    why = idea_pool.gate(db, record, tuple(questions))
+    if why:
+        checks = f"⛔ It cannot be added now: {html.escape(why)}"
+    add = [] if why else [[_button("➕ Add to queue", f"ptadd:{idea_pool.question_mark(record)}:{slug}")]]
     return _joined(said, f"❓ <b>Your word is needed</b>\n<i>{_count(len(waiting), 'idea waits', 'ideas wait')}</i>",
-                   topic_proposer.proposal_text(TopicProposal.model_validate(record)), why, checks), [
-        [_button("➕ Add to queue", f"ptadd:0:{slug}")], [_button("✖ Not for us", f"ptskip:0:{slug}")]]
+                   "\n".join(f"❓ {html.escape(q)}" for q in questions.values()),
+                   topic_proposer.proposal_text(TopicProposal.model_validate(record)), checks), [
+        *add, [_button("✖ Not for us", f"ptskip:0:{slug}")], *_undo_rows(db)]
 
 
 # ------------------------------------------------------------------ taps
@@ -410,6 +447,9 @@ def job(db: Any, idea: dict[str, Any] | None = None, field: str = "") -> Screen:
                                       f"{name} stays on the list.")
     try:
         outcome, why = idea_pool.prove(db, idea)
+    except idea_pool.Stop as stop:
+        return card_screen(db, f"{field}:{idea['n']}", f"⏸ {name} is not finished: {html.escape(str(stop))}. "
+                                                       "It goes on tonight.")
     finally:
         idea_pool._WORKING.release()
     slug = topic_proposer._slugify(idea["title"])

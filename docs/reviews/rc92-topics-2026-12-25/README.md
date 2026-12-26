@@ -1,15 +1,15 @@
-# 45 new topics for the queue (2026-12-25)
+# 44 new topics for the queue (2026-12-25)
 
-The operator approved thirty topics and, the same day, fifteen more. They are in the bank (84 topics) with their photo
-searches. Eleven have a planned day. No live search, model call or bot was used.
+The operator approved thirty topics and, the same day, fifteen more. All but one (the chastity belt, below) are in the
+bank (83 topics) with their photo searches. Eleven have a planned day. No live search, model call or bot was used.
 
 **In short**
 
 - Dated topics are made in the last 5 days before their day and booked for it. The simulation hit every planned day.
-- The night prepares more only while fewer than 14 topics are ready. **All 45 cost about $3 to $4 at December's prices,
+- The night prepares more only while fewer than 14 topics are ready. **All 44 cost about $3 to $4 at December's prices,
   $6 to $8 from January.** Most of it is money each episode costs anyway, spent earlier.
 - The release starts at **one Reel a day**. Two a day come only when you allow them (Slots, Reels a day).
-- **At one a day a Reel posts nearly every day until about 5 February** (simulated); then the stock is used up again. The next
+- **At one a day a Reel posts nearly every day until about 4 February** (simulated); then the stock is used up again. The next
   batch should be in the bank by the middle of January.
 
 ## The topics
@@ -76,33 +76,62 @@ An opening holds at most 12 words and may not start on a label. Seven approved r
 - The animal mummies are no longer marked sensitive. The code's rule names harm to animals, not remains; the entry tells of
   bundles without an animal, and the figure of 70 million is gone.
 
-### The second fifteen
+### The second fifteen (fourteen in the bank)
 
 Two sources of each were opened and read, and the facts were chosen to answer the opening. The openings are the approved ones, all
 within 12 words. None is sensitive by the rule's five reasons (deaths, human remains, war, living sacred practice, harm to animals).
 
 - **Enigma against the word "war":** the entry is about how a machine works and how a guess was tested. No battle, death or
   ship is in it, and a test keeps it so. A script that tells of the war would make it sensitive.
-- **Chastity belt:** the Commons category of its subject page holds modern sexual objects, so no page is named and that category is
-  never searched. Two other categories are, with 26 exclusions for nudity and modern items. The set may stay short of nine.
+- **The chastity belt was taken out.** Free pictures under that name are mostly modern sexual photos, and their titles can be
+  worded in more ways than an exclusion list can hold. Such a set needs your own look before a run may use it. No switch
+  exists for that: a set the vision model accepts is used without you. One topic does not justify building one.
 - **Machu Picchu** leaves out the graves its new dates came from, **Mary, Queen of Scots** her execution.
 - No planned day: Betsy Ross would fit Flag Day (14 June), but the queue needs it before.
 - Jefferson's claw: the Jefferson papers and Monticello refused the reader; Ohio State's geological museum and North Dakota's survey
   carry the facts.
 
+### After the independent review of 7a4de37a
+
+The sources were opened again and all of the second batch was read for words of certainty (certain, most, first, only, never, because).
+
+- Nefertiti: "never filled" is Borchardt's statement of 1923, and the museum says it is still discussed; the sculptor's model
+  is one idea.
+- Terracotta Army: the soil and the bronze's tin "may have helped"; University College London leaves the full answer open.
+- Hanging Gardens: the bronze screws are Dalley's reading of the text. Machu Picchu: "the leading view". Library: Caesar's fire
+  is in it, with the dispute over its damage. Betsy Ross: the bed shows a link, no more. Enigma: the flaw alone was not enough.
+- Oviraptor: the embryo of 1993 and the nesting adults are Citipati. Read in American Museum Novitates 3364 (2002), now a
+  source; number 3899 (2018) refused the reader.
+- Ice road: a well every half kilometre (Princeton; National Geographic rounds it to half a mile). All figures are metric now:
+  the 112 and 86 metric tons are the 123 and 95 US tons of Princeton and National Geographic.
+- Also changed: "The largest carved stone" (the source names it, but does not rank it) and "proved" for Mary's letters (now "confirmed").
+
+### Titles that a heading can shorten
+
+A heading on the phone shows the part of a title before its colon and, when that is too long, only its first words. "The Crack in
+the Liberty Bell" became "Crack". 34 titles now begin with their subject ("The Liberty Bell: The Crack"), as many of the bank's
+older titles do. The same part is also the name research searches for and a caption can open with, so it stays a real name:
+"Pocahontas's Lost Grave" again, not "Lost Grave".
+
+- The heading test allows four names cut to one word, and four older topics, whose entries a test keeps as they are, use them up.
+  "The Declaration of Independence" would be a fifth ("Declaration"), so the title says "The Declaration of 1776".
+- "Island of California" is one character too long for the review heading, so the title says "The California Island".
+- Research reads the subject's page stored with the photo search first (`wikidata_title`), then searches for the title's words.
+  "The Iron Maiden" finds the band only if that page is ever gone.
+
 ### Production's ten topics that nobody had assessed
 
 The bank now holds an assessment for topics a host added itself (`assessments`; `topic_store.read_bank`). It fills only what nobody
 set on that host, so production's rows get their region and sensitivity at the next start. Their state, order, bump and
-pictures do not change (tested). Nine are not sensitive. **The Gate of Pluto stays sensitive:** its gas killed the animals brought for
-sacrifice. The topics were judged by their names and titles; production's texts were not read.
+pictures do not change (tested). A reason set by hand beside the "not assessed" mark
+stays too. Eight are not sensitive. **The Gate of Pluto and the Sanxingdui Bronzes are:** animals were killed there as offerings. The topics were judged by their names and titles; production's texts were not read.
 
 ## Photo searches
 
 Each aims at the pictures its riddle needs: the 1919 street, the Great Seal, the 1903 photograph of the Declaration.
 A new optional field, `commons_categories`, adds up to two Commons categories; the title keywords and exclusions still
 decide what is admitted, and share-alike pictures stay out. At most 16 searches a topic. The subject page is named, and
-where today's records gave it, its Wikidata item. No answer of Wikidata is stored with the release for these 45 (the
+where today's records gave it, its Wikidata item. No answer of Wikidata is stored with the release for these 44 (the
 39 have one), so the first fetch asks it: one short request.
 
 Risk: the counts of free photos (10 to 44) were of whole categories. Crown of Thorns, Winchester House and Pocahontas
@@ -149,75 +178,75 @@ December show; 15 of the 17 are certain, `unfinished_obelisk_aswan` was seen que
 | Day | One a day (as released) | Up to two a day, if you allow it |
 |---|---|---|
 | Mon 28 Dec | The Unfinished Obelisk of Aswan | The Unfinished Obelisk of Aswan |
-| Tue 29 Dec | **The Crack in the Liberty Bell** | **The Crack in the Liberty Bell** |
-| Wed 30 Dec | **Why Endurance Sank** | **Why Endurance Sank** |
-| Thu 31 Dec | Angkor (s) | Angkor (s); **The Eye on the Dollar Bill** |
-| Fri 01 Jan | **The Eye on the Dollar Bill** | **Who Broke the Sphinx's Nose?**; **The Handprint on the Declaration** |
-| Sat 02 Jan | **Who Broke the Sphinx's Nose?** | Nan Madol (s); **The Big Void in the Great Pyramid** |
-| Sun 03 Jan | Nan Madol (s) | **Why T. rex Had Tiny Arms**; **The Medieval Chastity Belt** |
-| Mon 04 Jan | **The Big Void in the Great Pyramid** | **The Ice Road to the Forbidden City**; **The Winchester House** |
-| Tue 05 Jan | The Disappearance of the Amber Room (s) | **The Empty Animal Mummies**; **The Enigma's Fatal Habit** |
-| Wed 06 Jan | **The Handprint on the Declaration** | **Brontosaurus and the Wrong Head** |
-| Thu 07 Jan | **How Tutankhamun Died** (s) | **Mary, Queen of Scots' Lost Letters**; **The Fish That Came Back** |
-| Fri 08 Jan | **The Ice Road to the Forbidden City** | **How Tutankhamun Died** (s); **The Island of California** |
-| Sat 09 Jan | **The Iron Maiden** (s) | **Girl with a Pearl Earring**; **Nefertiti's Unfinished Eye** |
-| Sun 10 Jan | – | **Oviraptor, the Wrongly Accused** |
-| Mon 11 Jan | **The Empty Animal Mummies** | **What Machu Picchu Was For**; Chand Baori |
-| Tue 12 Jan | **Mary, Queen of Scots' Lost Letters** | The Disappearance of the Amber Room (s); The Longyou Caves |
-| Wed 13 Jan | **Nefertiti's Unfinished Eye** | The Iron Pillar of Delhi; Baiae |
-| Thu 14 Jan | **The Fish That Came Back** | The Sanxingdui Bronzes; **Betsy Ross and the First Flag** |
+| Tue 29 Dec | **The Liberty Bell: The Crack** | **The Liberty Bell: The Crack** |
+| Wed 30 Dec | **Shackleton's Ship Endurance: Why She Sank** | **Shackleton's Ship Endurance: Why She Sank** |
+| Thu 31 Dec | Angkor (s) | Angkor (s); **The Dollar Bill: The Eye on the Pyramid** |
+| Fri 01 Jan | **The Dollar Bill: The Eye on the Pyramid** | **The Sphinx's Nose: Who Broke It?**; **The Declaration of 1776: The Handprint** |
+| Sat 02 Jan | **The Sphinx's Nose: Who Broke It?** | Nan Madol (s); **The Great Pyramid: The Big Void** |
+| Sun 03 Jan | Nan Madol (s) | **T. rex: The Tiny Arms**; **The Enigma Machine: The Fatal Habit** |
+| Mon 04 Jan | **The Great Pyramid: The Big Void** | **The Winchester House** |
+| Tue 05 Jan | The Disappearance of the Amber Room (s) | **Mary, Queen of Scots: The Lost Letters**; **The Hanging Gardens** |
+| Wed 06 Jan | **The Declaration of 1776: The Handprint** | **Tutankhamun: How He Died** (s); **The Mona Lisa: Her Name** |
+| Thu 07 Jan | **Tutankhamun: How He Died** (s) | **Brontosaurus: The Wrong Head**; **Animal Mummies: The Empty Ones** |
+| Fri 08 Jan | **T. rex: The Tiny Arms** | **The California Island: How Maps Made It** |
+| Sat 09 Jan | **The Iron Maiden** (s) | **Nefertiti's Bust: The Unfinished Eye**; **Oviraptor: The Wrongly Accused** |
+| Sun 10 Jan | – | The Disappearance of the Amber Room (s); **The Alexandria Library: How It Ended** |
+| Mon 11 Jan | **Animal Mummies: The Empty Ones** | **Girl with a Pearl Earring**; The Iron Pillar of Delhi |
+| Tue 12 Jan | **Mary, Queen of Scots: The Lost Letters** | The Longyou Caves |
+| Wed 13 Jan | **The Hanging Gardens** | The Nebra Sky Disc; **Betsy Ross: The First Flag** |
+| Thu 14 Jan | **The Mona Lisa: Her Name** | Baiae; **Jefferson's Giant Claw** |
 | Fri 15 Jan | **The Great Molasses Flood** (s) † | **The Great Molasses Flood** (s) †; The Tunnel of Eupalinos |
-| Sat 16 Jan | **The Medieval Chastity Belt** | **Jefferson's Giant Claw**; Monte Testaccio |
-| Sun 17 Jan | **Why T. rex Had Tiny Arms** | The Gate of Pluto at Hierapolis (s) |
-| Mon 18 Jan | **The Bones in Franklin's Basement** (s) | – |
-| Tue 19 Jan | **The Winchester House** | **The Iron Maiden** (s) |
-| Wed 20 Jan | **The Enigma's Fatal Habit** | – |
-| Thu 21 Jan | **Brontosaurus and the Wrong Head** | Lalibela (s) |
-| Fri 22 Jan | **Girl with a Pearl Earring** | – |
-| Sat 23 Jan | **The Island of California** | **The Bones in Franklin's Basement** (s) |
-| Sun 24 Jan | **Oviraptor, the Wrongly Accused** | – |
-| Mon 25 Jan | **What Machu Picchu Was For** | Palenque (s) |
-| Tue 26 Jan | **Betsy Ross and the First Flag** | – |
-| Wed 27 Jan | Chand Baori | **The Horns of Michelangelo's Moses** (s) |
-| Thu 28 Jan | **Jefferson's Giant Claw** | – |
-| Fri 29 Jan | The Gate of Pluto at Hierapolis (s) | – |
-| Sat 30 Jan | The Iron Pillar of Delhi | – |
-| Sun 31 Jan | Baiae | – |
-| Mon 01 Feb | The Longyou Caves | – |
-| Tue 02 Feb | The Tunnel of Eupalinos | – |
-| Wed 03 Feb | The Sanxingdui Bronzes | – |
-| Thu 04 Feb | Monte Testaccio | – |
-| Fri 05 Feb | Lalibela (s) | – |
-| Sat 06 Feb | – | – |
+| Sat 16 Jan | **The Enigma Machine: The Fatal Habit** | Monte Testaccio |
+| Sun 17 Jan | **The Winchester House** | **The Iron Maiden** (s) |
+| Mon 18 Jan | **Franklin's House: The Bones in the Basement** (s) | – |
+| Tue 19 Jan | **Brontosaurus: The Wrong Head** | The Gate of Pluto at Hierapolis (s) |
+| Wed 20 Jan | **Girl with a Pearl Earring** | – |
+| Thu 21 Jan | **The California Island: How Maps Made It** | **Franklin's House: The Bones in the Basement** (s) |
+| Fri 22 Jan | **Nefertiti's Bust: The Unfinished Eye** | – |
+| Sat 23 Jan | **Oviraptor: The Wrongly Accused** | The Sanxingdui Bronzes (s) |
+| Sun 24 Jan | **The Alexandria Library: How It Ended** | – |
+| Mon 25 Jan | **Betsy Ross: The First Flag** | Lalibela (s) |
+| Tue 26 Jan | The Nebra Sky Disc | – |
+| Wed 27 Jan | **Jefferson's Giant Claw** | Palenque (s) |
+| Thu 28 Jan | The Gate of Pluto at Hierapolis (s) | – |
+| Fri 29 Jan | The Iron Pillar of Delhi | **The Moses Statue of Michelangelo: The Horns** (s) |
+| Sat 30 Jan | Baiae | – |
+| Sun 31 Jan | The Longyou Caves | – |
+| Mon 01 Feb | The Tunnel of Eupalinos | – |
+| Tue 02 Feb | The Sanxingdui Bronzes (s) | – |
+| Wed 03 Feb | Monte Testaccio | – |
+| Thu 04 Feb | Lalibela (s) | – |
+| Fri 05 Feb | – | – |
+| Sat 06 Feb | Palenque (s) | – |
 | Sun 07 Feb | – | – |
-| Mon 08 Feb | **The Two-Tone Washington Monument** † | **The Two-Tone Washington Monument** † |
-| Tue 09 Feb | Palenque (s) | – |
+| Mon 08 Feb | **The Washington Monument: The Two Tones** † | **The Washington Monument: The Two Tones** † |
+| Tue 09 Feb | **The Moses Statue of Michelangelo: The Horns** (s) | – |
 | Wed 10 Feb | – | – |
 | Thu 11 Feb | – | – |
-| Fri 12 Feb | **What Lincoln Had in His Pockets** (s) † | **What Lincoln Had in His Pockets** (s) † |
+| Fri 12 Feb | **Lincoln's Pockets: What Was in Them** (s) † | **Lincoln's Pockets: What Was in Them** (s) † |
 | Sat 13 Feb | – | – |
-| Sun 14 Feb | **The Horns of Michelangelo's Moses** (s) | – |
-| Mon 15 Feb | **The Flag in Washington Crossing the Delaware** † | **The Flag in Washington Crossing the Delaware** † |
+| Sun 14 Feb | – | – |
+| Mon 15 Feb | **Washington Crossing the Delaware: The Flag** † | **Washington Crossing the Delaware: The Flag** † |
 | Tue 16 Feb | – | – |
-| Wed 17 Feb | **The Submarine H. L. Hunley** (s) † | **The Submarine H. L. Hunley** (s) † |
+| Wed 17 Feb | **H. L. Hunley: The Lost Submarine** (s) † | **H. L. Hunley: The Lost Submarine** (s) † |
 | Thu 18 Feb | – | – |
 | Fri 19 Feb | – | – |
 | Sat 20 Feb | – | – |
-| Sun 21 Feb | **Abu Simbel's Sunlit Statues** † | **Abu Simbel's Sunlit Statues** † |
-| Mon 22 Feb | **The Unfinished Washington** † | **The Unfinished Washington** † |
+| Sun 21 Feb | **Abu Simbel: The Sunlit Statues** † | **Abu Simbel: The Sunlit Statues** † |
+| Mon 22 Feb | **Stuart's Washington: The Unfinished Portrait** † | **Stuart's Washington: The Unfinished Portrait** † |
 | Tue 23 Feb | – | – |
 | Wed 24 Feb | – | – |
 | Thu 25 Feb | – | – |
-| **Reels in 60 days** | **47** | **47**, on 32 days |
+| **Reels in 60 days** | **46** | **46**, on 33 days |
 
 Later planned days: El Castillo 20 March, Pocahontas 21 March, Shroud 23 March.
 
-**One a day posts on every day but one until 5 February.** The longest gap after that is 3 days, up to 25 February. **Two a day
-uses the same topics sooner:** it begins on 31 December, goes back to one on 17 January, and then leaves 11 days with nothing (28
+**One a day posts on every day but one until 4 February.** The longest gap after that is 3 days, up to 25 February. **Two a day
+uses the same topics sooner:** it begins on 31 December, goes back to one on 17 January, and then leaves 9 days with nothing (30
 January to 7 February). It needs about 60 topics that become ready each month; one a day needs 30.
 
-The simulation's own check found nothing wrong but "approved in time and lost its day" for planned topics, which is the plan: they
-wait for their day.
+The simulation's own check found nothing wrong but "approved in time and lost its day": planned topics, which wait for their day,
+and at one a day the Reels after one, which each post a day later until the next empty day.
 
 ## The night
 
@@ -242,7 +271,7 @@ From development's `llm_usage`; the free quota was used up in each case, so this
 |---|---|---|
 | One fact sheet: $0.024 and $0.025 measured (11 and 9 calls), up to about $0.05 for a long one | $0.025 to $0.05 | $0.05 to $0.10 |
 | Pictures of one topic: $0.173 for the four sets of 24 December | $0.04 | $0.09 |
-| **45 topics** | **$2.90 to $4.20** | **$6.20 to $8.40** |
+| **44 topics** | **$2.90 to $4.10** | **$6.20 to $8.40** |
 | The dearest night (8 sets, 5 sheets) | $0.60 | $1.20 |
 | A month at one a day (30 topics) | | $4 to $6 |
 | A month at two a day (60 topics) | | $8 to $11 |
@@ -252,20 +281,20 @@ over them. Production's caps and free quota were not read.
 
 ## The install
 
-- 45 rows are added as "queued", in one log line. **No message is sent.** Production's topics keep their state, their
-  bumps and their place; Queue shows 62 topics, nearly all waiting.
+- 44 rows are added as "queued", in one log line. **No message is sent.** Production's topics keep their state, their
+  bumps and their place; Queue shows 61 topics, nearly all waiting.
 - No search starts by the install itself. The first night looks for eight.
-- A topic the host added under one of the 45 ids keeps its state, its pictures and its history (a posted one is not
+- A topic the host added under one of the 44 ids keeps its state, its pictures and its history (a posted one is not
   made again) and takes the release's text and searches. None of production's 17 has such an id. An older record shows a
   suggestion called `great_molasses_flood_1919` in October; it is not in the list of 21 December.
 - The daily run still tries topic after topic until one is ready, as before. With more topics that could be a longer
   morning; the "too busy" rule and the 35-minute wait limit it.
-- Rollback: drop the 45 on Queue **first** (`docs/deployment.md`). An older release would make them without their dates
+- Rollback: drop the 44 on Queue **first** (`docs/deployment.md`). An older release would make them without their dates
   and searches.
 
 ## Not proven
 
-- That any of the 45 reaches nine pictures or six proven facts: nothing was searched.
+- That any of the 44 reaches nine pictures or six proven facts: nothing was searched.
 - Big Void and Herculaneum: news can change the answer. Read it again before posting.
 - Moses: whether Italy asks for a permit to use pictures of the statue commercially was not settled.
 - Banknotes: the picture rules for them (one side, not life size) are not checked by code.

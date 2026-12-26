@@ -44,7 +44,9 @@ ALLOWED_HOSTS = {
     # Smithsonian are no longer (rc92), but a photo a set holds from one of them can be fetched again from its own host
     # (src/photo_orientation.py). Openverse's files are on Flickr's or Wikimedia's servers.
     "openverse": {".staticflickr.com", "upload.wikimedia.org", "thumb.wikimedia.org"},
-    "met": {"images.metmuseum.org"},
+    # The Met's API names images.metmuseum.org, which since December 2026 redirects every picture to images2
+    # (checked 2026-12-25: 302, then the JPEG). Until this every Met picture was refused.
+    "met": {"images.metmuseum.org", "images2.metmuseum.org"},
     "nasa": {"images-assets.nasa.gov"},
     # ids.si.edu's download links redirect to the Smithsonian's own Open Access bucket (AWS Registry of Open Data,
     # "smithsonian-open-access", managed by the Smithsonian; 2026-12-21): that one bucket, no other S3 host.

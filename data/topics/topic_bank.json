@@ -1,5 +1,5 @@
 {
-  "total": 104,
+  "total": 103,
   "topics": [
     {
       "id": "derinkuyu_underground_city",
@@ -1773,7 +1773,7 @@
     },
     {
       "id": "great_pyramid_big_void",
-      "title": "The Big Void in the Great Pyramid",
+      "title": "The Great Pyramid: The Big Void",
       "sub_theme": "Hidden Chambers",
       "hook": "What did cosmic rays find above the Great Pyramid's Grand Gallery?",
       "location": {
@@ -1823,7 +1823,7 @@
     },
     {
       "id": "liberty_bell_crack",
-      "title": "The Crack in the Liberty Bell",
+      "title": "The Liberty Bell: The Crack",
       "sub_theme": "National Symbols",
       "hook": "What silenced the Liberty Bell, if not its famous wide gap?",
       "location": {
@@ -1869,7 +1869,7 @@
     },
     {
       "id": "declaration_handprint",
-      "title": "The Handprint on the Declaration",
+      "title": "The Declaration of 1776: The Handprint",
       "sub_theme": "Document Detective",
       "hook": "Whose hand left a print on the Declaration of Independence?",
       "location": {
@@ -1914,7 +1914,7 @@
     },
     {
       "id": "great_wall_moon_myth",
-      "title": "The Great Wall and the View from Space",
+      "title": "The Great Wall: The View from Space",
       "sub_theme": "Myth Put to the Test",
       "hook": "Is the Great Wall of China really visible from the Moon?",
       "location": {
@@ -1965,7 +1965,7 @@
     },
     {
       "id": "how_tutankhamun_died",
-      "title": "How Tutankhamun Died",
+      "title": "Tutankhamun: How He Died",
       "sub_theme": "Ancient Medicine",
       "hook": "Was it malaria, a broken leg or something else that killed Tutankhamun?",
       "location": {
@@ -2018,7 +2018,7 @@
     },
     {
       "id": "why_endurance_sank",
-      "title": "Why Endurance Sank",
+      "title": "Shackleton's Ship Endurance: Why She Sank",
       "sub_theme": "Polar Expedition",
       "hook": "Did Shackleton know his ship was weak before the ice crushed her?",
       "location": {
@@ -2069,7 +2069,7 @@
     },
     {
       "id": "dollar_bill_eye",
-      "title": "The Eye on the Dollar Bill",
+      "title": "The Dollar Bill: The Eye on the Pyramid",
       "sub_theme": "Hidden Symbols",
       "hook": "Who put a pyramid and an eye on America's Great Seal?",
       "location": {
@@ -2170,7 +2170,7 @@
     },
     {
       "id": "t_rex_tiny_arms",
-      "title": "Why T. rex Had Tiny Arms",
+      "title": "T. rex: The Tiny Arms",
       "sub_theme": "Fossil Riddle",
       "hook": "Why did Tyrannosaurus rex have such tiny arms?",
       "location": {
@@ -2220,7 +2220,7 @@
     },
     {
       "id": "franklin_basement_bones",
-      "title": "The Bones in Franklin's Basement",
+      "title": "Franklin's House: The Bones in the Basement",
       "sub_theme": "Historical Forensics",
       "hook": "Why were human bones buried under Benjamin Franklin's home in London?",
       "location": {
@@ -2273,7 +2273,7 @@
     },
     {
       "id": "cleopatra_coins",
-      "title": "Cleopatra's Face on Her Own Coins",
+      "title": "Cleopatra's Coins: Her Own Face",
       "sub_theme": "Ancient Portraits",
       "hook": "Why does Cleopatra look so unlike the legend on her own coins?",
       "location": {
@@ -2318,7 +2318,7 @@
     },
     {
       "id": "herculaneum_scrolls",
-      "title": "The Unopened Scrolls of Herculaneum",
+      "title": "The Herculaneum Scrolls: Burned and Unopened",
       "sub_theme": "Lost Library",
       "hook": "What is written in the burned scrolls that nobody has opened?",
       "location": {
@@ -2421,7 +2421,7 @@
     },
     {
       "id": "brontosaurus_wrong_head",
-      "title": "Brontosaurus and the Wrong Head",
+      "title": "Brontosaurus: The Wrong Head",
       "sub_theme": "Museum Mistake",
       "hook": "Why did museums give Brontosaurus and its cousin the wrong head?",
       "location": {
@@ -2467,7 +2467,7 @@
     },
     {
       "id": "island_of_california",
-      "title": "The Island of California",
+      "title": "The California Island: How Maps Made It",
       "sub_theme": "Old Map Riddle",
       "hook": "Why did mapmakers turn California into an island for over a century?",
       "location": {
@@ -2566,7 +2566,7 @@
     },
     {
       "id": "sphinx_missing_nose",
-      "title": "Who Broke the Sphinx's Nose?",
+      "title": "The Sphinx's Nose: Who Broke It?",
       "sub_theme": "Monument Cold Case",
       "hook": "Who broke the Sphinx's nose, if it was gone before Napoleon?",
       "location": {
@@ -2616,7 +2616,7 @@
     },
     {
       "id": "moses_michelangelo_horns",
-      "title": "The Horns of Michelangelo's Moses",
+      "title": "The Moses Statue of Michelangelo: The Horns",
       "sub_theme": "Art Riddle",
       "hook": "Did a translator's choice of one word give Moses horns?",
       "location": {
@@ -2663,7 +2663,7 @@
     },
     {
       "id": "empty_animal_mummies",
-      "title": "The Empty Animal Mummies",
+      "title": "Animal Mummies: The Empty Ones",
       "sub_theme": "Ancient Industry",
       "hook": "Why do so many Egyptian animal mummies contain no animal?",
       "location": {
@@ -2804,7 +2804,7 @@
     },
     {
       "id": "lincoln_pockets",
-      "title": "What Lincoln Had in His Pockets",
+      "title": "Lincoln's Pockets: What Was in Them",
       "sub_theme": "Relics of a Night",
       "hook": "Why was Lincoln carrying Confederate money the night he was shot?",
       "location": {
@@ -2900,7 +2900,7 @@
     },
     {
       "id": "hunley_submarine",
-      "title": "The Submarine H. L. Hunley",
+      "title": "H. L. Hunley: The Lost Submarine",
       "sub_theme": "Naval Mystery",
       "hook": "Why did the first submarine to sink a warship never come home?",
       "location": {
@@ -2996,7 +2996,7 @@
     },
     {
       "id": "washington_crossing_flag",
-      "title": "The Flag in Washington Crossing the Delaware",
+      "title": "Washington Crossing the Delaware: The Flag",
       "sub_theme": "Art Riddle",
       "hook": "Why does this 1776 scene show a flag adopted in 1777?",
       "location": {
@@ -3050,7 +3050,7 @@
     },
     {
       "id": "washington_monument_two_tone",
-      "title": "The Two-Tone Washington Monument",
+      "title": "The Washington Monument: The Two Tones",
       "sub_theme": "Monument Riddle",
       "hook": "Why does the Washington Monument change colour part of the way up?",
       "location": {
@@ -3106,7 +3106,7 @@
     },
     {
       "id": "unfinished_washington_portrait",
-      "title": "The Unfinished Washington",
+      "title": "Stuart's Washington: The Unfinished Portrait",
       "sub_theme": "Unfinished Masterpiece",
       "hook": "Why did Gilbert Stuart never finish the dollar bill's portrait of Washington?",
       "location": {
@@ -3199,7 +3199,7 @@
     },
     {
       "id": "abu_simbel_sun",
-      "title": "Abu Simbel's Sunlit Statues",
+      "title": "Abu Simbel: The Sunlit Statues",
       "sub_theme": "Temple of the Sun",
       "hook": "Does sunlight at Abu Simbel really mark Ramesses' birthday and coronation?",
       "location": {
@@ -3255,7 +3255,7 @@
     },
     {
       "id": "el_castillo_water",
-      "title": "The Water Beneath El Castillo",
+      "title": "El Castillo: The Water Beneath",
       "sub_theme": "Hidden Chambers",
       "hook": "Does hidden water lie beneath the great Maya pyramid at Chichén Itzá?",
       "location": {
@@ -3486,59 +3486,8 @@
       }
     },
     {
-      "id": "chastity_belt_myth",
-      "title": "The Medieval Chastity Belt",
-      "sub_theme": "History's False Memory",
-      "hook": "Did knights really lock their wives in chastity belts?",
-      "location": {
-        "name": "Göttingen State and University Library",
-        "city": "Göttingen",
-        "region": "Lower Saxony",
-        "country": "Germany"
-      },
-      "key_facts": [
-        "No good evidence shows that knights ever locked their wives in such belts.",
-        "The first known drawing of one is in a book about war machines of 1405, by Konrad Kyeser.",
-        "It is so rough that its artist had probably never seen such a belt.",
-        "Pictures of them in the 1500s were satire, says the scholar Albrecht Classen, who wrote a book on the myth.",
-        "The belt in the British Museum is a fake.",
-        "A medical museum in Budapest has shown such belts as fakes, made to fit a later idea of the Middle Ages."
-      ],
-      "meta_categories": [
-        "History & Philosophy",
-        "Travel & Culture"
-      ],
-      "hashtags": [
-        "#MythBusting",
-        "#MedievalMyths",
-        "#MuseumMystery",
-        "#HistoryFacts"
-      ],
-      "sources": [
-        {
-          "title": "Smithsonian Magazine: medieval chastity belts are a myth",
-          "url": "https://www.smithsonianmag.com/smart-news/medieval-chastity-belts-are-myth-180956341/"
-        },
-        {
-          "title": "Kaleidoscope, Journal of History of Culture, Science and Medicine (2010): the chastity belt in museums",
-          "url": "https://real.mtak.hu/244436/1/cikkek_VaRGABenedek.pdf"
-        },
-        {
-          "title": "Atlas Obscura: the myth of the chastity belt",
-          "url": "https://www.atlasobscura.com/articles/everything-youve-heard-about-chastity-belts-is-a-lie"
-        }
-      ],
-      "region_group": "Europe",
-      "sensitivity": [],
-      "added": {
-        "by": "topic catalogue",
-        "via": "fact-checked list approved by the operator",
-        "at": "2026-12-25"
-      }
-    },
-    {
       "id": "enigma_fatal_habit",
-      "title": "The Enigma's Fatal Habit",
+      "title": "The Enigma Machine: The Fatal Habit",
       "sub_theme": "Secret Codes",
       "hook": "How did one odd habit of the Enigma machine help codebreakers?",
       "location": {
@@ -3553,7 +3502,7 @@
         "Codebreakers guessed a phrase and slid it along the coded text.",
         "Wherever a letter met itself, the guess was in the wrong place and could be thrown out.",
         "Polish mathematicians used the weakness first, and then Bletchley Park.",
-        "Three wheels alone gave 17,576 starting positions."
+        "The flaw alone did not break the code: that also took guessed phrases and machines such as Alan Turing's Bombe."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -3654,7 +3603,7 @@
         "What we know comes from five later writers, who often contradict each other.",
         "The Oxford scholar Stephanie Dalley places them in Nineveh, some 300 miles to the north.",
         "Carved reliefs from Nineveh show a terraced garden with trees and canals.",
-        "King Sennacherib wrote around 700 BC of screws of bronze that watered his garden there.",
+        "Dalley reads a text of King Sennacherib, from around 700 BC, as saying that bronze screws watered his garden there.",
         "Her idea is not proven, and some scholars have taken the whole story for a tale."
       ],
       "meta_categories": [
@@ -3692,7 +3641,7 @@
     },
     {
       "id": "terracotta_army_bright_weapons",
-      "title": "The Terracotta Army's Bright Weapons",
+      "title": "The Terracotta Army: The Bright Weapons",
       "sub_theme": "Ancient Metal",
       "hook": "What kept the Terracotta Army's weapons bright for over 2,000 years?",
       "location": {
@@ -3702,7 +3651,8 @@
         "country": "China"
       },
       "key_facts": [
-        "The soil probably did it: it is fine-grained and alkaline, which slows the decay of metal.",
+        "The soil may have helped: it is fine-grained and slightly alkaline.",
+        "So may the bronze itself, which holds a lot of tin. The full answer is not known.",
         "For four decades many believed that the weapons had been plated with chrome.",
         "A study of 2019 found that the chrome had come from lacquer on wood and bamboo parts beside the metal.",
         "Coating metal in that way was patented only in the early 20th century.",
@@ -3739,7 +3689,7 @@
     },
     {
       "id": "forbidden_city_ice_road",
-      "title": "The Ice Road to the Forbidden City",
+      "title": "The Forbidden City: The Ice Road",
       "sub_theme": "Ancient Transport",
       "hook": "How did workers drag a stone of over 100 tons to Beijing?",
       "location": {
@@ -3750,11 +3700,11 @@
       },
       "key_facts": [
         "They pulled it on a sledge over a road of ice, in the middle of winter.",
-        "An old record says that a stone of 123 tons came some 70 kilometres to Beijing in 28 days in 1557.",
-        "Wells were dug every half mile along the way, and the water was poured on the ice.",
+        "An old record says that a stone of 112 metric tons came some 70 kilometres to Beijing in 28 days in 1557.",
+        "Wells were dug every half kilometre along the way, and the water was poured on the ice.",
         "On wet ice about 50 men could do what took some 1,500 on bare ground, engineers calculated in 2013.",
-        "The wheeled carts of that time could not carry more than about 86 tons.",
-        "The largest carved stone in the palace is about 55 feet long."
+        "The wheeled carts of that time could not carry more than about 86 metric tons.",
+        "The Large Stone Carving in the palace is about 17 metres long."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -3791,7 +3741,7 @@
     },
     {
       "id": "nefertiti_unfinished_eye",
-      "title": "Nefertiti's Unfinished Eye",
+      "title": "Nefertiti's Bust: The Unfinished Eye",
       "sub_theme": "Royal Portrait",
       "hook": "Why does Nefertiti's famous bust have only one finished eye?",
       "location": {
@@ -3801,10 +3751,11 @@
         "country": "Germany"
       },
       "key_facts": [
-        "The bust was probably a sculptor's model, so the second eye did not need to be made.",
-        "The museum in Berlin is certain that the left eye was never filled: there is no trace of glue in it.",
+        "One idea, not proven, is that the bust was a sculptor's model, so the second eye did not need to be made.",
+        "Its finder, Ludwig Borchardt, wrote in 1923 that the left eye was never filled: he saw no trace of glue in it.",
+        "The museum in Berlin says that this is still being discussed today.",
         "The right eye is made of rock crystal over black wax.",
-        "Its finder, Ludwig Borchardt, first had his men search for the lost eye in 1912.",
+        "Borchardt had his men search for the missing eye in December 1912, but they did not find it.",
         "The bust is about 3,300 years old and stands 49 centimetres high.",
         "It is made of limestone under a layer of painted plaster."
       ],
@@ -3838,7 +3789,7 @@
     },
     {
       "id": "oviraptor_egg_thief",
-      "title": "Oviraptor, the Wrongly Accused",
+      "title": "Oviraptor: The Wrongly Accused",
       "sub_theme": "Fossil Mistake",
       "hook": "Did the dinosaur called egg thief really steal eggs?",
       "location": {
@@ -3848,11 +3799,11 @@
         "country": "Mongolia"
       },
       "key_facts": [
-        "No: it was most likely a parent on its own nest.",
+        "No: it was probably a parent on its own nest.",
         "The first one was found in 1923 on top of a nest of eggs in the Gobi Desert.",
         "Henry Fairfield Osborn supposed that it had died while it robbed another dinosaur's eggs, and named it so.",
-        "In 1993 an egg of the same kind was found with a tiny Oviraptor inside.",
-        "Others were later found sitting on their nests, as birds do."
+        "In 1993 an egg of the same type was found with the tiny skeleton of a close relative, Citipati, inside.",
+        "Adults of that relative were also found sitting on their nests, as birds do."
       ],
       "meta_categories": [
         "Science & Tech",
@@ -3872,6 +3823,10 @@
         {
           "title": "Smithsonian Magazine: a baby dinosaur mystery",
           "url": "https://www.smithsonianmag.com/science-nature/baby-dinosaur-mystery-4610005/"
+        },
+        {
+          "title": "American Museum Novitates 3364 (2002): Citipati, its embryo and its nests",
+          "url": "https://www2.gwu.edu/~clade/faculty/clark/citipati.pdf"
         }
       ],
       "region_group": "Central Asia",
@@ -3884,7 +3839,7 @@
     },
     {
       "id": "mary_queen_of_scots_letters",
-      "title": "Mary, Queen of Scots' Lost Letters",
+      "title": "Mary, Queen of Scots: The Lost Letters",
       "sub_theme": "Secret Letters",
       "hook": "How did Mary, Queen of Scots' secret letters stay lost until 2023?",
       "location": {
@@ -3899,7 +3854,7 @@
         "George Lasry, Norbert Biermann and Satoshi Tomokiyo broke the code with a computer and much work by hand.",
         "The words \"my son\" and \"captivity\" gave the writer away.",
         "There are 57 letters, written between 1578 and 1584, while Mary was a prisoner in England.",
-        "Copies of seven of them in the British archives proved that they were hers."
+        "Copies of seven of them in the British archives confirmed that they were hers."
       ],
       "meta_categories": [
         "History & Philosophy"
@@ -3930,7 +3885,7 @@
     },
     {
       "id": "mona_lisa_margin_note",
-      "title": "The Mona Lisa's Name",
+      "title": "The Mona Lisa: Her Name",
       "sub_theme": "Painting Puzzle",
       "hook": "What did a note of 1503 reveal about the Mona Lisa?",
       "location": {
@@ -3943,7 +3898,7 @@
         "It says that Leonardo was then painting Lisa del Giocondo, the wife of a Florentine merchant.",
         "Agostino Vespucci, a Florentine official, wrote it in October 1503 in the margin of a book by Cicero.",
         "The book had been printed in 1477 and is in the university library of Heidelberg.",
-        "Until then the name rested on a book by Giorgio Vasari, written almost 50 years after the painting.",
+        "Until the note was found, the name rested on a book by Giorgio Vasari, written almost 50 years after the painting.",
         "Heidelberg University says that the note removes all doubt.",
         "King Francis I of France bought the painting from Leonardo in 1518, the Louvre says."
       ],
@@ -3977,7 +3932,7 @@
     },
     {
       "id": "machu_picchu_purpose",
-      "title": "What Machu Picchu Was For",
+      "title": "Machu Picchu: What It Was For",
       "sub_theme": "Mountain City",
       "hook": "Was Machu Picchu a lost city, a fortress or a royal retreat?",
       "location": {
@@ -3987,8 +3942,8 @@
         "country": "Peru"
       },
       "key_facts": [
-        "Most researchers think it was a royal estate, built for the Inca ruler Pachacuti.",
-        "It was no stronghold, and not the last city of the Incas that Hiram Bingham took it for in 1911.",
+        "The leading view is that it was a royal retreat, built for the Inca ruler Pachacuti.",
+        "Research speaks against a fortress, and it is not the last city of the Incas that Hiram Bingham took it for in 1911.",
         "That city, Vilcabamba, was identified in 1964 at another place.",
         "Dates published in 2021 show that people lived at Machu Picchu from about 1420, some 20 years earlier than thought.",
         "It has about 200 buildings and stands 2,430 metres above the sea.",
@@ -4029,7 +3984,7 @@
     },
     {
       "id": "library_of_alexandria_end",
-      "title": "The End of the Library of Alexandria",
+      "title": "The Alexandria Library: How It Ended",
       "sub_theme": "Vanished Library",
       "hook": "Did one great fire really destroy the Library of Alexandria?",
       "location": {
@@ -4040,7 +3995,8 @@
       },
       "key_facts": [
         "No: it faded away over centuries, through neglect, lost money and several smaller fires.",
-        "Julius Caesar was at war in Alexandria in 48 BC, but he may not really be to blame.",
+        "In 48 BC Julius Caesar burned ships in the harbour, and the flames are said to have reached the books.",
+        "How much was lost then is disputed: ancient writers do not agree.",
         "Scholars had already been driven out by a king around 145 BC.",
         "The city was besieged again in the late third century AD.",
         "A second library stood in the temple called the Serapeum, which was torn down in 391.",
@@ -4076,7 +4032,7 @@
     },
     {
       "id": "coelacanth_comes_back",
-      "title": "The Fish That Came Back",
+      "title": "The Coelacanth: The Fish That Came Back",
       "sub_theme": "Living Fossil",
       "hook": "How did a fish from the dinosaurs' time turn up in 1938?",
       "location": {
@@ -4086,7 +4042,7 @@
         "country": "South Africa"
       },
       "key_facts": [
-        "The coelacanth had never died out: it lived on in places where few fossils form.",
+        "The coelacanth had never died out: it probably lived on in places where few fossils form.",
         "Until then scientists knew it only from fossils and thought that it had died out with the dinosaurs.",
         "Marjorie Courtenay-Latimer, a museum curator, saw one in a fisherman's catch on 22 December 1938.",
         "It was 1.5 metres long, with blue scales and strange, fleshy fins.",
@@ -4123,7 +4079,7 @@
     },
     {
       "id": "betsy_ross_first_flag",
-      "title": "Betsy Ross and the First Flag",
+      "title": "Betsy Ross: The First Flag",
       "sub_theme": "National Legend",
       "hook": "Did Betsy Ross really sew the first American flag?",
       "location": {
@@ -4137,7 +4093,7 @@
         "The story became known only in 1870, when her grandson William Canby told it in a speech.",
         "She was a real flag maker, who sewed flags for Pennsylvania's navy.",
         "The better documented designer is Francis Hopkinson, a signer of the Declaration of Independence.",
-        "George Washington bought a bed from Betsy and John Ross in 1774, so he did know them.",
+        "George Washington bought a bed from Betsy and John Ross in 1774. That shows a link, not that he knew them well.",
         "Congress adopted the Stars and Stripes on 14 June 1777."
       ],
       "meta_categories": [
@@ -5365,8 +5321,10 @@
       },
       "sanxingdui_bronzes": {
         "region_group": "East Asia",
-        "sensitivity": [],
-        "why": "From offering pits in which no human remains were found"
+        "sensitivity": [
+          "Animals killed and burnt as offerings"
+        ],
+        "why": "From offering pits in which animals were burnt; no human remains were found"
       }
     }
   }

@@ -1162,8 +1162,26 @@ def countries_detail() -> list[Country]:
                             got = seen.setdefault(e_, ri)
                             if got != ri:
                                 _INTERNAL_EDGES.add(e_)
+    _close_own_enclaves(out)
     _add_ice_shelves(out, detail=True)
     return out
+
+
+def _close_own_enclaves(cs: list[Country]) -> None:
+    """A ground that lies whole in a hole of its own sovereign's (Kazakhstan's, round the leased Baikonur) is the
+    sovereign's ground: no country ends there, and its boundary read as a stray circle on every map of the region."""
+    by_key = {str(c.get("key") or ""): c for c in cs}
+    for part in list(cs):
+        whole = by_key.get(part["sovereign"])
+        if whole is None or whole is part or len(part["polygons"]) != 1:
+            continue
+        edge = _ring_extent(part["polygons"][0][0])
+        for poly in whole["polygons"]:
+            hole = next((h for h in poly[1:] if _ring_extent(h) == edge), None)
+            if hole is not None:
+                poly.remove(hole)
+                cs.remove(part)
+                break
 
 
 def same_entity(a: "Country | None", b: "Country | None") -> bool:

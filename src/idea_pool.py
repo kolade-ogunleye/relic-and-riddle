@@ -1,20 +1,26 @@
 """Proves ideas before they are offered, and adds the proven ones in one go (rc93; the operator, 25 December 2026: "I
 want to be able to add mass topic ideas to the queue that have passed all required criteria").
 
-An idea goes through four steps, each kept as it ends, so a restart goes on where it stopped and pays for nothing twice:
+An idea goes through these steps, the free ones first and the dearest last, each kept as it ends, so a restart goes on
+where it stopped and pays for nothing twice:
 
+  pictures  at least 9 usable ones by the video's own gate (topic_intake.pictures); before anything is paid for a text,
+            when the catalogue names its Wikipedia page
   look      its question, answer, facts and pages (topic_proposer.look_up)
   facts     its fact sheet, built as a topic's is (fact_sheet.build): at least 6 facts from at least 2 sites the bot
             opened itself. Wikipedia may be one of them, never the only one
-  check     another model than the writer's holds every fact against its quotes, and the answer, the question and newer
-            research; what it can correct is corrected and checked once more, a second fault drops the idea
-  pictures  at least 9 usable ones by the video's own gate (topic_intake.pictures)
+  check     another model than those that answered before holds every fact against its quotes, and the answer, the
+            question and newer research; what it corrects is corrected and checked once more
+
+"Not checked" is no verdict: a service that does not answer, a search without pages, a checker that is the writer. The
+idea goes to the back and is asked again; it never passed, and it is never dropped for it.
 
 What passed waits among the pending ideas with its "stage": "ready"; "decide" when it is sensitive or a doubt stayed;
 "short" with 4 or 5 facts, for the 25 to 30 s Reels that do not exist yet (never in Add all, never added by itself). An
 idea with too few pictures is set aside and looked at again after AGAIN_DAYS, or when a picture source is new.
-`why_not` asks every criterion again each time an idea is offered or added, so no stored word lets one in. Nothing here
-starts a run, approves or publishes: a finished video needs your approval as before."""
+`gate` asks every criterion again each time an idea is offered, and at the moment it is added by whichever way
+(topic_proposer.add_many calls it), so no stored word lets one in. Nothing here starts a run, approves or publishes: a
+finished video needs your approval as before."""
 from __future__ import annotations
 
 import hashlib
@@ -24,7 +30,7 @@ import re
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from pydantic import BaseModel
 
@@ -32,11 +38,12 @@ from . import config
 
 log = logging.getLogger(__name__)
 
-PROVING_KEY = "ideas_proving"   # {slug: {"idea", "step", "record", "fixed", "tries"}}
+PROVING_KEY = "ideas_proving"   # {slug: {"idea", "step", "record", "writers", "fixed", "tries", "aside"}}
 ADDED_KEY = "ideas_added"       # the additions that can still be undone: [{"token", "until", "by", "records"}]
 AUTO_KEY = "ideas_auto"         # {"on", "day", "n"}: Keep the queue full, and how many it added on that day
 COST_KEY = "ideas_cost"         # {"2026-12": {"usd", "looked", "judged", "proven", "passed"}}
 REFILLED_KEY = "ideas_refilled"   # {"at", "found"}: the last night's search for new ideas
+TONIGHT_KEY = "ideas_tonight"   # {"night", "looked", "passed", "searched"}: what the night starting that evening did
 PAUSED_KEY = "ideas_paused"     # why the last night proved no more ideas, for the page ("": it went on)
 
 SITES = 2              # as many sites as the facts must come from, Wikipedia being one at most
@@ -47,12 +54,15 @@ REFILL = 6             # as many as one search keeps, of the field with the fewe
 WEEKS_LOW = 4          # a stock for fewer weeks than this, although it refills, is said in Needs you
 PASS_RATE, RATE_FROM = 0.25, 20   # ideas that pass, until so many of the bot's own were judged (29 of a list of 120)
 POOL_FULL = 30         # the night proves no more while this many wait to be added
-NIGHT_IDEAS = 6        # and at most this many a night
-TRIES = 3              # an idea whose step fails for a reason of its own this often is dropped
+NIGHT_IDEAS = 12       # ideas looked at in one night, at most
+NIGHT_PASSED, NIGHT_PASSED_FULL = 3, 1   # and it ends with so many that passed: while ideas are short, and otherwise
+TRIES, FAIL_DAYS = 3, 7   # an idea that gave no verdict this often in a row rests so many days, then it is asked again
+SILENT = 3             # as many ideas without a verdict one after the other: a service is out, and the night ends
 AUTO_A_DAY = 10
 AUTO_UNDER, AUTO_UNDER_TWO = 14, 30   # ready topics under which Keep the queue full adds, at one and at two Reels a day
 UNDO_MINUTES, AUTO_UNDO_HOURS = 10, 24
-STEP_SECONDS = 15 * 60   # a look-up, a sheet or a check starts only if this fits before the daily run
+STEP_SECONDS = 20 * 60   # a search, a look-up, a sheet or a check starts only if this fits before the next fixed time
+NOT_PROVEN = "Not proven"   # how the reason of an idea that did not hold begins (ideas.decided)
 WIKIPEDIA = "wikipedia.org"   # fact_sheet.site_of's name for it, in any language
 _WORKING = threading.Lock()   # one idea at a time, by the night or by a tap
 
@@ -145,29 +155,76 @@ def _digest(sheet: dict[str, Any], record: dict[str, Any]) -> str:
                                      ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def why_not(db: Any, record: dict[str, Any], others: list[str] | None = None) -> str:
-    """The first criterion an idea does not meet now, in plain words; "" when it may be added without another look.
-    `others`: the titles it must not repeat (taken_titles), when already read."""
-    from . import topic_intake
-    from .topic_policy import hook_hedge_problems, hook_passes
-    from .topic_proposer import bank_topic, near_duplicate
+class Taken(NamedTuple):
+    near: list[str]    # what an idea must not come near: the bank (queued, made, published, rejected), what you turned
+    #                    down, and what was dropped from the catalogue
+    exact: set[str]    # an idea a look-up did not find true: only itself, another story of the same person may hold
+
+
+def taken(db: Any) -> Taken:
+    from . import ideas
+    out = ideas.decided(db)
+    false = {t for t, d in out.items() if str(d.get("why", "")).startswith(NOT_PROVEN)}
+    return Taken([t["title"] for t in ideas.bank_topics()] + [t for t in out if t not in false]
+                 + [i["title"] for i in ideas.catalogue() if i["state"] == "dropped"], false)
+
+
+def repeats(title: str, known: Taken) -> str:
+    from .topic_proposer import near_duplicate
+    return near_duplicate(title, known.near) or (title if title in known.exact else "")
+
+
+def care(record: dict[str, Any]) -> list[str]:
+    """Every reason for care: what was assessed, and what its own words say."""
+    from .topic_policy import care_words
+    return list(dict.fromkeys([*(record.get("sensitivity") or []), *care_words(
+        record["title"], record["hook"], record.get("answer") or "", *(record.get("key_facts") or []))]))
+
+
+def open_questions(record: dict[str, Any]) -> dict[str, str]:
+    """What only you can decide about an idea, as its card names it: the one thing your word can answer."""
+    found = {}
+    if reasons := care(record):
+        found["sensitive"] = "It is sensitive: " + ", ".join(reasons)
     if record.get("doubt"):
-        return str(record["doubt"])
-    if record.get("sensitivity"):
-        return "sensitive: " + ", ".join(record["sensitivity"])
+        found["doubt"] = str(record["doubt"])
+    return found
+
+
+def question_mark(record: dict[str, Any]) -> str:
+    """Which open questions a card named: your answer holds for these only."""
+    return hashlib.sha256(json.dumps(open_questions(record), sort_keys=True).encode()).hexdigest()[:6]
+
+
+def gate(db: Any, record: dict[str, Any], allow: tuple[str, ...] = (), known: Taken | None = None) -> str:
+    """The first criterion an idea does not meet now, in plain words; "" when it may be added. Every way in asks it.
+    `allow`: the open questions you answered on its card; nothing else can be passed over. `known`: what it must not
+    repeat, when already read."""
+    from . import topic_intake
+    from .llm import base_model
+    from .topic_policy import hook_hedge_problems, hook_passes
+    from .topic_proposer import bank_topic
+    if record.get("stage") == "short":
+        return "it waits for the short Reel"
+    if record.get("stage") not in ("ready", "decide"):
+        return "it is not checked yet"
+    for question, words in open_questions(record).items():
+        if question not in allow:
+            return words[:1].lower() + words[1:]
     if why := title_problem(record["title"]):
         return why
     if not hook_passes(record["hook"]) or "?" not in record["hook"] or hook_hedge_problems(record):
         return "its opening question does not pass the opening rule"
     if not str(record.get("answer") or "").strip():
         return "its facts do not answer its opening question"
-    if dup := near_duplicate(record["title"], taken_titles(db) if others is None else others):
+    if dup := repeats(record["title"], known or taken(db)):
         return f"it repeats {dup}"
     topic, proof = bank_topic(record), record.get("proof") or {}
     sheet = topic_intake.sheet_on_file(topic)
     if why := facts_problem(sheet, tuple(proof.get("weak") or ())):
         return why
-    if not proof.get("by"):
+    by, writers = ({base_model(m) for m in proof.get(k) or []} for k in ("by", "writers"))
+    if not by or not writers or by & writers:
         return "no second model checked it"
     if proof.get("saw") != _digest(sheet or {}, record):
         return "its facts changed since the second check"
@@ -177,19 +234,21 @@ def why_not(db: Any, record: dict[str, Any], others: list[str] | None = None) ->
     return ""
 
 
-def taken_titles(db: Any) -> list[str]:
-    """What an idea must not repeat: the bank (queued, made, published, rejected), what you turned down, and what was
-    dropped from the catalogue."""
-    from . import ideas
-    return ([t["title"] for t in ideas.bank_topics()] + list(ideas.decided(db))
-            + [i["title"] for i in ideas.catalogue() if i["state"] == "dropped"])
+def _score(record: dict[str, Any]) -> tuple[float, str]:
+    from .ideas import UNSCORED
+    return -float(record.get("score") or UNSCORED), str(record["title"])
 
 
 def passing(db: Any) -> list[dict[str, Any]]:
-    """The ideas that pass every criterion now, those you left out of Add all too."""
-    from .topic_proposer import pending
-    others = taken_titles(db)
-    return [r for r in pending(db).values() if r.get("stage") == "ready" and not why_not(db, r, others)]
+    """The ideas that pass every criterion now, those you left out of Add all too; of two that repeat each other, the
+    one with the better score."""
+    from .topic_proposer import near_duplicate, pending
+    known, found = taken(db), []
+    for r in sorted(pending(db).values(), key=_score):
+        if r.get("stage") == "ready" and not near_duplicate(r["title"], [f["title"] for f in found]) and not gate(
+                db, r, known=known):
+            found.append(r)
+    return found
 
 
 def ready(db: Any, with_left_out: bool = False, found: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -225,6 +284,7 @@ class IdeaVerdict(BaseModel):
     answers: bool               # the facts answer the opening question
     answer_correction: str
     question_correction: str
+    missing: str                # the best-known part of the story, when it is not told; "" for nothing
     contradicted: str           # newer research against a fact or the answer, with its address; "" for none
     weak_sites: list[str]       # hosts among the quotes that are no serious source
     title_fits: bool
@@ -243,13 +303,14 @@ the source.
 - too_certain: true if the fact says more surely what the quotes call probable, disputed, one view, a legend or an \
 estimate.
 - correction: for a fault you can mend from its own quotes, the whole fact as they allow it, hedged as they are; \
-otherwise empty.
+empty when the fact stands or must go.
 - answers: true only if the facts together answer the opening question. answer_correction and question_correction: \
-better words from the facts alone, else empty. A question has at most {config.HOOK_MAX_WORDS} words and implies \
-nothing false.
+the right words, from the facts alone, when the present ones are wrong, misleading or imply something false; \
+empty when they stand. A question has at most {config.HOOK_MAX_WORDS} words.
+- missing: what most people know this subject for, when neither the facts nor the answer mention it; else empty.
 - contradicted: newer research that speaks against a fact or the answer, with its address; else empty.
-- weak_sites: hosts among the quotes that are no serious source (a shop, a personal page, a content farm, a travel \
-seller, a forum).
+- weak_sites: the hosts, written as in the quotes' addresses, that are no serious source (a shop, a personal \
+page, a content farm, a travel seller, a forum).
 - title_fits: whether the title fits a public heading: true, plain, no sensation, no slur.
 - sensitivity: deaths, human remains, war, living religious practice, animal harm, when the story is about one; \
 else empty.
@@ -258,44 +319,93 @@ a fault you can name in another field."""
 
 
 def second_model() -> str:
-    """The model of the second check: never one that may have written what it checks."""
+    """The model of the second check: never one that may have written what it checks. The one that answers is compared
+    again afterwards (_check)."""
     from . import free_llm
-    from .llm import second_check_pool
+    from .llm import base_model, model_chain, second_check_pool
     if free_llm.enabled():
         model = config.FREE_CHECKER_MODEL
         if model and model not in (config.FREE_WRITER_MODEL, config.GEMINI_MODEL):
             return model
     else:
-        writers = [config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]
-        if models := second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": writers}}):
-            return models[0]
-    raise NoSecondModel("no second model is set up for the check")
+        writers = {base_model(m) for m in model_chain()}   # over the monthly budget every call goes to one model
+        for model in second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": [
+                config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]}}):
+            if base_model(model_chain([model])[0]) not in writers:
+                return model
+    raise NoSecondModel("no second model is there for the check but the one that writes")
 
 
-def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None) -> tuple[IdeaVerdict, str, str]:
-    """(the verdict, what the search for newer research found, the model). `news`: that search's text, when made."""
+def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None
+                ) -> tuple[IdeaVerdict, str, list[str]]:
+    """(the verdict, what the search for newer research found, the models that answered). `news`: that search's text,
+    when made."""
     from . import free_llm, gemini, prompt_fence
-    from .llm import research, structured_call
-    from .topic_proposer import _billed
+    from .llm import research, structured_call, watch_answered
+    from .topic_proposer import NotChecked, _billed
     model, free = second_model(), free_llm.enabled()
     facts = "\n".join(f"{f['id']}: {_said(f)}\n" + "\n".join(
         f"  [{e['url']}] {e['quote'][:600]}" for e in f["evidence"]) for f in sheet["facts"])
     told = f"Title: {record['title']}\nOpening question: {record['hook']}\nAnswer: {record.get('answer') or ''}"
-    if news is None:
-        ask = (f"{told}\nFacts:\n" + "\n".join(f"- {_said(f)}" for f in sheet["facts"])
-               + "\nSearch for research or corrections of the last ten years that speak against any of these, and for "
-                 "what experts dispute. Give each with its page; say so when you find none.")
-        system = "You look for newer research against claims about history. Report only what the pages say."
-        news = (_billed(lambda: gemini.research(system, ask, model=model), model) if free else
-                research(system, ask, web_search_uses=5, effort="medium", models=[model]))[0]
-    mark = prompt_fence.new_token()
-    prompt = prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
-        prompt_fence.fence("idea", told, mark), prompt_fence.fence("facts_and_their_quotes", facts, mark),
-        prompt_fence.fence("search_for_newer_research", news, mark))) + "\n\nJudge every fact by its id."
-    verdict = (free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium") if free else
-               structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", models=[model]))
-    prompt_fence.check_reply(verdict, mark)
-    return verdict, news, model
+    with watch_answered() as by:
+        if news is None:
+            ask = (f"{told}\nFacts:\n" + "\n".join(f"- {_said(f)}" for f in sheet["facts"])
+                   + "\nSearch for research or corrections of the last ten years that speak against any of these, for "
+                     "what experts dispute, and for what most people know this subject for. Give each with its page; "
+                     "say so when you find none.")
+            system = "You look for newer research against claims about history. Report only what the pages say."
+            news, pages = (_billed(lambda: gemini.research(system, ask, model=model), model) if free else
+                           research(system, ask, web_search_uses=5, effort="medium", models=[model]))
+            if not pages:   # an answer from memory is no search
+                raise NotChecked("the search for newer research named no pages")
+        mark = prompt_fence.new_token()
+        prompt = prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
+            prompt_fence.fence("idea", told, mark), prompt_fence.fence("facts_and_their_quotes", facts, mark),
+            prompt_fence.fence("search_for_newer_research", news, mark))) + "\n\nJudge every fact by its id."
+        verdict = (free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium") if free
+                   else structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", models=[model]))
+        prompt_fence.check_reply(verdict, mark)
+    return verdict, news, sorted(set(by))
+
+
+def _weak(sheet: dict[str, Any], said: list[str]) -> set[str]:
+    """The sheet's sites the checker called weak, however it wrote them: an address, a host, or a bare name. One that
+    is none of them cannot be read as a verdict."""
+    from .fact_sheet import site_of
+    from .topic_proposer import NotChecked
+    sites = {site_of(e["url"]) for f in sheet["facts"] for e in f.get("evidence") or []}
+    found = set()
+    for words in said:
+        host = re.sub(r"^https?://", "", words.strip().lower()).split("/")[0].split(":")[0].removeprefix("www.")
+        if not host:
+            continue
+        hits = {s for s in sites if s == host or s.endswith("." + host) or host.endswith("." + s)
+                or ("." not in host and host in s.split("."))}
+        if not hits:
+            raise NotChecked("the second check named a weak source that is not among the pages")
+        found |= hits
+    return found
+
+
+def _other(words: str, now: str) -> str:
+    """Corrected words that differ from the present ones, else ""."""
+    words = " ".join(words.split())
+    return words if words and words.casefold().rstrip(".?! ") != " ".join(now.split()).casefold().rstrip(".?! ") else ""
+
+
+def _wishes(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> list[str]:
+    """What the second check would say otherwise although nothing is false."""
+    out = []
+    if better := _other(v.question_correction, record["hook"]):
+        out.append(f"another question: {better}")
+    if better := _other(v.answer_correction, record.get("answer") or ""):
+        out.append(f"another answer: {better}")
+    seen = {f.id: f for f in v.facts}
+    out += [f"another fact {f['id']}: {better}" for f in sheet["facts"]
+            if f["id"] in seen and (better := _other(seen[f["id"]].correction, _said(f)))]
+    if v.missing.strip():
+        out.append("the best-known part of the story is missing: " + " ".join(v.missing.split()))
+    return out
 
 
 def _faults(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> list[str]:
@@ -317,18 +427,19 @@ def _faults(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> li
 
 
 def _corrected(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> None:
-    """The sheet and the record with the checker's corrections: a fact it mended from its own quotes is told so, with
-    no number the quotes lack; any other faulty one goes, and with it every card made from it."""
+    """The sheet and the record with every correction the checker gave: a fact it worded anew from its own quotes is
+    told so, with no number the quotes lack; a faulty one it could not mend goes, and with it every card made from
+    it."""
     from . import fact_sheet
     from .topic_policy import hook_passes
     seen, facts, changed = {f.id: f for f in v.facts}, [], set()
     for f in sheet["facts"]:
         found = seen.get(f["id"])
-        if found and found.in_source and not found.too_certain:
+        words = _other(found.correction, _said(f)) if found else ""
+        if found and found.in_source and not found.too_certain and not words:
             facts.append(f)
             continue
         changed.add(f["id"])
-        words = " ".join((found.correction if found else "").split())
         have = [n for e in f["evidence"] for n in fact_sheet.numbers_in(e["quote"])]
         if found and words and all(fact_sheet._number_supported(n, have) for n in fact_sheet.numbers_in(words)):
             kept = {k: x for k, x in f.items() if k not in ("quantities", "description")}
@@ -347,8 +458,12 @@ class Later(Exception):
     """This step cannot be made now, and nothing is wrong with the idea."""
 
 
+class Stop(Exception):
+    """No step may start now, for any idea: the time, the money, Wikimedia or a run says no."""
+
+
 class TooFewPictures(Exception):
-    """Everything else holds: the idea is set aside, not dropped."""
+    """Everything else may hold: the idea is set aside, not dropped."""
 
 
 def _sources() -> list[str]:
@@ -358,29 +473,74 @@ def _sources() -> list[str]:
 
 
 def resting(work: dict[str, Any], now: datetime | None = None) -> bool:
-    """Whether an idea set aside for its pictures still rests."""
+    """Whether an idea set aside (too few pictures, or no verdict three times) still rests. A new picture source wakes
+    the first kind."""
     aside = work.get("aside")
-    return bool(aside) and set(_sources()) <= set(aside["sources"]) and (
-        (now or datetime.now(UTC)) - datetime.fromisoformat(aside["at"]) < timedelta(days=AGAIN_DAYS))
+    if not aside:
+        return False
+    if "sources" in aside and not set(_sources()) <= set(aside["sources"]):
+        return False
+    return (now or datetime.now(UTC)) - datetime.fromisoformat(aside["at"]) < timedelta(days=aside["days"])
+
+
+def _begin(idea: dict[str, Any]) -> dict[str, Any]:
+    """The work on an idea nobody began: its pictures first when its Wikipedia page is known or a search described it,
+    since they cost least; else the look-up, which names one."""
+    from .topic_proposer import TopicProposal, _slugify, unproven
+    work: dict[str, Any] = {"idea": idea, "step": "look", "tries": 0, "writers": []}
+    if record := idea.get("record"):   # a search's find, or one that waited since before rc93
+        if not unproven(TopicProposal.model_validate(record)) and record.get("writers"):
+            work |= {"record": {**record, "slug": _slugify(idea["title"])}, "step": "pictures", "looked": True,
+                     "writers": record["writers"]}
+    elif page := idea.get("page"):
+        work |= {"step": "pictures", "record": {
+            "slug": _slugify(idea["title"]), "title": idea["title"], "sub_theme": "", "hook": idea["opening"],
+            "location": {"name": page, "city": "", "region": "", "country": ""}, "key_facts": [], "hashtags": [],
+            "image_queries": [page, *([idea["also"]] if idea.get("also") else [])], "image_keywords": [page.lower()],
+            "why_it_works": idea["why"], "sources": [], "region_group": idea["region"], "sensitivity": []}}
+    return work
+
+
+def _pictures(db: Any, work: dict[str, Any]) -> str:
+    from . import asset_pipeline as ap
+    from . import topic_intake
+    from .topic_proposer import NotChecked, bank_topic, keep_spec, photo_spec
+    record = work["record"]
+
+    def enough() -> bool:
+        seen = topic_intake.pictures(record["slug"])
+        return seen.ready and not seen.pending
+    if not work.get("spec"):
+        spec = photo_spec(record)
+        if spec.get("subject_unresolved"):
+            if work.get("looked"):
+                raise TooFewPictures("No exact Wikipedia page names it, so its pictures cannot be checked.")
+            return "look"   # the look-up names its page
+        keep_spec(record["slug"], spec)
+        work["spec"] = True
+    if not enough():
+        ap.ensure_pool(bank_topic(record), refresh=True)
+    if not enough():
+        if ap.rate_limit_hold() or ap.search_rests():
+            raise Later("Wikimedia asked for a pause")
+        seen = topic_intake.pictures(record["slug"])
+        if seen.kind in (topic_intake.SHORT, topic_intake.RIGHTS, topic_intake.IDENTITY):   # looked for to the end
+            raise TooFewPictures(f"Only {seen.have} usable pictures were found; it needs {seen.need}.")
+        raise NotChecked(seen.why or "its pictures are not all checked")
+    work["seen"] = topic_intake.pictures(record["slug"]).have
+    return "facts" if work.get("looked") else "look"
 
 
 def _look(db: Any, work: dict[str, Any]) -> str:
     from . import topic_proposer
     idea = work["idea"]
-    if dup := topic_proposer.near_duplicate(idea["title"], taken_titles(db)):
-        raise topic_proposer.NotProven(f"It repeats {dup}.")
-    if why := title_problem(idea["title"]):
-        raise topic_proposer.NotProven(why[:1].upper() + why[1:] + ".")
     record = topic_proposer.look_up(idea)
     record["sensitivity"] = list(dict.fromkeys([*idea.get("sensitive", []), *record["sensitivity"]]))
-    spec = topic_proposer.photo_spec(record)
-    if spec.get("subject_unresolved"):
-        raise topic_proposer.NotProven("No exact Wikipedia page names it, so its pictures could not be checked.")
-    topic_proposer.keep_spec(record["slug"], spec)
     if idea.get("region"):
         record["region_group"] = idea["region"]
     work["record"] = record | {k: idea[k] for k in ("field", "score") if idea.get(k)}
-    return "facts"
+    work["looked"] = True
+    return "facts" if work.get("seen") else "pictures"
 
 
 def _sheet(topic: dict[str, Any]) -> dict[str, Any]:
@@ -392,7 +552,7 @@ def _sheet(topic: dict[str, Any]) -> dict[str, Any]:
 
 
 def _facts(db: Any, work: dict[str, Any]) -> str:
-    from . import fact_sheet, topic_subject
+    from . import fact_sheet, free_llm, topic_subject
     from .topic_proposer import NotProven, bank_topic
     topic = bank_topic(work["record"])
     if fact_sheet.research_hold():
@@ -401,6 +561,8 @@ def _facts(db: Any, work: dict[str, Any]) -> str:
         saved = fact_sheet.load(topic["id"])
         if not saved or topic_subject.trimmed(saved, topic, SHORT_FACTS) is None:
             fact_sheet.build(topic, least=SHORT_FACTS)
+        else:   # a sheet from before: who wrote it is not recorded, so the engine's own writer counts as one
+            work["writers"].append(config.FREE_WRITER_MODEL if free_llm.enabled() else config.CLAUDE_MODEL)
         sheet = _sheet(topic)
     except fact_sheet.OffSubjectSheetError:
         raise NotProven("What was found is not about its subject.") from None
@@ -412,62 +574,89 @@ def _facts(db: Any, work: dict[str, Any]) -> str:
 
 
 def _check(db: Any, work: dict[str, Any]) -> str:
-    from .topic_proposer import NotProven, bank_topic
+    from .llm import base_model
+    from .topic_proposer import NotChecked, NotProven, bank_topic
     record = work["record"]
     topic = bank_topic(record)
     sheet = _sheet(topic)
-    verdict, work["news"], model = _ask_second(record, sheet, work.get("news"))
-    faults = _faults(record, sheet, verdict)
-    if faults and work.get("fixed"):
-        raise NotProven("The second check still found: " + "; ".join(faults)[:180] + ".")
-    if faults:
+    writers = {base_model(m) for m in work["writers"]}
+    verdict, work["news"], by = _ask_second(record, sheet, work.get("news"))
+    if not by or not writers or writers & {base_model(m) for m in by}:
+        work.pop("news")
+        raise NotChecked("the model that wrote it answered the second check")
+    weak = _weak(sheet, verdict.weak_sites) | set(work.get("weak") or [])
+    work["weak"] = sorted(weak)
+    record["sensitivity"] = list(dict.fromkeys([*record["sensitivity"], *verdict.sensitivity]))
+    faults, wishes = _faults(record, sheet, verdict), _wishes(record, sheet, verdict)
+    if (faults or wishes) and not work.get("fixed"):
         _corrected(record, sheet, verdict)
         work["fixed"], sheet = True, _sheet(topic)
-        if why := facts_problem(sheet, least=SHORT_FACTS):
+        if why := facts_problem(sheet, tuple(weak), SHORT_FACTS):
             raise NotProven("After the second check " + why + ".")
         return "check"
-    weak = tuple(sorted({w.lower().removeprefix("www.") for w in verdict.weak_sites}))
-    if why := facts_problem(sheet, weak, SHORT_FACTS):
+    if faults:
+        raise NotProven("The second check still found: " + "; ".join(faults)[:180] + ".")
+    if why := facts_problem(sheet, tuple(weak), SHORT_FACTS):
         raise NotProven("After the second check " + why + ".")
-    facts, sites = serious_facts(sheet, weak)
-    record["sensitivity"] = list(dict.fromkeys([*record["sensitivity"], *verdict.sensitivity]))
+    facts, sites = serious_facts(sheet, tuple(weak))
     record["key_facts"] = [_said(f) for f in facts][:8]
-    if verdict.doubt.strip():
-        record["doubt"] = " ".join(verdict.doubt.split())[:200]
-    record["proof"] = {"facts": len(facts), "sites": sorted(sites), "weak": list(weak), "by": model,
-                       "at": datetime.now(UTC).date().isoformat(), "corrected": bool(work.get("fixed")),
-                       "saw": _digest(sheet, record)}
-    return "pictures"
-
-
-def _pictures(db: Any, work: dict[str, Any]) -> str:
-    from . import asset_pipeline as ap
-    from . import topic_intake
-    from .topic_proposer import bank_topic
-    record = work["record"]
-
-    def enough() -> bool:
-        seen = topic_intake.pictures(record["slug"])
-        return seen.ready and not seen.pending
-    if not enough():
-        seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO)
-        if ap.rate_limit_hold() or ap.search_rests():
-            raise Later("Wikimedia asked for a pause")
-        if work.get("night") and not ap.documentary_step_fits(seconds):
-            raise Later("the daily run is near")
-        ap.ensure_pool(bank_topic(record), refresh=True)
-    if not enough():
-        if ap.rate_limit_hold() or ap.search_rests():
-            raise Later("Wikimedia asked for a pause")
-        seen = topic_intake.pictures(record["slug"])
-        if seen.kind in (topic_intake.SHORT, topic_intake.RIGHTS, topic_intake.IDENTITY):   # looked for to the end
-            raise TooFewPictures(f"Only {seen.have} usable pictures were found; it needs {seen.need}.")
-        raise RuntimeError(seen.why or "its pictures are not all checked")
-    record["proof"]["pictures"] = topic_intake.pictures(record["slug"]).have
+    doubts = [" ".join(verdict.doubt.split())] if verdict.doubt.strip() else []
+    if wishes:
+        doubts.append("The second check still wants " + "; ".join(wishes))
+    if doubts:
+        record["doubt"] = " ".join(doubts)[:300]
+    record["proof"] = {"facts": len(facts), "sites": sorted(sites), "weak": sorted(weak), "by": by,
+                       "writers": sorted(writers), "pictures": work["seen"], "at": datetime.now(UTC).date().isoformat(),
+                       "corrected": bool(work.get("fixed")), "saw": _digest(sheet, record)}
     return "done"
 
 
-STEPS = {"look": _look, "facts": _facts, "check": _check, "pictures": _pictures}
+STEPS = {"pictures": _pictures, "look": _look, "facts": _facts, "check": _check}
+Clock = Callable[[float], bool]   # whether work of so many seconds, begun now, ends in time
+
+
+def before_the_run(seconds: float, now: datetime | None = None) -> bool:
+    """For a tap at any hour: it ends before the next daily run."""
+    from .local_time import zone
+    local = (now or datetime.now(UTC)).astimezone(zone())
+    hour, minute = (int(x) for x in config.DAILY_RUN_TIME.split(":"))
+    run = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return local + timedelta(seconds=seconds) <= (run if run > local else run + timedelta(days=1))
+
+
+def before_the_night(seconds: float, now: datetime | None = None) -> bool:
+    """For the evening's part: it ends before the nightly pass begins."""
+    from .asset_pipeline import NIGHTLY_HOUR
+    from .local_time import zone
+    local = (now or datetime.now(UTC)).astimezone(zone())
+    start = local.replace(hour=NIGHTLY_HOUR, minute=0, second=0, microsecond=0)
+    if local.hour >= 12:
+        start += timedelta(days=1)
+    return local + timedelta(seconds=seconds) <= start
+
+
+def _may_start(db: Any, seconds: float, clock: Clock, money: bool) -> None:
+    """Asked before every step that takes time or money, the search for new ideas included. Raises Stop with the
+    reason. `money`: the coming episodes come first (a tap asks only the caps, which every call keeps)."""
+    from . import asset_pipeline as ap
+    from . import cadence
+    if ap.rate_limit_hold() or ap.search_rests():
+        raise Stop("Wikimedia asked for a pause")
+    if not clock(seconds):
+        raise Stop("the time was up")
+    if db.get_active_progress():
+        raise Stop("a video was being made")
+    if money:
+        dear = cadence._too_dear(db, lambda: False, datetime.now(UTC))
+        if dear or dear is None:
+            raise Stop(dear or "what an episode costs could not be read")
+
+
+def _seconds(step: str) -> float:
+    from . import asset_pipeline as ap
+    if step == "pictures":
+        return config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO)
+    return STEP_SECONDS
 
 
 def _spent(db: Any, after: int = -1) -> tuple[int, float]:
@@ -488,110 +677,185 @@ def _count(db: Any, usd: float = 0.0, **more: int) -> None:
     _change(db, COST_KEY, {}, change)
 
 
-def prove(db: Any, idea: dict[str, Any], night: bool = False) -> tuple[str, str]:
+def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, money: bool = False) -> tuple[str, str]:
     """Takes one idea as far as it goes now: ("ready", "decide" or "short", ""), ("dropped", why), ("aside", why:
-    too few pictures) or ("later", why). A spent
-    cap, a cancelled job and a missing second model go on to the caller; the step it stood at is kept."""
-    from . import ideas, topic_proposer
+    too few pictures) or ("later", why: no verdict). Stop, a spent cap, a cancelled job and a missing second model go
+    on to the caller; the step it stood at is kept."""
+    from . import topic_proposer
     from .commons import RateLimited
     from .credits import PoolBusy
     from .fact_sheet import MIN_VERIFIED_FACTS, ResearchHeld
     from .free_evidence import SearchUnanswered
-    from .llm import ProviderUnavailable
+    from .llm import watch_answered
     from .operator_jobs import JobCancelled, Refusal, checkpoint
     slug = topic_proposer._slugify(idea["title"])
-    work = proving(db).get(slug) or {"idea": idea, "step": "look", "tries": 0}
-    work["night"] = night
-    work.pop("aside", None)
-    if work["step"] == "look":
+    begun = proving(db).get(slug)
+    if not begun:   # what costs nothing first
+        why = repeats(idea["title"], taken(db))
+        if why := f"It repeats {why}." if why else title_problem(idea["title"]):
+            _drop(db, slug, idea, why[:1].upper() + why[1:])
+            return "dropped", why
         _count(db, looked=1)
+    work = begun or _begin(idea)
+    work.pop("aside", None)
 
     def keep() -> None:
         _change(db, PROVING_KEY, {}, lambda all_: all_.__setitem__(slug, work))
-
-    def forget() -> None:
-        _change(db, PROVING_KEY, {}, lambda all_: all_.pop(slug, None))
     keep()
     while work["step"] != "done":
         checkpoint()
+        _may_start(db, _seconds(work["step"]), clock or before_the_run, money)
         last = _spent(db)[0]
         try:
-            work["step"] = STEPS[work["step"]](db, work)
-            work["tries"] = 0
+            with watch_answered() as answered:
+                step = STEPS[work["step"]](db, work)
+            if work["step"] in ("look", "facts"):
+                work["writers"] = sorted({*work["writers"], *answered})
+            work["step"], work["tries"] = step, 0
         except topic_proposer.NotProven as no:
-            ideas.decide(db, idea["title"], f"Not proven: {no}")
-            topic_proposer.discard(db, slug, idea.get("slug") or slug)
-            topic_proposer.keep_spec(slug, None)
-            forget()
+            _drop(db, slug, idea, str(no))
             _count(db, judged=1)
-            log.info("Idea dropped: %s: %s", idea["title"], no)
             return "dropped", str(no)
         except TooFewPictures as few:
-            work["aside"] = {"at": datetime.now(UTC).isoformat(), "sources": _sources()}
+            work["aside"] = {"at": datetime.now(UTC).isoformat(), "sources": _sources(), "days": AGAIN_DAYS}
             _count(db, judged=1)
             log.info("Idea set aside for %d days: %s: %s", AGAIN_DAYS, idea["title"], few)
             return "aside", str(few)
-        except (Later, RateLimited, PoolBusy, ResearchHeld, SearchUnanswered, ProviderUnavailable) as e:
-            log.info("Idea left for later at its step %r: %s: %s", work["step"], idea["title"], e)
-            return "later", str(e) if isinstance(e, Later) else "a service does not answer just now"
-        except (JobCancelled, Refusal, NoSecondModel):
+        except (Later, RateLimited, PoolBusy, ResearchHeld, SearchUnanswered) as e:   # not the idea's
+            log.info("Idea left at its step %r: %s: %s", work["step"], idea["title"], e)
+            return "later", str(e) if isinstance(e, Later) else "Wikimedia does not answer just now"
+        except (JobCancelled, NoSecondModel):
             raise
-        except Exception as e:  # noqa: BLE001 - one idea's fault never ends the night
+        except Exception as e:  # noqa: BLE001 - no verdict: the next idea is asked, and this one again later
+            if isinstance(e, Refusal) and not e.temporary:   # a cap or a key: it is the same for every idea
+                raise
             work["tries"] += 1
-            log.warning("Idea %s: its step %r failed (%d of %d): %s", idea["title"], work["step"], work["tries"],
-                        TRIES, e)
+            log.warning("Idea %s: no verdict at its step %r (%d of %d): %s: %s", idea["title"], work["step"],
+                        work["tries"], TRIES, type(e).__name__, e)
             if work["tries"] >= TRIES:
-                ideas.decide(db, idea["title"], f"Not proven: a step failed {TRIES} times")
-                topic_proposer.discard(db, slug, idea.get("slug") or slug)
-                topic_proposer.keep_spec(slug, None)
-                forget()
-                return "dropped", "It could not be checked."
-            return "later", "a step failed; it is tried again"
+                work["tries"] = 0
+                work["aside"] = {"at": datetime.now(UTC).isoformat(), "days": FAIL_DAYS}
+            return "later", str(e) if isinstance(e, topic_proposer.NotChecked) else "a service gave no answer"
         finally:
             _count(db, usd=_spent(db, last)[1])
             if slug in proving(db):
                 keep()
     record = work["record"]
+    record["sensitivity"] = care(record)
     record["stage"] = ("short" if record["proof"]["facts"] < MIN_VERIFIED_FACTS else
-                       "decide" if record["sensitivity"] or record.get("doubt") else "ready")
+                       "decide" if open_questions(record) else "ready")
     topic_proposer.file(db, record, idea.get("slug") or record["slug"])
-    forget()
+    _change(db, PROVING_KEY, {}, lambda all_: all_.pop(slug, None))
     _count(db, proven=1, judged=1, passed=int(record["stage"] == "ready"))
     return record["stage"], ""
 
 
+def _drop(db: Any, slug: str, idea: dict[str, Any], why: str) -> None:
+    """An idea that does not hold leaves for good, with its reason."""
+    from . import ideas, topic_proposer
+    ideas.decide(db, idea["title"], f"{NOT_PROVEN}: {why}")
+    topic_proposer.discard(db, slug, idea.get("slug") or slug)
+    topic_proposer.keep_spec(slug, None)
+    _change(db, PROVING_KEY, {}, lambda all_: all_.pop(slug, None))
+    log.info("Idea dropped: %s: %s", idea["title"], why)
+
+
 def candidates(db: Any) -> list[dict[str, Any]]:
     """What is proven next: what was begun, then what a search or an earlier release left waiting, then the catalogue,
-    best first."""
+    best first. Those that gave no verdict yet stand behind the first of the others, so none holds up a night and each
+    gets its turn. Of two that repeat each other only the better one stands here, and none that repeats a waiting one of
+    the same score or better."""
     from . import ideas
     from .topic_proposer import pending
-    work = proving(db).values()
-    begun = [w["idea"] for w in work if not resting(w)]
-    left_waiting = [{"title": r["title"], "slug": slug, "opening": r["hook"], "why": r["why_it_works"],
-                     "field": r.get("field") or "", "sensitive": [], "photos": 0,
-                     "source": " ".join(s["url"] for s in r["sources"]) or "none yet"}
-                    for slug, r in pending(db).items() if not r.get("stage")]
+    work = list(proving(db).values())
+    waiting = pending(db)
+    begun = [w["idea"] for w in work if not resting(w) and not w["tries"]]
+    again = [w["idea"] for w in work if not resting(w) and w["tries"]]
+    found = [{"title": r["title"], "slug": slug, "opening": r["hook"], "why": r["why_it_works"], "record": r,
+              "field": r.get("field") or "", "region": r.get("region_group") or "", "sensitive": [], "photos": 0,
+              "source": " ".join(s["url"] for s in r["sources"]) or "none yet"}
+             for slug, r in waiting.items() if not r.get("stage")]
     names = {w["idea"]["title"] for w in work}
-    return begun + [i for i in [*left_waiting, *ideas.left(db)] if i["title"] not in names]
+    fresh = [i for i in [*found, *ideas.left(db)] if i["title"] not in names]
+    others = [(r["title"], _score(r)[0]) for r in waiting.values() if r.get("stage")] + [
+        (w["idea"]["title"], _score(w["idea"])[0]) for w in work if not resting(w)]
+    fresh = ideas.without_twins(fresh, others)
+    turn = max(0, NIGHT_IDEAS - TRIES)
+    return begun + fresh[:turn] + again + fresh[turn:]
+
+
+# ------------------------------------------------------------------ the night
+def evening(db: Any) -> None:
+    """The first part of the night, from the evening to the nightly pass: ideas alone, while nothing else runs."""
+    _pass(db, before_the_night)
 
 
 def night(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
-    """The night's share, after the queue's own pictures and facts: ideas are proven while money, time and Wikimedia
-    allow, then Keep the queue full adds from what is ready."""
+    """Its second part, after the queue's own pictures and facts and before the daily run; then Keep the queue full
+    adds from what is ready."""
+    from . import asset_pipeline as ap
+    _pass(db, ap.documentary_step_fits)
+    try:
+        fill(db, notify, now)
+        warn_low(db, notify)
+    except Exception as e:  # noqa: BLE001 - it never costs the day
+        log.exception("The night's work on ideas failed: %s", e)
+
+
+def _pass(db: Any, clock: Clock) -> None:
+    from .operator_jobs import Refusal
     try:
         with _WORKING:
             try:
-                paused = refill(db) or _prove_some(db, now or datetime.now(UTC))
+                refill(db, clock)
+                _prove_some(db, clock)
+                paused = ""
+            except (Stop, Refusal, NoSecondModel) as e:   # it is the same for every idea
+                paused = str(e).rstrip(".")
             except Exception as e:  # noqa: BLE001 - what is ready can still be added
                 log.exception("The night's check of ideas failed: %s", e)
                 paused = "the check stopped with a fault; it goes on next night"
         db.set_setting(PAUSED_KEY, paused)
         if paused:
-            log.info("No more ideas are checked tonight: %s.", paused)
-        fill(db, notify, now)
-        warn_low(db, notify)
+            log.info("No more ideas are checked now: %s.", paused)
     except Exception as e:  # noqa: BLE001 - it never costs the day
         log.exception("The night's work on ideas failed: %s", e)
+
+
+def _tonight(db: Any, **more: int) -> dict[str, Any]:
+    """What this night did so far, both parts together; `more` is added to it."""
+    from .local_time import zone
+    night = (datetime.now(UTC).astimezone(zone()) + timedelta(hours=12)).date().isoformat()
+
+    def change(done: dict[str, Any]) -> dict[str, Any]:
+        if done.get("night") != night:
+            done.clear()
+            done.update(night=night, looked=0, passed=0, searched=0)
+        for name, n in more.items():
+            done[name] += n
+        return dict(done)
+    return _change(db, TONIGHT_KEY, {}, change)
+
+
+def _prove_some(db: Any, clock: Clock) -> None:
+    """Proves the best ideas, one after the other, until the night has its share. Stop says why it ended before."""
+    from . import cadence
+    waiting = len(ready(db, with_left_out=True))
+    short = waiting + cadence.ready_topics(db)[0] < AUTO_UNDER_TWO
+    goal, silent = NIGHT_PASSED if short else NIGHT_PASSED_FULL, 0
+    for idea in candidates(db):
+        done = _tonight(db)
+        if idea["sensitive"]:   # it would wait for your word: you start it from its card
+            continue
+        if waiting >= POOL_FULL or done["looked"] >= NIGHT_IDEAS or done["passed"] >= goal:
+            return
+        outcome, why = prove(db, idea, clock, money=True)
+        passed = outcome == "ready"
+        waiting += passed
+        _tonight(db, looked=1, passed=int(passed))
+        silent = silent + 1 if outcome == "later" else 0
+        if silent >= SILENT:
+            raise Stop(f"{SILENT} ideas in a row got no answer: {why}")
 
 
 # ------------------------------------------------------------------ the stock
@@ -609,32 +873,34 @@ def weeks_left(db: Any) -> int:
     return int(left_to_check(db) * rate / (7 * (2 if cadence.two(db) else 1)))
 
 
-def refill(db: Any) -> str:
-    """Under STOCK_LOW ideas left, one search a night for the field with the fewest. What it finds goes through the same
-    checks as the others. Returns why the night stops ("": it goes on)."""
+def refill(db: Any, clock: Clock) -> None:
+    """Under STOCK_LOW ideas left, one search a night for the field with the fewest, if time and money allow. What it
+    finds goes through the same checks as the others."""
     from collections import Counter
 
-    from . import ideas
-    from . import topic_proposer
-    from .llm import ProviderUnavailable
+    from . import ideas, topic_proposer
     from .operator_jobs import Refusal
-    if left_to_check(db) >= STOCK_LOW or ideas.switched_off():
-        return ""
+    if left_to_check(db) >= STOCK_LOW or ideas.switched_off() or _tonight(db)["searched"]:
+        return
+    _may_start(db, STEP_SECONDS, clock, money=True)
     have = Counter(i.get("field") for i in candidates(db))
     field = min(ideas.FIELDS, key=lambda f: have[f])
     last = _spent(db)[0]
     try:
         found = topic_proposer.propose(db, n=REFILL, field=field)
-    except ProviderUnavailable as e:
-        log.info("No new ideas looked for tonight: %s", e)
-        return ""
     except Refusal as e:
-        return "" if e.temporary else str(e).rstrip(".")
+        if not e.temporary:
+            raise
+        found = None
+    except Exception as e:  # noqa: BLE001 - no answer: the ideas there are are checked, and it is tried next night
+        log.info("No new ideas found tonight: %s: %s", type(e).__name__, e)
+        found = None
     finally:
         _count(db, usd=_spent(db, last)[1])
-    db.set_setting(REFILLED_KEY, json.dumps({"at": datetime.now(UTC).isoformat(), "found": len(found)}))
-    log.info("The list of ideas ran low: %d new ones found (%s).", len(found), field)
-    return ""
+        _tonight(db, searched=1)
+    if found is not None:
+        db.set_setting(REFILLED_KEY, json.dumps({"at": datetime.now(UTC).isoformat(), "found": len(found)}))
+        log.info("The list of ideas ran low: %d new ones found (%s).", len(found), field)
 
 
 LOW = "ideas-low"
@@ -654,28 +920,6 @@ def warn_low(db: Any, notify: Callable[..., Any]) -> None:
                           actions=[{"text": "💡 Ideas", "callback_data": "cideas:"}])
 
 
-def _prove_some(db: Any, now: datetime) -> str:
-    """Proves up to NIGHT_IDEAS ideas; returns why it stopped before, or ""."""
-    from . import asset_pipeline as ap
-    from . import cadence
-    from .operator_jobs import Refusal
-    for idea in candidates(db)[:NIGHT_IDEAS]:
-        if len(ready(db, with_left_out=True)) >= POOL_FULL:
-            return ""
-        if ap.rate_limit_hold() or ap.search_rests():
-            return "Wikimedia asked for a pause"
-        if not ap.documentary_step_fits(STEP_SECONDS):
-            return "the daily run was near"
-        dear = cadence._too_dear(db, lambda: False, now)   # the coming episodes come first
-        if dear or dear is None:
-            return dear or "what an episode costs could not be read"
-        try:
-            prove(db, idea, night=True)
-        except (Refusal, NoSecondModel) as e:   # a cap is spent, or nothing can check: no idea is any different
-            return str(e).rstrip(".")
-    return ""
-
-
 # ------------------------------------------------------------------ adding, and Undo
 def token(records: list[dict[str, Any]]) -> str:
     """Which ideas a button offered: a tap adds those or nothing."""
@@ -688,7 +932,8 @@ def additions(db: Any, now: datetime | None = None) -> list[dict[str, Any]]:
     return [a for a in _kept(db, ADDED_KEY, []) if a["until"] > at]
 
 
-def _add(db: Any, records: list[dict[str, Any]], by: str, until: datetime) -> tuple[str, list[str]]:
+def _add(db: Any, records: list[dict[str, Any]], by: str, until: datetime, allow: tuple[str, ...] = ()
+         ) -> tuple[str, list[str]]:
     """(the Undo's token, the ids that joined). What Undo needs is kept first: a stop in the middle leaves a whole
     addition that can be undone, or none."""
     from .topic_proposer import add_many
@@ -700,7 +945,8 @@ def _add(db: Any, records: list[dict[str, Any]], by: str, until: datetime) -> tu
         all_[:] = [a for a in all_ if a["until"] > now and a["token"] != name] + [entry]
     _change(db, ADDED_KEY, [], remember)
     how = "added by itself" if by == "auto" else "added in Telegram"
-    return name, add_many(db, [r["slug"] for r in records], f"passed every check, {how}")
+    checks = f"passed every check but one you decided ({', '.join(allow)})" if allow else "passed every check"
+    return name, add_many(db, [r["slug"] for r in records], f"{checks}, {how}", allow)
 
 
 def add_ready(db: Any, offered: str, count: int | None = None) -> list[str] | None:
@@ -724,13 +970,32 @@ def add_one(db: Any, slug: str) -> bool:
         return bool(records and _add(db, records, "you", datetime.now(UTC) + timedelta(minutes=UNDO_MINUTES))[1])
 
 
+def add_decided(db: Any, slug: str, asked: str) -> str:
+    """Your word on a Decide card: "" when the idea joined, else why it did not. `asked`: the question_mark of what the
+    card named. Your answer holds for that alone; pictures, facts and repeats are asked as for any idea."""
+    from .topic_proposer import BANK
+    from .topic_store import transaction
+    with transaction(BANK):
+        record = undecided(db).get(slug)
+        if record is None:
+            return "it no longer waits for your word"
+        if asked != question_mark(record):
+            return "its card is older than its open question; look at it again"
+        allow = tuple(open_questions(record))
+        if why := gate(db, record, allow):
+            return why
+        _add(db, [record], "you", datetime.now(UTC) + timedelta(minutes=UNDO_MINUTES), allow)
+        return ""
+
+
 def undo(db: Any, name: str, now: datetime | None = None) -> tuple[int, int] | None:
     """(how many ideas went back to wait, how many stay in the queue because they were touched); None: too late."""
     from .topic_proposer import take_back
     entry = next((a for a in additions(db, now) if a["token"] == name), None)
     if entry is None:
         return None
-    back = take_back(db, entry["records"])
+    # what you took back is yours to add again, never the bot's (fill)
+    back = take_back(db, {slug: {**r, "undone": True} for slug, r in entry["records"].items()})
     _change(db, ADDED_KEY, [], lambda all_: all_.__setitem__(slice(None), [a for a in all_ if a["token"] != name]))
     return len(back), len(entry["records"]) - len(back)
 
@@ -767,7 +1032,7 @@ def fill(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> li
         state = _kept(db, AUTO_KEY, {})
         left = AUTO_A_DAY - (state.get("n", 0) if state.get("day") == day else 0)
         short = wanted_ready(db) - cadence.ready_topics(db)[0]
-        records = ready(db)[:max(0, min(left, short))]
+        records = [r for r in ready(db) if not r.get("undone")][:max(0, min(left, short))]
         if not records:
             return []
 

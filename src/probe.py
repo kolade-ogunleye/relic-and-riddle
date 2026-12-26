@@ -313,7 +313,7 @@ _COUNTS = [  # (words in a "how many" question, inventory keys answered, plain l
     (r"music|tracks?|songs?", ("music tracks approved", "music tracks waiting for review", "music tracks in rotation"),
      "Music"),
     (r"ideas?|proposals?", ("topic ideas that passed every check", "topic ideas waiting for a decision"),
-     "Topic ideas"),
+     "Ideas"),
     (r"images?|photos?|pictures?|pools?", ("queued topics with an approved image set", "topics queued"), "Images"),
     (r"topics?|queue", ("topics queued", "topics total"), "Topics"),
     (r"review cards?|reviews? (waiting|pending)|pending reviews?|videos? (waiting|to review)", ("reviews waiting for a decision",), "Reviews"),

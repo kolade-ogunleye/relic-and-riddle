@@ -1,13 +1,17 @@
 """rc92, graphics redesign A: a graphic's figures land on their spoken words, on a clip of its beat's exact length."""
 import json
+from pathlib import Path
 
 import pytest
+from omission_ledger import omission_ledger
 from PIL import Image, ImageDraw
 
 from src import beat_cues as bc
 from src import calm_place, figure_gate, figures, graphic_match, graphics, scene_planner, span_card
 from src import graphic_timing as gt
 from src.typography import get_font, plan_text
+
+pytestmark = pytest.mark.usefixtures(omission_ledger.__name__)      # the ledger round each test, as make_all opens it
 
 
 def said(text, start=0.0, step=0.4):
@@ -113,6 +117,46 @@ def test_no_cut_falls_inside_a_span_or_before_an_era(text, whole):
         beats = scene_planner.segment_beats(words, words[-1]["start"] + step)
         assert sum(whole in b["text"] for b in beats) == 1, (step, [b["text"] for b in beats])
         assert " ".join(b["text"] for b in beats) == text and max(b["end"] - b["start"] for b in beats) < 7.0
+
+
+def test_a_span_is_kept_whole_with_the_photos_there_are(tmp_path, monkeypatch):
+    """Damascus, its own words: "from 62 to 67" kept whole made twelve beats of eleven, and nine photos no longer
+    covered them; cut in two, its number card was lost and nine photos were short again. Three short beats elsewhere
+    become two instead."""
+    import numpy as np
+    rows = json.loads((Path(__file__).parent / "fixtures" / "rc92_damascus_words.json").read_text("utf-8"))
+    words = [{"word": w, "start": at, "dur": dur} for w, at, dur in rows]
+    total = words[-1]["start"] + words[-1]["dur"] + 0.3
+    place = {"label": "Damascus Old City", "country": "Syria"}
+    cards = [{"value": "62 to 67 (estimated)", "label": "Historical Rockwell hardness"}]
+    made = {"graphic_numbers": {"builder": "numbers", "payload": {"stat_cards": cards}},
+            "graphic_map": {"builder": "map", "place": place}}
+    monkeypatch.setattr(graphic_match, "_declaration", lambda p: made.get(Path(p).stem, {}))
+    monkeypatch.setattr(scene_planner.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(scene_planner, "claude_available", lambda: False)
+    graphics_ = [tmp_path / f"{stem}.mp4" for stem in made]
+    for clip in graphics_:
+        clip.write_bytes(b"x")
+        Image.new("RGB", (90, 160)).save(clip.with_suffix(".jpg"))
+    stills = []
+    for k in range(9):
+        stills.append(tmp_path / f"n{k}.jpg")
+        tiles = np.random.default_rng(k).integers(0, 255, (12, 12, 3), dtype=np.uint8)
+        Image.fromarray(tiles).resize((640, 640), 0).save(stills[-1], quality=95)
+
+    def gate(most):
+        beats = scene_planner.segment_beats(words, total, most=most)
+        scenes, durations, _notes = scene_planner.plan_scenes(beats, stills + graphics_, attempts=0)
+        beats, durations, _moves = scene_planner.fit_graphic_beats(beats, scenes, durations, words)
+        return beats, [Path(s).stem for s in scenes], scene_planner.reel_photo_coverage(scenes, durations)
+    beats, _scenes, coverage = gate(None)
+    assert len(beats) == 12 and not coverage["ok"]                          # as it was: one photo short
+    beats, scenes, coverage = gate(len(stills) + len(graphics_))
+    assert coverage["ok"], coverage["problems"]
+    assert len(beats) == 11 and " ".join(b["text"] for b in beats) == " ".join(w["word"] for w in words)
+    shown = beats[scenes.index("graphic_numbers")]
+    assert "from 62 to 67." in shown["text"] and "graphic_map" in scenes
+    assert max(b["end"] - b["start"] for b in beats) <= scene_planner.config.REEL_PHOTO_HOLD_MAX + 0.01
 
 
 def test_the_planner_gives_a_graphic_no_beat_that_cannot_carry_it(monkeypatch, tmp_path):

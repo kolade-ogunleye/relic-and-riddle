@@ -108,7 +108,8 @@ def _pieces(words: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
     out = []
     for word, at in words:
         for part in re.split(r"[-‐-―/]", word):
-            part = part.strip(" \t\n\"'‘’“”()[]?!;:")
+            part = part.strip(" \t\n\"'‘’“”()[]?!;:~±≈+")
+            part = re.sub(r"^(?:US|C|A)?([$£€¥])(?=\d)", "", part)
             if part.rstrip("."):
                 out.append((part, at))
     return out
@@ -229,6 +230,26 @@ def _same_side(label: str, beat: Beat) -> bool:
     return all(side & said for side in _SIDES if side & set(re.findall(r"[a-z]+", label.lower())))
 
 
+_DIMENSIONS = {"depth": "depth", "deep": "depth", "height": "height", "tall": "height", "high": "height",
+               "length": "length", "long": "length", "width": "width", "wide": "width", "breadth": "width",
+               "diameter": "diameter", "across": "diameter"}
+_ADJECTIVES = {"deep", "tall", "high", "long", "wide", "across"}
+
+
+def _same_dimension(label: str, beat: Beat) -> bool:
+    """Whether a card that names a dimension stands on a line that names none or the same: "180 ft, Depth of the shaft"
+    is no fact of "a wall 180 feet long". An adjective counts straight after a number alone ("as long as")."""
+    own = {_DIMENSIONS[w] for w in re.findall(r"[a-z]+", label.lower()) if w in _DIMENSIONS}
+    if not own:
+        return True
+    plain = [re.sub(r"[^a-z]", "", w.lower()) for w in [*beat.before, *(w for w, _t in beat.words)]]
+    said = {_DIMENSIONS[w] for w in plain if w in _DIMENSIONS and w not in _ADJECTIVES}
+    for number in numbers(beat.words, beat.after):
+        then = [re.sub(r"[^a-z]", "", t.lower()) for t in number.then[:3]]
+        said |= {_DIMENSIONS[w] for w in then if w in _ADJECTIVES}
+    return not said or bool(own & said)
+
+
 def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
     """When the beat first says the quantity `text` shows (a card's value): every number of it said in the beat, in
     any form, a bracketed conversion apart; a quantity in words ("Thousands") by the same word. None: not said.
@@ -236,7 +257,7 @@ def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
     A number alone is no fact ("180 ft" is not "180 rooms"): with the card's `label` the mention taken is the one its
     own unit follows, or, for a value without a unit, the one nearest a telling word of the label in its sentence."""
     text = re.sub(r"\([^)]*\)", " ", text)
-    if label is not None and not _same_side(label, beat):
+    if label is not None and not (_same_side(label, beat) and _same_dimension(label, beat)):
         return None
     shown = numbers([(w, 0.0) for w in text.split()])
     said = numbers(beat.words, beat.after)
@@ -383,8 +404,7 @@ class Plan:
     items: tuple[int, ...] | None = None
     starts: tuple[float, ...] = ()
     why: str = ""
-    brief: bool = False    # its words cut short to be read in the beat: a span without its dates' labels, a number's
-    #                        line without its last phrase
+    brief: bool = False    # a span whose dates' labels the beat has no time to read: the dates and the interval alone
     place: Mapping[str, str] | None = None     # a map's: what of its place the beat names (place_said)
     early: float = 0.0     # s: how much earlier its beat must begin for its figure to be in on its word
     shift: float = 0.0     # s: how far a scale's or a section's design clock is moved, so its figure meets its word
@@ -424,16 +444,15 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
                       if (at := said_at(str(c.get("value") or ""), beat, str(c.get("label") or ""))) is not None)
         if not cued:
             return Plan(beat, why="its figure is not said in the beat")
-        # one figure a beat: the first said that the beat carries, read as it is drawn, its line whole before cut short
-        from .number_card import shortened, statement_of
+        # one figure a beat: the first said that the beat carries, read as it is drawn, whole (QF-23)
+        from .number_card import statement_of
         cards = {k: statement_of(str(spec[k].get("value") or ""), str(spec[k].get("label") or "")) for _at, k in cued}
         plans = [replace(_judged(beat, (k,), (max(0.0, at - NUMBER_IN_S),),
                                  _reading([(f"{st.text} {st.line}", max(0.0, at - NUMBER_IN_S))])),
-                         brief=brief, early=max(0.0, NUMBER_IN_S - at)) if at <= beat.seconds - NUMBER_HOLD_S else
+                         early=max(0.0, NUMBER_IN_S - at)) if at <= beat.seconds - NUMBER_HOLD_S else
                  Plan(beat, why=f"its figure is said {at:.2f} s into a {beat.seconds:.2f} s beat: too late to stand "
                                 f"{NUMBER_HOLD_S:g} s")
-                 for brief in (False, True) for at, k in cued
-                 if (st := shortened(cards[k]) if brief else cards[k]) is not None]
+                 for at, k in cued for st in (cards[k],)]
         return next((p for p in plans if p.holds), plans[0])
     if kind == "timeline":
         cued = [(at, k) for k, e in enumerate(spec or ()) if (at := year_said_at(int(e["year"]), beat)) is not None]

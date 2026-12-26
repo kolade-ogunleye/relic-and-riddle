@@ -171,16 +171,48 @@ def _numbers(monkeypatch, tmp_path, cards, size, speed=1.0, keep=180) -> Shot:
                       tmp_path, keep)
 
 
+def _alone(monkeypatch, tmp_path, cards, speed: float, keep: int) -> list[tuple[Any, Shot]]:
+    """The Reel's number card (rc92: src/number_card.py) shot once for each piece of it, that piece alone on the held
+    ground: its rows come in one after another on their own clocks, so no window over them all measures one movement."""
+    monkeypatch.setattr(graphics, "CLIP_SECONDS", 2.0)            # its arrival is over in the first
+    whole = _numbers(monkeypatch, tmp_path, cards, TALL, speed, 1)
+    pieces = [q for _n, p in whole.plates for q in getattr(p, "plates", None) or [p]]
+    real, out = graphics.draw_set, []
+    for piece in pieces:
+        def only(im, rows, piece=piece):
+            return real(im, [r for r in rows if (r[0].text, r[0].box) == (piece.text, piece.box)])
+        monkeypatch.setattr(graphics, "draw_set", only)
+        out.append((piece, _numbers(monkeypatch, tmp_path, cards, TALL, speed, keep)))
+    monkeypatch.setattr(graphics, "draw_set", real)
+    return out
+
+
 @pytest.mark.parametrize("speed", SPEEDS)
-@pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("kind", ["single", "range"])
-def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, monkeypatch, tmp_path):
+def test_each_piece_of_the_reels_number_rises_once_and_never_ticks(kind, speed, flat, monkeypatch, tmp_path):
+    """The rule of the figure's arrival, on the card that replaced it at 9:16: every piece keeps its height, rises to
+    its place without a step back or a tick, and does move."""
+    faults, moved = [], []
+    shots = _alone(monkeypatch, tmp_path, CARDS[kind], speed, 60)
+    assert len(shots) >= 3
+    for piece, shot in shots:
+        track = _ink(shot.frames, piece.box, 40, shot.frames[0])
+        faults += _faults(_spread(track), f"{piece.text!r} height") + _faults(_centre(track)[:, 1], f"{piece.text!r} y")
+        way = _centre(track)
+        moved.append(np.nanmax(way[:, 1]) - np.nanmin(way[:, 1]))
+        assert np.nanmax(way[:, 0]) - np.nanmin(way[:, 0]) < BACK, piece.text           # straight up
+    assert not faults, faults
+    assert min(moved) > 1.0
+
+
+@pytest.mark.parametrize("speed", SPEEDS)
+@pytest.mark.parametrize("kind", ["single", "range"])
+def test_a_figure_and_its_unit_arrive_as_one_object(kind, speed, flat, monkeypatch, tmp_path):
     """The figure asked for a whole-pixel font size on each frame, each digit placed alone: it shrank in ticks with its
     digits jostling (up to 1.9 px), a range's right end slid over its unit, and the unit stood still beside both."""
-    shot = _numbers(monkeypatch, tmp_path, CARDS[kind], SIZES[size], speed, 60)
+    shot = _numbers(monkeypatch, tmp_path, CARDS[kind], WIDE, speed, 60)
     ground = shot.frames[0]                                                  # nothing is in on the first frame
     digits = [d for n, p in shot.plates if n == "figure" for d in p.plates]
-    beside = [d for n, p in shot.plates if n == "unit" for d in [p]]         # the Reel's statement holds its unit
     faults = []
     for n, p in shot.plates:
         track = _ink(shot.frames, p.box, 14, ground)
@@ -188,10 +220,11 @@ def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, mon
         faults += _faults(_centre(track)[:, 1], f"{n} {p.text!r} y")
     assert not faults, faults
     # one transform: the letters keep their places in the group (measured as the columns with ink in the figure's row)
+    unit = shot.named("unit")[0]
     box = [min(d.box[0] for d in digits), min(d.box[1] for d in digits), max(d.box[2] for d in digits),
            max(d.box[3] for d in digits)]
-    if beside and beside[0].box[1] < box[3]:                                 # beside the figure, on its baseline
-        box[2] = max(box[2], beside[0].box[2])
+    if unit.box[1] < box[3]:                                                 # beside the figure, on its baseline
+        box[2] = max(box[2], unit.box[2])
     ink = _ink(shot.frames, box, 24, ground)
 
     def gaps(frame: np.ndarray) -> np.ndarray:
@@ -245,8 +278,8 @@ def test_a_number_cards_photo_stays_as_sharp_as_it_starts():
 def test_the_arrival_is_one_setting(flat, monkeypatch, tmp_path):
     """STAT_ARRIVAL "fade": every row fades in where it stands."""
     monkeypatch.setattr(graphics, "STAT_ARRIVAL", "fade")
-    shot = _numbers(monkeypatch, tmp_path, SINGLE, TALL, keep=40)
-    for _n, p in shot.plates:
+    wide = _numbers(monkeypatch, tmp_path, SINGLE, WIDE, keep=40)
+    for p, shot in [*((p, wide) for _n, p in wide.plates), *_alone(monkeypatch, tmp_path, SINGLE, 1.0, 40)]:
         c = _centre(_ink(shot.frames, p.box, 14, shot.frames[0]))
         assert np.ptp(c[~np.isnan(c[:, 0])], axis=0).max() < 0.1, p.text
 

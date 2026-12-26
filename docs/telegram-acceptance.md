@@ -14,7 +14,7 @@ separate. Automated checks do not replace these operator acceptance checks.
 | --- | --- | --- |
 | False Facebook/Instagram warning | Validate Upload-Post HTTP/profile responses, invalidate old cache, recognize server-selected Page | Dashboard → Check accounts → Dashboard |
 | Covers leave an image above Dashboard | Replace media panel with text and remove the obsolete media message; ordinary text screens edit in place | Covers → Dashboard; Music review → Dashboard; no unrelated thumbnail/audio remains |
-| New cards for account/research completion | Background jobs update their originating panel only while it is current; otherwise results remain in the relevant menu | Start research, stay for completion; repeat and navigate away; open Waiting ideas |
+| New cards for account/research completion | Background jobs update their originating panel only while it is current; otherwise results remain in the relevant menu | Ideas → One by one → Add, stay for completion; repeat and navigate away; open Ideas |
 | Backend commands in music instructions | Find instrumental CC0/CC BY tracks by project mood, listen, Keep/Remove, browse approved library | Music → Find new → choose mood → Review waiting → Keep/Remove → Dashboard |
 | Separate image commands/confusing instructions | `/photos` has topic-specific fetch, upload, review, keep and drop | `/photos 1`, `/photos 1 fetch`, `/photos 1 upload`, `/photos 1 review` |
 | Manual image upload is difficult | Guided photo/document, source URL, licence, licence URL and author prompts; per-operator durable state | Upload an image you may use; cancel one upload; finish another and review it |
@@ -22,7 +22,7 @@ separate. Automated checks do not replace these operator acceptance checks.
 | Clumsy lists | Queue pages, topic-picker pages, approved-music pages and categorized help | Queue → Next/Previous; Images topic pages; Music approved pages; Help categories |
 | `/clear` missing | Restored to autocomplete and help; existing review-preserving cleanup retained | `/clear`; verify pending human-review cards survive |
 | Stale progress | Process creation identity distinguishes interrupted/unverified workers; historical buttons cannot select a different run | `/progress`; compare run ID and last recorded update |
-| Swipe reply context | Run references from buttons; general cards use quoted context and current records | Reply to a run card, then Topic ideas; confirm different context |
+| Swipe reply context | Run references from buttons; general cards use quoted context and current records | Reply to a run card, then Ideas; confirm different context |
 | Wrong Make #1 | Display actual next serial and reject outdated queue-start buttons | Compare Dashboard/Queue; change queue before tapping an older start button |
 
 ## Navigation and presentation
@@ -35,8 +35,8 @@ its buttons are retired. The logical panel continues on the replacement.
 Explicit historical `done:` buttons still close their original card.
 
 A completed job does not overwrite a screen the operator has subsequently
-opened or send an extra completion card. Open Jobs to see its state; research
-results remain in Waiting ideas and downloads remain in the relevant media menu.
+opened or send an extra completion card. Open Jobs to see its state; what a
+check found stands on Ideas and downloads remain in the relevant media menu.
 Job failures are recorded separately from completion. Interrupted jobs are not
 silently restarted after process restart.
 
@@ -77,8 +77,8 @@ operations; numeric `/music N` still opens that pending track. `/queue all` and
 for existing cards: removing their implementation would strand pending reviews.
 They are not all separate slash commands in autocomplete. `/ideas` and Dashboard → Queue → Ideas
 (rc93) add every idea that passed all checks in one tap, with Undo for 10 minutes; `/ideas research`
-looks for new ones, `/ideas waiting` shows those only you can decide on. Ideas are proven at night
-(`src/idea_pool.py`): at least 6 facts from 2 sources (Wikipedia at most one of them), a second
+looks for new ones, `/ideas waiting` shows those only you can decide on. Ideas are proven from
+22:15 and again in the nightly pass, never into the daily run (`src/idea_pool.py`): at least 6 facts from 2 sources (Wikipedia at most one of them), a second
 model's check, 9 usable pictures, not sensitive, no repeat. Nothing there can publish. `/queue undo` undoes the newest
 queue archive once, recorded in the database so it survives a restart; a topic
 requeued, made or published since keeps that state (QF-193). Music deletion

@@ -24,7 +24,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 
-from . import commons, url_guard
+from . import commons, config, url_guard
 from .commons import PLAIN_HEADERS
 
 log = logging.getLogger(__name__)
@@ -304,8 +304,26 @@ def _openalex_quotes(url: str, wanted: set, per_work: int) -> tuple[list[dict], 
     return quotes, sources
 
 
+def _stored_page(topic: dict) -> str:
+    """The Wikipedia page the topic's photo search names as its subject (`wikidata_title`), "" without one or when it
+    has no text (a page renamed or gone). A page that could not be read raises SearchUnanswered, as an unanswered search
+    does: the topic waits, it is not set aside. A 429 goes through."""
+    from .topic_store import read_queries
+    spec = read_queries(config.TOPICS_DIR / "image_queries.json").get(topic.get("id"))
+    page = str(spec.get("wikidata_title") or "").strip() if isinstance(spec, dict) else ""
+    if not page:
+        return ""
+    try:
+        return page if article(page)[1].strip() else ""
+    except commons.RateLimited:
+        raise
+    except requests.RequestException as e:
+        raise SearchUnanswered(f"Wikipedia did not answer for the page {page!r}: {e}") from e
+
+
 def _subject_articles(topic: dict) -> list[str]:
-    """The subject's Wikipedia articles: those the topic's own sources link, else the search for its title's subject
+    """The subject's Wikipedia articles: those the topic's own sources link, else the page stored with its photo
+    search (rc92: the words "The Iron Maiden" find the band), else the search for its title's subject
     (topic_subject.subject_query) when the hit is about the subject. Never the place's article: dev #62 searched the
     location ("Gallo-Roman Museum of Tongeren") and wrote about the museum."""
     from . import topic_subject
@@ -313,6 +331,8 @@ def _subject_articles(topic: dict) -> list[str]:
                        for s in topic.get("sources") or []) if t]
     if own:
         return list(dict.fromkeys(own))
+    if page := _stored_page(topic):
+        return [page]
     hit = subject_article(topic_subject.subject_query(topic))
     return [hit] if hit and topic_subject.is_subject_title(hit, topic) else []
 

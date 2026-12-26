@@ -47,7 +47,7 @@ def test_add_appends_to_bank_queries_and_db(wired, monkeypatch):
     tp.propose(db)
     with pytest.raises(ValueError, match="not checked yet"):   # rc93: a search's find is proven first (idea_pool)
         tp.add(db, "roman_dodecahedron")
-    tp.file(db, tp.pending(db)["roman_dodecahedron"] | {"stage": "ready"})
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")                    # what is proven: test_rc93_ideas
     topic_id = tp.add(db, "roman_dodecahedron")
     assert topic_id == "roman_dodecahedron"
     assert db.get_topic_by_id(topic_id)["status"] == "queued"

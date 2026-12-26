@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -46,8 +46,8 @@ UNIT_SHARE, UNIT_MIN = 0.40, 58     # of the digits' height; px
 LINE_PX = (56, 54, 44)     # px: the phrase, at the most and at the least; the last only for one of three lines
 WORD_GAP = 0.07            # of the figure's size, between two pieces of a row
 HEDGE_AIR, ROW_AIR, LINE_AIR = 28, 26, 40      # px clear under the hedge, between two rows, over the phrase
-COMMA = 0.17               # of the digits' height: how far a comma hangs into the row under it
-BLOCK = (320, 980)         # px of 1920: the block keeps between these, well clear of the captions
+COMMA, COMMA_AIR = 0.17, 12 # of the digits' height: how far a comma hangs into the row under it; px clear under it
+BLOCK = (332, 980)         # px of 1920: the block keeps between these: inside the safe box, well clear of the captions
 BLOCK_STEP = 44            # px between two heights tried
 PLACE = 4.8                # the contrast the words are planned for (the gate's 4.5 is read on the encoded frame)
 HALO_MOST = 0.16           # the letters' own shadow (the system's cap): the ground is darkened before a glow is drawn
@@ -55,6 +55,7 @@ SHADE_STEP, SHADE_MOST = 0.04, 0.90
 SHADE_REACH = 36           # px the darkening is full past the words
 SHADE_SOFT = 230           # px: how softly it falls away
 SHADE_REST = 0.20          # of the darkening, taken by the whole photograph
+FLAT_REST, FLAT = 0.62, (3.0, 7.0)     # and by one so flat that a local shade would be seen on it (calm_place's unrest)
 RISE = 24.0                # px the words rise as they come in
 UNIT_AFTER, LINE_AFTER = 4 / 30, 8 / 30        # s: the unit and the phrase come in this long after the figure
 
@@ -63,7 +64,7 @@ _ESTIMATE = {"est", "estimated", "estimate", "approx", "approximately", "about",
 _BOUND = {">": "Over", "<": "Under", "over": "Over", "more than": "More than", "under": "Under",
           "less than": "Less than"}
 _UNIT = {"yrs": "years", "yr": "year", "t": "tonnes", "lb": "pounds", "lbs": "pounds", "hrs": "hours"}
-_VALUE = re.compile(r"^\s*(?P<pre>[^\d]*?)\s*(?P<lo>\d[\d,.]*(?:st|nd|rd|th)?\+?)"
+_VALUE = re.compile(r"^\s*(?P<pre>[^\d]*?\s*)(?P<lo>\d[\d,.]*(?:st|nd|rd|th)?\+?)"
                     r"(?:\s*(?:[-\u2013]|\bto\b)\s*(?P<mid>(?:nearly|almost|about|over)\s+)?"
                     r"(?P<hi>\d[\d,.]*(?:st|nd|rd|th)?\+?))?"
                     r"\s*(?P<unit>.*?)\s*$", re.IGNORECASE)
@@ -87,9 +88,33 @@ class Statement:
         return " ".join(p for p in (self.hedge, self.lo, self.to, self.hi, self.unit) if p).replace(" %", "%")
 
 
+# what may stand between a hedge and its digits and belongs to the figure: a currency, a sign, an era
+_SIGN = re.compile(r"(?:(?:US|C|A)?\$|[\u00a3\u20ac\u00a5\u20b9]|\bA\.?D\.?|\bCE|\bBCE?|"
+                   r"[+\-\u2212\u2013\u00b1])\s*$", re.IGNORECASE)
+_KNOWN = _ESTIMATE | {"approximate", "nearly", "almost", "over", "under", "more", "less", "fewer", "than", "at",
+                      "least", "most", "up", "to", "as", "early", "late", "many", "much", "no", "just", "well",
+                      "perhaps", "probably", "possibly", "likely", "maybe", "only", "exactly", "between", "from",
+                      "by", ">", "<", "~", "\u2248", "\u2265", "\u2264"}
+
+
+def _before(pre: str) -> tuple[str, str]:
+    """What stands before the digits as (its hedge, what belongs to the figure): "Est. $" -> ("Est.", "$"),
+    "AD " -> ("", "AD "), "Cave " -> ("", "Cave "). Only words that hedge are ever read as one."""
+    sign = _SIGN.search(pre)
+    mark = sign.group() if sign else ""
+    rest = pre[:sign.start()] if sign else pre
+    words = re.sub(r"([<>~\u2248\u2265\u2264])", r" \1 ", rest).split()
+    k = len(words)
+    while k and words[k - 1].lower().strip(".,") in _KNOWN:
+        k -= 1
+    own = " ".join(words[:k])
+    return " ".join(words[k:]), (own + " " if own else "") + mark
+
+
 def _hedge(words: str) -> tuple[str, bool]:
     """(the hedge as drawn, whether an estimate was said beside a bound): "Est. over" -> ("Over", True)."""
-    low = " ".join(words.lower().replace(">", " > ").replace("<", " < ").split())
+    low = " ".join(words.lower().replace(">", " > ").replace("<", " < ").replace("~", " about ").replace(
+        "\u2248", " about ").replace("\u2265", " at least ").replace("\u2264", " up to ").split())
     said = [w for w in re.split(r"[\s.]+", low) if w]
     estimate = any(w in _ESTIMATE for w in said)
     rest = " ".join(w for w in said if w not in _ESTIMATE)
@@ -108,8 +133,9 @@ def statement_of(value: str, label: str) -> Statement:
     value = re.sub(r"\([^)]*\)", " ", _BY_ONE.sub(" ", value))        # a bracketed conversion is a second figure
     m = _VALUE.match(value)
     if m:
-        hedge, beside = _hedge(m["pre"])
-        lo, hi, unit = m["lo"].rstrip(".,"), (m["hi"] or "").rstrip(".,"), m["unit"]
+        said, mark = _before(m["pre"])
+        hedge, beside = _hedge(said)
+        lo, hi, unit = mark.replace("-", "\u2212") + m["lo"].rstrip(".,"), (m["hi"] or "").rstrip(".,"), m["unit"]
         to = f"to {m['mid'].strip().lower()}" if m["mid"] else "to" if hi else ""
     else:                                  # a quantity in words: "Thousands", "Some two millennia"
         words = value.split()
@@ -133,21 +159,6 @@ def statement_of(value: str, label: str) -> Statement:
             and not re.search(r"\bestimated?\b", line, re.IGNORECASE):
         line += ", by one estimate" if by_one else ", estimated"
     return Statement(hedge, lo.upper(), to, hi.upper(), unit.upper(), line[:1].upper() + line[1:])
-
-
-_TAIL = re.compile(r",|\s(?:containing|with|within|in|on|at|from|during|for|across|among|inside|near|before|after)\s",
-                   re.IGNORECASE)
-
-
-def shortened(st: Statement) -> Statement | None:
-    """The statement with its line cut at its first later phrase ("Openwork stupas on the terraces" -> "Openwork
-    stupas"), what makes it an estimate kept; None where there is nothing to cut."""
-    said = re.search(r", (?:estimated|by one estimate)$", st.line)
-    body = st.line[:said.start()] if said else st.line
-    m = _TAIL.search(body)
-    if m is None or not m.start():
-        return None
-    return replace(st, line=body[:m.start()] + (said.group() if said else ""))
 
 
 DIMENSIONS = {"depth", "height", "length", "width", "weight", "diameter", "area", "age", "size", "volume", "distance"}
@@ -227,11 +238,11 @@ def set_statement(st: Statement, room: float, most: float = CAP_PX[0]) -> tuple[
             figure, unit, word, small = _faces(cap, cap * UNIT_SHARE)
             fonts = {"figure": figure, "unit": unit, "word": word, "small": small}
             rows, y, wide = [], 0.0, 0.0
-            hangs = cap * COMMA
+            hangs = cap * COMMA + COMMA_AIR
             for row in ([[("word", st.hedge)]] if st.hedge else []) + way:
                 x, pieces = 0.0, []
                 y += cap_height(fonts[row[0][0]]) + (0 if not rows else HEDGE_AIR if rows[-1][0].kind == "word" else
-                                                     ROW_AIR + hangs * any("," in p.text for p in rows[-1]))
+                                                     max(ROW_AIR, hangs * any("," in p.text for p in rows[-1])))
                 for j, (kind, text) in enumerate(row):
                     x0, _t, x1, _b = probe.textbbox((0, 0), text, font=fonts[kind], anchor="ls")
                     if j:
@@ -242,29 +253,33 @@ def set_statement(st: Statement, room: float, most: float = CAP_PX[0]) -> tuple[
                 wide = max(wide, x)
                 rows.append(pieces)
             if wide <= room:
-                return rows, y + hangs * any("," in p.text for p in rows[-1]), float(cap)
+                below = max(0.0, hangs - LINE_AIR / 2) if any("," in p.text for p in rows[-1]) else 0.0
+                return rows, y + below, float(cap)
     raise TextFitError(st.text, [st.text], figure, room, 3)
 
 
-def set_line(st: Statement, room: float) -> tuple[Statement, list[str], Any]:
-    """(the statement, its phrase's rows, their face): on two lines at the most, else shortened, else on three."""
+def set_line(st: Statement, room: float) -> tuple[list[str], Any]:
+    """(the phrase's rows, their face): whole, on two lines at the most, else on three smaller; else TextFitError
+    (QF-23: the card is refused, a checked fact is never drawn cut)."""
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    short = shortened(st)
-    tries = [(st, LINE_PX[1], 2), *([(short, LINE_PX[1], 2)] if short else []), (st, LINE_PX[2], 3)]
-    for k, (said, least, rows) in enumerate(tries):
-        try:
-            lines, font, _ = fit_text(probe, said.line or " ", cast(str, brand.TEXT_FONT), LINE_PX[0], int(room),
-                                      rows, least, weight=700, quiet=True, role="label")
-            return said, lines, font
-        except TextFitError:
-            if k == len(tries) - 1:
-                raise
-    raise AssertionError("unreachable")
+
+    def fitted(rows: int, least: int) -> tuple[list[str], Any]:
+        lines, font, _ = fit_text(probe, st.line or " ", cast(str, brand.TEXT_FONT), LINE_PX[0], int(room), rows, least,
+                                  weight=700, quiet=True, role="label")
+        return lines, font
+    try:
+        return fitted(2, LINE_PX[1])
+    except TextFitError:
+        return fitted(3, LINE_PX[2])
 
 
-def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]]) -> Any:
+def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]], unrest: float | None = None) -> Any:
     """How much of the darkening each pixel takes: 1 on every word, falling away over half the frame to SHADE_REST,
-    which the whole photograph takes. Light falling off a scene: it has no edge, no corner and no flat top to see."""
+    which the whole photograph takes. Light falling off a scene: it has no edge, no corner and no flat top to see. On a
+    flat, pale ground (`unrest` at the words' place: an open sky, a studio wall) there is no detail to hide it: more of
+    it is taken by the whole picture, which then only grows darker towards the words."""
+    flat = 0.0 if unrest is None else min(1.0, max(0.0, (FLAT[1] - unrest) / (FLAT[1] - FLAT[0])))
+    rest = SHADE_REST + (FLAT_REST - SHADE_REST) * flat
     m = Image.new("L", (size[0] // 8, size[1] // 8), 0)
     d = ImageDraw.Draw(m)
     for x0, y0, x1, y1 in boxes:
@@ -275,7 +290,7 @@ def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]]) -> Any:
                for x0, y0, x1, y1 in boxes)
     a = np.tanh(1.5 * a / max(full, 0.05)) / np.tanh(1.5)
     a = np.asarray(Image.fromarray(a).resize(size, Image.Resampling.BICUBIC), np.float32)
-    return np.clip(SHADE_REST + (1 - SHADE_REST) * a, 0.0, 1.06)[..., None]
+    return np.clip(rest + (1 - rest) * a, 0.0, 1.06)[..., None]
 
 
 def darkened(photo: Any, shade: Any, depth: float) -> Image.Image:
@@ -314,12 +329,11 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
     """The clip for the beat it is on (beat_cues.current), or its designed six seconds: `card` {"value", "label"}, its
     value already in the narration's units."""
     st, plan = statement_of(str(card.get("value") or ""), str(card.get("label") or "")), beat_cues.current()
-    if plan is not None and plan.brief:
-        st = shortened(st) or st
     x0, _top, x1, _bottom = g.get_text_box(width, height)
     top, bottom = (v * height / 1920 for v in BLOCK)
+    rise = RISE if g.STAT_ARRIVAL == "settle" else 0.0        # the number cards' one arrival setting
     room = x1 - x0
-    st, lines, f_line = set_line(st, room)
+    lines, f_line = set_line(st, room)
     rows, tall, cap = set_statement(st, room)
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     step = f_line.size * 1.22
@@ -338,7 +352,7 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
     baselines = [r[0].y for r in rows] + [first + step * k for k in range(len(lines))]
     heights = [max(cap_height(p.font) for p in r) for r in rows] + [cap_height(f_line)] * len(lines)
     boxes = [(x0, y0 + y - h, x0 + end, y0 + y) for y, h, end in zip(baselines, heights, ends, strict=True)]
-    shade = soft_shade((width, height), boxes)
+    shade = soft_shade((width, height), boxes, unrest[at])
     seconds, n = g.clip_seconds(), g.clip_frames()
     end = np.asarray(g._card_ground(bare, push_in((n - 1) / VIDEO_FPS, seconds)), np.float32)
     bright = Image.fromarray(end.astype(np.uint8))
@@ -366,7 +380,7 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
             return im
         if depth > 0:
             im = darkened(np.asarray(im, np.float32), shade, depth * come["figure"])
-        return g.draw_set(im, [(pl, come[k], Move(dy=RISE * (1 - come[k]))) for k, pl in moving if come[k] > 0])
+        return g.draw_set(im, [(pl, come[k], Move(dy=rise * (1 - come[k]))) for k, pl in moving if come[k] > 0])
 
     def frames():
         for i in g.frame_numbers(n):

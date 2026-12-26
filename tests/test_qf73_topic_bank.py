@@ -52,7 +52,7 @@ def test_bank_lint_is_clean_and_no_region_holds_more_than_40_percent():
     regions = [t["region_group"] for t in BANK["topics"]]
     assert max(regions.count(r) for r in set(regions)) <= 0.4 * len(regions)
     assert {"Sub-Saharan Africa", "Mesoamerica", "Southeast Asia", "Oceania"} <= set(regions)
-    assert BANK["total"] == len(BANK["topics"]) == 104   # 39, the 45 of rc92 and the 20 of rc93
+    assert BANK["total"] == len(BANK["topics"]) == 103   # 39, the 44 of rc92 and the 20 of rc93
 
 
 def test_the_new_topics_cite_their_verified_unesco_record_and_their_hold_is_lifted():
@@ -123,7 +123,7 @@ def test_pre_existing_data_entries_equal_the_parents():
     # parent had must hash the same, field for field, except the fields this row owns.
     parity = json.loads(PARITY.read_text(encoding="utf-8"))
     queries = json.loads((TOPICS / "image_queries.json").read_text(encoding="utf-8"))
-    assert set(queries) >= set(parity["image_queries"])   # rc92 added 45 topics after them
+    assert set(queries) >= set(parity["image_queries"])   # rc92 added 44 topics after them
     assert {k: _digest(queries[k]) for k in parity["image_queries"]} == parity["image_queries"]
     topics = {t["id"]: t for t in BANK["topics"]}
     for tid, record in parity["topic_bank"].items():
@@ -1023,10 +1023,11 @@ def test_a_source_free_proposal_is_refused_and_stays_waiting(db, proposal_bank):
     assert "new_subject" in tp.pending(db)
 
 
-def test_an_added_proposal_keeps_its_assessment_and_drops_a_failing_hook(db, proposal_bank):
+def test_an_added_proposal_keeps_its_assessment_and_drops_a_failing_hook(db, proposal_bank, monkeypatch):
     from src import topic_proposer as tp
     db.set_setting(tp.PENDING_KEY, json.dumps({
         "new_subject": _proposal(hook="A hook.").model_dump(mode="json") | {"stage": "ready"}}))
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")   # what is proven: test_rc93_ideas
     tp.add(db, "new_subject")
     added = next(t for t in json.loads(db.topic_bank_file.read_text(encoding="utf-8"))["topics"]
                  if t["id"] == "new_subject")

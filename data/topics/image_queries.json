@@ -1114,21 +1114,6 @@
       {"query": "Crown of Thorns reliquary 19th century engraving", "shot_type": "archival"}
     ]
   },
-  "chastity_belt_myth": {
-    "queries": ["medieval chastity belt museum", "Keuschheitsgürtel museum", "Bellifortis Kyeser manuscript", "knight departure lady medieval miniature"],
-    "keywords": ["chastity belt", "keuschheitsgurtel", "bellifortis", "kyeser", "codex manesse"],
-    "exclude": ["nude ", "naked", "bondage", "bdsm", "fetish", "erotic", "sex toy", "sexual", "pornograph", "cock cage", "male chastity", "chastity cage", "steel chastity", "model wearing", "woman wearing", "man wearing", "folsom", "genital", "femdom", "locked penis", "penis", "vulva", "topless", "latex"],
-    "commons_categories": ["Bellifortis", "Museum of torture instruments"],
-    "languages": ["de"],
-    "shot_queries": [
-      {"query": "chastity belt museum display", "shot_type": "detail"},
-      {"query": "Bellifortis Kyeser war machine drawing", "shot_type": "archival"},
-      {"query": "Bellifortis manuscript page Göttingen", "shot_type": "archival"},
-      {"query": "torture museum chastity belt showcase", "shot_type": "interior"},
-      {"query": "Codex Manesse knight and lady", "shot_type": "people-scale"},
-      {"query": "Göttingen university library historic hall", "shot_type": "wide"}
-    ]
-  },
   "enigma_fatal_habit": {
     "queries": ["Enigma machine", "Enigma machine rotors", "Enigma reflector", "Bletchley Park mansion", "Marian Rejewski"],
     "keywords": ["enigma", "bletchley park", "rejewski", "turing bombe"],

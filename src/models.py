@@ -41,7 +41,7 @@ class TimelineEvent(BaseModel):
 class ScaleFact(BaseModel):
     value: float
     unit: Literal["ft", "m"]
-    dimension: Literal["depth", "height", "length"]
+    dimension: Literal["depth", "height", "length", "width", "diameter"]   # a scale draws the first two alone
     subject: str              # e.g. "Derinkuyu's depth"; at most 28 characters
     approximate: bool = True  # the narration hedges it ("about", "up to"): shown as "ABOUT ..."
 

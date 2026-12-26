@@ -28,6 +28,7 @@ statues theatre united valley washington water wrong
 bright emperor enigma first gardens giant letters louvre mausoleum medieval queen state terracotta university wrongly
 animals archaeological battery castle cells central fountain globe imperial missing painted public saint stone stones
 sword throne woman
+burned ended machine painting statue
 """.split())
 
 

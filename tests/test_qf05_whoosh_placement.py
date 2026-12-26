@@ -144,3 +144,42 @@ def test_picture_holds_remix_the_saved_bed_before_render_without_new_music(tmp_p
         assert kw["sound_plan"] == PLAN
         assert kw["music_path"] is None
         assert kw["end_card_at"] == VO_DUR
+
+
+def test_the_whooshes_and_the_pictures_are_cut_on_one_grid_with_too_few_photos(tmp_path, monkeypatch):
+    """rc92: the scene plan gives up a beat where the photos run short (segment_beats' `most`); the bed was made on the
+    grid that had not, so a whoosh could stand off its cut. Both take the coordinator's one set of beats."""
+    from types import SimpleNamespace
+
+    import main
+    from src import audio_provenance, music, scene_planner
+
+    fixture = Path(__file__).parent / "fixtures" / "rc92_damascus_words.json"
+    words = [{"word": w, "start": at, "dur": dur} for w, at, dur in json.loads(fixture.read_text("utf-8"))]
+    total = words[-1]["start"] + words[-1]["dur"] + 0.3
+    photos = []
+    for k in range(9):
+        photos.append(tmp_path / f"n{k}.jpg")
+        photos[-1].write_bytes(b"photo %d" % k)
+    monkeypatch.setattr(scene_planner, "script_asks_for_graphics", lambda payload: True)
+    monkeypatch.setattr(music, "load_library", list)
+    monkeypatch.setattr(audio_provenance, "audio_source_inputs", lambda path: {})
+    selected = json.dumps({"path": None, "source": "none", "mood": "x", "credit": ""})
+    (tmp_path / "music_selection.json").write_text(selected, encoding="utf-8")
+    keys = []
+    coord = object.__new__(main.PipelineCoordinator)
+    coord._check_cancel = lambda run_id: None
+    coord._seed_bed_from_previous = lambda *a: None
+    coord._render_approve_publish = lambda *a: "rendered"
+    coord.audio_engine = SimpleNamespace(last_sfx_sources=[], last_music_endings=[])
+    coord.db = SimpleNamespace(record_music_selection=lambda *a: None)
+    checkpoints = SimpleNamespace(reusable=lambda stage, key: keys.append(key) or True)
+    coord._produce_bed_and_render(
+        {"id": "fixture"}, "fixture", tmp_path, {"caption": "fixture"}, photos, None, tmp_path / "voice.wav",
+        tmp_path / "words.json", total, words, checkpoints, lambda paths: {}, False, True, None, None)
+
+    def cuts(beats):
+        return caption_cut_times([b["end"] - b["start"] for b in beats])
+    planned = main._reel_beats({}, words, total, photos)
+    assert len(planned) == 11 and len(segment_beats(words, total)) == 12
+    assert keys[0]["scene_cuts"] == cuts(planned) != cuts(segment_beats(words, total))

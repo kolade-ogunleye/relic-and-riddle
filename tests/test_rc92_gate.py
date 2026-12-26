@@ -251,7 +251,8 @@ def test_a_run_by_name_a_review_a_booking_and_a_post_never_ask_the_gate(world, m
     coordinator.run_cycle(A, dry_run=True, named=True)
     assert made == [A]
     asks = {p.name for p in Path(ti.__file__).parent.glob("*.py") if "topic_intake" in p.read_text(encoding="utf-8")}
-    assert asks == {"topic_engine.py", "control.py", "asset_pipeline.py", "cadence.py", "idea_pool.py"}   # rc93: ideas
+    assert asks == {"topic_engine.py", "control.py", "asset_pipeline.py", "cadence.py", "idea_pool.py",
+                    "ideas.py"}   # rc93: an idea is no topic yet; its gate asks the same picture rule
     source = Path(main.__file__).read_text(encoding="utf-8")
     users = {source[:i].rsplit("\n    def ", 1)[1].split("(")[0] if source[:i].rfind("\n    def ") > source[:i].rfind(
         "\ndef ") else source[:i].rsplit("\ndef ", 1)[1].split("(")[0]

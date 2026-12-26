@@ -299,9 +299,10 @@ def _spy_loops(monkeypatch):
 
 
 def test_a_small_unnamed_border_loop_waits_for_the_frame_to_hold_it(tmp_path, monkeypatch):
-    """Lander review of e7a03f1f: on the Amber 16:9 continental opening the 1:10m Baykonur Cosmodrome's lone ring read
-    as a second marker. A border loop enclosing under SMALL_LOOP_SHARE of the frame is not drawn on that frame (a
-    size rule in the engine, not a list of places); it is drawn once the frame holds it."""
+    """Lander review of e7a03f1f: on the Amber 16:9 continental opening a lone ring (Baikonur's, since taken for
+    Kazakhstan's own ground: geo._close_own_enclaves) read as a second marker. A border loop enclosing under
+    SMALL_LOOP_SHARE of the frame is not drawn on that frame (a size rule in the engine, not a list of places); it is
+    drawn once the frame holds it."""
     import numpy as np
     got = _spy_loops(monkeypatch)
     st = _locator(tmp_path, monkeypatch, "amber", (1920, 1080))
@@ -309,9 +310,8 @@ def test_a_small_unnamed_border_loop_waits_for_the_frame_to_hold_it(tmp_path, mo
     wide = [g for g in got if g[0][0] > w and g[0][0] / g[0][1] > 1.7 and g[0][0] < 3 * w]
     assert wide, "the 16:9 opening's wide base was drawn without the small-loop rule"
     (ww, wh), loops, _base = wide[-1]
-    bay = [lp for lp in loops if "baykonur" in lp.name.lower()]
-    assert bay, [lp.name for lp in loops]
-    lp = bay[0]
+    assert loops and not [lp for lp in loops if "baykonur" in lp.name.lower()]
+    lp = min((lp for lp in loops if lp.name and lp.area >= 12), key=lambda lp: lp.area)      # a real land's, no sliver
     sx, sy = w / ww, h / wh                                   # the first frame shows the whole wide base
     assert lp.area * sx * sy < graphics.SMALL_LOOP_SHARE * w * h
     x0, y0 = int(lp.origin[0] * sx), int(lp.origin[1] * sy)
@@ -320,7 +320,8 @@ def test_a_small_unnamed_border_loop_waits_for_the_frame_to_hold_it(tmp_path, mo
     assert arr.size and (np.abs(arr - np.array(brand.MAP_BORDER)).max(axis=2) <= 10).sum() <= 2
     # and the rule draws it on a frame that holds it
     big = Image.new("RGB", (w, h), (0, 0, 0))
-    view = (lp.origin[0] - 20, lp.origin[1] - 20, lp.origin[0] + 60, lp.origin[1] + 60 * h / w)
+    across = max(lp.sprite.width, lp.sprite.height * w / h) + 8
+    view = (lp.origin[0] - 4, lp.origin[1] - 4, lp.origin[0] - 4 + across, lp.origin[1] - 4 + across * h / w)
     graphics.deferred_loops_on(big, [lp], view, w, h)
     assert big.getbbox() is not None
 

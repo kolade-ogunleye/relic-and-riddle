@@ -16,22 +16,8 @@ needs_data = pytest.mark.skipif(not (geo.available() and geo.COUNTRIES_10M_FILE.
                                 reason="Natural Earth outlines, marine polygons or SR_HR relief not fetched")
 
 
-@needs_data
-@pytest.mark.parametrize("site,size,expected", [
-    ({"latitude": 51.1536, "longitude": 14.9872, "country": "Germany",
-      "label": "Goerlitz Old Town Bridge"}, (1080, 1920), "CZECHIA"),
-    ({"latitude": 40.2556, "longitude": 24.2119, "country": "Greece",
-      "label": "Mt Athos, Karyes"}, (1920, 1080), "TURKEY"),
-    ({"latitude": 40.6600, "longitude": 72.8300, "country": "Kyrgyzstan",
-      "label": "Barak"}, (1920, 1080), "TAJIKISTAN"),
-    ({"latitude": 57.7769, "longitude": 26.0466, "country": "Estonia",
-      "label": "Valga and Valka"}, (1080, 1920), "FINLAND"),
-    ({"latitude": 14.6672, "longitude": -17.3986, "country": "Senegal",
-      "label": "Goree Island"}, (1080, 1920), "GAMBIA"),
-    ({"latitude": 14.6672, "longitude": -17.3986, "country": "Senegal",
-      "label": "Goree Island"}, (1920, 1080), "GAMBIA"),
-], ids=["gorlitz", "athos", "barak", "valga", "goree-tall", "goree-wide"])
-def test_visible_neighbour_retained_with_other_labels(site, size, expected):
+def _measured(kind, site, size):
+    """The benchmark's own render of the site ("map": the locator; "card": the Reel's map), and what it names."""
     root = Path(__file__).resolve().parents[1]
     program = r'''
 import importlib.util
@@ -51,17 +37,36 @@ with tempfile.TemporaryDirectory(prefix="neighbour-layout-") as temporary:
     scratch = Path(temporary)
     benchmark.unpack_inputs(scratch / "geo")
     benchmark.init_worker(str(root), str(scratch))
-    site, size = json.loads(sys.argv[2])
-    result = benchmark.render_one(("map", 0, site, tuple(size)))
+    kind, site, size = json.loads(sys.argv[2])
+    result = benchmark.render_one((kind, 0, site, tuple(size)))
     layout_path = benchmark.OUTPUT / f"site-001-{size[0]}x{size[1]}.mp4.layout.json"
     layout = json.loads(layout_path.read_text(encoding="utf-8")) if layout_path.is_file() else {}
     print(json.dumps({"result": result, "neighbours": layout.get("neighbours", []), "water": layout.get("water", []),
                       "country": (layout.get("country") or {}).get("text")}))
 '''
-    completed = subprocess.run([sys.executable, "-c", program, str(root), json.dumps([site, size])], cwd=root,
+    completed = subprocess.run([sys.executable, "-c", program, str(root), json.dumps([kind, site, size])], cwd=root,
                                capture_output=True, text=True, encoding="utf-8", timeout=1200, check=False)
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    rendered = json.loads(completed.stdout)
+    return json.loads(completed.stdout)
+
+
+@needs_data
+@pytest.mark.parametrize("site,size,expected", [
+    ({"latitude": 51.1536, "longitude": 14.9872, "country": "Germany",
+      "label": "Goerlitz Old Town Bridge"}, (1080, 1920), "CZECHIA"),
+    ({"latitude": 40.2556, "longitude": 24.2119, "country": "Greece",
+      "label": "Mt Athos, Karyes"}, (1920, 1080), "TURKEY"),
+    ({"latitude": 40.6600, "longitude": 72.8300, "country": "Kyrgyzstan",
+      "label": "Barak"}, (1920, 1080), "TAJIKISTAN"),
+    ({"latitude": 57.7769, "longitude": 26.0466, "country": "Estonia",
+      "label": "Valga and Valka"}, (1080, 1920), "FINLAND"),
+    ({"latitude": 14.6672, "longitude": -17.3986, "country": "Senegal",
+      "label": "Goree Island"}, (1080, 1920), "GAMBIA"),
+    ({"latitude": 14.6672, "longitude": -17.3986, "country": "Senegal",
+      "label": "Goree Island"}, (1920, 1080), "GAMBIA"),
+], ids=["gorlitz", "athos", "barak", "valga", "goree-tall", "goree-wide"])
+def test_visible_neighbour_retained_with_other_labels(site, size, expected):
+    rendered = _measured("map", site, size)
     assert rendered["result"]["faults"] == [], rendered
     assert not rendered["result"]["home_drop"], rendered
     if site["label"] == "Goree Island":
@@ -76,3 +81,17 @@ with tempfile.TemporaryDirectory(prefix="neighbour-layout-") as temporary:
     assert expected in rendered["neighbours"], rendered
     # the neighbour's name is never recorded as left out (the benchmark opens the ledger, as make_all does)
     assert f"the neighbour's name {expected}" not in rendered["result"].get("omissions", []), rendered
+
+
+@needs_data
+@pytest.mark.parametrize(("site", "home"), [
+    ({"latitude": 51.1536, "longitude": 14.9872, "country": "Germany", "label": "Goerlitz Old Town Bridge"}, "GERMANY"),
+    ({"latitude": 57.7769, "longitude": 26.0466, "country": "Estonia", "label": "Valga and Valka"}, "ESTONIA"),
+    ({"latitude": 14.6672, "longitude": -17.3986, "country": "Senegal", "label": "Goree Island"}, "SENEGAL"),
+], ids=["gorlitz", "valga", "goree"])
+def test_the_reels_map_names_its_home_and_only_true_neighbours(site, home):
+    """rc92: the Reel's card says the country under the place's name; its home, its neighbours and its sea are judged by
+    the same independent checker as the locator's (tests/geo_truth.py), point by point on the raw data."""
+    rendered = _measured("card", site, (1080, 1920))
+    assert rendered["result"]["faults"] == [] and not rendered["result"]["home_drop"], rendered
+    assert rendered["country"] == home and (rendered["neighbours"] or rendered["water"]), rendered

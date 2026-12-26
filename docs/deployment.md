@@ -194,7 +194,7 @@ before rc92, go out as before.
 - Coming back to rc92 needs nothing: a booking that is still there and was not refused posts as approved. One that was
   refused stays blocked until **Book again** on Posting.
 
-**Before a rollback from rc92 to rc91 or earlier (planned topics).** Drop the 45 topics rc92 added first: on Queue,
+**Before a rollback from rc92 to rc91 or earlier (planned topics).** Drop the 44 topics rc92 added first: on Queue,
 **Drop** each one that is still queued. They stay in the database, and an older release ignores their planned days and
 does not have their photo searches: it would make the topic of 22 February on any day. A Drop can be undone after the
 upgrade. An episode of one of them that is already booked keeps its day and posts there.

@@ -189,6 +189,25 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
     return problems
 
 
+# Words a story about deaths or remains is told with (rc93): an idea that uses one is sensitive whatever a model said.
+# Bones and mummies of animals and a skull in a painting are not meant, so these count only as human ones.
+_CARE = {
+    "deaths": re.compile(
+        r"\b(?:massacre\w*|mass (?:killing|murder|grave)s?|slaughter\w*|genocid\w*|severed|behead\w*|decapitat\w*|"
+        r"lynch\w*|murder\w*|rape[ds]?|raping|human sacrifices?|(?:was|were|been|be) (?:executed|hanged|killed)|"
+        r"execution of|killed (?:about |over |nearly |more than |hundreds|thousands|\d))", re.IGNORECASE),
+    "human remains": re.compile(
+        r"\b(?:severed heads?|corpses?|human (?:remains|bones?|skulls?|skeletons?|heads?|mumm\w+)|"
+        r"mass graves?)\b", re.IGNORECASE),
+}
+
+
+def care_words(*texts: str) -> list[str]:
+    """The reasons for care these texts give by their words."""
+    said = " ".join(str(t or "") for t in texts)
+    return [reason for reason, words in _CARE.items() if words.search(said)]
+
+
 def sensitivity_note(topic: dict[str, Any]) -> str:
     """The review card's chip: "Sensitive topic · <reasons>", or "" for a topic assessed as not sensitive."""
     reasons = [str(r) for r in topic.get("sensitivity") or []]

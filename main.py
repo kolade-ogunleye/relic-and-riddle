@@ -6139,7 +6139,7 @@ class PipelineCoordinator:
             try:
                 timeline_cuts = []
                 t_cursor = 0.0
-                for c_idx, (asset, dur) in enumerate(zip(scenes, render_durations)):
+                for c_idx, (asset, drawn, dur) in enumerate(zip(scenes, render_scenes, render_durations)):
                     b_txt = render_beats[c_idx]["text"] if c_idx < len(render_beats) else ""
                     prefix = render_schedule["offset"] if c_idx == 0 else 0.0
                     timeline_cuts.append({
@@ -6149,6 +6149,7 @@ class PipelineCoordinator:
                         "dur": dur - prefix,
                         "text": b_txt,
                         "asset": asset,
+                        "drawn": drawn,   # the file the master shows: a graphic is drawn again for its beat
                     })
                     t_cursor += dur
                 payload["is_generated_by_ai"] = True

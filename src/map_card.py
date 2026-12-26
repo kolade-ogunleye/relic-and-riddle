@@ -38,7 +38,6 @@ from . import graphics as g
 from .brand_system import role_sizes, tok
 from .config import VIDEO_FPS
 from .moving_text import Mask, Move, lay, mix
-from .safe_zones import caption_band_top
 from .typography import TextPlate, cap_height, fit_text, plan_text
 
 log = logging.getLogger(__name__)
@@ -677,13 +676,22 @@ def draw_plate(im: Image.Image, title: Title, k: float, alpha: float) -> Image.I
     return im
 
 
+def under_names(pin: tuple[float, float], end: float, air: float, width: int, height: int) -> Any:
+    """The ground no name may be set on at rest, for a finder that keeps `air` px from it: every name rides its ground
+    away from the pin until the last frame (at the view's scale `end`), and there its foot still stands on or over the
+    graphics' floor (graphics.get_text_bounds), the space over the captions. Judged at rest alone, a sea's name low on
+    the map ended 9 px under it (rc97)."""
+    floor = g.get_text_bounds(width, height)[1]
+    return 0.0, pin[1] + (floor - pin[1]) / max(end, 1.0) + air, float(width), float(height)
+
+
 def neighbours(rest: Image.Image, view: Any, home: Any, taken: Sequence[Any], pin: tuple[float, float], width: int,
-               height: int, k: float) -> list[tuple[str, TextPlate]]:
+               height: int, k: float, end: float) -> list[tuple[str, TextPlate]]:
     """At most NEIGHBOURS neighbours' names, each on its own ground (graphics.close_neighbours), clear of the words, the
-    pin, the sea's name and the captions, and only where the bare land reads it."""
+    pin and the sea's name, over the captions to the last frame, and only where the bare land reads it."""
     head = g.PIN_HEIGHT * PIN_K * k
     keep = [*taken, (pin[0] - head, pin[1] - head * 1.4, pin[0] + head, pin[1] + head * 0.6),
-            (0.0, float(caption_band_top(width, height)), float(width), float(height))]
+            under_names(pin, end, g.MARKER_LABEL_CLEAR * k, width, height)]
     found = g.close_neighbours(width, height, home, view, keep, set(), NEIGHBOURS, pin)
     out = []
     for name in found:
@@ -704,16 +712,17 @@ def riding(plate: TextPlate, scale: float, pin: tuple[float, float]) -> TextPlat
 
 
 def seas(rest: Image.Image, view: Any, land: Any, title: Title, pin: tuple[float, float], width: int, height: int,
-         k: float, on_plate: bool, name: str) -> list[Sea]:
-    """The sea named: the first of the waters in view that holds its name clear of the words, the pin and the captions
-    (graphics.water_labels: whole on its own water). Beside a plate, which stands on a sea and hides some of it, two."""
+         k: float, on_plate: bool, name: str, end: float) -> list[Sea]:
+    """The sea named: the first of the waters in view that holds its name clear of the words and the pin, and over the
+    captions to the last frame (graphics.water_labels: whole on its own water). Beside a plate, which stands on a sea
+    and hides some of it, two."""
     head = g.PIN_HEIGHT * PIN_K * k
     x0, y0, x1, y1 = plate_box(title, k) if on_plate else title.box
     # a sea's name keeps WATER_CLEAR from every word (graphics.water_labels); from the plate's clean edge, SEA_PLATE
     side, off = ((SEA_PLATE - g.WATER_CLEAR) * k,) * 2 if on_plate else (0.0, SEA_OFF * k)
     keep = [(x0 - side, y0 - off, x1 + side, y1 + off),
             (pin[0] - head, pin[1] - head * 1.3, pin[0] + head, pin[1] + head * 0.6),
-            (0.0, float(caption_band_top(width, height)), float(width), float(height))]
+            under_names(pin, end, g.WATER_CLEAR * k, width, height)]
     out = []
     found = [label for label in g.water_labels(width, height, view.inverse, land, keep, to_frame=view, site=pin)
              if geo.fold(label.name).casefold() != geo.fold(name).casefold()]           # the place itself (Weddell Sea)
@@ -862,7 +871,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     line = " ".join(t for t, _xy in title.line)
     log.info("Map: the words on %s (%s), the view %.2f degrees across.", best.ground, best.view.name, best.span)
 
-    view = ground.view(pin)
+    view, end = ground.view(pin), camera((n - 1) / VIDEO_FPS)
     on_plate = best.ground == "plate"
     rest = Image.fromarray(ground.frame(1.0, pin).copy())
     if on_plate:
@@ -870,9 +879,9 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     reads = words_read(ground, best.view, wider, best.ground, n, k)
     plates = _plates(rest, title)
     land, home_on = g.view_masks(width, height, 0.0, 0.0, 1.0, home, polar=view)
-    waters = seas(rest, view, land, title, pin, width, height, k, on_plate, name)
+    waters = seas(rest, view, land, title, pin, width, height, k, on_plate, name, end)
     words_held = [plate_box(title, k) if on_plate else title.box, *(sea.label.box for sea in waters)]
-    beside = [] if home is None else neighbours(rest, view, home, words_held, pin, width, height, k)
+    beside = [] if home is None else neighbours(rest, view, home, words_held, pin, width, height, k, end)
     region = extent_mask(ground, place) if kind == "area" and said["level"] in ("site", "region") else None
 
     def draw(i: int) -> Image.Image:

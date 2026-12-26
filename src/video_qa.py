@@ -1255,9 +1255,11 @@ class QualityAuditor:
                     active_min_y = min([ev["pos_y"] for ev in active_caps if ev["pos_y"] is not None], default=caption_zone_top)
 
                     # Layer 2: the graphic's own text, marks and panels past its floor (src/caption_band.py): where its
-                    # record places them, and the text read on the rendered cut, entering and at rest
+                    # record places them, and the text read on the rendered cut, entering and at rest. The record is the
+                    # clip's the video shows ("drawn", the drawing for this beat's length: graphics.draw_for_beats),
+                    # never the plan's own: that one is as designed, longer or shorter, and in no video (rc97)
                     unit = min(width, height) / 1080
-                    placed = caption_band.recorded(asset_p, safe_ceiling, unit)
+                    placed = caption_band.recorded(Path(cut.get("drawn") or asset_p), safe_ceiling, unit)
                     read = []
                     if active_min_y > safe_ceiling + 10:
                         try:

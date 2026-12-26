@@ -61,11 +61,11 @@ def test_3_render_offers_the_first_topic_whose_photos_are_ready_not_the_next_by_
     assert asset_pipeline.pool_ready(ready["id"]) and not asset_pipeline.pool_ready(nxt["id"])
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     (render,) = _render_buttons(buttons)
-    assert render["text"] == f"🎬 Make #{serial} now"
+    assert render["text"] == f"🎬 Make Topic {serial} now"
     assert render["callback_data"] == f"qrender:{topic_ref(ready['id'])}"
     q_text, q_buttons = _queue(db, assets)
     (q_render,) = _render_buttons(q_buttons)
-    # the queue offers the same topic, by the same number
+    # the queue offers the same topic, by the same name
     assert q_render["text"] == render["text"] and q_render["callback_data"] == render["callback_data"]
 
 

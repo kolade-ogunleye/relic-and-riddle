@@ -406,14 +406,14 @@ def test_fifty_items_every_number_opens_its_own_item(db, monkeypatch):
         listed = n.plain(fake.messages[101]["text"]).splitlines()
         row = next(r for r in markup if all(b["text"].isdigit() for b in r))
         for button in row:
-            item = st["needs"][int(button["text"]) - 1]
+            item = st["needs"][int(button["text"])]                          # numbered from 1 after the open one
             assert button["callback_data"] == f"n:{item['id']}"
             assert f"{button['text']}. ❌ {item['title']}" in listed          # the number beside its own item's text
             ui01a.tap(bot, button["callback_data"])
             opened = fake.messages[101]["text"]
             assert opened.startswith(f"❌ <b>{item['title']}</b>")              # its button opens that item
             assert "🔔 20 need you\n" in n.plain(opened) and " of 20" not in n.plain(opened)   # no position (QF-153)
-            assert f"\n{button['text']}. " not in n.plain(opened)                  # the open one is not listed
+            assert f". ❌ {item['title']}\n" not in n.plain(opened) + "\n"                  # the open one is not listed
             seen.append(item["id"])
             ui01a.tap(bot, "np:1")                                             # the default view again
     for number in range(1, -(-30 // n.INFO_ROOM) + 1):

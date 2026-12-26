@@ -324,7 +324,7 @@ def test_the_queue_says_what_the_others_wait_for_and_what_the_night_does(db, mon
     lines = queue_page.summary(db, topics, states, {}, tmp_path)
     assert lines == [
         "📋 <b>2 topics are ready</b>, 10 wait: 8 for pictures, 1 for facts, 1 for your look",
-        "🌙 The next night works on up to 9 of them",
+        "🌙 Tonight it works on up to 9 of them",
     ]
 
 
@@ -371,7 +371,7 @@ def test_home_names_what_the_next_run_really_makes(db, monkeypatch, tmp_path):
     assert control.next_topic(db, tmp_path)["id"] == ids[4]
     text, rows = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
     assert "Next video: <b>Place 5</b>, unless pictures for Place 2 are found first" in text
-    assert "🎬 Make #5 now" in [b["text"] for b in flat(rows)]
+    assert "🎬 Make Place 5 now" in [b["text"] for b in flat(rows)]
     db.bump_topic(ids[4])
     assert "Next video: <b>Place 5</b>" in control.dashboard_text_and_buttons(db, assets_dir=tmp_path)[0]
 
@@ -634,12 +634,14 @@ def test_a_slot_an_approval_just_named_is_said_and_free_nowhere(db, monkeypatch)
     slot = control.next_free_reel(db)
     plan = {"kind": "reel", "due_at": slot.isoformat(), "run_id": "r", "status": "approved"}
     monkeypatch.setattr(publishable, "promised", lambda db, run_id="": [plan])
-    said = html.escape(home_page.moment(slot))
+    said, mine = html.escape(home_page.moment(slot)), html.escape(home_page.clock(slot))
     home, posting = "\n".join(home_page.posts(db)), posting_page.panel(db)[0]
     assert (
-        f"Next post: <b>{said}</b>" in home and "booked after its Undo time" in home and "No Reel is booked" not in home
+        f"Next post: <b>Place 1</b>\n{mine}" in home
+        and "booked after its Undo time" in home
+        and "No Reel is booked" not in home
     )
-    assert "Booked after the Undo time" in posting and said in posting and f"free time: <b>{said}" not in posting
+    assert "Booked after the Undo time" in posting and posting.count(said) == 1
     assert control.next_free_reel(db) > slot
     assert not [
         ln
@@ -659,3 +661,317 @@ def test_the_time_of_the_start_does_not_move_when_home_is_built_again(db, monkey
     assert f"{home_page.STARTED} {show(began, '%H:%M %Z')}" in control.startup_dashboard_card(db, began=began)[0]
     source = inspect.getsource(main)
     assert source.count("startup_dashboard_card(") == source.count("began=began)") == 2  # both ways the bot starts
+
+
+# ------------------------------------------------------------------ the independent review of 26 December
+SAME = ("It did not work", "The same words.")
+
+
+def told_again(db, key, matter=(None, None), after=60.0, before=None):
+    """Whether a message in the same words rings again, `after` seconds after the first was dismissed."""
+    first = notes.post(db, notes.NEEDS, key, *SAME, matter=matter[0])
+    notes.close(db, first["id"], notes.DISMISSED)
+    if before:
+        before()
+    return notes.post(db, notes.NEEDS, key, *SAME, matter=matter[1], now=time.time() + after)["push"]
+
+
+@pytest.mark.parametrize("key", ["worker-crash", "taps-interrupted"])
+def test_another_crash_or_lost_tap_is_told_although_its_words_are_the_same(db, key):
+    assert told_again(db, key, ("1.0", "2.0"))  # its sender names each one
+
+
+def test_a_start_you_asked_for_again_and_that_is_refused_again_is_told(db):
+    assert told_again(db, "rerender-refused", ("why", "why"))
+
+
+@pytest.mark.parametrize(
+    "key, command, args",
+    [
+        ("short:run_t", "ytshort", "{key}:x"),
+        ("undelivered:run_t", "resend", "{key}"),
+        ("fail:run_t", "postnow", "{key}:x"),
+        ("post-failed:{post}", "retrypost", "{post}"),
+        ("post-held:{post}", "movepost", "{post}"),
+        ("fact-starved:{topic}", "qrender", "{topic}"),
+        ("preflight", "rerender", "{key}"),
+    ],
+)
+def test_trying_it_again_makes_its_next_failure_news(db, key, command, args):
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_t", topic)
+    names = {
+        "key": db.run_key("run_t"),
+        "post": db.add_scheduled_post("run_t", "carousel", None, []),
+        "topic": "t:" + topic,
+    }
+    key = key.format(**{**names, "topic": topic})
+    assert not told_again(db, key)  # said again by itself: it stays dismissed
+    assert told_again(db, key, before=lambda: control._new_attempt(db, command, args.format(**names)))
+
+
+def test_every_command_passes_the_new_attempt(db, handler, monkeypatch):
+    seen = []
+    monkeypatch.setattr(control, "_new_attempt", lambda db, command, args: seen.append(command))
+    db.create_run("run_t", db.list_all_topics()[0]["id"])
+    for command in ("rerender", "resend", "postnow", "retryreel"):
+        handler(command, db.run_key("run_t"))
+    assert "resend" in seen and "rerender" in seen
+
+
+def test_a_new_attempt_of_one_post_leaves_the_others_dismissed(db):
+    assert not told_again(db, "post-failed:7", before=lambda: notes.new_attempt(db, booking="8"))
+    assert not told_again(db, "job:8", before=lambda: notes.new_attempt(db, booking="8"))  # no post: a piece of work
+
+
+def test_nothing_is_silent_for_good_and_what_goes_on_is_not_told_daily(db):
+    now = time.time()
+    item = notes.post(db, notes.NEEDS, "fact-starved:a", *SAME)
+    notes.close(db, item["id"], notes.DISMISSED)
+    days = [d for d in range(1, 9) if notes.post(db, notes.NEEDS, "fact-starved:a", *SAME, now=now + d * 86400)["push"]]
+    assert days in ([7], [8])  # said every day: silent for a week, then once
+    assert told_again(db, "short:run_x", after=26 * 3600)  # not said for a day: it has happened again
+
+
+def test_reviews_put_to_later_never_make_a_negative_count(db):
+    a_review(db, 0), a_review(db, 1)
+    with db._conn() as c:
+        c.execute("UPDATE approvals SET expires_at = NULL")
+    notice_conditions.sync(db)
+    notes.park(db, notes.open_item(db, notes.REVIEWS_KEY)["id"], 86400)
+    failed(db)
+    assert notes.need_you(db) == (1, 0) and home_page.needs(db) == "🔔 <b>1 needs you</b>: see the pinned card"
+    a_review(db, 2)
+    assert notes.need_you(db) == (2, 1)  # one that came since counts
+
+
+@pytest.mark.parametrize("fills, most", [(True, 8), (False, 4)])
+def test_the_night_takes_its_share_and_never_a_topic_on_hold(db, monkeypatch, tmp_path, fills, most):
+    daily(db)
+    sets(monkeypatch, db, ready=(0,))
+    monkeypatch.setattr(topic_intake, "filling", lambda ready: fills)
+    topics = [t for t in db.list_all_topics() if t["status"] == "queued"]
+    states = control.intakes(db, topics, assets_dir=tmp_path)
+    assert queue_page.summary(db, topics, states, {}, tmp_path)[1] == f"🌙 Tonight it works on up to {most} of them"
+    held = {t["id"]: "on hold" for t in topics[2:]}
+    assert queue_page.summary(db, topics, states, held, tmp_path) == [
+        "📋 <b>1 topic is ready</b>, 10 on hold, 1 waits: 1 for pictures",
+        "🌙 Tonight it works on one of them",
+    ]
+
+
+def places(rows, code):
+    """Where a button stands: its row from the top and from the bottom."""
+    return {
+        x for n, row in enumerate(rows) for b in row if b["callback_data"].startswith(code) for x in (n, n - len(rows))
+    }
+
+
+def test_a_second_tap_never_lands_on_make(db, handler, tmp_path):
+    starts = ("qrender", "v2.make")
+    db.set_setting("scheduler_paused", "true")
+    paused = control.dashboard_text_and_buttons(db, None, assets_dir=tmp_path)[1]
+    home = handler("cresume", "")[1]
+    assert places(home, "qrender") and not places(paused, "cresume") & places(home, starts)
+    ref = topic_ref(db.list_all_topics()[0]["id"])
+    out = handler("v2.out", ref)[1]
+    assert out[0][0]["text"] == "↩️ Put it back"
+    back = handler("v2.back", ref)[1]
+    assert places(back, "qrender") and not places(out, "v2.back") & places(back, starts)
+    topic = handler("v2.topic", ref)[1]
+    for page in (out, back):
+        assert places(topic, "v2.make") and not places(page, "v2.topic") & places(topic, starts)
+
+
+def test_a_number_of_set_aside_opens_the_topic_and_changes_nothing(db, handler):
+    topic = db.list_all_topics()[2]
+    db.record_topic_status(topic["id"], "published")
+    with db._conn() as c:
+        c.execute("UPDATE topics SET times_published = 1 WHERE id = ?", (topic["id"],))
+    row = handler("v2.aside", "")[1][0]
+    text, rows = handler(*row[0]["callback_data"].split(":", 1))
+    assert db.get_topic_by_id(topic["id"])["status"] == "published"
+    assert "went out already" in text and "↩️ Put it back" in [b["text"] for b in flat(rows)]
+    for odd in ("\u00b2", "99999999999999999999", "-3", "x"):
+        assert handler("v2.aside", odd) and handler("qpage", odd) and handler("cposts", odd) and handler("cslots", odd)
+
+
+def test_status_never_says_a_fault_and_that_there_is_none(db, monkeypatch):
+    from src import status_page
+
+    monkeypatch.setattr(control, "wrong_lines", lambda db: [])
+    assert "\n✅ All in order\n" in status_page.text(db) and "Voice and writing: no fault known" in status_page.text(db)
+    monkeypatch.setattr(control, "quota_lines", lambda q: ["🚨 <b>Voice alert:</b> no voice works."])
+    said = status_page.text(db)
+    assert "no voice works" in said and "no fault known" not in said and "All in order" not in said
+    monkeypatch.setattr(control, "quota_lines", lambda q: [])
+    failed(db, key="narrator-identity")
+    assert "no fault known" not in status_page.text(db)
+
+
+@pytest.mark.parametrize(
+    "hour", [15, 4, 5, 6]
+)  # UTC; 4 to 6: the evening before for you, past midnight for the audience
+def test_the_days_without_a_reel_are_your_days(db, live, monkeypatch, hour):
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    from src.local_time import local
+
+    now = datetime(2026, 12, 26, hour, 30, tzinfo=UTC)
+    days, none = home_page.days_without_reel(db, now)
+    assert none and [(local(d).date() - local(now).date()).days for d in days] == [1, 2, 3]
+
+
+def test_a_late_reel_is_said_as_late_and_is_still_booked(db, live):
+    book(db, 0, -1)
+    said = "\n".join(home_page.posts(db))
+    assert said.startswith("⚠️ <b>Place 1</b> has not gone out yet\nIt was due ")
+    assert "Next post" not in said and "No Reel is booked" not in said
+
+
+def test_the_next_video_while_wikipedia_asks_us_to_wait_needs_no_research(db, monkeypatch, tmp_path):
+    from src import fact_sheet
+
+    sets(monkeypatch, db, ready=(0, 1))
+    ids = [t["id"] for t in db.list_all_topics()]
+    control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
+    monkeypatch.setattr(fact_sheet, "needs_research", lambda t, deep=False: t["id"] != ids[1])
+    monkeypatch.setattr(fact_sheet, "research_hold", lambda: None)
+    assert control.next_made(db, tmp_path)[0]["id"] == ids[0]
+    monkeypatch.setattr(fact_sheet, "research_hold", lambda: datetime.now(UTC) + timedelta(hours=1))
+    assert control.next_made(db, tmp_path)[0]["id"] == ids[1]
+    monkeypatch.setattr(fact_sheet, "needs_research", lambda t, deep=False: True)
+    assert control.next_made(db, tmp_path) == (None, None)
+
+
+def test_pictures_that_wait_for_your_look_have_their_button(db, monkeypatch, tmp_path):
+    sets(monkeypatch, db, ready=(0,), APPROVE=(3,))
+    monkeypatch.setattr(
+        control,
+        "search_steps",
+        lambda topics, a=None: {
+            t["id"]: ((topic_intake.YOU if t["id"] == db.list_all_topics()[3]["id"] else topic_intake.SEARCH), None)
+            for t in topics
+        },
+    )
+    control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
+    look = {b["text"]: b["callback_data"] for b in flat(control.dashboard_text_and_buttons(db, assets_dir=tmp_path)[1])}
+    assert look["🖼 Look at Place 4"] == "v2.pics:" + topic_ref(db.list_all_topics()[3]["id"])
+    states = control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
+    held = {db.list_all_topics()[3]["id"]: "on hold"}
+    assert queue_page.look_button(db.list_all_topics(), states, held, tmp_path) is None
+
+
+def test_home_is_short_what_needs_you_and_the_next_post_first(db, live, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    daily(db)
+    sets(monkeypatch, db, ready=(0, 1))
+    a_review(db, 5)
+    for n in (6, 7, 8):
+        book(db, n, n - 5)
+    control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
+    text, _ = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    lines = [x for x in text.split("\n") if x]
+    assert lines[1] == "🎬 <b>1 review needs you</b>" and lines[2].startswith("🗓 Next post: ") and len(lines) <= 7
+    assert not any(word in text for word in ("Nothing is being made", "Tonight", "EST", "EDT"))
+
+
+def test_a_list_line_says_its_kind_and_the_list_begins_at_one(db):
+    for n, name in enumerate(("Library of Shells", "Bridge of Nine Arches", "Ice Cellar of Port Amsel", "Red Canal")):
+        notes.post(db, notes.NEEDS, f"fail:r{n}", "Production failed", "x", emoji="❌", subject=name)
+    text, rows = notes.render(db)
+    lines = notes.plain(text).split("Also waiting\n")[1].split("\n")
+    assert [x[:3] for x in lines] == ["1. ", "2. ", "3. "] and all(x.endswith(" · failed") for x in lines)
+    assert ["1", "2", "3"] in [[b["text"] for b in row] for row in rows]
+    assert all(notes.tg_len(x) <= notes.LIST_LINE for x in lines) and "of ·" not in text
+
+
+def test_one_review_says_its_deadline_once(db):
+    a_review(db, 0)
+    with db._conn() as c:
+        c.execute("UPDATE approvals SET expires_at = ?", (time.time() + 8 * 3600,))
+    notice_conditions.sync(db)
+    text = notes.plain(notes.render(db)[0])
+    assert text.count("closes ") == 1 and "Decide by" not in text
+
+
+def test_a_clip_or_an_unused_service_never_needs_you_even_when_no_other_stands_in(monkeypatch):
+    monkeypatch.setattr(provider_status, "used", lambda p: p in ("kling", "gemini-billed"))
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "gemini")
+    shut = {"kling": {}, "gemini-billed": {}, "openai": {}}
+    assert [p for p in shut if provider_status.matters(p, shut)] == ["gemini-billed"]
+
+
+@pytest.fixture
+def bench(db, monkeypatch):
+    """The bot on a stand-in chat, with its pinned card and Home drawn."""
+    import pathlib
+    import sys
+
+    monkeypatch.setattr(sys, "path", [str(pathlib.Path("docs/reviews/rc93-review-2026-12").resolve()), *sys.path])
+    from chat import Bench, Chat
+
+    from src import telegram_bot
+    from src.bot_identity import DEVELOPMENT_BOT_ID
+
+    monkeypatch.setattr(telegram_bot, "_post", telegram_bot._post)  # Bench replaces it: put back after the test
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    b = Bench(db.db_path, Chat(), DEVELOPMENT_BOT_ID)
+    b.db.set_setting("layout-migrated", "1")
+    b.bot.layout.repost.sleep = lambda s: None
+    b.bot.next_run_func = lambda: None
+    assert b.bot.layout.take() and b.bot.layout.started()
+    for _ in range(3):
+        b.bot.layout.tick(force=True)
+    b.bot.show_dashboard()
+    b.home = lambda: int(b.db.get_setting("telegram_dashboard_id"))
+    b.text = lambda: b.chat.messages[b.home()]["text"]
+    return b
+
+
+def test_a_page_opened_while_home_is_built_is_not_drawn_over(bench, monkeypatch):
+    build = bench.bot._home_again
+
+    def slow(shown):
+        built = build(shown)
+        bench.tap("qrefresh:", bench.home())  # the operator is quicker than the redraw
+        return built
+
+    monkeypatch.setattr(bench.bot, "_home_again", slow)
+    a_review(bench.db, 0)
+    bench.bot.draw_reviews_dashboard(time.time() + 100)
+    assert "<b>Queue</b>" in bench.text()
+
+
+def test_the_card_follows_a_review_within_seconds(bench, monkeypatch):
+    from src import telegram_layout
+
+    layout, now = bench.bot.layout, [time.time() + 1000]
+    monkeypatch.setattr(layout, "clock", lambda: now[0])
+    layout.tick(force=True)
+    a_review(bench.db, 0)
+    now[0] += telegram_layout.REVIEWS_SECONDS + 1  # far less than SYNC_SECONDS
+    layout.tick()
+    assert notes.open_item(bench.db, notes.REVIEWS_KEY)
+
+
+def test_resumed_leaves_when_a_pause_comes_from_elsewhere(bench):
+    bench.tap("cpause:", bench.home())
+    bench.tap("cresume:", bench.home())
+    assert "Resumed" in bench.text()
+    bench.db.set_setting("scheduler_paused", "true")
+    bench.bot.draw_reviews_dashboard()
+    assert "Resumed" not in bench.text() and "Paused." in bench.text()
+
+
+def test_a_new_review_does_not_wait_for_the_pictures_to_be_counted(bench, monkeypatch):
+    monkeypatch.setattr(control, "intakes", lambda *a, **k: None)
+    bench.bot.show_dashboard(*control.dashboard_text_and_buttons(bench.db))
+    assert control.COUNTING_POOLS in bench.text()
+    a_review(bench.db, 0)
+    bench.bot.draw_reviews_dashboard(time.time() + 100)
+    assert "1 review" in bench.text()
+
+
+def test_reviews_can_be_reached_by_buttons_when_none_waits(bench):
+    bench.tap("cstat:", bench.home())
+    assert "creviews:" in codes(bench.chat.rows(bench.home()))

@@ -1,6 +1,6 @@
 """Every page of step F in every state, as Telegram receives it, on made-up data (stage.py), dark and light.
 
-    python screens_look.py <root of the code> <out folder> [a page: home, pinned, queue, status, posting, progress]
+    python screens_look.py <root of the code> <out folder> [a page: phone, home, pinned, queue, status, posting, progress]
 """
 import json
 import pathlib
@@ -104,6 +104,7 @@ if want("queue"):
     show("queue", "Taken out", s, tap(s, "v2.out", "02_topic"))
     s.db.record_topic_status("09_topic", "failed")
     show("queue", "Set aside", s, tap(s, "v2.aside"))
+    show("queue", "One of them, by its number", s, tap(s, "v2.topic", "09_topic"))
     show("queue", "Moved to the front", s, tap(s, "v2.front", "05_topic"))
     show("queue", "An old Bump button", s, tap(s, "qbump", "05_topic"))
     s.run(1, "producing", .4)
@@ -150,7 +151,6 @@ if want("posting"):
     show("posting", "An episode: booked", s, tap(s, "cpost", s.db.run_key(r1)))
     show("posting", "An episode: held", s, tap(s, "cpost", s.db.run_key(r4)))
     show("posting", "An episode: partly out", s, tap(s, "cpost", s.db.run_key(r3)))
-    show("posting", "Earlier", s, tap(s, "cposts", "1"))
     show("posting", "The week", s, tap(s, "cslots"))
     s.db.set_setting("scheduler_paused", "true")
     show("posting", "Paused", s, tap(s, "cposts"))
@@ -217,7 +217,55 @@ if want("pinned"):
                actions=notes.upload_question(s.db.run_key(r)))
     show("pinned", "A question only you can answer", s, s.pinned())
 
+# Home on a whole phone: 390 x 844 points, text of 17 as Telegram draws it on an iPhone, its own bars around the chat
+PHONE = """body{padding:0}.g{gap:26px}.tel{width:390px;height:844px;background:#0b131c;color:#fff;position:relative;overflow:hidden;
+font:17px/22px -apple-system,"SF Pro Text","Segoe UI",sans-serif;display:flex;flex-direction:column}
+.bar{flex:none;background:#17212b;display:flex;align-items:center;padding:0 16px}.st{height:47px;font-weight:600;font-size:15px;padding-left:34px}
+.nav{height:44px;justify-content:center;font-weight:600}.pinned{height:50px;border-top:1px solid #0b131c;font-size:15px;line-height:19px}
+.pinned div{border-left:2px solid #6ab3f3;padding-left:9px}.pinned b{color:#6ab3f3}.chat{flex:1;display:flex;align-items:flex-end;padding:6px 8px;overflow:hidden}
+.inp{height:48px;color:#7d8e9e}.home{height:34px}.chat .msg{width:360px}.chat .b{padding:7px 11px 8px}.chat .b div{margin:0;white-space:pre-wrap}
+.chat .r span{font-size:16px;min-height:42px}"""
+phones = []
+
+
+def phone(title, s, message, pin):
+    paper = draw.Paper(s.chat)
+    phones.append(f'<div><p style="font:600 17px sans-serif;margin:0 0 8px;padding:14px 0 0">{title}</p><div class="tel"><div class="bar st">9:41</div>'
+                  f'<div class="bar nav">Relic &amp; Riddle</div><div class="bar pinned"><div><b>Pinned Message</b><br>{pin}</div></div>'
+                  f'<div class="chat">{paper.message(message)}</div><div class="bar inp">Message</div><div class="bar home"></div></div></div>')
+
+
+if want("phone"):
+    from src import notifications as notes
+
+    def shown(title, s):
+        pin = notes.plain(s.pinned()["text"]).split("\n")[0]   # the card first: it does the checks
+        phone(title, s, tap(s), pin)
+    s = stage()
+    s.give()
+    s.run(20)
+    for k in (1, 2, 3):
+        s.book(s.run(17 + k - 1, "scheduled", 40), days=k)
+    shown("A review waits, three days booked", s)
+    s = stage()
+    s.give(yours=0)
+    s.run(20, "approved", 3)
+    for k in (1, 2, 3):
+        s.book(s.run(16 + k - 1, "scheduled", 40), days=k)
+    shown("Nothing needs you", s)
+    s = stage()
+    s.give()
+    s.run(19)
+    s.run(20, hours=30)
+    s.book(s.run(18, "scheduled", 40), days=1)
+    s.run(17, "failed", 5, "The picture service did not answer.")
+    s.disk = (7.4, 100.0)
+    shown("The fullest: three need you, days free, low disk", s)
+
 css = draw.CSS
+if phones:
+    draw.CSS = css + PHONE
+    print(draw.sheet(phones, OUT, "phone", 1250))
 for theme, extra in (("dark", SMALL), ("light", SMALL + LIGHT)):
     draw.CSS = css + extra
     for name, groups in sheets.items():

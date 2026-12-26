@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import anniversaries, config, topic_intake
-from .telegram_ui import HOME, label
+from .telegram_ui import BUTTON_LIMIT, HOME
 
 PAGE = 8  # topics a page: two rows of numbers
 BACK = [{"text": "← Queue", "callback_data": "qrefresh:"}, HOME]
@@ -28,6 +28,11 @@ def name(topic: dict[str, Any], room: int = NAME) -> str:
     )
 
 
+def on_button(topic: dict[str, Any], room: int) -> str:
+    """A topic's name in a button, cut at a word and without dots: "Make Old Harbour now"."""
+    return name(topic, room).rstrip(".… ")
+
+
 # ------------------------------------------------------------------ the queue in two lines
 def summary(db, topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> list[str]:
     """ "3 topics ready, 57 wait: 48 for pictures, 9 for facts" and what the next night does (HTML)."""
@@ -37,32 +42,52 @@ def summary(db, topics: list[dict[str, Any]], states, holds: dict[str, str], ass
         return ["📋 The queue is empty"]
     if states is None:  # drawn again once they are counted
         return [f"📋 {len(topics)} topics in the queue · {COUNTING_POOLS}"]
-    ready = [t for t in topics if states[t["id"]].ready]
-    held = sum(t["id"] in holds for t in ready)
-    free, rest = len(ready) - held, len(topics) - len(ready)
+    held = [t for t in topics if t["id"] in holds]  # neither a run nor the night takes one
+    ready = [t for t in topics if states[t["id"]].ready and t["id"] not in holds]
+    rest = [t for t in topics if not states[t["id"]].ready and t["id"] not in holds]
+    free = len(ready)
     head = f"📋 <b>{free or 'No'} topic{' is' if free == 1 else 's are' if free else ' is'} ready</b>" + (
-        f", {held} on hold" if held else ""
+        f", {len(held)} on hold" if held else ""
     )
     if not rest:
         return [head]
-    waiting = [states[t["id"]] for t in topics if not states[t["id"]].ready]
-    steps = search_steps([t for t in topics if not states[t["id"]].ready], assets_dir)
+    waiting, steps = [states[t["id"]] for t in rest], search_steps(rest, assets_dir)
     facts = sum(s.kind == topic_intake.FACTS for s in waiting)
     dated = sum(s.kind == topic_intake.DATED for s in waiting)
     yours = sum(step[0] == topic_intake.YOU for step in steps.values())
     parts = [
-        (rest - facts - dated - yours, "for pictures"),
+        (len(rest) - facts - dated - yours, "for pictures"),
         (facts, "for facts"),
         (dated, "for their day"),
         (yours, "for your look"),
     ]
     said = ", ".join(f"{n} {what}" for n, what in parts if n)
-    return [f"{head}, {rest} wait{'s' if rest == 1 else ''}: {said}", night(db, waiting, steps, len(ready))]
+    return [f"{head}, {len(rest)} wait{'s' if len(rest) == 1 else ''}: {said}", night(db, waiting, steps, free)]
+
+
+def look_button(topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> dict[str, str] | None:
+    """The way to the pictures that wait for your look: one topic's own, or the list of those that need you."""
+    from .control import search_steps
+    from .telegram_images import topic_ref
+
+    if states is None:
+        return None
+    rest = [t for t in topics if not states[t["id"]].ready and t["id"] not in holds]
+    steps = search_steps(rest, assets_dir)
+    yours = [t for t in rest if steps[t["id"]][0] == topic_intake.YOU]
+    if not yours:
+        return None
+    if len(yours) > 1:
+        return {"text": "🖼 Pictures for your look", "callback_data": "cimages:"}
+    return {
+        "text": f"🖼 Look at {on_button(yours[0], BUTTON_LIMIT - 10)}",
+        "callback_data": f"v2.pics:{topic_ref(yours[0]['id'])}",
+    }
 
 
 def night(db, waiting: list[topic_intake.Intake], steps: dict[str, tuple[str, datetime | None]], ready: int) -> str:
-    """What the next night does about the waiting topics: at most its share, and only those it may work on by then. A
-    bot with no daily run has no night."""
+    """What the next night does about the topics it may work on: at most its share. `waiting`, `steps`, `ready`: without
+    the topics on hold, which it never sees. A bot with no daily run has no night."""
     from . import today
     from .asset_pipeline import rate_limit_hold
 
@@ -80,8 +105,8 @@ def night(db, waiting: list[topic_intake.Intake], steps: dict[str, tuple[str, da
     if not n:
         return "🌙 None of them is due tonight"
     if (held := rate_limit_hold()) and held > by - timedelta(hours=12):
-        return "🌙 Wikipedia asked us to wait, so the next night may bring nothing"
-    return f"🌙 The next night works on {'one' if n == 1 else f'up to {n}'} of them"
+        return "🌙 Wikipedia asked us to wait, so tonight may bring nothing"
+    return f"🌙 Tonight it works on {'one' if n == 1 else f'up to {n}'} of them"
 
 
 def verb(states, offer: dict[str, Any]) -> str:
@@ -191,17 +216,24 @@ def page(
         mark = "🟢 " if said_ == "ready" else ""
         first = "⬆️ " if (t.get("priority") or 0) > 0 else ""
         lines.append(f"{serial[t['id']]}. {first}{html.escape(name(t))} · {mark}{html.escape(said_)}")
+    # Make stands under the numbers, never where a tap on this page's first row (Put it back) or on another page's
+    # button was: the second half of a double tap started a run
     buttons: list[list[dict[str, str]]] = [[undo]] if undo else []
     if busy:
         buttons.append([{"text": "⏳ Show the progress", "callback_data": "cprog:"}])
-    else:
+    numbers = [
+        {"text": str(serial[t["id"]]), "callback_data": f"v2.topic:{topic_ref(t['id'])}"}
+        for t in sorted(shown[:80], key=lambda t: serial[t["id"]])  # by their number: easy to find
+    ]
+    buttons += [numbers[k : k + 4] for k in range(0, len(numbers), 4)]
+    buttons += pager("qpage:", number, pages)
+    if look := look_button(queued, states, holds, assets_dir) if not number else None:
+        buttons.append([look])
+    if not busy:
         offer, _ = render_offer(db, assets_dir) if queued and not number else (None, False)
         if offer:
             make = offer_button(offer, serial.get(offer["id"]), verb(states, offer))
             buttons.append([make if undo else {**make, "style": "primary"}])
-    numbers = [{"text": str(serial[t["id"]]), "callback_data": f"v2.topic:{topic_ref(t['id'])}"} for t in shown[:80]]
-    buttons += [numbers[k : k + 4] for k in range(0, len(numbers), 4)]
-    buttons += pager("qpage:", number, pages)
     ideas = {"text": "💡 Ideas", "callback_data": "cideas:"}
     if not queued:
         ideas["style"] = "primary"
@@ -239,9 +271,11 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             "⏳ It is being made now." if t["id"] == busy else f"It is not in the queue: {html.escape(where)}.",
         ]
         back = t["id"] in {r["id"] for r in restorable(db)}
+        if back and t.get("times_published"):
+            lines.append("A video of it went out already. Back in the queue, it gets a new one.")
         return "\n".join(lines), (
             [[{"text": "⏳ Show the progress", "callback_data": "cprog:"}]] if t["id"] == busy else []
-        ) + ([[{"text": "↩️ Put it back", "callback_data": f"v2.back:{token}"}]] if back else []) + [[pictures], BACK]
+        ) + [[pictures]] + ([[{"text": "↩️ Put it back", "callback_data": f"v2.back:{token}"}]] if back else []) + [BACK]
     states = intakes(db, [t], wait=count_wait(), assets_dir=assets_dir)
     state, hold = (states or {}).get(t["id"]), db.topic_holds().get(t["id"], "")
     lines.append("In the queue" + (" · moved to the front" if (t.get("priority") or 0) > 0 else ""))
@@ -277,13 +311,14 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     if day := anniversaries.card_line(t):
         lines.append(day)
     make = {"text": f"{verb(states, t)} it now", "callback_data": f"v2.make:{token}", "style": "primary"}
-    rows = [[make]] if can and not busy else []
-    if rows and config.documentary_enabled():
-        rows.append([{"text": "🎬 Reel + 16:9 documentary", "callback_data": f"qdoc:{token}"}])
-    rows += [[pictures]]
+    rows = [[pictures]]  # Make comes last: a second tap on this topic's number never lands on it
     if not (t.get("priority") or 0) > 0:
         rows.append([{"text": "⬆️ Move to the front", "callback_data": f"v2.front:{token}"}])
     rows.append([{"text": "🗑 Take it out", "callback_data": f"v2.out:{token}"}])
+    if can and not busy:
+        if config.documentary_enabled():
+            rows.append([{"text": "🎬 Reel + 16:9 documentary", "callback_data": f"qdoc:{token}"}])
+        rows.append([make])
     return "\n".join(lines), rows + [BACK]
 
 
@@ -353,7 +388,7 @@ def restorable(db) -> list[dict[str, Any]]:
 
 
 def aside_page(db, number: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
-    """The topics that left the queue and can go back: a number puts one back."""
+    """The topics that left the queue and can go back: a number opens the topic's page, where Put it back is."""
     from .control import STATUS_WORDS, pager, stale_topics, stale_words
     from .telegram_images import topic_ref
 
@@ -363,13 +398,16 @@ def aside_page(db, number: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
     number = max(0, min(number, pages - 1))
     shown = rows[number * PAGE : (number + 1) * PAGE]
     lines = ["📥 <b>Set aside</b>" + (f" · page {number + 1} of {pages}" if pages > 1 else "")]
-    lines += ["A number puts that topic back in the queue.", ""] if rows else ["", "Nothing is set aside."]
+    lines += ["Open one by its number to put it back.", ""] if rows else ["", "Nothing is set aside."]
     for t in shown:
         why = (
             stale_words(db, t["id"], stale[t["id"]]) if t["id"] in stale else STATUS_WORDS.get(t["status"], "taken out")
         )
         lines.append(f"{serial[t['id']]}. {html.escape(name(t))} · {html.escape(why)}")
-    numbers = [{"text": label(str(serial[t["id"]])), "callback_data": f"v2.back:{topic_ref(t['id'])}"} for t in shown]
+    numbers = [
+        {"text": str(serial[t["id"]]), "callback_data": f"v2.topic:{topic_ref(t['id'])}"}
+        for t in sorted(shown, key=lambda t: serial[t["id"]])
+    ]
     return "\n".join(lines), [numbers[k : k + 4] for k in range(0, len(numbers), 4)] + pager(
         "v2.aside:", number, pages
     ) + [[HOME]]

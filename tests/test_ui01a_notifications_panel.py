@@ -162,7 +162,7 @@ def test_the_default_keyboard_is_the_items_own_the_numbers_and_info(db):
     top = next(i for i in n.open_items(db) if i["title"] == "Needs 1")   # the newest Needs you opens
     assert [b["text"] for b in rows[0]] == ["Dismiss", "Later"]
     assert rows[0][0]["callback_data"] == f"n:{top['id']}:x"
-    assert [b["text"] for b in rows[1]] == ["2"] and rows[1][0]["callback_data"].startswith("n:")
+    assert [b["text"] for b in rows[1]] == ["1"] and rows[1][0]["callback_data"].startswith("n:")
     assert rows[2] == [{"text": "🕘 Can wait (14)", "callback_data": "np:i1"}]   # Dismiss all info is on the info page
     assert len(rows) == 3
 
@@ -170,7 +170,7 @@ def test_the_default_keyboard_is_the_items_own_the_numbers_and_info(db):
 def test_needs_you_only_has_no_info_button(db):
     post_many(db, needs=3)
     _, rows = notes().render(db, now=2_000_000.0)
-    assert [b["text"] for b in rows[-1]] == ["2", "3"]
+    assert [b["text"] for b in rows[-1]] == ["1", "2"]
 
 
 def test_an_also_waiting_line_is_its_icon_and_short_name(db):
@@ -180,7 +180,7 @@ def test_an_also_waiting_line_is_its_icon_and_short_name(db):
            "Re-render keeps the script and voiceover.\nA third line stays on the item page.",
            emoji="❌", subject="Göbekli Tepe", now=1_000_000.0)
     text, _ = n.render(db, now=1_000_060.0)
-    assert "\n2. ❌ Göbekli Tepe · failed\n" in text + "\n"   # its subject and kind (L4), one line
+    assert "\n1. ❌ Göbekli Tepe · failed\n" in text + "\n"   # its subject and kind (L4), one line
     assert "voiceover" not in text
 
 

@@ -282,7 +282,7 @@ def test_research_tap_while_research_runs_is_explained_not_failed(db, monkeypatc
     assert started == [1]
 
 
-def test_the_queues_rows_are_the_render_the_numbers_and_the_pages(db, monkeypatch):
+def test_the_queues_rows_are_the_numbers_the_pages_and_the_render(db, monkeypatch):
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 30)]
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[4])
@@ -291,7 +291,7 @@ def test_the_queues_rows_are_the_render_the_numbers_and_the_pages(db, monkeypatc
     h = make_command_handler(db, lambda: None, lambda: "")
     text, rows = h("qrefresh", "")
     data = [[b["callback_data"].partition(":")[0] for b in row] for row in rows]
-    assert data[0] == ["qrender"] and data[1] == data[2] == ["v2.topic"] * 4 and data[-1] == ["cdash"]
+    assert data[0] == data[1] == ["v2.topic"] * 4 and data[-3] == ["qrender"] and data[-1] == ["cdash"]
     text, rows = h("qpage", "2")
     data = [[b["callback_data"].partition(":")[0] for b in row] for row in rows]
     assert data[2] == ["qpage"] * 3                                      # ⏮ ◀ ▶ on one row

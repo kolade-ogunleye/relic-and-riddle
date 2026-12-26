@@ -274,7 +274,8 @@ class Bench:
 
     def named(self, text, now):
         """The carousel slots a line of text names (as the operator reads them)."""
-        return [s for s in self.slots_ahead(now) if self.ps.fmt(s) in text]
+        text = text.replace(" audience)", ")")   # an episode's page says the audience's time shorter
+        return [s for s in self.slots_ahead(now) if self.ps.fmt(s).replace(" audience)", ")") in text]
 
     def posting_line(self, db, post, out):
         """What Posting says of a carousel that waits (rc93: src/posting_page.py): its slot, or that it waits for one."""

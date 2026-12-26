@@ -11,9 +11,10 @@ that comes or leaves reaches the card within three seconds (it was up to twenty)
 
 ![The pinned card](pinned.jpg)
 
-- **Dismissed stays dismissed.** The same words, or the same matter where the sender names one, about the same run, topic or
-  post are not told again. A kind that names nothing ("the process crashed") can happen anew after six hours. A new attempt
-  of a run starts afresh, so its failure is told also in the same words.
+- **Dismissed stays dismissed, and nothing is silent for good.** The same words about the same run, topic or post are not
+  told again while they go on being said, for a week at most. What was not said for a day has happened again. Another matter
+  is news whatever its words (each crash, each lost tap), and so is what follows a new try of yours: a tap or a typed command
+  that tries a post, Short, review or start again ends the old Dismiss. A kind that names nothing can ring anew after six hours.
 - **Parked stays parked** while its matter is the same, also when a new version has other words for it. It comes back when it
   grows, asks something else, or has a deadline.
 - **A question only you can answer** (did it go out?) has no Dismiss: it would come back by itself and ring twice for one
@@ -30,27 +31,33 @@ that comes or leaves reaches the card within three seconds (it was up to twenty)
 
 ![Home](home.jpg)
 
-What is made, the one number, today's video, the next post by name and time (yours, the audience's in brackets), the coming
-three days without a Reel, the queue. On top the next useful button. Everything else moved: figures, money and the version
-under Status, Music under Status.
+![Home on a whole phone, 390 x 844](phone.jpg)
 
-- **The queue in two lines:** how many are ready (without those on hold), what the others wait for, and what the next night
-  does. The night's number is counted by the night's own rules: its share of searches, looks and fact sheets, and only the
-  topics it may work on by then. A set that was searched in the last 30 days is not promised. The test bot has no night, and
+First what needs you, then the next post by name and time (yours alone; Posting gives the audience's), then today's video, the
+queue and the next video. In the normal case it fits a phone without scrolling: 390 x 844, text of 17, under the pinned bar.
+The blue button is the next useful one. Figures, money and the version stand under Status, Reviews, History and Music too.
+
+- **Pictures that wait for your look** have their button, here and on Queue.
+- **Make stands under the pages' buttons and names its topic.** It is never where Resume, "Put it back" or a topic's number
+  was, counted from the top or from the bottom: the second half of a double tap started a run.
+- **The queue in one line:** how many are ready, what the others wait for, and those on hold apart. What the night does stands
+  on Queue, counted by the night's own rules and without the topics on hold, which it never sees. The test bot has no night, and
   says so.
+- **"No Reel yet for"** counts your days. A Reel past its time is said as late, and is still booked.
 - **Next video** names what the next run really makes: the first topic in the run's own order whose pictures are ready, never
   one that waits for a photo. A topic you moved to the front that still waits is named as what is looked at first.
 - **Home follows its facts.** It is compared with what is shown: at once when a review, a message, a step or the pause
   changed, and every minute for the rest. A page you opened is left alone.
-- "Make #7 now" becomes "Try #7 now" for a topic whose facts are not proven yet.
+- While Wikipedia asks us to wait, the next video is one that needs no research.
+- "Make" becomes "Try" for a topic whose facts are not proven yet.
 
 ## Queue
 
 ![Queue](queue.jpg)
 
-One line and one number for each topic. The number opens the topic: make it, its pictures, move it to the front, take it out
-(with "Put it back"). Topics set aside have their own page: one tap puts one back. A Bump or Drop button of rc92 opens the
-topic's page and changes nothing.
+One line and one number for each topic, the buttons in the order of the numbers. The number opens the topic: its pictures,
+move it to the front, take it out (with "Put it back"), make it. Topics set aside have their own page; a number opens the
+topic there too, and "Put it back" is on its page. A Bump or Drop button of rc92 opens the topic's page and changes nothing.
 
 ## Status, All figures, Storage
 
@@ -84,6 +91,7 @@ say it.
 | Posting: a button with each name | numbers; names only for what needs you | twelve booked episodes took two screens |
 | Posting: Move later and Cancel on the first page | on the episode's page | "Change time" of `claude/rc93-owntime` takes that place there |
 | Storage: Free 2.0 GB | no button | the plan of 24 December keeps the clean-up for later |
+| Home: Make on top | under the pages' buttons | see Home: a double tap started a run |
 | Cancel it? "The work is lost", Yes on top | "Keep it running" on top, then "Yes, cancel this run" | the work is kept; a double tap on Cancel would have cancelled |
 
 ## An upgrade and a step back
@@ -93,15 +101,15 @@ say it.
 | Drawn by | Tapped in | Buttons | Changed something | Failed | Rang at the start |
 |---|---|---|---|---|---|
 | rc92 | this tree | 36 | Pause, as it says | 0 | 0 |
-| this tree | rc92 | 50 | Pause | 0 | 0 |
-| this tree | this tree | 50 | Pause, Move to the front, Take it out, Put it back | 0 | 0 |
+| this tree | rc92 | 51 | Pause | 0 | 0 |
+| this tree | this tree | 51 | Pause, Move to the front, Take it out | 0 | 0 |
 
 A message dismissed in rc92 stays dismissed; rc92's "A backup is late" leaves the card for What happened. In rc92 the new
 buttons (`v2.`) are unknown: they do nothing and open its dashboard.
 
 ## Not proven
 
-- On a phone: how high the pages stand, and whether two lines for the queue read as one thought.
+- On a phone: how high the pages stand.
 - How long the disk lasts: known after five days of readings.
 - The bot has not run on Telegram with this code.
 

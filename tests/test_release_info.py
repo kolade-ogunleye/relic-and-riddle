@@ -104,7 +104,7 @@ def test_status_names_the_release(db, monkeypatch):
     from src import config, status_page
     monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "8837268021:test")
     monkeypatch.setattr("src.release_info.release_label", lambda root=None: "v1.0.0-rc11")
-    assert status_page.text(db).endswith("<i>LIVE bot · version v1.0.0-rc11</i>")
+    assert status_page.text(db).endswith("<i>Version v1.0.0-rc11</i>")
 
 
 def test_the_dashboard_survives_an_unreadable_release(db, monkeypatch):

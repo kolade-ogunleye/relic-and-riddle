@@ -101,8 +101,7 @@ def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
     assert shown == [f"🎬 Nazca Lines · review · run {db.run_key('run_nazca_53')} · {closes}"]
     assert fits(shown[0])
     item = notes.open_item(db, "cond:reviews")
-    assert "ancient desert lines" not in notes.plain(item["body"])
-    assert notes.plain(item["body"]).startswith("Decide by ")
+    assert item["body"] == ""   # rc93: its heading says until when; said once
 
 
 def test_a_closed_reviews_line_names_its_place_and_run_and_its_words_never_repeat_it(db, monkeypatch):

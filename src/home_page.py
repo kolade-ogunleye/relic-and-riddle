@@ -18,6 +18,7 @@ from . import config, notifications, progress_page, queue_page, today
 
 log = logging.getLogger(__name__)
 HEADING = "🏛️ <b>Relic &amp; Riddle</b>"  # the first line of Home (a note may stand above it)
+LATE = timedelta(minutes=10)  # a post this long past its time is said as late
 REEL_DAYS = 3  # the days from tomorrow on that should have their Reel
 
 
@@ -58,17 +59,31 @@ def named(db) -> list[tuple[datetime, str]]:
 
 def days_without_reel(db, now: datetime | None = None) -> tuple[list[datetime], bool]:
     """(the slot of each of the next REEL_DAYS days, from tomorrow on, that no Reel is booked for; whether no Reel is
-    booked at all). A day is the audience's, as the slots are."""
+    booked at all, a late one included). A day is yours, as the pages show it."""
     from . import post_schedule
     from .posting_view import _skipped
     from .publishable import promised
 
+    from .local_time import local
+
     now = now or datetime.now(UTC)
     booked = [p for p in db.list_scheduled_posts(("pending", "posting")) if not _skipped(db, p["run_id"])]
-    held = post_schedule.booked_reel_days(booked + promised(db))
-    first = now.astimezone(post_schedule.tz()).date()
-    days = [first + timedelta(days=n) for n in range(1, REEL_DAYS + 1)]
-    return [post_schedule.reel_time(d) for d in days if d not in held], not any(d >= first for d in held)
+    held = set()
+    for p in booked + promised(db):
+        try:
+            at = post_schedule.booking_time(p.get("due_at")) if p["kind"] == "reel" else None
+        except ValueError:  # Posting names it
+            at = None
+        if at:
+            held.add(local(at).date())
+    today_ = local(now).date()
+    # each day's Reel time, by the day you read on your own clock
+    first = now.astimezone(post_schedule.tz()).date() - timedelta(days=1)
+    slots = {
+        local(at).date(): at for n in range(REEL_DAYS + 4) if (at := post_schedule.reel_time(first + timedelta(days=n)))
+    }
+    days = [today_ + timedelta(days=n) for n in range(1, REEL_DAYS + 1)]
+    return [slots[d] for d in days if d in slots and d not in held], not held
 
 
 def _reels(db) -> str:
@@ -84,28 +99,35 @@ def _reels(db) -> str:
     return "⚠️ No Reel yet for " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0])
 
 
+def clock(when: datetime) -> str:
+    """A post's time on Home, yours alone: "Sun 27 Dec 11:00 ABT". Posting gives the audience's too."""
+    from .local_time import show
+
+    return show(when, "%a %d %b %H:%M %Z")
+
+
 def posts(db) -> list[str]:
-    """The next post, and the days ahead that have no Reel."""
+    """The next post, by name and time, and the days ahead that have no Reel."""
     from .control import runs_are_dry
 
     try:
-        found = next_out(db)
-        if not found and runs_are_dry(db) and not named(db):
+        found, soon, dry = next_out(db), named(db)[:1], runs_are_dry(db)
+        if not found and not soon and dry:
             return ["🗓 Nothing is posted from here: runs are tests"]
         lines = []
-        soon = named(db)[:1]
         if soon and not (found and (found[0] is None or found[0] <= soon[0][0])):
-            who = html.escape(db.run_name_within(soon[0][1], 30))
-            lines.append(f"🗓 Next post: <b>{html.escape(moment(soon[0][0]))}</b>\n{who} · booked after its Undo time")
+            who = html.escape(db.run_name_within(soon[0][1], 24))
+            lines.append(f"🗓 Next post: <b>{who}</b>\n{html.escape(clock(soon[0][0]))}, booked after its Undo time")
         elif found:
             at, post = found
-            who = html.escape(db.run_name_within(post["run_id"], 30))
-            lines.append(
-                f"📤 <b>{who}</b> is going out now"
-                if at is None
-                else f"🗓 Next post: <b>{html.escape(moment(at))}</b>\n{who}"
-            )
-        if not runs_are_dry(db) and (gap := _reels(db)):
+            who = html.escape(db.run_name_within(post["run_id"], 24))
+            if at is None:
+                lines.append(f"📤 <b>{who}</b> is going out now")
+            elif at < datetime.now(UTC) - LATE:
+                lines.append(f"⚠️ <b>{who}</b> has not gone out yet\nIt was due {html.escape(clock(at))}")
+            else:
+                lines.append(f"🗓 Next post: <b>{who}</b>\n{html.escape(clock(at))}")
+        if not dry and (gap := _reels(db)):
             lines.append(gap)
         return lines
     except (sqlite3.Error, ValueError, KeyError, TypeError) as e:  # an unreadable booking never costs the page
@@ -113,8 +135,8 @@ def posts(db) -> list[str]:
         return ["🗓 The bookings could not be read: open Posting"]
 
 
-def making(db, active: dict[str, Any] | None, paused: bool) -> str:
-    """The line under the heading: what is being made, or that nothing is."""
+def making(db, active: dict[str, Any] | None) -> str:
+    """What is being made, or that nothing is."""
     said = ""
     if active:
         who = html.escape(db.run_name_within(active["run_id"], 28))
@@ -123,8 +145,6 @@ def making(db, active: dict[str, Any] | None, paused: bool) -> str:
             if active.get("worker_state") == "running"
             else f"⚠️ <b>{who}</b> was being made, but nobody answers for it now"
         )
-    if paused:
-        return "⏸ <b>Paused.</b> Nothing new is made or posted" + (f"\n{said}" if said else "")
     return said or "Nothing is being made"
 
 
@@ -154,14 +174,16 @@ def next_video(db, assets_dir) -> str:
     return line + (f", unless pictures for {html.escape(queue_page.name(before))} are found first" if before else "")
 
 
-def _today(db, active, paused: bool) -> str:
+def _today(db, active, paused: bool) -> tuple[str, bool]:
+    """(today's video in a line, whether something is wrong with it); "" where another line says it already."""
     try:
         said = today.video(db)
     except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError):
-        return ""
-    if (paused and not said.ok) or (active and said.icon == "⏳"):
-        return ""  # the line above says it
-    return f"{said.icon} {said.line}"
+        return "", False
+    waits = config.TELEGRAM_CLEAN_CHAT and "waits for you" in said.line and db.count_reviews_waiting()
+    if (paused and not said.ok) or (active and said.icon == "⏳") or waits:
+        return "", False
+    return f"{said.icon} {said.line}", not said.ok
 
 
 def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
@@ -189,13 +211,19 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     mode = "" if known else run_mode_label(db)
     head = HEADING + ("" if known else " · IDENTITY UNVERIFIED" + (f" · <b>{mode}</b>" if mode else ""))
     clean = config.TELEGRAM_CLEAN_CHAT
-    blocks = [f"{head}\n{making(db, active, paused)}"]
-    if clean:
-        blocks.append("\n".join(x for x in (needs(db), _today(db, active, paused), agent_line(db)) if x))
-    else:
-        blocks += [_today(db, active, paused)] + earlier_chat_needs(db, queued, states, active)
+    # first what needs you and what goes out, then what is made and what comes after it
+    stopped, said, wrong = (
+        "⏸ <b>Paused.</b> Nothing new is made or posted" if paused else "",
+        *_today(db, active, paused),
+    )
+    blocks = ["\n".join(x for x in (head, stopped, needs(db) if clean else "", said if wrong else "") if x)]
+    if not clean:
+        blocks += earlier_chat_needs(db, queued, states, active)
     blocks.append("\n".join(posts(db)))
-    blocks.append("\n".join(queue_page.summary(db, queued, states, db.topic_holds(), assets_dir)))
+    made = making(db, active) if active else ""
+    blocks.append("\n".join(x for x in (made, "" if wrong else said, agent_line(db)) if x))
+    holds = db.topic_holds()
+    blocks.append(queue_page.summary(db, queued, states, holds, assets_dir)[0])  # the night stands on Queue
     if not paused and (line := next_video(db, assets_dir)):
         blocks[-1] += f"\n{line}"
     if low := storage.warning(db):
@@ -209,8 +237,10 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         top.append([reviews])
     if not clean:
         top += earlier_chat_buttons(db, active)
+    make: dict[str, str] | None = None
     late = rerenderable(db) if not active else None
     late = None if late and version_wait(db, late["run_id"]) else late
+    look = queue_page.look_button(queued, states, holds, assets_dir)
     if paused and not active:
         pass  # Resume is the one way on
     elif active:
@@ -225,11 +255,15 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         if offer and not (
             late and late.get("topic_id") == offer["id"]
         ):  # that one's own message offers it (2026-10-25)
-            top.append([offer_button(offer, serial, queue_page.verb(states, offer))])
-        elif not offer and states is not None and queued:
+            make = offer_button(offer, serial, queue_page.verb(states, offer))
+        elif not offer and states is not None and queued and not look:
             top.append([{"text": "🖼 Pictures for the next run", "callback_data": "cimages:"}])
         elif not queued:
             top.append([{"text": "💡 Ideas", "callback_data": "cideas:"}])
+    if look:
+        top.append([look])
+    if make and not top:
+        make["style"] = "primary"
     if top:
         top[0] = [{**b, "style": "primary"} if n == 0 else b for n, b in enumerate(top[0])]
     grid = [("🖼 Pictures", "cimages:"), ("📋 Queue", "qrefresh:"), ("🗓 Posting", "cposts:"), ("📊 Status", "cstat:")]
@@ -237,7 +271,9 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     if not paused:  # beside Help, never alone in a row: a double tap on it paused the whole channel
         last.insert(0, {"text": "⏸ Pause", "callback_data": "cpause:"})
     rows = [[{"text": t, "callback_data": c} for t, c in grid[k : k + 2]] for k in (0, 2)]
-    return "\n\n".join(b for b in blocks if b), top + rows + [last]
+    # Make stands under the pages' buttons, never where Resume or a review's button was: the second half of a double
+    # tap on those started a run
+    return "\n\n".join(b for b in blocks if b), top + rows + ([[make]] if make else []) + [last]
 
 
 def _review_button(db) -> dict[str, str] | None:

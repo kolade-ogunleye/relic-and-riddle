@@ -87,9 +87,9 @@ def _reviews(db) -> list[dict[str, Any]]:
         from .review_evidence import MADE_BEFORE_NOTE, made_before_release
         # r5: a card an earlier release wrote is named so here, as its card names it
         if len(waiting) == 1:   # its title is the item's subject already: said once (D-01)
-            body = f"Decide by {e(closes_text(first_at))}." if first_at else "It waits for you."
+            body = "" if first_at else "It waits for you."   # its heading says until when
             if made_before_release(db, first.run_id):
-                body += f"\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}."
+                body = f"{body}\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}.".strip()
         else:
             body = "\n".join(f"• {e(db.run_name_within(w.run_id, 26))}"
                              + (f" · by {show(w.closes, '%a %H:%M %Z')}" if w.closes else "")

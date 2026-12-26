@@ -1580,18 +1580,20 @@ class TelegramApprovalBot:
             revision = self._panel_revisions.get(panel, 0)
         if not content or DASHBOARD_HEADING not in content[0] or panel in getattr(self, "_missing_messages", ()):
             return False   # not home, or its message is gone: the operator's next screen replaces it (QF-206)
-        if COUNTING_POOLS in content[0]:
-            return False   # the count's end draws it (draw_counted_dashboard, QF-115)
         now = time.time() if now is None else now
         facts = (panel, self._home_facts())
         last = getattr(self, "_home_compared", None)   # (facts, when, whether what was shown agreed with them)
+        if COUNTING_POOLS in content[0] and (last[0] == facts if last else getattr(self, "_counted_retry_at", None)):
+            return False   # the count's end draws it, at its own pace (draw_counted_dashboard, QF-115); a new review
+            # does not wait for it
         pause = self.HOME_SECONDS if last and last[2] else self.REVIEWS_REDRAW_SECONDS
         if last and last[0] == facts and now - last[1] < pause:
             return False
         text, buttons = self._home_again(content[0])
         lead = content[0].find(DASHBOARD_HEADING)
-        if lead > 0:
-            text = content[0][:lead] + text
+        above, paused = content[0][:max(lead, 0)], facts[1][2]
+        if not ("Resumed" in above and paused or "Paused" in above and not paused):   # a pause since: the note is over
+            text = above + text
         if COUNTING_POOLS in text and last and last[0] == facts:
             self._home_compared = (facts, now, True)   # a picture set changed: compared again when it is counted
             return False

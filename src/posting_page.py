@@ -204,7 +204,8 @@ def _shown(needs, ahead, over) -> list[str]:
 
 
 def pages(db) -> int:
-    return 1 + -(-len(ordered(db)[2]) // PAGE)
+    over = len(ordered(db)[2])
+    return 1 + (-(-over // PAGE) if over > LATELY else 0)
 
 
 def _open(db, run_id: str, text: str) -> dict[str, str]:
@@ -212,7 +213,7 @@ def _open(db, run_id: str, text: str) -> dict[str, str]:
 
 
 def _numbers(db, runs: list[str], number: dict[str, int]) -> list[list[dict[str, str]]]:
-    row = [_open(db, r, str(number[r])) for r in runs]
+    row = [_open(db, r, str(number[r])) for r in sorted(runs, key=lambda r: number[r])]
     return [row[k : k + 5] for k in range(0, len(row), 5)]
 
 
@@ -220,7 +221,7 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
     """Each episode has one number, the same in every list and in /posts 3; one that needs you has its own button."""
     needs, ahead, over, outlook = ordered(db)
     number = {r: n for n, r in enumerate(_shown(needs, ahead, over), 1)}
-    last = 1 + -(-len(over) // PAGE)
+    last = 1 + (-(-len(over) // PAGE) if len(over) > LATELY else 0)  # Lately shows them all: no page for them
     page = max(0, min(page, last - 1))
     if page:
         shown = over[(page - 1) * PAGE : page * PAGE]
@@ -258,7 +259,7 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
     elif at := next_free_reel(db):
         lines += [
             "",
-            f"Next free time: <b>{html.escape(home_page.moment(at))}</b>. Approve a video and it gets it.",
+            f"Next free time\n<b>{html.escape(home_page.moment(at))}</b>\nApprove a video and it gets it.",
         ]
     if rest := ahead[1:]:
         lines += ["", f"<b>After that</b> ({zone_label()})"]

@@ -43,7 +43,7 @@ PHONE_COLS = 32            # visible units (tg_len) a phone line holds at the la
 LIST_LINE = 32             # an Also waiting / Info / Later line's room, its number included: it never wraps
 OPEN_LINES = 6             # phone lines the open item's body shows open; past them it folds (and pages) (grill 1)
 FOLDED_LINES = 3           # lines a folded (expandable) quote shows closed
-LIST_ROOM = 6              # other Needs-you entries one page of Also waiting lists (numbers 2..7)
+LIST_ROOM = 6              # other Needs-you entries one page of Also waiting lists
 ARROWS_PAST = 7            # ◀ ▶ under Also waiting only with more entries than this
 INFO_ROOM = 10             # lines a page of the info list holds
 CAN_WAIT = 3               # things that can wait named on the pinned card when nothing needs you
@@ -61,6 +61,8 @@ NOTE_LIMIT = 200           # why an action was not done, on the item's page
 MEMBERS_KEEP = 20          # QF-185: the earlier occurrences an aggregated (×n) item keeps, newest last
 MEMBERS_SHOWN = 600        # ... and the characters of them its page shows, folded
 PUSH_REPEAT_SECONDS = 6 * 3600   # an open item's key rings again only after this
+DISMISSED_GAP = 25 * 3600        # a dismissed message not said for this long has happened again (a daily one has not)
+DISMISSED_FOR = 7 * 24 * 3600    # and nothing stays silent longer than this, however often it is said
 UNDO_SECONDS = 30          # Dismiss all info, and a single Dismiss or Later, can be undone this long
 RETURN_SECONDS = 120       # the panel returns to its default view after this without a tap
 INFO_SECONDS = 24 * 3600   # an info item of no known kind leaves the panel this long after it was last written
@@ -205,23 +207,45 @@ def asks(item: dict[str, Any]) -> bool:
 
 
 def _stays_dismissed(row, kind, matter: str | None, sig: str, now: float) -> bool:
-    """rc93: whether a message you dismissed is only said again. The same words, or the same matter where its sender
-    names one, about the same run, topic or post; a kind that names none can happen anew, so only within
-    PUSH_REPEAT_SECONDS."""
+    """rc93: whether a message you dismissed is only said again: the same words or, where its sender names a matter,
+    that very matter (another is news, whatever the words). Never the answer to something you asked for (Kind.each). A
+    kind that names nothing ("a run crashed") can happen anew, so only within PUSH_REPEAT_SECONDS. One about a run,
+    topic or post stays dismissed while its sender goes on saying it, for DISMISSED_FOR at most; after DISMISSED_GAP of
+    silence it has happened again. A new attempt of yours ends all this at once (new_attempt)."""
     if row is None or row["state"] != DISMISSED or str(row["dedupe_key"]).startswith(CONDITION_PREFIX):
         return False
-    same = said_sig("", row["title"], row["subject"], row["body"]) == sig or (
-        matter is not None and row["matter"] == str(matter))
-    named = kind is not None and kind.key.endswith((":", "-"))
-    return same and (named or now - float(row["closed_at"] or 0) < PUSH_REPEAT_SECONDS)
+    if kind is not None and kind.each:
+        return False
+    if matter is not None:
+        if row["matter"] != str(matter):
+            return False
+    elif said_sig("", row["title"], row["subject"], row["body"]) != sig:
+        return False
+    closed = float(row["closed_at"] or 0)
+    if kind is None or not kind.key.endswith((":", "-")):
+        return now - closed < PUSH_REPEAT_SECONDS
+    return now - max(closed, float(row["checked_at"] or 0)) < DISMISSED_GAP and now - closed < DISMISSED_FOR
 
 
-def new_attempt(db, run_id: str) -> None:
-    """A run is made again: a failure of it you dismissed is over, so the next one is told, also in the same words."""
+STARTS = ("rerender-refused", "preflight", "worker-crash", "batch-failed", "research-wait", "no-video", "queue-empty",
+          "run-skipped")   # what is said of a start that made no run
+
+
+def new_attempt(db, run_id: str = "", booking: str = "", topic: str = "", start: bool = False) -> None:
+    """You (or the bot, for a run made again) try something anew: what you dismissed about that run, booking, topic or
+    start is over, so its next failure is told, also in the same words."""
+    from . import message_table as table
     ensure(db)
     with db._conn() as conn:
-        conn.executemany("UPDATE notifications SET state = ? WHERE dedupe_key = ? AND state = ?", [
-            (RESOLVED, key + run_id, DISMISSED) for key in (FAIL_PREFIX, "gate:", LATE_PREFIX)])
+        over = []
+        for row in conn.execute("SELECT id, dedupe_key, run_id FROM notifications WHERE state = ?", (DISMISSED,)):
+            key, kind = str(row["dedupe_key"]), table.find(row["dedupe_key"])
+            about = key.rpartition(":")[2]
+            if (run_id and (row["run_id"] == run_id or key.endswith(":" + run_id))) or (
+                    booking and about == booking and kind is not None and kind.page == "Posting") or (
+                    topic and about == topic) or (start and key in STARTS):
+                over.append((RESOLVED, row["id"]))
+        conn.executemany("UPDATE notifications SET state = ? WHERE id = ?", over)
 
 
 def _noted(conn, now: float, section: str, key: str, title: str, subject: str, body: str, emoji: str, payload: str,
@@ -329,6 +353,7 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             "SELECT * FROM notifications WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
         if _stays_dismissed(last, kind, named, said_sig("", title, subject, body), now):
             log.info("%s was dismissed and says nothing new: it stays dismissed.", key)
+            conn.execute("UPDATE notifications SET checked_at = ? WHERE id = ?", (now, last["id"]))   # said again now
             return {"id": last["id"], "push": False}
         if row:
             item = _row(row)
@@ -1603,6 +1628,9 @@ def _fit(room: int, whole: Sequence[str], cut: Sequence[str]) -> str:
     return text.rstrip(" ,;:·(—-")
 
 
+SMALL_WORDS = {"of", "the", "and", "in", "at", "to", "for", "on", "a", "de", "la", "&"}
+
+
 def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None) -> str:
     """One list line (Also waiting, Info, Later), its number included, within LIST_LINE visible units so it never
     wraps on a phone (grill 5). The entry's first item (a group's most urgent member) speaks for it: its subject and
@@ -1633,7 +1661,12 @@ def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None
         text = _fit(LIST_LINE - tg_len(lead), [f"{kind} · {closes}", closes], [closes])
         return html.escape(lead + text)
     if subject:
-        text = _fit(room, [f"{subject} · {kind}", subject], [subject, title])
+        # every line says its kind: a long name gives way first, never to less than two words nor ending in "of"
+        cut = words_within(subject, lambda t: tg_len(f"{t} · {kind}") <= room, least=2)
+        while cut and cut.split()[-1].casefold() in SMALL_WORDS:
+            cut = cut.rpartition(" ")[0]
+        short = [f"{cut} · {kind}"] if " " in cut else []
+        text = _fit(room, [f"{subject} · {kind}", *short, subject], [subject, title])
     else:
         text = _fit(room, [title], [title])
     return html.escape(lead + text + tail)
@@ -1824,8 +1857,12 @@ def weight(items: Sequence[dict[str, Any]]) -> int:
 def need_you(db, now: float | None = None) -> tuple[int, int]:
     """(how many things need you, how many of them are reviews), the one number of the pinned card, Home and every
     button. The reviews are counted as they stand now; the card follows within seconds (Layout.tick)."""
-    reviews = int(db.count_reviews_waiting())
-    return needs_count(db, now) - _reviews_said(db) + reviews, reviews
+    now = time.time() if now is None else now
+    waiting, item = int(db.count_reviews_waiting()), open_item(db, REVIEWS_KEY)
+    said = weight([item]) if item else 0
+    if item and is_parked(item, now, snapshot(db, [item])["slots"]):   # put to Later: only one that came since counts
+        return needs_count(db, now) + max(0, waiting - said), max(0, waiting - said)
+    return needs_count(db, now) - said + waiting, waiting
 
 
 def _reviews_said(db) -> int:
@@ -2159,7 +2196,8 @@ def _needs_view(db, st, state, item_id, now, run_key, checked):
         back = [{"text": "← Group" if alone else f"📂 All {len(entry)}", "callback_data": f"np:g{ref}"}]
         if not alone:
             rows.append(back)
-    others = [(k + 1, e) for k, e in enumerate(ents) if k != at]
+    # numbered from 1: "4 need you" over a list that began at 2 read as a miscount
+    others = list(enumerate((e for k, e in enumerate(ents) if k != at), 1))
     last = max(1, -(-len(others) // LIST_ROOM))
     page = min(max(1, int(state.get("page") or 1)), last)
     shown = others[(page - 1) * LIST_ROOM:page * LIST_ROOM]

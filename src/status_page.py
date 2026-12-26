@@ -47,6 +47,19 @@ def _voice(quota) -> list[str]:
         return []
 
 
+VOICE_AND_WRITING = ("voice-gate-off", "narrator-identity", "gemini-models")  # the messages about them
+
+
+def _writing_fault(db) -> bool:
+    """Whether a line above already tells a fault of the voice or of a service that writes."""
+    from . import notifications, provider_status
+    from .control import voice_gate_lines
+
+    if provider_status.dashboard_lines() or voice_gate_lines(db):
+        return True
+    return any(notifications.has_open(db, key) for key in VOICE_AND_WRITING)
+
+
 def _disk(db) -> str:
     from . import storage
 
@@ -75,10 +88,10 @@ def _version() -> str:
     except Exception as e:  # noqa: BLE001 - the page never fails over a version label
         log.debug("The version is not known: %s", e)
         release = None
-    who = tag(config.TELEGRAM_BOT_TOKEN).partition(" ")[2]
-    return " · ".join(
-        x for x in (f"{who} bot" if who else "Identity unverified", f"version {release}" if release else "") if x
-    )
+    # which bot this is stands in every page's first line; one that is neither says so here
+    known = bool(tag(config.TELEGRAM_BOT_TOKEN))
+    said = " · ".join(x for x in ("" if known else "identity unverified", f"version {release}" if release else "") if x)
+    return said[:1].upper() + said[1:]
 
 
 def text(db, quota=None) -> str:
@@ -86,7 +99,8 @@ def text(db, quota=None) -> str:
     from .control import agent_line, wrong_lines
     from .home_page import making
 
-    wrong = wrong_lines(db) + _voice(quota)
+    voice = _voice(quota)
+    wrong = wrong_lines(db) + voice
     if low := storage.warning(db):
         wrong.append(low)
     lines = ["📊 <b>Status</b>"]
@@ -100,18 +114,18 @@ def text(db, quota=None) -> str:
     fine = [
         today.line(db) if not today.not_in_order(db) else "",
         _accounts(db),
-        "" if wrong and any("unavailable" in w for w in wrong) else "✅ Voice and writing: no fault known",
+        "" if voice or _writing_fault(db) else "✅ Voice and writing: no fault known",
         _disk(db),
     ]
     quiet = [*provider_status.quiet_lines(), backup_health.quiet_line()]
-    lines += ["", *(x for x in fine + quiet if x)]
+    lines += ([] if wrong else [""]) + [x for x in fine + quiet if x]  # a quote stands apart by itself
     try:
         active = db.get_active_progress()
     except (sqlite3.Error, AttributeError):
         active = None
-    lines += ["", making(db, active, False)]
+    lines += ["", making(db, active)]
     lines += [x for x in (_week(db), agent_line(db)) if x]
-    lines += ["", f"<i>{html.escape(_version())}</i>"]
+    lines += ["", f"<i>{html.escape(version)}</i>"] if (version := _version()) else []
     return "\n".join(lines)
 
 
@@ -121,12 +135,12 @@ def buttons(db, way_out: dict[str, str] | None) -> list[list[dict[str, str]]]:
     return ([[{**way_out, "style": "primary"}]] if way_out else []) + [
         [_button("💽 Storage", "v2.storage:"), _button("🔗 Accounts", "caccounts:")],
         [_button("🧭 Improvements", "cimprove:"), _button("📈 Audience", "canalytics:")],
+        [_button("🎬 Reviews", "creviews:"), _button("📚 History", "chistory:")],
         [
-            _button("📚 History", "chistory:"),
             _button("🗒️ What happened", "cnotices:") if clean else _button("🔔 Alerts", "calerts:"),
+            _button("🧰 Jobs", "jobs:"),
         ],
-        [_button("🧰 Jobs", "jobs:"), _button("🎵 Music", "cmusic:")],
-        [_button("📄 All figures", "v2.figures:")],
+        [_button("🎵 Music", "cmusic:"), _button("📄 All figures", "v2.figures:")],
     ]
 
 

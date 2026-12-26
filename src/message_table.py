@@ -25,6 +25,7 @@ class Kind(NamedTuple):
     page: str = ""    # the page that shows the same fact (needed for a kind that does not ring)
     step: int = 2     # the release of the plan that changes it
     held: str = ""    # HELD: who brings it
+    each: bool = False   # each one answers something you asked for: a Dismiss of the last never silences the next
     hours: int = 24   # how long one that needs nothing stays on the pinned card; What happened keeps it 90 days
 
 
@@ -49,7 +50,7 @@ TABLE = (
     Kind("gate:", RINGS, 8, "A video did not pass its checks"),
     Kind("fact-starved:", RINGS, 8, "Too few facts, and no other topic started"),
     Kind("fact-starved-next:", WAITS, 16, "Too few facts; the next topic started", "History"),
-    Kind("rerender-refused", RINGS, 8, "The run you asked for did not start"),
+    Kind("rerender-refused", RINGS, 8, "The run you asked for did not start", each=True),
     Kind("batch-failed", RINGS, 8, "An episode of the batch failed before it began, or stopped the batch"),
     Kind("preflight", RINGS, 10, "No run could start: a check failed"),
     Kind("research-wait", RINGS, 9, "No video: Wikipedia asked us to wait"),

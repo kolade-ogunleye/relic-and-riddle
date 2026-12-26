@@ -217,7 +217,7 @@ def test_queue_and_requeue_list(db):
     db.record_topic_status("01_topic", "rejected")
     assert any(b["text"] == "📥 Set aside (1)" for row in h("qrefresh", "")[1] for b in row)
     text, rows = h("v2.aside", "")
-    assert "1. " in text and "01_topic" not in text and rows[0][0]["callback_data"] == "v2.back:01_topic"
+    assert "1. " in text and "01_topic" not in text and rows[0][0]["callback_data"] == "v2.topic:01_topic"
     assert "<b>Queue</b>" in h("requeue", "list")
 
 

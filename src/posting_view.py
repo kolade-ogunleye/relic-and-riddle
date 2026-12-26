@@ -44,9 +44,8 @@ CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not po
 NOT_CANCELLED = "⏹ Not cancelled: the Reel has started posting or has posted. Posting shows what happened."
 # The same for a carousel or card booking whose upload has begun or ended (QF-69b): {name} is POST_NAME's word
 NOT_CANCELLED_PHOTOS = "⏹ Not cancelled: its {name} upload has begun or has ended. Posting shows what happened."
-BLOCKED_NEXT = ("Trying again won't change this. Make a new version (it comes to you for review first), or cancel "
-                "the booking. Its slot is free for other episodes. Once its cause is put right (a release that fixes "
-                "it), Book again checks it and books the next free slot.")
+BLOCKED_NEXT = ("Trying again won't change this. Make a new version (you review it first), or cancel. Once its cause "
+                "is put right, Book again takes the next free time.")
 
 
 def legacy_new_version(db, run_id: str) -> bool:
@@ -725,6 +724,19 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
         buttons.append(row)
 
 
+def _made(db, run_id: str) -> str:
+    """The line under an episode's name: its headline and when it was made; the headline only where it says more."""
+    label, name = db.run_label(run_id), db.run_name(run_id)
+    title, _, at = label.rpartition(" · ")
+    plain = title.strip("\"“” ").casefold().removeprefix("the ")
+    return f"Made {at}" if at and plain == name.casefold().removeprefix("the ") else _first_upper(label)
+
+
+def _at(value: Any) -> str:
+    """A time on an episode's page, in one line of a phone: "Sun 27 Dec 11:00 ABT (12:00 EST)"."""
+    return _when(value, ahead=False).replace(" audience)", ")")
+
+
 def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     """One episode's posts in plain words: booked, slot (with how far away), posted, its own links, what went
     wrong, and the actions on it; posting now and cancelling each ask first."""
@@ -733,7 +745,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     posts = dict(_episode_bookings(db)).get(run_id, [])
     outlook = carousel_outlook(db)   # QF-73: one plan for the slot, the wait, its warning and its buttons
     plan = outlook["plan"]
-    lines = [f"<b>{e(db.run_name(run_id))}</b>", e(_first_upper(db.run_label(run_id)))]
+    lines = [f"<b>{e(db.run_name(run_id))}</b>", e(_made(db, run_id))]
     if is_paused(db):
         lines.append(PAUSED_LINE)
     why = wont_post(db, run_id, outlook) if any(p["status"] in ("pending", "waiting") for p in posts) else None
@@ -778,12 +790,12 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 buttons += spacing_buttons(p, wait)
         elif p["status"] == "waiting":
             slot = plan.get(p["id"])
-            lines.append("  Goes out: " + (e(_when(slot.isoformat())) + _own(p, outlook) if slot else
+            lines.append("  Goes out: " + (e(_at(slot.isoformat())) + _own(p, outlook) if slot else
                                        "the first carousel slot 48 h after its Reel posts (the waiting carousel whose "
                                        "deadline is earliest goes first)"))
         elif p.get("due_at") and p["status"] != "published":
             due = "Goes out" if p["status"] in ("pending", "posting") else "Was due"
-            lines.append(f"  {due}: {e(_when(p['due_at']))}" + _own(p, outlook))
+            lines.append(f"  {due}: {e(_at(p['due_at']))}" + _own(p, outlook))
         if p["kind"] == "carousel" and p["status"] == "waiting" and post_schedule.carousel_reel(db, p)[0] != "waiting":
             buttons += own_time.buttons(db, p, run_id)
             from .carousel_lazy import no_real_photo, planned
@@ -793,7 +805,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
             lines.append("  " + e(reach_line(p, plan.get(p["id"]))))
         if p["status"] == "published":
-            lines.append(f"  Went out: {e(_when(detail.get('posted_at') or p.get('updated_at')))}")
+            lines.append(f"  Went out: {e(_at(detail.get('posted_at') or p.get('updated_at')))}")
             links = _post_links(db, run_id, p["kind"])
             if links:
                 lines.append(f"  {links}")

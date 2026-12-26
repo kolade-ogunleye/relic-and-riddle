@@ -1,6 +1,7 @@
 """The release candidate's dev rehearsal (2026-12-07, c3923b13): the Telegram defects it found, each driven through the
 real dispatch (`_process_update`) with a fake Bot API that keeps ids, edits, deletions and every call. Nothing calls
 Telegram (tests/telegram_guard.py stays on)."""
+import re
 import html
 import json
 import time
@@ -248,7 +249,7 @@ def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_an
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
     label = db.run_name("run_resent")   # rc-notehead: its short name, and the run is the item's
     assert item["subject"] == label and item["run_id"] == "run_resent"
-    assert item["body"] == f"Decide by {html.escape(notice_conditions.closes_text(closes))}."
+    assert item["body"] == "" and item["due_at"] == pytest.approx(closes)    # rc93: said once, in its heading
     assert show(before + 86400, "%H:%M") not in item["body"]                 # never the placeholder's time
     notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it
     page, _ = notifications.render(db)
@@ -265,7 +266,7 @@ def test_m1_the_close_time_is_stated_as_the_card_states_it_when_the_two_zones_di
     from datetime import UTC, datetime
     from zoneinfo import ZoneInfo
 
-    from src import notice_conditions, notifications, post_schedule
+    from src import notice_conditions, notifications
     monkeypatch.setattr(config, "TIMEZONE", operator_zone)
     monkeypatch.setattr(config, "POST_TIMEZONE", audience_zone)
     real_scan = notice_conditions.current
@@ -277,13 +278,10 @@ def test_m1_the_close_time_is_stated_as_the_card_states_it_when_the_two_zones_di
     closes = float(db.get_approval("run_zones")["expires_at"])
     bot.layout.tick(force=True)
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
-    at = datetime.fromtimestamp(closes, UTC)
-    stated = post_schedule.fmt(at)                                          # the card's own formatter
-    assert item["body"] == f"Decide by {html.escape(stated)}."
-    audience = at.astimezone(ZoneInfo(audience_zone))
-    mine = at.astimezone(ZoneInfo(operator_zone))
-    assert audience.strftime("%H:%M %Z") in item["body"] and "audience" in item["body"]   # the ruled zone, labelled
-    assert mine.strftime("%H:%M %Z") in item["body"]
+    mine = datetime.fromtimestamp(closes, UTC).astimezone(ZoneInfo(operator_zone))
+    heading = notifications.plain(notifications.render(db)[0]).split("\n")[0]
+    assert item["body"] == "" and re.search(
+        f"closes ({mine:%a} )?{mine:%H:%M}", heading), heading   # rc93: your own time alone
 
 
 def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, tmp_path, monkeypatch):
@@ -322,7 +320,7 @@ def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, t
     assert closes > time.time()                                             # the delivery recorded the new window
     bot.layout.tick(force=True)
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
-    assert item["body"] == f"Decide by {html.escape(notice_conditions.closes_text(closes))}."
+    assert item["body"] == "" and item["due_at"] == pytest.approx(closes)    # rc93: said once, in its heading
 
 
 # ------------------------------------------------------------------------------------------------ D-03

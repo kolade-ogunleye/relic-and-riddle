@@ -1371,6 +1371,9 @@ def next_made(db: PipelineDatabase,
     asked = set(notifications.version_waits(db).values()) if known else set()
     rows = topic_intake.in_order([t for t in topic_intake.for_today(ranked) if not (
         t["id"] in asked and t.get("status") == "in_production")], known) if known else []
+    from .fact_sheet import needs_research, research_hold
+    if rows and research_hold():   # Wikipedia asked us to wait: the run takes one that needs no research, or waits
+        rows = [t for t in rows if not needs_research(t)]
     found = next((t for t in rows if known[t["id"]].pictures_ready), None)
     before = rows[0] if found and rows[0] is not found and (rows[0].get("priority") or 0) > 0 else None
     return found, before
@@ -1420,9 +1423,13 @@ def offer_day(offer: dict[str, Any]) -> str:
 
 
 def offer_button(offer: dict[str, Any], number: int | None, words: str) -> dict[str, str]:
-    """The one-tap Render of an offered topic; `words`: "⚡ Render" or "🎬 Make"."""
-    day, what = offer_day(offer), f"{words} #{number}" if number else words
-    return {"text": f"{what} · for {day}" if day else f"{what} now",
+    """The one-tap start of an offered topic, named; one kept for its day says the day, and its number for want of
+    room. `words`: "🎬 Make" or "🎬 Try"."""
+    from . import queue_page
+    from .telegram_ui import BUTTON_LIMIT
+    day = offer_day(offer)
+    name = queue_page.on_button(offer, BUTTON_LIMIT - len(f"{words}  now"))
+    return {"text": f"{words} #{number} · for {day}" if day and number else f"{words} {name} now",
             "callback_data": f"qrender:{topic_ref(offer['id'])}"}
 
 
@@ -3318,6 +3325,34 @@ def _what_happened(db, item: dict[str, Any]) -> tuple[str, list[list[dict[str, s
         "cnotices:")
 
 
+RUN_ATTEMPTS = {"resend", "simpub", "rerender", "promote", "postnow", "retryreel", "fbcaptions", "fbcover", "ytshort",
+                "ytthumb", "newversion", "rebook", "npqueue", "pubok", "rpok", "rpno", "shlive", "shnot", "qretry"}
+BOOKING_ATTEMPTS = {"retrypost", "carspace", "carredraw", "movepost", "v2.timeok"}
+START_ATTEMPTS = {"qrender", "qdoc", "qretry", "rerender", "newversion", "run", "runopt", "produce"}
+
+
+def _new_attempt(db: PipelineDatabase, command: str, args: str) -> None:
+    """rc93: a tap or a typed command that tries a post, a Short, a review or a start again makes its next failure news,
+    whatever was dismissed about the last one (notifications.new_attempt)."""
+    if command not in RUN_ATTEMPTS | BOOKING_ATTEMPTS | START_ATTEMPTS:
+        return
+    from . import notifications as notes
+    ref = args.strip().split(" ")[0]
+    ref = ref if ref.startswith("t:") else ref.partition(":")[0]
+    try:
+        run_id = booking = topic = ""
+        if command in BOOKING_ATTEMPTS:
+            run_id = db.resolve_run(ref[1:]) if ref[:1] == "e" else ""
+            booking = ref.removeprefix("b") if not run_id else ""
+        elif command in RUN_ATTEMPTS:
+            run_id = db.resolve_run(ref) or ""
+        elif ref:
+            topic = (numbered_topic(db.list_all_topics(), ref.removeprefix("#"))[1] or {}).get("id", "")
+        notes.new_attempt(db, run_id if db.get_run(run_id) else "", booking, topic, start=command in START_ATTEMPTS)
+    except (sqlite3.Error, ValueError, TypeError) as e:   # the attempt itself is what was asked for
+        log.warning("What was dismissed before %s was not looked up: %s", command, e)
+
+
 def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[str]],
                          trigger_run: Callable[[], str], send_photo: Optional[SendPhoto] = None,
                          assets_dir: Path = ASSETS_DIR,
@@ -3642,6 +3677,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if shown.get("item") and (notes.get(db, int(shown["item"])) or {}).get("state") != notes.OPEN:
                     notes.set_view(db)   # its view is gone with it: the panel's default view (the top entry)
             return reply
+        _new_attempt(db, command, args)
         from . import fb_text_post
         if command in fb_text_post.COMMANDS:   # a Facebook text post or photo card: its card and decisions (QF-151)
             return fb_text_post.handle(db, command, args, send_photo=send_photo)
@@ -3788,12 +3824,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if command == "v2.topic":
                 return queue_page.topic_page(db, assets_dir, args, busy_topic())
             if command == "v2.aside":
-                return queue_page.aside_page(db, int(args) if args.isdigit() else 0)
+                return queue_page.aside_page(db, int(args) if args.isdecimal() else 0)
             return queue_page.act(db, assets_dir, command, args, busy_topic())
         if command == "v2.make":   # as a typed /render of that topic: it goes to the front once it has started
             return handle("qrender", "#" + args)
         if command in ("qrefresh", "qpage"):
-            return render_queue_text_and_buttons(page=int(args) if args.isdigit() else 0)
+            return render_queue_text_and_buttons(page=int(args) if args.isdecimal() else 0)
         if command in ("bump", "drop_topic", "requeue") and len(topic_refs(args)) > 1:
             return queue_batch(command, topic_refs(args))
         if command == "bump":
@@ -4615,7 +4651,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     buttons + [[HOME]])
         if command in ("posts", "cposts"):
             _service_seen(db)   # UI-01g: "Back online" asked for this look
-            page = int(args) if args.strip().isdigit() else 0
+            page = int(args) if args.strip().isdecimal() else 0
             from . import posting_page
             text, buttons = posting_page.panel(db, page)
             pages = posting_page.pages(db)
@@ -4625,7 +4661,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return text, buttons + [[HOME]]
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
-            text, buttons = slots_screen(db, int(args) if args.strip().isdigit() else 0)
+            text, buttons = slots_screen(db, int(args) if args.strip().isdecimal() else 0)
             return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
         if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
             from . import cadence

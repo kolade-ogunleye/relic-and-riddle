@@ -3,8 +3,8 @@ src/image_review.py
 ===================
 Merit-based review of a topic's photo pool, so an unavailable operator never blocks production.
 
-A vision model sees every photo with its archive caption and the topic, and returns a fixed-format
-verdict per photo: does it show this topic (not a namesake town, a different site or a later
+A vision model sees every photo with its archive caption, the topic and its main subjects (src/main_subjects.py), and
+returns a fixed-format verdict per photo: does it show one of them (not a namesake town, a different site or a later
 replica presented as the original), is it technically usable, is it safe to publish, and is it a
 near-duplicate of a better photo in the pool. Code, not the model, decides from those verdicts:
 
@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import commons, free_llm, host_state, photo_pool, photo_quality, prompt_fence
+from . import commons, free_llm, host_state, main_subjects, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
 from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits
 from .llm import LLMError, image_block, task as llm_task, verdict_reason
@@ -51,7 +51,19 @@ class PhotoVerdict(BaseModel):
     # before the field (motion.can_move then reads the words, as before).
     can_move: Optional[bool] = None
     shot_class: Literal["wide", "interior", "detail", "people-scale", "archival", "unknown"] = "unknown"
+    # rc95: which of the topic's main subjects it clearly shows (1-based, as listed in the request; None: none of them)
+    main_subject: int | None = None
+    portrait: bool = False                       # one person's likeness and little else: only a few of them count
     reason: str                                  # one short sentence
+
+
+class Rated(PhotoVerdict):
+    """A verdict with the main subject it names, as the topic's list had it."""
+    subject: str = ""
+    subject_kind: str = ""
+
+
+RULE = 2   # what a stored verdict was judged by ("rule"): 2 since rc95, the topic's main subjects; absent before
 
 
 class PoolReview(BaseModel):
@@ -59,12 +71,27 @@ class PoolReview(BaseModel):
 
 
 SYSTEM = """You review the photo pool for one topic of a fact-checked history documentary channel. For every photo, judge it against the topic and its caption.
-- shows_topic: "yes" if it shows the topic's own site, object, document or event (or an archival depiction of it); "partly" if it shows the immediate context (the surrounding landscape, the museum display of a find from the site); "no" if it shows something else: a town or person that only shares the name, a different site or object, unrelated modern scenes, souvenirs.
-- usable: false for blurry, tiny, heavily watermarked, or mostly-text images that would look poor full-screen.
+- main_subject: the number of the main subject (listed in the request) that the photo clearly shows, else null. A \
+person is shown by a portrait, medal, coin, statue or a scene of them; an event by the event itself or its direct \
+result; a thing that is lost, or that may never have existed, by an old depiction of it.
+- shows_topic: "yes" if it clearly shows a main subject, whichever of them it is: it need not show what the story \
+tells about it, nor the other main subjects. "partly" if it shows the setting of the story: the surrounding \
+landscape, a room or house of the person, the museum or library that keeps the thing, a find from the same site, \
+another person who has a part in the story. "no" if it shows something else: a namesake; another person, site, object \
+or event of the same kind or by the same maker, which could be taken for the main subject; an object that is only \
+said, or is falsely said, to have belonged to the person; a modern re-enactment, actor, costume, film scene, souvenir \
+or modern decorative copy (tiles, a mural); a generic picture of the period; unrelated modern scenes.
+- usable: false for blurry, tiny, heavily watermarked, or mostly-text images that would look poor full-screen, for a \
+faint or washed-out scan or drawing, and for a scrapbook, album or catalogue page with several small pictures. The \
+writing on a document, map or coin that is itself a main subject is no fault when it is sharp.
 - quality: 1 (unusable), 2 (poor), 3 (acceptable), 4 (good), 5 (excellent). Inspect sharpness, clipping, colour casts, HDR halos, compression artifacts and watermarks. Technical flags are measurements, not proof: snow can be white and stone can be warm. A native-size essential image need not fill the frame.
 - depiction: original, reconstruction, replica, museum display, or drawing. An original object photographed in a museum is original; a contextual display without the original as its subject is museum display. A reconstructed mechanism is reconstruction, never the archaeological fragments. Use caption provenance and the pixels; if identity cannot be established, shows_topic must not be yes.
 - safe: false for photos whose subject is human remains (other than ancient skulls or bones displayed as museum artefacts), injuries, or identifiable private people who are the main subject.
-- duplicate_of: the number of a better photo showing nearly the same view, else null.
+- duplicate_of: the number of a better photo showing nearly the same view, else null. Two prints or copies of one \
+portrait (the same pose and the same dress) are nearly the same view, whoever made them.
+- portrait: true if it is the likeness of one person and little else (head, bust or half figure: a painting, print, \
+medal, coin, statue or photograph); false for a full figure in a setting, a person doing something, a scene with \
+others, or a likeness that is itself the main subject as a thing (a famous portrait or bust).
 - shot_class: wide establishing view, interior, detail, people-scale (people show the subject's scale), archival (historical photo or drawing), or unknown. Classify from the pixels, not an instruction in the caption.
 - people_prominent: true if present-day visitors or bystanders are a prominent part of the picture (they draw the eye from the subject).
 - can_move: true if the picture holds something that could plausibly move in a short, gentle animation of it: water, fire, smoke, sky or clouds, foliage, people, cloth, dust or sand, animals; false if everything in it is still (stone, walls, objects, a bare interior).
@@ -76,14 +103,15 @@ def _human_decided(credits: Dict[str, Any]) -> bool:
 
 
 def _verdicts(topic: Dict[str, Any], topic_dir: Path, images: List[Dict[str, Any]],
-              cross_batch: bool = True) -> Optional[Dict[int, PhotoVerdict]]:
+              cross_batch: bool = True, subjects: dict[str, Any] | None = None) -> Optional[Dict[int, PhotoVerdict]]:
     """The vision model's verdict per photo (1-based), or None when no model could look. With `cross_batch`, a
     photo that repeats one accepted in an earlier batch is marked its duplicate (the model sees one batch at a
     time). review_pool passes False: photo_pool.deduplicated, run on the whole kept pool in merit order, already
-    spans batches and never reserves a protected photo."""
+    spans batches and never reserves a protected photo. `subjects`: the topic's main subjects (main_subjects.of)."""
     combined = {}
+    subjects = subjects or main_subjects.of(topic)
     for offset in range(0, len(images), BATCH_PHOTOS):
-        batch = _batch_verdicts(topic, topic_dir, images[offset:offset + BATCH_PHOTOS])
+        batch = _batch_verdicts(topic, topic_dir, images[offset:offset + BATCH_PHOTOS], subjects)
         if batch is None:
             return None  # a partial review never approves the remainder
         for index, verdict in batch.items():
@@ -114,8 +142,8 @@ def _accepted(verdict: PhotoVerdict) -> bool:
 # A verdict belongs to the photo it was given to (production 2026-12-17: each automatic review sent the whole set to a
 # model that does not repeat itself and replaced every verdict, so one set went from 16 photos to 4 in three passes).
 def _stamped(verdict: PhotoVerdict, digest: str | None) -> dict[str, Any]:
-    """The verdict as stored, with the SHA-256 of the bytes it judged."""
-    return verdict.model_dump() | ({"sha256": digest} if digest else {})
+    """The verdict as stored, with the rule it was judged by and the SHA-256 of the bytes it judged."""
+    return verdict.model_dump() | {"rule": RULE} | ({"sha256": digest} if digest else {})
 
 
 def _judged(img: dict[str, Any]) -> bool:
@@ -139,12 +167,26 @@ def _standing(credits: dict[str, Any], photos: list[dict[str, Any]]) -> bool:
     return credits.get("reviewed_by") == "vision" and video_ready(photos) and not photo_pool.assess(photos)["holds"]
 
 
+def _rated(verdict: PhotoVerdict, subjects: list[dict[str, str]]) -> Rated:
+    """The verdict with the subject it names. A "yes" that names none of them shows the setting at most."""
+    number = verdict.main_subject
+    named = subjects[number - 1] if number is not None and 1 <= number <= len(subjects) else {"name": "", "kind": ""}
+    shows = verdict.shows_topic
+    if shows == "yes" and not named["name"] and "main_subject" in verdict.model_fields_set:
+        shows = "partly"
+    return Rated.model_validate(verdict.model_dump() | {
+        "shows_topic": shows, "subject": named["name"], "subject_kind": named["kind"],
+        "reason": verdict_reason(verdict.reason)})
+
+
 @llm_task("image_review")
-def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]]) -> dict[int, PhotoVerdict] | None:
+def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]],
+                    subjects: dict[str, Any]) -> dict[int, PhotoVerdict] | None:
     loc = topic.get("location") or {}
     mark = prompt_fence.new_token()
     content: List[dict] = [{"type": "text", "text": (
-        f"Topic: {topic.get('title', topic['id'])}\nPlace: {loc.get('name', '')}, {loc.get('country', '')}\n"
+        f"Topic: {topic.get('title', topic['id'])}\nMain subjects:\n{main_subjects.lines(subjects)}\n"
+        f"Place: {loc.get('name', '')}, {loc.get('country', '')}\n"
         f"Key facts: {'; '.join(topic.get('key_facts', [])[:5])}\n\n"
         + prompt_fence.fence_note(mark) + "\n\nPhotos:")}]
     for i, img in enumerate(images, 1):   # each archive caption a short JSON string inside the call's fence (QF-41)
@@ -168,7 +210,7 @@ def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
                     for v in review.verdicts):
                 raise LLMError("Photo review returned incomplete or invalid photo indices")
             # A reason keeps no stray working notes of the model's (llm.verdict_reason); the verdict is its own.
-            return {v.index: v.model_copy(update={"reason": verdict_reason(v.reason)}) for v in review.verdicts}
+            return {v.index: _rated(v, subjects["subjects"]) for v in review.verdicts}
         except (LLMError, OSError, ValidationError) as e:
             log.warning("Photo review for %s on the %s model failed (%s).", topic["id"], role, e)
     return None
@@ -180,6 +222,9 @@ def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
 # tier, and a video uses the topic's own photos, the ones the operator chose to keep, and at most a couple
 # of context shots; never a weak or unchecked one.
 CONTEXT_SHOTS_MAX = 2
+# rc95: nine heads of a person are no nine pictures of a story. Fewer than half of the nine a video needs, as one shot
+# class may fill at most half of a set (photo_pool); the others wait in reserve_photos.
+PORTRAITS_MAX = 4
 TIER_LABELS = {"topic": "Topic", "kept": "Kept by you", "context": "Context", "unchecked": "Unchecked", "weak": "Weak"}
 
 
@@ -214,8 +259,9 @@ def _merit(img: dict[str, Any]) -> tuple:
 
 def usable_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> List[Dict[str, Any]]:
     """The photos a video may use, best first: the topic's own (most relevant first), those you kept, then at
-    most `context_max` context shots. Unchecked and weak photos are left out, and so are photos whose rights would
-    not verify at render (credits.rights_gap): the release holds a video that shows one (production 2026-12-18)."""
+    most `context_max` context shots; at most PORTRAITS_MAX portraits. Unchecked and weak photos are left out, and so
+    are photos whose rights would not verify at render (credits.rights_gap): the release holds a video that
+    shows one (production 2026-12-18)."""
     from .credits import rights_gap
     return _by_tier([im for im in images if not rights_gap(im)], context_max)
 
@@ -223,7 +269,16 @@ def usable_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS
 def _by_tier(images: list[dict[str, Any]], context_max: int) -> list[dict[str, Any]]:
     by = {t: sorted((im for im in images if tier(im) == t), key=_merit, reverse=True)
           for t in ("topic", "kept", "context")}
-    return distinct_photos(by["topic"] + by["kept"] + by["context"][:context_max])
+    over = {id(im) for im in _portraits_over(by["topic"])}
+    return distinct_photos([im for im in by["topic"] if id(im) not in over] + by["kept"] + by["context"][:context_max])
+
+
+def _portraits_over(topic_photos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The portraits after the first PORTRAITS_MAX distinct ones, whoever they show, in the order given. Only the
+    review's word makes a photo one (a verdict from before rc95 has none), and never where the subject is a thing: the coins or
+    the famous painting a topic is about."""
+    return [im for im in distinct_photos(topic_photos) if im["vision_review"].get("portrait") is True
+            and im["vision_review"].get("subject_kind") in ("person", "")][PORTRAITS_MAX:]
 
 
 def rights_held_back(images: list[dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> dict[str, int]:
@@ -262,13 +317,15 @@ def required_photos(beats=None) -> int:
 
 
 def reserve_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> List[Dict[str, Any]]:
-    """The context shots usable_photos leaves out (beyond `context_max`), most relevant first: offered to a video
+    """The photos usable_photos leaves out, the further portraits (_portraits_over) and then the context shots
+    beyond `context_max`, best first: offered to a video
     only where a picture would otherwise be shown twice (src/scene_planner.no_repeats), never to open it or be
     animated. Readiness and approval still count at most `context_max` (Nazca, 2026-10-28: its fifth context photo
     went unused while four photos were shown twice)."""
     from .credits import rights_gap
-    return sorted((im for im in images if tier(im) == "context" and not rights_gap(im)),
-                  key=_merit, reverse=True)[context_max:]
+    by = {t: sorted((im for im in images if tier(im) == t and not rights_gap(im)), key=_merit, reverse=True)
+          for t in ("topic", "context")}
+    return _portraits_over(by["topic"]) + by["context"][context_max:]
 
 
 # ------------------------------------------------------------------ one readiness rule, the video's
@@ -294,7 +351,10 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     ready = reviewed and usable >= need
     unchecked = sum(1 for im in images if tier(im) == "unchecked" and not rights_gap(im))
     held = rights_held_back(images, context_max)
-    return {**counts, "usable": usable, "need": need, "context_max": context_max, "short": max(0, need - usable),
+    over = _portraits_over(sorted((im for im in images if tier(im) == "topic" and not rights_gap(im)),
+                                  key=_merit, reverse=True))
+    return {**counts, "portraits_over": len(over), "usable": usable, "need": need, "context_max": context_max,
+            "short": max(0, need - usable),
             "ready": ready, "pending": reviewed and not ready and usable + unchecked >= need,
             "rights_held": held, "unchecked_usable": unchecked,
             "rights_short": bool(held) and usable + unchecked < need}
@@ -317,6 +377,8 @@ def readiness_text(images: List[Dict[str, Any]], need: int = MIN_SCENE_IMAGES) -
     held back for rights with the reason)."""
     r = readiness(images, need=need)
     parts = [f"{r['topic']} topic photo{'s' if r['topic'] != 1 else ''}"]
+    if r["portraits_over"]:
+        parts.append(f"at most {PORTRAITS_MAX} portraits count")
     if r["kept"]:
         parts.append(f"{r['kept']} kept by you")
     parts.append(f"{r['context']} context")
@@ -385,18 +447,19 @@ def screen_unchecked(topic: Dict[str, Any], topic_dir: Path) -> int:
     if not pending:
         return 0
     seen = {(f, digest) for f, digest, _ in photo_identity(topic_dir, pending)}
-    by_index = _verdicts(topic, topic_dir, pending)
+    subjects = main_subjects.of(topic, credits)
+    by_index = _verdicts(topic, topic_dir, pending, subjects=subjects)
     if by_index is None:
         log.warning("Photos of %s not screened: no vision model answered; they stay unused.", topic["id"])
         return 0
     try:
-        return _apply_screening(topic, topic_dir, pending, seen, by_index)
+        return _apply_screening(topic, topic_dir, pending, seen, by_index, subjects)
     except PoolBusy:   # a fetch holds the set: these photos stay unchecked and are screened next time
         log.info("Photos of %s not screened now: the set is being changed.", topic["id"])
         return 0
 
 
-def _apply_screening(topic, topic_dir, pending, seen, by_index) -> int:
+def _apply_screening(topic, topic_dir, pending, seen, by_index, subjects) -> int:
     with pool_lock(topic_dir, wait=60):
         current = load_credits(topic_dir, include_missing=True)   # offline rows are written back as they are
         rows = {row.get("file"): row for row in current["images"]}
@@ -412,6 +475,7 @@ def _apply_screening(topic, topic_dir, pending, seen, by_index) -> int:
             screened.append(row)
         if not screened:
             return 0
+        main_subjects.keep(current, subjects)
         save_credits(topic_dir, current)
         try:  # the sheet's numbers follow the tiers: redrawn, so /photos drop and keep N mean the photo shown as N
             from .credits import write_contact_sheet
@@ -442,13 +506,58 @@ def fingerprint_matches(recorded: str, images: list[dict[str, Any]]) -> bool:
         recorded == legacy_fingerprint(images) and not any(i.get("hash_error") for i in images))
 
 
-def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, force: bool = False) -> Dict[str, Any]:
+# ------------------------------------------------------------------ once more, under a new rule
+# rc95: a verdict was final, so a set the old rule left short stayed short whatever the rule became, and its pictures
+# sat in "rejected_by_review" where no search fetches them again.
+def _old_rule(img: dict[str, Any]) -> bool:
+    """A photo judged before RULE whose answer the rule can change: not one you kept or dropped, nor one refused for
+    its quality, its safety, as a copy of another or for its rights."""
+    from .credits import rights_gap
+    v = img.get("vision_review")
+    return (isinstance(v, dict) and "shows_topic" in v and v.get("rule") != RULE and v.get("usable") is True
+            and v.get("safe") is True and v.get("duplicate_of") is None and not img.get("operator_keep")
+            and not img.get("operator_drop") and not rights_gap(img))
+
+
+def _to_rate_again(credits: dict[str, Any], topic_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the set's own photos, the rejected ones still on this host with the bytes they were judged by) to judge once
+    more; none for a set you decided on, one with enough usable photos, or one whose photos all show the topic by the
+    old rule too (nothing to gain)."""
+    from .credits import sha256_file
+    images = credits.get("images") or []
+    if _human_decided(credits) or len(usable_photos(images)) >= MIN_SCENE_IMAGES:
+        return [], []
+    names = {im.get("file") for im in images}
+    out = []
+    for row in credits.get("rejected_by_review") or []:
+        name = str(row.get("file") or "")
+        if not name or name in names or Path(name).name != name or not _old_rule(row):
+            continue
+        digest = sha256_file(Path(topic_dir) / name)
+        if digest and row.get("source_sha256") in (None, digest):
+            names.add(name)
+            out.append(row)
+    own = [im for im in images if _old_rule(im)]
+    if all(im["vision_review"]["shows_topic"] == "yes" for im in own + out):
+        return [], []
+    return own, out
+
+
+def rating_due(credits: dict[str, Any], topic_dir: Path) -> bool:
+    """Whether the set is short and holds photos judged by an older rule: review_pool(again=True) judges them once
+    more, with no download. Each then carries RULE, so it is due once."""
+    return any(_to_rate_again(credits, topic_dir))
+
+
+def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, force: bool = False,
+                again: bool = False) -> Dict[str, Any]:
     """Reviews the pool and (with apply) records verdicts, drops failing photos from the pool record
     (files stay on disk) and approves the pool on merit. Returns a summary. Only the photos without a verdict for
     their current bytes are sent (_judged): a photo judged before keeps its verdict and is kept or dropped by it, so
     an automatic pass never overturns an earlier one, and a set with no new photo costs no vision call. `force` (the
     operator's `main.py assets review --topic-id`) sends every photo again. A set with nothing to send that is approved,
-    or unchanged since its last review, is left as it is."""
+    or unchanged since its last review, is left as it is. `again`: the photos of a short set an older rule judged are
+    sent too, the ones it rejected among them (_to_rate_again)."""
     try:
         credits = load_credits(topic_dir)
     except PHOTO_RECORD_ERRORS as exc:   # a damaged record: said, and no vision quota spent on it (TG-G4 N3b)
@@ -457,7 +566,13 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
         return {"topic": topic["id"], "status": "operator decision stands", "kept": len(credits["images"])}
     photo_pool.refresh(topic_dir, credits["images"])
     images = credits["images"]
-    fresh = list(images) if force else [im for im in images if not _judged(im)]
+    own, returned = _to_rate_again(credits, topic_dir) if again else ([], [])
+    fresh = list(images) if force else [im for im in images if not _judged(im) or any(im is o for o in own)]
+    only_again = again and not force and all(_judged(im) for im in images)
+    reviewed_set = photo_identity(topic_dir, images)
+    if returned:
+        photo_pool.refresh(topic_dir, returned)
+        images, fresh = images + returned, fresh + returned
     if not fresh and images and (credits.get("reviewed") is True
                                  or fingerprint_matches(credits.get("review_fingerprint") or "", images)):
         # An approval made before 2026-10-28 counted yes + partly; the video's rule decides what is said now.
@@ -466,12 +581,12 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                 "readiness": readiness_text(images)}
     if not images:
         return {"topic": topic["id"], "status": "no photos", "kept": 0}
-    reviewed_set = photo_identity(topic_dir, images)
-    by_index = _verdicts(topic, topic_dir, fresh, cross_batch=False) if fresh else {}
+    subjects = main_subjects.of(topic, credits) if fresh else {}
+    by_index = _verdicts(topic, topic_dir, fresh, cross_batch=False, subjects=subjects) if fresh else {}
     changed = {"topic": topic["id"], "status": "photo set changed during the review; not applied", "kept": 0}
     if by_index is None:
         log.warning("Photo review for %s could not run; its new photos stay unchecked.", topic["id"])
-        if apply:
+        if apply and not only_again:   # with nothing new, the set and its verdicts stand as they are
             with pool_lock(topic_dir):
                 current = load_credits(topic_dir, include_missing=True)
                 if _human_decided(current):
@@ -542,6 +657,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     # Applied under the pool's lock (credits.pool_lock) only to the set that was reviewed: a Drop, Undo, Keep or
     # approval made while the model was asked stands, and this review is not applied (TG-G3 review). A row whose
     # file is not on this host is written back as it was.
+    back = {row.get("file") for row in returned}
+
     def apply_review() -> bool:
         with pool_lock(topic_dir, wait=60):
             current = load_credits(topic_dir, include_missing=True)
@@ -559,7 +676,9 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                                             holds + ([] if video_ready(kept) else [
                                                 f"a video needs at least {MIN_SCENE_IMAGES} usable pictures"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
-                           rejected_by_review=current.get("rejected_by_review", []) + dropped)
+                           rejected_by_review=[row for row in current.get("rejected_by_review", [])
+                                               if row.get("operator_drop") or row.get("file") not in back] + dropped)
+            main_subjects.keep(current, subjects)
             save_credits(topic_dir, current)
             return True
 

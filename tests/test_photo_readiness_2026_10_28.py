@@ -16,9 +16,9 @@ from src.config import MIN_SCENE_IMAGES
 from src.credits import approve_set, load_credits, save_credits
 
 TOPIC = {"id": "t1", "title": "Some Site", "location": {"name": "Somewhere", "country": "X"}}
-VERDICT = {"topic": {"shows_topic": "yes", "usable": True, "safe": True},
-           "context": {"shows_topic": "partly", "usable": True, "safe": True},
-           "weak": {"shows_topic": "no", "usable": True, "safe": True}}
+VERDICT = {"topic": {"shows_topic": "yes", "usable": True, "safe": True, "rule": 2},
+           "context": {"shows_topic": "partly", "usable": True, "safe": True, "rule": 2},
+           "weak": {"shows_topic": "no", "usable": True, "safe": True, "rule": 2}}
 
 
 def _real_pipeline():

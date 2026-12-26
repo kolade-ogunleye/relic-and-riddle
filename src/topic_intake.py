@@ -390,16 +390,17 @@ def filling(ready: int) -> bool:
 def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None,
                       now: datetime | None = None, fill: bool = False) -> list[str]:
     """The nightly pass for waiting topics, in one line, never two at once: sets that only lack a review get it (no
-    model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, others
-    each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics (`fill`: few
-    topics are ready, so FILL_REVIEWS and FILL_SEARCHES); none starts
+    model is asked about a photo already judged, except once more after the rule changed (image_review.rating_due); at
+    most REVIEWS_PER_NIGHT sets have ones to judge, others each night), then pictures are looked for
+    (due_for_search) for at most SEARCHES_PER_NIGHT topics (`fill`: few topics are ready, so FILL_REVIEWS and
+    FILL_SEARCHES); none starts
     while Wikimedia asks for a pause or when it could not end before the daily run; while its search is too busy only
     topics whose own categories can be listed (asset_pipeline.listing_due, rc94) are looked for. A set you decided on
     is left to you (but see due_for_search). One topic that fails is logged and the night goes on.
     Returns the ids of the topics worked on."""
     from . import asset_pipeline as ap
     from . import config
-    from .image_review import review_pool
+    from .image_review import rating_due, review_pool
     folder = Path(assets_dir or ap.ASSETS_DIR)
     review_seconds = ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO
     search_seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + review_seconds)
@@ -408,8 +409,17 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     judged, unchecked = [], []
     for t in topics:
         seen = pictures(t["id"], assets_dir)
-        if seen.kind == APPROVE and _record(t["id"], assets_dir).get("reviewed_by") != "operator":
+        if seen.kind not in (APPROVE, SHORT, RIGHTS, UNMEASURED):
+            continue
+        try:
+            credits = _record(t["id"], assets_dir)
+        except Exception as e:  # noqa: BLE001 - its record changed since it was judged; the next night reads it again
+            log.warning("The picture record of %s cannot be read: %s", t["id"], e)
+            continue
+        if seen.kind == APPROVE and credits.get("reviewed_by") != "operator":
             (judged if seen.have >= seen.need else unchecked).append(t)
+        elif rating_due(credits, folder / t["id"]):   # never a set you decided on
+            unchecked.append(t)
     if unchecked:   # sets whose review keeps failing take turns: none stands before the others every night
         turn = (now or datetime.now(UTC)).toordinal() * reviews % len(unchecked)
         unchecked = (unchecked[turn:] + unchecked[:turn])[:reviews]
@@ -417,7 +427,7 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
             unchecked = []
     for t in judged + unchecked:
         try:
-            log.info("Waiting topic %s: %s.", t["id"], review_pool(t, folder / t["id"])["status"])
+            log.info("Waiting topic %s: %s.", t["id"], review_pool(t, folder / t["id"], again=True)["status"])
             worked.append(t["id"])
         except Exception as e:  # noqa: BLE001 - one set's failure never ends the night
             log.warning("Waiting topic %s: its review failed: %s", t["id"], e)

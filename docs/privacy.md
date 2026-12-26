@@ -74,7 +74,7 @@ to the unpaid tier at all is the operator's decision; this section records what 
 
 | What is sent | To whom, on which key | When | Code |
 |---|---|---|---|
-| Pool review: every photo of a topic's pool, whole, at 768 px, as fetched, with its archive caption (which can name the photographer) | The model chain, full chain | Whenever a topic's photos are fetched or reviewed again; no setting turns it off | `src/image_review.py:115-135` |
+| Pool review: every photo of a topic's pool, whole, at 768 px, as fetched, with its archive caption (which can name the photographer); before it, once per topic, the topic's title, question and key facts | The model chain, full chain | Whenever a topic's photos are fetched or reviewed again; no setting turns it off | `src/image_review.py:115-135` |
 | Picture check: a photo fetched for one line, a reference photo, or a crop, at 512 px or more, with the search words or the narration line | Unpaid key, then the billed key; Claude with `CLAUDE_FALLBACK=true` | `PICTURE_VISION_CHECK=true` (the default) | `src/beat_images.py:143-178` |
 | Crop choice: a strip of lettered crops of one photo at 1024 px, with the narration line | Unpaid key, then the billed key | `PICTURE_VISION_CHECK=true` | `src/beat_images.py:411-429`, from `src/parallax.py:160` |
 | Feature locator: a whole photo at 1024 px, with the feature's name and the line | Unpaid key, then the billed key | When a line names a feature a detail crop could show | `src/picture_coverage.py:181-191` |

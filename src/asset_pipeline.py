@@ -613,7 +613,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     so the run-start cost is at most one bounded refill per refresh period. A pool still short after a search within
     the period gets one search per call, not PHOTO_POOL_FETCH_PASSES, and none within PHOTO_POOL_RETRY_HOURS of a
     search that added nothing (searched_empty_recently). A human decision is never refetched, except by the nightly
-    pass where only the share-alike rule left the set you approved short (`yours` below).
+    pass where only the share-alike rule left the set you approved short (`yours` below). A short set an older rule of
+    the review judged is first judged once more (rc95, image_review.rating_due).
 
     doc-adaptive: the nightly refresh of the night's documentary candidate (`documentary`, documentary_refresh_pick:
     one a night) also aims at the usable photos its documentary needs at DOC_TARGET_MINUTES
@@ -627,6 +628,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     from . import config
     from .image_review import (
         MAX_PHOTOS,
+        rating_due,
         readiness,
         required_photos,
         review_pool,
@@ -687,6 +689,13 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     if credits.get("reviewed_by") == "operator" and not yours:
         log.info("Photo pool for %s: %s.", tid, not_ready_reason(tid, assets_dir))
         return pool_ready(tid, assets_dir)  # the operator held, rejected or approved it; that decision stands
+    # rc95: a short set judged by an older rule is judged once more before anything is downloaded, whenever it was last
+    # searched; a run that is choosing its topic does so only within its listing time.
+    if rating_due(credits, folder) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
+        log.info("Photo pool for %s, rated again: %s.", tid, review_pool(topic, folder, again=True)["status"])
+        credits = _load_pool(folder)
+        if settled():
+            return True
     # Extra passes only when no search is recorded within the refresh period; a pool searched in the period gets
     # one search per call, as before QF-58 (a not-ready pool is called at each run start it ranks ahead and nightly).
     reel_passes = 1 if fetched_recently(credits) else config.PHOTO_POOL_FETCH_PASSES

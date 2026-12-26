@@ -5429,6 +5429,21 @@ class PipelineCoordinator:
             log.warning("A still over the hold limit could not be repaired (%s); the plan is kept.", e)
             return (*same, [{"beat": None, "seconds": None, "reason": f"the repair itself failed ({e})"}])
 
+    def _gap_pictures(self, beats, gaps, topic, run_dir, beat_credits, where, origin, notes):
+        """(credits, the re-plan's feedback) of the photos a search finds for the beats `gaps` (the video's numbers):
+        prepared stills, each filed under the first of the narration's beats its own carried. ([], "") when none."""
+        from src.scene_planner import original_beats
+        paths, found = beat_images.source_gaps(beats, gaps, topic, run_dir / "beat_images",
+                                               seen={c.get("title") for c in beat_credits}, notes=notes)
+        lines_of = original_beats([c["beat"] for c in found], where, origin)
+        for cred, path in zip(found, paths, strict=False):
+            cred["upscaled"] = str(prepared_still(path))
+            cred["beat"] = (lines_of.get(cred["beat"]) or [cred["beat"]])[0]
+        if not found:
+            return [], ""
+        return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
+                       + ": use them where they show what is said.")
+
     def _settle_repeats(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words, pool,
                         judged=None, line_beat=None):
         """_hold_short_pool's result after scene_planner.settle_repeats: a Reel photo still shown twice, which the plan
@@ -5437,7 +5452,7 @@ class PipelineCoordinator:
         same = (beats, scenes, durations, fit_report, held, where)
         try:
             from src.config import OUTPUT_DIR
-            from src.scene_planner import picture_id, settle_repeats
+            from src.scene_planner import picture_id, reel_photo_coverage, settle_repeats
             from src.typography import is_video
             found = {p: where[b - 1] + 1 for p, b in (line_beat or {}).items()
                      if isinstance(b, int) and 0 < b <= len(where)}
@@ -5450,10 +5465,9 @@ class PipelineCoordinator:
                 return same
             merged = {moved[b - 1] + 1 for b in held.get("merged") or []} | {moved[k] + 1 for k in joined}
             stills = [picture_id(p) for p in shown if not is_video(Path(p))]
+            again = reel_photo_coverage(shown, seconds)["repeats"]   # as the gate counts them: a crop repeats nothing
             held = {**held, "merged": sorted(merged), "distinct": len(set(stills)), "still_beats": len(stills),
-                    "repeats": [{"beat": k + 1, "first": [picture_id(s) for s in shown].index(picture_id(p)) + 1,
-                                 "picture": Path(p).name} for k, p in enumerate(shown) if not is_video(Path(p))
-                                and picture_id(p) in [picture_id(s) for s in shown[:k]]],
+                    "repeats": [{**r, "picture": Path(shown[r["beat"] - 1]).name} for r in again],
                     "joined": [i for i, w in enumerate(where) if w in joined]}
             return after, shown, seconds, fit, held, [moved[w] for w in where]
         except JobCancelled:
@@ -5708,6 +5722,7 @@ class PipelineCoordinator:
         planned: List[Path] = []   # the plan the repair pass judges
         durations: List[float] = []
         pinned_beats: Dict[int, Path] = {}
+        gate_searched = False   # the one search for new photos before the plan gate refuses a run (rc93)
         # rc92: each rendered round's beats (picture, tier, flagged), so the next keeps a lower-tier picture the check
         # passed and leaves a rung a line failed on twice (picture_coverage.repair_round)
         repair_rounds: list[list[dict[str, Any]]] = []
@@ -5868,6 +5883,28 @@ class PipelineCoordinator:
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
+                refused_beats = sorted({r["beat"] for r in coverage_gate.get("repeats") or []}
+                                       | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")})
+                if (not coverage_gate["ok"] and refused_beats and attempt < 3 and not pending and not gate_searched
+                        and plan_notes != STORYBOARD_NOTES):
+                    # rc93: the search the video check would have sent these lines to, once a run, before the plan is
+                    # refused: what it finds goes into the next pass's plan. This pass renders nothing, so no render
+                    # is added; nothing found: refused as before.
+                    gate_searched = True
+                    gap_credits, said = self._gap_pictures(
+                        beats, refused_beats, topic, run_dir, beat_credits, where, origin,
+                        "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats))
+                    if gap_credits:
+                        beat_credits += gap_credits
+                        candidates += [Path(c["upscaled"]) for c in gap_credits]
+                        feedback = "\n".join(f for f in (feedback, said) if f)
+                        payload["graphic_beats"] = [r for r in payload["graphic_beats"] if r.get("attempt") != attempt]
+                        payload.setdefault("self_healing_actions", []).append(
+                            {"attempt": attempt, "not_rendered": coverage_gate["problems"],
+                             "new_pictures": [c.get("title") for c in gap_credits]})
+                        log.info("The plan would be refused (%s); planning again with %d new picture(s), nothing "
+                                 "rendered.", "; ".join(coverage_gate["problems"]), len(gap_credits))
+                        continue
                 if not coverage_gate["ok"]:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     from src.scene_planner import coverage_refusal
@@ -6155,23 +6192,15 @@ class PipelineCoordinator:
             gaps = beat_images.mismatched_beats(fix_qa)
             # The re-plan works on the narration's own beats: the findings' beat numbers (the video's) are said in
             # those, and the photos found for a beat are filed under the first line it carried.
-            from src.scene_planner import original_beats, renumber_feedback, withdrawals
+            from src.scene_planner import renumber_feedback, withdrawals
             feedback = renumber_feedback(feedback, where, origin)
             if gaps:
-                gap_paths, gap_credits = beat_images.source_gaps(
-                    beats, gaps, topic, run_dir / "beat_images", seen={c.get("title") for c in beat_credits},
-                    notes=beat_images.picture_issues(fix_qa))
-                for cred, path in zip(gap_credits, gap_paths):
-                    cred["upscaled"] = str(prepared_still(path))
-                lines_of = original_beats([c["beat"] for c in gap_credits], where, origin)
-                for cred in gap_credits:
-                    cred["beat"] = (lines_of.get(cred["beat"]) or [cred["beat"]])[0]
+                gap_credits, said = self._gap_pictures(beats, gaps, topic, run_dir, beat_credits, where, origin,
+                                                       beat_images.picture_issues(fix_qa))
                 if gap_credits:
                     beat_credits += gap_credits
                     candidates += [Path(c["upscaled"]) for c in gap_credits]
-                    found_for = sorted({c["beat"] for c in gap_credits})
-                    feedback += ("\nNew pictures were found for beat(s) " + ", ".join(map(str, found_for))
-                                 + ": use them where they show what is said.")
+                    feedback += "\n" + said
                     payload["self_healing_actions"][-1]["new_pictures"] = [c.get("title") for c in gap_credits]
             # A picture the check found wrong for its line is not offered again: told only "beat 5 shows a
             # car", the re-plan moved the car to beat 6 (Nazca, 2026-10-25). Never for a finding that a picture
@@ -6195,10 +6224,8 @@ class PipelineCoordinator:
                 log.info("Video check flagged %d beat(s) it passed unchanged in the last round: %s", len(again),
                          ", ".join(f"beat {r['beat']} ({r['picture']})" for r in again))
             if planned:
-                # the narration's beat each of the video's is planned on: of lines held over one picture, the first
-                # that had it (rc93: a pin on the video's own number locked the picture onto another line)
-                said_by = [next((i for i, w in enumerate(where) if w == j and i not in (held.get("joined") or [])),
-                                None) for j in origin]
+                from src.scene_planner import planned_on
+                said_by = planned_on(where, origin, held.get("joined"))
                 pinned_beats = {
                     said_by[k]: planned[k]   # a split hold pins its kept part, on the beat the plan has
                     for k in range(len(planned))

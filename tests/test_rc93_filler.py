@@ -209,18 +209,18 @@ def test_a_beat_s_words_go_to_one_neighbour_or_are_shared_within_the_hold_limit(
     pool = photos(tmp_path / "topic", 4)
     lines = ["One two three four.", "Five six seven eight.", "Nine ten. Eleven twelve.", "The end is here."]
     beats, words = timed(lines, [4.0, 3.0, 2.8, 4.0])
-    ways = scene_planner._join_beats(2, beats, pool, [4.0, 3.0, 2.8, 4.0], words, lambda j: 1 <= j < 4)
+    ways = scene_planner._join_beats(2, beats, pool, [4.0, 3.0, 2.8, 4.0], words, {1, 3})
     b, s, d, over = ways[0]                                                  # 5.8 s over beat 2: whole
     assert (s, over) == ([pool[0], pool[1], pool[3]], 1) and d == pytest.approx([4.0, 5.8, 4.0])
     assert b[1]["text"] == f"{lines[1]} {lines[2]}" and b[1]["word_span"] == [4, 12]
     beats, words = timed(lines, [4.0, 4.4, 2.8, 4.5])
-    ways = scene_planner._join_beats(2, beats, pool, [4.0, 4.4, 2.8, 4.5], words, lambda j: 1 <= j < 4)
+    ways = scene_planner._join_beats(2, beats, pool, [4.0, 4.4, 2.8, 4.5], words, {1, 3})
     b, s, d, over = ways[0]                                                  # neither can take 2.8 s; each half
     assert s == [pool[0], pool[1], pool[3]] and d == pytest.approx([4.0, 5.8, 5.9])
     assert [x["text"] for x in b[1:]] == ["Five six seven eight. Nine ten.", "Eleven twelve. The end is here."]
     assert scene_planner.late_cuts(b, d, words) == [] and b[2]["start"] == pytest.approx(b[1]["end"])
     beats, words = timed(lines, [4.0, 5.0, 4.5, 5.0])
-    assert scene_planner._join_beats(2, beats, pool, [4.0, 5.0, 4.5, 5.0], words, lambda j: 1 <= j < 4) == []
+    assert scene_planner._join_beats(2, beats, pool, [4.0, 5.0, 4.5, 5.0], words, {1, 3}) == []
 
 
 # ------------------------------------------------------------------ a topic that is one room (production)
@@ -266,8 +266,39 @@ def test_a_part_of_another_building_is_never_the_room(line, names):
     assert scene_planner._line_names_a_part("Its walls fell.", "A hillside monastery")    # a site: as before
 
 
+@pytest.mark.parametrize("line", [
+    "They stood against the walls of Königsberg Castle.", "The panels hung on the walls of the castle.",
+    "It hid behind the ceiling of a bunker.", "The walls of Königsberg fell.", "Königsberg's thick walls fell.",
+    "They leaned on the walls inside the old depot.", "The castle, its walls blackened, burned down.",
+    "The castle lost its walls.", "Thick walls protected the castle.", "The castle’s panels burned.",
+    "They scraped walls belonging to the castle.", "The hall of the castle burned.", "The room of the castle burned.",
+    "Its amber panels in Königsberg Castle were lost."])
+def test_a_part_of_another_building_in_any_word_order_bars_the_room(tmp_path, line):
+    pool = make_set(tmp_path / "topic", [("Hero.jpg", "Hero.", "yes", True),
+                                         ("Room.jpg", "Clear view of the reconstructed Amber Room.", "yes", True)])
+    assert scene_planner._line_names_a_part(line, ROOM_TOPIC)
+    assert scene_planner._stand_in(1, line, [pool[0], pool[0]], pool[1:], [], pc.NAMED_SUBJECT, None,
+                                   ROOM_TOPIC) is None
+
+
+@pytest.mark.parametrize("line", [
+    "Its amber panels were crated in Königsberg Castle until the bombing.", "Walls of gold lit it.",
+    "Curators hid the fragile walls behind plain paper, but troops shipped them to Königsberg Castle.",
+    "The room was shipped to the castle.", "They saved the panels of the room."])
+def test_the_room_s_own_fittings_and_fate_stay_its_own(line):
+    assert not scene_planner._line_names_a_part(line, ROOM_TOPIC)
+
+
+@pytest.mark.parametrize("title, room", [
+    ("The Looted Amber Room of Catherine Palace", True), ("The Hypostyle Hall of Karnak", False),
+    ("The Hidden Chamber of the Great Pyramid", False), ("The Painted Chapel", False),
+    ("The Cabinet War Rooms", False)])
+def test_only_a_title_that_says_room_is_one_room(title, room):
+    assert scene_planner._is_one_room(title) is room
+
+
 def test_no_palace_front_passes_for_the_castle_a_line_names(tmp_path):
-    records = [("Hero.jpg", "Hero."), ("Palace from the park.jpg", "Exterior view of the palace from the park.")]
+    records = [("Hero.jpg", "Hero."), ("Amber Room.jpg", "Exterior view from the park.")]
     pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in records])
     why: dict = {}
     for visual in (pc.NAMED_SUBJECT, pc.ABSTRACT):
@@ -298,7 +329,8 @@ def test_with_only_details_left_a_checked_region_of_the_general_view_fills_the_b
     assert seen.crops == [pool[0].name] and joined == [] and where == list(range(9))
     assert pc.is_detail_crop(scenes[2]) and source(scenes[2]) == pool[0].name
     rows = pc.coverage(b, scenes, after)
-    assert (rows[2]["tier"], rows[2]["cascade"]) == (pc.DETAIL_CROP, True) and rows[5]["tier"] == pc.HELD
+    assert rows[2]["tier"] == pc.STAND_IN and rows[5]["tier"] == pc.HELD      # graded as a declared general view
+    assert rows[2]["stand_in_names"] == scene_planner.line_names(WALLS, ROOM_TOPIC)
     left = scene_planner.reel_photo_coverage(scenes, d)
     assert [r["beat"] for r in left["repeats"]] == [6]
     message = scene_planner.coverage_refusal(left, after, {"short": False})
@@ -306,23 +338,240 @@ def test_with_only_details_left_a_checked_region_of_the_general_view_fills_the_b
     assert WALLS[:30] not in message and "Re-render keeps the script" in message
 
 
-@pytest.mark.parametrize("looks", [{"bad": {"01_commons.jpg"}}, {"down": True}])
-def test_no_crop_without_a_passing_look_then_the_words_go_to_the_pictures_beside_it(tmp_path, monkeypatch, looks):
-    pool, beats, words, out, fit, _ = room_run(tmp_path, monkeypatch, range(9), bare=[WALLS], records=DETAILS)
-    seconds = [4.6, 3.6, 3.8, 3.8, *LENGTHS[4:]]
-    beats, words = timed(LINES, seconds)
-    beats[2]["visual"] = pc.NAMED_SUBJECT
-    Looks(monkeypatch, unshown={WALLS}, **looks)
-    out = [*out[:8], film(tmp_path)]
-    fit["held"] = [r for r in fit["held"] if r["beat"] == 3]
-    b, scenes, d, where, after, joined = settle(tmp_path, beats, words, out, fit, pool, seconds)
-    assert joined == [2] and len(scenes) == 8 and scene_planner.reel_photo_coverage(scenes, d)["ok"]
-    assert not any(pc.is_detail_crop(p) for p in scenes) and max(d) <= config.REEL_PHOTO_HOLD_MAX
-    assert " ".join(x["text"] for x in b) == " ".join(LINES) and where[3:] == list(range(2, 8))
-    assert after["fits"] == [2, 3, 4, 5, 6, 7, 8]                            # the new numbering
-    [row] = after["unshown"]
-    assert row["fallback"] == "beside" and row["beat"] == where[2] + 1 and "hold_refused" not in row
-    assert "beside it" in scene_planner.fit_note(after) and "beside it" in scene_planner.fit_findings(after)[0]
+BESIDE = ["The opening.", "It healed well.", "Nobody knew why.", "It holds fast.", "It lasts long."]
+
+
+def beside(tmp_path, monkeypatch, *, lines=BESIDE, seconds=(4.0, 3.0, 2.8, 5.5, 4.0), records=None, fit=None,
+           plan=(0, 1, 0, None, 2), judged=None, visual=pc.ABSTRACT, subject=SUBJECT, words=True, **looks):
+    """settle_repeats on a five-beat Reel whose beat 3 shows the opening again (beat 4: a film clip). No unused photo
+    is left and no crop passes unless `looks` says so, so only the photo beside it (beat 2) could carry the line."""
+    pool = make_set(tmp_path / "topic", records or [(f"Mortar {i}.jpg", "Exterior view of the mortar works.", "yes",
+                                                     True) for i in range(3)], size=(120, 90))
+    beats, spoken = timed(list(lines), list(seconds))
+    beats[2]["visual"] = visual
+    clip = film(tmp_path)
+    scenes = [clip if i is None else pool[i] for i in plan]
+    fit = {"fits": [2, 5], "stopped": "", "unshown": [
+        {"beat": 3, "line": lines[2], "picture": "p", "reason": "r", "fallback": "held", "hold_refused": "thin"}],
+        **(fit or {})}
+    seen = Looks(monkeypatch, **{"bad": {p.name for p in pool}, **looks})
+    got = scene_planner.settle_repeats(beats, scenes, list(seconds), fit, spoken if words else [], pool, [], subject,
+                                       work_dir=tmp_path / "run", judged=judged)
+    return pool, got, seen
+
+
+@pytest.mark.parametrize("looks", [{}, {"down": True}])
+def test_with_no_crop_passing_the_words_go_to_the_photo_beside_it(tmp_path, monkeypatch, looks):
+    pool, (b, scenes, d, where, fit, joined), _ = beside(tmp_path, monkeypatch, **looks)
+    assert joined == [2] and where == [0, 1, 1, 2, 3] and scenes[:2] == pool[:2] and len(scenes) == 4
+    assert d[1] == pytest.approx(5.8) and scene_planner.reel_photo_coverage(scenes, d)["ok"]
+    assert " ".join(x["text"] for x in b) == " ".join(BESIDE) and fit["fits"] == [2, 4]      # the new numbering
+    [row] = fit["unshown"]
+    assert row["fallback"] == "beside" and row["beat"] == 2 and "hold_refused" not in row
+    assert "beside it" in scene_planner.fit_note(fit) and "beside it" in scene_planner.fit_findings(fit)[0]
+
+
+def test_a_finding_on_a_joined_beat_keeps_its_severity(tmp_path, monkeypatch):
+    """The review's a2 and a3: a named line said over a stand-in or a same-kind photo took that picture's row along,
+    and a major finding about the thing it names became a note. No such photo carries the line now, and the one that
+    may (judged for its own line) has no row that turns a finding into a warning."""
+    from src.video_qa import coverage_severity
+    line = "It was shipped to Kronberg Castle."
+    lines = [*BESIDE[:2], line, *BESIDE[3:]]
+    for i, tier in enumerate((pc.STAND_IN, pc.SAME_KIND, pc.DETAIL_CROP)):
+        low = {"fits": [5], "tiers": [{"beat": 2, "tier": tier, "to": "02_commons.jpg", "cascade": True}]}
+        _p, got, _ = beside(tmp_path / str(i), monkeypatch, lines=lines, fit=low, visual=pc.NAMED_SUBJECT)
+        assert got[5] == [] and scene_planner.reel_photo_coverage(got[1], got[2])["repeats"]
+    _p, (b, scenes, _d, _w, fit, joined), _ = beside(tmp_path / "ok", monkeypatch, lines=lines, visual=pc.NAMED_SUBJECT)
+    assert joined == [2]
+    for issue in ("The picture does not show Kronberg Castle.",
+                  "Declared stand-in: a general view of the works; the line names Kronberg Castle."):
+        found = {"beat": 2, "severity": "major", "issue": issue}
+        assert coverage_severity([found], {"beats": pc.coverage(b, scenes, fit)}) == [found]
+
+
+def test_no_photo_beside_it_that_could_not_stand_in_or_was_found_wrong_carries_the_line(tmp_path, monkeypatch):
+    def joined(name, **more):
+        return beside(tmp_path / name, monkeypatch, **more)[1][5]
+    identity = scene_planner.picture_id(tmp_path / "flagged" / "topic" / "02_commons.jpg")
+    assert joined("flagged", judged={"failed": {BESIDE[2]: {identity}}, "passed": set()}) == []
+    assert joined("kept", fit={"unshown": [
+        {"beat": 2, "line": BESIDE[1], "picture": "02_commons.jpg", "reason": "r", "fallback": "kept"},
+        {"beat": 3, "line": BESIDE[2], "picture": "p", "reason": "r", "fallback": "held"}]}) == []
+    palace = [("Hero.jpg", "Hero.", "yes", True), ("Room.jpg", "Exterior view from the park.", "yes", True),
+              ("Room 2.jpg", "Exterior view from the park.", "yes", True)]
+    lines = [*BESIDE[:2], "It was shipped to the castle.", *BESIDE[3:]]
+    assert joined("palace", records=palace, lines=lines, subject=ROOM_TOPIC, visual=pc.NAMED_SUBJECT) == []
+    detail = [("Hero.jpg", "Hero.", "yes", True), *[("Mortar.jpg", "Close-up of the mortar.", "yes", True)] * 2]
+    assert joined("detail", records=detail) == []
+
+
+def test_the_opening_is_never_held_longer(tmp_path, monkeypatch):
+    """Beat 2 repeats the opening: its words are not said over the hook's picture, however short both are."""
+    pool, (_b, scenes, *_rest, joined), _ = beside(
+        tmp_path, monkeypatch, seconds=(2.8, 2.8, 4.0, 4.0, 4.0), plan=(0, 0, None, 1, 2),
+        fit={"fits": [], "unshown": [{"beat": 2, "line": BESIDE[1], "picture": "p", "reason": "r",
+                                      "fallback": "held"}]})
+    assert joined == [] and scenes[:2] == [pool[0], pool[0]]
+
+
+def test_no_step_makes_anything_else_worse(tmp_path, monkeypatch):
+    """A crop of beat 2's photo on beat 3 would end the repeat and make an 8 s hold of it: refused, and removed."""
+    pool = photos(tmp_path / "topic", 3, "Exterior view of the mortar works.")
+    beats, words = timed(BESIDE, [4.0, 4.0, 4.0, 4.0, 4.0])
+    scenes = [pool[0], pool[1], pool[0], film(tmp_path), pool[2]]
+    fit = {"fits": [2, 5], "stopped": "", "unshown": []}
+
+    def made(*a, **k):
+        got = pc.detail_crop(pool[1], tmp_path / "run", [], 9 / 16, min_width=20)
+        return pc.DETAIL_CROP, got[0]
+    monkeypatch.setattr(scene_planner, "_cascade_fill", made)
+    Looks(monkeypatch)
+    _b, out, d, *_ = scene_planner.settle_repeats(beats, scenes, [4.0] * 5, fit, words, pool, [], SUBJECT,
+                                                  work_dir=tmp_path / "run")
+    assert out == scenes and not list((tmp_path / "run").rglob("*.png"))
+
+
+def test_no_step_trades_the_repeat_for_another_problem(tmp_path, monkeypatch):
+    """A second crop of a photo already cut would end the repeat, but the gate refuses two crops of one photo."""
+    pool = photos(tmp_path / "topic", 3, "Exterior view of the mortar works.")
+
+    def cut():
+        return pc.detail_crop(pool[2], tmp_path / "run", [], 9 / 16, min_width=20)[0]
+    scenes = [pool[0], pool[1], pool[0], film(tmp_path), cut(), pool[2]]
+    seconds = [4.0, 5.0, 4.5, 5.0, 2.0, 2.0]
+    beats, words = timed([*BESIDE, "It stayed."], seconds)
+    monkeypatch.setattr(scene_planner, "_cascade_fill", lambda *a, **k: (pc.DETAIL_CROP, cut()))
+    Looks(monkeypatch)
+    fit = {"fits": [2, 5, 6], "stopped": "", "unshown": []}
+    _b, out, *_ = scene_planner.settle_repeats(beats, scenes, seconds, fit, words, pool, [], SUBJECT,
+                                               work_dir=tmp_path / "run")
+    assert out == scenes
+
+
+def test_a_flagged_photo_is_not_cut_for_the_last_fallback(tmp_path, monkeypatch):
+    def cut(name, judged):
+        pool, got, seen = beside(tmp_path / name, monkeypatch, seconds=(4.0, 5.0, 4.5, 5.5, 4.0), bad=set(),
+                                 judged=judged and {"failed": {"another line": {scene_planner.picture_id(
+                                     tmp_path / name / "topic" / n) for n in judged}}, "passed": set()})
+        return seen.crops
+    assert cut("free", None) == ["01_commons.jpg"]
+    assert cut("flagged", ["01_commons.jpg", "02_commons.jpg"]) == ["03_commons.jpg"]
+
+
+def test_a_photo_found_for_another_line_is_left_to_that_line(tmp_path, monkeypatch):
+    pool = photos(tmp_path / "topic", 4, "Exterior view of the mortar works.")
+    beats, words = timed(BESIDE, [4.0, 5.0, 4.5, 5.0, 4.0])
+    beats[2]["visual"] = pc.ABSTRACT
+    Looks(monkeypatch, bad={p.name for p in pool})
+    scenes = [pool[0], pool[1], pool[0], film(tmp_path), pool[2]]
+
+    def third(line_beat):
+        fit = {"fits": [2, 5], "stopped": "", "unshown": []}
+        return scene_planner.settle_repeats(beats, scenes, [4.0, 5.0, 4.5, 5.0, 4.0], fit, words, pool, [], SUBJECT,
+                                            work_dir=tmp_path / "run", line_beat=line_beat)[1][2]
+    assert third({}) == pool[3] and third({pool[3]: 5}) == pool[0] and third({pool[3]: 3}) == pool[3]
+
+
+def test_a_photo_held_over_several_beats_past_the_limit_is_settled_too(tmp_path, monkeypatch):
+    """A photo and its own crop side by side are one hold (no repeat): 9 s. An unused view takes the crop's beat."""
+    pool = photos(tmp_path / "topic", 4, "Exterior view of the mortar works.")
+    seconds = [4.0, 4.5, 4.5, 4.0, 4.0]
+    beats, words = timed(BESIDE, seconds)
+    beats[2]["visual"] = pc.ABSTRACT
+    crop, _box = pc.detail_crop(pool[1], tmp_path / "run", [], 9 / 16, min_width=20)
+    scenes = [pool[0], pool[1], crop, film(tmp_path), pool[2]]
+    gate = scene_planner.reel_photo_coverage(scenes, seconds)
+    assert gate["repeats"] == [] and gate["long_holds"][0]["beats"] == [2, 3]
+    Looks(monkeypatch)
+    fit = {"fits": [2, 5], "stopped": "", "unshown": [],
+           "tiers": [{"beat": 3, "tier": pc.DETAIL_CROP, "to": crop.name}]}
+    _b, out, d, _w, fit, _j = scene_planner.settle_repeats(beats, scenes, seconds, fit, words, pool, [], SUBJECT,
+                                                           work_dir=tmp_path / "run")
+    assert out[2] == pool[3] and scene_planner.reel_photo_coverage(out, d)["ok"]
+    assert [(t["beat"], t["tier"]) for t in fit["tiers"]] == [(3, pc.STAND_IN)]
+
+
+def test_a_repeat_judged_right_for_its_line_is_no_fit_once_replaced(tmp_path, monkeypatch):
+    """The planner put one photo under two lines it shows: the replaced beat's fit goes with the photo."""
+    pool = photos(tmp_path / "topic", 4, "Exterior view of the mortar works.")
+    beats, words = timed(BESIDE, [4.0] * 5)
+    scenes = [pool[0], pool[1], pool[1], film(tmp_path), pool[2]]
+    beats[2]["visual"] = pc.ABSTRACT
+    Looks(monkeypatch)
+    fit = {"fits": [2, 3, 5], "stopped": "", "unshown": []}
+    b, out, _d, _w, fit, _j = scene_planner.settle_repeats(beats, scenes, [4.0] * 5, fit, words, pool, [], SUBJECT,
+                                                           work_dir=tmp_path / "run")
+    assert out[2] == pool[3] and fit["fits"] == [2, 5] and pc.coverage(b, out, fit)[2]["tier"] == pc.STAND_IN
+
+
+def test_the_last_fallback_makes_two_looks_beyond_the_cap_at_most_and_none_with_the_model_down(tmp_path, monkeypatch):
+    pool = photos(tmp_path / "topic", 6, "Exterior view of the mortar works.")
+    seconds = [4.0, 5.0, 4.5, 5.0, 4.0, 5.0, 4.5]
+    beats, words = timed([*BESIDE, "It stood.", "It stayed."], seconds)
+    scenes = [pool[0], pool[1], pool[0], pool[2], pool[3], pool[4], pool[0]]
+    monkeypatch.setattr(scene_planner, "_stand_in", lambda *a, **k: None)
+
+    def looked(name, stopped):
+        run = tmp_path / name
+        spend_the_cap(run)
+        seen = Looks(monkeypatch, bad={p.name for p in pool})
+        fit = {"fits": [2, 4, 5, 6], "stopped": stopped, "unshown": []}
+        scene_planner.settle_repeats(beats, scenes, seconds, fit, words, pool, [], SUBJECT, work_dir=run)
+        return len(seen.crops)
+    assert looked("up", "") == pc.LAST_CROP_LOOKS == 2
+    assert looked("down", "the picture check could not run") == 0
+
+
+def test_once_the_checks_stopped_only_a_known_answer_is_read(tmp_path, monkeypatch):
+    pool = photos(tmp_path / "topic", 2)
+    crop, _box = pc.detail_crop(pool[0], tmp_path / "run", [], 9 / 16, min_width=20)
+    seen = Looks(monkeypatch)
+    cache: dict = {}
+    look = scene_planner._crop_looks_for(1, SUBJECT, cache, tmp_path / "run", {"stopped": "call budget"})
+    assert look(crop) is None and seen.crops == []
+    scene_planner._crop_looks_for(1, SUBJECT, cache, tmp_path / "run", {"stopped": ""})(crop)
+    assert look(crop)["fits"] is True and len(seen.crops) == 1
+
+
+def test_a_photo_one_crop_of_which_passed_is_not_barred_by_another(tmp_path):
+    for fits in (True, False):
+        pc.note_crop_answer(tmp_path, "both", fits)
+    pc.note_crop_answer(tmp_path, "bad", False)
+    assert pc.refused_sources(tmp_path) == {"bad"}
+
+
+def test_no_graphic_is_added_after_the_checks_stopped(tmp_path, monkeypatch):
+    """The review's a5: settle_repeats adds no graphic, map or film; fit_to_lines decides those by its own rules."""
+    graphic = tmp_path / "graphic_scale.mp4"
+    graphic.write_bytes(b"clip")
+    Image.new("RGB", (48, 48)).save(graphic.with_suffix(".jpg"))
+    for name in ("judgeable", "carries", "on_beat"):
+        monkeypatch.setattr(scene_planner.graphic_match, name, lambda *a: True)
+    pool = photos(tmp_path / "topic", 3)
+    beats, words = timed(BESIDE, [4.0, 5.5, 4.8, 5.5, 4.0])
+    scenes = [pool[0], pool[1], pool[0], film(tmp_path), pool[2]]
+    Looks(monkeypatch, bad={p.name for p in pool})
+    out = scene_planner.settle_repeats(beats, scenes, [4.0, 5.5, 4.8, 5.5, 4.0], {"fits": [2, 5], "stopped": "budget",
+                                       "unshown": []}, words, [*pool, graphic], [], SUBJECT, work_dir=tmp_path / "run")
+    assert out[1] == scenes
+
+
+def test_the_last_round_takes_a_general_view_before_a_pick_a_look_found_wrong(tmp_path, monkeypatch):
+    pool = photos(tmp_path / "topic", 5, "Exterior view of the mortar works.")
+    lines = ["The opening.", "It heals.", "A bare line.", "It holds."]
+    beats, _ = timed(lines, [4.0] * 4)
+    beats[2]["visual"] = pc.ABSTRACT
+    clip = film(tmp_path)                                    # beat 2: nothing to hold on but the opening, again
+    Looks(monkeypatch, unshown={lines[2]}, bad={p.name for p in pool})
+
+    def third(last):
+        return scene_planner.fit_to_lines(beats, [pool[0], clip, pool[1], pool[2]], pool, SUBJECT, last=last,
+                                          line_beat={pool[1]: 3}, work_dir=tmp_path / f"run{last}")
+    out, fit = third(False)
+    assert out[2] == pool[1] and not fit.get("stand_in")     # QF-58b: the photo found for the line stays
+    out, fit = third(True)
+    assert [r["beat"] for r in fit["stand_in"]] == [3]
 
 
 def test_settling_changes_nothing_where_the_gate_has_no_repeat(tmp_path, monkeypatch):
@@ -352,18 +601,19 @@ def test_the_run_settles_after_the_hold_in_the_narrations_numbering(tmp_path, mo
     from main import PipelineCoordinator
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
     coord = PipelineCoordinator(db)
-    pool = photos(tmp_path / "topic", 6)
+    pool = photos(tmp_path / "topic", 6, "Exterior view of the mortar works.")
     lines = ["The opening.", "It heals well.", "A bare line here.", "It holds fast.", "It lasts long."]
     seconds = [4.0, 3.0, 2.8, 4.5, 4.0]
     beats, words = timed(lines, seconds)
     scenes = [pool[0], pool[1], pool[0], pool[3], pool[4]]
     fit = {"fits": [2, 4, 5], "stopped": "the picture check could not run",
            "unshown": [{"beat": 3, "line": lines[2], "picture": pool[2].name, "reason": "r", "fallback": "held"}]}
-    monkeypatch.setattr(scene_planner, "_stand_in", lambda *a, **k: None)
+    pool = pool[:2] + pool[3:5]                                # no photo is left unused
+    beats[2]["visual"] = pc.ABSTRACT
     more = {"words": words, "pool": pool, "judged": None, "line_beat": {}}
     b, s, d, report, held, where = coord._hold_short_pool("r1", {"id": "t", "title": SUBJECT}, beats, scenes, seconds,
                                                           fit, 6, settle=more)
-    assert s == [pool[0], pool[1], pool[3], pool[4]] and where == [0, 1, 1, 2, 3]
+    assert s == pool and where == [0, 1, 1, 2, 3]
     assert held["joined"] == [2] and held["merged"] == [2] and held["repeats"] == [] and d[1] == pytest.approx(5.8)
     assert report["unshown"][0]["beat"] == 2 and len(b) == 4
     same = coord._hold_short_pool("r1", {"id": "t", "title": SUBJECT}, beats, scenes, seconds, fit, 6, storyboard=True,
@@ -375,7 +625,79 @@ def test_the_render_loop_passes_the_rounds_and_the_last_round_on():
     source_text = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
     assert source_text.count("judged=judged, last=attempt == 3)") == 2          # the plan and the caption re-plan
     assert source_text.count("settle=settle(candidates, ") == 2
-    assert "said_by[k]: planned[k]" in source_text
+    assert 'planned_on(where, origin, held.get("joined"))' in source_text and "said_by[k]: planned[k]" in source_text
+
+
+def test_a_pin_follows_the_narrations_beat_never_a_joined_one():
+    where = [0, 1, 1, 2, 2, 3]                                # lines 3 and 4 were said over the photos of 2 and 5
+    assert scene_planner.planned_on(where, [0, 1, 2, 3], joined=[2, 3]) == [0, 1, 4, 5]
+    assert scene_planner.planned_on(where, [0, 1, 1, 2, 3]) == [0, 1, 1, 3, 5]   # a hold split in two
+    assert scene_planner.planned_on([0, 1], [0, 1], joined=[1]) == [0, None]
+
+
+# ------------------------------------------------------------------ a search before the gate ends the run
+def loop(db, monkeypatch, tmp_path, found, placed=True):
+    """The real render loop offline: the planner repeats the opening on beat 3 while it has no other photo; `found`
+    are what the search for new photos brings, `placed` whether the planner then uses it.
+    Returns (renders, payload, run, searches)."""
+    import main
+    from tests.test_d16_graphic_repair import _setup
+    monkeypatch.setattr(scene_planner, "_stand_in", lambda *a, **k: None)
+    monkeypatch.setattr(config, "DETAIL_CROP_MIN_WIDTH", 99999)
+    pool = photos(tmp_path / "assets", 2, "Shows the mortar.")
+    lines = ["The opening is here.", "It heals very well.", "A bare line here.", "It holds quite fast."]
+    beats, words = timed(lines, [4.0, 5.0, 4.5, 5.0])
+
+    def plan_of(media, feedback):
+        media = [Path(m) for m in media]
+        new = [m for m in media if m.name.startswith("gap")]
+        third = new[0] if new and placed else pool[0]
+        return [pool[0], next(m for m in media if m.name == "graphic_map.mp4"), third, pool[1]]
+    coord, renders, _start = _setup(db, monkeypatch, tmp_path, pool, plan_of, [], real_gate=True)
+    monkeypatch.setattr(main, "segment_beats", lambda *a, **k: [dict(b) for b in beats])
+    monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
+        plan_of(media, feedback), [b["end"] - b["start"] for b in beats_], "n"))
+    searches: list = []
+
+    def search(beats_, gaps, *a, **k):
+        searches.append(list(gaps))
+        credits = [{"file": str(p), "title": f"File:{p.name}", "beat": gaps[0], "license": "CC0",
+                    "source_url": "https://example.org/x"} for p in found]
+        return list(found), credits
+    monkeypatch.setattr(main.beat_images, "source_gaps", search)
+    payload = {"title": "T", "caption": "Story.", "narration": " ".join(lines)}
+    db.create_run("r_gap", "01_topic")
+
+    def run():
+        return coord._render_approve_publish({"id": "01_topic", "title": "The site"}, "r_gap", tmp_path / "run",
+                                             payload, list(pool), pool[0], tmp_path / "v.mp3", tmp_path / "bed.wav",
+                                             words, beats[-1]["end"], True, True, None)
+    return renders, payload, run, searches
+
+
+def test_a_plan_the_gate_would_refuse_is_searched_for_and_planned_again_without_a_render(db, monkeypatch, tmp_path):
+    new = tmp_path / "found" / "gap03_1.jpg"
+    new.parent.mkdir()
+    Image.effect_noise((90, 120), 90).convert("RGB").save(new)
+    renders, payload, run, searches = loop(db, monkeypatch, tmp_path, [new])
+    run()
+    assert searches == [[3]] and len(renders) == 1 and "gap03_1.jpg" in [name for name, _sha in renders[0]]
+    action = payload["self_healing_actions"][0]
+    assert action["attempt"] == 1 and action["new_pictures"] == ["File:gap03_1.jpg"] and action["not_rendered"]
+    assert payload["photo_coverage_gate"]["ok"]
+
+
+@pytest.mark.parametrize("found", [False, True])
+def test_nothing_found_or_used_ends_the_run_as_before_after_one_search(db, monkeypatch, tmp_path, found):
+    from src.visual_engine import MissingAssetsError
+    new = tmp_path / "found" / "gap03_1.jpg"
+    new.parent.mkdir()
+    Image.effect_noise((90, 120), 90).convert("RGB").save(new)
+    monkeypatch.setattr(beat_images, "line_fit", lambda *a, **k: {"fits": False, "reason": "r", "cached": True})
+    renders, _payload, run, searches = loop(db, monkeypatch, tmp_path, [new] if found else [], placed=False)
+    with pytest.raises(MissingAssetsError, match="a photo shown again: beat 3 repeats beat 1.*What to do: "):
+        run()
+    assert renders == [] and len(searches) == 1
 
 
 def test_a_clip_gives_way_to_an_approved_photo_first(tmp_path, monkeypatch):

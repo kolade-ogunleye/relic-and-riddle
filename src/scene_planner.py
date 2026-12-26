@@ -980,9 +980,10 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     (picture_coverage.judged_pictures): what the video checks so far said of the pictures; one flagged is no filler
     again (a stand-in only under another line, after every other). `last`, the last repair round: nothing is checked
     and repaired after it, so a filler is one a look or the video check already passed: a crop its look passed, one
-    of the topic's approved photos, a film clip (the operator approved it), a graphic or map an earlier round showed
-    unflagged; a declared general view comes before the planner's own pick that a look found wrong. A beat this
-    leaves on a hold the Reel gate refuses gets its last fallbacks in settle_repeats."""
+    of the topic's approved photos (its photo review was that look), a film clip (the operator approved it), a
+    graphic or map an earlier round showed unflagged; a declared general view comes before the planner's own pick
+    that a look found wrong. A beat this leaves on a hold the Reel gate refuses gets its last fallbacks in
+    settle_repeats."""
     from . import beat_images
     out = [Path(p) for p in scenes]
     report: Dict[str, Any] = {"judged": 0, "cached": 0, "swapped": [], "graphic": [], "held": [], "related": [],
@@ -1715,14 +1716,21 @@ _PART_KINDS = (frozenset({"room", "chamber", "hall"}), frozenset({"temple", "shr
                frozenset({"stair", "staircase", "stairway"}), frozenset({"cave", "grotto"}),
                frozenset({"column", "pillar", "colonnade"}), frozenset({"fresco", "mural"}),
                frozenset({"relief", "frieze"}), frozenset({"bath", "pool", "basin", "cistern"}))
-# A topic that IS one room (its title says so: "the Amber Room"): an inside view is its general view, as an exterior
-# is a site's (rc93: production's Amber Room stopped twice more, with whole-room photos unused, because its lines said
-# "walls" and "panels"). What such a view shows as a whole is then no part it could be mistaken for.
-_ONE_ROOM = frozenset({"room", "chamber", "hall", "chapel", "crypt", "grotto"})
+# A topic that IS one room (its title says "room": "the Amber Room"): an inside view is its general view, as an
+# exterior is a site's (rc93: production's Amber Room stopped twice more, with whole-room photos unused, because its
+# lines said "walls" and "panels"). What such a view shows as a whole is then no part it could be mistaken for. A hall,
+# chapel, crypt or chamber is often a building, a ruin or one space of a larger site ("the Hypostyle Hall of Karnak"):
+# never one room here.
+_ROOM_TITLE = re.compile(r"\broom\b", re.IGNORECASE)
 _ROOM_FITTINGS = frozenset({"wall", "panel", "ceiling", "floor", "window", "door", "doorway", "arch", "column",
                             "pillar", "mosaic", "mural", "fresco", "frieze", "relief", "niche"})
-_BUILDINGS = frozenset({"castle", "palace", "museum", "church", "cathedral", "fortress", "citadel", "monastery",
-                        "abbey", "villa", "mansion", "house", "station", "bunker", "mine", "fort", "tower", "temple"})
+_BUILDINGS = frozenset({"abbey", "bank", "barrack", "basement", "bunker", "castle", "cathedral", "cellar", "chateau",
+                        "church", "citadel", "convent", "depot", "factory", "fort", "fortress", "hotel", "house",
+                        "kremlin", "library", "manor", "mansion", "mine", "monastery", "mosque", "museum", "palace",
+                        "prison", "pyramid", "residence", "schloss", "school", "station", "synagogue", "temple",
+                        "theater", "theatre", "tower", "university", "villa", "warehouse"})
+_PLACED = frozenset({"of", "in", "inside", "within", "at", "from", "under", "beneath", "below", "around", "on"})
+_ARTICLES = frozenset({"the", "a", "an", "this", "that", "these", "those", "their", "his", "her"})
 # A definite name ("the Hall of Mirrors", "the Court of the Myrtles", "the Battle of Actium"), and a name in
 # quotation marks
 _DEFINITE_NAME = re.compile(r"\b[Tt]he\s+((?:[A-Z][\w'’-]*)"
@@ -1764,7 +1772,7 @@ def _part_by_name(name: str) -> bool:
 
 
 def _is_one_room(subject: str) -> bool:
-    return bool(_ONE_ROOM & _part_words(subject))
+    return bool(_ROOM_TITLE.search(str(subject or "")))
 
 
 def _other_buildings(line: str, subject: str, places: str = "") -> set[str]:
@@ -1775,13 +1783,49 @@ def _other_buildings(line: str, subject: str, places: str = "") -> set[str]:
 
 
 def _part_elsewhere(line: str, subject: str, places: str = "") -> bool:
-    """Whether a line names a part of another building ("the castle walls", "the museum's great hall") or a hall by
-    somebody's name ("the Knights' Hall"): an inside view of the topic could pass for that place."""
-    others = _other_buildings(line, subject, places)
-    words = [re.sub(r"['’]s?$", "", w) for w in re.findall(r"[^\W\d_][\w'’]*", str(line or "").replace("-", " "))]
-    if any(_plain(w) in others and any(_part_word(x) for x in words[i + 1:i + 3]) for i, w in enumerate(words)):
-        return True
-    return any(_part_word(m.group(1)) for m in re.finditer(r"\b[A-Z]\w+['’]s?\s+([A-Z]\w+)", str(line or "")))
+    """For a topic that is one room: whether a line names a part (_PART_WORDS) that is, or could be, another
+    building's, so an inside view of the room could pass for it. In either word order, sentence by sentence:
+    - said of another building or by somebody's name: "the castle walls", "the museum's great hall", "Königsberg's
+      walls", "the Knights' Hall";
+    - placed in something not the room's: "the walls of the castle", "the ceiling of a bunker", "the walls of
+      Königsberg" (never a bare material: "panels of gold");
+    - another building named before it ("the castle lost its walls"), or after it in the same clause unless the part
+      is said to be the room's ("its amber panels were crated in the castle").
+    The title's own word ("the room") is only read by the first two. In doubt: True (no inside view stands in)."""
+    own = _words(subject) | _words(places)
+
+    def mine(w: str) -> bool:
+        return any(_same_word(_plain(w), o) for o in own) or _ROOM_TITLE.fullmatch(_plain(w)) is not None
+
+    def bare(w: str) -> str:
+        return re.sub(r"['’]s?$", "", w)
+    for sentence in re.split(r"(?<=[.!?])\s+", str(line or "").replace("-", " ")):
+        said = re.findall(r"[^\W\d_][\w'’]*|[,;:]", sentence)
+        others = [i for i, w in enumerate(said) if _plain(bare(w)) in _BUILDINGS and not mine(bare(w))]
+        for i, word in enumerate(said):
+            part = _part_word(word)
+            if not part or i in others:
+                continue
+            title = _ROOM_TITLE.fullmatch(_plain(bare(word))) is not None
+            near = said[max(0, i - 3):i]
+            near = near[max((n + 1 for n, w in enumerate(near) if w in ",;:"), default=0):]
+            claimed = any(mine(bare(w)) or w.lower() == "its" for w in near)
+            if any(j in others for j in range(i - min(2, len(near)), i)) or (not title and not claimed and any(
+                    w[0].isupper() and re.search(r"['’]s?$", w) for w in near)):
+                return True
+            after = said[i + 1:]
+            clause = after[:next((n for n, w in enumerate(after) if w in ",;:"), len(after))]
+            if clause and clause[0].lower() in (("of",) if title else _PLACED):
+                thing = clause[1:5]
+                if any(i + 2 + n in others for n in range(len(thing))):
+                    return True
+                if thing and (thing[0].lower() in _ARTICLES or thing[0][0].isupper()) and not any(
+                        mine(bare(w)) or _part_word(w) in _ROOM_FITTINGS | {"chamber"} for w in thing):
+                    return True
+            if not title and (any(j < i for j in others) and part in _ROOM_FITTINGS
+                              or not claimed and any(i < j <= i + len(clause) for j in others)):
+                return True
+    return False
 
 
 def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
@@ -3422,14 +3466,15 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
 
 
 def _join_beats(k: int, beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
-                words: list[dict[str, Any]], usable) -> list[tuple[list[dict[str, Any]], list[Path], list[float], int]]:
+                words: list[dict[str, Any]], usable: set[int]
+                ) -> list[tuple[list[dict[str, Any]], list[Path], list[float], int]]:
     """The ways beat k's words can be said over the pictures beside it, each still at most REEL_PHOTO_HOLD_MAX on
     screen, the best first: all of them over one neighbour (the shorter hold first), else shared between the two, cut
     at the start of one of its words (a sentence end first, then the evenest holds). Each as (beats, scenes,
-    durations, the old beat whose picture its line is said over, from 0). `usable(j)`: whether beat j's picture may
-    be held longer."""
+    durations, the old beat whose picture its line is said over, from 0). `usable`: the beats
+    whose picture may be held longer."""
     limit = config.REEL_PHOTO_HOLD_MAX + 1e-6
-    sides = [j for j in (k - 1, k + 1) if usable(j)]
+    sides = [j for j in (k - 1, k + 1) if j in usable]
     start, end = (float(beats[k].get(edge, 0.0)) for edge in ("start", "end"))
     said = _spoken(words, start, end)
 
@@ -3480,11 +3525,15 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
     1. a declared general view of the topic (_stand_in), for a repeat no stand-in was looked for;
     2. another region of an approved photo, only when its look passes it (_cascade_fill, `proven`; LAST_CROP_LOOKS
        looks beyond the run's cap: a lost run costs more); for a named subject only of a general view (_stand_in's
-       own rules decide which photos are one), never of a detail or a named feature;
-    3. its words said over the pictures beside it (_join_beats: stills not judged wrong, not the hook's, each within
-       the hold limit). After 2: a new picture declared as a detail of the topic reads better than one held to the
-       limit, and the video check may block a picture under words it does not show, a declared detail it does not;
-    4. a film clip, the map or one of our graphics that carries the line, also one no earlier round has shown.
+       own rules decide which photos are one), never of a detail or a named feature, and declared as a stand-in;
+    3. its words said over the photos beside it, each within the hold limit (_join_beats): only photos planned or
+       judged right for their own lines, not the hook's, that could stand in for this line too. After 2: a new
+       picture declared as a detail of the topic reads better than one held to the limit. The video check judges such
+       a beat for all it says, with no finding turned into a warning.
+
+    Every filler here passed a look: a topic photo its photo review, a region its crop look, a photo beside the beat
+    the fit check or the review. A film clip, map or graphic is never added: fit_to_lines has tried those, by its own
+    rules for the round (rc93 review: one the checks had stopped before judging was placed here).
 
     Nothing is changed in 16:9 (no such gate) or when the pictures were not checked (`fit["stopped"]` off). `judged`:
     picture_coverage.judged_pictures. `line_beat`: a photo found for a line -> that line's beat (from 1) in `beats`.
@@ -3525,13 +3574,17 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
     looks_before = int(fit.get("crop_looks") or 0)
     given_up: set[int] = set()   # old beats nothing could settle
 
+    def kinds(g: dict[str, Any]) -> set[str]:
+        """What kinds of problem the gate names (their first words: "a photo", "more than", "only")."""
+        return {m.group() for p in g["problems"] if (m := re.match(r"[a-z]+ ?[a-z]*", p))}
+
     def better(trial: list[Path], seconds: list[float]) -> dict[str, Any] | None:
         after = reel_photo_coverage(trial, seconds)
-        worse = any(len(after[key]) > len(gate[key]) for key in ("problems", "long_holds"))
+        worse = len(after["long_holds"]) > len(gate["long_holds"]) or kinds(after) - kinds(gate)   # a new kind too
         return after if len(shared(after)) < len(shared(gate)) and not worse else None
 
     def filled(step: str, k: int, visual: str | None) -> tuple[str, Path] | None:
-        """(tier, picture) for beat k from 1, 2 or 4."""
+        """(tier, picture) for beat k from 1 or 2."""
         line = str(beats[k].get("text") or "").strip()
         never = failed_at.get(pc.line_key(line)) or ()
         kept_for = {p for p, b in found.items() if where[b - 1] != k}
@@ -3540,35 +3593,38 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
             view = _stand_in(k, line, scenes, pool, reserve, visual, cache, subject, places, kept_for=kept_for,
                              never=never, doubtful=failed | refused)
             return (pc.STAND_IN, view) if view is not None else None
-        named = visual == pc.NAMED_SUBJECT
-        if step == "crop":
-            sources = [p for p in map(Path, [*pool, *(reserve or [])]) if picture_id(p) not in failed | refused]
-            if named:
-                views: list[Path] = []
-                while sources:   # each general view of the set, one after the other, those on screen included
-                    view = _stand_in(0, line, [sources[0]], sources, None, visual, cache, subject, places)
-                    if view is None:
-                        break
-                    views.append(view)
-                    sources = [p for p in sources if picture_id(p) != picture_id(view)]
-                sources = views
-            regions: dict[str, list] = {}
-            for p in scenes:
-                if (box := _crop_box(p)) is not None:
-                    regions.setdefault(picture_id(p), []).append(box)
-            look = _crop_looks_for(k, subject, cache, work_dir, fit, cancel, extra=pc.LAST_CROP_LOOKS, known_only=down)
-            return _cascade_fill(k, line, scenes, sources, durations, regions, work_dir, "", only=(pc.DETAIL_CROP,),
-                                 look=look, proven=True)
-        got = _cascade_fill(k, line, scenes, pool, durations, {}, work_dir, "", beat=beats[k],
-                            only=(pc.ARCHIVE_FILM, pc.MAP),
-                            allowed=lambda p: _is_map(Path(p)) or picture_id(Path(p)) not in failed)
-        if got is None and not named and (g := _filler_graphic(k, beats[k], scenes, pool, durations)) is not None:
-            got = (pc.MAP if _is_map(g) else pc.GRAPHIC), g
-        return got
+        sources = [p for p in map(Path, [*pool, *(reserve or [])]) if picture_id(p) not in failed | refused]
+        if visual == pc.NAMED_SUBJECT:
+            views: list[Path] = []
+            while sources:   # each general view of the set, one after the other, those on screen included
+                view = _stand_in(0, line, [sources[0]], sources, None, visual, cache, subject, places)
+                if view is None:
+                    break
+                views.append(view)
+                sources = [p for p in sources if picture_id(p) != picture_id(view)]
+            sources = views
+        regions: dict[str, list] = {}
+        for p in scenes:
+            if (box := _crop_box(p)) is not None:
+                regions.setdefault(picture_id(p), []).append(box)
+        look = _crop_looks_for(k, subject, cache, work_dir, fit, cancel, extra=pc.LAST_CROP_LOOKS, known_only=down)
+        got = _cascade_fill(k, line, scenes, sources, durations, regions, work_dir, "", only=(pc.DETAIL_CROP,),
+                            look=look, proven=True)
+        # under a named line it is a closer general view, declared and graded as one (video_qa.stand_in_gap)
+        return (pc.STAND_IN, got[1]) if got is not None and visual == pc.NAMED_SUBJECT else got
 
-    def usable(j: int) -> bool:
-        wrong = {u.get("beat") for u in fit["unshown"] if u.get("fallback") == "kept"}
-        return 1 <= j < len(scenes) and _shot_kind(scenes[j]) is not None and j + 1 not in wrong
+    def usable(k: int, j: int, visual: str | None) -> bool:
+        """Whether beat k's line may be said over beat j's picture: a whole photo, not the hook's, judged for its own
+        line or as planned, never one a lower tier put there (its row turns a finding on the beat into a warning,
+        video_qa.coverage_severity, and would do so for this line too), never one the video check flagged, and one
+        that could stand in for this very line by _stand_in's own rules."""
+        if not 1 <= j < len(scenes) or _shot_kind(scenes[j]) != "photo" or picture_id(scenes[j]) in failed:
+            return False
+        filled_low = {r.get("beat") for r in fit["tiers"] if r.get("cascade", r.get("tier") != pc.EXACT)} | {
+            u.get("beat") for u in fit["unshown"] if u.get("fallback") != "beside"}
+        return j + 1 not in filled_low and _stand_in(
+            0, str(beats[k].get("text") or ""), [scenes[j]], [scenes[j]], None, visual, cache, subject,
+            places) is not None
 
     def settled(row: dict[str, Any], fallback: str, **said: Any) -> None:
         """The report's rows for the beat of `row` as it now is: nothing of what it showed before."""
@@ -3589,15 +3645,17 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         if not targets:
             break
         k = targets[0]
-        planned = pc.planned_visuals(Path(work_dir), beats, subject)[k] if work_dir is not None else None
+        visual = (pc.planned_visuals(Path(work_dir), beats, subject)[k] if work_dir is not None else None) or \
+            beats[k].get("visual")
         row = next((u for u in fit["unshown"] if u.get("beat") == k + 1), None)
         if row is None:
             row = {"beat": k + 1, "line": str(beats[k].get("text") or ""), "picture": scenes[k].name,
                    "reason": "its photo was already shown"}
         done = False
-        for step in ("stand_in", "crop", "beside", "other"):
+        for step in ("stand_in", "crop", "beside"):
             if step == "beside":
-                way = next(((w, g) for w in _join_beats(k, beats, scenes, durations, words, usable)
+                way = next(((w, g) for w in _join_beats(k, beats, scenes, durations, words,
+                                                               {j for j in (k - 1, k + 1) if usable(k, j, visual)})
                             if (g := better(w[1], w[2])) is not None), None)
                 if way is None:
                     continue
@@ -3612,14 +3670,14 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
                          k + 1)
                 done = True
                 break
-            got = filled(step, k, planned or beats[k].get("visual"))
+            got = filled(step, k, visual)
             if got is None:
                 continue
             tier, picture = got[0], Path(got[1])
             trial = [*scenes[:k], picture, *scenes[k + 1:]]
             after = better(trial, durations)
             if after is None:
-                if tier == pc.DETAIL_CROP:
+                if step == "crop":
                     pc.discard_crop(picture)
                 continue
             before, scenes, gate = scenes[k], trial, after
@@ -3629,9 +3687,6 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
                 fit.setdefault("stand_in", []).append(
                     {"beat": k + 1, "from": before.name, "to": picture.name, "instead_of": before.name,
                      "names": line_names(row["line"], subject)})
-            elif tier in (pc.MAP, pc.GRAPHIC):
-                fit.setdefault("graphic", []).append({"beat": k + 1, "from": before.name, "to": picture.name,
-                                                      "filler": True})
             log.info("Beat %d: its photo was already shown; %s (%s) takes its place.", k + 1, picture.name, tier)
             done = True
             break
@@ -3700,6 +3755,15 @@ def withdrawals(planned: List[Path], wrong_beats: List[int], candidates: List[Pa
                  ", ".join(sorted(Path(f).name for f in flagged)), len(left))
         return set()
     return {c for c in candidates if picture_id(c) in gone}
+
+
+def planned_on(where: list[int], origin: list[int], joined: Any = ()) -> list[int | None]:
+    """For each beat of the video, the narration's beat (from 0) its picture was planned on, for a pin: of the lines
+    one picture holds, the first, but never one whose words a neighbour's picture carries (`joined`,
+    settle_repeats): that picture is not its own. rc93: a pin on the video's own number, after beats were joined,
+    locked the picture onto another line."""
+    skip = set(joined or ())
+    return [next((i for i, new in enumerate(where) if new == j and i not in skip), None) for j in origin]
 
 
 def original_beats(numbers: List[int], where: List[int], origin: list[int] | None = None) -> Dict[int, List[int]]:

@@ -576,7 +576,7 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
             return False
         if previous is not None:
             skipped.append("no new ElevenLabs score: this regeneration is not about the sound "
-                           "(Regenerate > Music / sound makes one)")
+                           "(New version > Music / sound makes one)")
             return False
         ok, why = score_headroom(voice_quota, seconds + 1)
         if not ok:

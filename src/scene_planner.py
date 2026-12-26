@@ -615,10 +615,10 @@ def degraded_note(notes: str) -> str:
     """The review card's warning when pictures were not planned against the narration ("" when they were)."""
     if notes == CAPTION_NOTES:
         return ("⚠️ Pictures: matched by their archive captions, because the picture planner was unavailable "
-                "after every retry. Check each picture fits its sentence, or Regenerate.")
+                "after every retry. Check each picture fits its sentence, or order a new version.")
     if notes == "filename order":
         return ("⚠️ Pictures: in filename order, not matched to the narration (no picture planner and no "
-                "captions). Regenerate before approving.")
+                "captions). Order a new version before approving.")
     return ""
 
 
@@ -2581,7 +2581,7 @@ def fit_note(report: Dict[str, Any]) -> str:
         said.append(f"beat {u['beat']}: “{clip(u.get('line', ''), 70)}”: no licensed photo shows it ({how})")
     more = len(unshown) - FIT_NOTE_MAX_BEATS
     return (f"{FIT_NOTE_LABEL}: " + "; ".join(said) + (f"; and {more} more" if more > 0 else "")
-            + ". Reword or drop the line(s) with Regenerate, or add a photo that shows it.")
+            + ". Reword or drop the line(s) in a new version, or add a photo that shows it.")
 
 
 def fit_findings(report: Dict[str, Any]) -> List[str]:

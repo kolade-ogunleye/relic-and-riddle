@@ -532,7 +532,7 @@ def note(rewritten: List[Dict[str, Any]], left: List[Dict[str, Any]], why_left: 
                      f"{said(rewritten)}")
     if left:
         parts.append(f"left as written{f' ({why_left})' if why_left else ''}: {said(left)}. Reword or drop the "
-                     "line(s) with Regenerate, or add a photo that shows it")
+                     "line(s) in a new version, or add a photo that shows it")
     return f"{NOTE_LABEL}: " + "; ".join(parts) + "." if parts else ""
 
 

@@ -398,7 +398,7 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     slot, hold = None, ""
     note = ""
     if posting == "slot" and config.POST_SCHEDULING:
-        booked = db.list_scheduled_posts(("pending",))
+        booked = db.list_scheduled_posts(("pending",)) + promised(db, run_id)
         taken = cadence.taken(db, booked, topic_id)   # an unreadable Reel holds only itself (Q3): a note, not a hold
         note = post_schedule.unreadable_note(booked)
         try:
@@ -420,6 +420,55 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
             "slot": slot, "closes": (now + timedelta(seconds=int(seconds))).isoformat(),
             **({"scheduling_hold": hold} if hold else {}), **({"booking_note": note} if note else {}),
             **({"slot_reason": reason} if reason else {})}
+
+
+PLAN = ("slot", "scheduling_hold", "booking_note", "slot_reason")   # what the time decides, not the copy
+PROMISED = "review-slot"   # telegram_state namespace: the slot an approval named, until its booking exists
+PROMISE_HOURS = 2.0
+
+
+def promised(db: Any, run_id: str = "") -> list[dict[str, Any]]:
+    """The slots named to you by approvals whose Undo time still runs, as bookings to be (not `run_id`'s own): the next
+    review shows, and its approval books, another one."""
+    from .telegram_state import get
+    try:
+        with db._conn() as conn:
+            rows = conn.execute(
+                "SELECT a.run_id FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE a.decision = 'approved' "
+                "AND r.status IN ('pending_approval', 'approved') AND a.run_id <> ? AND a.decision_timestamp >= ?",
+                (run_id, (datetime.now(UTC) - timedelta(hours=PROMISE_HOURS)).isoformat())).fetchall()
+        plans = [get(db, PROMISED, row[0]) for row in rows]
+    except (AttributeError, TypeError, ValueError, sqlite3.Error):   # nothing is on record: nothing is promised
+        return []
+    return [{"kind": "reel", "due_at": plan["slot"]} for plan in plans if isinstance(plan, dict) and plan.get("slot")]
+
+
+def as_planned(db: Any, run_id: str, record: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """The card's record with its times as they are now: a review outlives the slot it was delivered for, and another one
+    can take it. Until it is approved the slot an approval would book now; after it, the slot the approval named. When it
+    closes is the approval's own record (approvals.expires_at), nothing else."""
+    from .telegram_state import get
+    if not isinstance(record, dict) or record.get("error") or not hasattr(db, "get_approval"):
+        return record
+    approval = db.get_approval(run_id) or {}
+    out = dict(record)
+    try:
+        out["closes"] = datetime.fromtimestamp(float(approval["expires_at"]), UTC).isoformat()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    if record.get("posting") != "slot":
+        return out
+    if approval.get("decision") == "pending":
+        topic = (db.get_run(run_id) or {}).get("topic_id") or ""
+        plan = schedule(db, now, posting="slot", topic_id=topic, run_id=run_id)
+    else:
+        try:
+            plan = get(db, PROMISED, run_id)
+        except (ValueError, sqlite3.Error):
+            plan = None
+    if isinstance(plan, dict):
+        out = {k: v for k, v in out.items() if k not in PLAN} | {k: plan[k] for k in PLAN if plan.get(k)}
+    return out
 
 
 def photo_posts(run_dir: Path | None) -> list[Path]:
@@ -777,13 +826,13 @@ def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
 
 
 def shown_record(db: Any, run_id: str) -> dict[str, Any]:
-    """The card's record for display and timers (Undo, the posting line): {} when there is none or it cannot be read.
-    It never authorizes anything; a post is checked with load_record."""
+    """The card's record for display and timers (Undo, the posting line), its times as they are now (as_planned): {} when
+    there is none or it cannot be read. It never authorizes anything; a post is checked with load_record."""
     try:
         record = load_record(db, run_id)
     except (ValueError, sqlite3.Error):
         return {}
-    return record if isinstance(record, dict) else {}
+    return as_planned(db, run_id, record) if isinstance(record, dict) else {}
 
 
 def checked_review_copy(db, run: dict, record: dict | None) -> dict:

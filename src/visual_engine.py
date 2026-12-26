@@ -286,10 +286,10 @@ class VisualEngine:
             # and at most a couple of context shots; never one that was weak or never looked at (2026-10-25).
             # The same counting as approval and readiness (image_review.readiness, 2026-10-28), so a pool this
             # refuses is one the scheduler already reported as not ready.
-            from .image_review import readiness_text, usable_photos
+            from .image_review import readiness_text, video_photos
             from .photo_pool import refresh
             refresh(topic_dir, credits["images"])
-            chosen = usable_photos(credits["images"])
+            chosen, _ = video_photos(credits)
             resolved = [topic_dir / c["file"] for c in chosen]
             if len(resolved) < MIN_SCENE_IMAGES:
                 raise MissingAssetsError(
@@ -335,8 +335,9 @@ class VisualEngine:
         credits = load_credits(topic_dir)
         if not credits.get("reviewed"):
             return []
-        from .image_review import reserve_photos
-        return [topic_dir / c["file"] for c in reserve_photos(credits["images"]) if (topic_dir / c["file"]).is_file()]
+        from .image_review import reserve_photos, video_photos
+        kept_out = [*reserve_photos(credits["images"]), *video_photos(credits)[1]]   # those with people of today last
+        return [topic_dir / c["file"] for c in kept_out if (topic_dir / c["file"]).is_file()]
 
     @staticmethod
     def hero_image(scene_media: List[Path], avoid=None) -> Path:

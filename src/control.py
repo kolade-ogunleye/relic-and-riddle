@@ -428,17 +428,6 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
 
 
 
-def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict, list] | None:
-    """Count and measure one saved set (with its photo records). An unreadable set contributes to no readiness
-    total."""
-    try:
-        cr = load_credits(topic_dir)
-        reviewed = cr["reviewed"]
-        return len(cr["images"]), reviewed, readiness(cr["images"], reviewed), cr["images"]
-    except PHOTO_RECORD_ERRORS:
-        return None
-
-
 def documentary_photos(topic_id: str, images: list[dict[str, Any]]) -> str:
     """doc-adaptive: 'documentary: N of M photos' for a documentary candidate, M being what its documentary needs at
     DOC_TARGET_MINUTES (documentary_length.photo_target) and N its usable photos as the video counts them; '' for any
@@ -465,13 +454,14 @@ def picture_line(folder: Path, topic: dict[str, Any], hold: str = "") -> tuple[i
     if not listed:
         return 2, "none yet"
     states = [p.state for p in listed]
-    on, asked = sum(s in picture_set.ON for s in states), states.count("people")
-    if yours and on + asked >= MIN_SCENE_IMAGES:
-        said, need = f"✅ {on + asked} in use", 0
-    elif on + asked < MIN_SCENE_IMAGES:
+    from .image_review import required_photos
+    on, asked, least = sum(s in picture_set.ON for s in states), states.count("people"), required_photos()
+    if yours and on + asked >= least:   # those with people of today only where the others are too few
+        said, need = f"✅ {on if on >= least else on + asked} in use", 0
+    elif on + asked < least:
         from .image_review import rights_held_text
         held = rights_held_text(readiness(data["images"])["rights_held"])
-        said, need = f"⛔ {on + asked} of {MIN_SCENE_IMAGES}" + (f", {held}" if held else ""), 2
+        said, need = f"⛔ {on + asked} of {least}" + (f", {held}" if held else ""), 2
     else:
         said, need = f"look through {len(listed)}" + (f", {asked} ask you" if asked else ""), 1
     return need, " · ".join(x for x in (said, doc, hold) if x)
@@ -508,17 +498,6 @@ def picture_list(db: PipelineDatabase, assets_dir: Path, args: str = "") -> tupl
         {"text": "🔎 Any topic", "callback_data": "cimages:all"}
     return "\n".join(lines).rstrip(), [row for row in (numbers[:4], numbers[4:]) if row] + turn + [
         [other], [{"text": "🎨 Covers", "callback_data": "ccov:"}, {"text": "🎞 Footage", "callback_data": "cfootage:"}], [HOME]]
-
-
-SECTION_SHOWN = 5
-
-
-def shown_and_more(items: List[str], shown: int = SECTION_SHOWN, where: str = "Photo sets") -> List[str]:
-    """A section's first `shown` lines, then '…and N more in <where>': the one way a screen says it holds more."""
-    out = [f"  • {x}" for x in items[:shown]]
-    if len(items) > shown:
-        out.append(f"  <i>…and {len(items) - shown} more in {html.escape(where)}</i>")
-    return out
 
 
 COVER_VARIANTS = {"a": "thumbnail_variant_a_blueprint.jpg", "b": "thumbnail_variant_b_intrigue.jpg",
@@ -867,6 +846,19 @@ def regeneration_limit_reached(db: PipelineDatabase, run_id: str | None) -> bool
     worker refuses the next one), so every place that records that decision refuses it first (rc86 A1: production,
     20 Dec, a review at the limit was consumed with "New version started")."""
     return regenerations_of(db, run_id) >= MAX_REGENERATIONS
+
+
+def new_version_short(db: PipelineDatabase, run_id: str | None) -> str:
+    """Why no new version of this run can be made now, or "": its topic's pictures, counted as the run that makes it
+    counts them at its start (visual_engine.get_scene_sequence), under today's licence rules. Asked before the review is
+    given up (production, 25 December: the review was gone, and the new version stopped at its first step)."""
+    from . import host_state
+    from . import topic_intake
+    topic_id = (db.get_run(run_id) or {}).get("topic_id") if run_id else None
+    if not topic_id or not host_state.exists(Path(ASSETS_DIR) / topic_id / CREDITS_FILE):
+        return ""   # pictures supplied by hand, without a record: the run reads the folder
+    found = topic_intake.pictures(topic_id, ASSETS_DIR)
+    return "" if found.kind == topic_intake.IN else found.why.rstrip(".")
 
 
 def no_more_versions_words(approve: bool = True) -> str:
@@ -1555,7 +1547,7 @@ def reviews_waiting_count(db: PipelineDatabase) -> int:
 def older_reviews(db: PipelineDatabase) -> tuple[str, list]:
     """Older reviews (rc93): those that closed undecided in the last week, each with its one button."""
     from .db import TIMEOUT_HOLD_DAYS
-    rows = db.timed_out_reviews()
+    rows = db.older_reviews()
     back = [[{"text": "← Reviews", "callback_data": "creviews:"}, HOME]]
     if not rows:
         return "🕘 <b>Older reviews</b>\n\nNone: every review of the last week was decided or still waits.", back
@@ -2971,7 +2963,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         # button (2026-10-24).
         reason = short_reason(for_surface(late.get("error") or "", FAILED), limit=1200)
         what = {"rejected": "Rejected, can be made again",
-                "regenerate": "Sent back to Regenerate; its new version did not start",
+                "regenerate": "Sent back for a new version, which did not start",
                 "timed_out": "Stopped at its deadline, files kept"}.get(late.get("status"), "")
         if not what:  # said as it stopped: before or after its video was made
             what = "Failed after rendering" if late.get("master_video_path") else "Failed after its fact check"
@@ -3143,7 +3135,7 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
     return out
 
 
-STALE_WORDS = {"regenerate": "sent back to Regenerate; its new version never started", "rejected": "its last run was rejected",
+STALE_WORDS = {"regenerate": "sent back for a new version, which never started", "rejected": "its last run was rejected",
                "failed": "its last run failed", "cancelled": "its last run was cancelled", "timeout": "its review closed undecided"}
 
 
@@ -3165,7 +3157,7 @@ def stale_words(db: PipelineDatabase, topic_id: str, status: str) -> str:
             row = conn.execute("SELECT run_id FROM runs WHERE topic_id = ? AND status <> ? ORDER BY rowid DESC LIMIT 1",
                                (topic_id, WAITED)).fetchone()
         if row and version_wait(db, row["run_id"]):
-            return "sent back to Regenerate; its new version waits for Wikimedia (ask again from Notifications)"
+            return "sent back for a new version, which waits for Wikimedia (ask again from Notifications)"
     return STALE_WORDS.get(status, "its last run is over")
 
 
@@ -4653,7 +4645,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = improve.improve_text(db)
             return text, buttons + [[HOME]]
         if command in ("reviews", "creviews"):  # typed /reviews opens the same panel as the dashboard button
-            pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.timed_out_reviews())
+            pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.older_reviews())
             older = [[{"text": f"🕘 Older reviews ({closed})", "callback_data": "v2.older:"}]] if closed else []
             if not pending and not candidates:
                 # Not a dead end (QF-154): what stopped after rendering, and dry runs past the window, are named

@@ -223,6 +223,15 @@ def card_text(payload, run_id="r1", release=None, *_, run_dir=None, refused=(), 
     return review_card.read(review_card.card(r, review_card.verdict(r, seen=True)))
 
 
+def when_words(posted):
+    """When and where this plan (publishable.schedule) goes out, as the review says it."""
+    from src import review_card
+    from src.review_evidence import ReviewEvidence
+
+    r = review_card.Review("r1", "1", "Its name", "T", {}, ReviewEvidence(None, posted, []), {}, None)
+    return review_card.when_line(r)
+
+
 def record_review(db, monkeypatch, run_id, payload, coordinator=None):
     """This run's review as the bot records and opens it (what Approve may post is recorded with it); returns all its
     words. `coordinator`: whose posting plan it shows, as PipelineCoordinator wires its bot."""

@@ -312,6 +312,7 @@ def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> 
 
 
 def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
+    from .notifications import clip
     from .voice_licence import gate_on
 
     ev, posted, stop = r.evidence, r.posted, r.evidence.blockers
@@ -322,6 +323,14 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
             "🕘 This review is closed. Nothing was posted.",
             ["Open it again and you can decide."],
             fix={**again, "text": "🎬 Open again", "callback_data": f"v2.again:{r.key}"},
+        )
+    if ev.again:  # two episodes of one topic never go out
+        return Verdict(
+            False,
+            "⛔ Its topic was made again since",
+            [f"Why: {ev.again} is the later one.", "What fixes it: nothing. Reject this one, or leave it."],
+            f"Why: {ev.again} is the later one.",
+            {"text": "🗓 Posting", "style": "primary", "callback_data": "cposts:"},
         )
     if posted.get("error"):
         fix = (
@@ -375,17 +384,22 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
         more.append("⚠️ Its voice is not commercially licensed: the licence gate is off.")
     if not undo and r.live and posted.get("posting") == "now" and not posted.get("slot"):
         more.append("⚡ Approve posts at once: there is no Undo.")  # QF-167: said before the tap
-    said = (
-        f"{len(open_checks)} thing{'s' if len(open_checks) != 1 else ''} to look at"
-        if open_checks
-        else "nothing blocks it"
-    )
+    held_copy = [plain_text(h) for h in posted.get("copy_held") or []]
+    sensitive = [n for n in notes(r) if SENSITIVE_CHIP in n]
+    look = len(open_checks) + len(notes(r)) + len(held_copy)
+    said = f"{look} thing{'s' if look != 1 else ''} to look at" if look else "nothing blocks it"
     return Verdict(
         True,
         "⚠️ Voice not commercially licensed · Approve will not post it" if held else f"✅ Can be approved · {said}",
         [m for m in more if m],
         "\n".join(m for m in more if m),
-        brief=[*when_brief(r), *more[1:]],
+        # what can change the decision stands beside Approve, not only in the card above
+        brief=[
+            *when_brief(r),
+            *more[1:],
+            *(clip(n, BRIEF) for n in sensitive),
+            *(clip(f"⚠️ {h}", BRIEF) for h in held_copy),
+        ],
     )
 
 
@@ -398,8 +412,9 @@ def when_brief(r: Review) -> list[str]:
         return when_line(r).split("\n")
     slot, where = moment(posted.get("slot")), where_it_goes(posted, brief=True)
     until = moment(posted.get("closes"), brief=True)
+    why = f" ({posted['slot_reason']})" if slot and posted.get("slot_reason") else ""
     return [
-        (f"Goes out {slot}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
+        (f"Goes out {slot}{why}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
         *([f"Decide by {until}"] if until else []),
     ]
 
@@ -683,7 +698,11 @@ def posts(r: Review) -> list[dict[str, Any]]:
     ):
         if value:
             out += [para(bold(label)), *caption_parts(str(value))]
-    if also := _also_posted(posted, copy, short_captions=False):
+    if held := [plain_text(h) for h in posted.get("copy_held") or []]:
+        out += [para(bold("⚠️ In these words")), *[para(f"• {h}") for h in held]]
+    if posted.get("carousel_held"):
+        out.append(para(f"⚠️ The carousel will not go out: {plain_text(posted['carousel_held'])}"))
+    if also := _also_posted({**posted, "copy_held": []}, copy, short_captions=False):
         out.append(folded(f"Also posted, word for word · {len(also)}", [para(f"• {plain_text(a)}") for a in also]))
     poll = r.payload.get("poll") or {}
     if poll.get("question") and len(poll.get("options") or []) >= 2:
@@ -717,7 +736,8 @@ def brief(r: Review, v: Verdict, notice: str = "") -> list[dict[str, Any]]:
 
         fix = (v.fix or {}).get("text", "").partition(" ")[2].lower()
         rest = [clip(v.more[0], BRIEF), *([f"Fix: {fix} (more above)"] if fix else [])]
-    return [para(bold(v.head), *("\n" + x for x in rest))] + ([para(bold(notice))] if notice else [])
+    said = v.head + (" above" if v.head.endswith(" to look at") else "")  # it stands in the card over the video
+    return [para(bold(said), *("\n" + x for x in rest))] + ([para(bold(notice))] if notice else [])
 
 
 def decision(r: Review, v: Verdict | None, lead: list[str] | None = None, notice: str = "") -> list[dict[str, Any]]:

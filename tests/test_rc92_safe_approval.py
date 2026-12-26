@@ -193,9 +193,10 @@ def test_the_approve_button_names_every_episode_of_the_topic_bank_and_tells_any_
                 assert shown.rstrip("…")[:8].split(" #")[0] in name, (name, said)   # the episode's own words
 
 
-def test_two_waiting_versions_of_one_episode_carry_their_run_numbers(chat, db):
+def test_two_waiting_episodes_of_one_name_carry_their_run_numbers(chat, db, monkeypatch):
     c = chat("one", "two")
     name = db.run_name("one")
+    monkeypatch.setattr(db, "run_name_within", lambda run_id, room: name[:room])   # two topics of one place
     said = set()
     for run in ("one", "two"):
         c.bot.review.open(run)

@@ -76,6 +76,7 @@ INPUT = "rvin"  # the review's name in the bot's one armed input (awaiting_reply
 FULL_CAPTION_KEY = "review-full-caption"  # the message Edit text's 📄 Full caption sent
 EDIT_FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
 EDIT_BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
+STRAY = "v2-review-stray"  # setting: the card under which a video may stand whose sending got no answer
 APPROVE, UNDO, LABEL, WAKE, AGAIN = "v2.ok", "v2.undo", "v2.off", "v2.wake", "v2.again"
 REVIEW_ACTIONS = {
     APPROVE,
@@ -100,6 +101,7 @@ REVIEW_ACTIONS = {
 }
 OPENERS = {"rvshow", "rvp", AGAIN}
 DECISION_CONTROLS = {APPROVE, UNDO, WAKE, "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
+PARTED_SECONDS = 15.0  # after an edit that left card and video apart, the next try to bring them together
 COPY_LIMIT = 256  # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 APPROVE_STILL_SECONDS = 3.0  # Approve counts on a card that has stood still this long
 OTHER_STILL_SECONDS = 1.0  # ... and an Undo, or a reason that decides, this long (the end of a double tap)
@@ -812,6 +814,23 @@ class ReviewPanel:
         )
         if face in ("reject", "regen"):
             return self._reasons(view, r, notice, back)
+        if face == "limit" and view.get("short"):
+            from .control import job_button
+            from .telegram_images import topic_ref
+
+            ref = topic_ref((self.db.get_run(r.run_id) or {}).get("topic_id") or "")
+            return (
+                [
+                    para(bold("🔄 A new version cannot be made now")),
+                    para(f"{view['short']}."),
+                    para("This review stays as it is. Look for pictures first, then order the new version here."),
+                ],
+                [
+                    [{**job_button(self.db, f"fetchimages:{ref}", "🔎 Find more"), "style": "primary"}],
+                    [{"text": "🖼 Its pictures", "callback_data": f"v2.pics:{ref}"}],
+                    [{**back, "text": "← Back to the review"}, HOME],
+                ],
+            )
         if face == "limit":
             from .control import NO_MORE_VERSIONS, no_more_versions_words
 
@@ -1085,6 +1104,7 @@ class ReviewPanel:
             result = self._call("sendVideo", data, files)
         except Exception as e:  # noqa: BLE001 - said on the card, with a button to send it again
             log.warning("The video of %s could not be sent: %s", run_id, e)
+            self._stray = "http 4" not in str(e).lower()  # not refused: it may be in the chat all the same
             return None
         mid = result.get("message_id") if isinstance(result, dict) else None
         if type(mid) is not int:
@@ -1317,7 +1337,10 @@ class ReviewPanel:
             return False
         view["mid"], view["card"] = card, _digest(blocks, rows)
         if proven:
+            self._stray = False
             view["video"] = self._send_video(run_id, caption, keys)
+            if not view["video"] and self._stray:
+                self.db.set_setting(STRAY, str(card))  # the round removes what arrived under the card (tick)
             if view["video"]:
                 self._keep_video(view["video"])
             else:  # the card carries the verdict and the buttons itself, and says why there is no Approve
@@ -1614,20 +1637,40 @@ class ReviewPanel:
                     self._card_data(self._without_pictures(blocks), rows),
                 )
                 view["card"] = now
+            apart = False
             if outcome == "shown" and view.get("video"):
                 outcome = self._edit(view["video"], *self._video_data(previous, view, record, caption, keys))
-                # the card is ahead of the video: drawn again next
                 if outcome != "shown" and now != previous.get("card"):
-                    previous["card"] = None
+                    previous["card"] = None  # the card is ahead of the video: drawn again next
+                    # and when it says something else than the buttons below it, they must not stay together
+                    apart = changes or bool(view.get("approve")) != bool(previous.get("approve"))
             if outcome == "shown":
                 self._screen(mid, rows)
                 self._ack(view)
                 return True
-            if outcome in ("gone", "unknown"):  # what the chat shows is not known: two new messages take its place
+            if apart or outcome in ("gone", "unknown"):
+                # The two do not show one review, or nobody knows what they show: two new messages take their place, and
+                # until they are there nothing in the chat decides anything
+                self._part(view)
                 return self._pair(view)
             if changes or previous.get("card") is None:  # refused: it still shows what it showed
                 self._ack(previous, moved=False)
             return False
+
+    def _part(self, view: dict[str, Any]) -> None:
+        """The card and the video under it may show two different things: no message is bound to a review any more, the
+        buttons under the video go when Telegram lets them, and the round tries until both show the same (_follow)."""
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._unbind(view, conn)
+            self._save(
+                {**view, "drawing": self.clock(), "approve": False, "seen": None, "video_hash": None, "card": None},
+                conn=conn,
+            )
+        if view.get("video"):
+            again = [[{"text": "🎬 Open the review", "callback_data": f"rvshow:{self.db.run_key(view['run'])}"}]]
+            markup = json.dumps({"inline_keyboard": again}, ensure_ascii=False)
+            self._edit(int(view["video"]), "editMessageReplyMarkup", {"reply_markup": markup})
 
     def _proves(self, view: dict[str, Any], record: dict[str, Any]) -> bool:
         """The video of this record can be shown in the same message, from Telegram's own number for it, and its files
@@ -1796,9 +1839,15 @@ class ReviewPanel:
             log.warning("The approved card of %s could not be drawn: %s", run_id, e)
         return (
             f"Approved: {name}."
+            + self._goes_out(run_id)
             + (f" Undo until {self._undo_ends(until)}." if until else "")
             + ("" if drawn else " The card is not redrawn yet; Undo is also in the notifications.")
         ), "approved"
+
+    def _goes_out(self, run_id: str) -> str:
+        """" Goes out Fri 25 Dec 18:00 ABT.": the slot this approval took, for its answer."""
+        slot = review_card.moment(publishable.shown_record(self.db, run_id).get("slot"))
+        return f" Goes out {slot}." if slot else ""
 
     def _undo_decided(
         self, view: dict[str, Any], run_id: str | None, stamp: str | None, received: float, command_handler
@@ -2131,15 +2180,21 @@ class ReviewPanel:
         return True
 
     def _no_more_versions(self, view: dict[str, Any], run_id: str, wanted: str = "regenerate") -> str | None:
-        """A new version of a video that has had every one it may have is refused before anything is decided: the card
-        says so, the review stays open and nothing is queued. Returns the toast, or None when one can be made."""
-        from .control import NO_MORE_VERSIONS, regeneration_limit_reached
+        """A new version of a video that has had every one it may have, or whose topic has too few pictures to be made at
+        all, is refused before anything is decided: the card says so, the review stays open and nothing is queued. Returns
+        the toast, or None when one can be made."""
+        from .control import NO_MORE_VERSIONS, new_version_short, regeneration_limit_reached
 
-        if wanted != "regenerate" or not regeneration_limit_reached(self.db, run_id):
+        if wanted != "regenerate":
+            return None
+        limit = regeneration_limit_reached(self.db, run_id)
+        short = "" if limit else new_version_short(self.db, run_id)
+        if not limit and not short:
             return None
         self._disarm()
         view.update(
             face="limit",
+            short=short,
             prompt=secrets.token_urlsafe(6),
             face_until=self.clock() + REASON_SECONDS,
             input=None,
@@ -2147,7 +2202,7 @@ class ReviewPanel:
             opened=self.clock(),
         )
         self.draw(view)
-        return NO_MORE_VERSIONS
+        return NO_MORE_VERSIONS if limit else "A new version cannot be made now. Nothing was changed."
 
     def _timed_out(self, view: dict[str, Any], action: str, run_id: str | None, message_id, stamp) -> str | None:
         """The button ("Reject" / "New version") that opens again the reason page this tap answers, when the tap is late
@@ -2172,7 +2227,7 @@ class ReviewPanel:
         """The operator needs current release checks and posting copy to approve."""
 
     def _decide(self, view: dict[str, Any], mid: int, decision: str, by: str) -> bool:
-        from .telegram_state import card_matches
+        from .telegram_state import card_matches, put
 
         run_id = view["run"]
         if not mid or not card_matches(self.db, run_id, mid):
@@ -2204,6 +2259,8 @@ class ReviewPanel:
                 if evidence.hold:
                     raise self._ApprovalHeld(f"{evidence.hold}. The card says why.")
             decided = self.db.decide_telegram_review(run_id, mid, decision, by, revision=view["revision"], conn=conn)
+            if decided and decision == "approved" and evidence.posted.get("posting") == "slot":
+                put(self.db, publishable.PROMISED, run_id, {k: evidence.posted.get(k) for k in publishable.PLAN}, conn=conn)
             if decided:
                 # In the same transaction the card is this decision's: an edit Telegram refuses, a crash or a restart
                 # leaves it decided, and the renderer's round draws it (tick)
@@ -2476,6 +2533,10 @@ class ReviewPanel:
         input expires, a decided card follows its booking and its Undo, and a decision taken elsewhere is shown."""
         now = self.clock() if now is None else now
         view = self.view()
+        if stray := self.db.get_setting(STRAY):
+            self.db.set_setting(STRAY, "")
+            with self.drawing():
+                self.bot.layout.repost.sweep(force=True, below=int(stray) + 4, depth=3)
         if self.message():
             if view.get("video"):
                 self._keep_video(int(view["video"]))
@@ -2496,7 +2557,8 @@ class ReviewPanel:
                     self._drop_undo(key.partition(":")[2])
 
     def _follow(self, view: dict[str, Any], now: float) -> None:
-        face, changed = view.get("face"), bool(view.get("drawing"))  # an edit that was cut off is drawn again
+        # an edit that was cut off is drawn again, not each second while Telegram refuses
+        face, changed = view.get("face"), now - float(view.get("drawing") or now) >= PARTED_SECONDS
         if face in ("reject", "regen", "limit") and now >= float(view.get("face_until") or 0):
             if face != "limit":  # its buttons then answer "timed out", not "changed"
                 verb = REASON_VERBS[face[:3]]
@@ -2540,6 +2602,10 @@ class ReviewPanel:
         waiting = self.waiting()
         run_id = self.db.resolve_run(rest) if rest else waiting[0] if waiting else None
         cq_id = cq.get("id", "")
+        if run_id and self.late(run_id) and (gone := self.db.review_gone(run_id)):
+            self.bot._item_outcome(False, gone)
+            self.bot._answer_callback(cq_id, f"{gone} Nothing was opened.")
+            return None
         if not run_id or not (run_id in waiting or self.late(run_id)):
             self.bot._answer_callback(
                 cq_id,
@@ -2869,7 +2935,6 @@ class ReviewPanel:
         cancel) until 15 minutes before its slot. Returns the answer, or for a booking's cancel a call that makes it and
         returns the answer: _tap runs it once the locks are released."""
         from . import notifications as notes
-        from .local_time import show
         from .telegram_bot import undo_minutes
         from .telegram_state import get, put
 
@@ -2911,7 +2976,7 @@ class ReviewPanel:
             return (
                 ("Rejection" if decision == "rejected" else "Approval")
                 + " undone. The review is open"
-                + (f" until {show(float(closes), '%H:%M %Z')}." if closes else " again.")
+                + (f" until {self._undo_ends(float(closes))}." if closes else " again.")
             )
         if decision == "approved":
             booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]

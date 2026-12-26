@@ -60,7 +60,7 @@ from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_headi
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
 from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
-from src.control import REGENERATIONS_PREFIX, regeneration_limit_reached, regenerations_of
+from src.control import REGENERATIONS_PREFIX, new_version_short, regeneration_limit_reached, regenerations_of
 from src.control import RESEARCH_WAIT, WAITED, version_wait
 from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
@@ -2329,6 +2329,9 @@ class PipelineCoordinator:
             raise ReviewSettled(f"Run status '{run and run['status']}' has no approval to re-send.")
         dry_run = dry_run or self.db.get_setting("run_mode:" + run_id) == "dry_run"
         appr = self.db.get_approval(run_id)
+        closed = (appr or {}).get("decision") == "timeout" or self.db.review_stale(run_id)
+        if resend and closed and (gone := self.db.review_gone(run_id)):
+            raise ReviewSettled(gone)
         if resend and appr and appr["decision"] == "approved":  # never a fresh card with Approve on an approved run
             raise ValueError("That review was already approved; it is being posted or booked.")
         if appr and appr["decision"] == "timeout":
@@ -2756,6 +2759,8 @@ class PipelineCoordinator:
         if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
             # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
             return regeneration_limit_refusal(self.db, run_id)
+        if run["status"] in ("rejected", "regenerate") and (short := new_version_short(self.db, run_id)):
+            return f"A new version cannot be made now: {short}. Look for pictures first."
         if not (OUTPUT_DIR / run_id).is_dir():
             # round 3, L3: a run a late outage stopped held its topic for this Re-render; it can't be resumed now, so
             # the hold ends here and Render works, as this answer says
@@ -2878,6 +2883,8 @@ class PipelineCoordinator:
                     "made: check the platforms first.")
         if regeneration_limit_reached(self.db, run_id):   # rc86 fix round 1, R1: the worker would refuse it later
             return regeneration_limit_refusal(self.db, run_id, booked=bool(blocked))
+        if short := new_version_short(self.db, run_id):   # rc93: before its booking is given up
+            return f"A new version cannot be made now: {short}. Look for pictures first; nothing was changed."
         if self.db.get_active_progress() is not None:
             return "A run is being made now; make the new version when it has finished."
         if waits := research_wait_words(self.db, run):
@@ -6330,7 +6337,7 @@ class PipelineCoordinator:
         self._require_release(run)
         run_dir = Path(run["master_video_path"]).parent
         with self._choosing_a_slot():   # never around the re-check of its facts above, which can take minutes
-            taken = self._booked_reel_days(topic_id=run["topic_id"])
+            taken = self._booked_reel_days(topic_id=run["topic_id"], run_id=run_id)
             slot = self._reel_slot(run_id, now, taken)
             booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
         from src import content_ledger   # REL-LEDGER: what it says and shows holds while its booking does
@@ -6471,12 +6478,14 @@ class PipelineCoordinator:
         return next_safe_slot(self.db, (self.db.get_run(run_id) or {}).get("topic_id") or "", after, taken,
                               run_id=run_id)
 
-    def _booked_reel_days(self, exclude_id: Optional[int] = None, topic_id: str = "") -> set:
-        """The days booked Reels hold (with two a day: the slots, for a Reel of `topic_id`; src/cadence.py).
+    def _booked_reel_days(self, exclude_id: Optional[int] = None, topic_id: str = "", run_id: str = "") -> set:
+        """The days booked Reels hold (with two a day: the slots, for a Reel of `topic_id`; src/cadence.py), and those
+        an approval other than `run_id`'s named to you and books when its Undo time is over.
         A Reel whose time cannot be read holds only itself (it is held at
         _post_one_due), so the others book normally beside it (TG-G4 integration Q3)."""
-        return cadence.taken(self.db, [p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] != exclude_id],
-                             topic_id)
+        from src.publishable import promised
+        return cadence.taken(self.db, [p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] != exclude_id]
+                             + promised(self.db, run_id), topic_id)
 
     def post_due(self, now: Optional[datetime] = None) -> None:
         """Publishes every post whose slot has come. A Reel slot missed by more than
@@ -8059,6 +8068,12 @@ class PipelineCoordinator:
         if not dry_run:
             if run.get("run_id"):
                 self._require_binding(run["run_id"])   # QF-114: only the review you approved posts
+                newer = (self.db.made_again(run["run_id"], posting=_POSTING_BOOKING.get() is not None)
+                         if hasattr(self.db, "made_again") and run.get("status") != "published" else None)
+                if newer:   # rc93: checked at the approval too; a topic never goes out twice
+                    from src.release import ReleaseBlocked
+                    raise ReleaseBlocked(f"Its topic was made again since ({self.db.run_label(newer)}), so this one is "
+                                         "not posted.")
             if recheck:
                 self._recheck_facts(run, retry_now=retry_now)
         if not dry_run and run.get("run_id"):
@@ -9161,6 +9176,8 @@ def gate_problems(db, run_id: str, dry_run: Optional[bool] = None) -> List[str]:
     check the Telegram card applies (no Approve on a blocked version), for approvals made elsewhere."""
     from src.release import release_problems, write_release_report
     run = db.get_run(run_id) or {}
+    if newer := db.made_again(run_id):
+        return [f"Its topic was made again since: {db.run_label(newer)}"]
     if not run.get("master_video_path"):
         return []   # nothing rendered: publish_run refuses it with its own reason
     if dry_run is None:  # the mode it would post in: production has no dry run, whatever the run was made as (review 2026-10-28)
@@ -11032,7 +11049,7 @@ def main(argv=None) -> int:
                 # regeneration started on Greek Fire with Kailasa's feedback attached (2026-10-24).
                 args.topic_id = args.topic_id or regeneration_topic(coordinator.db, previous)
                 if not args.topic_id:
-                    not_started(coordinator, "Regenerate", f"Unknown run '{previous}'")
+                    not_started(coordinator, "New version", f"Unknown run '{previous}'")
                     _write_result(getattr(args, "result_file", None), {"status": "refused", "error": f"Unknown run '{previous}'"})
                     return 1
                 # The chain's count lives with the runs, so the limit holds across restarts (each resumed
@@ -12296,6 +12313,9 @@ def main(argv=None) -> int:
                 # rc86 A1: refused here as on the review panel: the worker would make nothing
                 print(f"Refusing: {args.run_id} has had {MAX_REGENERATIONS} new versions, the most allowed. "
                       "The review stays open: approve, edit or reject it.")
+                return 1
+            if decision == "regenerate" and (short := new_version_short(db, args.run_id)):
+                print(f"Refusing: no new version can be made now: {short}. The review stays open; look for pictures first.")
                 return 1
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
             stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None

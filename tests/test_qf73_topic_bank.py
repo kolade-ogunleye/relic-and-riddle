@@ -315,7 +315,8 @@ def test_an_uncertain_upload_is_still_recorded_when_another_run_is_held(sensitiv
 
 
 def test_the_next_slot_and_the_review_card_keep_the_clear_day(sensitive_db, monkeypatch):
-    from src import publishable, telegram_bot, topic_policy
+    from src import publishable, topic_policy
+    from tests.telegram_stand_in import when_words
     monkeypatch.setattr(config, "POST_SCHEDULING", True)
     at = datetime(2030, 5, 10, 16, tzinfo=UTC)
     sensitive_db.add_scheduled_post("r0", "reel", at.isoformat(), [])
@@ -325,18 +326,19 @@ def test_the_next_slot_and_the_review_card_keep_the_clear_day(sensitive_db, monk
     assert record["slot"] == slot.isoformat() and "scheduling_hold" not in record
     plain = publishable.schedule(sensitive_db, now=at, posting="slot", topic_id="2", run_id="r2")
     assert plain["slot"] < record["slot"]   # a topic that is not sensitive takes the next free day
-    assert "Slot:" in telegram_bot._schedule_line(record)
+    assert when_words(record).startswith("Goes out")
 
 
 def test_the_review_card_never_promises_a_post_it_cannot_make(sensitive_db, monkeypatch):
-    from src import publishable, telegram_bot
+    from src import publishable
+    from tests.telegram_stand_in import when_words
     monkeypatch.setattr(config, "POST_SCHEDULING", True)
     sensitive_db.update_run("r0", "publish_unknown")
     for posting in ("slot", "now"):
         record = publishable.schedule(sensitive_db, posting=posting, topic_id="1", run_id="r1")
         assert record["slot"] is None and record["scheduling_hold"]
-        line = telegram_bot._schedule_line(record)
-        assert "Waiting" in line and "as soon as" not in line
+        line = when_words(record)
+        assert "Waits for a time" in line and "as soon as" not in line
     assert "scheduling_hold" not in publishable.schedule(sensitive_db, posting="now", topic_id="2", run_id="r2")
 
 

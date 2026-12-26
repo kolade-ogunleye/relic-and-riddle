@@ -255,8 +255,26 @@ def distinct_photos(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def people_open(im: dict[str, Any]) -> bool:
+    """A picture in which people of today stand out, and nobody was asked about it (a tap on its page answers)."""
+    return ((im.get("vision_review") or {}).get("people_prominent") is True and not im.get("operator_answered")
+            and im.get("operator_keep") is not True)
+
+
+def video_photos(data: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the photos a video takes from this set, those of usable_photos it takes only where a picture would else be shown
+    twice). An open question about people keeps a picture out while the others are enough for a video; where they are not,
+    it is used as before, for a topic that could be made stays one. A set you approved yourself is taken as it is."""
+    photos = usable_photos(data["images"])
+    yours = data.get("reviewed") is True and data.get("reviewed_by") == "operator"
+    asked = [] if yours else [im for im in photos if people_open(im)]
+    rest = [im for im in photos if im not in asked]
+    return (rest, asked) if len(rest) >= required_photos() else (photos, [])
+
+
 def required_photos(beats=None) -> int:
-    """Reserve one distinct photo for each planned photo beat, with a nine-photo floor."""
+    """How many distinct photos a video needs: one for each planned photo beat, never fewer than the floor
+    (config.MIN_SCENE_IMAGES). The one place that says so to the pictures page, its list and "New version"."""
     count = sum(1 for beat in (beats or []) if beat.get("media_type", "photo") == "photo")
     return max(MIN_SCENE_IMAGES, count)
 

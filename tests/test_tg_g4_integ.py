@@ -280,15 +280,15 @@ def test_q3_an_unreadable_reel_holds_only_itself_card_booking_and_gate_agree(db,
     import main
     from scripts import release_gate
     from src import publishable
-    from src.telegram_bot import _schedule_line
+    from tests.telegram_stand_in import when_words
     monkeypatch.setattr(config, "POST_SCHEDULING", True, raising=False)
     first, second = db.list_all_topics()[:2]
     _booked_episode(db, "damaged", first["id"], due)
     now = datetime.now(UTC)
     forecast = publishable.schedule(db, now=now, posting="slot", topic_id=second["id"], run_id="next")
     assert forecast["posting"] == "slot" and forecast["slot"] and "scheduling_hold" not in forecast
-    line = _schedule_line(forecast)
-    assert "Slot:" in line and "Waiting" not in line and "1 booked Reel has an unreadable time" in line
+    line = when_words(forecast)
+    assert "Goes out" in line and "Waits for" not in line and "1 booked Reel has an unreadable time" in line
     said = []
     c = _coordinator(db, said)
     days = main.PipelineCoordinator._booked_reel_days(c)     # the booking the card announced is the one made

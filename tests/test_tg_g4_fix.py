@@ -360,14 +360,14 @@ def test_s1_5_card_booking_and_release_gate_agree_on_a_hold(db, tmp_path, monkey
     import main
     from scripts import release_gate
     from src import publishable
-    from src.telegram_bot import _schedule_line
+    from tests.telegram_stand_in import when_words
     monkeypatch.setattr(config, "POST_SCHEDULING", True, raising=False)
     _unreadable_booking(db, due)
     other = db.list_all_topics()[1]
     forecast = publishable.schedule(db, posting="slot", topic_id=other["id"], run_id="next")
     assert forecast["posting"] == "slot" and forecast["slot"] and "scheduling_hold" not in forecast
-    line = _schedule_line(forecast)
-    assert "Slot:" in line and "unreadable time" in line and "posted as soon as you approve" not in line
+    line = when_words(forecast)
+    assert "Goes out" in line and "unreadable time" in line and "as soon as you approve" not in line
     assert main.PipelineCoordinator._booked_reel_days(SimpleNamespace(db=db)) == set()
     reasons = release_gate.check(str(db.db_path))
     assert any("unreadable time" in r for r in reasons)

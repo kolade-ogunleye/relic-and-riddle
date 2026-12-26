@@ -85,7 +85,17 @@ def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, close
         lambda run, dry_run=False: release._ui01e_reports[str(Path(run["master_video_path"]).parent)],
     )
     payload = json.loads((root / "script_metadata.json").read_text(encoding="utf-8"))
-    topic = db.list_all_topics()[0]["id"]
+    # each review its own topic while there is one: two versions of one topic never wait side by side
+    with db._conn() as conn:
+        made = {row[0] for row in conn.execute("SELECT topic_id FROM runs")}
+    listed = [t["id"] for t in db.list_all_topics()]
+    topic = next((t for t in listed if t not in made), None)
+    if not topic:
+        topic = f"more_{len(made)}"
+        with db._conn() as conn:
+            row = dict(conn.execute("SELECT * FROM topics WHERE id=?", (listed[0],)).fetchone())
+            row.update(id=topic, title=f"Topic {len(made) + 1}")
+            conn.execute(f"INSERT INTO topics ({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
     payload["topic_id"] = topic
     db.create_run(run_id, topic)
     db.update_run(
@@ -261,7 +271,7 @@ def test_the_words_under_the_video_are_few_and_the_card_has_everything(db, tmp_p
     payload = db.get_run("rv")["script_payload"]
     under = caption(fake, board)
     assert "\n\n" not in under and len(under.split("\n")) <= 5  # no empty lines: the video stays in sight
-    assert f"run #{key}" in under.split("\n")[0] and "Can be approved · nothing blocks it" in under.split("\n")[1]
+    assert f"run #{key}" in under.split("\n")[0] and "✅ Can be approved · " in under.split("\n")[1]
     assert not rows(fake, bot.review.message())  # the buttons are in one place
     text = card(bot)
     flat = " ".join(text.split())

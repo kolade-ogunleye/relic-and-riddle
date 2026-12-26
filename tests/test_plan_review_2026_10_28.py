@@ -45,8 +45,10 @@ def _beats(*lines):
     return [{"start": 3.0 * i, "end": 3.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
 
 
-def _judge(monkeypatch, wrong=lambda name, line: "pantheon" in name and "modern infrastructure" in line):
-    """picture_look as the light model would answer: a Pantheon photo does not show a modern-infrastructure line."""
+def _judge(monkeypatch, wrong=lambda name, line: "modern infrastructure" in line and not name.startswith(
+        ("beat", "gap", "harbour", "drill"))):
+    """picture_look as the light model would answer: a photo of an ancient site or its concrete does not show a
+    modern-infrastructure line (rc96: the photos of the other beats are asked about too)."""
     looks = []
 
     def look(path, query, size=512, ask=None):
@@ -278,7 +280,7 @@ def test_render_roman_case_repaired_before_the_render_composes_once(db, monkeypa
     assert "the previous shot is held over it" in payload["scene_plan_note"]
     assert "🔁 Pictures" not in payload["scene_plan_note"]            # the one held shot is said once, above
     assert [i["klass"] for i in improve._buffer if i["source"] == "picture_fit"] == ["video.picture_relevance"]
-    assert len(looks) == 3   # beats 2, 3 and 4: no spare photo to try, and the hook is not judged
+    assert len(looks) == 4   # beats 2, 3 and 4, then beat 3's photo for beat 4 (rc96); the hook is not judged
 
 
 def test_the_repair_after_the_render_cannot_put_the_pantheon_back(db, monkeypatch, tmp_path, curated_payload):

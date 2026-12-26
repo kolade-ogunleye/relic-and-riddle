@@ -130,7 +130,6 @@ def _source(p: Path) -> str:
 # The recorded run: the pre-render look refused photo 07 for beat 7's line; the crops of 12 (a colour chart) and 06
 # (empty ground and a tree) were flagged by the video check, the crop of 07 (the statue's base) passed it. The crop
 # tier's own question ("a recognisable part of the topic?") is faked to answer as those pictures show.
-LINE_LOOK = {"07_commons.jpg": False, "12_commons.jpg": False, "06_commons.jpg": False}
 CROP_LOOK = {"12_commons.jpg": False, "06_commons.jpg": False, "07_commons.jpg": True}
 UNSHOWN = {BEAT7, BEAT7.replace("verses", "names")}
 
@@ -147,7 +146,7 @@ def _looks(monkeypatch, calls: list, crop=None, fail=()):
         if is_crop and ask and "close-up" in ask:
             ok = crop.get(_source(Path(path)), True)
         else:
-            ok = LINE_LOOK.get(name, True) if query.strip() in UNSHOWN else True
+            ok = is_crop if query.strip() in UNSHOWN else True   # no whole photo shows it (rc96 asks all of them)
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "shows it" if ok else "not that"}
     monkeypatch.setattr(beat_images, "picture_look", look)
 

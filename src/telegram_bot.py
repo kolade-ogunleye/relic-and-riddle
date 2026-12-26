@@ -392,6 +392,12 @@ def upload_switch_screen(switch: Any) -> tuple[str, list[list[dict[str, str]]]]:
                   [{"text": "← Pictures", "callback_data": "cimages:"}, DONE_BUTTON]]
 
 
+def _tried_again(db: Any, run: dict[str, Any] | None) -> str:
+    """What the bot itself does about the topic of a failed run (rc98), "" when it is yours."""
+    from .autopilot import words
+    return words(db, str((run or {}).get("topic_id") or ""))
+
+
 def topic_disposition(db: Any, run_id: str) -> str:
     from .control import topic_disposition as disposition   # control imports this module: imported when used
     return disposition(db, run_id)
@@ -4112,8 +4118,10 @@ class TelegramApprovalBot:
                        "(anything whose inputs changed is made again; a voiceover outside the length limits is made again, "
                        "after its script is lengthened or shortened for this voice if it needs it).\n\n" if late else
                        "Nothing was posted. It stopped before its script passed the fact check, so nothing is worth "
-                       "keeping. The topic is set aside, not retried on its own: tap Back to the queue to have it "
-                       "made again, or restore it later from the queue.\n\n")
+                       "keeping. The topic is set aside" + (
+                           f". {html.escape(again)}\n\n" if (again := _tried_again(self.db, run)) else
+                           ", not retried on its own: tap Back to the queue to have it "
+                           "made again, or restore it later from the queue.\n\n"))
                     + "<i>Reply to this card with a question to ask about this run.</i>")
             buttons = [[DONE_BUTTON]]
             if late:  # from a fact-checked script onward it is made again in place
@@ -4235,10 +4243,12 @@ class TelegramApprovalBot:
                 body = f"{html.escape(notes.outage_body(outage, late, kept, capped))}\n{reason}"
                 actions = [notes.try_again_action(self.db, run_id, late)]
             elif late:
-                body = f"{reason}\nNothing was posted. Re-render goes on from there, keeping {html.escape(kept)}."
+                body = (f"{reason}\nNothing was posted. Re-render goes on from there, keeping {html.escape(kept)}. "
+                        + html.escape(_tried_again(self.db, run))).rstrip()
                 actions = [{"text": "Re-render", "callback_data": f"rerender:{self.db.run_key(run_id)}"}]
             else:
-                body = f"{reason}\nNothing was posted, and nothing is worth keeping. The topic is set aside."
+                body = (f"{reason}\nNothing was posted, and nothing is worth keeping. The topic is set aside. "
+                        + html.escape(_tried_again(self.db, run))).rstrip()
                 back = "requeue:" + photo_topic_ref(run["topic_id"]) if run.get("topic_id") else ""
                 actions = [{"text": "Back to the queue", "callback_data": back}] if back else []
             actions.append({"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"})

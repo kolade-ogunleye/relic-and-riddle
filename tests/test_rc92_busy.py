@@ -370,7 +370,7 @@ def test_a_pause_during_the_wait_ends_the_daily_run_and_no_other(busy_run, world
 def test_the_daily_run_tells_its_worker_that_it_is_the_daily_run():
     source = Path(main.__file__).read_text(encoding="utf-8")
     # a second episode of the day is not the daily run: it does not wait for Commons under its name
-    assert 'extra=extra if manual or second else ["--scheduled", *(extra or [])]' in source
+    assert 'extra=extra if manual or second or own else ["--scheduled", *(extra or [])]' in source
     assert 'coordinator.scheduled = getattr(args, "scheduled", False)' in source
 
 

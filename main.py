@@ -47,6 +47,7 @@ from src.control import clip_words, is_paused, make_command_handler, ping_health
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
+from src import autopilot, recovery
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
 from src import photo_focus
 from src.llm import claude_available as llm_available
@@ -61,6 +62,7 @@ from src.video_qa import QualityAuditor, audit_scene_feedback, audit_scene_findi
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.recovery import failure_signature as failure_signature
 from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
 from src.control import REGENERATIONS_PREFIX, new_version_short, regeneration_limit_reached, regenerations_of
 from src.control import RESEARCH_WAIT, WAITED, version_wait
@@ -749,6 +751,8 @@ class PipelineCoordinator:
                 self.progress_msg_id = None
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
             self.topic_engine.record_status(tid, "fact_starved", run_id=run_id)
+            if autopilot.active(self.db):   # rc98: looked up again after a week
+                recovery.note(self.db, run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
             try:   # the next topic is named only once it is selected (QF-194); the day's second episode has none (rc92)
                 next_t = None if cadence.is_second(self.db, tid) else self.topic_engine.get_next_topic()
@@ -1066,6 +1070,16 @@ class PipelineCoordinator:
         is worth keeping the topic waits for Try again (Re-render) on this run, never made twice (M3). The
         OUTAGE_STOP_CAP-th outage stop in a row sets it aside with the reason (M4)."""
         outage = self._outage_stopped(run_id, error)
+        try:
+            return self._topic_left(run_id, tid, outage)
+        finally:
+            try:   # rc98: whether and when the bot tries it again, before the failure is said
+                if autopilot.active(self.db):
+                    recovery.note(self.db, run_id)
+            except Exception as e:  # noqa: BLE001 - noted by the daemon's next look (recovery.sweep)
+                log.warning("What becomes of %s was not noted: %s", tid, e)
+
+    def _topic_left(self, run_id: str, tid: str, outage: str) -> str:
         try:
             step = json.loads(self.db.get_setting("active_progress") or "{}")
             step = step.get("step") if isinstance(step, dict) and step.get("run_id") == run_id else None
@@ -9616,28 +9630,6 @@ def launch_run_id(db, result: dict[str, Any], since: float, batch: bool, extra: 
     return result.get("run_id") or ((run_made_since(db, since) if batch or remade else None) or remade)
 
 
-def failure_signature(error: str, own: tuple = ()) -> str:
-    """What two failed episodes must share to be "the same failure" (BATCH_SAME_FAILURE_LIMIT): the exception's type
-    and its message with what differs from one episode to the next taken out: the episode's own topic id and title
-    (`own`), quoted text, ids and hex (a provider's request id), and numbers, except an HTTP status (429 is not 500).
-    A failure with no message is only its status ("timed_out"): unrelated ones then stop the batch early, the safe
-    side (b1209 L3 review F5: digits alone kept a provider fault naming each topic below the limit)."""
-    text = str(error or "").strip()
-    for word in own:
-        if word:
-            text = re.sub(re.escape(str(word)), "<topic>", text, flags=re.IGNORECASE)
-    text = re.sub(r"(['\"\u2018\u201c])[^'\"\u2019\u201d]*['\"\u2019\u201d]", "<quoted>", text)
-    text = re.sub(r"\b[\w-]*?[0-9a-f]{6,}[\w-]*\b", lambda m: "<id>" if re.search(r"\d", m.group())
-                  and re.search(r"[a-z]", m.group(), re.IGNORECASE) else m.group(), text, flags=re.IGNORECASE)
-    text = re.sub(r"\b[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b", "<id>", text)     # run_x_1796825690, req_ab12
-
-    def number(m: re.Match) -> str:
-        before = text[max(0, m.start() - 12):m.start()].lower()
-        return m.group() if re.fullmatch(r"[1-5]\d\d", m.group()) and re.search(r"(http|status|code)\W{0,3}$",
-                                                                                  before) else "#"
-    return re.sub(r"\d+(?:\.\d+)?", number, text).lower()
-
-
 def acted_meanwhile(db, run_id: str, resend: bool, error: Exception) -> str | None:
     """The run's status when a launcher's wait on a handed-over review (not a Resend) found it settled before the wait
     began (ReviewSettled): the decided-review sweep can act between the worker's hand-off and the launcher's wait
@@ -11783,8 +11775,11 @@ def main(argv=None) -> int:
         say_voice_gate(coordinator.db, bot, bool(args.dry_run))  # QF-127: one Needs-you item while the gate is off
         say_narrator_identity(coordinator.db, bot)  # QF-78: dry runs too, a dry run never checks the narrator
         release_note = None  # after an installed release: the notice that opens the one dashboard panel
+        by_itself = POST_SCHEDULING and not args.dry_run   # rc98: only where a finished video can post
         try:  # leases left by the previous process; the schedule the release deployer keeps clear of
             clear_busy_leases(coordinator.db)
+            coordinator.db.set_setting(autopilot.LIVE, "1" if by_itself else "")
+            recovery.release_seen(coordinator.db)
             coordinator.db.set_setting(DAEMON_SCHEDULE_KEY, json.dumps({"time": args.time, "timezone": TIMEZONE}))
             release_note = announce_release(coordinator.db, bot, startup=True)
         except Exception as e:
@@ -11873,7 +11868,8 @@ def main(argv=None) -> int:
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
                            resume: str | None = None, queued: bool = False, batch: bool = False,
                            second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
-                           waited: bool = False):
+                           waited: bool = False,
+                           own: dict[str, Any] | None = None):   # rc98: a run by itself after a failure (autopilot)
             # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
             from src import today
@@ -11898,7 +11894,10 @@ def main(argv=None) -> int:
             if acquired and waited and today.waiting(coordinator.db) is None:
                 run_lock.release()   # started already by another drain
                 return
-            if not manual and not second and not (waited and not acquired):
+            if acquired and not manual and not second and not own and own_runs_stopped(waited, run_started):
+                run_lock.release()
+                return
+            if not manual and not second and not own and not (waited and not acquired):
                 due, waits = today.due_time(coordinator.db, run_started), today.waiting(coordinator.db)
                 try:   # a wait of another day never had its turn; this day's ends with this start
                     if waits and not waited and not (due and today.same_day(waits, due)):
@@ -11909,7 +11908,7 @@ def main(argv=None) -> int:
                         today.started(coordinator.db, waits if waited else due, run_started)
                 except Exception as e:  # noqa: BLE001 - never in the way of the run
                     log.warning("The daily run's start was not put on record: %s", e)
-            if not acquired and (queued or second or waited):
+            if not acquired and (queued or second or waited or own):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
@@ -11937,10 +11936,15 @@ def main(argv=None) -> int:
                 if second:
                     cadence.claim(coordinator.db, second)
                     extra = ["--topic-id", second["topic"]]
+                if own:
+                    extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
+                if by_itself and not manual:
+                    autopilot.started(coordinator.db, datetime.now(UTC), own["what"] if own else "second" if second else
+                                      "daily", resume or "")
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
-                                           extra=extra if manual or second else ["--scheduled", *(extra or [])],
+                                           extra=extra if manual or second or own else ["--scheduled", *(extra or [])],
                                            resume=resume)  # supervised against this process's database
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):
@@ -12008,15 +12012,82 @@ def main(argv=None) -> int:
                 run_lock.release()
                 if status in (None, "failed", "paused") and not batch and not resume:
                     why = str(result.get("error") or result.get("reason") or "")
-                    say_run_not_begun(coordinator, bot, not manual and not second, why, run_started)
+                    say_run_not_begun(coordinator, bot, not manual and not second and (
+                        not own or own["what"] == "again"), why, run_started)
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
                         continue_batch(status, run_id=made, batch=batch, error=result.get("error"))
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
+                if by_itself:
+                    try:
+                        if not manual:
+                            autopilot.ended(coordinator.db, datetime.now(UTC), status, own, waits_until(result))
+                        scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
+                    except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
+                        log.warning("What comes after this run was not looked up: %s", e)
                 if not daily_hand_off:   # F2: that hand-off freed the slot for the daily run, which drains when it ends
                     drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
+
+        def waits_until(result: dict[str, Any]) -> datetime | None:
+            try:
+                return datetime.fromisoformat(str(result.get("until")))
+            except ValueError:
+                return None
+
+        def own_runs_stopped(waited: bool, at: float) -> bool:
+            """The daily run does not start either while runs keep failing for one reason (rc98): said, and listed."""
+            try:
+                if not by_itself or not autopilot.active(coordinator.db):
+                    return False
+                stop = autopilot.stopped(coordinator.db)
+                if not stop:
+                    return False
+                if waited:
+                    end_daily_wait()
+                not_started(coordinator, "Daily run", "skipped: runs kept failing for one reason. " + stop["why"])
+                autopilot.say_stopped(coordinator.db, bot.notify, stop)
+                return True
+            except Exception as e:  # noqa: BLE001 - it never costs the daily run
+                log.warning("Whether the runs are stopped could not be read: %s", e)
+                return False
+
+        def nothing_waits() -> bool:
+            """Nothing runs, waits to run or is due soon, and no version is installed: a run by itself may start."""
+            from src import today
+            from src.control import release_waits
+            db = coordinator.db
+            return not (run_lock.locked() or batch_starting.is_set() or is_paused(db) or daily_due_soon()
+                        or today.waiting(db) or queue_wait_reason(db) or release_waits() or queued_run_ids(db)
+                        or json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+                        or (int(db.get_setting("produce_remaining") or 0) and batch_live(db)))
+
+        def own_start():
+            """rc98: the records brought up to date, then the next run by itself, when one is wanted (autopilot)."""
+            db = coordinator.db
+            try:
+                if not autopilot.active(db):
+                    return
+                autopilot.tend(db, bot.notify)
+                if not nothing_waits():
+                    return
+                voice = coordinator.audio_engine
+                quota = voice.voice_quota if config.is_configured(voice.eleven_key) else lambda: False
+                start, why = autopilot.next_start(db, datetime.now(UTC), quota)
+                refusal = coordinator.rerender_refusal(start["resume"]) if start and "resume" in start else None
+                if refusal:
+                    log.info("Not resumed by itself: %s", refusal)
+                    recovery.give_up(db, start["topic"])
+                    return
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("The next run by itself was not looked up: %s", e)
+                return
+            if start:
+                log.info("A run starts by itself: %s.", start)
+                production_run(own=start)
+            else:
+                log.debug("No run starts by itself: %s.", why)
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
@@ -12146,6 +12217,9 @@ def main(argv=None) -> int:
 
         if POST_SCHEDULING and not args.dry_run:
             scheduler.add_job(second_episode, "interval", minutes=10, max_instances=1, coalesce=True)
+
+        if by_itself:
+            scheduler.add_job(own_start, "interval", minutes=10, max_instances=1, coalesce=True)
 
         def recheck_shorts():
             # A YouTube Short of unknown outcome asked again (status only, never an upload): stability row D

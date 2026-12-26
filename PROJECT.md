@@ -66,6 +66,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/audio_engine.py` | Narration and ambient bed. |
 | `src/audio_provenance.py` | Record audio generation and source evidence without inferring licenses from filenames. |
 | `src/audio_qa.py` | Objective sound checks on a delivered master, for the release gate (QF-11). |
+| `src/autopilot.py` | Work by itself (rc98): what the daemon starts without a tap, within which limits, and what stops it. |
 | `src/backup.py` | Stage deliverables locally or queue an encrypted API recovery snapshot. |
 | `src/backup_checkpoints.py` | Hourly SQLite recovery points, local spool retention and the worker's redacted status receipt. |
 | `src/backup_crypto.py` | Streaming authenticated backup encryption |
@@ -226,6 +227,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/reconstruction.py` | A reconstruction exception requires a structured pre-voice verdict for the sentence the beat is spoken in, placed on the beat by word position. |
 | `src/record_signing.py` | Signed fact-check records (operator decision A, 2026-11-03). |
 | `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
+| `src/recovery.py` | What becomes of a topic whose run failed (rc98): one retry rule for each cause, so nobody has to put it back. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
 | `src/release.py` | Measured, evidence-backed release checks shared by production and publishing. |
 | `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |

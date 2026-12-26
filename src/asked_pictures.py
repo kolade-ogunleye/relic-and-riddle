@@ -22,8 +22,8 @@ LEAST = 2   # pictures of a set that must show what the topic asks
 # in a set's credits.json, written by the review: how many show it, which files, and in plain words what is missing
 SHOWN, FILES, NOTE = "asked_shown", "asked_files", "asked_note"
 # A set held for it waits only so long: a search that ran to its end looked for it (LOOKED), or HOLD_FOR has
-# passed since SINCE, whatever the searches did. MISSED: such a set was approved without it although its whole
-# question is that very thing, so it goes to the back of the automatic order.
+# passed since SINCE, whatever the searches did. MISSED: when such a set was approved without it although its
+# whole question is that very thing: the topic is then not made by itself (the gate's MISSED).
 SINCE, LOOKED, MISSED = "asked_held_since", "asked_looked", "asked_missed"
 HOLD_FOR = timedelta(hours=44)   # two nights: held in one, searched in the next, let go at the start of the third
 
@@ -62,6 +62,12 @@ def holding(credits: dict[str, Any], now: datetime | None = None) -> str:
     if not credits.get(SINCE) or credits.get("reviewed") is True or credits.get("reviewed_by") == "operator":
         return ""
     return "" if hold_over(credits, now) else str(credits.get(NOTE) or "")
+
+
+def missed(credits: dict[str, Any]) -> str:
+    """The reason an approved set's topic is not made by itself (MISSED), or "": your approval ends it."""
+    return str(credits.get(NOTE) or "") if credits.get(MISSED) and credits.get("reviewed") is True and (
+        credits.get("reviewed_by") != "operator") else ""
 
 
 def _says(text: str, words: Iterable[str]) -> bool:

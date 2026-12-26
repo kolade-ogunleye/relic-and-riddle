@@ -4,27 +4,37 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from tests import test_rc92_gate as gate_tests
+from tests.test_rc92_gate import A, B
 from tests.test_rc97_asked import TOWER
 
-from src import asked_pictures, asset_pipeline as ap, image_review, topic_intake as ti
+import main
+from src import asked_pictures, asset_pipeline as ap, image_review, queue_page, topic_intake as ti
 from src.credits import load_credits
 
 world = gate_tests.world   # its fixture
 
 
-def _reviewed(world, monkeypatch, showing, n=12, **fields):
+def _reviewed(world, monkeypatch, showing, n=12, tid="t", **fields):
     """The real review of a set of `n` new pictures, of which the look finds what is asked in the first `showing`."""
     from src.image_review import PhotoVerdict
-    world.pictures("t", n, reviewed=False, unchecked=n)
-    gate_tests._edit(world, "t", **{ti.SEARCH_COMPLETE: "", **fields})   # its categories filled it
+    world.pictures(tid, n, reviewed=False, unchecked=n)
+    gate_tests._edit(world, tid, **{ti.SEARCH_COMPLETE: "", **fields})   # its categories filled it
     monkeypatch.setattr(image_review, "_verdicts", lambda topic, folder, images, **k: {
         i: PhotoVerdict(index=i, shows_topic="yes", usable=True, safe=True, quality=4, depiction="original", reason="x",
                         shows_asked=i <= showing) for i in range(1, len(images) + 1)})
     monkeypatch.setattr(image_review.main_subjects, "of", lambda *a, **k: {})
     monkeypatch.setattr(image_review.main_subjects, "about", lambda *a, **k: "")
     monkeypatch.setattr(image_review.main_subjects, "keep", lambda *a, **k: None)
-    image_review.review_pool(TOWER, world.assets / "t")
-    return load_credits(world.assets / "t")
+    image_review.review_pool(TOWER, world.assets / tid)
+    return load_credits(world.assets / tid)
+
+
+def _missed(world, monkeypatch, tid=A):
+    """A set approved without the picture its topic's whole question asks for."""
+    monkeypatch.setitem(TOWER, "id", tid)
+    _reviewed(world, monkeypatch, 0, 12, tid=tid, asked_looked=True)
+    monkeypatch.setitem(TOWER, "id", "t")
+    assert ti.pictures(tid).kind == ti.MISSED
 
 
 @pytest.mark.parametrize("showing, note", [
@@ -82,7 +92,7 @@ def test_the_look_is_booked_as_a_picture_review(monkeypatch, tmp_path):
 
 def test_one_whole_search_without_it_ends_the_wait(world, monkeypatch):
     credits = _reviewed(world, monkeypatch, 0, asked_looked=True)
-    assert credits["reviewed"] is True and credits["asked_note"] and credits["asked_missed"] is True
+    assert credits["reviewed"] is True and credits["asked_note"] and credits["asked_missed"]
 
 
 def test_the_wait_ends_after_two_nights_without_any_search(world, monkeypatch):
@@ -95,8 +105,8 @@ def test_the_wait_ends_after_two_nights_without_any_search(world, monkeypatch):
     assert ti.pictures("t").kind == ti.APPROVE
     ti.look_for_pictures([TOWER])
     credits = load_credits(world.assets / "t")
-    assert credits["reviewed"] is True and ti.pictures("t").ready
-    assert credits["asked_note"] == ti.pictures("t").missed == "no picture shows the two tones yet"
+    assert credits["reviewed"] is True and ti.pictures("t").kind == ti.MISSED
+    assert ti.pictures("t").why == "No picture shows the two tones yet"
 
 
 def test_a_full_set_is_not_searched_for_it_night_after_night(world, monkeypatch):
@@ -116,16 +126,59 @@ def test_what_cannot_be_shown_is_recorded_and_never_held(world, monkeypatch, fie
     monkeypatch.setitem(TOWER, *next(iter(fields.items())))
     credits = _reviewed(world, monkeypatch, 0)
     assert credits["reviewed"] is True and credits["asked_shown"] == 0 and credits["asked_note"]
-    assert ti.pictures("t").missed == ""
+    assert ti.pictures("t").kind == ti.IN
 
 
-def test_a_topic_made_without_its_answer_is_the_last_the_day_takes_by_itself(world, monkeypatch):
-    _reviewed(world, monkeypatch, 0, asked_looked=True)
-    plain = [{"id": f"p{n}", "title": "P", "priority": 0} for n in range(3)]
-    states = {"t": ti.pictures("t"), **{p["id"]: ti.Intake(kind) for p, kind in zip(
-        plain, (ti.IN, ti.SHORT, ti.UNREADABLE), strict=True)}}
-    topic = {**TOWER, "priority": 0}
-    assert ti.in_order([topic, *plain], states)[-1] is topic
-    assert ti.in_order([{**topic, "priority": 1}, *plain], states)[0]["id"] == "t"      # you start it
-    gate_tests._edit(world, "t", reviewed_by="operator")
-    assert ti.pictures("t").missed == ""                                                # your yes: as every other
+def test_a_topic_whose_picture_is_not_found_is_never_made_by_itself(world, monkeypatch):
+    from src import cadence, control
+    world.pictures(B)
+    _missed(world, monkeypatch)
+    for tid in (A, B):
+        world.facts(tid)
+    world.db.bump_topic(A)                                          # to the front, and still not by itself
+    out = []
+    assert A not in {t["id"] for t in ti.for_today(world.db.ranked_topics(), out)}
+    assert [(t["id"], why) for t, why in out] == [(A, "no picture shows the two tones yet")]
+    state = world.state(A)
+    assert not state.ready and not state.pictures_ready and world.state(B).ready
+    assert cadence.ready_topics(world.db) == (1, 0)                 # the supply, Home's count and the low warning
+    assert control.new_version_short(world.db, None) == ""
+    assert A not in {t["id"] for t in main.prebuild_candidates(world.db, 9, 9)}       # and costs no research
+    assert ap.first_ready([world.db.get_topic_by_id(A)], world.assets)["id"] == A     # started by name
+    from src.telegram_images import topic_ref
+    words, buttons = queue_page.topic_page(world.db, world.assets, topic_ref(A), None)
+    assert "it is not made by itself; you can start it" in words and "v2.make" in str(buttons)
+    gate_tests._edit(world, A, reviewed_by="operator")
+    assert world.state(A).ready                                     # your approval of its pictures
+
+
+def test_it_is_looked_for_again_after_the_rest_and_one_a_night(world, monkeypatch):
+    ids = ("t", A)
+    for tid in ids:
+        _missed(world, monkeypatch, tid)
+    topics = [{**TOWER, "id": tid} for tid in ids]
+    searched = []
+    monkeypatch.setattr(ap, "_fetch", lambda tid, *a, **k: searched.append(tid) or True)
+    ti.look_for_pictures(topics)
+    assert searched == [] and ti.due_for_search(topics, now=datetime.now(UTC) + timedelta(days=29)) == []
+    past = (datetime.now(UTC) - timedelta(days=31)).isoformat()
+    for tid in ids:
+        gate_tests._edit(world, tid, asked_missed=past, pool_search_complete_at=past, pool_fetched_at=past)
+    ti.look_for_pictures(topics)
+    assert searched == ["t"]
+    ti.look_for_pictures(topics)
+    assert searched == ["t", A]                                     # the other one the next night
+    ti.look_for_pictures(topics)
+    assert len(searched) == 2 and ti.pictures("t").kind == ti.MISSED
+
+
+def test_a_later_find_brings_it_back(world, monkeypatch):
+    _missed(world, monkeypatch)
+    folder = world.assets / A
+    rows = load_credits(folder)["images"]
+    for row in rows[:2]:
+        row["vision_review"]["shows_asked"] = True
+    gate_tests._edit(world, A, images=rows, review_fingerprint="", reviewed=False)
+    image_review.review_pool({**TOWER, "id": A}, folder)
+    credits = load_credits(folder)
+    assert credits["asked_missed"] == "" and ti.pictures(A).kind == ti.IN

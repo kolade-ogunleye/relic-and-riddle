@@ -231,16 +231,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 credits["reviewed"] = False
                 save_credits(topic_dir, credits)
     from src import photo_pool
-    from src.asked_pictures import Asked, holding, poor
+    from src.asked_pictures import Asked, holding, missed, poor
     from src.photo_queries import with_categories
     asked = Asked(topic, with_categories(spec, topic))
 
     def asked_short(share: int = 0) -> int:
-        """How many pictures of what the topic asks to see the set still lacks: a third of its target. A set that a
-        review held for them, and only such a one, takes them although its places are full."""
+        """How many pictures of what the topic asks to see the set still lacks: a third of its target. A set that
+        waits for them or was let go without them, and only such a one, takes them although its places are full."""
         return max(0, (share or -(-target_images // 3)) - sum(asked.shows(im) for im in taking_place(images))) \
             if asked else 0
-    held_for_asked = bool(holding(credits)) and asked_short() > 0
+    held_for_asked = bool(holding(credits) or missed(credits)) and asked_short() > 0
     photo_pool.refresh(topic_dir, images)
     if credits.get("reviewed_by") != "operator":
         old_reserve = credits.get("diversity_reserve", [])

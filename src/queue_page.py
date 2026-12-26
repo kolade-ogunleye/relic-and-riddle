@@ -206,6 +206,8 @@ def short_state(
         return "too few facts" if state.failed else "facts to prove"
     if state.kind == topic_intake.DATED:
         return state.why.partition(" (")[0].removeprefix("Ready: ")
+    if state.kind == topic_intake.MISSED:
+        return "its picture not found"
     if state.kind == topic_intake.IDENTITY:
         return "which page is it about?"
     if state.kind == topic_intake.UNREADABLE:
@@ -351,7 +353,8 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     state, hold = (states or {}).get(t["id"]), db.topic_holds().get(t["id"], "")
     lines.append("In the queue" + (" · moved to the front" if (t.get("priority") or 0) > 0 else ""))
     blocked = "" if state is None else render_blocker(db, t, assets_dir)
-    can = state is not None and state.pictures_ready and not hold and not blocked
+    missed = state is not None and state.kind == topic_intake.MISSED  # a run you start takes it, none by itself
+    can = state is not None and (state.pictures_ready or missed) and not hold and not blocked
     if state is None:
         from .control import COUNTING_POOLS
 
@@ -361,6 +364,8 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     elif can:
         if state.kind == topic_intake.DATED:
             lines += ["", f"🟢 <b>{html.escape(state.why)}.</b>"]
+        elif missed:
+            lines += ["", f"🟡 <b>{html.escape(state.why)}.</b> So it is not made by itself; you can start it."]
         elif state.kind == topic_intake.FACTS:
             lines += [
                 "",
@@ -369,9 +374,6 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             ]
         else:
             lines += ["", "🟢 <b>Ready.</b>"]
-        if state.missed:
-            lines.append(f"⚠️ {html.escape(state.missed[:1].upper() + state.missed[1:])}. It is last in the automatic "
-                         "order; you can start it.")
         lines.append("The video comes to you for review; nothing goes out without your yes.")
         if (seconds := _usual()) is not None:
             lines.append(f"It takes about {round(seconds / 60)} minutes.")

@@ -10797,7 +10797,8 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         return []
     ordered, intake = topic_intake.choose(ranked)
     for t in ordered:
-        if t["status"] not in ("queued", "failed") or (s := intake.get(t["id"])) and s.kind == topic_intake.DATED:
+        if t["status"] not in ("queued", "failed") or (s := intake.get(t["id"])) and s.kind in (
+                topic_intake.DATED, topic_intake.MISSED):
             continue
         try:
             ve.get_scene_sequence(t)

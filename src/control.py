@@ -900,7 +900,7 @@ def new_version_short(db: PipelineDatabase, run_id: str | None) -> str:
     if not topic_id or not host_state.exists(Path(ASSETS_DIR) / topic_id / CREDITS_FILE):
         return ""   # pictures supplied by hand, without a record: the run reads the folder
     found = topic_intake.pictures(topic_id, ASSETS_DIR)
-    return "" if found.kind == topic_intake.IN else found.why.rstrip(".")
+    return "" if found.kind in (topic_intake.IN, topic_intake.MISSED) else found.why.rstrip(".")
 
 
 def no_more_versions_words(approve: bool = True) -> str:

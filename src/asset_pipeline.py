@@ -691,7 +691,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         taking_place,
         usable_photos,
     )
-    from .topic_intake import SEARCH_COMPLETE, last_complete_search
+    from .topic_intake import SEARCH_COMPLETE, last_complete_search, missed_search_from
     assets_dir = assets_dir or ASSETS_DIR
     tid = topic["id"]
     folder = assets_dir / tid
@@ -718,10 +718,15 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             record["pool_doc_fetched_at"] = datetime.now(UTC).isoformat()
             save_credits(folder, record)
 
+    def seeking() -> bool:
+        """rc97: a topic that is not made without the picture it asks for gets one search for it each rest period."""
+        start = missed_search_from(credits) if refresh else None
+        return start is not None and start <= datetime.now(UTC)
+
     def settled() -> bool:
         # A run start never searches or re-reviews a ready set (production 2026-12-17: a vision-approved set of 9-11
         # photos was searched and re-judged at each run start and lost the approval of the topic it was to make).
-        if doc_due:
+        if doc_due or seeking():
             return False
         if pool_ready(tid, assets_dir, beats) and (not refresh or credits.get("reviewed_by") == "operator"
                                                    or not refresh_due(credits)):
@@ -771,7 +776,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
             target = max(target, min(2 * doc_photos, held + 2 * doc_gap + 2 * attempt))
-        unseen = holding(credits)   # rc97: looked for first, while the set waits for it
+        unseen = holding(credits) or seeking()   # rc97: looked for first, while the set waits for it
         if (held < target or refresh_due(credits) or gap or doc_gap or unseen or not shot_quotas_met(images)) \
                 and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within

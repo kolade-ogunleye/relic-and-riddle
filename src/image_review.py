@@ -963,7 +963,9 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     approved = video_ready(kept) and not holds and not waits
     if asked:
         asked |= {asked_pictures.SINCE: (credits.get(asked_pictures.SINCE) or datetime.now(UTC).isoformat())
-                  if waits else "", asked_pictures.MISSED: bool(unseen) and approved and wanted.whole}
+                  if waits else "", asked_pictures.MISSED: (
+                      credits.get(asked_pictures.MISSED) or datetime.now(UTC).isoformat())
+                  if unseen and approved and wanted.whole else ""}
     notices = [p for p in diversity["problems"] if p not in holds] + (
         [f"{len(aside)} new photo(s) set aside ({'; '.join(sorted({a['reserve_reason'] for a in aside}))})"]
         if aside else [])

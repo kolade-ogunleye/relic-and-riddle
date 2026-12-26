@@ -68,6 +68,58 @@ def split_caption(caption: str) -> tuple[list[str], str]:
     return body, "\n".join(lines[cut:])
 
 
+# Any emoji, flags and older symbols included, with what is joined to it.
+_ANY_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2190-\u2bff][\ufe0e\ufe0f\u200d\u20e3\U0001F3FB-\U0001F3FF]*")
+_FIRST_LINE = 125   # characters shown before "more" (script_engine.CAPTION_FIRST_LINE_MAX)
+
+
+def only_emoji(text: str) -> bool:
+    """Whether a line or a piece of one holds an emoji and no word."""
+    return bool(_ANY_EMOJI.search(text or "")) and not re.search(r"[^\W_]", text)
+
+
+def without_lone_emoji(text: str) -> str:
+    """`text` with no line of only an emoji (rc97: a caption opened on one after its first sentence was taken out, and
+    the short text read "<name>: <emoji>"). The emoji closes the sentence right above it; with none there, the first
+    sentence below it; where that has its own emoji, or the caption's first line would pass what is shown before
+    "more", it goes. Every other line is returned as it is, and so is a text with no words to put it with."""
+    lines = (text or "").split("\n")
+    if not any(only_emoji(ln) for ln in lines):
+        return text
+
+    def takes(i: int) -> bool:
+        return 0 <= i < len(lines) and bool(lines[i].strip()) and not only_emoji(lines[i]) and not _tail_line(lines[i])
+
+    def close(i: int, mark: str) -> None:
+        from .short_caption import sentences
+        line = lines[i].rstrip()
+        said = sentences(line)[0]
+        at = len(said) if line.startswith(said) else len(line)
+        room = len(line) > _FIRST_LINE or len(line) + 1 + len(mark) <= _FIRST_LINE or any(map(takes, range(i)))
+        if room and not _ANY_EMOJI.search(re.search(r"\W*$", line[:at]).group()):   # no emoji of its own
+            lines[i] = f"{line[:at]} {mark}{line[at:]}"
+
+    if not any(map(takes, range(len(lines)))):
+        return text
+    i = 0
+    while i < len(lines):
+        if not only_emoji(lines[i]):
+            i += 1
+            continue
+        mark = lines[i].strip()
+        below = next((n for n in range(i + 1, len(lines)) if takes(n)), None)
+        above = next((n for n in range(i - 1, -1, -1) if takes(n)), None)
+        target = i - 1 if takes(i - 1) else below if below is not None else above
+        if target is not None:
+            close(target, mark)
+        del lines[i]
+        if i < len(lines) and not lines[i].strip() and (i == 0 or not lines[i - 1].strip()):
+            del lines[i]   # the blank line beside it, now doubled or at the start
+        elif i == len(lines) and i and not lines[i - 1].strip():
+            del lines[i - 1]
+    return "\n".join(lines)
+
+
 def _join(body: list[str], tail: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(body).strip("\n"))
     return (text + ("\n\n" + tail if tail else "")).strip("\n")

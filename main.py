@@ -2234,12 +2234,13 @@ class PipelineCoordinator:
         old = {f: payload.get(f, "") for f in changes}
         from src import publishable
         from src.credits import keep_attribution, keep_hashtags, without_short_lines
+        from src.platform_copy import without_lone_emoji
         shortened = bool(publishable.shown_record(self.db, run_id).get(publishable.SHORT_COPY))
         for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
             if f in changes:
                 if shortened:   # rc91: a short caption's one credit line is the pipeline's own
                     changes[f] = without_short_lines(changes[f])
-                changes[f] = keep_attribution(old[f], keep_hashtags(old[f], changes[f]))
+                changes[f] = without_lone_emoji(keep_attribution(old[f], keep_hashtags(old[f], changes[f])))
         # The edit card's template carries every field: what comes back unchanged is not an edit.
         def same(a, b):  # spacing and blank lines are not edits
             return " ".join((a or "").split()) == " ".join((b or "").split())
@@ -2282,7 +2283,11 @@ class PipelineCoordinator:
             self._verify_final_copy(payload, topic, approved=approved)
         except FactCheckRefused as e:
             # every refused claim said, and kept with the run for this review (rc87)
-            found = edit_refusal.claims(e.findings)
+            try:   # a reason names a fact in its words, never by its id
+                facts = json.loads(fact_sheet_path(topic["id"]).read_text(encoding="utf-8")).get("facts")
+            except (OSError, ValueError, AttributeError):
+                facts = None
+            found = edit_refusal.claims(e.findings, facts)
             log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
             if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
                 return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "

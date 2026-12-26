@@ -57,7 +57,7 @@ thing (coins, codes, wars).
 - likeness: true only for a thing that is itself the likeness of a person (a famous portrait, a bust, coins \
 with a head)."""
 
-_KEEPS = re.compile(r"\b(museums?|museo|musee|museet|museu|librar(?:y|ies)|bibliothe(?:que|ca|k)|biblioteca|archives?|"
+_KEEPS = re.compile(r"\b(mus(?:eums?|eo|ee|eet|eu)|librar(?:y|ies)|bibliothe(?:que|ca|k)|biblioteca|archives?|"
                     r"archivio|galler(?:y|ies)|galleria|collections?|universit(?:y|e|at)|institut(?:e|ion)?)\b")
 _TITLES = {"queen", "king", "emperor", "empress", "pharaoh", "pope", "saint", "president", "prince", "princess", "lord",
            "lady", "sir", "captain", "general", "duke", "earl"}   # shared by many: no other name is found by one

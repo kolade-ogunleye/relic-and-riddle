@@ -72,13 +72,12 @@ class Letterings(BaseModel):
 
 
 LETTERING_SYSTEM = """Each picture is the lower part of an old print or painting. Copy the name of the person \
-portrayed, \
-as it is lettered there, letter by letter ("MARY.", "ABRAHAM LINCOLN"): never complete, correct or translate it, and \
-never give a name you know from elsewhere. Leave out the artist, engraver, publisher, owner and dates. Return "" when \
-no such name is lettered there or it cannot be read.
+portrayed, as it is lettered there, letter by letter ("JANE.", "SAMUEL JOHNSON"): never complete, correct or \
+translate it, and never give a name you know from elsewhere. Leave out the artist, engraver, publisher, owner and \
+dates. Return "" when no such name is lettered there or it cannot be read.
 - another_person: compare the lettering you copied with the name listed for the picture at the end. True when it names \
-someone else ("LADY JANE GREY" where Mary, Queen of Scots is listed); false when it is the listed person in any \
-language, spelling or title ("MARIA SCOTORUM REGINA"), when it is only a part of that name, or when it is ""."""
+someone else ("SAMUEL JOHNSON" where Isaac Newton is listed); false when it is the listed person in any \
+language, spelling or title ("ISAACVS NEWTONVS"), when it is only a part of that name, or when it is ""."""
 LOWER_PART = 0.36   # of a print's height: its caption stands under the plate
 
 

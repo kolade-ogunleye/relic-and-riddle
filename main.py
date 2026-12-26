@@ -10859,9 +10859,9 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
             ve.get_scene_sequence(t)
         except MissingAssetsError:
             continue
-        out.append(t)
         if len(out) >= n:
             break
+        out.append(t)
     taken = {t["id"] for t in out}
     unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
                 and t["id"] not in taken]
@@ -10891,7 +10891,8 @@ def version_wait_items(db, topic_id: str) -> list[str]:
             and (db.get_run(k.partition(":")[2]) or {}).get("topic_id") == topic_id]
 
 
-def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> None:
+def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcoming: int = 3,
+                    fits: Callable[[float], bool] | None = None) -> int:
     """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
     (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
     rc89: while Wikimedia holds us
@@ -10902,11 +10903,12 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
     from src.asset_pipeline import documentary_step_fits
     from src.commons import RateLimited
     from src.free_evidence import SearchUnanswered
-    said = False
+    said, looked = False, 0   # rc98: the day worker asks for one waiting topic (`upcoming` 0), by its own clock
     waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
-    for t in prebuild_candidates(db, 3, waiting=waiting):
+    for t in prebuild_candidates(db, upcoming, waiting=waiting):
         # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
-        if topic_intake.state(t).kind == topic_intake.FACTS and not documentary_step_fits(topic_intake.SHEET_SECONDS):
+        if topic_intake.state(t).kind == topic_intake.FACTS and not (fits or documentary_step_fits)(
+                topic_intake.SHEET_SECONDS):
             log.info("Fact sheet pre-build stopped before %s: the daily run is near.", t["id"])
             break
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
@@ -10915,6 +10917,7 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
                          held.strftime("%d %b %H:%M"))
             said = True
             continue
+        looked += 1
         try:
             cached = fact_sheet.load(t["id"])
             if not (cached and fact_sheet.on_subject(cached, t)) and fact_sheet.rebuild_refused_recently(t["id"]):
@@ -10941,6 +10944,7 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
                        f"Its run tries again.\n<blockquote expandable>{html.escape(str(e)[:200])}</blockquote>",
                        group="info", key=f"fact-sheet:{t['id']}",
                        actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+    return looked
 
 
 def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=lambda: False) -> str:
@@ -12220,6 +12224,21 @@ def main(argv=None) -> int:
 
         if by_itself:
             scheduler.add_job(own_start, "interval", minutes=10, max_instances=1, coalesce=True)
+
+        def day_work():
+            """rc98: one step for the waiting topics (src/day_worker.py), when nothing else goes on."""
+            from src import day_worker
+            db = coordinator.db
+            try:
+                if not autopilot.active(db) or run_lock.locked() or daily_due_soon() or day_worker.held(db):
+                    return
+                with busy_lease(db, day_worker.JOB):
+                    day_worker.step(db, lambda fits: prebuild_sheets(db, bot, 1, upcoming=0, fits=fits))
+            except Exception as e:  # noqa: BLE001 - the next ten minutes try again
+                log.exception("The day worker's step failed: %s", e)
+
+        if by_itself:
+            scheduler.add_job(day_work, "interval", minutes=10, max_instances=1, coalesce=True)
 
         def recheck_shorts():
             # A YouTube Short of unknown outcome asked again (status only, never an upload): stability row D

@@ -150,7 +150,6 @@ class Week:
         named = {f.__name__: f for f, _, _ in s.jobs}
         self.daily, self.own = named["production_run"], named["own_start"]
         self.scheduler = s
-        self.day_jobs = [named[n] for n in ("day_work",) if n in named]
 
     def _say(self, text, *a, **k):
         from src import notifications
@@ -221,8 +220,6 @@ class Week:
                     self.daily(content_format="dual")
                 elif t.minute % 10 == 0:
                     self.own()
-                for job in self.day_jobs:
-                    job()
                 self.step()
             while t <= Clock.at - TICK or t < START:
                 t += TICK

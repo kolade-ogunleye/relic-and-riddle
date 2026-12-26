@@ -288,6 +288,9 @@ def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[st
              "version.",
              "", f"Limit: ${config.AUTOPILOT_DAY_USD:g} a day for everything; today ${day_spend(db, now):.2f}.",
              "You approve every video, as before. ⏸ Pause stops this too."]
+    if on and active(db):
+        from . import day_worker
+        lines += ["", day_worker.line(db, now)]
     if on and (why := uncapped()):
         lines += ["", f"⚠️ Only the daily run starts: {html.escape(why)}."]
     stop = stopped(db, now) if on and active(db) else None

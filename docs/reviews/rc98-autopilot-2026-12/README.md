@@ -28,6 +28,21 @@ A finished video still needs your approval; nothing here decides, books or posts
 - A new version you asked for that fails is made again with your reason, never as a fresh video.
 - `ANTHROPIC_API_KEY` set with `CLAUDE_MONTHLY_BUDGET_USD=0` ("no cap"): only the daily run starts; the page says why.
 
+## 2. Day worker
+
+`src/day_worker.py`, `day_work` in `main.py`: every 10 minutes one step for one waiting topic: a look at pictures no one
+has judged, else a search, else a fact sheet. The night goes on as before.
+
+- A day: 24 searches, 5 fact sheets, $1.50 (`DAY_WORKER_*`), inside the $8. Nothing once 14 topics are ready.
+- It waits for a run, a version to install, Pause, the switch, the night's and other jobs, Wikimedia's hold, a full disk,
+  a used-up cap. A search ends within seconds when a run or a version comes. Nothing starts that could reach into the
+  30 minutes before the daily run or the nightly pass.
+- While Commons' search rests it lists categories instead; a search that a busy Commons cut short costs no share, and a
+  topic is asked for at most twice a day. A 429 ends the day's searches.
+- A topic whose run failed although it had enough pictures gets another search once a day; it comes back when its set
+  has changed.
+- What the day has had is written before each step: a restart repeats nothing.
+
 ## A week on a moved clock
 
 `week.py`: the real daemon wiring, queue, records and limits; the making of a video and every service are stand-ins.

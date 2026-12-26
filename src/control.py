@@ -3168,8 +3168,9 @@ def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
     first one with no Reel in it; what waits is counted apart, by kind: "next Reel slot ... 3 episode(s) booked"
     read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
     from . import cadence, post_schedule
+    from .publishable import promised
     try:
-        taken = cadence.taken(db, booked)
+        taken = cadence.taken(db, [*booked, *promised(db)])
         slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
     except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
         return still_to_post(booked)

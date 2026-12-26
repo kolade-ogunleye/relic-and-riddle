@@ -3008,7 +3008,7 @@ class PipelineCoordinator:
         after = max(post_schedule._parse(post["due_at"]) or now, now) + timedelta(minutes=1)
         with self._choosing_a_slot():
             slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
-                post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or ""))
+                post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or "", post["run_id"]))
             written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
                                      expect="blocked", expect_due=post["due_at"],   # QF-69, QF-197: booked once
                                      detail={"rebooked_from": "blocked", "was": post.get("detail") or {}})
@@ -6838,7 +6838,8 @@ class PipelineCoordinator:
 
     def _reschedule(self, post: Dict[str, Any], run: Dict[str, Any], now: datetime) -> None:
         with self._choosing_a_slot():
-            slot = self._reel_slot(post["run_id"], now, self._booked_reel_days(post["id"], run.get("topic_id") or ""))
+            taken = self._booked_reel_days(post["id"], run.get("topic_id") or "", post["run_id"])
+            slot = self._reel_slot(post["run_id"], now, taken)
             written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
                                      expect=post.get("status"))
         if not written:

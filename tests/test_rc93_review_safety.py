@@ -309,6 +309,79 @@ def test_an_approval_that_moves_nothing_says_nothing_of_it(db, tmp_path, monkeyp
     assert "carousel moves" not in answers(fake)[-1] + caption(fake, board)
 
 
+def approve(bot, fake, run_id):
+    bot.review.open(run_id)
+    settled(bot)
+    board = bot.review.board()
+    assert tap(bot, approve_of(fake, board), board) == "approved"
+
+
+def test_a_slot_an_approval_named_is_free_for_nobody_else(db, tmp_path, monkeypatch, slots):
+    """While its Undo time runs it has no booking yet: every place that asks for a free slot leaves it."""
+    from src import control, own_time, post_schedule, posting_view, today, topic_policy
+    bot, fake = slotted(db, tmp_path, monkeypatch, "aa", "bb")
+    named = slot_of(db, "aa")
+    db.update_run("bb", "scheduled")
+    booking = db.add_scheduled_post("bb", "reel", (named + timedelta(days=5)).astimezone(UTC).isoformat(), [])
+    target, now = own_time._target(db, f"b{booking}"), datetime.now(UTC)
+    assert named in own_time._choices(db, target, now) and own_time.refusal(db, target, named, now) == ""
+    assert post_schedule.fmt(named) in control.next_slot_line(db, [])
+    approve(bot, fake, "aa")
+    assert slot_of(db, "aa") == named and not db.list_scheduled_posts(("pending",), run_id="aa")
+    # Change time: not offered, not taken when typed, and a Yes tapped on an older page moves nothing
+    assert named not in own_time._choices(db, target, now)
+    assert own_time.slot_taken(db, "reel", named, own_time._taken(db, target))
+    assert own_time.refusal(db, target, named, now)
+    with pytest.raises(ValueError):
+        own_time.move(db, target, named)
+    # Home's next free slot, the Slots page, how late a daily run may start, and what production picks a topic for
+    assert post_schedule.fmt(named) not in control.next_slot_line(db, [])
+    page = posting_view.slots_screen(db)[0].split("\n")
+    row = next(x for x in page if posting_view.POST_NAME["reel"] in x and html.escape(db.run_label("aa")) in x)
+    assert posting_view._clock(named) in row and "approved" in row and "free" not in row
+    seen = []
+    monkeypatch.setattr("src.post_schedule.next_reel_slot", lambda at, taken=(), real=post_schedule.next_reel_slot: (
+        seen.append(real(at, taken)) or seen[-1]))
+    with db._conn() as conn:
+        topic_policy.selection_problem(conn, {"id": db.get_run("bb")["topic_id"]})
+        topic_policy.regions_beside(conn)
+    today.start_until(db, named - timedelta(hours=8))
+    assert len(seen) == 3 and named not in seen
+    # its own booking takes it, whatever stood between
+    taken = main.PipelineCoordinator._booked_reel_days(SimpleNamespace(db=db), topic_id=db.get_run("aa")["topic_id"],
+                                                       run_id="aa")
+    assert main.PipelineCoordinator._reel_slot(SimpleNamespace(db=db), "aa", now, taken) == named
+
+
+def test_what_it_moves_is_said_only_while_it_goes_out_at_the_time_it_named(db, tmp_path, monkeypatch, slots):
+    from src import own_time
+    line = "Gol Gumbaz carousel moves from today 11:00 to Mon 28 Dec 18:00."
+    monkeypatch.setattr("src.own_time.approve_effect", lambda db, run_id, now=None: line)
+    bot, fake = slotted(db, tmp_path, monkeypatch, "aa")
+    approve(bot, fake, "aa")
+    named = slot_of(db, "aa")
+    db.update_run("aa", "scheduled")
+    booking = db.add_scheduled_post("aa", "reel", named.astimezone(UTC).isoformat(), [])
+    bot.review.booked("aa")
+    assert line in caption(fake, bot.review.board())                    # booked where it said
+    own_time.move(db, own_time._target(db, f"b{booking}"), named + timedelta(days=2, hours=3, minutes=7))
+    bot.review.tick()
+    said = caption(fake, bot.review.board())
+    assert "Approved" in said and line not in said
+
+
+def test_a_newer_run_nobody_can_open_any_more_blocks_nothing(db):
+    from src.db import REVIEW_STALE_PREFIX, TIMEOUT_HOLD_DAYS
+    db.create_run("rv", db.list_all_topics()[0]["id"])
+    made_again(db, "rv", "rv2", "pending_approval")
+    assert db.made_again("rv") == "rv2"                                 # it waits
+    for days, blocks in ((TIMEOUT_HOLD_DAYS - 1, "rv2"), (TIMEOUT_HOLD_DAYS + 1, None)):
+        db.set_setting(REVIEW_STALE_PREFIX + "rv2", (datetime.now(UTC) - timedelta(days=days)).isoformat())
+        assert db.made_again("rv") == blocks                            # closed: a week under Older reviews, then gone
+    db.update_run("rv2", "published")
+    assert db.made_again("rv") == "rv2"                                 # and one that went out always counts
+
+
 # ------------------------------------------------------------------------------ 7: beside Approve
 def test_what_matters_for_the_decision_stands_under_the_video(db, tmp_path, monkeypatch, slots):
     bot, fake = make_bot(db, monkeypatch)

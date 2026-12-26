@@ -578,7 +578,8 @@ class ReviewPanel:
             goes = f"Waits for a time: {posted['scheduling_hold']}"
         else:
             goes = "Goes out when the Undo time is over" + to
-        if view.get("effect") and state in ("undo", "booking"):
+        # what the approval said it moves is true of the slot it named, not of a time chosen since
+        if view.get("effect") and state in ("undo", "booking") and (not due or _same_time(due, posted.get("slot"))):
             goes += f"\n{view['effect']}"
         if state == "undo":
             then = f"Undo until {self._undo_ends(until)}."
@@ -3032,6 +3033,13 @@ class ReviewPanel:
                 )
         self._drop_undo(run_id)
         return self.bot._undo_refusal(run_id, decision or "approved", True)
+
+
+def _same_time(one: Any, other: Any) -> bool:
+    try:
+        return datetime.fromisoformat(str(one)) == datetime.fromisoformat(str(other))
+    except (TypeError, ValueError):
+        return False
 
 
 def approve_label(name, key: str, others: list, live: bool = True) -> str:

@@ -107,8 +107,10 @@ def start_until(db, due: datetime) -> datetime:
     """How late a daily run may start and still make its slot: the slot it was for (the first free one after a run of
     full length) or the end of its day, less a run of full length."""
     from . import cadence, config, post_schedule
+    from .publishable import promised
     length = timedelta(seconds=config.run_deadline_limits()[0])
-    slot = post_schedule.next_reel_slot(due + length, cadence.taken(db, db.list_scheduled_posts(("pending",))))
+    taken = cadence.taken(db, db.list_scheduled_posts(("pending",)) + promised(db))
+    slot = post_schedule.next_reel_slot(due + length, taken)
     end = (due + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return max(due, min(slot, end) - length)
 

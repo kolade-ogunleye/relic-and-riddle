@@ -195,8 +195,7 @@ def test_a_run_that_chooses_never_takes_what_became_missed_just_then(world, monk
         return True
     if how == "the wait ran out":
         gate_tests._edit(world, A, asked_held_since=(datetime.now(UTC) - timedelta(hours=45)).isoformat())
-        search = lambda *_a, **_k: False   # noqa: E731
-    monkeypatch.setattr(ap, "_fetch", search)
+    monkeypatch.setattr(ap, "_fetch", search if how != "the wait ran out" else lambda *_a, **_k: False)
     passed: list = []
     with ap.choosing():
         assert ap.first_ready([dict(TOWER)], world.assets, passed) is None

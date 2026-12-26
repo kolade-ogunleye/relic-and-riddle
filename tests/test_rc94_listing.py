@@ -139,15 +139,15 @@ def test_an_answer_continued_with_more_about_the_same_files_is_merged(monkeypatc
                Answer({"query": {"pages": {"1": {"title": "File:A.jpg", "imageinfo": [{"width": 5}],
                                                  "categories": [{"title": "Category:Valued images"}]}}}})]
     monkeypatch.setattr(commons, "_get", lambda *a, **k: answers.pop(0))
-    *_, [page] = commons.category_files("A")
+    *_, ([page], more) = commons.category_files("A")
+    assert not more
     assert len(page["categories"]) == 2 and page["imageinfo"] and commons.grade(page) == 2
 
 
 def test_an_error_is_never_an_empty_category_and_a_429_stops_everything(net):
     net.fails = Answer({"error": {"code": "internal_api_error"}})
-    with pytest.raises(requests.RequestException, match="did not list"):
-        net.fetch()
-    assert ap.LISTED_AT not in net.credits() and len(net.asked) == 1
+    assert net.fetch() == 0
+    assert ap.LISTED_AT not in net.credits() and not net.credits().get(ti.SEARCH_COMPLETE) and net.searches()
     net.fails = Answer({})
     net.fails.status_code, net.fails.headers = 429, {"Retry-After": "900"}
     net.asked.clear()
@@ -163,7 +163,100 @@ def test_a_full_category_gives_different_series_and_authors_first():
         "Hull 0", "Lake", "Hull 1", "Hull 2", "Anchor", "Hull 3"]
 
 
-# ------------------------------------------------------------------------------------------------ the night
+def _listed_once(net, **k):
+    with pytest.raises(requests.RequestException):
+        net.fetch(**k)
+    return ap.LISTED_AT in net.credits()
+
+
+def test_only_a_listing_that_ran_to_its_end_is_marked(net, monkeypatch):
+    """While the search rests the mark keeps a topic from being listed for a week."""
+    from src import photo_queries
+    net.files["Nemi ships"] = [_file(n) for n in range(1, 4)]
+    download = fetch.download_jpeg
+
+    def fails(error):
+        def get(*a, **k):
+            raise error
+        monkeypatch.setattr(fetch, "download_jpeg", get)
+    fails(requests.ConnectTimeout("no answer"))
+    assert not _listed_once(net)
+    fails(commons.RateLimited("429"))
+    assert not _listed_once(net)
+    monkeypatch.setattr(fetch, "download_jpeg", download)
+    with pytest.raises(requests.RequestException):
+        fetch.fetch_topic(TOPIC, SPEC, 9, net.tmp, max_downloads=2)                     # the documentary's cap
+    assert ap.LISTED_AT not in net.credits()
+    shots = [{"query": f"Nemi {kind} {n}", "shot_type": kind} for kind in sorted(photo_queries.SHOT_TYPES)
+             for n in "ab"]
+    monkeypatch.setattr(photo_queries, "entity_anchor", lambda spec: {})                # Wikidata did not answer
+    assert not _listed_once(net, spec={**SPEC, "qid": "Q1", "shot_queries": shots})
+    assert _listed_once(net)                                                            # read whole, and short
+
+
+def test_what_it_did_not_get_to_is_read_on_in_the_same_fetch(net):
+    net.files["Nemi ships"] = [_file(n, "Nemi hull", artist="Ann") for n in range(1, 201)] + [
+        _file(n) for n in range(201, 221)]                                              # the fifth request finds them
+    net.fetch()
+    assert len(net.credits()["images"]) == 9 and len([p for p in net.asked if p["gcmtype"] == "file"]) == 5
+
+
+def test_a_fetch_whose_requests_ran_out_is_not_marked_while_it_still_adds(net):
+    net.files["Nemi ships"] = [_file(n, "Nemi hull", artist="Ann") for n in range(1, 900)]
+    assert not _listed_once(net) and net.credits()["images"]
+    commons._search_rests_until.clear()
+    for _ in range(3):                                                                  # nothing more to add: marked
+        marked = _listed_once(net)
+        commons._search_rests_until.clear()
+    assert marked
+
+
+def test_one_failed_listing_costs_only_its_own_category(net, monkeypatch, capsys):
+    net.files = {"Nemi ships": [_file(1)], "Hull of the Nemi ships": [_file(2)]}
+    listed = commons._listed
+
+    def one_fails(category, kind, **k):
+        if category == "Lake Nemi" or kind == "subcat":
+            raise requests.ReadTimeout("no answer")
+        return listed(category, kind, **k)
+    monkeypatch.setattr(commons, "_listed", one_fails)
+    names = ["Lake Nemi", "Nemi ships", "Hull of the Nemi ships"]
+    assert not _listed_once(net, topic={**TOPIC, "commons_categories": names})
+    assert len(net.credits()["images"]) == 2 and net.searches()                         # and the search follows
+
+
+def test_maxlag_stops_the_listing_and_the_search(net):
+    net.fails = Answer({"error": {"code": "maxlag", "lag": 9}})
+    net.fails.headers = {**Answer.headers, "Retry-After": "999"}
+    with pytest.raises(commons.ServerLag):
+        net.fetch()
+    assert len(net.asked) == 1
+
+
+@pytest.mark.parametrize("ships, context", [(30, 0), (6, 2), (0, 2)])
+def test_a_context_category_only_adds_what_is_missing_and_at_most_a_quarter(net, ships, context):
+    net.files = {"Nemi ships": [_file(n) for n in range(1, ships + 1)],
+                 "Nemi museum": [_file(n, "Nemi museum", categories="Nemi museum") for n in range(100, 130)]}
+    for _ in range(2):                                                                  # the second pass adds no more
+        commons._search_rests_until.clear()
+        try:
+            net.fetch(topic={**TOPIC, "commons_categories": ["Nemi ships", "Nemi museum"]})
+        except requests.RequestException:
+            pass
+    assert sum("museum" in row["title"] for row in net.credits()["images"]) == context
+
+
+def test_papers_are_no_junk_for_a_topic_about_one():
+    paper = {"title": "File:X.jpg", "categories": ["Documents of the American Revolution"]}
+    old_map = {"title": "File:Map of the colonies.jpg", "categories": []}
+    for cand in (paper, old_map):
+        assert commons.listing_junk(cand, "The Great Pyramid")
+        assert not commons.listing_junk(cand, "Declaration of Independence")
+    assert not commons.listing_junk(old_map, "The Lost Colony", "A patch on an old map hides a fort.")   # its facts
+    assert commons.listing_junk({"title": "File:Declaration logo.jpg"}, "Declaration of Independence")
+
+
+# ------------------------------------------------------------------------------------------------ the night and the run
 
 def _night(world, monkeypatch, found=0):
     """The real _fetch over a stand-in script; topics t0 and t2 have a category, t1 has none."""
@@ -222,6 +315,72 @@ def test_the_nights_order_is_by_chance_of_success(world):
         "bumped", "many", "few", "unmeasured", "none", "sensitive", "emptied"]
 
 
+def test_a_listing_that_always_fails_gives_way_to_the_others(world, monkeypatch):
+    topics, _ = _night(world, monkeypatch)
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: SimpleNamespace(
+        returncode=ap.FETCH_SHORT_EXIT, stderr="", stdout=f"{commons.SEARCH_RESTS_LINE}500\n"))
+    assert ti.look_for_pictures(topics[:1]) == ["t0"]
+    credits = load_credits(world.assets / "t0")
+    assert "pool_fetched_at" not in credits and ap.LISTED_AT not in credits
+    assert [t["id"] for t in ti.due_for_search(topics)] == ["t1", "t2", "t0"]
+
+
+def test_a_read_out_listing_goes_after_one_never_tried(world):
+    gate_tests._edit(world, "t0", images=[], **{ap.LISTED_AT: datetime.now(UTC).isoformat()})
+    topics = [{"id": tid, "title": tid, "priority": 0} for tid in ("t0", "t1")]
+    assert [t["id"] for t in ti.due_for_search(topics)] == ["t1", "t0"]
+
+
+def test_a_listing_that_added_pictures_is_read_on_in_the_next_pass(world, monkeypatch):
+    topics, commands = _night(world, monkeypatch)
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
+
+    def script(cmd, **k):
+        commands.append(cmd)
+        rows = [{"file": f"{n}.jpg", "license": "CC0"} for n in range(len(commands) if len(commands) < 3 else 2)]
+        gate_tests._edit(world, "t0", images=rows)
+        for row in rows:
+            (world.assets / "t0" / row["file"]).write_bytes(b"x")
+        return SimpleNamespace(returncode=ap.FETCH_SHORT_EXIT, stderr="", stdout=f"{commons.SEARCH_RESTS_LINE}500\n")
+    monkeypatch.setattr(ap.subprocess, "run", script)
+    ap.ensure_pool(topics[0], world.assets, refresh=True)
+    assert len(commands) == 3 and all("--search-rests" in cmd for cmd in commands)
+
+
+def test_a_new_subject_page_is_listed_at_once(world):
+    gate_tests._edit(world, "t0", images=[], **{ap.LISTED_AT: datetime.now(UTC).isoformat()})
+    ti.release_hold("t0", world.assets)
+    assert ap.LISTED_AT not in load_credits(world.assets / "t0")
+
+
+def test_a_run_that_chooses_lists_for_fifteen_minutes_in_all(world, monkeypatch):
+    topics, commands = _night(world, monkeypatch)
+    topics = [{"id": f"t{i}", "title": "x", "priority": 0, "commons_categories": ["A"]} for i in range(48)]
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {t["id"]: SPEC for t in topics})
+    clock, script, limits = {"passed": timedelta(0)}, ap.subprocess.run, []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + clock["passed"]
+    monkeypatch.setattr(ap, "datetime", Clock)
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(hours=9))
+
+    def slow(cmd, timeout, **k):
+        limits.append(timeout)
+        clock["passed"] += timedelta(seconds=min(timeout, 240))
+        answer = script(cmd)
+        answer.stdout = f"{commons.SEARCH_RESTS_LINE}30000\n"
+        return answer
+    monkeypatch.setattr(ap.subprocess, "run", slow)
+    with ap.choosing():
+        assert ap.first_ready(topics, world.assets) is None
+        assert ap.first_ready(topics, world.assets) is None                             # the choice after a wait
+    assert len(commands) == 4 and limits[-1] <= 180 and clock["passed"] <= ap.LISTING_LIMIT
+    assert ap.listing_due(topics[40], {})                                               # the night has no such end
+
+
 # ------------------------------------------------------------------------------------------------ the bank
 
 def test_a_hosts_own_topic_gets_its_category_at_the_next_start(tmp_path, monkeypatch):
@@ -241,6 +400,13 @@ def test_a_hosts_own_topic_gets_its_category_at_the_next_start(tmp_path, monkeyp
     after = start({**by, "commons_categories": ["Nemi ships"], "free_photos": 10}).get_topic_by_id("h")
     assert {k: v for k, v in after.items() if before.get(k) != v} == {"commons_categories": ["Nemi ships"],
                                                                       "free_photos": 10}
+
+
+def test_a_hosts_own_category_stands_against_the_releases():
+    from src.topic_store import _assessed
+    topic = {"id": "h", "commons_categories": ["Mine"], "free_photos": 3}
+    by = {"region_group": "Asia", "sensitivity": [], "commons_categories": ["Theirs"], "free_photos": 10}
+    assert _assessed(topic, by)["commons_categories"] == ["Mine"] and _assessed(topic, by)["free_photos"] == 3
 
 
 def test_the_banks_categories_are_well_formed():

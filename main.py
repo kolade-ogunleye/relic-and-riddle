@@ -644,8 +644,8 @@ class PipelineCoordinator:
                 log.info("Wikimedia holds us until %s UTC: %d of %d topics need research and go last.",
                          hold.strftime("%d %b %H:%M"), len(waits), len(ranked))
             with choosing():
+                give_up = datetime.now(UTC) + SEARCH_WAIT_LIMIT   # from the first choice, its listing included
                 topic = first_ready(ranked, skipped=skipped)
-                give_up = datetime.now(UTC) + SEARCH_WAIT_LIMIT
                 try:
                     for _ in range(SEARCH_WAITS):   # rc92: only a day that would end empty waits, and only for this
                         rests = search_rests()

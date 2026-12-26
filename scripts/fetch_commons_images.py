@@ -345,8 +345,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 pages.append(p)
         return pages
 
-    def admit(ranked_lists: list) -> None:
-        """Downloads the candidates, best of each search first, until the set has its target."""
+    def admit(ranked_lists: list, goal: int = target_images) -> None:
+        """Downloads the candidates, best of each search first, until the set has its target (or `goal`)."""
         nonlocal added
         ordered = interleave(ranked_lists)
         ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
@@ -356,7 +356,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 break
             if cand["relevance"] <= 0 or namesake(cand):
                 continue  # metadata says off-subject, nowhere near the site, or a namesake
-            if counted() >= target_images and cand["title"] not in missing_essential:
+            if counted() >= goal and cand["title"] not in missing_essential:
                 continue
             if cand["title"] in have:
                 continue
@@ -380,44 +380,100 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             have.add(cand["title"])
             added += 1
 
-    def list_categories(names: list) -> None:
-        """The topic's own Commons categories, read by listing: their files, then, while those give fewer than two
-        candidates a picture, the files of their subcategories one level down; at most LIST_REQUESTS requests."""
+    def list_categories(names: list, subject: str) -> bool:
+        """The topic's own Commons categories, read by listing, at most LIST_REQUESTS requests. Those of its subject
+        (the first, its Wikidata item's, one that names it whole) may fill the set: their files, then those of their
+        subcategories one level down, read on while pictures are missing. A context category (its museum, its library)
+        adds only what is then still missing, at most a quarter of the set. True when nothing was left unread, or what
+        is unread would be left unread again: this fetch added nothing."""
         from src import commons
         text = " | ".join([topic.get("title") or "", *spec["keywords"], *curated_queries(spec), *names])
+        told = " | ".join([text, topic.get("hook") or "", *(topic.get("key_facts") or [])])
+        whole = [normalize(name) for name in dict.fromkeys([names[0], subject]) if name]
+        own = [name for name in names if any(w in normalize(name) for w in whole)]
+        context = [name for name in names if name not in own]
+        readers = {name: commons.category_files(name) for name in names}   # those with files not read yet
         found: dict[str, list] = {}
-        left = commons.LIST_REQUESTS
+        tried: set[str] = set()
+        left, unread = commons.LIST_REQUESTS, False
+
+        def ask(call):
+            """call(), one request; None when it failed: the others are asked all the same. Asked to wait: raised."""
+            nonlocal left
+            left -= 1
+            try:
+                return call()
+            except (commons.RateLimited, commons.ServerLag):
+                raise
+            except requests.RequestException as e:
+                print(f"    a category was not listed: {e}")
+                cuts.append("a category was not listed")
+                return None
 
         def read(name: str) -> None:
-            nonlocal left
-            files = commons.category_files(name)
-            while left > 0 and len(found.get(name, ())) < target_images:
-                checkpoint()
-                pages = next(files, None)
-                if pages is None:
-                    return
-                left -= 1
+            checkpoint()
+            answer = ask(lambda: next(readers[name]))
+            if answer is None or not answer[1]:
+                del readers[name]
+            if answer is not None:
                 found[name] = commons.varied([
-                    cand for cand in best_first(list(candidates(pages, keywords, **candidate_options)), keywords, place)
-                    if cand["relevance"] > 0 and cand["title"] not in have and not namesake(cand)
-                    and not commons.listing_junk(cand, text)])
+                    cand for cand in best_first(list(candidates(answer[0], keywords, **candidate_options)), keywords,
+                                                place)
+                    if cand["relevance"] > 0 and cand["title"] not in have | tried and not namesake(cand)
+                    and not commons.listing_junk(cand, text, told)])
 
-        def enough() -> bool:
-            return len({cand["title"] for cands in found.values() for cand in cands}) >= 2 * target_images
-        for name in names:
-            read(name)
-        for name in names:
-            if left <= 1 or enough():
-                break
-            left -= 1
-            inner = [sub for sub in commons.subcategories(name)
-                     if sub not in found and not commons.listing_junk({"categories": [sub]}, text)]
-            for sub in inner[:commons.LIST_SUBCATS]:
-                if not enough():
-                    read(sub)
-        print(f"  {commons.LISTED_LINE}{topic['id']}: {len({c['title'] for cands in found.values() for c in cands})} "
-              f"candidates by {commons.LIST_REQUESTS - left} requests")
-        admit(list(found.values()))
+        def steps(group: list, floor: int):
+            """The group's requests, a yield after each round: a first page of every category, more of them, their
+            subcategories, then whatever is left."""
+            for name in group:
+                if left > floor:
+                    read(name)
+            yield
+            for name in group:
+                for _ in range(commons.LIST_PAGES - 1):
+                    if name in readers:
+                        read(name)
+                        yield
+            for name in list(group) if group is own else []:
+                inner = [sub for sub in ask(lambda name=name: commons.subcategories(name)) or []
+                         if sub not in names and not commons.listing_junk({"categories": [sub]}, text, told)]
+                yield
+                for sub in inner[:commons.LIST_SUBCATS]:
+                    if sub not in group:
+                        group.append(sub)
+                        readers[sub] = commons.category_files(sub)
+                        read(sub)
+                        yield
+            while rest := [name for name in group if name in readers]:
+                for name in rest:
+                    read(name)
+                    yield
+
+        def fill(group: list, goal: int, floor: int = 0) -> None:
+            """Reads until there are two candidates a missing picture, downloads, and reads on while short of `goal`."""
+            nonlocal unread
+            todo, more = steps(group, floor), True
+            while more and counted() < goal and not capped() and not commons.wikimedia_held():
+                while len({c["title"] for cands in found.values() for c in cands}) < 2 * (goal - counted()):
+                    if left <= floor:
+                        more, unread = False, True
+                        break
+                    if next(todo, todo) is todo:
+                        more = False
+                        break
+                tried.update(c["title"] for cands in found.values() for c in cands)
+                admit(list(found.values()), goal)
+                found.clear()
+
+        before = added
+        fill(own, target_images, 2 if context else 0)
+        if context and counted() < target_images:
+            here = {normalize(name) for name in context}
+            placed = sum(bool(here & {normalize(c) for c in image.get("categories") or []}) for image in images)
+            fill(context, min(target_images, counted() + max(1, target_images // 4) - placed))
+        print(f"  {commons.LISTED_LINE}{topic['id']}: {len(tried)} candidates by "
+              f"{commons.LIST_REQUESTS - left} requests")
+        return added == before or not unread
 
     searches = [*sorted(missing_essential), *queries]
     commons_error = None
@@ -426,10 +482,12 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         from src.asset_pipeline import LISTED_AT
         own = [c.removeprefix("Category:").strip() for c in [*(spec.get("commons_categories") or []),
                                                              subject_anchor.get("category") or ""]]
-        if own := [name for name in dict.fromkeys(own) if name]:
-            list_categories(own)
-        if counted() < target_images:   # read, and not enough (or it has none): while the search rests it is not
-            credits[LISTED_AT] = datetime.now(UTC).isoformat()   # listed again at once (asset_pipeline.listing_due)
+        names = [name for name in dict.fromkeys(own) if name]
+        read_out = list_categories(names, own[-1]) if names else True
+        silent = not subject_anchor and spec.get("shot_queries") and (spec.get("qid") or spec.get("wikidata_title"))
+        if counted() < target_images:
+            if read_out and not cuts and not capped() and not silent:   # all of it was read, and it is not enough:
+                credits[LISTED_AT] = datetime.now(UTC).isoformat()   # not listed again soon while the search rests
         elif not missing_essential - {record.get("title") for record in images}:
             searches = []
             cuts.append("its categories filled the set, so the search was not asked")

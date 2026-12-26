@@ -137,6 +137,10 @@ def _log_refusal(url: str, error: dict) -> None:
              error.get("lag", "?"), "; asking once without maxlag" if key[1] == QUERYSERVICE_LAG else "")
 
 
+class ServerLag(requests.RequestException):
+    """A Wikimedia server asked automated clients to wait (maxlag) for longer than the caller could."""
+
+
 class RateLimited(requests.HTTPError):
     """A host answered 429 and its Retry-After was not waited out: nothing more is asked of it until its hold ends."""
 
@@ -271,7 +275,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         log.info("%s rate limited; waiting %ss as requested", urlparse(url).hostname or "Commons", wait)
         time.sleep(wait + 1)  # retrying before Retry-After expires only extends the block
     if not stream and maxlag_error(resp) is not None:
-        raise requests.RequestException("Wikimedia asked automated clients to wait (maxlag); try again later.")
+        raise ServerLag("Wikimedia asked automated clients to wait (maxlag); try again later.")
     if not stream and wikimedia_api(url) and busy_error(resp) is not None:
         _search_rests_until[host] = time.monotonic() + SEARCH_BUSY_REST
         log.warning("%s: the search is too busy; asked again in %d min at the earliest", host, SEARCH_BUSY_REST // 60)
@@ -477,7 +481,7 @@ FILE_PROPS = {
 # A topic's own categories read by listing, which does not use the search engine (rc94: the search was too busy for
 # hours, 25 December 2026). Every request goes through _get: one at a time, a pause before each, maxlag, the holds.
 LIST_BATCH = 50      # files a request, as a search asks for
-LIST_PAGES = 3       # requests a category
+LIST_PAGES = 3       # requests a category before its subcategories are read
 LIST_SUBCATS = 5     # subcategories read, one level down, the fullest first
 LIST_REQUESTS = 12   # requests a topic, all its categories together
 LISTED_LINE = "Category listing for "   # asset_pipeline._fetch relays the fetch script's line to the pipeline log
@@ -492,19 +496,18 @@ def _listed(category: str, kind: str, **params) -> dict:
     return data
 
 
-def category_files(category: str) -> Iterator[list]:
-    """The files of a category as search() gives them: after each request, all those read so far, at most LIST_PAGES
-    requests. An answer that continues with more about the same files is merged into them."""
+def category_files(category: str) -> Iterator[tuple[list, bool]]:
+    """The files of a category as search() gives them: after each request, all those read so far and whether there are
+    more. An answer that continues with more about the same files is merged into them."""
     pages, more = {}, {}
-    for _ in range(LIST_PAGES):
+    while more is not None:
         data = _listed(category, "file", **FILE_PROPS, **more)
         for key, page in (data.get("query") or {}).get("pages", {}).items():
             known = pages.setdefault(key, {})
             for field, value in page.items():
                 known[field] = known[field] + value if isinstance(value, list) and field in known else value
-        yield list(pages.values())
-        if not (more := data.get("continue")):
-            return
+        more = data.get("continue")
+        yield list(pages.values()), more is not None
 
 
 def subcategories(category: str) -> list[str]:
@@ -521,15 +524,24 @@ LISTING_JUNK = ("logo", "plan", "blueprint", "diagram", "schematic", "chart", "l
                 "screenshot", "selfie", "group photo", "group portrait", "posing", "conference", "press release")
 
 
-def listing_junk(cand: dict, topic_text: str) -> bool:
+# A topic about a written or printed thing: papers are its pictures, not junk.
+PAPER_SUBJECTS = ("document", "declaration", "letter", "manuscript", "codex", "scroll", "papyri", "map", "charter",
+                  "banknote", "cipher")
+PAPERS = ("chart", "map", "document", "certificate")
+
+
+def listing_junk(cand: dict, topic_text: str, told: str = "") -> bool:
     """Whether the metadata of a listed file says it is a logo, a plan, a paper or people posing (LISTING_JUNK, whole
-    words, a plural too), and `topic_text` (the topic's title and its photo searches) names no such thing. A category
+    words, a plural too), and neither `topic_text` (the topic's title and its photo searches) nor `told` (its
+    facts) names such a thing; a paper is none for a topic about one (PAPER_SUBJECTS in `topic_text`). A category
     says so only as its first or second word ("Floor plans of X"): Commons files every located photo under "Pages with
     maps"."""
-    title, own = normalize(cand.get("title", "")), normalize(topic_text)
+    title, own = normalize(cand.get("title", "")), normalize(f"{topic_text} | {told}")
+    papers = any(re.search(rf"\b{word}s?\b", normalize(topic_text)) for word in PAPER_SUBJECTS)
     filed = [normalize(name) for name in cand.get("categories") or []]
     return any((re.search(rf"\b{word}s?\b", title) or any(re.match(rf"(?:\w+ )?{word}s?\b", name) for name in filed))
-               and not re.search(rf"\b{word}s?\b", own) for word in LISTING_JUNK)
+               and not re.search(rf"\b{word}s?\b", own)
+               for word in LISTING_JUNK if not (papers and word in PAPERS))
 
 
 def varied(cands: list[dict]) -> list[dict]:

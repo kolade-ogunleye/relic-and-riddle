@@ -264,13 +264,26 @@ def search_rests() -> datetime | None:
 
 LISTED_AT = "pool_listed_at"   # in a set's credits.json: when its categories were read and still left it short
 LIST_AGAIN_DAYS = 7
+TRIED_AT = "pool_tried_at"   # when a fetch last ended cut short and added nothing: only the night's order reads it
+# While a run chooses its topic, a day with none ready lists categories for this long in all: the run then starts within
+# main.SEARCH_WAIT_LIMIT and keeps its slot. A listing is not begun with less than LISTING_LEAST left.
+LISTING_LIMIT, LISTING_LEAST = timedelta(minutes=15), timedelta(minutes=2)
+
+
+def _listing_left() -> timedelta | None:
+    """How long the run that is choosing its topic may still list categories, or None when no run is choosing."""
+    until = _choosing.get()
+    return until - datetime.now(UTC) if until else None
 
 
 def listing_due(topic: dict[str, Any], credits: dict, now=None) -> bool:
     """Whether the topic's pictures may be looked for while Commons' search rests: it has categories to list
-    (photo_queries.can_list) and they were not read to too little within LIST_AGAIN_DAYS."""
+    (photo_queries.can_list) and they were not read to too little within LIST_AGAIN_DAYS. Never past a choosing run's
+    LISTING_LIMIT."""
     from .photo_queries import can_list
     from .topic_store import read_queries
+    if (left := _listing_left()) is not None and left < LISTING_LEAST:
+        return False
     listed = _fetched_at(credits, LISTED_AT)
     return (listed is None or (now or datetime.now(UTC)) - listed >= timedelta(days=LIST_AGAIN_DAYS)) \
         and can_list(topic, read_queries(TOPICS_DIR / "image_queries.json").get(topic["id"]))
@@ -306,12 +319,16 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         cmd += ["--search-rests", str(max(1, int((rests - datetime.now(UTC)).total_seconds())))]
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
+    limit, left = FETCH_TIMEOUT, _listing_left()
+    if rests and left is not None:
+        limit = min(limit, max(1, left.total_seconds()))
     try:
-        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=FETCH_TIMEOUT, capture_output=True, text=True,
+        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=limit, capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
         _downloads_made = max_downloads or 0   # not known: counted as all it was allowed
+        _fetch_rate_limited = bool(rests)   # a listing cut short is no empty search
         return True
     out = str(getattr(done, "stdout", "") or "")
     # the pool fetch's museum summary (src/museum_sources.FetchSession.summary) and what became of the photos held
@@ -364,14 +381,15 @@ def fetched_recently(credits: dict, now=None) -> bool:
     return fetched is not None and (now or datetime.now(UTC)) - fetched < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
-_choosing: contextvars.ContextVar = contextvars.ContextVar("choosing_the_next_topic", default=False)
+# None, or while a run chooses its topic the time its category listings end (LISTING_LIMIT)
+_choosing: contextvars.ContextVar = contextvars.ContextVar("choosing_the_next_topic", default=None)
 
 
 @contextlib.contextmanager
 def choosing():
     """While production chooses its next topic: a set the month's search left empty-handed is not searched again
     (searched_empty_recently). A topic asked for by name is, as before."""
-    token = _choosing.set(True)
+    token = _choosing.set(datetime.now(UTC) + LISTING_LIMIT)
     try:
         yield
     finally:
@@ -720,8 +738,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
                         credits.setdefault(SEARCH_COMPLETE, searched.isoformat() if searched else "")
                         credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
                         credits["pool_fetch_added"] = len(added)
-                        save_credits(folder, credits)
                         recorded = True
+                    else:
+                        credits[TRIED_AT] = datetime.now(UTC).isoformat()   # others go first the next night
+                    save_credits(folder, credits)
             else:
                 credits = _load_pool(folder)
             if doc_gap:

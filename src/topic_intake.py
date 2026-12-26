@@ -319,7 +319,7 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
     is looked for as the others are (what you approved is not touched: asset_pipeline._ensure_pool)."""
     from .image_review import short_by_rule
     from .anniversaries import kept_for, near, today
-    from .asset_pipeline import LISTED_AT
+    from .asset_pipeline import LISTED_AT, TRIED_AT
     now = now or datetime.now(UTC)
     day = today()
     rows = []
@@ -341,7 +341,7 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
         soon = near(t, day, ANNIVERSARY_DAYS)
         rows.append(((-(t.get("priority") or 0), ANNIVERSARY_DAYS + 1 if soon is None else soon,
                       soon is None and kept_for(t, day) is not None, done is not None or bool(credits["images"]),
-                      max(_never(_when(credits.get(key))) for key in ("pool_fetched_at", LISTED_AT)),
+                      max(_never(_when(credits.get(key))) for key in ("pool_fetched_at", LISTED_AT, TRIED_AT)),
                       bool(t.get("sensitivity")), -t.get("free_photos", 1)), t))   # not measured: it may have some
     return [t for _, t in sorted(rows, key=lambda row: row[0])]
 

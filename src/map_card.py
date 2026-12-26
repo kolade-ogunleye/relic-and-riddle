@@ -129,6 +129,7 @@ def place_lines(place: Mapping[str, Any], home: Any, contested: bool) -> tuple[s
     and never the name again; a region's own point says it is approximate. On contested ground no country is named: a
     part that is any country's name is left out. A country is the topic's wording where the ground agrees with it, else
     the ground's own."""
+    place = g.unclaimed(place) if contested else place
     name = " ".join(str(place.get("label") or "").split())
     city, area = (" ".join(str(place.get(key) or "").split()) for key in ("city", "region"))
     if city and geo.fold(city) not in geo.fold(name):       # Rome says more than Lazio
@@ -140,9 +141,6 @@ def place_lines(place: Mapping[str, Any], home: Any, contested: bool) -> tuple[s
     if geo.place_kind(place) == "area" and not place.get("extent"):
         area = "Approximate location"
     parts = [p.strip() for p in area.split(",") if geo.fold(p.strip()).casefold() not in WIDER_LANDS]
-    if contested:
-        parts = [p for p in parts if geo.find_country(p) is None and geo.find_country(p, source=True) is None
-                 and geo.fold(p) != geo.fold(said)]
     # "Upper Egypt, Egypt" and "Alexandria / Alexandria Governorate" say a name twice
     parts = [p for p in parts if not country or not (geo.fold(p).endswith(" " + geo.fold(country))
                                                      or geo.fold(p).startswith(geo.fold(name) + " "))]

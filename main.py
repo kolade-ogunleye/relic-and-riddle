@@ -10839,9 +10839,9 @@ def _wait_for_search(owner, rests: datetime) -> None:
         time.sleep(min(5.0, left + 1.1))
 
 
-def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
+def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0, but: Sequence[str] = ()) -> list:
     """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
-    whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
+    (none of `but`) whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
     would ever research these), those whose day is near first. A topic kept for its planned day is not among the n."""
     from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
@@ -10864,7 +10864,7 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         out.append(t)
     taken = {t["id"] for t in out}
     unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
-                and t["id"] not in taken]
+                and t["id"] not in taken and t["id"] not in but]
     from src import anniversaries
     day, span = anniversaries.today(), topic_intake.ANNIVERSARY_DAYS
 
@@ -10892,7 +10892,8 @@ def version_wait_items(db, topic_id: str) -> list[str]:
 
 
 def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcoming: int = 3,
-                    fits: Callable[[float], bool] | None = None) -> int:
+                    fits: Callable[[float], bool] | None = None, but: Sequence[str] = (),
+                    begins: Callable[[str], None] = lambda topic_id: None) -> int:
     """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
     (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
     rc89: while Wikimedia holds us
@@ -10905,7 +10906,7 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcom
     from src.free_evidence import SearchUnanswered
     said, looked = False, 0   # rc98: the day worker asks for one waiting topic (`upcoming` 0), by its own clock
     waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
-    for t in prebuild_candidates(db, upcoming, waiting=waiting):
+    for t in prebuild_candidates(db, upcoming, waiting=waiting, but=but):
         # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
         if topic_intake.state(t).kind == topic_intake.FACTS and not (fits or documentary_step_fits)(
                 topic_intake.SHEET_SECONDS):
@@ -10918,6 +10919,7 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcom
             said = True
             continue
         looked += 1
+        begins(t["id"])
         try:
             cached = fact_sheet.load(t["id"])
             if not (cached and fact_sheet.on_subject(cached, t)) and fact_sheet.rebuild_refused_recently(t["id"]):
@@ -11898,6 +11900,13 @@ def main(argv=None) -> int:
             if acquired and waited and today.waiting(coordinator.db) is None:
                 run_lock.release()   # started already by another drain
                 return
+            if acquired and own:   # counted before it starts: a start that cannot be counted could come for ever
+                try:
+                    autopilot.started(coordinator.db, datetime.now(UTC), own["what"], own.get("resume") or "")
+                except Exception as e:  # noqa: BLE001 - asked again in ten minutes, by the scheduler alone
+                    log.error("No run starts by itself: its start could not be written down: %s", e)
+                    run_lock.release()
+                    return
             if not manual and not second and not own and not (waited and not acquired):
                 due, waits = today.due_time(coordinator.db, run_started), today.waiting(coordinator.db)
                 try:   # a wait of another day never had its turn; this day's ends with this start
@@ -11939,9 +11948,11 @@ def main(argv=None) -> int:
                     extra = ["--topic-id", second["topic"]]
                 if own:
                     extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
-                if by_itself and not manual:
-                    autopilot.started(coordinator.db, datetime.now(UTC), own["what"] if own else "second" if second else
-                                      "daily", resume or "")
+                if by_itself and not manual and not own:
+                    try:
+                        autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily")
+                    except Exception as e:  # noqa: BLE001 - never in the way of the daily run
+                        log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
@@ -12220,7 +12231,8 @@ def main(argv=None) -> int:
                 if not autopilot.active(db) or run_lock.locked() or daily_due_soon() or day_worker.held(db):
                     return
                 with busy_lease(db, day_worker.JOB):
-                    day_worker.step(db, lambda fits: prebuild_sheets(db, bot, 1, upcoming=0, fits=fits))
+                    day_worker.step(db, lambda fits, but, begins: prebuild_sheets(
+                        db, bot, 1, upcoming=0, fits=fits, but=but, begins=begins))
             except Exception as e:  # noqa: BLE001 - the next ten minutes try again
                 log.exception("The day worker's step failed: %s", e)
 

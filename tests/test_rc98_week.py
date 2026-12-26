@@ -132,6 +132,22 @@ def test_the_day_s_money_ends_the_starts(play, monkeypatch):
     assert seen and sim.starts() == [2]   # $0.40 each: after the second $2 for a third no longer fit
 
 
+def test_a_start_that_cannot_be_counted_is_none_and_the_daily_run_goes_on(play, monkeypatch):
+    import sqlite3
+
+    from src import autopilot
+    tried = []
+
+    def full(*a, **k):
+        tried.append(week.Clock.at)
+        assert len(tried) < 200
+        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(autopilot, "started", full)
+    sim = play(BUG_ALL, days=1)
+    assert sim.starts() == [1]
+    assert all(b - a >= week.TICK for a, b in zip(tried[1:], tried[2:], strict=False))   # never at once again
+
+
 def test_a_day_without_a_video_stays_cheap(play):
     sim = play(BUG_TWO, outcome=lambda t, d, s: week.BUG.format(n=int(t[1:])) if d == 0 else "", failure_usd=1.9, days=2)
     assert sim.starts()[0] == 2 and sim.cost()[0] <= 5   # $1.90 each: a third would pass $5

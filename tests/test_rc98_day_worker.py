@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src import asset_pipeline as ap
-from src import autopilot, config, control, day_worker, recovery, topic_intake
+from src import autopilot, config, control, day_worker, topic_intake
 from src.topic_intake import APPROVE, FACTS, IN, SHORT, UNMEASURED, Intake
 
 ABT = ZoneInfo("Etc/GMT+6")
@@ -77,11 +77,12 @@ def world(tmp_path, monkeypatch):
         return {"status": "approved"}
     monkeypatch.setattr("src.image_review.review_pool", review)
 
-    def sheet(fits):
-        topic = next((t for t, k in w.kinds.items() if k == FACTS), None)
+    def sheet(fits, but, begins):
+        topic = next((t for t, k in w.kinds.items() if k == FACTS and t not in but), None)
         if topic is None:
             return 0
         assert fits(60)
+        begins(topic)
         w.sheets.append((w.now, topic))
         w.kinds[topic] = IN
         return 1
@@ -157,7 +158,7 @@ def test_a_restart_gives_no_second_share_and_loses_nothing(world):
 
 @pytest.mark.parametrize("what, why", [
     ("pause", "paused"), ("off", "switched off"), ("release", "new version"), ("run", "video is being made"),
-    ("night", "other work"), ("hold", "Wikimedia"), ("spent", "$1.50 for today"), ("day", "limit of $8"),
+    ("night", "other work"), ("hold", "Wikimedia"), ("spent", "$1.50 for today"), ("day", "limit of $5"),
     ("claude", "no monthly limit")])
 def test_what_goes_first(world, monkeypatch, what, why):
     db, now = world.db, MONDAY + timedelta(hours=9)
@@ -196,17 +197,12 @@ def test_a_search_ends_once_a_run_or_a_version_waits(world):
     assert not stop()
     world.release = True
     assert stop()
-
-
-def test_a_topic_whose_run_failed_for_its_pictures_gets_others(world):
-    world.kinds = dict.fromkeys(world.kinds, SHORT)   # nothing else to look for
-    world.db.record_topic_status("t05", "failed")
-    row = {"run": "r", "at": MONDAY.isoformat(), "cause": recovery.PICTURES, "sig": "", "n": 1, "total": 1,
-           "state": recovery.PARKED, "due": "", "tried": ["v98"], "set": "one"}
-    recovery._keep(world.db, "t05", row)
-    world.now = MONDAY + timedelta(hours=9)
-    assert "Topic 05" in day_worker.step(world.db, world.sheet, world.now)
-    assert day_worker.step(world.db, world.sheet, world.now + timedelta(minutes=10)) == ""   # once a day
+    world.release = False
+    autopilot.switch(world.db, False)
+    assert stop()
+    autopilot.switch(world.db, True)
+    world.db.set_setting(control.PAUSED_KEY, "true")
+    assert stop()
 
 
 def test_the_daemon_asks_for_one_waiting_topic_s_facts(db, monkeypatch):
@@ -222,3 +218,19 @@ def test_the_daemon_asks_for_one_waiting_topic_s_facts(db, monkeypatch):
     bot = SimpleNamespace(notify=lambda *a, **k: None)
     assert main.prebuild_sheets(db, bot, 1, upcoming=0, fits=lambda s: True) == 1 and len(seen) == 1
     assert main.prebuild_sheets(db, bot, 1, upcoming=0, fits=lambda s: False) == 0 and len(seen) == 1
+
+
+def test_one_bad_topic_never_takes_the_day_s_fact_sheets(world):
+    world.kinds = {t: FACTS if t in ("t00", "t01", "t02") else IN if t < "t10" else SHORT for t in world.kinds}
+    tried = []
+
+    def fails(fits, but, begins):
+        topic = next((t for t, k in world.kinds.items() if k == FACTS and t not in but), None)
+        if topic:
+            begins(topic)
+            tried.append((topic, day_worker.today(world.db, world.now)["sheets"]))   # counted before it is built
+        return int(bool(topic))
+    world.now = MONDAY + timedelta(hours=9)
+    for _ in range(6):
+        day_worker.step(world.db, fails, world.now)
+    assert tried == [("t00", 1), ("t01", 2), ("t02", 3)]

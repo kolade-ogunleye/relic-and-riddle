@@ -22,7 +22,8 @@ from . import autopilot, config, recovery
 log = logging.getLogger(__name__)
 
 JOB = "the day worker"   # its lease: the release deployer waits for the step (scripts/release_gate.py)
-DAY = "day-worker"       # {"day", "searches", "sheets", "usd", "looked": [ids], "searched": {id: n}, "last", "over"}
+DAY = "day-worker"       # {"day", "searches", "sheets", "usd", "looked": [ids], "searched": {id: n}, "sheeted": [ids], "last",
+#                          "over"}
 MARGIN = timedelta(minutes=30)   # kept free before the daily run and the nightly pass
 ROOM_USD = 0.5   # left under the day's limit for everything
 TIMES = 2        # a topic whose search was cut short is asked for once more the same day
@@ -32,7 +33,7 @@ def today(db: Any, now: datetime) -> dict[str, Any]:
     kept, name = recovery._load(db, DAY), autopilot._midnight(now).date().isoformat()
     if kept.get("day") == name:
         return kept
-    return {"day": name, "searches": 0, "sheets": 0, "usd": 0.0, "looked": [], "searched": {}}
+    return {"day": name, "searches": 0, "sheets": 0, "usd": 0.0, "looked": [], "searched": {}, "sheeted": []}
 
 
 def _keep(db: Any, now: datetime, **fields: Any) -> dict[str, Any]:
@@ -99,9 +100,13 @@ def held(db: Any, now: datetime | None = None) -> str:
     return ""
 
 
-def step(db: Any, sheet: Callable[[Callable[[float], bool]], int], now: datetime | None = None) -> str:
-    """One step, the first there is; what it did in a few words, "" for nothing. `sheet(fits)`: builds the facts of one
-    waiting topic whose pictures are ready and says how many it looked up."""
+Sheet = Callable[[Callable[[float], bool], Sequence[str], Callable[[str], None]], int]
+
+
+def step(db: Any, sheet: Sheet, now: datetime | None = None) -> str:
+    """One step, the first there is; what it did in a few words, "" for nothing. `sheet(fits, but, begins)`: builds the
+    facts of one waiting topic whose pictures are ready, none of `but`, calls `begins` with it first, and says how many
+    it looked up."""
     now = now or datetime.now(UTC)
     if why := held(db, now):
         log.debug("The day worker waits: %s.", why)
@@ -150,8 +155,7 @@ def _look(db: Any, now: datetime) -> str:
 
 
 def _to_search(db: Any, now: datetime, day: dict[str, Any]) -> dict[str, Any] | None:
-    """The next topic pictures are looked for: a waiting one in the night's order, else one whose run failed for its
-    pictures although it had enough (recovery), once a day."""
+    """The next waiting topic pictures are looked for, in the night's order."""
     from . import asset_pipeline as ap
     from . import topic_intake
     rests = ap.search_rests()
@@ -162,16 +166,19 @@ def _to_search(db: Any, now: datetime, day: dict[str, Any]) -> dict[str, Any] | 
     for topic in waiting:
         if day["searched"].get(topic["id"], 0) < TIMES and may(topic):
             return topic
-    for tid, row in recovery.records(db).items():
-        if row.get("set") and row["state"] == recovery.PARKED and tid not in day["searched"] and not rests:
-            return db.get_topic_by_id(tid)
     return None
+
+
+def _ends(db: Any) -> bool:
+    """Whether a search ends now: the switch, Pause, a run or a version (review: the first two were not asked)."""
+    from .control import is_paused
+    from .idea_pool import _goes_first
+    return not autopilot.active(db) or is_paused(db) or bool(_goes_first(db, False))
 
 
 def _search(db: Any, now: datetime) -> str:
     from . import asset_pipeline as ap
     from . import topic_intake
-    from .idea_pool import _goes_first
     day = today(db, now)
     seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO)
     if day["searches"] >= config.DAY_WORKER_SEARCHES or not fits(seconds, now):
@@ -182,7 +189,7 @@ def _search(db: Any, now: datetime) -> str:
     tid = topic["id"]
     _keep(db, now, searches=day["searches"] + 1, searched={**day["searched"], tid: day["searched"].get(tid, 0) + 1})
     try:
-        with ap.stop_when(lambda: _goes_first(db, False)):
+        with ap.stop_when(lambda: _ends(db)):
             ready = ap.ensure_pool(topic, refresh=True)
         found = "its pictures are ready" if ready else topic_intake.pictures(tid).why or "still short"
     except ap.SearchStopped:
@@ -197,15 +204,19 @@ def _search(db: Any, now: datetime) -> str:
     return f"looked for pictures of {_name(topic)}: {found}"
 
 
-def _sheet(db: Any, now: datetime, sheet: Callable[[Callable[[float], bool]], int]) -> str:
+def _sheet(db: Any, now: datetime, sheet: Sheet) -> str:
     from .topic_intake import SHEET_SECONDS
     day = today(db, now)
     if day["sheets"] >= config.DAY_WORKER_SHEETS or not fits(SHEET_SECONDS, now):
         return ""
-    if not sheet(lambda seconds: fits(seconds, now)):
-        return ""
-    _keep(db, now, sheets=today(db, now)["sheets"] + 1)
-    return "looked up the facts of a topic"
+    names: list[str] = []
+
+    def begins(topic_id: str) -> None:   # one try a day each: a topic that gives no facts never takes the others' share
+        names.append(_name(db.get_topic_by_id(topic_id) or {"id": topic_id}))
+        kept = today(db, now)
+        _keep(db, now, sheets=kept["sheets"] + 1, sheeted=[*kept.get("sheeted", []), topic_id])
+    sheet(lambda seconds: fits(seconds, now), day.get("sheeted", []), begins)
+    return f"looked up the facts of {names[0]}" if names else ""
 
 
 def line(db: Any, now: datetime | None = None) -> str:

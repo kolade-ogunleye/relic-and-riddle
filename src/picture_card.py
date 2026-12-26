@@ -428,6 +428,10 @@ class PictureCard:
         with self.bot._panel_lock:
             self.bot._panel_screen[mid] = f"v2.pics:{topic_ref(view['topic'])}:{view['page']}"
             self.bot._panel_trail[mid] = ["cdash:", "cimages:"]
+        from .telegram_bot import _PANEL
+
+        if (panel := _PANEL.get()) and panel[0] is self.bot:
+            panel[3] = True  # the command drew its own page: "Done." was written over the one a typed /photos 4 opened
         return True
 
     # ---------------------------------------------------------- taps

@@ -420,3 +420,17 @@ def test_how_many_pictures_a_video_needs_is_said_in_one_place(page, topic, monke
     bot.pictures.open(ref)
     assert "a video needs 20" in caption(fake, shown(bot, fake))
     assert "of 20" in control.picture_line(topic[1], topic[0])[1]
+
+
+def test_the_page_a_typed_command_opened_is_not_written_over(page, topic, db):
+    """rc96 walk on Telegram: /photos and a topic drew its page, and "Done." was written over it at once."""
+    bot, fake, _ = page
+    handler = control.make_command_handler(
+        db, lambda: None, lambda *a, **k: "", assets_dir=topic[1].parent, pictures=bot.pictures.open
+    )
+    bot._process_update({"update_id": 901, "message": {
+        "message_id": 901, "text": "/photos 1", "chat": {"id": 100}, "from": {"id": 7, "username": "op"},
+        "date": int(bot.review.clock())}}, handler)
+    bot.drain()
+    now = fake.messages[shown(bot, fake)]
+    assert "Done." not in json.dumps(now) and any("v2.pic" in b.get("callback_data", "") for b in buttons(bot, fake))

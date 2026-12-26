@@ -149,6 +149,17 @@ def _today(path: Path, preset: str, variant: int = 0, box=None):
     return rgb, area, rest, (1.0, 1.0 + amount) if amount > 0 else (1.0 - amount, 1.0), (sx * unit, sy * unit)
 
 
+def today_ends(rest, zoom, pan) -> list[tuple[float, float, float, float]]:
+    """Today's window at the start and the end of the move (source px), from _today."""
+    ends = []
+    for end, z in enumerate(zoom):
+        w, h = (rest[2] - rest[0]) / z, (rest[3] - rest[1]) / z
+        x = (rest[0] + rest[2]) / 2 + (end - 0.5) * pan[0] - w / 2
+        y = (rest[1] + rest[3]) / 2 + (end - 0.5) * pan[1] - h / 2
+        ends.append((x, y, x + w, y + h))
+    return ends
+
+
 def view_for(path: Path, line: str, title: str, preset: str, variant: int = 0, box=None, wanted: list | None = None,
              focus: dict | None = None) -> dict[str, Any] | None:
     """The camera's first and last window on the picture that hold what counts in it (photo_focus.plan), for
@@ -164,6 +175,24 @@ def view_for(path: Path, line: str, title: str, preset: str, variant: int = 0, b
                    [r["box"] for r in (focus or {}).get("heads") or []], area)
 
 
+def _map_view(p: Path, line: str, title: str, preset: str, variant: int, focus) -> dict[str, Any] | None:
+    """The view over an old map (photo_focus.plan_map): the place the line names, else the land the title is about, else
+    its most telling part, filling the 9:16 frame. None for every other picture, and in 16:9."""
+    from . import photo_focus as pf
+    if not (focus or {}).get("map") or VIDEO_WIDTH >= VIDEO_HEIGHT:
+        return None
+    wanted = pf.map_holds(focus, line, title)
+    today = _today(p, preset, variant) if wanted else None
+    if today is None:
+        return None
+    rgb, area, rest, zoom, pan = today
+    h, w = rgb.shape[:2]
+    box = (focus.get("drawing") or {}).get("box")
+    drawing = (box[0] * w, box[1] * h, box[2] * w, box[3] * h) if box else area
+    return pf.plan_map((w, h), (VIDEO_WIDTH, VIDEO_HEIGHT), rest, zoom, pan, wanted,
+                       [o["box"] for o in focus.get("ornaments") or []], drawing)
+
+
 def framed(p: Path, line: str, title: str, preset: str, variant: int, chosen, beat: int = 0):
     """(box, view) of a still: a reviewed region first, then what counts in the picture (photo_focus), then the window
     chosen for the line (`chosen()`: chosen_box), moved onto the telling part when that part is in it. The render and
@@ -177,7 +206,12 @@ def framed(p: Path, line: str, title: str, preset: str, variant: int, chosen, be
             view = view_for(p, line, title, preset, variant, list(rec["box"]), wanted)
             if view:
                 return list(rec["box"]), view
-        focus = pf.of(p)
+        focus = pf.of(p, title=title)
+        view = _map_view(p, line, title, preset, variant, focus)
+        if view:
+            if beat:
+                log.info("Window for beat %d (%s): over the map, %s.", beat, p.name, view["name"])
+            return None, view
         if len((focus or {}).get("heads") or []) > 1:   # which of them the line is about: the look at the windows
             box = chosen()
         wanted = pf.holds(focus, line, title, box)
@@ -221,13 +255,10 @@ def shown_windows(p: Path, line: str, title: str, strip: Path, held: bool = Fals
         h, w = rgb.shape[:2]
         if view:
             ends = [view["start"], view["end"]]
+            if abs(ends[1][0] - ends[0][0]) > 0.2 * (ends[0][2] - ends[0][0]):    # along a map: what lies between too
+                ends.append(tuple((a + b) / 2 for a, b in zip(*ends, strict=True)))
         else:
-            ends = []
-            for end, z in enumerate(zoom):
-                rw, rh = (rest[2] - rest[0]) / z, (rest[3] - rest[1]) / z
-                x = (rest[0] + rest[2]) / 2 + (end - 0.5) * pan[0] - rw / 2
-                y = (rest[1] + rest[3]) / 2 + (end - 0.5) * pan[1] - rh / 2
-                ends.append((x, y, x + rw, y + rh))
+            ends = today_ends(rest, zoom, pan)
         out += [(x0 / w, y0 / h, x1 / w, y1 / h) for x0, y0, x1, y1 in ends]
     return out
 
@@ -513,9 +544,10 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
                 # a held shot's deeper push stays the composer's (still_camera) unless a head or a named part would
                 # leave its window: then it is drawn here, from the same window on
                 line = (lines[i] if lines and i < len(lines) else "") or ""
-                focus = pf.of(p)
+                focus = pf.of(p, title=title)
                 held = [h for h in pf.holds(focus, line, title) if h["kind"] != "telling"]
-                view = view_for(p, line, title, MACRO, 0, None, held, focus) if held else None
+                view = _map_view(p, line, title, MACRO, 0, focus) or (
+                    view_for(p, line, title, MACRO, 0, None, held, focus) if held else None)
                 if view:
                     jobs[i] = pool.submit(clip_for, i, scene, dur + 3 * transition, MACRO, 0, None, view)
         results = {i: job.result() for i, job in jobs.items()}

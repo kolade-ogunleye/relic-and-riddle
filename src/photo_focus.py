@@ -64,9 +64,36 @@ SYSTEM = ("You locate what matters in a photograph, so that a tall 9:16 crop of 
 QUESTION = "Locate the heads of the main subject, the parts a narrator could name, and the most telling part."
 
 
+# An old map (rc97): what matters on it is a drawn land, which only the documentary says. So a picture whose record
+# speaks of a map is asked about with the documentary's title, and its answer is kept for that title.
+MAP_SYSTEM = ("You locate what matters on an old map, chart or globe, so that a tall 9:16 camera window over it can "
+              "show it. Every box is [ymin, xmin, ymax, xmax] in thousandths of the picture's height and width, tight "
+              "round the thing. The user names the documentary the map is shown in.\n"
+              "is_map: whether the picture itself is a map, chart or globe; false for a photograph of a place that "
+              "only has a map somewhere in it.\n"
+              "drawing: the map itself: inside the sheet's blank margins, the neighbouring page and the table.\n"
+              "subject: the drawn island, land, city or sea the documentary's title is about, whole, where this map "
+              "draws it (however wrong its shape), named with the title's own word for it; empty when the map does "
+              "not show it.\n"
+              "parts: up to 8 other drawn places a narrator could name (a coast, a gulf, a neighbouring land, a "
+              "city), each named as it is called today, with its box.\n"
+              "ornaments: every title cartouche, drawn figure or animal, ship, compass rose, scale bar and inset map, "
+              "each with its box.\n"
+              "telling: the one box, at most half of the map wide, that best tells a viewer what the map shows.")
+
+
 class Part(BaseModel):
     name: str
     box: list[int]
+
+
+class MapLook(BaseModel):
+    is_map: bool
+    drawing: Part
+    subject: list[Part] = Field(description="none or one")
+    parts: list[Part]
+    ornaments: list[Part]
+    telling: Part
 
 
 class Look(BaseModel):
@@ -109,10 +136,10 @@ def can_ask() -> bool:
 
 
 @llm_task("photo_focus")
-def _ask(path: Path, doubted: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """The one look, as the kept record; None when the model could not look or its answer is no answer. The picture is
-    turned upright first (its EXIF note), as the camera reads it. `doubted`: the answer the video check spoke against
-    (doubt), told with what it said."""
+def _ask(path: Path, doubted: dict[str, Any] | None = None, title: str | None = None) -> dict[str, Any] | None:
+    """The one look (`title`: the map's, for a documentary of that title), as the kept record; None when the
+    model could not look or its answer is no answer. The picture is turned upright first (its EXIF note), as the camera
+    reads it. `doubted`: the answer the video check spoke against (doubt), told with what it said."""
     import io
 
     from PIL import Image, ImageOps
@@ -120,9 +147,10 @@ def _ask(path: Path, doubted: dict[str, Any] | None = None) -> dict[str, Any] | 
     from . import free_llm
     from .beat_images import PICTURE_LOOK_TIMEOUT
     from .llm import image_block, structured_call
-    question = QUESTION
+    system, schema, question = (SYSTEM, Look, QUESTION) if title is None else (
+        MAP_SYSTEM, MapLook, f"The documentary: \"{title}\". Locate its subject and the rest on this map.")
     if doubted:
-        told = {k: doubted.get(k) for k in ("heads", "parts", "telling")}
+        told = {k: doubted[k] for k in ("heads", "drawing", "parts", "ornaments", "telling") if k in doubted}
         question += (f"\nLook again with fresh eyes: a check of the finished video said of this picture: "
                      f"\"{doubted['doubt']}\". The answer before was (x0, y0, x1, y1 in shares of the picture): "
                      f"{json.dumps(told)}. Correct it where it is wrong.")
@@ -134,9 +162,10 @@ def _ask(path: Path, doubted: dict[str, Any] | None = None) -> dict[str, Any] | 
         upright.save(sent, "JPEG", quality=92)
         content = [{"type": "text", "text": question}, image_block(sent, LOOK_SIDE)]
         if free_llm.claude_engine():
-            got = structured_call(SYSTEM, content, Look, effort="low", max_tokens=900, models=config.LIGHT_TASK_MODELS)
+            got = structured_call(system, content, schema, effort="low", max_tokens=1500,
+                                  models=config.LIGHT_TASK_MODELS)
         else:
-            got = free_llm.structured(SYSTEM, content, Look, role="checker", task_class="light", thinking="low",
+            got = free_llm.structured(system, content, schema, role="checker", task_class="light", thinking="low",
                                       request_timeout=PICTURE_LOOK_TIMEOUT)
     except Exception as e:  # noqa: BLE001 - no answer: the window is chosen as without one
         log.info("The key parts of %s could not be looked for (%s).", Path(path).name, e)
@@ -150,6 +179,10 @@ def _ask(path: Path, doubted: dict[str, Any] | None = None) -> dict[str, Any] | 
                 out.append({"name": " ".join(str(p.name).split())[:40], "box": [round(v, 4) for v in box]})
         return out
     telling = rows([got.telling])
+    if isinstance(got, MapLook):
+        return {"v": VERSION, "map": got.is_map, "heads": [], "drawing": next(iter(rows([got.drawing])), None),
+                "parts": [*({**r, "subject": True} for r in rows(got.subject[:1])), *rows(got.parts[:8])],
+                "ornaments": rows(got.ornaments[:12]), "telling": telling[0] if telling else None}
     return {"v": VERSION, "heads": rows(got.heads), "parts": rows(got.parts[:PARTS_MAX]),
             "telling": telling[0] if telling else None}
 
@@ -167,7 +200,7 @@ def _keep(digest: str, rec: dict[str, Any], name: str) -> None:
             log.debug("The key parts of %s could not be kept: %s", name, e)
 
 
-def doubt(path: Path, said: str) -> bool:
+def doubt(path: Path, said: str, title: str = "") -> bool:
     """Marks the kept answer for a picture the video check found wrong under its line (`said`): it is asked again, once
     a finding and at most RELOOKS_MAX times, when the picture is next used. The answer stands until a new one is there.
     Never raises."""
@@ -179,11 +212,40 @@ def doubt(path: Path, said: str) -> bool:
             break
         path = up[0]
     digest = sha256_file(path)
-    rec = _kept(digest) if digest else None
+    for key in (_map_key(digest, title), digest) if digest else ():
+        rec = _kept(key)
+        if rec is not None and rec.get("map") is not False:
+            digest = key
+            break
+    else:
+        return False
     if rec is None or rec.get("doubt") or int(rec.get("again") or 0) >= RELOOKS_MAX:
         return False
     _keep(digest, {**rec, "doubt": " ".join(str(said).split())[:300] or "the crop misses the subject"}, path.name)
     return True
+
+
+def _map_key(digest: str, title: str) -> str:
+    import hashlib
+    return f"{digest}|map|{hashlib.sha256(' '.join(title.lower().split()).encode()).hexdigest()[:16]}"
+
+
+def says_map(path: Path) -> bool:
+    """Whether the photograph's own record speaks of a map, chart or globe (own_lettering): the look then decides."""
+    from .own_lettering import kinds
+    from .scene_planner import _photo_entry
+    entry = _photo_entry(Path(path)) or {}
+    review = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    return "map" in kinds(" ".join(str(x or "") for x in (entry.get("title"), entry.get("description"),
+                                                         review.get("reason"))))
+
+
+def look_map(path: Path, title: str, ask: bool = True) -> dict[str, Any] | None:
+    """The kept answer about a map for a documentary of this title, else (with `ask`) one light look, kept; with "map"
+    False when the picture is no map. As look() in everything else."""
+    from .credits import sha256_file
+    digest = sha256_file(Path(path))
+    return _known(_map_key(digest, title), Path(path), ask, title) if digest else None
 
 
 def look(path: Path, ask: bool = True) -> dict[str, Any] | None:
@@ -191,13 +253,15 @@ def look(path: Path, ask: bool = True) -> dict[str, Any] | None:
     the video check spoke against (doubt) is asked again first; it stands while that look cannot run."""
     from .credits import sha256_file
     digest = sha256_file(Path(path))
-    if not digest:
-        return None
-    hit = _kept(digest)
+    return _known(digest, Path(path), ask) if digest else None
+
+
+def _known(key: str, path: Path, ask: bool, title: str | None = None) -> dict[str, Any] | None:
+    hit = _kept(key)
     again = hit is not None and bool(hit.get("doubt"))
     if (hit is not None and not again) or not ask or not can_ask():
         return hit
-    rec = _ask(Path(path), hit if again else None)
+    rec = _ask(path, hit if again else None, **({} if title is None else {"title": title}))
     _outage["fails"] = 0 if rec is not None else _outage["fails"] + 1
     if _outage["fails"] >= FAILS_MAX:
         _outage.update(fails=0, until=time.monotonic() + REST_S)
@@ -205,7 +269,7 @@ def look(path: Path, ask: bool = True) -> dict[str, Any] | None:
         return hit
     if hit is not None:
         rec["again"] = int(hit.get("again") or 0) + 1
-    _keep(digest, rec, Path(path).name)
+    _keep(key, rec, path.name)
     return rec
 
 
@@ -244,10 +308,10 @@ def _source(path: Path) -> tuple[Path, Box | None, dict[str, Any]] | None:
 HELD_SHARE = 0.9        # of a thing's box a cut copy must still show for the copy to be said to show it
 
 
-def _through(row: dict[str, Any], view: Box) -> dict[str, Any] | None:
+def _through(row: dict[str, Any], view: Box, least: float = HELD_SHARE) -> dict[str, Any] | None:
     x0, y0, x1, y1 = row["box"]
     a, b, c, d = max(x0, view[0]), max(y0, view[1]), min(x1, view[2]), min(y1, view[3])
-    if c <= a or d <= b or (c - a) * (d - b) < HELD_SHARE * (x1 - x0) * (y1 - y0):
+    if c <= a or d <= b or (c - a) * (d - b) < least * (x1 - x0) * (y1 - y0):
         return None
     w, h = view[2] - view[0], view[3] - view[1]
     return {**row, "box": [(a - view[0]) / w, (b - view[1]) / h, (c - view[0]) / w, (d - view[1]) / h]}
@@ -291,14 +355,18 @@ def from_original(path: Path, boxes: Iterable[Sequence[float]]) -> list[Box]:
     return out
 
 
-def of(path: Path, ask: bool = True) -> dict[str, Any] | None:
+def of(path: Path, ask: bool = True, title: str = "") -> dict[str, Any] | None:
     """What counts in the picture at `path`, in its own fractions: {"heads", "parts", "telling"}, from the look at the
     photograph its lineage starts from. None when nobody looked. Heads none of which touches the telling part (a face
-    seen in a cloud, a passer-by at the edge) are not the picture's subject and are left out."""
+    seen in a cloud, a passer-by at the edge) are not the picture's subject and are left out. A map is looked at for
+    the documentary's `title` (look_map) and has "map" True, its "drawing" and its "ornaments" too."""
     path, steps = _steps(path)
-    rec = look(path, ask)
+    rec = look_map(path, title, ask) if title and says_map(path) else None
+    if rec is None or rec.get("map") is False:
+        rec = look(path, ask)
     if rec is None:
         return None
+    extra = {k: rec.get(k) for k in ("map", "drawing", "ornaments")} if rec.get("map") else {}
     told = (rec.get("telling") or {}).get("box")
     if told and rec["heads"] and not any(_share(h["box"], told) > 0 for h in rec["heads"]):
         rec = {**rec, "heads": []}
@@ -312,7 +380,10 @@ def of(path: Path, ask: bool = True) -> dict[str, Any] | None:
         heads = [r for r in (_through(h, view) for h in heads) if r]
         parts = [r for r in (_through(p, view) for p in parts) if r]
         telling = _through(telling, view) if telling else None
-    return {"heads": heads, "parts": parts, "telling": telling}
+        if extra:
+            extra["ornaments"] = [r for r in (_through(o, view, 0.0) for o in extra["ornaments"] or []) if r]
+            extra["drawing"] = _through(extra["drawing"], view, 0.0) if extra["drawing"] else None
+    return {"heads": heads, "parts": parts, "telling": telling, **extra}
 
 
 # ---- which of it the window holds
@@ -390,6 +461,29 @@ def holds(focus: dict[str, Any] | None, line: str = "", title: str = "",
     if focus.get("telling"):
         add("telling", [focus["telling"]["box"]], focus["telling"]["name"])
     return out
+
+
+def map_holds(focus: dict[str, Any], line: str = "", title: str = "") -> list[dict[str, Any]]:
+    """What the window over a map shows, best first ({"kind": "named" | "head" | "telling", "box", "name"}, as holds;
+    the subject counts as "head": the thing the picture is for): the places and ornaments the line names, those whose
+    whole name it says before those it only shares a noun with ("California" before "Gulf of California"); then the
+    land the title is about; then the most telling part."""
+    from .graphic_match import tokens
+    parts = [p for p in focus.get("parts") or [] if p.get("box")]
+    named = [p for p in _named([*parts, *(focus.get("ornaments") or [])], line) if not _SHEET.search(str(p["name"]))]
+    said = tokens(line)
+    whole = [p for p in named if p.get("located") or tokens(str(p["name"])) - _SMALL <= said]
+    out = [{"kind": "named", "box": tuple(p["box"]), "name": p["name"]}
+           for p in whole or sorted(named, key=lambda p: not p.get("subject"))]
+    subject = [p for p in parts if p.get("subject")] or _named(parts, title)
+    out += [{"kind": "head", "box": tuple(p["box"]), "name": p["name"]} for p in subject[:1]]
+    if focus.get("telling"):
+        out.append({"kind": "telling", "box": tuple(focus["telling"]["box"]), "name": focus["telling"]["name"]})
+    return out
+
+
+_SHEET = re.compile(r"\b(?:maps?|charts?|globes?|sheet|page)$", re.I)     # a line says "the map" of the whole of it
+_SMALL = {"the", "of", "and", "a"}
 
 
 # ---- the window
@@ -603,6 +697,96 @@ def plan(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], zoom
     return None
 
 
+MAP_TRAVEL = 0.45       # of the window's width the camera goes along a wider land, at most: slow even in a short shot
+MAP_DRIFT = 0.05        # ... and along a map it neither pushes into nor travels over: never a still picture
+MAP_SPOTS = 40
+
+
+def plan_map(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], zoom: tuple[float, float],
+             pan: tuple[float, float], wanted: list[dict[str, Any]], ornaments: Iterable[Sequence[float]] = (),
+             drawing: Sequence[float] | None = None) -> dict[str, Any] | None:
+    """The camera's first and last window over a map (source px), as plan gives them: always filling the frame, as
+    tall as the map itself (`drawing`, px: inside the sheet's margins), on the first of `wanted` (map_holds). A land
+    that fits is whole all along; of a land wider than the window the camera goes along as much as MAP_TRAVEL allows.
+    Place names may be cut at the edge, as when a camera moves over a map; of the positions that show the land equally
+    well, the one that cuts the fewest `ornaments` (fractions) is taken, then the most central. Never closer than
+    today's own move comes, or than one source pixel a frame pixel. None when there is nothing to show."""
+    if not wanted:
+        return None
+    W, H = src
+    ow, oh = out
+    hold = wanted[0]
+    b = (hold["box"][0] * W, hold["box"][1] * H, hold["box"][2] * W, hold["box"][3] * H)
+    if len(wanted) > 1 and hold["kind"] == wanted[1]["kind"] == "named":
+        both = _union([b, tuple(v * s for v, s in zip(wanted[1]["box"], (W, H, W, H), strict=True))])
+    else:
+        both = None
+    least = min((rest[2] - rest[0]) / max(zoom), float(ow))             # the narrowest window ever shown
+    x0, y0, x1, y1 = drawing or (0.0, 0.0, float(W), float(H))
+    least = min(least, W, H * ow / oh)
+
+    def grown(lo: float, hi: float, size: float, need: float) -> tuple[float, float]:
+        """lo..hi, or `need` px round it inside the picture where that is more (a small drawing on a large sheet)."""
+        if hi - lo >= need:
+            return lo, hi
+        start = min(max(0.0, (lo + hi - need) / 2), size - need)
+        return start, start + need
+    (x0, x1), (y0, y1) = grown(x0, x1, W, least), grown(y0, y1, H, least * oh / ow)
+    cover = min(x1 - x0, (y1 - y0) * ow / oh)
+    if both is not None and both[2] - both[0] <= cover * (1 - 2 * EDGE):      # two places the line names, together
+        b, hold = both, {**hold, "name": f"{hold['name']} and {wanted[1]['name']}"}
+    keep = [(max(x0, r[0] * W), max(y0, r[1] * H), min(x1, r[2] * W), min(y1, r[3] * H)) for r in ornaments]
+    keep = [o for o in keep if o[2] > o[0] and o[3] > o[1] and _share(o, b) < 1 - CUT_MIN]
+    middle = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+
+    def window(width: float, cx: float, cy: float) -> Box:
+        height = width * oh / ow
+        left, top = min(max(x0, cx - width / 2), x1 - width), min(max(y0, cy - height / 2), y1 - height)
+        return left, top, left + width, top + height
+
+    def cuts(ends: list[Box]) -> int:
+        mid = tuple((p + q) / 2 for p, q in zip(*ends, strict=True))
+        return sum(any(shown_cut(o, e) for e in (*ends, mid)) for o in keep)
+
+    def best(tried: Iterable[tuple[float, list[Box]]]) -> list[Box]:
+        return min(tried, key=lambda t: (cuts(t[1]), t[0]))[1]
+    held = [min(b[2], x1) - max(b[0], x0), min(b[3], y1) - max(b[1], y0)]
+    ends = None
+    if held[0] <= cover * (1 - 2 * EDGE):
+        for calm in CALM:
+            widths = [max(least, cover / (1 + (z - 1) * calm)) for z in zoom]
+            if held[0] > min(widths) * (1 - 2 * EDGE) or (calm and held[1] > min(widths) * oh / ow * (1 - 2 * EDGE)):
+                continue
+            slide = pan[0] * calm
+            if max(widths) - min(widths) < 0.01 * cover and abs(slide) < MAP_DRIFT * cover:
+                slide = math.copysign(MAP_DRIFT * cover, pan[0] or 1.0)
+            room = max(0.0, (min(widths) * (1 - 2 * EDGE) - held[0]) / 2 - abs(slide) / 2)
+            tried = []
+            for k in range(MAP_SPOTS + 1):
+                off = room * (2 * k / MAP_SPOTS - 1)
+                two = [window(w, middle[0] + off + (e - 0.5) * slide, middle[1]) for e, w in enumerate(widths)]
+                if all(_share(b, t) >= _share(b, (x0, y0, x1, y1)) - 1e-6 for t in two):
+                    tried.append((abs(off), two))
+            if tried:
+                ends = best(tried)
+                break
+    if ends is None:                                  # wider than the window (or no move holds it): along it
+        first, last = max(x0, b[0] - EDGE * cover), min(x1, b[2] + EDGE * cover)
+        free = max(0.0, last - first - cover)
+        way = min(free, MAP_TRAVEL * cover)
+        sign = -1 if pan[0] < 0 else 1
+        tried = []
+        for k in range(MAP_SPOTS + 1):
+            start = first + (free - way) * k / MAP_SPOTS
+            for shorter in (0.0, 0.15, 0.3):          # of the way: an end moved back before it cuts an ornament
+                two = [window(cover, start + cover / 2 + way * shorter * (k % 2), middle[1]),
+                       window(cover, start + cover / 2 + way * (1 - shorter * ((k + 1) % 2)), middle[1])]
+                tried.append((abs(start + (cover + way) / 2 - middle[0]) + shorter * cover, two[::sign]))
+        ends = best(tried)
+    return {"start": ends[0], "end": ends[1], "kind": hold["kind"], "name": hold["name"], "cuts": cuts(ends),
+            "ground": None}
+
+
 def on_ground(clip: Path) -> bool:
     """Whether a camera clip shows its photograph as a band on the plain ground (plan's "ground"), by its record."""
     from .lineage import sidecar
@@ -628,7 +812,8 @@ def crop_windows(focus: dict[str, Any] | None, size: tuple[int, int], out: tuple
     aspect = out[0] / out[1]
     area = free_areas(out)[0]
     out_boxes: list[Box] = []
-    wanted = [h for h in holds(focus, line) if h["kind"] != "telling"]
+    found = map_holds(focus, line) if (focus or {}).get("map") else holds(focus, line)
+    wanted = [h for h in found if h["kind"] != "telling"]
     first = len(wanted)
     if others:
         rest = [*((focus or {}).get("parts") or []), (focus or {}).get("telling")]

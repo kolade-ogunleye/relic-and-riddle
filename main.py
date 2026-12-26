@@ -6186,7 +6186,7 @@ class PipelineCoordinator:
             # rc97: the kept answer to where the subject is may be why the picture misses it: asked again when next used
             for found in beat_images.picture_findings(fix_qa):
                 if 0 < found.beat <= len(planned) and not beat_images.repeat_finding(found.issue):
-                    photo_focus.doubt(planned[found.beat - 1], found.issue)
+                    photo_focus.doubt(planned[found.beat - 1], found.issue, topic.get("title", run_id))
             feedback = "\n".join(f for f in (beat_images.picture_issues(fix_qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:

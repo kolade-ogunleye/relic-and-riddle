@@ -209,15 +209,18 @@ def _ready(topic_id: str) -> bool:
     return pictures(topic_id).pictures_ready
 
 
+# a run of the topic that is being made, or in your hands, or on its way out: the topic is not made beside it
+_FREE = ("NOT EXISTS (SELECT 1 FROM runs WHERE topic_id = topics.id AND status IN ('producing', 'pending_approval', "
+            "'approved', 'scheduled', 'publishing', 'publish_unknown'))")
+
+
 def _put_back(db: Any, topic_id: str, run_id: str) -> bool:
     """The topic back in the queue, only while it stands where this failed run left it: never a published, booked or
     dropped one (db.requeue_topic would take them), nor one another run has now."""
     from .db import _now
     with db._conn() as conn:
         done = conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND last_run_id = ? AND "
-                            "status IN ('failed', 'fact_starved') AND NOT EXISTS (SELECT 1 FROM runs WHERE "
-                            "topic_id = topics.id AND status IN ('producing', 'pending_approval', 'approved', "
-                            "'scheduled', 'publishing', 'publish_unknown'))", (_now(), topic_id, run_id)).rowcount
+                            f"status IN ('failed', 'fact_starved') AND {_FREE}", (_now(), topic_id, run_id)).rowcount
     return bool(done)
 
 
@@ -240,9 +243,10 @@ def sweep(db: Any, now: datetime | None = None) -> None:
     for tid, row in records(db).items():
         topic = db.get_topic_by_id(tid) or {}
         last = db.get_run(topic.get("last_run_id") or "") or {}
-        if not topic or topic.get("status") in ("published", "scheduled", "archived", "rejected", "approved") or (
-                last.get("run_id") != row.get("run") and last.get("status") not in (
-                    "producing", "failed", "timed_out", "waiting_research", None)) or (
+        # its last run tells, the noted one too when that went on (resumed, it reached your review or you cancelled it)
+        if not topic or topic.get("status") in ("published", "scheduled", "archived", "rejected", "approved",
+                                                "cancelled") or (
+                last.get("status") not in ("producing", "failed", "timed_out", "waiting_research", None)) or (
                 topic["status"] == "queued" and (row["state"] in (PARKED, OVER) or (
                     row["state"] == AGAIN and row["cause"] in (SCRIPT, FACTS, PICTURES)))):
             _keep(db, tid, None)
@@ -283,13 +287,22 @@ def is_due(db: Any, topic_id: str, row: dict[str, Any], now: datetime) -> bool:
 
 def direct(db: Any, now: datetime) -> dict[str, Any] | None:
     """The one start that names its run: a run that kept its work goes on, or the new version you asked for is made
-    again. {"topic", "resume"} or {"topic", "version"}."""
+    again. {"topic", "resume"} or {"topic", "version"}. Only while that run stands as it failed, and nothing of its
+    topic is in your hands: never one you cancelled, nor beside an open review."""
     for tid, row in sorted(records(db).items(), key=lambda x: str(x[1].get("at"))):
         held = db.outage_hold(tid) == row["run"]
-        if not (held or row.get("version")) or not is_due(db, tid, row, now):
+        if not (held or row.get("version")) or not is_due(db, tid, row, now) or not _stands(db, tid, row["run"]):
             continue
         return {"topic": tid, **({"resume": row["run"]} if held else {"version": row["version"]})}
     return None
+
+
+def _stands(db: Any, topic_id: str, run_id: str) -> bool:
+    with db._conn() as conn:
+        return conn.execute("SELECT 1 FROM topics JOIN runs r ON r.run_id = topics.last_run_id WHERE topics.id = ? AND "
+                            "r.run_id = ? AND r.status IN ('failed', 'timed_out') AND topics.status IN "
+                            f"('failed', 'fact_starved', 'queued') AND {_FREE}", (topic_id, run_id)).fetchone(
+                            ) is not None
 
 
 def give_up(db: Any, topic_id: str) -> None:

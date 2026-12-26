@@ -181,6 +181,33 @@ def test_a_failed_new_version_is_made_again_with_your_reason(db, world):
         "--topic-id", "01_topic", "--regenerate-from", "run_before"]
 
 
+@pytest.mark.parametrize("became, topic", [("cancelled", "cancelled"), ("pending_approval", "in_production"),
+                                           ("regenerate", "in_production"), ("rejected", "rejected")])
+def test_a_resumed_run_that_went_on_ends_its_record(db, world, became, topic):
+    # review, HIGH 1: the resumed run keeps its id, so its record stood, and the version was made a second time
+    from src import notifications
+    run = fail(db, "LLMError: Gemini did not answer", topic="queued")
+    db.set_setting("version-of:" + run, "run_before")
+    notifications.note_outage(db, run, "Gemini was unavailable")
+    recovery.note(db, run, NOW)
+    later = NOW + timedelta(hours=2)
+    assert recovery.direct(db, later)   # due by now
+    db.update_run(run, became, error="Cancelled by operator at a stage boundary" if became == "cancelled" else "")
+    db.record_topic_status("01_topic", topic, run_id=run)
+    assert recovery.direct(db, later) is None   # before the next look, too
+    recovery.sweep(db, later)
+    assert recovery.record(db, "01_topic") == {}
+
+
+def test_nothing_is_made_beside_an_open_review_of_its_topic(db, world):
+    run = fail(db, SCRIPT)
+    db.set_setting("version-of:" + run, "run_before")
+    recovery.note(db, run, NOW)
+    db.create_run("run_other", "01_topic")
+    db.update_run("run_other", "pending_approval")
+    assert recovery.direct(db, NOW + timedelta(days=2)) is None
+
+
 def test_a_rejected_a_cancelled_and_a_documentary_run_are_no_failures(db, world):
     for n, how in enumerate(("rejected", "cancelled", "regenerate"), 1):
         assert recovery.note(db, fail(db, "x", status=how, run=f"r{n}"), NOW) is None

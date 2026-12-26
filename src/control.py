@@ -5380,7 +5380,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     # An Undo is never refused for a run: it is kept and runs when the run ends (TG-G3 review P1)
                     if command not in {"phundo", "photoundo"} and conn.execute(
                             "SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (directory.name,)).fetchone():
-                        raise ValueError("This topic is producing; images cannot be changed or approved")
+                        from .operator_jobs import NotNow
+                        raise NotNow("This topic is producing; images cannot be changed or approved")
                 # The handler acts on the set locked here, never on a second lookup of the typed reference (TG-G4 S1-1)
                 return original_handle(command, topic_ref(directory.name) + args[len(ref):])
         return original_handle(command, args)

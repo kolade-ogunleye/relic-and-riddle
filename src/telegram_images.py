@@ -208,13 +208,14 @@ def fetch_images(db, assets_dir, ref):
         from . import commons
         from .asset_pipeline import rate_limit_hold
         from .local_time import until_words
+        from .operator_jobs import NotNow
 
         def held_words() -> str:   # with its day when it ends on another one (rc89: a hold may last 24 h)
             held = rate_limit_hold()
             return (f"Wikimedia asked us to slow down (HTTP 429). Fetch again after {until_words(held)}."
                     if held else "")
         if held := held_words():   # rc88 R3: a 429 another process met holds this Fetch too
-            raise ValueError(held)
+            raise NotNow(held)
 
         def look() -> None:   # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             try:
@@ -227,13 +228,13 @@ def fetch_images(db, assets_dir, ref):
             count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
         except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
             if held := held_words():
-                raise ValueError(held) from e
+                raise NotNow(held) from e
             raise
         except commons.requests.RequestException as e:
             if commons.search_rest_seconds():   # rc92: Commons' search is too busy; what was found is kept
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
-                raise ValueError("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
-                                 "about 10 minutes.") from e
+                raise NotNow("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
+                             "about 10 minutes.") from e
             raise
         look()
         return topic["id"], count, licences

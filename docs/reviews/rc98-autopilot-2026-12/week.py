@@ -67,7 +67,7 @@ class Week:
     on the days you are `away`, each takes the next free day at 11:00 and goes out then; `at`: {hours since Monday 0:00: what happens then (a call with the week)}; `minutes`: a run's length."""
 
     def __init__(self, work, put, outcome=lambda topic, day, sim: "", ready=12, at=None, minutes=40, late=False,
-                 days=7, off=(), failure_usd=1.0, away=()):
+                 days=7, off=(), failure_usd=1.0, away=(), stock=0):
         import main
         from src import autopilot, cadence, config, control, db as dbs, notifications, recovery, standstill, today
         from src import topic_intake
@@ -82,7 +82,8 @@ class Week:
         put(main, "POST_SCHEDULING", True)
         put(main, "TIMEZONE", "Etc/GMT+6")
         from src import post_schedule, topic_policy
-        for module in (main, autopilot, cadence, control, dbs, notifications, recovery, topic_policy, post_schedule,
+        import src.stock
+        for module in (main, src.stock, autopilot, cadence, control, dbs, notifications, recovery, topic_policy, post_schedule,
                        today, standstill):
             if hasattr(module, "datetime"):
                 put(module, "datetime", Clock)
@@ -131,6 +132,13 @@ class Week:
                          (run, f"t{19 - d}", (START - timedelta(days=3)).isoformat()))
             conn.execute("UPDATE runs SET created_at = ?1, updated_at = ?1 WHERE run_id = ?2",
                          ((START - timedelta(days=3)).isoformat(), run))
+        self.stock = stock
+        self.db.set_setting("stock-target", str(stock))
+        put(src.stock, "hold", lambda db, run: self.holds.get(run, ""))   # what the release's checks say of a review
+        self.holds: dict[str, str] = {}
+        if stock:   # nothing is booked at the start: the stock begins empty
+            for d in range(7):
+                self.db.update_run(f"run_old_{d}", "published")
         self.before = self._decided()
         c = main.PipelineCoordinator(self.db, schedule_posts=True)
         c.telegram_bot = SimpleNamespace(
@@ -347,6 +355,11 @@ def starved(topic, day, sim):
     return f"FactStarvedTopicError: Topic '{topic}' yielded only 4 verified facts" if topic in ("t00", "t01", "t02") else ""
 
 
+def one_in_three(topic, day, sim):
+    """Every third run fails, each for a reason of its own."""
+    return f"Script rejected by guardrail: {FAULTS[int(topic[1:]) % 12]}" if len(sim.runs) % 3 == 1 else ""
+
+
 def scenarios():
     def fill(sim):
         sim.pool = {"t03", "t04", "t05", "t06"}
@@ -364,6 +377,8 @@ def scenarios():
         "the voice service cannot be reached on Monday 07:00 to 09:00": {"outcome": no_line(7, 9)},
         "three topics have too few facts": {"outcome": starved},
         "a service is out for 21 days": {"outcome": outage(0, 24 * 21), "days": 21},
+        "a stock of 3, one run in three fails": {"outcome": one_in_three, "stock": 3},
+        "a stock of 3, and for 14 days nobody decides": {"stock": 3, "days": 14, "away": range(14)},
         "the bot is restarted after every failure": {
             "outcome": lambda t, d, s: BUG.format(n=1) if t in ("t00", "t01") and s.scheduler.once.append(
                 (s.boot, None, {})) is None and s.label == "v98" else ""},
@@ -386,8 +401,8 @@ def main_():
     def put(module, name, value):
         saved.append((module, name, getattr(module, name)))
         setattr(module, name, value)
-    print("| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | First ring | Rings | Topics given back "
-          "by themselves | Decided, booked or posted by the bot |\n|---|---|---|---|---|---|---|---|")
+    print("| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | First ring | Rings | Days without a post from "
+          "Tuesday on, with a stock | Topics given back by themselves | Decided, booked or posted by the bot |\n|---|---|---|---|---|---|---|---|---|")
     for name, kw in scenarios().items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
             sim = Week(work, put, **kw).run()
@@ -396,7 +411,8 @@ def main_():
             rings = Counter(sim.rings())
             print(f"| {name} | {short(sim.days_with())} | {short(sim.starts())} | "
                   f"{short([f'{x:.2f}' for x in sim.cost()])} | {sim.first_ring()} | "
-                  f"{', '.join(f'{k} ×{n}' for k, n in rings.items()) or 'none'} | {len(back)} of {len(failed)} | "
+                  f"{', '.join(f'{k} ×{n}' for k, n in rings.items()) or 'none'} | "
+                  f"{sim.days - 1 - len(set(sim.out)) if sim.stock else '-'} | {len(back)} of {len(failed)} | "
                   f"{sim.decided()} |", flush=True)
             sim.conn.close()
         while saved:

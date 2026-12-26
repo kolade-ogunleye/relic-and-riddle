@@ -12085,10 +12085,6 @@ def main(argv=None) -> int:
                 if not autopilot.active(db):
                     return
                 autopilot.tend(db, bot.notify)
-                from src import stock
-                for run_id in stock.to_renew(db):   # it closes soon: recorded anew, with today's checks; no message
-                    log.info("The review of %s is kept open.", run_id)
-                    follow_review(run_id, resend=True)
                 if not nothing_waits():
                     return
                 voice = coordinator.audio_engine
@@ -12221,7 +12217,21 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - asked again in ten minutes
                 log.exception("Whether the channel stands still was not looked up: %s", e)
 
+        def keep_reviews_open():
+            """rc98: a review of the stock that would close, or that an earlier version recorded, is recorded anew with
+            today's checks, silently; one that no longer passes them rings (src/stock.py). Also beside a run."""
+            from src import stock
+            try:
+                for run_id in stock.to_renew(coordinator.db):
+                    log.info("The review of %s is recorded anew.", run_id)
+                    follow_review(run_id, resend=True)
+                stock.say_blocked(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("The reviews of the stock were not looked after: %s", e)
+
         def reconcile_runs():
+            if by_itself:
+                keep_reviews_open()
             # A run whose process ended mid-way (killed, crashed) is said and cleared now, not at the next daemon
             # start: a stopped development test sat "producing" behind a card that said "no longer current. Run
             # status: producing" (operator, 2026-10-28). A run whose process is alive or can't be checked is untouched.

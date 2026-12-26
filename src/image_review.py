@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import commons, free_llm, host_state, main_subjects, photo_pool, photo_quality, prompt_fence
+from . import asked_pictures, commons, free_llm, host_state, main_subjects, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
 from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits, _photo_files
 from .llm import LLMError, image_block, task as llm_task, verdict_reason
@@ -55,6 +55,9 @@ class PhotoVerdict(BaseModel):
     shot_class: Literal["wide", "interior", "detail", "people-scale", "archival", "unknown"] = "unknown"
     # rc95: which of the topic's main subjects it clearly shows (1-based, as listed in the request; None: none of them)
     main_subject: int | None = None
+    # rc97: it lets a viewer see what the topic asks about (asked_pictures); None: the topic asks to see nothing, or a
+    # verdict from before the field
+    shows_asked: bool | None = None
     portrait: bool = False                       # one person's likeness and little else: only a few of them count
     # the name lettered on the picture itself under or around the person ("MARY."), "" when there is none
     lettered_name: str = ""
@@ -124,6 +127,8 @@ writing on a document, map or coin that is itself a main subject is no fault whe
 - safe: false for photos whose subject is human remains (other than ancient skulls or bones displayed as museum artefacts), injuries, or identifiable private people who are the main subject.
 - duplicate_of: the number of a better photo showing nearly the same view, else null. Two prints or copies of one \
 portrait (the same pose and the same dress) are nearly the same view, whoever made them.
+- shows_asked: null unless the request has an "Asked to see" line. Then true only if a viewer can see that very thing \
+in the photo, large enough to notice at a glance; false if it shows the main subject but not that, or that too small.
 - portrait: true if it is the likeness of one person and little else (head, bust or half figure: a painting, print, \
 medal, coin, statue or photograph); false for a full figure in a setting, a person doing something, a scene with \
 others, a figure of no one person (a terracotta soldier, a moai), or a likeness that is itself the main subject as a \
@@ -253,6 +258,13 @@ def _rated(verdict: PhotoVerdict, subjects: list[dict[str, Any]], topic: dict[st
 
 
 @llm_task("image_review")
+def asked_of(topic: dict[str, Any]) -> asked_pictures.Asked:
+    """What the topic asks to see, its own category left out (its photo plan names it)."""
+    from .config import TOPICS_DIR
+    from .topic_store import read_queries
+    return asked_pictures.Asked(topic, read_queries(TOPICS_DIR / "image_queries.json").get(topic["id"]))
+
+
 def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]],
                     subjects: dict[str, Any]) -> dict[int, PhotoVerdict] | None:
     loc = topic.get("location") or {}
@@ -260,7 +272,9 @@ def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
     content: List[dict] = [{"type": "text", "text": (
         f"Topic: {topic.get('title', topic['id'])}\nMain subjects:\n{main_subjects.lines(subjects)}\n"
         f"Place: {loc.get('name', '')}, {loc.get('country', '')}\n"
-        f"Key facts: {'; '.join(topic.get('key_facts', [])[:5])}\n\n"
+        f"Key facts: {'; '.join(topic.get('key_facts', [])[:5])}\n"
+        + (f"Asked to see: {asked.phrase or 'what the question is about'} ({topic.get('hook') or topic.get('title')})\n"
+           if (asked := asked_of(topic)) else "") + "\n"
         + prompt_fence.fence_note(mark) + "\n\nPhotos:")}]
     for i, img in enumerate(images, 1):   # each archive caption a short JSON string inside the call's fence (QF-41)
         try:
@@ -939,7 +953,10 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     kept = [im for im in kept if not any(im is s for s in surplus)]
     diversity = photo_pool.assess(kept)
     holds = diversity["holds"]
-    approved = video_ready(kept) and not holds
+    # rc97: a set with no picture of what its topic asks to see waits for one; one approved before stays so
+    asked = asked_of(topic).record(kept)
+    unseen = asked.get(asked_pictures.NOTE, "")
+    approved = video_ready(kept) and not holds and (not unseen or _standing(credits, kept))
     notices = [p for p in diversity["problems"] if p not in holds] + (
         [f"{len(aside)} new photo(s) set aside ({'; '.join(sorted({a['reserve_reason'] for a in aside}))})"]
         if aside else [])
@@ -965,11 +982,11 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
             current.update(images=kept + offline, reviewed=approved, reviewed_by="vision" if approved else None,
                            pool_diversity=diversity,
                            diversity_reserve=current.get("diversity_reserve", []) + reserve,
-                           review_fingerprint=pool_fingerprint(kept),
+                           review_fingerprint=pool_fingerprint(kept), **asked,
                            review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
                                         f"{len(images)} ({usable_note})"
                                         + ("" if approved else "; held: " + "; ".join(
-                                            holds + ([] if video_ready(kept) else [
+                                            holds + ([unseen] if unseen else []) + ([] if video_ready(kept) else [
                                                 f"a video needs at least {MIN_SCENE_IMAGES} usable pictures"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=[row for row in current.get("rejected_by_review", [])

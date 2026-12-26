@@ -135,6 +135,8 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     needs = needs[0].upper() + needs[1:]
     if r["ready"] or r["pending"]:
         return replace(says(IN, ""), pending=not r["ready"])
+    if r["usable"] >= r["need"] and (unseen := _unseen(credits)) and not r["unchecked_usable"]:
+        return says(SHORT, unseen[0].upper() + unseen[1:])
     if r["usable"] >= r["need"]:
         return says(APPROVE, "Enough pictures: waiting for approval")
     if credits.get("fetch_held"):
@@ -148,6 +150,14 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     if r["rights_short"]:
         return says(RIGHTS, needs)
     return says(SHORT, needs)
+
+
+def _unseen(credits: dict[str, Any]) -> str:
+    """Why a set with enough pictures is still looked for: what its topic asks to see is in none, or one, of them
+    (asked_pictures, as the review found). "" for a set you decided on."""
+    from .asked_pictures import NOTE
+    return "" if credits.get("reviewed") is True or credits.get("reviewed_by") == "operator" else str(
+        credits.get(NOTE) or "")
 
 
 def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:

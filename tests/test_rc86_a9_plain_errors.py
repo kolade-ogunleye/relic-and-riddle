@@ -146,9 +146,15 @@ def test_an_exception_or_a_failed_requests_address_never_reaches_the_screen(db, 
 
 def test_a_job_its_handler_refuses_is_not_a_failed_job_and_offers_no_retry(db, tmp_path, monkeypatch):
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
-    _tap(bot, handle, panel, "tadd:1000000000")                        # an idea that is not waiting any more
+    _tap(bot, handle, panel, "tadd:1000000000")   # an idea that is not waiting any more: no job, the ideas to decide on
+    assert _plain(wire, panel)[0].startswith("❓ <b>Nothing waits for your word</b>") and _jobs(db) == 0
+
+    def refuse(*a, **k):
+        raise ValueError("Its subject page is not set.")
+    monkeypatch.setattr("src.telegram_images.fetch_images", refuse)
+    _tap(bot, handle, panel, f"fetchimages:{db.list_all_topics()[0]['id']}")
     text, rows = _plain(wire, panel)
-    assert text == "⚠️ <b>Adding an idea</b>: not done.\nNo pending proposal &#x27;1000000000&#x27;."
+    assert text.startswith("⚠️ <b>Fetching images</b>: not done.\n") and "Its subject page is not set." in text
     assert rows[-1] == ["🏠 Dashboard"] and ["Jobs"] not in rows
 
 

@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 JOB = "the day worker"   # its lease: the release deployer waits for the step (scripts/release_gate.py)
 DAY = "day-worker"       # {"day", "searches", "sheets", "usd", "looked": [ids], "searched": {id: n}, "sheeted": [ids],
-#                          "last", "over"}
+#                          "missed": 1 once such a topic was searched, "last", "over"}
 MARGIN = timedelta(minutes=30)   # kept free before the daily run and the nightly pass
 ROOM_USD = 0.5   # left under the day's limit for everything
 TIMES = 2        # a topic whose search was cut short is asked for once more the same day
@@ -162,8 +162,9 @@ def _to_search(db: Any, now: datetime, day: dict[str, Any]) -> dict[str, Any] | 
 
     def may(topic: dict[str, Any]) -> bool:
         return not rests or ap.listing_due(topic, topic_intake._record(topic["id"], None), now)
-    waiting: Sequence[dict[str, Any]] = topic_intake.due_for_search(_waiting(db), None, now)
-    for topic in waiting:
+    for topic in topic_intake.due_for_search(_waiting(db), None, now):
+        if day.get("missed") and topic_intake.pictures(topic["id"]).kind == topic_intake.MISSED:
+            continue   # one a day of those without the picture their question asks for, as in a night
         if day["searched"].get(topic["id"], 0) < TIMES and may(topic):
             return topic
     return None
@@ -187,6 +188,8 @@ def _search(db: Any, now: datetime) -> str:
     if topic is None:
         return ""
     tid = topic["id"]
+    if topic_intake.pictures(tid).kind == topic_intake.MISSED:
+        _keep(db, now, missed=1)
     _keep(db, now, searches=day["searches"] + 1, searched={**day["searched"], tid: day["searched"].get(tid, 0) + 1})
     try:
         with ap.stop_when(lambda: _ends(db)):

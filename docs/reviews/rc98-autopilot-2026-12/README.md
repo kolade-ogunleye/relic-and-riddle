@@ -16,13 +16,19 @@ A finished video still needs your approval; nothing here decides, books or posts
 | Enough pictures, but not for its story | when the set has changed, or after a release | next topic at once |
 | Too few facts | after a week, twice | next topic (as before) |
 | A check refused the script, or anything unknown | once the next day; the same failure again: once after each of the next 2 releases | next topic at once |
-| Crash, deadline | once the next day, then after a release | next topic; 2 crashes in a row stop the starts |
+| Crash, deadline | once the next day, then after a release | next topic |
 | Rejected or cancelled by you | never | nothing more that day |
 
-- At most 3 starts a day (`AUTOPILOT_STARTS_PER_DAY`), the daily run among them, and none once $8 (`AUTOPILOT_DAY_USD`)
-  would not hold another episode. The month's caps and the voice plan are asked as for a second episode.
-- The same failure on 3 topics, with no finished video between, stops every start, the daily run too. It rings once; a
-  new version or ▶️ Start again ends it.
+- At most 3 starts a day (`AUTOPILOT_STARTS_PER_DAY`), the daily run among them. **No start while $2 more would pass $5 on
+  a day without a finished video (`AUTOPILOT_NO_VIDEO_USD`), or $8 on one with it (`AUTOPILOT_DAY_USD`).** The month's
+  caps and the voice plan are asked as for a second episode.
+- **The stop** ends the extra starts, never the daily run, which goes on as one probe a day. It comes after the same failed
+  check on 3 topics, 2 crashes in a row, or 5 failures of our own checks in a row whatever their words (44 real failures
+  had 38 wordings). A provider that is out, too few facts and missing pictures never count. It rings once and ends with a
+  finished video (by when it first reached your review: a booked Reel that goes out ends nothing), a new version or
+  ▶️ Start again.
+- A failed run rings only when the bot does not go on with it by itself; else it waits on the pinned card, with ✋ Leave.
+- Nothing is started for a topic whose last run you cancelled, nor beside an open review of it.
 - One parked topic a day comes back after a release. **Topics that failed before this version count as parked: Sanxingdui
   and the Amber Room come back by themselves after the install.** A rollback is no new version.
 - A new version you asked for that fails is made again with your reason, never as a fresh video.
@@ -39,14 +45,19 @@ has judged, else a search, else a fact sheet. The night goes on as before.
   30 minutes before the daily run or the nightly pass.
 - While Commons' search rests it lists categories instead; a search that a busy Commons cut short costs no share, and a
   topic is asked for at most twice a day. A 429 ends the day's searches.
-- A topic whose run failed although it had enough pictures gets another search once a day; it comes back when its set
-  has changed.
+- A topic is given one fact sheet a day, so one that yields nothing never takes the others' share.
 - What the day has had is written before each step: a restart repeats nothing.
+
+## 3. A set without the picture its topic asks about
+
+rc97 (`src/asked_pictures.py`) answers it from the review's own record: such a topic is MISSED, not ready, and no start by
+itself takes it. No second look at the set was built. The day worker searches for one such topic a day at most, and the
+day's message names them. Not covered: a set approved before rc97, until its pictures are judged again.
 
 ## 5. The day in one message
 
 `src/daily_message.py`, sent at the heartbeat (08:00), once a day, silently, in place of the last one: what was made since
-yesterday, what waits for you, what is stuck and what the bot does about it, the next post, the topics ready, the money
+the last message (by when each run ended), what waits for you, what is stuck and what the bot does about it, the next post, the topics ready, the money
 of yesterday and of the month. Read from the records, no model. A stop of the runs rings by its own message.
 
 It does not say how many days are covered yet: that comes with the stock of finished packages (change 4).
@@ -55,12 +66,15 @@ It does not say how many days are covered yet: that comes with the stock of fini
 
 `week.py`: the real daemon wiring, queue, records and limits; the making of a video and every service are stand-ins.
 
-| The week | Videos made, Mon to Sun | Runs started | Rang | Topics given back by themselves | Decided, booked or posted |
-|---|---|---|---|---|---|
-| all in order | 1 1 1 1 1 1 1 | 1 1 1 1 1 1 1 | nothing | 0 of 0 | 0 |
-| a service is out for 30 hours from Tuesday 06:00 | 1 0 1 1 1 1 1 | 1 3 3 1 1 1 1 | nothing | 2 of 2 | 0 |
-| the same, its script kept | 1 0 1 2 1 1 1 | 1 3 3 2 1 1 1 | nothing | 2 of 2 | 0 |
-| a bug fails every topic; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 0 0 1 1 1 1 | autopilot-stopped | 3 of 3 | 0 |
-| a bug fails two topics; the next version on Thursday 12:00 | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | nothing | 2 of 2 | 0 |
-| no topic is ready until Wednesday 14:00 | 0 0 1 1 1 1 0 | 0 0 1 1 1 1 0 | queue-empty, queue-empty, queue-empty, queue-empty | 0 of 0 | 0 |
-| the bot is restarted after every failure | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | nothing | 0 of 2 | 0 |
+| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | Rang | Topics given back by themselves | Decided, booked or posted |
+|---|---|---|---|---|---|---|
+| all in order | 1 1 1 1 1 1 1 | 1 1 1 1 1 1 1 | 1.65 1.65 1.65 1.65 1.65 1.65 1.65 | nothing | 0 of 0 | 0 |
+| a service is out for 30 hours from Tuesday 06:00 | 1 0 1 1 1 1 1 | 1 3 3 1 1 1 1 | 1.65 3.00 3.65 1.65 1.65 1.65 1.65 | nothing | 2 of 2 | 0 |
+| the same, its script kept | 1 0 1 2 1 1 1 | 1 3 3 2 1 1 1 | 1.65 3.00 3.65 3.30 1.65 1.65 1.65 | nothing | 2 of 2 | 0 |
+| a bug fails every topic; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 1 1 2 1 1 1 | 3.00 1.00 1.00 2.65 1.65 1.65 1.65 | autopilot-stopped | 3 of 3 | 0 |
+| a bug fails every topic, each in other words; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 2 1 2 1 1 1 | 3.00 2.00 1.00 2.65 1.65 1.65 1.65 | autopilot-stopped | 4 of 4 | 0 |
+| a bug fails two topics; the next version on Thursday 12:00 | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | 3.65 3.65 1.65 1.65 1.65 1.65 1.65 | nothing | 2 of 2 | 0 |
+| no topic is ready until Wednesday 14:00 | 0 0 1 1 1 1 0 | 0 0 1 1 1 1 0 | 0.00 0.00 1.65 1.65 1.65 1.65 0.00 | queue-empty, queue-empty, queue-empty, queue-empty | 0 of 0 | 0 |
+| the voice service cannot be reached on Monday 07:00 to 09:00 | 1 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.65 1.65 1.65 1.65 1.65 1.65 1.65 | nothing | 1 of 1 | 0 |
+| three topics have too few facts | 0 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.00 1.65 1.65 1.65 1.65 1.65 1.65 | nothing | 0 of 3 | 0 |
+| the bot is restarted after every failure | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | 3.65 3.65 1.65 1.65 1.65 1.65 1.65 | nothing | 0 of 2 | 0 |

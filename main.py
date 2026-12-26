@@ -10906,7 +10906,7 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcom
     from src.free_evidence import SearchUnanswered
     said, looked = False, 0   # rc98: the day worker asks for one waiting topic (`upcoming` 0), by its own clock
     waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
-    for t in prebuild_candidates(db, upcoming, waiting=waiting, but=but):
+    for t in prebuild_candidates(db, upcoming, waiting=waiting, **({"but": but} if but else {})):
         # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
         if topic_intake.state(t).kind == topic_intake.FACTS and not (fits or documentary_step_fits)(
                 topic_intake.SHEET_SECONDS):

@@ -12,7 +12,7 @@ import pytest
 
 from src import asset_pipeline as ap
 from src import autopilot, config, control, day_worker, topic_intake
-from src.topic_intake import APPROVE, FACTS, IN, SHORT, UNMEASURED, Intake
+from src.topic_intake import APPROVE, FACTS, IN, MISSED, SHORT, UNMEASURED, Intake
 
 ABT = ZoneInfo("Etc/GMT+6")
 MONDAY = datetime(2027, 1, 4, 0, 0, tzinfo=ABT)
@@ -50,7 +50,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(topic_intake, "state", lambda t, *a, **k: seen(t["id"]))
     monkeypatch.setattr(topic_intake, "_record", lambda tid, *a: {"images": [], "tid": tid})
     monkeypatch.setattr(topic_intake, "due_for_search", lambda topics, *a: [
-        t for t in topics if w.kinds[t["id"]] == UNMEASURED])
+        t for t in topics if w.kinds[t["id"]] in (UNMEASURED, MISSED)])
     monkeypatch.setattr(topic_intake, "to_look_at", lambda topics, *a: (
         [], [t for t in topics if w.kinds[t["id"]] == APPROVE]))
     monkeypatch.setattr(ap, "search_rests", lambda: w.rest if w.rest and w.rest > w.now else None)
@@ -218,6 +218,16 @@ def test_the_daemon_asks_for_one_waiting_topic_s_facts(db, monkeypatch):
     bot = SimpleNamespace(notify=lambda *a, **k: None)
     assert main.prebuild_sheets(db, bot, 1, upcoming=0, fits=lambda s: True) == 1 and len(seen) == 1
     assert main.prebuild_sheets(db, bot, 1, upcoming=0, fits=lambda s: False) == 0 and len(seen) == 1
+
+
+def test_one_search_a_day_for_a_topic_without_the_picture_it_asks_about(world):
+    world.kinds = {t: MISSED if t < "t04" else SHORT for t in world.kinds}
+    world.now = MONDAY + timedelta(hours=9)
+    for _ in range(5):
+        day_worker.step(world.db, world.sheet, world.now)
+        world.kinds = {t: MISSED if t < "t04" else SHORT for t in world.kinds}   # none was found
+        world.now += timedelta(minutes=10)
+    assert [t for _, t in world.asked] == ["t00"]
 
 
 def test_one_bad_topic_never_takes_the_day_s_fact_sheets(world):

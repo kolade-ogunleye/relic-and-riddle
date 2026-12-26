@@ -85,6 +85,17 @@ def stuck(db: Any, now: datetime) -> list[str]:
     return out
 
 
+def _unseen(db: Any) -> str:
+    """The topics no picture shows the question of (rc97): never made by itself, so each day says that they wait."""
+    from .topic_intake import MISSED, pictures
+    names = [_name(db, t["id"]) for t in db.list_all_topics() if t.get("status") == "queued"
+             and pictures(t["id"]).kind == MISSED]
+    if not names:
+        return ""
+    more = f" and {len(names) - 1} more" if len(names) > 1 else ""
+    return f"🖼 {names[0]}{more}: no picture yet of what it asks about, so it is not made by itself"
+
+
 def _next(db: Any, now: datetime) -> list[str]:
     from .cadence import ready_topics
     from .home_page import posts
@@ -94,7 +105,8 @@ def _next(db: Any, now: datetime) -> list[str]:
                                  (month,)).fetchone()[0] for table in ("llm_usage", "media_usage"))
     yesterday = autopilot.day_spend(db, now - timedelta(days=1)) - autopilot.day_spend(db, now)
     ready = ready_topics(db)[0]
-    return [*posts(db), f"📋 {ready} topic{'' if ready == 1 else 's'} ready to be made",
+    unseen = _unseen(db)
+    return [*posts(db), *([unseen] if unseen else []), f"📋 {ready} topic{'' if ready == 1 else 's'} ready to be made",
             f"💵 ${yesterday:.2f} yesterday, ${spent:.2f} this month"]
 
 

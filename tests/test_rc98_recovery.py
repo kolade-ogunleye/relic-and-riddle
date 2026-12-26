@@ -239,6 +239,22 @@ def test_the_words_of_a_failure_say_what_the_bot_does(db, world):
     assert topic_disposition(db, run) == "The topic is set aside: restore it from Queue."
 
 
+def _item(db, run):
+    from src import notifications
+    return notifications.post(db, "needs", f"fail:{run}", "Run failed", "why", run=run, replace=True)["push"]
+
+
+def test_a_failed_run_rings_only_when_the_bot_does_not_go_on_with_it(db, world):
+    from src.telegram_bot import INTERRUPTED_ERROR
+    assert _item(db, fail(db, SCRIPT)) is False   # tomorrow by itself
+    assert _item(db, fail(db, INTERRUPTED_ERROR, "02_topic", topic="queued")) is False   # before any look noted it
+    recovery._keep(db, "03_topic", {"run": "x", "at": "", "cause": recovery.SCRIPT, "sig": "", "n": 4, "total": 4,
+                                    "state": recovery.PARKED, "due": "", "tried": ["v96", "v97"]})
+    assert _item(db, fail(db, SCRIPT, "03_topic")) is True   # after the last try it is yours
+    autopilot.switch(db, False)
+    assert _item(db, fail(db, SCRIPT, "01_topic", at=NOW + timedelta(hours=1))) is True   # it does nothing then
+
+
 def test_a_topic_you_leave_is_not_tried_again(db, world):
     from src.control import make_command_handler
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "")

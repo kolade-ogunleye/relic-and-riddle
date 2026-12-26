@@ -62,6 +62,15 @@ def words(db: Any, topic_id: str) -> str:
         return ""
 
 
+def handles(db: Any, run_id: str) -> bool:
+    """Whether the bot itself goes on after this failed run, so that it need not ring: its topic is tried again. Noted
+    here when nothing has yet (a crash is said by the daemon before its next look)."""
+    if not active(db):
+        return False
+    row = recovery.note(db, run_id)
+    return bool(row and recovery.words(db, str((db.get_run(run_id) or {}).get("topic_id") or ""), row))
+
+
 # ------------------------------------------------------------------ the day
 def _midnight(now: datetime) -> datetime:
     return recovery.tomorrow(now) - timedelta(days=1)

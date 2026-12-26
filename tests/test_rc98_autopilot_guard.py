@@ -85,6 +85,18 @@ def test_a_day_that_has_cost_its_limit_starts_nothing(db, monkeypatch):
     assert "limit of $8" in autopilot.money(db, now, lambda: False)
 
 
+def test_a_topic_without_the_picture_it_asks_about_is_never_started_by_itself(db, monkeypatch):
+    # rc97 (asked_pictures): the gate's MISSED; every start by itself asks for a ready topic through for_today
+    from src import cadence, topic_intake
+    monkeypatch.setattr(topic_intake, "pictures", lambda tid, *a: topic_intake.Intake(topic_intake.MISSED, 12, 9, "x"))
+    now = datetime.now(UTC)
+    assert not autopilot.ready(db, now) and cadence.ready_topics(db) == (0, 0)
+    monkeypatch.setattr(topic_intake, "_record", lambda *a: {})
+    monkeypatch.setattr("src.asked_pictures.missed", lambda credits: "no picture shows the bright weapons yet")
+    monkeypatch.setattr(topic_intake, "state", lambda *a, **k: topic_intake.Intake(topic_intake.IN))
+    assert topic_intake.for_today(db.ranked_topics()) == [] and not autopilot.ready(db, now)
+
+
 def test_the_test_bot_and_a_dry_run_never_work_by_themselves(db):
     assert autopilot.switched_on(db) and not autopilot.active(db)   # on as installed, live only by the daemon
     db.set_setting(autopilot.LIVE, "1")

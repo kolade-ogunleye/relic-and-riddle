@@ -4240,7 +4240,8 @@ class TelegramApprovalBot:
             reason = html.escape(short_reason(error, 1000))
             if outage:   # L-3: the cause is the provider, the topic stays queued; Try again, never "set aside"
                 capped = notes.outage_capped(self.db, run_id)   # M4: or set aside, after 3 in a row
-                body = f"{html.escape(notes.outage_body(outage, late, kept, capped))}\n{reason}"
+                body = (f"{html.escape(notes.outage_body(outage, late, kept, capped))} "
+                        f"{html.escape(_tried_again(self.db, run))}").rstrip() + f"\n{reason}"
                 actions = [notes.try_again_action(self.db, run_id, late)]
             elif late:
                 body = (f"{reason}\nNothing was posted. Re-render goes on from there, keeping {html.escape(kept)}. "
@@ -4252,6 +4253,9 @@ class TelegramApprovalBot:
                 back = "requeue:" + photo_topic_ref(run["topic_id"]) if run.get("topic_id") else ""
                 actions = [{"text": "Back to the queue", "callback_data": back}] if back else []
             actions.append({"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"})
+            if run.get("topic_id") and _tried_again(self.db, run):   # rc98: unless you leave it
+                from .autopilot import leave_button
+                actions.append(leave_button(run["topic_id"]))
             notes.post(self.db, notes.NEEDS, f"fail:{run_id}", failed_heading(self.db, run_id), body, emoji="❌",
                        subject=label, actions=actions, run=run_id, replace=True)
         self._show_outcome(message_id, run_id, progress_page.outcome(

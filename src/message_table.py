@@ -32,7 +32,7 @@ class Kind(NamedTuple):
 TABLE = (
     # ---- reviews
     Kind("cond:reviews", RINGS, 1, "A review waits (and, once, that it closes soon: rule 2)"),
-    Kind("fail:", RINGS, 8, "A run stopped: failed, held for its voice, past its deadline, interrupted"),
+    Kind("fail:", RINGS, 8, "A run stopped, and the bot does not try it again by itself (else it waits)"),
     Kind("review-closed:", NOTED, 0, "A review closed undecided", "Older reviews"),
     Kind("undelivered:", AS_TODAY, 0, "A review was not delivered", "Reviews", 4),
     Kind("review-lost:", AS_TODAY, 0, "A review could not be sent or resumed", "Reviews", 4),

@@ -104,6 +104,50 @@ def test_what_the_undisputed_facts_say_the_thing_is_answers_no_dispute():
     assert refused("Tarn Hallow is a fortified convent.", held)
 
 
+@pytest.mark.parametrize("sentence", [
+    "Tarn Hallow is a masterpiece of stonework.",
+    "Tarn Hallow is the most famous ruin in the country.",
+    "Tarn Hallow is a World Heritage Site.",
+    "Tarn Hallow is an icon of the Highlands.",
+    "Tarn Hallow is a mystery in stone.",
+    "Tarn Hallow is a landmark, drawing visitors all year.",
+    "Tarn Hallow is the work of a lost civilization.",
+    "Tarn Hallow was a feat of engineering.",
+    "Tarn Hallow was the work of local masons.",
+    "Tarn Hallow was a well-kept secret for centuries.",
+    "Tarn Hallow was a surprise to the outside world.",
+    "Tarn Hallow was home to people from the coast.",
+])
+def test_praise_and_what_a_site_is_today_answer_no_dispute(sentence):
+    """Each was refused at the second round of rc97's review: a purpose topic could hardly be praised."""
+    assert refused(sentence) == []
+
+
+@pytest.mark.parametrize("sentence", [
+    # an answer in the present tense, though the readings say what it was
+    "Tarn Hallow is a nunnery.",
+    "Tarn Hallow is a fortress.",
+    "Tarn Hallow is a royal estate.",
+    # an answer beside praise
+    "Tarn Hallow is a marvel of a fortress.",
+    "Tarn Hallow is a secret royal retreat.",
+    "Tarn Hallow was a mystery fortress.",
+    "Tarn Hallow is a wonder and a fortress.",
+    "Tarn Hallow is a masterpiece of stonework and a fortress.",
+    "Tarn Hallow is a ruin, a former nunnery.",
+    "Tarn Hallow is a wonder that was once a fortress.",
+    "Tarn Hallow is a ruin that served as a nunnery.",
+])
+def test_an_answer_in_the_present_tense_or_beside_praise_is_refused(sentence):
+    assert refused(sentence)
+
+
+def test_praise_is_an_answer_where_a_reading_says_it():
+    held = sheet({"a": "Tarn Hallow was a monument to a lost battle.", "b": "The hill was a granary for the valley."},
+                 {"a": ["b"]})
+    assert refused("Tarn Hallow is a monument.", held)
+
+
 def test_a_verb_of_saying_late_in_a_reading_does_not_make_its_claim_a_source():
     held = sheet({"a": "King Oswin carved the statue, and the causeway records his name.",
                   "b": "A later dynasty restored an older lion, and geologists said rain cut it."}, {"a": ["b"]},

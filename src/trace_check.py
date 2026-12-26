@@ -494,6 +494,33 @@ _IS_A = re.compile(r"\b(?:(?:was|were|is|are|became|remained)|(?:served|function
 _PHRASE_ENDS = re.compile(r"\b(?:of|in|on|at|for|with|by|from|to|under|over|above|below|near|between|that|which|who|"
                           r"and|or|but|until|built|carved|cut|made|used|located|named|called|known|standing)\b.*$",
                           re.IGNORECASE)
+# Nouns that praise a thing, or say what any old site is today: no answer to what it was, unless a reading says one.
+_PRAISE = {"masterpiece", "marvel", "wonder", "feat", "icon", "symbol", "mystery", "riddle", "puzzle", "enigma",
+           "secret", "surprise", "triumph", "work", "achievement", "treasure", "testament", "reminder", "example"}
+_TODAY = {"ruin", "monument", "landmark", "attraction", "destination", "sight", "remain"}
+# Whose work or symbol a thing is ("the work of a lost civilization"), as against "a marvel of a fortress".
+_MAKERS = {"civilization", "civilisation", "culture", "people", "empire", "world", "age", "era", "time", "genius",
+           "king", "queen", "ruler", "mason", "builder", "engineer", "architect"}
+# A further noun of the same thing: "a marvel of a fortress", "a wonder and a fortress", "a ruin, a former convent".
+_ALSO_A = re.compile(r"^(?:,|(?:(?!\b(?:with|from|between|including|beside|near)\b)[^,;:.!?])*?"
+                     r"\b(?:and|or|as|(?P<of>of)))\s+(?:also\s+|once\s+)?(?:a|an)\s+(?P<what>[^,;:.!?]*)",
+                     re.IGNORECASE)
+
+
+def _nouns(text: str) -> list[tuple[str, bool]]:
+    """(each noun `text`, what follows "was a", says the thing is; whether it only follows "of")."""
+    out: list[tuple[str, bool]] = []
+    of = False
+    while True:
+        plain = re.split(r"[,;:.!?]", text, maxsplit=1)[0]
+        phrase = _PHRASE_ENDS.sub("", plain)
+        nouns = [_stem(w) for w in _words(phrase) if w[:1].isalpha()]
+        if nouns:
+            out.append((nouns[-1], of))
+        rest = text[len(phrase):].lstrip()
+        if not (m := _ALSO_A.match(rest)):
+            return out
+        text, of = rest[m.start("what"):], bool(m["of"])
 
 
 def _meanings(words: set[str]) -> set[str]:
@@ -569,22 +596,33 @@ def _idle(fact: dict[str, Any], topic: set[str]) -> set[str]:
 def _answers(sentence: str, fact: dict[str, Any], other: dict[str, Any], settled: list[str]) -> bool:
     """Whether a sentence says what the thing is, where the reading does so too, in words no undisputed fact has for it:
     an answer to the dispute, however it is worded ("was a monastery for nuns" beside "was a convent"), also in a
-    clause of its own after a settled fact. The noun is what counts ("a hill fortress" is a fortress); a plain "town"
-    or "site" is no answer unless a reading says it."""
+    clause of its own after a settled fact. The noun is what counts ("a hill fortress" is a fortress), in the present
+    tense as in the past; a plain "town" or "site", praise ("a masterpiece of stonework") and what any old site is today
+    ("a ruin") are no answer unless a reading says it, but an answer beside them is one ("a marvel of a fortress")."""
     readings = f"{fact.get('statement') or ''} {other.get('statement') or ''}"
     if not _IS_A.search(str(fact.get("statement") or "")):
         return False
     known = {_stem(w) for said in settled for w in _words(said)}
     disputed = {_stem(w) for w in _words(readings)}
-    for m in _IS_A.finditer(sentence):
-        what = m["what"].strip()
+    said_to_be = {noun for m in _IS_A.finditer(readings) for noun, _ in _nouns(readings[m.start("what"):])}
+    at = 0
+    while m := _IS_A.search(sentence, at):
+        at, what = m.start("what"), m["what"].strip()   # the next may stand inside this one ("a ruin that was a ...")
         if re.match(r"(?:where|home)\b", what, re.IGNORECASE):
-            if not _meanings(_content_words(what)) - _EVERYDAY <= _meanings(_content_words(" ".join(settled))):
+            who = _meanings(_content_words(what)) - _EVERYDAY - {"home"}
+            if not who <= _meanings(_content_words(" ".join(settled))):
                 return True
             continue
-        phrase = [_stem(w) for w in _words(_PHRASE_ENDS.sub("", what)) if w[:1].isalpha()]
-        if phrase and phrase[-1] not in known and not (phrase[-1] in _EVERYDAY and phrase[-1] not in disputed):
-            return True
+        praised = False
+        for noun, of in _nouns(sentence[at:]):
+            if of and (not praised or noun in _MAKERS):
+                break   # "a town of a ...", "the work of a lost civilization": not what the thing is
+            praised = noun in _PRAISE
+            present = m[0][:3].lower() in ("is ", "are")
+            plain = (noun in _EVERYDAY and noun not in disputed) or (
+                (praised or (present and noun in _TODAY)) and noun not in said_to_be)
+            if noun not in known and not plain:
+                return True
     return False
 
 

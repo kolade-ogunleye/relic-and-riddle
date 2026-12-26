@@ -243,7 +243,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     # it goes on although its places are full: no two of its pictures show it (by the review, or by every look), and it
     # is not approved, or approved without them
     held_for_asked = bool(
-        images and asked and asked.holds and asked_short() and (credits.get("reviewed") is not True or missed(credits))
+        images and len(images) < HELD_MAX and asked and asked.holds and asked_short()
+        and (credits.get("reviewed") is not True or missed(credits))
         and asked.record(images)[ASKED_NOTE] and (credits.get(ASKED_NOTE) or all(
             isinstance((im.get("vision_review") or {}).get("shows_asked"), bool) for im in images)))
     photo_pool.refresh(topic_dir, images)

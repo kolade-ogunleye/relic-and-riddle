@@ -345,3 +345,18 @@ def test_a_second_fetch_by_hand_goes_on_looking(answering):
     save_credits(answering.tmp / "t", record)
     answering.fetch(20, TOWER, PLAN)
     assert len(answering.kept()) == 27 and set(before) < set(answering.kept())
+
+
+def test_fetching_again_and_again_ends_at_the_most_a_set_holds(answering):
+    from src.credits import save_credits
+    from src.image_review import HELD_MAX
+    answering.files["Nemi Tower"] = [_shot(n, "Nemi tower", year=2015) for n in range(1, 200)]
+    sizes = []
+    for _ in range(6):
+        answering.fetch(20, TOWER, PLAN)
+        record = answering.credits()
+        for row in record["images"]:
+            row["vision_review"] = {"shows_topic": "yes", "usable": True, "safe": True, "shows_asked": False}
+        save_credits(answering.tmp / "t", record)
+        sizes.append(len(record["images"]))
+    assert sizes[1] > sizes[0] and sizes[-1] == sizes[-2] < HELD_MAX + 7

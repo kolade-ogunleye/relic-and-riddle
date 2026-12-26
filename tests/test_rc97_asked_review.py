@@ -182,3 +182,38 @@ def test_a_later_find_brings_it_back(world, monkeypatch):
     image_review.review_pool({**TOWER, "id": A}, folder)
     credits = load_credits(folder)
     assert credits["asked_missed"] == "" and ti.pictures(A).kind == ti.IN
+
+
+# ---- the review of 2026-12-26: a state that changes while someone is choosing
+@pytest.mark.parametrize("how", ["the wait ran out", "the run's own search found none"])
+def test_a_run_that_chooses_never_takes_what_became_missed_just_then(world, monkeypatch, how):
+    monkeypatch.setitem(TOWER, "id", A)
+    _reviewed(world, monkeypatch, 0, 12, tid=A)
+
+    def search(*_a, **_k):
+        gate_tests._edit(world, A, asked_looked=True, pool_search_complete_at=datetime.now(UTC).isoformat())
+        return True
+    if how == "the wait ran out":
+        gate_tests._edit(world, A, asked_held_since=(datetime.now(UTC) - timedelta(hours=45)).isoformat())
+        search = lambda *_a, **_k: False   # noqa: E731
+    monkeypatch.setattr(ap, "_fetch", search)
+    passed: list = []
+    with ap.choosing():
+        assert ap.first_ready([dict(TOWER)], world.assets, passed) is None
+    assert ti.pictures(A).kind == ti.MISSED and passed and passed[0][1]
+    assert ap.first_ready([dict(TOWER)], world.assets)["id"] == A          # started by name
+
+
+@pytest.mark.parametrize("state", ["held", "missed"])
+def test_an_idea_is_set_aside_for_what_its_pictures_do_not_show(world, monkeypatch, state):
+    from src import idea_pool, topic_proposer
+    monkeypatch.setitem(TOWER, "id", A)
+    _reviewed(world, monkeypatch, 0, 12, tid=A)
+    monkeypatch.setattr(ap, "_fetch", lambda *_a, **_k: False)
+    monkeypatch.setattr(topic_proposer, "bank_topic", lambda _r: dict(TOWER))
+    if state == "missed":
+        gate_tests._edit(world, A, asked_looked=True)
+        image_review.review_pool(dict(TOWER), world.assets / A)
+    with pytest.raises(idea_pool.TooFewPictures) as said:
+        idea_pool._pictures(world.db, {"spec": True, "record": {"slug": A}, "idea": {}})
+    assert "it needs" not in str(said.value)

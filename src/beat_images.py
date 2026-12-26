@@ -265,17 +265,17 @@ def unusable_verdict(verdict: Dict[str, Any]) -> str:
     return degenerate_reason(verdict.get("reason"))
 
 
-def screened_picture(path: Path, query: str) -> Tuple[bool, str, Path]:
+def screened_picture(path: Path, query: str, record: dict[str, Any] | None = None) -> tuple[bool, str, Path]:
     """(shows, why, the file to use) for a picture found for a beat. The pool screen's look (audit 2026-10-28): at
     TEXT_SCREEN_SIZE, where a museum label or accession number is seen (at 512 px Trepanation photo 14's label
     was missed), and text in an edge band, or a foreign object along an edge, is cropped away and the copy looked
     at again (clear_edges), so a found photo with a label strip or a wing tip is kept cropped rather than set
     aside. The crop's own look decides whether it shows the subject; it is kept beside its original
-    (src/lineage.py), whose credit it resolves to."""
+    (src/lineage.py), whose credit it resolves to. `record`: the found photo's own title and description; one that is a
+    map by its record, found by a search for a map, is asked about as a map (own_lettering.own)."""
     from . import own_lettering
     path = Path(path)
-    named = own_lettering.kinds(query)   # searched for: a map found for "map of ..." is that map
-    own = next((name for kind, (name, _w) in own_lettering.KINDS.items() if kind in named), "")
+    own = own_lettering.own(record, query)
     asked = {"own": own} if own else {}
     look = picture_look(path, query, TEXT_SCREEN_SIZE, **asked)
     seen = _text_verdict(look)
@@ -718,6 +718,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
     earlier = _folder_records(work_dir)   # what earlier searches kept there
     names = _topic_names(topic)
     held_names, held = _held(topic)
+    from . import own_lettering
     from .credits import is_share_alike, share_alike_kept
     share_alike = share_alike_kept()
     unasked: set[int] = set()   # beats whose search was cut short: a source, a download or the look not to be had
@@ -832,7 +833,8 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         continue
                     # The pool screen's look (1024 px, an edge band of text cropped away and looked at again): a found
                     # photo with a label strip was set aside at 512 px, uncropped (audit 2026-10-28).
-                    shows, why, use = screened_picture(dest, item.query)
+                    lettered = {"record": cand} if own_lettering.kinds(item.query) else {}
+                    shows, why, use = screened_picture(dest, item.query, **lettered)
                     if why == UNAVAILABLE:  # nobody looked: left out, and said on the card (found again next run)
                         _note_unchecked(work_dir, item.beat, cand)
                         unasked.add(item.beat)

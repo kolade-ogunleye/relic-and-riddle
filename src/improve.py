@@ -1197,6 +1197,10 @@ FINDING_NAMES = {"run.failed.ScriptUnavailableError": "Runs stopped: no usable s
                  "script.trailing_word": "Narration ended on a dangling word",
                  "script.structure": "Script failed a structure check",
                  "script.other": "Other script problems",
+                 "script.ending_closed": "Last sentences closed by the code (no rule needed)",
+                 "script.promise": "Headline words an edit took out of the narration",
+                 "script.other_writer": "Scripts another provider was asked for",
+                 "script.shipped_minor": "Scripts whose length the code settled",
                  # the classes runs record most (the digest showed "script.facts: 63×": review, 2026-10-25)
                  "script.facts": "Script claims the fact check sent back",
                  "script.rounds": "Scripts that took several drafts",

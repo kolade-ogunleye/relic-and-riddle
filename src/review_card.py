@@ -51,6 +51,8 @@ NOTE_KEYS = (
     "topic_origin_note",
     "fact_sheet_note",
     "copy_check_note",
+    "length_note",
+    "promise_note",
     "subject_note",
     "hook_signal_note",
     "payoff_note",

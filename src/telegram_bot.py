@@ -1171,12 +1171,23 @@ def origin_label(origin: str, models: dict | None = None) -> str:
     that stood in for Gemini is named (rc-openai: "OpenAI (GPT-6.2 Astra)", or a Claude model), never "Gemini"."""
     from . import config, openai_llm
     writers = [str(m) for m in (models or {}).get("writer") or []] if origin == "gemini-free" else []
+    named_on = [str(m) for m in (models or {}).get("writer_named") or []] if origin == "gemini-free" else []
+    if (models or {}).get("asked_for_draft") and writers:   # rc97: asked for a draft, not standing in for an outage
+        return " and ".join(named_on or writers)
     stand_ins = [m for m in dict.fromkeys(writers) if m.startswith("claude") or openai_llm.is_openai_model(m)]
     if stand_ins:
         named = " and ".join(openai_llm.label(m) if openai_llm.is_openai_model(m) else m for m in stand_ins)
         return (f"Gemini and {named}" if len(stand_ins) < len(set(writers)) else named) +             " (standing in while Gemini was unavailable)"
+    if origin == "gemini-free" and named_on:   # what each call ran on, not what the settings would send there
+        billed, free = (any(m.endswith(end) for m in named_on) for end in ("(billed)", "(free tier)"))
+        if billed or free:
+            return ("Gemini, free tier and billed key" if billed and free else
+                    "Gemini, billed key" if billed else "Gemini, free tier")
     if origin == "gemini-free":
         return "Gemini, billed key" if not config.FREE_TIER_HEAVY else "Gemini, free tier first (billed key if it is busy)"
+    wrote = [str(m) for m in (models or {}).get("writer") or []]
+    if origin == "claude" and any(not m.startswith("claude") for m in wrote):   # another provider's draft (rc97)
+        return " and ".join(str(m) for m in (models or {}).get("writer_named") or wrote)
     return {"curated": "curated script", "claude": "Claude"}.get(origin, origin)
 
 

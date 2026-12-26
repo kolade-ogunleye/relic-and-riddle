@@ -4500,8 +4500,9 @@ class PipelineCoordinator:
         """Why a saved script would run too long or short when spoken at the voice's current measured pace,
         or "" (also when it can't be measured)."""
         from src.models import ScriptPackage
-        from src.script_engine import spoken_length_problems
+        from src.script_engine import recall_kept_length, spoken_length_problems
         try:
+            recall_kept_length(saved)   # a draft kept at its length stays kept after a restart
             return " ".join(spoken_length_problems(ScriptPackage.model_validate(saved)))
         except Exception as e:  # a resume must not fail on the measurement
             log.debug("Spoken length of the saved script not measured: %s", e)
@@ -4643,7 +4644,7 @@ class PipelineCoordinator:
         def show(text: str) -> None:  # step 1 is long; the card names the sub-step it is on (batch 2026-12-09)
             # The engine counts its own attempts at each draft ("Writing draft 2 of 3" is attempt 2 of draft 1):
             # they are shown as attempts of the draft the fact checks number, the claims count kept beside them
-            attempt = re.match(r"(?:Writing draft|Draft) (\d+ of \d+)( rejected .*)?$", text)
+            attempt = re.match(r"(?:Writing draft|Draft) (\d+ of \d+)( rejected .*| by .*)?$", text)
             self._script_progress(topic, run_id, f"{stage()} · attempt {attempt[1]}{attempt[2] or ''}"
                                   if attempt else text)
         self.script_engine.progress = show

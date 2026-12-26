@@ -11,7 +11,14 @@ import pytest
 
 import main
 from src import beat_images, credits, credits_page, short_caption
-from src.credits import COVER_ASSETS, add_provenance_attributions, generate_provenance_ledger, required_credits
+from src.credits import (
+    COVER_ASSETS,
+    COVER_UNTRACED,
+    add_provenance_attributions,
+    cover_rights_problem,
+    generate_provenance_ledger,
+    required_credits,
+)
 
 BY4 = "https://creativecommons.org/licenses/by/4.0/"
 LINE = beat_images.CREDIT_PREFIX
@@ -157,3 +164,94 @@ def test_the_render_writes_the_companion_file_after_the_credits_and_gives_the_le
     assert reel.rindex("write_companion(run_dir, payload)") > reel.rindex("add_provenance_attributions(payload, ledger")
     assert "cover_photo=hero_img" in reel
     assert "cover_photo=cover_photo" in inspect.getsource(main.PipelineCoordinator._render_and_certify_deep_dive)
+
+
+# ------------------------------------------------------------------ a cover whose photo is not known is held
+def rewrite(folder, change):
+    topic, _ = folder
+    data = {"images": copy.deepcopy(SET)}
+    change(data)
+    (topic / "credits.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def recorded(folder, cover, shown=(0, 4)):
+    topic, run = folder
+    path = generate_provenance_ledger(run, {"id": "t"}, {}, run / "t_master.mp4",
+                                      media_items=[topic / f"{n}.jpg" for n in shown], cover_photo=cover)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def rights_check(run, data):
+    from src.release import write_release_report
+    (run / "provenance.json").write_text(json.dumps(data), encoding="utf-8")
+    report = write_release_report({"run_id": "r", "topic_id": "t", "master_video_path": str(run / "t_master.mp4"),
+                                   "script_payload": {"title": "T", "caption": "Story.", "description": ""}})
+    return next(c for c in report["checks"] if c["name"] == "asset_rights")
+
+
+def drawn(folder, name, *sources, sidecar=True):
+    from src.lineage import record_derived
+    _, run = folder
+    out = run / name
+    out.write_bytes(name.encode())
+    if sidecar:
+        record_derived(out, sources, "crop")
+    return out
+
+
+def test_every_way_a_cover_s_photo_is_kept_is_traced(folder):
+    """46 of 46 covers of recorded runs were traced: none of these shapes may ever hold a run."""
+    topic, run = folder
+    crop = drawn(folder, "crop.png", topic / "2.jpg")
+    twice = drawn(folder, "twice.png", crop)
+    changed = drawn(folder, "changed.png", topic / "2.jpg")
+    changed.write_bytes(b"made again since")                       # its record no longer fits its bytes
+    gone = drawn(folder, "gone.png", topic / "2.jpg")
+    gone.unlink()                                                  # freed after the covers were drawn
+    copied = drawn(folder, "copied.jpg", sidecar=False)
+    copied.write_bytes((topic / "2.jpg").read_bytes())             # the same bytes under another name
+    for cover in (topic / "2.jpg", crop, twice, changed, gone, copied):
+        data = recorded(folder, cover)
+        assert COVER_UNTRACED not in data and data["issues"] == [], cover.name
+        assert [a["artist"] for a in data[COVER_ASSETS]] == ["Bo Ray"], cover.name
+        assert "Bo Ray" in short_caption.credit_of(required_credits(data, run)).line(), cover.name
+    rewrite(folder, lambda d: d.update(rejected_by_review=[d["images"].pop(2)]))   # left the set since: still his
+    assert [a["artist"] for a in recorded(folder, topic / "2.jpg")[COVER_ASSETS]] == ["Bo Ray"]
+
+
+def test_a_cover_no_record_names_is_held_in_plain_words(folder):
+    topic, run = folder
+    rewrite(folder, lambda d: d["images"].pop(2))
+    data = recorded(folder, topic / "2.jpg")
+    assert data[COVER_UNTRACED] is True and COVER_ASSETS not in data and data["issues"] == []
+    check = rights_check(run, data)
+    assert check["status"] == "needs_review" and len(check["detail"]) == 1
+    from src import hold_advice
+    from src.release import check_problems
+    [said] = check_problems(check, surface=hold_advice.REVIEW)
+    assert "The cover's photo" in said and "its credit may be missing" in said and "New version makes one" in said
+    assert "switch that photo off in Pictures" in said and str(topic) not in said
+
+
+def test_a_cover_whose_rights_are_not_verified_is_held_and_still_credited(folder):
+    topic, run = folder
+    rewrite(folder, lambda d: d["images"][2].update(license_url=None))
+    data = recorded(folder, topic / "2.jpg")
+    assert data[COVER_UNTRACED] is True and data[COVER_ASSETS][0]["rights_status"] == "unverified"
+    assert "Bo Ray" in [i["record"]["artist"] for i in required_credits(data, run) if i["kind"] == "image"]
+    check = rights_check(run, data)
+    assert check["status"] == "needs_review" and "its rights are not confirmed" in check["detail"][0]
+
+
+def test_two_records_that_disagree_about_the_cover_settle_nothing(folder):
+    topic, _ = folder
+    rewrite(folder, lambda d: d["images"].append(record("2.jpg", "Someone Else", "CC BY 4.0")))
+    assert recorded(folder, topic / "2.jpg")[COVER_UNTRACED] is True
+
+
+def test_a_record_without_the_marker_is_never_held_for_its_cover(folder):
+    topic, run = folder
+    data = recorded(folder, None)                                   # as every run before rc97 has it
+    assert cover_rights_problem(data) == "" and COVER_UNTRACED not in data and COVER_ASSETS not in data
+    assert rights_check(run, data) == {"name": "asset_rights", "status": "pass", "detail": []}
+    assert rights_check(run, recorded(folder, topic / "2.jpg"))["status"] == "pass"

@@ -569,6 +569,41 @@ def _bed_record(data: dict, run_dir: Path | None) -> dict:
 # rc97: the ledger's records of the photo the covers are drawn from, which the video itself need not show. A ledger
 # without the key (made before rc97) does not say what its cover shows; nothing of its post is written otherwise.
 COVER_ASSETS = "cover_assets"
+# True where the cover's photo has no credit record, or its rights are not verified (its COVER_ASSETS record then says
+# what is known): the release check holds the run as it holds one for a scene (cover_rights_problem). No ledger made
+# before rc97 has it, so nothing approved before is held for it. COVER_PHOTO: the photo's path, to name it.
+COVER_UNTRACED, COVER_PHOTO = "cover_untraced", "cover_photo"
+
+
+def cover_rights_problem(data: dict[str, Any]) -> str:
+    """Why a run is held for its cover's photo, in plain words with what mends it; "" when it is not."""
+    if data.get(COVER_UNTRACED) is not True:
+        return ""
+    why = ("its rights are not confirmed" if data.get(COVER_ASSETS)
+           else "we cannot tell whose it is, so its credit may be missing")
+    name = Path(str(data.get(COVER_PHOTO) or "unknown")).name
+    return (f"The cover's photo ({name}): {why}. {hold_advice.RERENDER} If it comes back, "
+            "switch that photo off in Pictures first, so the cover takes another.")
+
+
+def _cover_by_origin(photo: Path, entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The ledger record of a cover's photo that its own lineage check did not settle (a copy changed or made again
+    since, two records of one photo): the credit record, rights verified, of the photo itself or of a picture it was
+    drawn from, by path or by checksum. The credits found must agree: two different ones settle nothing."""
+    paths, sums = _photo_identity(photo)
+    found: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        files = [Path(str(entry[k])) for k in ("file", "path", "upscaled") if entry.get(k)]
+        if rights_gap(entry) or not any(_file_keys(f) & paths or (sha256_file(f) or None) in sums for f in files):
+            continue
+        source = files[0]
+        found.setdefault(asset_attribution(entry), {
+            "path": str(source), "sha256": sha256_file(source), "file": source.name, "origin": "source_media",
+            "source_paths": [], **{k: entry.get(k) for k in ("title", "artist", "license", "license_url", "source_url",
+                                                             "license_verified_at", "attribution_required")},
+            **({"pageid": entry["pageid"]} if isinstance(entry.get("pageid"), int) else {}),
+            "worldwide_basis": _effective_basis(entry), "rights_status": "verified"})
+    return next(iter(found.values())) if len(found) == 1 else None
 
 
 def required_credits(data: dict, run_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -1309,11 +1344,13 @@ def generate_provenance_ledger(
     master's composition record lists (what it used); `media_items` are the pictures the plan chose, each scene one of
     them or recorded as drawn from one (lineage.record_derivation). Without a composition record, `media_items`.
     `cover_photo`: the photo the covers are drawn from, recorded apart (COVER_ASSETS): it is no scene of the master, and
-    its licence asks for its credit all the same. One that cannot be traced leaves the key out."""
+    its licence asks for its credit all the same. One that cannot be traced, or whose rights are not verified, is
+    marked (COVER_UNTRACED)."""
     from .config import ASSETS_DIR
     run_dir = Path(run_dir).resolve()
     roots = [Path.cwd(), run_dir, run_dir / "graphics", ASSETS_DIR / topic.get("id", "")]
     issues, assets, seen, credit_entries = [], [], set(), []
+    set_aside: list[dict[str, Any]] = []   # a review rejection is about the content, not the rights (withdrawn_credit)
     if not media_items:
         issues.append("No composition assets were supplied; coverage cannot be verified")
     lineage_records = {}
@@ -1328,6 +1365,9 @@ def generate_provenance_ledger(
                         credit_path = credits_file.parent / credit_path
                     credit_entries.append({**entry, "file": str(credit_path.resolve()),
                                            "_resolved_path": str(credit_path.resolve())})
+                set_aside += [{**e, "file": str((credits_file.parent / str(e["file"])).resolve())}
+                              for e in (data.get("rejected_by_review") or [] if isinstance(data, dict) else [])
+                              if isinstance(e, dict) and e.get("file")]
             except (ValueError, OSError) as exc:
                 issues.append(f"Unreadable credits: {credits_file}: {exc}")
     for key in ("beat_image_credits", "footage_credits", "asset_credits"):
@@ -1505,16 +1545,20 @@ def generate_provenance_ledger(
             assets.append(derived)
         for key in sorted(planned.keys() - used):
             issues.append(f"Planned picture {Path(key).name} is not in the master")
-    cover_assets = None
+    cover: dict[str, Any] = {}
     if cover_photo is not None:
         so_far = len(issues)
         record = file_record(cover_photo)
         found = describe(cover_photo, record) if record["sha256"] else None
-        if found and len(issues) == so_far and (
-                found["license"] or found["origin"] != "source_media"):   # else what it asks for is not known
-            cover_assets = [found]
-        else:
-            logging.getLogger(__name__).warning("The cover's photo could not be traced to its credit record: %s",
+        if found and (len(issues) > so_far or not (found["license"] or found["origin"] != "source_media")):
+            found = None   # what it asks for is not known
+        if found is None or found["rights_status"] != "verified":
+            found = _cover_by_origin(Path(record["path"]), credit_entries + set_aside) or found
+        if found:
+            cover[COVER_ASSETS] = [found]
+        if found is None or found["rights_status"] != "verified":
+            cover |= {COVER_UNTRACED: True, COVER_PHOTO: record["path"]}
+            logging.getLogger(__name__).warning("The cover's photo has no verified credit record: %s",
                                                 Path(cover_photo).name)
         del issues[so_far:]   # the video's record stands on its own scenes
     master = file_record(master_mp4)
@@ -1565,7 +1609,7 @@ def generate_provenance_ledger(
         "assets_count": len(assets), "assets": assets, "license_evidence": evidence_files,
         "derived_sources": list(lineage_records.values()), "factual_evidence": factual_evidence,
         "composition_manifest": composition_record, "resource_evidence": resource_evidence,
-        **({COVER_ASSETS: cover_assets} if cover_assets is not None else {}),
+        **cover,
     }
     prov_path = run_dir / PROVENANCE_FILE
     prov_path.write_text(json.dumps(provenance, indent=2, ensure_ascii=False), encoding="utf-8")

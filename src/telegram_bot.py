@@ -867,8 +867,9 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str], short_captions: b
             continue
         items.append(f"Alt text, slide {n} ({platform.capitalize()}): {_one_line(copy[label])}")
     if posted.get("carousel_at_slot") and not posted.get("carousel_held"):   # QF-81: drawn on demand or at its slot
-        items.append("Carousel slides and their alt text: drawn from this run's photos and carousel cards when you "
-                     "tap 🖼 Preview carousel or when it takes its carousel slot, and checked before they post")
+        items.append("Carousel slides and their alt text: drawn from this run's photos and carousel cards. Tap "
+                     "🖼 Preview carousel to see them; they are drawn again only when one of those changes, and checked "
+                     "before they post")
     if posted.get("dropped"):
         items.append(f"Hashtags not posted (not on this topic's list): {e(' '.join(posted['dropped']))}")
     return items

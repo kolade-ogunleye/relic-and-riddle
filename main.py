@@ -6265,7 +6265,6 @@ class PipelineCoordinator:
                 if pinned_beats:
                     log.info("Self-healing: pinned %d verified passing beat(s) for attempt %d: %s",
                              len(pinned_beats), attempt + 1, [f"Beat {k+1}: {p.name}" for k, p in pinned_beats.items()])
-        t0 = time.perf_counter()
         self._check_cancel(run_id)
         if getattr(self, "progress_msg_id", None):
             # Every step is reported, so its length is recorded for the next run's estimate (step 5 never
@@ -6279,8 +6278,6 @@ class PipelineCoordinator:
             made = self.video_composer.make_review_proxy(master_mp4, run_dir / "review_proxy.mp4")
             timer.record("review_proxy", time.perf_counter() - started)
             return made
-        # F-05: a dry run makes it while its carousel is drawn for review (below); production makes it here, as before
-        review_mp4 = None if dry_run else review_proxy(t0)
         payload["qa_summary"] = qa_summary_html(qa, render_beats)   # the look's times, on the master's clock
         # The look's findings in the record, so the release gate reads them (src/release.py): a major picture
         # finding was shown on the card beside "all checks pass" (Nazca, 2026-10-25).
@@ -6326,20 +6323,28 @@ class PipelineCoordinator:
             log.warning("Release report not saved: %s", e)
             release = locked_report(e)
 
-        # Freeze c6 opfb (F2): a dry run shows everything a real run would post: its carousel is drawn now, for
-        # review, through the slot's own path (carousel_lazy.draw_for_review); nothing is booked or posted. Before
-        # the gate, so a run the gate blocks still shows it.
+        # Freeze c6 opfb (F2), rc97 (production too): the review shows everything the run would post, so its carousel is
+        # drawn now, through the slot's own path (carousel_lazy.draw_for_review), and the slot posts this drawing while
+        # nothing it is made from changes; nothing is booked or posted. Before the gate, so a run the gate blocks still
+        # shows it. One that cannot be drawn never holds the review: its card says so (carousel_review_note).
         carousel_lazy.seal_posters(run_dir)   # F2: the plan's posters as production finished them (every run)
         carousel_review = None
-        if dry_run:
-            self._progress_note(run_id, topic.get("title", tid), 5, "drawing the carousel for review")
-            # F-05: the review copy is made beside the drawing (77 s of the drawing's 7.4 min in run #53); the drawing
-            # stays on this thread, where its inputs are final and its model calls the only ones (the free tier stays
-            # serial). Both are done before the review.
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as proxy_pool:
-                fut_proxy = submit_with_context(proxy_pool, review_proxy, time.perf_counter())
-                carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload)
-                review_mp4 = fut_proxy.result()
+        noted = payload.pop("carousel_review_note", None)
+        # F-05: the review copy is made beside the drawing (77 s of the drawing's 7.4 min in run #53); the drawing stays
+        # on this thread, where its inputs are final and its model calls the only ones (the free tier stays serial).
+        # Both are done before the review.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as proxy_pool:
+            fut_proxy = submit_with_context(proxy_pool, review_proxy, time.perf_counter())
+            if carousel_lazy.planned(run_dir) and (dry_run or config.CAROUSEL_DAYS):
+                self._progress_note(run_id, topic.get("title", tid), 5, "drawing the carousel for review")
+                t0 = time.perf_counter()
+                carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload, dry_run=dry_run)
+                timer.record("carousel_for_review", time.perf_counter() - t0)
+            review_mp4 = fut_proxy.result()
+        if noted or payload.get("carousel_review_note"):
+            self.db.update_run(run_id, "producing", script_payload=payload)
+            (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
+                                                          encoding="utf-8")
         # Production ends, then the last stage boundary: from the flip request_run_cancel refuses (the run is no longer
         # being made), so a cancel asked before it is honoured here and none is left to cancel the approved run at its
         # upload (_publish_run_locked); the deadline no longer applies (_stop_at_deadline acts only on a run being
@@ -8434,23 +8439,34 @@ class PipelineCoordinator:
                 done=True,
             )
 
-    def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """A dry run's carousel drawn for review (freeze c6 opfb, F2): carousel_lazy.draw_for_review under the
-        carousel's own lock, as a preview takes it. Nothing is booked, queued, scheduled or posted, and no slot is
-        consumed. A drawing that fails is logged and never fails the run. Returns the drawing's record, or None."""
+    def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any], dry_run: bool = True
+                                  ) -> Optional[Dict[str, Any]]:
+        """A run's carousel drawn for its review (freeze c6 opfb, F2; rc97: production's too): carousel_lazy.
+        draw_for_review under the carousel's own lock, with the photos its slot may use. Nothing is booked, queued,
+        scheduled or posted, and no slot is consumed. A drawing that fails, or that its checks hold, never fails or
+        delays the review: payload["carousel_review_note"] says it on the card. Returns the drawing's record, or None."""
         from src import carousel_lazy
         from src.publication_lock import publication_lock
         try:
-            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=30), run_context(run_id):
                 with stage_context("media"):
                     record = carousel_lazy.draw_for_review(
-                        run_dir, payload, self.multiformat_gen, QualityAuditor()
-                    )
+                        run_dir, payload, self.multiformat_gen, QualityAuditor(), in_use=self._photo_in_use(run_id),
+                        dry_run=dry_run)
+        except JobCancelled:
+            raise
         except Exception as e:  # noqa: BLE001 - a review drawing never costs the run
             log.warning("Carousel not drawn for review (%s).", e)
+            payload["carousel_review_note"] = (
+                f"🖼 The carousel could not be drawn yet: {clip_words(str(e) or type(e).__name__, 160)}. Tap 🖼 Preview "
+                "carousel to try again; otherwise it is drawn when it takes its slot.")
             return None
         if record is not None:
-            log.info("Carousel %s%s.", carousel_lazy.REVIEW_MARK,
+            if record.get("held") and not payload.get("photo_holds"):   # that hold has its own line on the card
+                payload["carousel_review_note"] = (
+                    f"🖼 The carousel will not post as it is: {clip_words(str(record['held']), 220)}. The video is not "
+                    "affected.")
+            log.info("Carousel %s%s.", record["review"]["status"] if record.get("review") else "drawn for review",
                      f"; it would be held at its slot: {record['held']}" if record.get("held") else "")
         return record
 

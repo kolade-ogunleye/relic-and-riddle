@@ -118,8 +118,11 @@ def test_the_bots_fetch_says_the_search_is_too_busy(world, net, monkeypatch):
     from src import telegram_images
     monkeypatch.setattr(telegram_images, "_image_queries", lambda: {A: {
         "queries": ["Topic 1"], "keywords": ["topic"], "exclude": ["film"], "museums": False}})
+    looked = []   # rc96: what was found before the search refused is rated all the same
+    monkeypatch.setattr("src.image_review.screen_unchecked", lambda topic, folder: looked.append((topic["id"], folder)))
     with pytest.raises(ValueError, match="search is too busy just now. What was found is kept. Fetch again in"):
         telegram_images.fetch_images(world.db, world.assets, A)
+    assert looked == [(A, world.assets / A)]
 
 
 def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch):

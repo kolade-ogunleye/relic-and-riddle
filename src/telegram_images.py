@@ -215,6 +215,13 @@ def fetch_images(db, assets_dir, ref):
                     if held else "")
         if held := held_words():   # rc88 R3: a 429 another process met holds this Fetch too
             raise ValueError(held)
+
+        def look() -> None:   # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
+            try:
+                from .image_review import screen_unchecked
+                screen_unchecked(topic, Path(assets_dir) / topic["id"])
+            except Exception as e:
+                log.warning("New photos of %s not screened: %s", topic["id"], e)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
             count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
@@ -224,14 +231,11 @@ def fetch_images(db, assets_dir, ref):
             raise
         except commons.requests.RequestException as e:
             if commons.search_rest_seconds():   # rc92: Commons' search is too busy; what was found is kept
+                look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
                 raise ValueError("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
                                  "about 10 minutes.") from e
             raise
-        try:  # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
-            from .image_review import screen_unchecked
-            screen_unchecked(topic, Path(assets_dir) / topic["id"])
-        except Exception as e:
-            log.warning("New photos of %s not screened: %s", topic["id"], e)
+        look()
         return topic["id"], count, licences
 
 

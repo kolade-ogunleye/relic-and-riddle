@@ -10169,7 +10169,9 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         try:
             from src.operator_jobs import Jobs
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-            lost = [j["title"] for j in Jobs(db).recent() if j["state"] == "interrupted" and str(j.get("updated_at", "")) >= cutoff]
+            jobs = Jobs(db)
+            lost = [jobs.named(j["id"]) or j["title"] for j in jobs.recent()
+                    if j["state"] == "interrupted" and str(j.get("updated_at", "")) >= cutoff]
             if lost:
                 text += ("\n⏹ Interrupted by the restart: " + ", ".join(html.escape(t) for t in lost)
                          + ". Start them again from their screens.")
@@ -11081,9 +11083,9 @@ def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
         def work():
             text, buttons = ideas.job(db, idea, field, some)
             return text, with_nav(buttons, "cideas:")
-        bot.start_operator_job(f"Checking {idea['title']}" if idea else "Checking ideas" if some else
-                               "Searching for ideas", work,
-                               resource=ideas.RESOURCE, late=True)
+        bot.start_operator_job("Checking an idea" if idea else "Checking ideas" if some else
+                               "Searching for ideas", work, resource=ideas.RESOURCE, late=True,
+                               subject=idea["title"] if idea else ideas.FIELDS.get(field))
         return ""
     return trigger
 

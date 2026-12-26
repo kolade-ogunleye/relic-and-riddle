@@ -128,7 +128,7 @@ def test_an_exception_or_a_failed_requests_address_never_reaches_the_screen(db, 
     monkeypatch.setattr("src.telegram_images.fetch_images", offline)
     _tap(bot, handle, panel, f"fetchimages:{topic}")
     text, rows = _shown(wire, panel)
-    assert text == ("⚠️ <b>Fetching images</b>: failed.\nExisting approved assets and usage records are preserved.\n"
+    assert text == ("⚠️ <b>Fetching images</b>: failed.\nTopic 1 · #1\n"
                     "A network request did not go through. Try again in a while.")
     said = _everything_said(wire)
     assert "HTTPSConnectionPool" not in said and "example.org" not in said and "Inspect /jobs" not in said

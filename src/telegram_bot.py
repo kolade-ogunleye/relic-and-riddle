@@ -2061,7 +2061,8 @@ class TelegramApprovalBot:
             return False
         return self.notify(text, buttons=buttons, record_alert=False, group="studio")
 
-    def start_operator_job(self, title, work, resource="", navigation=None, late=False):
+    def start_operator_job(self, title, work, resource="", navigation=None, late=False, subject=None):
+        from . import job_names
         from .telegram_ui import SCREENS, TYPED_SCREENS, typed_callback, with_nav
         typed = _TYPED.get()
         destination = [navigation if navigation is not None else self.navigation_target()]
@@ -2074,20 +2075,23 @@ class TelegramApprovalBot:
             origin = parent_of(origin)
         parent = screen_button(origin) or job_parent(resource)
         up = [[parent]] if parent else []
+
+        def whom(job) -> str:   # the line under the job's title: its topic, its run, the words typed
+            return f"\n{html.escape(name)}" if (name := job_names.of(self.db, job)[0]) else ""
+
         def announce(job, behind=0):
             page = (resource or "").partition(":")[0]
             if TYPED_SCREENS.get(page, page) in QUIET_PAGES and destination[0]:   # tapped, or typed (/status)
                 # a page that takes a moment is no job of yours: nothing to stop, nothing to read
-                self.update_navigation_target(destination[0], "⏳ <b>Working…</b>", [*up, [DONE_BUTTON]])
+                self.update_navigation_target(destination[0], "⏳ <b>Working…</b>" + whom(job), [*up, [DONE_BUTTON]])
                 return
             # U-09: Cancel job is never the first row, where the tap that started the job lands
             buttons = [[{"text": "Jobs", "callback_data": "jobs:"}],
                        [{"text": "⏹ Cancel job", "callback_data": f"jobcancel:{job['id']}"}], *up, [DONE_BUTTON]]
-            text = (f"⏳ <b>{html.escape(title)}</b>\n\n"
-                    + (f"Waiting behind {behind} job{'s' * (behind != 1)}: it starts when a worker is free (Jobs lists "
-                       "them). " if behind else "")
-                    + "You can keep using the bot. Cancellation stops further work at a safe boundary; an in-flight "
-                      "request may finish.")
+            began = (f"Waits behind {behind} job{'s' * (behind != 1)}." if behind else
+                     f"Started {show_time(job.get('running_at'), '%H:%M %Z')}.")
+            text = f"⏳ <b>{html.escape(title)}</b>{whom(job)}\n\n" + " ".join(
+                x for x in (began, job_names.usually(self.db, resource), "You can keep using the bot.") if x)
             if destination[0]:
                 self.update_navigation_target(destination[0], text, buttons)
             else:
@@ -2096,6 +2100,9 @@ class TelegramApprovalBot:
                     self._record_kind(mid, media=False)
                     destination[0] = (mid, False, self._panel_revisions.get(mid, 0))
         def complete(job, result):
+            # words that were typed are given back whole below: not begun twice
+            words = typed and job_names.KINDS.get(job_names.split(resource)[0]) == job_names.WORDS
+            about = "" if words else whom(job)
             if job["state"] == "completed":
                 if result is None:
                     return None  # the work drew its own screen (a photo or audio panel): shown, not lost
@@ -2107,10 +2114,13 @@ class TelegramApprovalBot:
                 # rc86 A9: the work refused (its handler's own sentence): said in plain words, not as a failed job,
                 # and with no Try again (the same request is refused the same way). A temporary refusal is not
                 # "refused" (operator_jobs.final_refusal): it is a failure below, its sentence with Try again
-                text = f"⚠️ <b>{html.escape(title)}</b>: not done.\n{html.escape(job_said(job))}"
+                text = f"⚠️ <b>{html.escape(title)}</b>: not done.{about}\n{html.escape(job_said(job))}"
                 buttons = [*up, [DONE_BUTTON]]
             else:
-                text = f"{'⏹' if job['state'] == 'cancelled' else '⚠️'} <b>{html.escape(title)}</b>: {job['state']}.\nExisting approved assets and usage records are preserved."
+                sign = "⏹" if job["state"] == "cancelled" else "⚠️"
+                text = f"{sign} <b>{html.escape(title)}</b>: {job['state']}.{about}"
+                if job["state"] == "cancelled" and (kept := job_names.KEEPS.get(job_names.split(resource)[0])):
+                    text += f"\n{kept[:1].upper()}{kept[1:]}."
                 buttons = [[{"text": "Jobs", "callback_data": "jobs:"}], *up, [DONE_BUTTON]]
                 if job["state"] == "failed" and navigation and resource.partition(":")[0] in (
                         PANEL_ACTIONS | {"fetchimages", "filmfind"}):   # rc97: these said "again", with no button
@@ -2127,7 +2137,8 @@ class TelegramApprovalBot:
                 # The operator moved on while it ran: the result is an info item with a way to its screen; the
                 # dashboard is not yanked back (design §6.2).
                 ended = {"completed": " done", "failed": ": not done"}.get(job["state"], f": {job['state']}")
-                head = f"🧰 <b>{html.escape(title)}{ended}</b>"
+                name = job_names.of(self.db, job)[1]
+                head = f"🧰 <b>{html.escape(title)}{ended}</b>" + (f" · {html.escape(name)}" if name else "")
                 return bool(self.notify(head + "\n" + text, buttons=buttons, group="info", key=f"job:{job['id']}"))
             if not delivered and late:
                 # Requested work whose screen was left while it ran: its result becomes the one panel
@@ -2135,12 +2146,27 @@ class TelegramApprovalBot:
                 delivered = type(self.show_dashboard(text, navigation_buttons(buttons), fresh=True)) is int
             return delivered
         return self.jobs.submit(self._background(), title, work, complete, resource, announce,
-                                waiting=lambda job, behind: announce(job, behind), typed=typed)
+                                waiting=lambda job, behind: announce(job, behind), typed=typed, subject=subject)
+
+    def _picture_saved(self, topic_id: str) -> str:
+        return (f"Picture saved{self._whom('fetchimages', photo_topic_ref(topic_id), ': ')}. "
+                "Look at the pictures before a video uses it.")
+
+    def _whom(self, action: str, target: str, before: str = "\n") -> str:
+        """The topic or run of a tapped button, for a line about it: "" when it names none."""
+        from . import job_names
+        name = job_names.subject(self.db, f"{action}:{target}")[0]
+        return before + html.escape(name) if name else ""
 
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""
+        from . import job_names
         from .operator_jobs import NOT_STARTED
         e = html.escape
+
+        def called(job) -> str:
+            name = job_names.of(self.db, job)[1]
+            return e(job["title"]) + (f" · {e(name)}" if name else "")
         jobs = self.jobs.recent()
         running = [j for j in jobs if j["id"] in self.jobs.active and j["state"] in {"queued", "running", "cancelling"}]
         with self.db._conn() as conn:
@@ -2148,13 +2174,17 @@ class TelegramApprovalBot:
         lines, buttons = ["🧰 <b>Jobs</b>", "", "<b>Running now</b>"], []
         for job in running:
             if job["state"] == "cancelling":   # U-09: still stopping; no second Cancel
-                lines.append(f"⏹ {e(job['title'])} · cancelling, stops at its next safe point")
+                lines.append(f"⏹ {called(job)} · cancelling, stops after the step it is on")
                 continue
             behind = self.jobs.ahead(job["id"]) if job["state"] == "queued" else 0
-            lines.append(f"⏳ {e(job['title'])} · " + (f"waiting behind {behind} job{'s' * (behind != 1)}" if behind
+            lines.append(f"⏳ {called(job)} · " + (f"waiting behind {behind} job{'s' * (behind != 1)}" if behind
                                                       else f"since {show_time(job['updated_at'], '%H:%M %Z')}"))
-            from .telegram_ui import label
-            buttons.append([{"text": label(f"✖ Cancel {job['title']}"), "callback_data": f"jobcancel:{job['id']}"}])
+            from .db import name_within
+            from .telegram_ui import BUTTON_LIMIT, label
+            name = job_names.of(self.db, job)[1]
+            name = name and name_within(name, BUTTON_LIMIT - len("✖ Cancel · "))
+            buttons.append([{"text": f"✖ Cancel · {name}" if name else label(f"✖ Cancel {job['title']}"),
+                             "callback_data": f"jobcancel:{job['id']}"}])
         for run in runs:
             lines.append(f"🎬 {e(self.db.run_label(run[0]))} · being made\n   <i>Cancel run stops it after its current stage.</i>")
             buttons.append([{"text": "⏹ Cancel run", "callback_data": f"runstop:{self.db.run_key(run[0])}"}])
@@ -2165,7 +2195,7 @@ class TelegramApprovalBot:
         if finished:
             lines += ["", "<b>Recent</b>"]
         for job in finished:
-            line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {e(job['title'])}"
+            line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {called(job)}"
             if job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job["state"] == NOT_STARTED:   # a run that never started: why, in full (record_not_started)
@@ -2226,13 +2256,14 @@ class TelegramApprovalBot:
 
     def job_tap_note(self, tap: dict[str, Any], key: str) -> str:
         """The line above the Jobs screen that says what a job tap did (empty when it did nothing to say)."""
+        name = html.escape(self.jobs.named(key) or "This job")
         if tap.get("already"):
-            return "⏹ Cancellation already requested. An in-flight request may finish.\n\n"
+            return f"⏹ Cancellation already requested. {name} stops after the step it is on.\n\n"
         if "cancelled" in tap:
-            return ("⏹ Cancellation requested. An in-flight request may finish.\n\n" if tap["cancelled"]
+            return (f"⏹ Cancellation requested. {name} stops after the step it is on.\n\n" if tap["cancelled"]
                     else self._job_gone(key) + "\n\n")
         if "kept" in tap:
-            return (f"▶️ Still running: {html.escape(tap['kept']['title'])}.\n\n" if tap["kept"]
+            return (f"▶️ Still running: {name}.\n\n" if tap["kept"]
                     else self._job_gone(key, "") + "\n\n")
         if "closed" in tap:
             return ("That question has closed; nothing was cancelled. Tap Cancel job to ask again.\n\n" if tap["closed"]
@@ -2248,8 +2279,11 @@ class TelegramApprovalBot:
         if stakes["spent"] > 0:
             amount = "under $0.01" if stakes["spent"] < 0.01 else f"${stakes['spent']:.2f}"
             lost.append(f"Spend recorded since it started: {amount} (may include other work running at the same time).")
-        text = (f"⏹ <b>Cancel this job?</b>\n{html.escape(stakes['title'])}\n\n" + "\n".join(lost)
-                + "\nCancelling stops it at a safe point and its work so far is lost; an in-flight request may finish."
+        from . import job_names
+        kept = job_names.KEEPS.get(job_names.split(stakes.get("resource", ""))[0], "its work so far is lost")
+        name = f"\n{html.escape(stakes['subject'])}" if stakes.get("subject") else ""
+        text = (f"⏹ <b>Cancel this job?</b>\n{html.escape(stakes['title'])}{name}\n\n" + "\n".join(lost)
+                + f"\nIt stops after the step it is on; {kept}."
                 + f"\n\nThis question closes in {STOP_CONFIRM_SECONDS // 60} min.")
         return text, [[{"text": "Keep running", "callback_data": f"jobkeep:{key}"},
                        {"text": "⏹ Yes, cancel", "style": "danger", "callback_data": f"jobok:{key}"}]]
@@ -5048,8 +5082,11 @@ class TelegramApprovalBot:
     def _submit_update(self, update, handler):
         def work():
             self._process_update(update, handler)
+        from . import job_names
+        caption = str((update.get("message") or {}).get("caption") or "")
+        about = job_names.subject(self.db, f"fetchimages:{caption.partition(' ')[2].partition('|')[0].strip()}")[0]
         self.jobs.submit(self._background(), "Receiving media", work, lambda job, result: False,
-                         resource=f"telegram-upload:{update.get('update_id')}")
+                         resource=f"telegram-upload:{update.get('update_id')}", subject=about or None)
 
     DRAIN_SECONDS = 10.0  # the whole drain: its passes, its waits and the final sends
 
@@ -5734,8 +5771,12 @@ class TelegramApprovalBot:
                 wizard = self.image_wizard()
                 try:
                     if action == 'uploadcancel':
+                        about = (wizard.load(chat_id, user_id) or {}).get('title')
                         wizard.cancel(chat_id, user_id, expected_id=target)
-                        self.show_navigation_panel(msg_id, 'Upload cancelled. Approved assets are unchanged.', [[{'text': '← Pictures', 'callback_data': 'cimages:'}], [DONE_BUTTON]])
+                        about = f": {html.escape(about)}" if about else ""
+                        about = f'Upload cancelled{about}. Its pictures are as they were.'
+                        self.show_navigation_panel(
+                            msg_id, about, [[{'text': '← Pictures', 'callback_data': 'cimages:'}], [DONE_BUTTON]])
                     else:
                         if action == 'upload':
                             try:
@@ -5753,7 +5794,9 @@ class TelegramApprovalBot:
                             state = wizard.answer(chat_id, user_id, target.partition(':')[2], expected_id=target.partition(':')[0], expected_stage='licence')
                         if state.get('stage') == 'complete':
                             ref = photo_topic_ref(state['topic'])
-                            self.show_navigation_panel(msg_id, 'Picture saved. Look at the pictures before a video uses it.', [[{'text': '🖼 See its pictures', 'callback_data': f"v2.pics:{ref}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(msg_id, self._picture_saved(state['topic']), [
+                                [{'text': '🖼 See its pictures', 'callback_data': f"v2.pics:{ref}"}],
+                                [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     self._answer_callback(cq['id'], 'Updated')
@@ -5868,10 +5911,11 @@ class TelegramApprovalBot:
                     self._answer_callback(cq['id'], 'Working; you can keep using the bot')
                     revision = cq.get('_revision', self._panel_revisions.get(self._current_panel(msg_id), 0))
                     if action == 'fetchimages':
-                        self.edit_message_any(msg_id, '🖼 Fetching images. You can keep using the bot.', is_media=is_media, buttons=[[DONE_BUTTON]])
+                        self.edit_message_any(msg_id, '⏳ <b>Fetching images</b>' + self._whom(action, target),
+                                              is_media=is_media, buttons=[[DONE_BUTTON]])
                     elif action == 'filmfind':
-                        self.edit_message_any(msg_id, '🎞 Searching the Internet Archive for openly licensed film. '
-                                              'You can keep using the bot.', is_media=is_media, buttons=[[DONE_BUTTON]])
+                        self.edit_message_any(msg_id, '⏳ <b>Finding archive film</b>' + self._whom(action, target),
+                                              is_media=is_media, buttons=[[DONE_BUTTON]])
                     try:
                         self._run_panel_command(command_handler, action, target, msg_id, is_media, revision)
                     except ValueError as exc:
@@ -6013,8 +6057,8 @@ class TelegramApprovalBot:
                                 action, 'this screen')
                             # fix round 3: a temporary refusal says why, with Try again
                             why = refusal_of(e)
-                            text = f'⚠️ Could not open {label}. ' + (html.escape(why[:300]) if why else
-                                                                     'Please try again.')
+                            text = (f'⚠️ Could not open {label}{self._whom(action, target, ": ")}. '
+                                    + (html.escape(why[:300]) if why else 'Please try again.'))
                             buttons = [[{'text': 'Try again', 'callback_data': f'{action}:{target}'}], [DONE_BUTTON]]
                         if not self.show_navigation_panel(msg_id, text, buttons, is_media):
                             self.notify(text, buttons=buttons, record_alert=False, group="studio")
@@ -6091,7 +6135,10 @@ class TelegramApprovalBot:
         if state and (image or (text and (not text.startswith('/')) and (not msg.get('reply_to_message')))):
             if image and state['stage'] == 'file':
                 state['_navigation_revision'] = self._panel_revisions.get(self._current_panel(state['message_id']), 0)
-                self.jobs.submit(self._background(), 'Receiving image', lambda: self.receive_guided_image(msg, image, state), lambda job, result: False, resource=f"guided-image:{chat}:{user}")
+                self.jobs.submit(self._background(), 'Receiving image',
+                                 lambda: self.receive_guided_image(msg, image, state), lambda job, result: False,
+                                 resource=f"guided-image:{chat}:{user}",
+                                 subject=state.get("title"))
             elif image:
                 if clean_chat() and msg.get('message_id'):   # answered in the upload panel: it leaves (UI-01d)
                     self._delete_soon(msg['message_id'])
@@ -6102,7 +6149,9 @@ class TelegramApprovalBot:
                     if msg.get('message_id'):
                         self._delete_soon(msg['message_id'])
                     if state['stage'] == 'complete':
-                        self.show_navigation_panel(state['message_id'], 'Picture saved. Look at the pictures before a video uses it.', [[{'text': '🖼 See its pictures', 'callback_data': f"v2.pics:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
+                        self.show_navigation_panel(state['message_id'], self._picture_saved(state['topic']), [
+                            [{'text': '🖼 See its pictures',
+                              'callback_data': f"v2.pics:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
                     else:
                         self.show_upload(state)
                 except ValueError as exc:

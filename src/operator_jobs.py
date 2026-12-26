@@ -8,6 +8,8 @@ import os
 import threading
 from uuid import uuid4
 
+from . import job_names
+
 log = logging.getLogger(__name__)
 _CANCEL = ContextVar("operator_cancel", default=None)
 
@@ -255,8 +257,10 @@ class Jobs:
                 earlier.append(key)
             return len(earlier) if len(earlier) >= self.slots else 0
 
-    def submit(self, executor, title, work, complete, resource="", announce=None, waiting=None, typed=None):
-        """`typed`: the command that asked for it, kept until the job ends (cut_off).
+    def submit(self, executor, title, work, complete, resource="", announce=None, waiting=None, typed=None,
+               subject=None):
+        """`subject`: whom the job is about when its resource does not say it (job_names). `typed`: the
+        command that asked for it, kept until the job ends (cut_off).
         `announce(job)` draws its screen when it starts; `waiting(job, n)`, when every worker is busy, says it waits
         behind n job(s) until then (the screen said only "Working…": batch 2026-12-09)."""
         from .process_state import identity
@@ -264,10 +268,14 @@ class Jobs:
         with self.lock:
             if len(self.active) >= 12:
                 raise NotNow("The job queue is full; wait for a job or cancel one in /jobs")
+            whole, short = (subject, subject) if subject else job_names.subject(self.db, resource)
             if resource and any(j[0]["resource"] == resource for j in self.active.values()):
-                raise NotNow("A job for this item is already running; open /jobs")
+                raise NotNow((f"{title} for {short}" if short else "A job for this item")
+                             + " is already running; open /jobs")
             job = {"id": uuid4().hex[:12], "title": title, "resource": resource,
                    "state": "queued", "owner_pid": os.getpid(), "owner_identity": identity(os.getpid())}
+            if whole:
+                job.update(subject=whole, short=short)
             if typed:
                 job["typed"] = typed
             event = threading.Event()
@@ -304,6 +312,7 @@ class Jobs:
                             job["error_detail"], _raised_at(exc))
             with self.lock:
                 job.pop("typed", None)   # its answer comes now
+                job["ended_at"] = datetime.now(UTC).isoformat()
                 job["state"] = "cancelled" if state == "completed" and event.is_set() else state
                 self._save(job)
             try:
@@ -353,7 +362,8 @@ class Jobs:
             if entry is None:
                 return None
             job = dict(entry[0])
-        out = {"title": job.get("title", ""), "state": job.get("state", ""), "elapsed": 0.0, "spent": 0.0}
+        out = {"title": job.get("title", ""), "subject": job_names.of(self.db, job)[0],
+               "resource": job.get("resource", ""), "state": job.get("state", ""), "elapsed": 0.0, "spent": 0.0}
         started = job.get("running_at")
         if started:
             out["elapsed"] = max(0.0, (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds())
@@ -368,6 +378,14 @@ class Jobs:
             return None
         run_id = self.db.resolve_run(ref)
         return run_id if self.db.get_run(run_id) else None
+
+    def named(self, key) -> str:
+        """The job's title and whom it is about ("Fetching images · Lycurgus Cup"), from its record; "" without one."""
+        try:
+            job = json.loads(self.db.get_setting("operator_job:" + str(key)) or "{}")
+        except (ValueError, TypeError):
+            return ""
+        return " · ".join(x for x in (str(job.get("title") or ""), job_names.of(self.db, job)[1]) if x)
 
     def recorded_state(self, key):
         """A job's state as its record says, read as /jobs reads it: completed, failed or cancelled when it ended;

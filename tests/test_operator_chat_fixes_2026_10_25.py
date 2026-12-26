@@ -53,10 +53,10 @@ def test_a_topic_waiting_for_review_is_not_shown_as_rendering(db):
     h = make_command_handler(db, lambda: None, lambda: "")
     reply = h("qrefresh", "")
     labels = [b["text"] for row in reply[1] for b in row]
-    assert not any(l.startswith("⏳ Rendering") for l in labels)
+    assert not any(l == "⏳ Show the progress" for l in labels)
     db.update_run("run_r", "producing")                                 # while it is made, it says so
     labels = [b["text"] for row in h("qrefresh", "")[1] for b in row]
-    assert any(l.startswith("⏳ Rendering") for l in labels) or not db.get_next_topic()
+    assert any(l == "⏳ Show the progress" for l in labels) or not db.get_next_topic()
 
 
 def test_a_long_section_ends_with_and_n_more():

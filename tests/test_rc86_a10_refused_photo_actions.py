@@ -72,4 +72,4 @@ def test_a_refused_screen_button_is_answered_there_with_no_back_to_itself(db, tm
     message = wire.messages[panel]
     rows = [[b["text"] for b in row] for row in json.loads(message["reply_markup"])["inline_keyboard"]]
     assert message["text"] == "🤔 Nothing to show a cover for yet"     # base: the navigator as it stood
-    assert rows == [["🏠 Dashboard"]] and _rows(db) == before          # base: an Info item "That did not work"
+    assert rows == [["🏠 Home"]] and _rows(db) == before          # base: an Info item "That did not work"

@@ -2,7 +2,7 @@
 
 After a restart the first dashboard counted the queued topics' photo sets before anything was posted, and each count
 decoded every pool photo again for its perceptual hash (the dev bot stayed silent for minutes on a loaded machine).
-The layout is now posted first, the sets are counted in the background ("counting photo sets…", then the number),
+The layout is now posted first, the sets are counted in the background ("counting their pictures…", then the number),
 and each photo's signature is kept, on disk for the pools, until the file changes. A fake Bot API keeps the sends and
 edits; nothing calls Telegram."""
 import hashlib
@@ -39,7 +39,7 @@ class FakeTelegram:
     def dashboards(self):
         with self.lock:
             return [(m, d.get("text", "")) for m, d in self.calls
-                    if m in ("sendMessage", "editMessageText") and "RELIC" in d.get("text", "")]
+                    if m in ("sendMessage", "editMessageText") and "Relic &amp; Riddle" in d.get("text", "")]
 
 
 def make_bot(db, monkeypatch):
@@ -102,10 +102,11 @@ def test_the_layout_is_posted_before_the_photo_sets_are_counted(db, monkeypatch,
     posted = fake.dashboards()
     assert not slow_pools["gate"].is_set() and slow_pools["counted"] == 0   # nothing counted yet
     assert posted and posted[0][0] == "sendMessage", "the startup dashboard waited for the photo sets"
-    assert "counting photo sets…" in posted[0][1] and "🟢 Bot started" in posted[0][1]
+    assert "counting their pictures…" in posted[0][1] and "🟢 Started at" in posted[0][1]
     if clean:
         sends = [d.get("text", "") for m, d in fake.calls if m == "sendMessage"]
-        assert "RELIC" not in sends[0] and "RELIC" in sends[1]   # the notifications panel, then the dashboard
+        name = "Relic &amp; Riddle"
+        assert name not in sends[0] and name in sends[1]   # the notifications panel, then the dashboard
     slow_pools["gate"].set()
 
 
@@ -119,14 +120,14 @@ def test_the_dashboard_line_is_drawn_again_with_the_count(db, monkeypatch, slow_
     bot, fake = make_bot(db, monkeypatch)
     start(db, bot)
     deadline = time.monotonic() + 600   # only ends a hung test: the loop leaves as soon as the count is drawn
-    while time.monotonic() < deadline and not any("3 ready" in t for _m, t in fake.dashboards()):
+    while time.monotonic() < deadline and not any("3 topics are ready" in t for _m, t in fake.dashboards()):
         time.sleep(0.05)
     shown = fake.dashboards()
-    assert "counting photo sets…" in shown[0][1]
+    assert "counting their pictures…" in shown[0][1]
     assert shown[-1][0] == "editMessageText", shown   # drawn in place, not a second dashboard
     assert sum(1 for m, _t in shown if m == "sendMessage") == 1
-    assert "📋 Queue: 3 ready · 0 waiting" in shown[-1][1]
-    assert "🟢 Bot started" in shown[-1][1]          # the startup card's own line stays
+    assert "📋 <b>3 topics are ready</b>" in shown[-1][1]
+    assert "🟢 Started at" in shown[-1][1]          # the startup card's own line stays
 
 
 def test_a_screen_opened_meanwhile_is_left_alone(db, monkeypatch, slow_pools):
@@ -134,7 +135,7 @@ def test_a_screen_opened_meanwhile_is_left_alone(db, monkeypatch, slow_pools):
     bot, fake = make_bot(db, monkeypatch)
     start(db, bot)
     mid = int(db.get_setting("telegram_dashboard_id"))
-    bot.show_navigation_panel(mid, "🖼 <b>Photo sets</b>", [[{"text": "🏠 Dashboard", "callback_data": "cdash:"}]])
+    bot.show_navigation_panel(mid, "🖼 <b>Photo sets</b>", [[{"text": "🏠 Home", "callback_data": "cdash:"}]])
     slow_pools["gate"].set()
     counted()
     assert fake.messages[mid]["text"].startswith("🖼 <b>Photo sets</b>")
@@ -278,7 +279,7 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
     counted()
     shown = fake.dashboards()
     assert len(shown) == 1, shown
-    assert "counting photo sets…" not in shown[-1][1]
+    assert "counting their pictures…" not in shown[-1][1]
     assert "📋 Queue: 0 ready · 3 waiting" in shown[-1][1]
     assert "📋 No topic is ready to be made." in shown[-1][1]
 
@@ -312,7 +313,7 @@ def _redraw_with_a_tap(db, monkeypatch, slow_pools, tap):
 
 def test_a_screen_opened_while_the_redraw_is_built_is_left_alone(db, monkeypatch, slow_pools):
     def tap(bot, panel):
-        bot.show_navigation_panel(panel, "🖼 <b>Photo sets</b>", [[{"text": "🏠 Dashboard", "callback_data": "cdash:"}]])
+        bot.show_navigation_panel(panel, "🖼 <b>Photo sets</b>", [[{"text": "🏠 Home", "callback_data": "cdash:"}]])
     _bot, fake, panel = _redraw_with_a_tap(db, monkeypatch, slow_pools, tap)
     assert fake.messages[panel]["text"].startswith("🖼 <b>Photo sets</b>"), "the opened screen was overwritten"
 
@@ -334,12 +335,12 @@ def test_a_note_leading_the_dashboard_is_kept_by_the_redraw(db, monkeypatch, slo
     start(db, bot)
     panel = int(db.get_setting("telegram_dashboard_id"))
     text, buttons = control.dashboard_text_and_buttons(db, None)
-    assert "counting photo sets…" in text
+    assert "counting their pictures…" in text
     bot.show_navigation_panel(panel, "⏸ <b>Paused</b>: no scheduled runs or posts until you resume.\n\n" + text, buttons)
     slow_pools["gate"].set()
     counted()
     final = fake.messages[panel]["text"]
-    assert final.startswith("⏸ <b>Paused</b>") and "3 ready · 0 waiting" in final, final[:200]
+    assert "⏸ <b>Paused.</b>" in final and "3 topics are ready" in final, final[:200]
 
 
 def test_a_record_of_the_wrong_shape_is_treated_as_missing(pool, monkeypatch, tmp_path):

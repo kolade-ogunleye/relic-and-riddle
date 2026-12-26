@@ -88,7 +88,7 @@ def test_a_plain_answer_to_a_dashboard_tap_is_drawn_in_place(db, monkeypatch):
     assert not [d for m, d in fake.calls[before:] if m == "sendMessage"]
     drawn = fake.messages[dash]
     assert drawn["text"].startswith("⚠️ That button only works while the daemon is running.")
-    assert [b["text"] for b in _rows(drawn["reply_markup"])] == ["← Episode", "🏠 Dashboard"]
+    assert [b["text"] for b in _rows(drawn["reply_markup"])] == ["← Episode", "🏠 Home"]
     assert _rows(drawn["reply_markup"])[0]["callback_data"] == f"cpost:{key}"
 
 

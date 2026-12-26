@@ -63,12 +63,13 @@ def test_a_booking_cancelled_and_booked_again_shows_once(db):
 
 def test_a_cancelled_booking_says_why_and_what_can_be_done(db):
     """A bare "cancelled" gave the operator no idea what had happened (Göbekli Tepe, 2026-10-27)."""
-    from src.posting_view import posting_episode, posting_panel
+    from src.posting_page import panel as posting_panel
+    from src.posting_view import posting_episode
     db.create_run("run_c", db.list_all_topics()[0]["id"])
     story = db.add_scheduled_post("run_c", "carousel", "2026-10-26T23:45:00+00:00", ["s.jpg"])
     db.update_scheduled_post(story, "cancelled", detail={"reason": "the Reel did not post"})
     text, _ = posting_panel(db)
-    assert "Carousel ⏹ cancelled: its Reel&#x27;s slot failed, so it was not posted" in text
+    assert "cancelled: its Reel&#x27;s slot failed, so it was not posted" in text
     assert "book it again" not in text
     db.update_run("run_c", "published")
     text, _ = posting_episode(db, "run_c")

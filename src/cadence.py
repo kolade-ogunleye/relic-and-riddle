@@ -119,7 +119,7 @@ def moved(db: Any) -> str:
     """Said when one or two a day changes: the waiting carousels take other slots then ("": none waits)."""
     n = sum(p["kind"] == "carousel" for p in db.list_scheduled_posts(("waiting",)))
     who = "carousel moves" if n == 1 else "carousels move"
-    return f" {n} waiting {who} to other times: Slots shows them." if n else ""
+    return f" {n} waiting {who} to other times: The week, under Posting, shows them." if n else ""
 
 
 def _compare(db: Any, notify: Callable[..., Any], now: datetime) -> None:

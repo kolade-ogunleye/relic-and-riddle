@@ -540,7 +540,7 @@ class PipelineCoordinator:
                 from src.telegram_images import topic_ref
                 answer(said, [[{"text": "🖼 Its pictures", "callback_data": f"v2.pics:{topic_ref(topic['id'])}"}],
                               [{"text": "📋 Queue", "callback_data": "qrefresh:"},
-                               {"text": "🏠 Dashboard", "callback_data": "cdash:"}]], PROCESS_STARTED)
+                               {"text": "🏠 Home", "callback_data": "cdash:"}]], PROCESS_STARTED)
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
         return {"status": "not_ready", "topic_id": topic["id"], "reason": reason}
@@ -10874,7 +10874,7 @@ def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
                 if proposals else "💡 No new verified topic ideas this time.")
         return text, [[{"text": "Waiting ideas", "callback_data": "cprop:"}],
                       [{"text": "← Topic ideas", "callback_data": "cideas:"}],
-                      [{"text": "🏠 Dashboard", "callback_data": "cdash:"}]]
+                      [{"text": "🏠 Home", "callback_data": "cdash:"}]]
 
     def trigger() -> str:
         bot.start_operator_job("Researching topic ideas", work, resource="topic-research", late=True)

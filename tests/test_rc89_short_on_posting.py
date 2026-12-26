@@ -228,7 +228,7 @@ def test_not_there_shows_the_sending_card_before_anything_is_asked_or_sent(db, m
     card, gets, posts = seen[0]
     assert card["text"].startswith("📤 <b>Sending the YouTube Short</b>") and (gets, posts) == (0, 0)
     assert "📤 Not there, post it" not in _labels(card) and "shnot:" not in card["reply_markup"]
-    assert "🏠 Dashboard" in _labels(card)
+    assert "🏠 Home" in _labels(card)
     assert "YouTube Short posted by Upload-Post's retry" in fake.messages[dash]["text"]   # then its answer, in place
     assert [p[0] for p in api.posts] == ["retry"] and api.posts[0][1] == FIRST
 

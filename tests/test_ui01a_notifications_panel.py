@@ -825,7 +825,7 @@ def _raises(error):
     return handler
 
 
-HOME_ROW = [[{"text": "🏠 Dashboard", "callback_data": "cdash:"}]]
+HOME_ROW = [[{"text": "🏠 Home", "callback_data": "cdash:"}]]
 REFUSED = [
     ("Re-render", "rerender:r1", lambda db: {},
      lambda db: (lambda a, b: _outcome("🔁 A run is already in progress; Re-render this one when it has finished.",

@@ -101,12 +101,18 @@ def status_lines(*, now_at=None) -> list:
     return ["", "<b>Recovery</b>", text]
 
 
-def dashboard_line(*, now_at=None):
-    """One dashboard line while something needs attention; nothing while backups are healthy."""
-    result = health(now_at=now_at)
-    if not result["alerts"]:
-        return None
-    return "🗄 ⚠️ " + html.escape("; ".join(result["alerts"]) + " · " + result["line"])
+def quiet_line(*, now_at=None) -> str:
+    """Status' one quiet line (operator, 2026-12-25: a late backup is known and waits; it is said nowhere else): how old
+    the last copy outside this computer is. "" where no backup worker runs."""
+    if not monitored():
+        return ""
+    current = now_at or datetime.now(UTC)
+    made = _stamp(read_receipt().get("snapshot_at"), current)
+    if made is None:
+        return "🗄 Backup: no copy on record"
+    hours = max(0.0, (current - made).total_seconds() / 3600)
+    age = f"{hours:.0f} hours" if hours < 48 else f"{hours / 24:.0f} days"
+    return f"🗄 Last backup copy: {age} old"
 
 
 def notify_stale(db, bot, *, now_at=None) -> bool:

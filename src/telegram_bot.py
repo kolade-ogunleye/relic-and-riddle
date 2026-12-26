@@ -66,8 +66,8 @@ def service_message(msg: dict[str, Any] | None) -> bool:
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
                  "filmfind", "fbtextset", "photosubject"}
 
+from . import progress_page
 from .telegram_ui import HOME as DONE_BUTTON
-from .telegram_ui import hourglass  # 🏠 Dashboard: one home button everywhere (2026-10-25 overhaul)
 PAGER_ICONS = {"⏮", "◀", "▶", "⏭"}
 _PANEL = ContextVar("telegram_navigation_panel", default=None)
 # A notifications item's action being run (UI-01): its callback's answers are collected here and its outcome
@@ -90,7 +90,7 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+PANEL_ACTIONS = {"ccar", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
                  "impinfo"}   # a proposal's card opens in the panel it was tapped in, never as a message (2026-12-19)
 # An improvement proposal's decisions: in the clean chat a toast and the Improvements list in place (2026-12-19),
 # as an item's action answers, so no receipt is left in the chat.
@@ -335,18 +335,6 @@ def _age_anchor(run: dict[str, Any]) -> float:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
 
 
-def _reviews_shown(buttons) -> int | None:
-    """The count a dashboard's 🎬 Reviews button shows ("🎬 Reviews (2)": 2; the plain label: 0), or None when it
-    has no Reviews button (D-13)."""
-    for row in buttons or []:
-        for b in row or []:
-            if isinstance(b, dict) and (
-                    b.get("callback_data") == "creviews:" or str(b.get("callback_data")).startswith("rvshow:")):
-                found = re.search(r"\((\d+)\)\s*$", str(b.get("text") or ""))
-                return int(found.group(1)) if found else 0
-    return None
-
-
 def clean_chat() -> bool:
     """Whether the clean chat (UI-01) is on. A function: _process_update imports `config` locally further down,
     so the module name is not reachable there."""
@@ -565,7 +553,7 @@ def _post(url, timeout=30, **kwargs):
 
 
 def navigation_buttons(buttons=None, parent=None):
-    """The screen's buttons plus the one navigation row: ← the parent screen (when given) and 🏠 Dashboard."""
+    """The screen's buttons plus the one navigation row: ← the parent screen (when given) and 🏠 Home."""
     from .telegram_ui import with_nav
     rows = format_responsive_keyboard(buttons) if buttons else []
     return with_nav(rows, parent) if parent else (rows if any(b.get("callback_data") == "cdash:" for row in rows for b in row)
@@ -964,19 +952,6 @@ def _outcome_cause(outage: str, error: str) -> str:
     return short_reason(str(error or "").splitlines()[0] if error else "", OUTCOME_CAUSE_CHARS)
 
 
-def outcome_line(title: str, step: int | None, cancelled: bool = False, cause: str = "") -> str:
-    """A finished progress panel's one line (L-4, design telegram-two-card-2026-10-29 §2 Runs): "❌ The Nazca Lines
-    stopped at step 1/5: Gemini unavailable · see Notifications", "⏹ The Nazca Lines cancelled at step 3/5 · see
-    Notifications". No item number: it goes stale as items arrive (RC-LLMFAIL Q6). HTML-escaped; without a known
-    step, that part is left out."""
-    at = f" at step {step}/{len(PROGRESS_STEPS)}" if step else ""
-    where = " · see Notifications"
-    if cancelled:
-        return f"⏹ <b>{html.escape(title)}</b> cancelled{at}{where}"
-    because = f": {html.escape(cause)}" if cause else ""
-    return f"❌ <b>{html.escape(title)}</b> stopped{at}{because}{where}"
-
-
 def _second_check_line(second: Optional[Dict[str, Any]]) -> str:
     if not second:
         return ""
@@ -1087,18 +1062,6 @@ def format_responsive_keyboard(buttons: Optional[Any], max_per_row: int = 2, max
 
 def _minutes(seconds: float) -> str:
     return f"~{int(round(seconds / 60))} min" if seconds >= 90 else "about a minute" if seconds >= 30 else "under a minute"
-
-
-# What happens between one progress report and the next (main.py reports a step when the one before
-# it is done). The old names were one step behind: "Mastering narration voiceover" stayed on screen
-# while the pictures were prepared, a reused voiceover having taken 0.08 s (2026-10-24).
-PROGRESS_STEPS = [
-    "Script, fact check & voiceover",
-    "Music & photos",
-    "Graphics, scene plan, motion & render",
-    "Quality checks",
-    "Review package",
-]
 
 
 # Each step's usual share of a run, measured on 8 complete runs (2026-10-24): the script stage and the
@@ -1636,21 +1599,27 @@ class TelegramApprovalBot:
         return dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(),
                                           assets_dir=ASSETS_DIR)
 
-    # D-13 and QF-115: the same automatic redraw is not asked again sooner, whether show_dashboard refused it (the
-    # panel moved on: its expect) or its edit failed with a passing error (the panel's record put back). Never a post.
+    # QF-115: the same automatic redraw is not asked again sooner, whether show_dashboard refused it (the panel moved
+    # on: its expect) or its edit failed with a passing error (the panel's record put back). Never a post.
     REVIEWS_REDRAW_SECONDS = 30.0
+    HOME_SECONDS = 60.0   # Home is built anew and compared this often when none of its quick facts changed
+
+    def _home_facts(self) -> tuple:
+        """What changes Home at once, read in a few queries: reviews, what else needs you, the run's step, pause."""
+        from . import notifications
+        from .control import is_paused, reviews_waiting_count
+        return (reviews_waiting_count(self.db), notifications.revision(self.db), is_paused(self.db),
+                self.db.active_progress_step() if hasattr(self.db, "active_progress_step") else None)
 
     def draw_reviews_dashboard(self, now: float | None = None) -> bool:
-        """D-13: the home dashboard drawn again when the reviews waiting (control.reviews_waiting, the one count of
-        D-03) differ from its 🎬 Reviews (N): a review delivered, decided or timed out in any process redraws it (it
-        said "Reviews (1)" with two waiting), and when its "⏳ Making … step N" line is no longer the run being made
-        or its step (D-18, _making_differs). Only while the panel shows the home dashboard, at the revision read
-        (show_dashboard's expect): a screen the operator opened is left alone, and counts when home is next drawn.
-        The renderer's tick runs it every few seconds (telegram_layout.REVIEWS_SECONDS), holding no lock; a note
-        leading the dashboard (⏸ Paused…) is kept. Automatic: a failed edit is never answered with a fresh dashboard
-        or a re-post (_AUTOMATIC); a passing error is drawn again after REVIEWS_REDRAW_SECONDS, a message gone is left
-        to the operator's next screen."""
-        from .control import DASHBOARD_HEADING, reviews_waiting_count
+        """Home drawn again when a fact on it has changed, in whatever process (D-13: one review said, two waiting;
+        D-18: "step 1 of 5" through steps 2 to 5; rc93: any fact, the next post and the queue too). It is built and
+        compared with what is shown: at once when one of its quick facts moved (_home_facts), else every HOME_SECONDS.
+        Only while the panel shows Home, at the revision read (show_dashboard's expect): a page the operator opened is
+        left alone. The renderer's tick runs it every few seconds (telegram_layout.REVIEWS_SECONDS), holding no lock; a
+        note above Home (▶️ Resumed…) is kept. Automatic: a failed edit is never answered with a fresh Home or a
+        re-post (_AUTOMATIC); a passing error is drawn again after REVIEWS_REDRAW_SECONDS."""
+        from .control import DASHBOARD_HEADING
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
             return False
@@ -1660,53 +1629,21 @@ class TelegramApprovalBot:
             revision = self._panel_revisions.get(panel, 0)
         if not content or DASHBOARD_HEADING not in content[0] or panel in getattr(self, "_missing_messages", ()):
             return False   # not home, or its message is gone: the operator's next screen replaces it (QF-206)
-        shown = _reviews_shown(content[1])
-        if shown is None:
-            return False
-        waiting = reviews_waiting_count(self.db)
-        making = self._making_differs(content[0])
-        if waiting == shown and making is None:
-            return False
         now = time.time() if now is None else now
-        asked = (panel, revision, shown, waiting, making)
-        last = getattr(self, "_reviews_redrawn", None)
-        if last and last[0] == asked and now - last[1] < self.REVIEWS_REDRAW_SECONDS:
+        facts = (panel, self._home_facts())
+        last = getattr(self, "_home_compared", None)   # (facts, when, whether what was shown agreed with them)
+        pause = self.HOME_SECONDS if last and last[2] else self.REVIEWS_REDRAW_SECONDS
+        if last and last[0] == facts and now - last[1] < pause:
             return False
-        if making is not None and waiting == shown:
-            # D-18: one redraw per run step and panel for REVIEWS_REDRAW_SECONDS, whatever the revision, so a line
-            # that a drawn home still does not match is never drawn again on every check
-            made = getattr(self, "_making_redrawn", None)
-            if made and made[0] == (panel, making) and now - made[1] < self.REVIEWS_REDRAW_SECONDS:
-                return False
-            self._making_redrawn = ((panel, making), now)
-        self._reviews_redrawn = (asked, now)
         text, buttons = self._home_again(content[0])
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text
-        return bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
-
-    def _making_differs(self, text: str) -> tuple | None:
-        """D-18: None while home's "⏳ Making … step N of M" line (control.making_line) is the run being made now and
-        its step; else what is being made now ((run_id, step, total), or "ended"), so draw_reviews_dashboard draws
-        home again. It said "step 1 of 5" through steps 2-5 and after the run ended. One lean read each check
-        (db.active_progress_step); the run's label is read only when the run or its step changes, so home is drawn
-        again on a step change, never on every check."""
-        from .control import MAKING_RE
-        found = MAKING_RE.search(text or "")
-        now = self.db.active_progress_step() if hasattr(self.db, "active_progress_step") else None
-        if found is None and now is None:
-            return None
-        if found is None or now is None:
-            return now or ("ended",)
-        if (int(found.group(2)), int(found.group(3))) != now[1:]:
-            return now
-        asked = (now, found.group(1))
-        cached = getattr(self, "_making_label", None)
-        if not cached or cached[0] != asked:
-            # the run's label (a title written during the run changes it), read once per run, step and line shown
-            self._making_label = cached = (asked, html.escape(self.db.run_label(now[0])))
-        return None if cached[1] == found.group(1) else now
+        same = text == content[0] and [[b.get("callback_data") for b in row] for row in buttons] == [
+            [b.get("callback_data") for b in row] for row in content[1] or []]
+        drawn = not same and bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+        self._home_compared = (facts, now, same or drawn)
+        return drawn
 
     def _mark_counting(self, message_id, text) -> None:
         """QF-115: the panel's revision when a dashboard that says it is counting the photo sets is drawn in it;
@@ -3117,7 +3054,7 @@ class TelegramApprovalBot:
             content = dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(), assets_dir=ASSETS_DIR)
         if content is None and name.startswith("progress:"):
             run_id = name.partition(":")[2]
-            content = (f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>",
+            content = (f"<b>Making {html.escape(self.db.run_name(run_id))}</b>",
                        self._progress_buttons(run_id))
         if content is None:
             return None
@@ -3335,10 +3272,10 @@ class TelegramApprovalBot:
             notes.set_view(self.db)
             if ids is None:
                 applied = bool(rest) and rest == self.db.get_setting(notes.BULK_DONE_KEY)
-                answer = ("That dismissal was already handled." if applied
-                          else "The list changed since it was drawn: nothing was dismissed. Check it, then tap again.")
+                answer = ("That was done already." if applied
+                          else "The list changed since it was drawn: nothing was cleared. Look at it, then tap again.")
             else:
-                answer = f"{len(ids)} info dismissed. Undo for {notes.UNDO_SECONDS} s." if ids else "No info to dismiss"
+                answer = f"{len(ids)} cleared. Undo for {notes.UNDO_SECONDS} s." if ids else "Nothing to clear"
         elif action == "nundo":
             # QF-200: an Undo restores only its own batch (nundo:<token>), and says what it did
             record = notes.undo_record(self.db)
@@ -3374,6 +3311,9 @@ class TelegramApprovalBot:
                 # Notices; it was not "dealt with")
                 answer = notes.GONE_WORDS.get(item["state"], notes.GONE_WORDS[""])
                 notes.set_view(self.db, 1, item["id"])
+            elif verb == notes.DISMISS and notes.asks(item):   # rc93: a button of an earlier drawing
+                answer = "It waits for your answer, so it stays here."
+                notes.set_view(self.db, 1, item["id"], group=group, alone=alone)
             elif verb == notes.DISMISS:
                 after = notes.next_view(self.db, item["id"])
                 notes.close(self.db, item["id"], notes.DISMISSED)
@@ -3693,30 +3633,6 @@ class TelegramApprovalBot:
         self._process_update(update, command_handler)
 
     # ------------------------------------------------------------ live render progress
-    def progress_mode(self, run_id, over: int = 0):
-        """The card's run-mode line, with the operator's whole note on a regeneration. `over`: the displayed units
-        the card is past its page (telegram_pages.PAGE_ABOVE); only then is the note shortened, at a sentence or a
-        word end with "…" (rc88: a 160-character cap cut it at 'inhabited' with 2,366 characters to spare)."""
-        mode = self.db.get_setting("run_mode:" + run_id)
-        regen = self.db.get_setting("regenerating:" + run_id)  # set when the run is a regeneration
-        if regen and over > 0:
-            from .telegram_pages import _units, shorten_plain
-            regen = shorten_plain(regen, max(1, _units(regen) - over))
-        note = f"\n🔄 Regeneration · your feedback: <b>{html.escape(regen)}</b>" if regen else ""
-        if mode == "dry_run":
-            return "🧪 Dry run · publishing/scheduling skipped · configured generation may incur API costs" + note
-        if mode == "live":
-            return "🔴 Live production · publication requires approval and release checks" + note
-        return "⚠️ Run mode not recorded · inspect before publication" + note
-
-    def _with_mode(self, run_id: str, compose: Callable[[str], str]) -> str:
-        """The progress card `compose` builds around the mode line: whole, or with the note shortened by what the
-        card is past its page, and only then."""
-        from .telegram_pages import PAGE_ABOVE, shown_len
-        text = compose(self.progress_mode(run_id))
-        over = shown_len(text) - PAGE_ABOVE
-        return compose(self.progress_mode(run_id, over)) if over > 0 else text
-
     PROGRESS_TICK_SECONDS = 60
 
     def start_progress_ticker(self, run_id: str) -> threading.Thread:
@@ -3752,18 +3668,11 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return None
         self._progress_start_time[run_id] = time.time()
-        typical = typical_run_seconds()
-        bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0,
-                                         step_seconds(self.db, 5, typical, run_format(self.db, run_id)))
-        text = (
-            f"{hourglass()} <b>Progress</b>\n\n"
-            f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M %Z')}\n\n"
-            f"🔄 <b>Step 1/5:</b> <i>{PROGRESS_STEPS[0]}...</i>\n"
-            + "".join(f"◽ <b>Step {n}/5:</b> {m}\n" for n, m in enumerate(PROGRESS_STEPS[1:], start=2)) + "\n"
-            + ("" if clean_chat() else f"Progress: <code>[{bar}] {pct}%</code>\n")   # the clean chat: no bar (§6.4)
-            + f"⏱ <b>Elapsed:</b> 00:00 · <b>Time left:</b> {eta}"
-        )
-        text = self._with_mode(run_id, lambda mode: mode + "\n\n" + text)
+        from . import notifications
+        notifications.new_attempt(self.db, run_id)
+        started = time.time()
+        record = {"run_id": run_id, "start_time": started, "step_started": {"1": started}}
+        text = progress_page.text(self.db, run_id, topic_title, record, 1, len(progress_page.STEPS))
         buttons = self._progress_buttons(run_id)
         markup = {"inline_keyboard": format_responsive_keyboard(buttons)}
         try:
@@ -3880,32 +3789,12 @@ class TelegramApprovalBot:
                                             total_steps=total_steps, details=details, message_id=message_id)
             return True
 
-        milestones = PROGRESS_STEPS
-
-        lines = [
-            f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started "
-            f"{show_time(self._progress_start_time.get(run_id), '%H:%M %Z')}",
-            "",
-        ]
         record = dict(active or {})
+        record.setdefault("run_id", run_id)
         record.setdefault("start_time", self._progress_start_time.get(run_id, time.time()))
         if record.get("step") != step:  # this update starts the step: count it from now
             record["step_started"] = {**(record.get("step_started") or {}), str(step): time.time()}
-        bar, pct, eta, elapsed_sec, step_elapsed = progress_estimate(self.db, record, step, total_steps)
-        for idx, m in enumerate(milestones, start=1):
-            if idx < step:
-                lines.append(f"✅ <b>Step {idx}/{total_steps}:</b> {m}")
-            elif idx == step:
-                detail_str = f" <i>({html.escape(details)})</i>" if details else ""
-                lines.append(f"🔄 <b>Step {idx}/{total_steps}:</b> {m}...{detail_str}{step_running_note(step_elapsed)}")
-            else:
-                lines.append(f"◽ <b>Step {idx}/{total_steps}:</b> {m}")
-
-        if not clean_chat():   # the clean chat drops the bar (design §6.4): the stages say it
-            lines.append(f"\nProgress: <code>[{bar}] {pct}%</code>")
-        lines.append(f"⏱ <b>Elapsed:</b> {elapsed_sec // 60:02d}:{elapsed_sec % 60:02d} · <b>Time left:</b> {eta}")
-
-        text = self._with_mode(run_id, lambda mode: "\n".join(lines[:1] + [mode] + lines[1:]))
+        text = progress_page.text(self.db, run_id, topic_title, record, step, total_steps, details)
         self._last_progress_edit[message_id] = now
         self._last_progress_step[message_id] = step
 
@@ -4079,9 +3968,9 @@ class TelegramApprovalBot:
             return [[{"text": "🔄 Refresh", "callback_data": f"cprog:{key}"},
                      {"text": "⏹ Cancel run", "callback_data": f"runstop:{key}"}], [DONE_BUTTON]]
         if self._stop_question(run_id):
-            return [[{"text": "← Keep making", "callback_data": f"pkeep:{key}"},
-                     {"text": "Cancel run", "style": "danger", "callback_data": f"pstopok:{key}"}]]
-        return [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
+            return [[{"text": "⏹ Yes, cancel this run", "style": "danger", "callback_data": f"pstopok:{key}"}],
+                    [{"text": "← Keep it running", "callback_data": f"pkeep:{key}"}]]
+        return [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{key}"}]]
 
     def _progress_tap(self, cq: dict[str, Any]) -> None:
         """Cancel run on the progress panel: the confirmation replaces only its keyboard (design §6.4). The
@@ -4110,7 +3999,7 @@ class TelegramApprovalBot:
             here = mid is not None and mid in ((asked or {}).get("message_id"), self._live_progress_card(run_id))
             if not fresh or not here:
                 self._answer_callback(cq["id"], "That question has closed; nothing was cancelled. "
-                                                "Tap Cancel run to ask again.")
+                                                "Tap Cancel this run to ask again.")
             else:
                 accepted = self.db.request_run_cancel(run_id)
                 self._answer_callback(cq["id"], "Cancel requested: it stops at the next step." if accepted
@@ -4177,7 +4066,7 @@ class TelegramApprovalBot:
             actions.append({"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"})
             notes.post(self.db, notes.NEEDS, f"fail:{run_id}", failed_heading(self.db, run_id), body, emoji="❌",
                        subject=label, actions=actions, run=run_id, replace=True)
-        self._show_outcome(message_id, run_id, outcome_line(
+        self._show_outcome(message_id, run_id, progress_page.outcome(
             title or label, step, cancelled=cancelled, cause=_outcome_cause(outage, error)))
         self.layout.kick()
         return True
@@ -5905,7 +5794,7 @@ class TelegramApprovalBot:
                         self._short_answered(sending, text, buttons)
                     elif isinstance(reply, tuple):
                         text, buttons = reply
-                        from .telegram_ui import SCREENS, parent_of, with_nav
+                        from .telegram_ui import SCREENS, with_nav
                         if action in SCREENS and action != "cdash":  # ← back where it came from and 🏠, on every screen
                             buttons = with_nav(buttons, self.back_for(msg_id, f"{action}:{target}"))
                         if msg_id and action not in DELETE_FIRST:

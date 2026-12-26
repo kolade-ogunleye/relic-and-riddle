@@ -1,0 +1,333 @@
+"""🏛️ Home (rc93): what needs you, today's video, the next post and the queue, a line or two each, and the next useful
+button on top. Everything else has its page: the figures and the version stand under Status.
+
+One number says how many things need you (notifications.need_you), here and on the pinned card. Nothing in the text
+changes by the minute, so the renderer can compare it and draw it again when a fact has changed
+(TelegramApprovalBot.draw_reviews_dashboard)."""
+
+from __future__ import annotations
+
+import html
+import logging
+import sqlite3
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from . import config, notifications, queue_page, today
+
+log = logging.getLogger(__name__)
+HEADING = "🏛️ <b>Relic &amp; Riddle</b>"  # the first line of Home (a note may stand above it)
+REEL_DAYS = 3  # the days from tomorrow on that should have their Reel
+
+
+def moment(when: datetime) -> str:
+    """A post's time as the screens say it: "Sun 27 Dec 11:00 ABT (13:00 EST)", the audience's in brackets."""
+    from .post_schedule import fmt
+
+    return fmt(when).replace(" audience)", ")")
+
+
+def next_out(db, outlook: dict[str, Any] | None = None) -> tuple[datetime | None, dict[str, Any]] | None:
+    """(its time, its booking) of the post that goes out next: one going out now, else the soonest booked or planned."""
+    from .post_schedule import booking_time
+    from .posting_view import carousel_outlook
+
+    posts = db.list_scheduled_posts(("pending", "waiting", "posting"))
+    if now := next((p for p in posts if p["status"] == "posting"), None):
+        return None, now
+    plan = (outlook or carousel_outlook(db))["plan"] if any(p["status"] == "waiting" for p in posts) else {}
+    times = []
+    for p in posts:
+        try:
+            at = plan.get(p["id"]) if p["status"] == "waiting" else booking_time(p.get("due_at"))
+        except ValueError:  # Posting names it
+            at = None
+        if at:
+            times.append((at, p["id"], p))
+    return min(times)[::2] if times else None
+
+
+def days_without_reel(db, now: datetime | None = None) -> tuple[list[datetime], bool]:
+    """(the slot of each of the next REEL_DAYS days, from tomorrow on, that no Reel is booked for; whether no Reel is
+    booked at all). A day is the audience's, as the slots are."""
+    from . import post_schedule
+
+    now = now or datetime.now(UTC)
+    held = post_schedule.booked_reel_days(db.list_scheduled_posts(("pending", "posting")))
+    first = now.astimezone(post_schedule.tz()).date()
+    days = [first + timedelta(days=n) for n in range(1, REEL_DAYS + 1)]
+    return [post_schedule.reel_time(d) for d in days if d not in held], not any(d >= first for d in held)
+
+
+def _reels(db) -> str:
+    """The warning about the coming days, "" while each has its Reel."""
+    from .local_time import local
+
+    free, none = days_without_reel(db)
+    if none:
+        return "⚠️ <b>No Reel is booked.</b> One you approve takes the next free time by itself"
+    names = [f"{local(at):%a}" for at in free]
+    if not names:
+        return ""
+    return "⚠️ No Reel yet for " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0])
+
+
+def posts(db) -> list[str]:
+    """The next post, and the days ahead that have no Reel."""
+    from .control import runs_are_dry
+
+    try:
+        found = next_out(db)
+        if not found and runs_are_dry(db):
+            return ["🗓 Nothing is posted from here: runs are tests"]
+        lines = []
+        if found:
+            at, post = found
+            who = html.escape(db.run_name_within(post["run_id"], 30))
+            lines.append(
+                f"📤 <b>{who}</b> is going out now"
+                if at is None
+                else f"🗓 Next post: <b>{html.escape(moment(at))}</b>\n{who}"
+            )
+        if not runs_are_dry(db) and (gap := _reels(db)):
+            lines.append(gap)
+        return lines
+    except (sqlite3.Error, ValueError, KeyError, TypeError) as e:  # an unreadable booking never costs the page
+        log.warning("Home could not read the bookings: %s", e)
+        return ["🗓 The bookings could not be read: open Posting"]
+
+
+def making(db, active: dict[str, Any] | None, paused: bool) -> str:
+    """The line under the heading: what is being made, or that nothing is."""
+    said = ""
+    if active:
+        who = html.escape(db.run_name_within(active["run_id"], 28))
+        said = (
+            f"⏳ Making <b>{who}</b> · step {active.get('step', 1)} of {active.get('total_steps', 5)}"
+            if active.get("worker_state") == "running"
+            else f"⚠️ <b>{who}</b> was being made, but nobody answers for it now"
+        )
+    if paused:
+        return "⏸ <b>Paused.</b> Nothing new is made or posted" + (f"\n{said}" if said else "")
+    return said or "Nothing is being made"
+
+
+def needs(db) -> str:
+    """The one number, and what is behind it."""
+    total, reviews = notifications.need_you(db)
+    said = f"{reviews} review{'' if reviews == 1 else 's'}"
+    if not total:
+        fine = notifications.checks(db) == "ok" and not today.not_in_order(db)
+        return "✅ Nothing needs you" if fine else ""
+    if reviews == total:
+        return f"🎬 <b>{said} need{'s' if total == 1 else ''} you</b>"
+    rest = total - reviews
+    return f"🔔 <b>{total} need{'s' if total == 1 else ''} you</b>: " + (
+        f"{said}, and {rest} more on the pinned card" if reviews else "see the pinned card"
+    )
+
+
+def _today(db, active, paused: bool) -> str:
+    try:
+        said = today.video(db)
+    except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError):
+        return ""
+    if (paused and not said.ok) or (active and said.icon == "⏳"):
+        return ""  # the line above says it
+    return f"{said.icon} {said.line}"
+
+
+def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
+    from . import storage
+    from .bot_identity import tag
+    from .control import (
+        agent_line,
+        count_wait,
+        intakes,
+        is_paused,
+        offer_button,
+        render_offer,
+        rerenderable,
+        run_mode_label,
+        version_wait,
+    )
+    from .db import QueueEmpty
+
+    paused = is_paused(db)
+    active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
+    topics = db.list_all_topics()
+    queued = [t for t in topics if t.get("status") == "queued"]
+    states = intakes(db, queued, wait=count_wait(), assets_dir=assets_dir)  # None: still being counted (QF-115)
+    known = bool(tag(config.TELEGRAM_BOT_TOKEN))  # else no first line says which bot this is
+    mode = "" if known else run_mode_label(db)
+    head = HEADING + ("" if known else " · IDENTITY UNVERIFIED" + (f" · <b>{mode}</b>" if mode else ""))
+    clean = config.TELEGRAM_CLEAN_CHAT
+    blocks = [f"{head}\n{making(db, active, paused)}"]
+    if clean:
+        blocks.append("\n".join(x for x in (needs(db), _today(db, active, paused), agent_line(db)) if x))
+    else:
+        blocks += [_today(db, active, paused)] + earlier_chat_needs(db, queued, states, active)
+    blocks.append("\n".join(posts(db)))
+    blocks.append("\n".join(queue_page.summary(db, queued, states, db.topic_holds(), assets_dir)))
+    if low := storage.warning(db):
+        blocks.append(low)
+
+    top: list[list[dict[str, str]]] = []
+    reviews = _review_button(db)
+    if paused:
+        top.append([{"text": "▶️ Resume", "callback_data": "cresume:"}])
+    if reviews:
+        top.append([reviews])
+    if not clean:
+        top += earlier_chat_buttons(db, active)
+    late = rerenderable(db) if not active else None
+    late = None if late and version_wait(db, late["run_id"]) else late
+    if paused and not active:
+        pass  # Resume is the one way on
+    elif active:
+        top.append([{"text": "⏳ Show the progress", "callback_data": "cprog:"}])
+    else:
+        try:
+            db.ranked_topics()
+            offer, _ = render_offer(db, assets_dir)
+        except (QueueEmpty, IndexError):
+            offer = None
+        serial = next((n for n, t in enumerate(topics, 1) if offer and t["id"] == offer["id"]), None)
+        if offer and not (
+            late and late.get("topic_id") == offer["id"]
+        ):  # that one's own message offers it (2026-10-25)
+            top.append([offer_button(offer, serial, queue_page.verb(states, offer))])
+        elif not offer and states is not None and queued:
+            top.append([{"text": "🖼 Pictures for the next run", "callback_data": "cimages:"}])
+        elif not queued:
+            top.append([{"text": "💡 Ideas", "callback_data": "cideas:"}])
+    if top:
+        top[0] = [{**b, "style": "primary"} if n == 0 else b for n, b in enumerate(top[0])]
+    grid = [("🖼 Pictures", "cimages:"), ("📋 Queue", "qrefresh:"), ("🗓 Posting", "cposts:"), ("📊 Status", "cstat:")]
+    last = [{"text": "❓ Help", "callback_data": "chelp:Everyday"}]
+    if not paused:  # beside Help, never alone in a row: a double tap on it paused the whole channel
+        last.insert(0, {"text": "⏸ Pause", "callback_data": "cpause:"})
+    rows = [[{"text": t, "callback_data": c} for t, c in grid[k : k + 2]] for k in (0, 2)]
+    return "\n\n".join(b for b in blocks if b), top + rows + [last]
+
+
+def _review_button(db) -> dict[str, str] | None:
+    """Opens the newest review, the one it was drawn for, in one tap."""
+    from . import review_order
+
+    waiting = review_order.reviews(db)
+    return (
+        {
+            "text": "🎬 Open the review" if len(waiting) == 1 else "🎬 Open the newest review",
+            "callback_data": f"rvshow:{db.run_key(waiting[0].run_id)}",
+        }
+        if waiting
+        else None
+    )
+
+
+# --------------------------------------------------------------- without a pinned card (TELEGRAM_CLEAN_CHAT off)
+def _stopped_run(db, run: dict[str, Any], what: str) -> str:
+    from .control import short_reason
+    from .hold_advice import FAILED, for_surface
+
+    reason = short_reason(for_surface(run.get("error") or "", FAILED), limit=1200)
+    return f"{what}\n  • {html.escape(db.run_label(run['run_id']))}\n  <code>{html.escape(run['run_id'])}</code>" + (
+        f"\n<blockquote expandable>{html.escape(reason)}</blockquote>" if reason else ""
+    )
+
+
+def earlier_chat_needs(db, queued, states, active) -> list[str]:
+    """What needs you, on Home itself: that chat has no pinned card to say it."""
+    from . import accounts, improve, provider_status
+    from .control import (
+        STOPPED,
+        _digest_record,
+        low_queue,
+        post_candidates,
+        rerenderable,
+        reviews_waiting,
+        version_wait,
+    )
+
+    e = html.escape
+    out = []
+    pending = reviews_waiting(db)
+    if candidates := post_candidates(db, limit=1) if not active else []:
+        out.append(f"🚀 <b>Post candidate</b>\n  • {e(db.run_label(candidates[0]['run_id']))}")
+    if pending:
+        out.append(
+            f"🎬 <b>{len(pending)} review{'s' if len(pending) != 1 else ''} waiting</b>\n"
+            + "\n".join(f"  • {e(db.run_label(p['run_id']))}" for p in pending[:3])
+            + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else "")
+        )
+    try:
+        if n := sum(p["status"] == "ready" for p in improve.proposals(db)):
+            out.append(f"🧭 <b>{n} improvement proposal(s)</b> — /improve")
+    except Exception as err:  # noqa: BLE001 - the page is drawn without them
+        log.debug("Improvement proposals not read: %s", err)
+    out += ["⚠️ " + e(p) for p in (accounts.cached(db).get("problems") or [])[:1]]
+    out += provider_status.dashboard_lines()
+    if low := low_queue(db, states, db.topic_holds()):
+        out.append("📋 " + low)
+    recent = db.list_recent_runs(limit=1)
+    late = rerenderable(db) if not active else None
+    late = None if late and version_wait(db, late["run_id"]) else late
+    if late and not (recent and late["run_id"] == recent[0]["run_id"]):
+        what = {
+            "rejected": "Rejected, can be made again",
+            "regenerate": "Sent back to Regenerate; its new version did not start",
+            "timed_out": "Stopped at its deadline, files kept",
+        }.get(late.get("status") or "") or (
+            "Failed after rendering" if late.get("master_video_path") else "Failed after its fact check"
+        )
+        out.append(_stopped_run(db, late, f"🔁 <b>{what}</b>"))
+    if recent and recent[0].get("status") in STOPPED:
+        out.append(
+            _stopped_run(
+                db,
+                recent[0],
+                "⏱ <b>Last run stopped at its deadline</b>"
+                if recent[0]["status"] == "timed_out"
+                else "❌ <b>Last run failed</b>",
+            )
+        )
+    digest, fault = _digest_record(db)
+    if digest or fault:
+        out.append(f"📰 This week's digest is ready ({e(digest['label'])})" if digest else f"📰 {fault}")
+    return ["<b>Needs you</b>\n" + out[0], *out[1:]] if out else ["✅ <b>Nothing needs you right now.</b>"]
+
+
+def earlier_chat_buttons(db, active) -> list[list[dict[str, str]]]:
+    from . import improve
+    from .control import _digest_record, post_candidates, rerenderable, version_wait
+
+    row = []
+    try:
+        if n := sum(p["status"] == "ready" for p in improve.proposals(db)):
+            row.append({"text": f"🧭 Proposals ({n})", "callback_data": "cimprove:"})
+    except Exception as err:  # noqa: BLE001 - the page is drawn without them
+        log.debug("Improvement proposals not read: %s", err)
+    if candidates := post_candidates(db, limit=1) if not active else []:
+        row.append({"text": "🚀 Post for real", "callback_data": f"postreal:{db.run_key(candidates[0]['run_id'])}"})
+    late = rerenderable(db) if not active else None
+    if late and not version_wait(db, late["run_id"]):
+        verb = "Make again" if late.get("status") in ("rejected", "regenerate") else "Re-render"
+        row.append({"text": f"🔁 {verb}", "callback_data": f"rerender:{db.run_key(late['run_id'])}"})
+    if any(_digest_record(db)):
+        row.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
+    return [row] if row else []
+
+
+def started_line(mode: str, at: str, zone: str) -> str:
+    """The line under Home's first block after a start, until Home is next opened."""
+    from .local_time import show
+
+    now = html.escape(show(time.time(), "%H:%M %Z"))
+    return f"{STARTED} {now}" + (
+        f" · a video is made daily at {html.escape(at)} {html.escape(zone)}" if mode == "daemon" else ""
+    )
+
+
+STARTED = "🟢 Started at"

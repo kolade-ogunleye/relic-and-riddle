@@ -23,7 +23,8 @@ from scripts import check_lock
 from src import config, figure_gate
 from src import script_engine as se
 from src.control import dashboard_text_and_buttons, make_command_handler
-from src.posting_view import episode_by_number, posting_panel
+from src.posting_page import panel as posting_panel
+from src.posting_view import episode_by_number
 
 # 1-2. Retry routing and the Posting header ---------------------------------------------------------------------------
 
@@ -76,11 +77,8 @@ def test_the_posting_header_and_the_dashboard_agree_during_an_upload(db, tmp_pat
     run_id = _run(db, tmp_path)
     _book(db, run_id, "carousel", "posting", -5, tmp_path)
     dash, _ = dashboard_text_and_buttons(db, assets_dir=tmp_path)
-    dash_line = next(ln for ln in dash.splitlines() if ln.startswith("🗓 Posting:"))
-    header = posting_panel(db)[0].splitlines()[1]
-    for line in (dash_line, header):
-        assert "1 carousel" in line and "nothing waiting" not in line, line
-    assert dash_line.split("still to post:", 1)[1] == header.split("still to post:", 1)[1]
+    posting = posting_panel(db)[0]
+    assert "is going out now" in dash and "Going out now" in posting and "1 episode still to go out" in posting
 
 
 # 3. Photo labels while callouts are off ------------------------------------------------------------------------------

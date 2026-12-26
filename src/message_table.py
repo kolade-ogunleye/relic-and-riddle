@@ -25,6 +25,7 @@ class Kind(NamedTuple):
     page: str = ""    # the page that shows the same fact (needed for a kind that does not ring)
     step: int = 2     # the release of the plan that changes it
     held: str = ""    # HELD: who brings it
+    hours: int = 24   # how long one that needs nothing stays on the pinned card; What happened keeps it 90 days
 
 
 TABLE = (
@@ -37,7 +38,7 @@ TABLE = (
     Kind("unsafe:", AS_TODAY, 7, "Approved although its checks had blocked it", "Posting", 4),
     Kind("review-still:", NOTED, 0, "A review still waits; the daily run can start", "Reviews"),
     Kind("review-video:", NOTED, 0, "The review's video is being made again", "Reviews"),
-    Kind("rejected:", WAITS, 16, "You rejected a video (its Undo stands here until its time is up)", "History"),
+    Kind("rejected:", WAITS, 16, "You rejected a video (its Undo stands here while it runs)", "History", hours=1),
     Kind("regen:", NOTED, 0, "You asked for a new version", "Progress"),
     Kind("autoapprove-illustration:", NOTED, 0, "Not approved by itself: a drawing or a new voice", "Reviews"),
     Kind("autoapprove-flash:", NOTED, 0, "Not approved by itself: a possible flash", "Reviews"),
@@ -60,7 +61,7 @@ TABLE = (
     Kind("voice-fallback", NOTED, 0, "The second voice does not answer; the first one works", "Status"),
     Kind("paused-skip", NOTED, 0, "No run, because everything is paused", "Home and Status"),
     Kind("daily-skipped", WAITS, 19, "Today's video waits: another run is still going", "Home and Status"),
-    Kind("batch-stopped", WAITS, 16, "A batch ended or stopped (what stopped it rang by itself)", "Queue"),
+    Kind("batch-stopped", WAITS, 16, "A batch ended or stopped (what stopped it rang by itself)", "Queue", hours=6),
     Kind("batch-next", NOTED, 0, "The next episode of the batch is queued", "Queue"),
     Kind("regenerating:", NOTED, 0, "The new version starts", "Progress"),
     Kind("no-video", RINGS, 9, "No video: the bot was off or stopped before it began, or the daily run could not "
@@ -74,14 +75,15 @@ TABLE = (
     Kind("cond:empty-queue", RINGS, 9, "No topic is ready"),
     Kind("queue-empty", RINGS, 9, "No video today: no topic is ready"),
     Kind("run-skipped", RINGS, 9, "No video today: every topic waits for a review"),
-    Kind("cond:photo-hold", AS_TODAY, 0, "Picture searches are paused", "Pictures", 5),
+    Kind("cond:photo-hold", WAITS, 13, "Picture searches are paused; they go on by themselves", "Pictures"),
     Kind("photos-turned:", NOTED, 0, "Pictures were turned the right way up", "Pictures"),
-    Kind("job:", WAITS, 16, "Work you started is done, or was not done (pictures found: rule 13)", "Jobs"),
+    Kind("job:", WAITS, 16, "Work you started is done, or was not done (pictures found: rule 13)", "Jobs", hours=12),
     Kind("fact-sheet:", WAITS, 16, "The facts of a topic could not be looked up; its run tries again", "Queue"),
     Kind("documentary-space-short", RINGS, 11, "The disk is nearly full"),
+    Kind("cond:disk", RINGS, 11, "The disk is filling up; and, once more, new videos stop"),
     # ---- posting: unchanged until release 6
-    Kind("posted:", AS_TODAY, 14, "Approved and booked; then: went out, with its links", "Posting", 6),
-    Kind("approved:", AS_TODAY, 15, "Booked", "Posting", 6),
+    Kind("posted:", AS_TODAY, 14, "Approved and booked; then: went out, with its links", "Posting", 6, hours=6),
+    Kind("approved:", AS_TODAY, 15, "Booked", "Posting", 6, hours=2),
     Kind("unconfirmed:", AS_TODAY, 5, "Did it go out?", "Posting", 6),
     Kind("cond:unconfirmed:", AS_TODAY, 5, "Did it go out?", "Posting", 6),
     Kind("cond:notposted:", AS_TODAY, 5, "It did not go out: choose", "Posting", 6),
@@ -92,7 +94,7 @@ TABLE = (
     Kind("post-failed:", AS_TODAY, 6, "Not posted, held, no free time, or not sure", "Posting", 6),
     Kind("carousel-expired:", AS_TODAY, 6, "A carousel ran out of time", "Posting", 6),
     Kind("carousel-feed-day:", AS_TODAY, 15, "A carousel waits for its Facebook day", "Posting", 6),
-    Kind("went-out:", AS_TODAY, 14, "A carousel, Short, TikTok or Facebook post went out", "Posting", 6),
+    Kind("went-out:", AS_TODAY, 14, "A carousel, Short, TikTok or Facebook post went out", "Posting", 6, hours=6),
     Kind("short:", AS_TODAY, 5, "A YouTube Short: not sure, or failed", "Posting", 6),
     Kind("short-", AS_TODAY, 7, "A private YouTube Short needs a look", "Posting", 6),
     Kind("tiktok-not-booked:", AS_TODAY, 6, "TikTok was not booked", "Posting", 6),
@@ -123,11 +125,11 @@ TABLE = (
     Kind("layout-repost", AS_TODAY, 0, "The bot's cards could not be sent again", "Status", 4),
     Kind("old-messages", NOTED, 0, "Old messages cannot be deleted", "What happened"),
     Kind("earlier:", AS_TODAY, 0, "Carried over from the earlier chat, once", "What happened"),
-    Kind("release", WAITS, 17, "A version is being installed", "Home"),
-    Kind("release:", WAITS, 17, "A version runs, or was not installed", "Home"),
+    Kind("release", WAITS, 17, "A version is being installed", "Status", hours=3),
+    Kind("release:", WAITS, 17, "A version runs, or was not installed", "Status", hours=6),
     Kind("shipped-changed", NOTED, 0, "A version changed files this computer has its own copy of", "What happened"),
     Kind("settings-check", NOTED, 0, "Settings compared with the new version", "What happened"),
-    Kind("backups", RINGS, 11, "A backup is late"),
+    Kind("backups", NOTED, 0, "A backup is late: one quiet line (operator, 2026-12-25)", "Status"),
     Kind("maintenance:apply", WAITS, 18, "Program parts can be updated (test bot only)", "Status"),
     Kind("maintenance:flaw", WAITS, 18, "A program part has a known security flaw", "Status"),
     Kind("maintenance:weekly", NOTED, 0, "The weekly check of the program parts", "What happened"),
@@ -140,10 +142,10 @@ TABLE = (
     Kind("cond:proposals", WAITS, 19, "Suggested fixes", "Improvements"),
     Kind("improvement-cycle", WAITS, 19, "The search for fixes did not finish", "Improvements"),
     # ---- places kept for the other changes of rc92
-    Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "Slots"),
-    Kind("second-episode", WAITS, 16, "No second episode for now", "Slots"),
+    Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "The week"),
+    Kind("second-episode", WAITS, 16, "No second episode for now", "The week"),
     Kind("share-alike-topics", WAITS, 16, "Topics that wait since share-alike pictures are not used, once", "Queue"),
-    Kind("reels-compared", WAITS, 16, "How two Reels a day compare with one, once", "Slots"),
+    Kind("reels-compared", WAITS, 16, "How two Reels a day compare with one, once", "The week"),
 )
 # What is sent to the chat as a message of its own, by the function that sends it: the bot's cards, their copies, and
 # answers. Every process of the bot sends through these (the run worker its own progress card). None rings but the one
@@ -164,6 +166,8 @@ CARDS = {
     "notify": "an answer, or the earlier chat's message", "send_photo": "a picture page", "send_audio": "a music page",
     "nudge": "the earlier chat's short answer",
 }
+# A message whose arrival ends another: "rc93 runs now" ends "rc93 is being installed"
+ENDS = {"release:": "release"}
 _EXACT = {k.key: k for k in TABLE if not k.key.endswith((":", "-"))}
 _STARTS = sorted((k for k in TABLE if k.key.endswith((":", "-"))), key=lambda k: -len(k.key))
 

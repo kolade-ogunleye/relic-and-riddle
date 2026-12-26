@@ -8,8 +8,15 @@ import json
 from src import config, control, improve, provider_status
 
 
+def claude_writes(monkeypatch):
+    """Only a service the settings use needs anyone (rc93)."""
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude")
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "a-key")
+
+
 def test_a_shut_provider_is_recorded_with_its_date_and_dropped_when_it_passes(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    claude_writes(monkeypatch)
     message = ("You have reached your specified API usage limits. You will regain access on 2027-11-01 at 00:00 UTC")
     provider_status.note_capped("claude", "the usage limit is reached", until=provider_status.until_from(message))
     assert provider_status.until_from(message) == "2027-11-01T00:00:00+00:00"
@@ -17,13 +24,14 @@ def test_a_shut_provider_is_recorded_with_its_date_and_dropped_when_it_passes(tm
     provider_status.note_capped("gemini-billed", "cap spent", until="2000-01-01T00:00:00+00:00")  # long past
     assert set(provider_status.capped()) == {"claude"}
     line = provider_status.dashboard_lines()[0]
-    assert line.startswith("⛔ <b>Claude is unavailable</b> until 1 Nov:") and "fall back to Gemini" in line
+    assert line.startswith("⛔ <b>Claude is unavailable</b> until 1 Nov:") and "Gemini does its work" in line
     provider_status.clear("claude")
     assert provider_status.capped() == {}
 
 
 def test_the_dashboard_says_which_provider_is_shut(db, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    claude_writes(monkeypatch)
     provider_status.note_capped("claude", "the usage limit is reached", until="2999-01-01T00:00:00+00:00")
     text, _ = control.dashboard_text_and_buttons(db, None, assets_dir=tmp_path)
     assert "<b>Needs you</b>" in text and "⛔ <b>Claude is unavailable</b> until 1 Jan" in text
@@ -67,5 +75,5 @@ def test_the_health_line_counts_runs_reviews_failures_lengths_and_audit_findings
     # QF-208: no run's checks were stored, which is said, never "clean"; a finding filed before attempts were stored
     # is counted apart (review TG-AUDIT F2/F3); the runs not recorded are named (batch 2026-12-09)
     named = ", ".join(f"#{db.run_key(r)}" for r in ("run_3", "run_2", "run_1"))
-    assert control.health_line(db) == ("🩺 Last 7 days · 3 run(s) · 2 reached review · 1 failed · median 25 min · "
+    assert control.health_line(db) == ("🩺 Last 7 days · 3 runs · 2 reached review · 1 failed · median 25 min · "
                                        f"card checks: 3 not recorded ({named}) · 1 filed before checks were stored")

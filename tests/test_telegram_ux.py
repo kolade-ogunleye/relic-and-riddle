@@ -12,7 +12,7 @@ def test_every_screen_names_a_parent_that_exists_and_home_is_one_button():
     for key, (emoji, name, parent) in SCREENS.items():
         assert emoji and name
         assert parent is None or parent.partition(":")[0] in SCREENS, key
-    assert HOME == {"text": "🏠 Dashboard", "callback_data": "cdash:"}
+    assert HOME == {"text": "🏠 Home", "callback_data": "cdash:"}
     assert nav(None) == [[HOME]]
     assert nav("cposts:") == [[{"text": "← Posting", "callback_data": "cposts:"}, HOME]]
 

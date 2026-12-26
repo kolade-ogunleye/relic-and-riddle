@@ -281,7 +281,7 @@ def test_leaving_a_media_screen_reposts_the_dashboard_and_the_panels_below_in_or
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     old = slots(db, bot)
     bot._record_kind(old[1], media=True)                                      # the dashboard shows a contact sheet
-    assert bot.show_navigation_panel(old[1], "🖼 <b>Pictures</b>", [[{"text": "🏠 Dashboard", "callback_data": "cdash:"}]])
+    assert bot.show_navigation_panel(old[1], "🖼 <b>Pictures</b>", [[{"text": "🏠 Home", "callback_data": "cdash:"}]])
     new = slots(db, bot)
     assert new[0] == old[0] and new[1] > old[2] and new == sorted(new)        # dashboard and progress again
     assert chat.messages[new[1]]["text"].startswith("🖼 <b>Pictures</b>") and chat.live() == sorted(new)

@@ -23,9 +23,9 @@ import requests
 from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_USD, HEALTHCHECK_PING_URL, MIN_SCENE_IMAGES, is_configured
 from .credits import (CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, PoolBusy,
                       StalePhotoSelection, available_photo_drops, drop_images, keep_images, load_credits,
-                      save_credits, undo_photo_drop)
+                      undo_photo_drop)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config, review_order, today, topic_intake
+from . import anniversaries, config, home_page, review_order, today, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -176,7 +176,6 @@ PHOTO_UNDO_KEPT_FOR_RUN = ("This topic's video is being made — your Undo is ke
                            "runs.")
 UNDO_POLL_SECONDS = 30   # how often a kept photo, film or clip Undo looks whether the topic's run has ended
 from .telegram_ui import HOME
-from .telegram_ui import hourglass  # 🏠 Dashboard, the one home button of every screen (2026-10-25 overhaul)
 from .local_time import show as show_time
 from . import host_state
 
@@ -797,14 +796,6 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     return lines
 
 
-def spend_summary(db: PipelineDatabase) -> str:
-    """The same spend as one dashboard line (three unmarked lines read as loose text: 2026-10-23 UI
-    review). Full status keeps one line per budget."""
-    parts = [re.sub(r" this month: ", " ", line).replace(" of $", "/$") for line in spend_lines(db)]
-    parts = [p.replace("AI on the billed key ", "billed AI ") for p in parts]
-    return "💳 This month · " + " · ".join(parts)
-
-
 REACHED_REVIEW = {"pending_approval", "approved", "rejected", "regenerate", "timeout", "simulated", "published",
                   "scheduled", "publish_unknown", "publishing"}
 STOPPED = ("failed", "timed_out")  # a run that ended unfinished: timed_out stopped at its deadline (QF-74)
@@ -1142,7 +1133,7 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
         unreadable += damaged
         if seconds is not None:
             lengths.append(seconds / 60)
-    text = f"🩺 Last {days} days · {len(runs)} run(s) · {reached} reached review · {failed} failed" + (
+    text = f"🩺 Last {days} days · {len(runs)} run{'' if len(runs) == 1 else 's'} · {reached} reached review · {failed} failed" + (
         f" · {waited} waited for Wikimedia" if waited else "")
     if lengths:
         text += f" · median {statistics.median(lengths):.0f} min"
@@ -1192,9 +1183,10 @@ def card_checks_line(totals: dict[str, Any] | None, name: Callable[[str], str] |
 # ready (asset_pipeline.pool_readiness "pending": its unchecked photos are screened first)
 _READY_CACHE: Dict[str, Tuple[float, bool, bool]] = {}
 _SEEN: dict[str, tuple[float, topic_intake.Intake]] = {}   # the same sets' pictures as the intake gate judges them
+_STEPS: dict[str, tuple[str, datetime | None]] = {}   # ... and what brings each on (topic_intake.next_step)
 # QF-115: the sets not counted yet are counted in the background; a dashboard waits for them only
 # DASHBOARD_POOL_COUNT_WAIT_SECONDS and otherwise says it is counting, then is drawn again (when_pools_counted).
-COUNTING_POOLS = "counting photo sets…"
+COUNTING_POOLS = "counting their pictures…"
 _count_lock = threading.Condition()
 _count_pending: dict[str, tuple[dict[str, Any], Path | None]] = {}   # credits path -> (topic, assets_dir) to count
 _counter: threading.Thread | None = None
@@ -1223,6 +1215,11 @@ def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
     key, stamp = _ready_key(t, assets_dir)
     seen = topic_intake.pictures(t["id"], assets_dir)
     _SEEN[key] = (stamp, seen)
+    try:
+        _STEPS[key] = topic_intake.next_step(seen, topic_intake._record(t["id"], assets_dir))
+    except Exception as e:  # noqa: BLE001 - a damaged record waits for you (topic_intake.pictures logged it)
+        log.debug("The next step of %s is not known: %s", t["id"], e)
+        _STEPS[key] = (topic_intake.YOU, None)
     cached = _READY_CACHE[key] = (stamp, seen.ready and not seen.pending, seen.ready)
     return cached[1]
 
@@ -1337,6 +1334,17 @@ def intakes(db: PipelineDatabase, topics: list[dict[str, Any]], wait: float | No
     return out
 
 
+def search_steps(topics: list[dict[str, Any]], assets_dir: Path | None = None) -> dict[str, tuple[str, datetime | None]]:
+    """{topic id: topic_intake.next_step} of the topics counted already (intakes)."""
+    out = {}
+    for t in topics:
+        try:
+            out[t["id"]] = _STEPS.get(_ready_key(t, assets_dir)[0], ("", None))
+        except OSError:
+            out[t["id"]] = (topic_intake.YOU, None)
+    return out
+
+
 def known_intakes(db: PipelineDatabase, topics: list[dict[str, Any]],
                   assets_dir: Path | None = None) -> dict[str, topic_intake.Intake]:
     """intakes() when every set is counted already, else {}: never counts, never waits."""
@@ -1351,14 +1359,6 @@ def next_topic(db: PipelineDatabase, assets_dir: Path | None = None) -> dict[str
     first = db.get_next_topic()
     known = known_intakes(db, ranked := db.ranked_topics(), assets_dir)
     return topic_intake.in_order([first] + [t for t in ranked if t["id"] != first["id"]], known)[0] if known else first
-
-
-def queue_counts(states: dict[str, topic_intake.Intake] | None) -> str:
-    """'1 ready · 18 waiting', the one count of the queue every screen gives."""
-    if states is None:
-        return COUNTING_POOLS
-    ready = sum(s.ready for s in states.values())
-    return f"{ready} ready · {len(states) - ready} waiting"
 
 
 def intake_note(db: PipelineDatabase, topic_id: str, assets_dir: Path | None = None) -> str:
@@ -1411,14 +1411,6 @@ def offer_button(offer: dict[str, Any], number: int | None, words: str) -> dict[
             "callback_data": f"qrender:{topic_ref(offer['id'])}"}
 
 
-def offer_line(offer: dict[str, Any], serial: int | None, assets_dir: Path | None = None) -> str:
-    """The screens' line for a Render offer that is not the next topic, or is kept for its day, saying when its new
-    photos are checked first (a "pending" set, as the queue's label)."""
-    first = "" if _counted(offer, assets_dir) else " · its new photos get their check first"
-    first += f" · planned for {day}: Render now makes it early" if (day := offer_day(offer)) else ""
-    return f"⚡ Ready to render: <b>{f'{serial}. ' if serial else ''}{html.escape(offer['title'])}</b>{first}"
-
-
 def counting() -> bool:
     """Whether photo sets are being counted in the background now."""
     return _counter is not None
@@ -1429,29 +1421,7 @@ def count_wait() -> float:
     return config.DASHBOARD_POOL_COUNT_WAIT_SECONDS
 
 
-DASHBOARD_HEADING = "🏛️ <b><u>RELIC &amp; RIDDLE</u></b>"   # the dashboard's first line (a screen may lead with a note)
-
-
-# The dashboard's line for the run being made, and how the renderer reads it back (D-18: the line said "step 1 of 5"
-# through steps 2-5 and after the run ended; telegram_bot.draw_reviews_dashboard now draws home again when it differs).
-MAKING_RE = re.compile(r"^⏳ (?:Making|Last recorded run \(worker not active/verified\)): (.*) · step (\d+) of (\d+)$",
-                       re.MULTILINE)
-
-
-def making_line(db, active: dict) -> str:
-    """'⏳ Making: <run label> · step N of M' for get_active_progress's record (the label says when its worker is
-    not verified)."""
-    label = "Making" if active.get("worker_state") == "running" else "Last recorded run (worker not active/verified)"
-    return (f"⏳ {label}: {html.escape(db.run_label(active['run_id']))} · step {active.get('step', 1)} of "
-            f"{active.get('total_steps', 5)}")
-
-
-def queue_line(states: dict[str, topic_intake.Intake] | None, holds: dict[str, str]) -> str:
-    """The dashboard's queue line (queue_counts); while the photo sets are being counted, it says so (QF-115). The
-    ready ones production will not pick now (db.topic_holds) are said, so "3 ready" never stands beside "No topic has
-    its photos ready to render" (r5, 2026-12-19)."""
-    held = sum(s.ready and t in holds for t, s in (states or {}).items())
-    return f"📋 Queue: {queue_counts(states)}" + (f" ({held} held: Queue says why)" if held else "")
+DASHBOARD_HEADING = home_page.HEADING   # Home's first line (a note may stand above it)
 
 
 LOW_QUEUE_KEY = "cond:low-queue"   # the item's key (notice_conditions.PREFIX + "low-queue")
@@ -1473,21 +1443,6 @@ def low_queue(db: PipelineDatabase, states: dict[str, topic_intake.Intake] | Non
     return head + (f" ({held} held: Queue says why)" if held else "") + "."
 
 
-def held_ready(db: PipelineDatabase, topics: list[dict[str, Any]], holds: dict[str, str],
-               assets_dir: Path | None = None, startable: bool = True) -> int:
-    """How many of `topics` have a photo set a run could start on (the queue's "🟢 Ready to render"; ready only
-    without `startable`, as ready_pools counts) yet are held (db.topic_holds): counted from the sets already
-    counted, never waiting on a count."""
-    n = 0
-    for t in topics:
-        if t["id"] in holds:
-            try:
-                n += bool(_counted(t, assets_dir, startable=startable))
-            except Exception:  # noqa: BLE001 - a set that cannot be read is not ready, as ready_pools counts it
-                pass
-    return n
-
-
 def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
     """What "No video today" offers: the topic a run can start on now (render_offer), and the Queue."""
     try:
@@ -1498,15 +1453,6 @@ def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
         offer, number = {}, 0
     return ([offer_button(offer, number, "🎬 Make")] if number else []) + [
         {"text": "📋 Queue", "callback_data": "qrefresh:"}]
-
-
-def no_offer_words(held: int) -> str:
-    """Why there is no one-tap Render: no topic production can pick has a ready photo set; with `held` ready ones
-    held (an undecided or timed-out review, an outage, an editorial hold or sensitive spacing), that they are."""
-    if not held:
-        return "No topic has its photos ready to render"
-    return (f"No topic production can pick has its photos ready to render: {held} with photos ready "
-            f"{'is' if held == 1 else 'are'} held (Queue says why)")
 
 
 DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
@@ -1569,19 +1515,17 @@ def older_reviews(db: PipelineDatabase) -> tuple[str, list]:
 
 # The message rules (message_table) whose open message is something wrong; 1 to 3 wait for a decision, 9 is today's line
 WRONG_RULES = frozenset({4, 5, 6, 7, 8, 10, 11, 12, 18})
-WRONG_SHOWN = 6
-
 
 def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
     """What is wrong now, one line each (HTML), the most urgent first (rc92: it stands first on Status): paused or no
-    video today, then what the pages below say of sign-ins, services, the voice licence and backups, then the open
+    video today, then what the pages below say of sign-ins, services and the voice licence, then the open
     messages about a fault. Empty: all in order."""
-    from . import accounts, backup_health, message_table, provider_status
+    from . import accounts, message_table, provider_status
     from . import notifications as notes
     out = [today.not_in_order(db, now)]
     out += ["⚠️ " + html.escape(p) for p in accounts.cached(db).get("problems") or []]
-    out += provider_status.dashboard_lines() + voice_gate_lines(db) + [backup_health.dashboard_line() or ""]
-    said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "backups")
+    out += provider_status.dashboard_lines() + voice_gate_lines(db)
+    said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "cond:disk")
     if config.TELEGRAM_CLEAN_CHAT:
         for item in notes.shown_items(db):
             kind = message_table.find(item["dedupe_key"])
@@ -1596,17 +1540,10 @@ def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
 
 
 def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
+    """📄 All figures, under 📊 Status (src/status_page.py): runs, bookings, topics, budgets, issues, backups."""
     e = html.escape
     state, upcoming = schedule_state(db, next_run)
-    wrong = wrong_lines(db)
-    lines = ["📊 <b>Status</b>"]
-    if wrong:
-        need = "thing needs" if len(wrong) == 1 else "things need"
-        lines += [f"<b>{len(wrong)} {need} a look</b>", *wrong[:WRONG_SHOWN]]
-        lines += [f"<i>…and {len(wrong) - WRONG_SHOWN} more on the pinned card</i>"] if len(wrong) > WRONG_SHOWN else []
-    else:
-        lines.append("✅ All in order")
-    lines += [x for x in (today.line(db) if not today.not_in_order(db) else "", agent_line(db)) if x]
+    lines = ["📄 <b>All figures</b>"]
     lines += ["", state, "", "<b>Production</b>", f"• Next run: {e(upcoming)}"]
     try:
         nxt = next_topic(db)
@@ -1663,8 +1600,12 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     topics = db.list_all_topics()
     published = sum(1 for t in topics if t.get("times_published", 0) > 0)
     queued = intakes(db, [t for t in topics if t.get("status") == "queued"], wait=count_wait())
-    lines += ["", f"<b>Topics</b> · {queue_counts(queued)} · {published} published · {len(topics)} total"]
+    ready = COUNTING_POOLS if queued is None else (
+        f"{sum(x.ready for x in queued.values())} ready · {sum(not x.ready for x in queued.values())} waiting")
+    lines += ["", f"<b>Topics</b> · {ready} · {published} published · {len(topics)} total"]
 
+    beat = heartbeat_line(db, on_demand=next_run == ON_DEMAND)
+    lines += ["", health_line(db).replace(" · median", "\n⏱ median"), *([beat] if beat else [])]
     lines += ["", "<b>Budgets and voices this month</b>"]
     lines += [f"• {line.replace(' this month', '')}"
               for line in spend_lines(db) + quota_lines(voice_quota) + voice_gate_lines(db)]
@@ -2586,7 +2527,7 @@ def _episode_bookings(db: PipelineDatabase) -> List[Tuple[str, List[Dict[str, An
 
 def posting_panel(db: PipelineDatabase, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
     """🗓 Posting (src/posting_view.py): the episodes as a numbered list, each post on its own line."""
-    from .posting_view import posting_panel as panel
+    from .posting_page import panel
     return panel(db, page)
 
 
@@ -2920,203 +2861,10 @@ def run_mode_label(db: PipelineDatabase) -> str:
     return {"false": "📡 LIVE posting", "true": "🧪 dry run"}.get(recorded or "", "")
 
 
-def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = None, assets_dir: Path = ASSETS_DIR) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """What needs you first (reviews, proposals, problems), then the state of production."""
-    e = html.escape
-    paused = is_paused(db)
-    topics = db.list_all_topics()
-    queued = [t for t in topics if t.get("status") == "queued"]
-    states = intakes(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
-    holds = db.topic_holds()   # queued topics production will not pick now, and why
-    pending = reviews_waiting(db)
-    try:
-        from . import improve
-        waiting_proposals = [p for p in improve.proposals(db) if p["status"] == "ready"]
-    except Exception:
-        waiting_proposals = []
-    from . import accounts
-    account_problems = accounts.cached(db).get("problems") or []
-    next_t = None
-    try:
-        next_t = next_topic(db, assets_dir)
-    except Exception:
-        pass
-    next_serial = next((i for i, t in enumerate(topics, 1) if next_t and t["id"] == next_t["id"]), None)
-    # what Render now starts (item (3)); while a set ahead of it is counted, nothing yet (the screen says so)
-    offer, offer_counting = render_offer(db, assets_dir) if next_t else (None, False)
-    offer_serial = next((i for i, t in enumerate(topics, 1) if offer and t["id"] == offer["id"]), None)
-
-    needs = []
-    if pending:  # one run a line (two titles shared a line: 2026-10-25 overhaul)
-        needs.append(f"🎬 <b>{len(pending)} review{'s' if len(pending) != 1 else ''} waiting</b>\n"
-                     + "\n".join(f"  • {e(db.run_label(p['run_id']))}" for p in pending[:3])
-                     + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else ""))
-    if waiting_proposals:
-        needs.append(f"🧭 <b>{len(waiting_proposals)} improvement proposal(s)</b> — /improve")
-    if account_problems:
-        needs.append("⚠️ " + e(account_problems[0]))
-    from . import provider_status
-    needs += provider_status.dashboard_lines()  # a provider shut by a limit or cap, said here not only in the log
-    if low := low_queue(db, states, holds):   # rc92: said while there is still time to add ideas or pictures
-        needs.append("📋 " + low)
-    # a failed run's reason in its words (UI-01h): its item offers Re-render, not Edit
-    from .hold_advice import FAILED, for_surface
-    recent = db.list_recent_runs(limit=1)
-    active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
-    late = rerenderable(db) if not active else None
-    late = None if late and version_wait(db, late["run_id"]) else late   # its own item asks for it again
-    if late and not (recent and late["run_id"] == recent[0]["run_id"]):
-        # A run that failed after its video was made is waiting for a decision too, even when a later run
-        # (a cancelled scheduled one) is the latest: the panel said "Nothing needs you" above a Re-render
-        # button (2026-10-24).
-        reason = short_reason(for_surface(late.get("error") or "", FAILED), limit=1200)
-        what = {"rejected": "Rejected, can be made again",
-                "regenerate": "Sent back to Regenerate; its new version did not start",
-                "timed_out": "Stopped at its deadline, files kept"}.get(late.get("status"), "")
-        if not what:  # said as it stopped: before or after its video was made
-            what = "Failed after rendering" if late.get("master_video_path") else "Failed after its fact check"
-        # The run id in code, not italics: Telegram linked its digits as a phone number (2026-10-24).
-        needs.append(f"🔁 <b>{what}</b>\n  • {e(db.run_label(late['run_id']))}\n  <code>{e(late['run_id'])}</code>"
-                     + (f"\n<blockquote expandable>{e(reason)}</blockquote>" if reason else ""))
-    if recent and recent[0].get("status") in STOPPED:
-        # Which run, on one line; the whole reason folded underneath (it was cut off mid-sentence:
-        # operator, 2026-10-23).
-        reason = short_reason(for_surface(recent[0].get("error") or "", FAILED), limit=1200)
-        heading = "⏱ <b>Last run stopped at its deadline</b>" if recent[0]["status"] == "timed_out" else "❌ <b>Last run failed</b>"
-        needs.append(f"{heading}\n  • {e(db.run_label(recent[0]['run_id']))}\n  <code>{e(recent[0]['run_id'])}</code>"
-                     + (f"\n<blockquote expandable>{e(reason)}</blockquote>" if reason else ""))
-
-    from . import config
-    from .bot_identity import tag
-    try:
-        from .release_info import release_label
-        release = release_label()
-    except Exception:  # the dashboard never fails over a version label
-        release = None
-    # rc92: which bot this is, and whether it posts, is every card's first line (bot_identity.first_line); a bot of
-    # neither identity says so here, with its run mode
-    known = bool(tag(config.TELEGRAM_BOT_TOKEN))
-    mode = "" if known else run_mode_label(db)
-    lines = [" · ".join([DASHBOARD_HEADING] + ([] if known else ["IDENTITY UNVERIFIED"])
-                        + ([e(release)] if release else []) + ([f"<b>{mode}</b>"] if mode else [])), ""]
-    lines += [x for x in (today.line(db), agent_line(db)) if x] + [""]
-    # The clean chat (UI-01b): what needs you is the pinned notifications panel's (its condition items); the
-    # dashboard keeps the state of production, so the two never repeat each other. The decided review's receipt
-    # is an info item and 📜 History.
-    clean = config.TELEGRAM_CLEAN_CHAT
-    # A blank line between items: they ran together (operator, 2026-10-25).
-    if not clean:
-        lines += (["<b>Needs you</b>"] + [ln for item in needs for ln in (item, "")]) if needs else ["✅ <b>Nothing needs you right now.</b>", ""]
-    # One fact a line (the 2026-10-25 overhaul): the schedule, what is being made, the queue, the next slot.
-    lines.append("<b>Production</b>")
-    state, _ = schedule_state(db, next_run)   # QF-221: on demand, paused or active, as it is
-    lines.append(state.replace("paused", "<b>paused</b>")
-                 + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
-    if active:
-        lines.append(making_line(db, active))
-    lines.append(queue_line(states, holds))
-    if next_t:
-        lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
-        lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
-        if offer and (offer["id"] != next_t["id"] or offer_day(offer)):
-            # Render now names the first topic whose photos are ready
-            lines.append(offer_line(offer, offer_serial, assets_dir))
-        elif offer_counting and states is not None:   # (the queue line says it when the queued sets are counted)
-            lines.append(f"🖼 Render: {COUNTING_POOLS}")
-        elif not offer and not offer_counting and not active:
-            lines.append("🖼 " + no_offer_words(held_ready(db, queued, holds, assets_dir)))
-    booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
-    lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
-    lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
-    lines += ["", "<b>Last 7 days</b>", health_line(db).replace("Last 7 days · ", "").replace(" · median", "\n⏱ median")]
-    beat = heartbeat_line(db, on_demand=next_run == ON_DEMAND)
-    if beat:  # the daily heartbeat lives on the panel, not in its own message (operator, 2026-10-25)
-        lines.append(beat)
-    from .backup_health import dashboard_line
-    stale = dashboard_line()  # only while a backup or drill is overdue (QF-72); /status always has the line
-    if stale:
-        lines.append(stale)
-    digest, digest_error = (None, "") if clean else _digest_record(db)
-    if digest:
-        lines.append(f"📰 This week's digest is ready ({e(digest['label'])})")
-    elif digest_error:
-        lines.append(f"📰 {digest_error}")
-
-    waiting_reviews = len(pending)
-    row1 = []  # what waits for a decision; Reviews itself is counted on its own button below
-    if waiting_proposals and not clean:
-        row1.append({"text": f"🧭 Proposals ({len(waiting_proposals)})", "callback_data": "cimprove:"})
-    candidates = post_candidates(db, limit=1) if not (active or clean) else []
-    if candidates:  # a finished dry run can be posted for real from here (asked to confirm first)
-        # The run is named with what needs you, not squeezed into the button (operator, 2026-10-24).
-        candidate_line = f"🚀 <b>Post candidate</b>\n  • {e(db.run_label(candidates[0]['run_id']))}"
-        needs_index = lines.index("<b>Needs you</b>") + 1 if "<b>Needs you</b>" in lines else None
-        if needs_index is None:
-            lines[0:2] = [lines[0], "", "<b>Needs you</b>", candidate_line, ""]
-            lines.remove("✅ <b>Nothing needs you right now.</b>")
-        else:
-            lines[needs_index:needs_index] = [candidate_line, ""]
-        row1.append({"text": "🚀 Post for real", "callback_data": f"postreal:{db.run_key(candidates[0]['run_id'])}"})
-    if late and not clean:   # the clean chat: the late failure's item carries Re-render
-        # A run that failed after its video was made (the release gate, say) is made again in place. Not only
-        # the latest run: a cancelled scheduled run hid the button for the run that mattered (2026-10-24).
-        # rejected: regenerated with the reason given
-        verb = "Make again" if late.get("status") in ("rejected", "regenerate") else "Re-render"
-        # The run is named in Needs you above; the button is the verb (a name on it ran past 28 characters).
-        row1.append({"text": f"🔁 {verb}", "callback_data": f"rerender:{db.run_key(late['run_id'])}"})
-    if digest or digest_error:
-        row1.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
-    try:   # QF-215: the card check the week's count is about opens from here (a safety finding first)
-        from . import improve
-        focus = improve.card_check_focus(db, (datetime.now(UTC) - timedelta(days=7)).isoformat())
-    except Exception as exc:  # noqa: BLE001 - the dashboard is drawn without it
-        log.info("Card-check focus unavailable: %s", exc)
-        focus = None
-    if focus:
-        row1.append({"text": f"🔎 Card checks #{db.run_key(focus)}", "callback_data": f"chist:{db.run_key(focus)}"})
-    buttons = [row1] if row1 else []
-    # The button names the topic it starts by its number (QF-173): the first whose photos are ready (render_offer); an
-    # empty queue, or one without a ready set, has no Render
-    render_btn = ({"text": "⚡ Progress", "callback_data": "cprog:"} if active else
-                  offer_button(offer, offer_serial, "⚡ Render") if offer else None)
-    # One action per topic: when the offered topic is the one Re-render / Make again above is for, Render now
-    # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
-    same_topic = bool(late and offer and not active and late.get("topic_id") == offer.get("id"))
-    # The sections of the studio, two a row, in the order of a day's work (the 2026-10-25 overhaul): make,
-    # review and post, then the material, then the health of the whole. Ideas live under Queue, Covers and
-    # uploads under Pictures, accounts, jobs, alerts and the digest under Status.
-    from .telegram_ui import counted
-    reviews_btn = {"text": "🎬 Reviews", "callback_data": "creviews:"}
-    if waiting_reviews:   # rc93: the newest opens in one tap, and it is the one this was drawn for
-        reviews_btn = {"text": "🎬 Open the review (1)" if waiting_reviews == 1 else
-                       f"🎬 Open the newest ({waiting_reviews})",
-                       "callback_data": f"rvshow:{db.run_key(review_order.reviews(db)[0].run_id)}"}
-    if waiting_reviews:  # what needs you leads: Reviews heads the first row while any wait
-        row1.insert(0, reviews_btn)
-        buttons = [row1]
-    sections = ([] if same_topic or render_btn is None else [render_btn]) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
-    sections += [] if waiting_reviews else [reviews_btn]
-    sections += [{"text": counted("🗓 Posting", len({p["run_id"] for p in booked})), "callback_data": "cposts:"},
-                 {"text": "🖼 Pictures", "callback_data": "cimages:"}, {"text": "🎵 Music", "callback_data": "cmusic:"},
-                 {"text": "📊 Status", "callback_data": "cstat:"}]
-    buttons += [sections[i:i + 2] for i in range(0, len(sections), 2)]
-    # rc92: Pause beside Help, never alone in a row
-    buttons.append([{"text": "▶️ Resume" if paused else "⏸ Pause", "callback_data": "cresume:" if paused else "cpause:"},
-                    {"text": "❓ Help", "callback_data": "chelp:Everyday"}])
-    return "\n".join(lines), buttons
-
-
-def still_to_post(booked: List[Dict[str, Any]]) -> str:
-    """'still to post: 1 Reel, 2 carousels, from 3 episodes': what waits, by kind, at any time."""
-    if not booked:
-        return "nothing waiting to post"
-    names = {"reel": ("Reel", "Reels"), "carousel": ("carousel", "carousels")}
-    counts: Dict[str, int] = {}
-    for p in booked:
-        counts[p["kind"]] = counts.get(p["kind"], 0) + 1
-    parts = [f"{n} {names.get(k, (k, k + 's'))[n != 1]}" for k, n in sorted(counts.items(), key=lambda x: list(names).index(x[0]) if x[0] in names else 9)]
-    episodes = len({p["run_id"] for p in booked})
-    return "still to post: " + ", ".join(parts) + f", from {episodes} episode{'s' if episodes != 1 else ''}"
+def dashboard_text_and_buttons(db: PipelineDatabase, next_run: str | None = None, assets_dir: Path = ASSETS_DIR
+                               ) -> tuple[str, list[list[dict[str, str]]]]:
+    """🏛️ Home (src/home_page.py)."""
+    return home_page.home(db, assets_dir)
 
 
 # A run in one of these is still going or still waits for someone; any other last run is over
@@ -3169,17 +2917,15 @@ def stale_words(db: PipelineDatabase, topic_id: str, status: str) -> str:
     return STALE_WORDS.get(status, "its last run is over")
 
 
-def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
-    """'next free Reel slot Wed 28 Oct 17:00 MDT · still to post: 3 carousels, from 3 episodes'. The slot is the
-    first one with no Reel in it; what waits is counted apart, by kind: "next Reel slot ... 3 episode(s) booked"
-    read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
+def next_free_reel(db: PipelineDatabase) -> datetime | None:
+    """The first Reel time nothing is booked for, or None when it cannot be told (an unreadable booking, a setting)."""
     from . import cadence, post_schedule
     try:
-        taken = cadence.taken(db, booked)
-        slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
-    except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
-        return still_to_post(booked)
-    return f"next free Reel slot {slot} · {still_to_post(booked)}"
+        booked = db.list_scheduled_posts(("pending", "waiting", "posting"))
+        return post_schedule.next_reel_slot(datetime.now(UTC), cadence.taken(db, booked))
+    except Exception as e:  # noqa: BLE001 - the page is drawn without it
+        log.warning("The next free Reel time is not known: %s", e)
+        return None
 
 
 HEARTBEAT_KEY = "heartbeat_at"
@@ -3318,20 +3064,18 @@ def record_weekly_digest(db: PipelineDatabase, text: str) -> None:
     db.set_setting(DIGEST_KEY, json.dumps({"text": text, "at": now, "label": show(now, "%a %d %b")}))
 
 
-STARTED_MARKS = ("🟢 Daemon started", "🟢 Bot started")   # the startup card's own line (startup_dashboard_card)
+STARTED_MARKS = (home_page.STARTED,)   # the startup card's own line (startup_dashboard_card)
 
 
-def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: Optional[str] = None,
-                           timezone_str: Optional[str] = None, assets_dir: Path = ASSETS_DIR) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """Keep the dashboard heading, with startup state in its body."""
+def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: str | None = None,
+                           timezone_str: str | None = None, assets_dir: Path = ASSETS_DIR
+                           ) -> tuple[str, list[list[dict[str, str]]]]:
+    """Home as it stands after a start: its first block, then when it started and when the daily run is."""
     from .local_time import zone_label   # the operator's zone by its label (TIMEZONE_LABEL), another by its name
     zone = zone_label() if timezone_str and timezone_str == config.TIMEZONE else (timezone_str or "UTC")
-    started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(zone)}"
-               if mode == "daemon" else f"{STARTED_MARKS[1]} (commands and reviews; no scheduled runs)")
-    # QF-221: the bot alone has no scheduler, so its card says "On demand", never "Schedule active"
-    text, buttons = dashboard_text_and_buttons(db, None if mode == "daemon" else ON_DEMAND, assets_dir=assets_dir)
+    text, buttons = dashboard_text_and_buttons(db, assets_dir=assets_dir)
     heading, _, body = text.partition("\n\n")
-    return heading + "\n\n" + started + "\n\n" + body, buttons
+    return f"{heading}\n\n{home_page.started_line(mode, time_str or '09:00', zone)}\n\n{body}", buttons
 
 
 RUN_STARTING_KEY = "run_starting"  # the topic a queue Render just started, until its worker marks it
@@ -3499,8 +3243,8 @@ def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]
     note = ""
     if word.lower() == "clear":
         ids = notes.dismiss_all_info(db)
-        note = (f"✅ {len(ids)} info dismissed from the panel. Undo there for {notes.UNDO_SECONDS} s, or restore "
-                "them below." if ids else "There was no info to dismiss.")
+        note = (f"✅ {len(ids)} cleared from the pinned card. Undo there for {notes.UNDO_SECONDS} s, or restore "
+                "them below." if ids else "There was nothing to clear.")
     elif word.lower() == "restore" and rest.strip().isdigit():
         note = {notes.RESTORED: "↩️ Back in the panel.",   # QF-200: what happened, never a restore that did not
                 notes.PANEL_FULL: "The panel is full of items that need you, so this one stays here, out of the panel.",
@@ -3610,180 +3354,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                 (record.get("topic"), since)).fetchone()
         return None if made else record.get("topic")
 
-    def render_queue_text_and_buttons(show_all: bool = False, page: int = 0,
-                                      starting: Optional[str] = None) -> Tuple[str, List[Dict[str, str]]]:
-        busy = busy_topic(starting)
-        holds = db.topic_holds()   # what production will not pick now, and why (the ranking's own reading)
-        # rc92: which topics are in the queue, and what each other one waits for (None while the sets are counted)
-        states = intakes(db, [t for t in db.list_all_topics() if t.get("status") == "queued"], wait=count_wait(),
-                         assets_dir=assets_dir)
-
-        def _waits(topic_id: str) -> bool:
-            return bool(states and topic_id in states and not states[topic_id].ready)
-
-        def _readiness(topic_id: str) -> str:
-            if topic_id == busy:
-                return "🔄 In production"
-            if topic_id in holds:   # never "Ready to render" for a topic production will not pick (r5, 2026-12-19)
-                photos = _photos(topic_id)
-                return f"⏸ {holds[topic_id]}" + ("" if photos.startswith("🟢") else f" · {photos}")
-            return _photos(topic_id)
-
-        def _photos(topic_id: str) -> str:
-            if _waits(topic_id) and states:
-                return "⏳ " + states[topic_id].why
-            backed = states[topic_id].authority if states and topic_id in states else ""
-            return _set_label(topic_id) + (f" · {backed}" if backed else "")
-
-        def _set_label(topic_id: str) -> str:
-            try:
-                td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
-                if td.exists():
-                    cr = load_credits(td)
-                    imgs = cr.get("images", [])
-                    # The video's own count (image_review.readiness, 2026-10-28), not every photo in the set.
-                    r = readiness(imgs, bool(cr.get("reviewed")))
-                    doc = documentary_photos(topic_id, imgs)
-                    doc = f" · {doc}" if doc else ""
-                    if r["ready"]:
-                        return "🟢 Ready to render" + doc
-                    if r["pending"]:
-                        return f"🟢 Ready to render · {r['unchecked']} photos get their check first" + doc
-                    held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
-                    if cr.get("reviewed") or r["rights_short"]:
-                        from .image_review import needs_text
-                        return (f"🟠 {needs_text(r['usable']).capitalize()}"
-                                + (f" · {held} held back for rights" if held else ""))
-                    elif imgs:
-                        return "🟡 Needs image review"
-            except Exception:
-                pass
-            return "🔵 Script Ready"
-
-        topics = db.list_all_topics()
-        queued = [t for t in topics if t.get("status") == "queued"]
-        stale = stale_topics(db)
-        from .db import RESTORABLE_STATUSES   # one list with the empty-queue reason's count (QF-194 round 2)
-        requeueable = [t for t in topics if t.get("status") in RESTORABLE_STATUSES or t["id"] in stale]
-        next_t = None
-        try:
-            next_t = next_topic(db, assets_dir)
-        except Exception:
-            pass
-        topic_serial = {t["id"]: i for i, t in enumerate(topics, 1)}
-        day = anniversaries.today()
-
-        def _anniversary(topic: dict[str, Any]) -> str:   # the anniversary calendar's line, under the readiness
-            line = anniversaries.card_line(topic, day)
-            return f"\n    {line}" if line else ""
-
-        lines = ["📋 <b>Queue</b> · " + (queue_counts(states) if states is not None else
-                                          f"{len(queued)} topics · {COUNTING_POOLS}"), ""]
-        limit = max(5, len(queued)) if show_all else 5  # /queue all: every topic on one page
-        page = max(0, min(page, max(0, (len(queued)-2)//limit)))
-        lines[0] += f" · page {page+1} of {max(1, (max(0,len(queued)-1)+limit-1)//limit)}"
-
-        buttons = []
-        if next_t and (next_t.get("status") == "queued" or next_t["id"] == busy):
-            sn = topic_serial.get(next_t['id'], 1)
-            p_badge = " [🚀 Priority #1]" if next_t.get("priority", 0) > 0 else ""
-            r_badge = _readiness(next_t['id'])
-            lines.append(f"🎯 <b>Next:</b> {sn}. {html.escape(next_t['title'])}{p_badge}\n    <b>{r_badge}</b>"
-                         f"{_anniversary(next_t)}\n")
-            if busy:  # Telegram has no disabled button: it says what is happening and opens the progress instead
-                buttons.append({"text": f"⏳ Rendering #{topic_serial.get(busy, sn)} · progress", "callback_data": "cprog:"})
-            else:   # as on the dashboard: the first topic whose photos are ready (render_offer), by its number
-                offer, offer_counting = render_offer(db, assets_dir)
-                if offer:
-                    buttons.append(offer_button(offer, topic_serial.get(offer["id"], sn), "⚡ Render"))
-                    if offer["id"] != next_t["id"] or offer_day(offer):
-                        lines.append(offer_line(offer, topic_serial.get(offer["id"]), assets_dir) + "\n")
-                elif offer_counting:   # Refresh shows the Render once the sets are counted
-                    lines.append(f"🖼 <i>Render: {COUNTING_POOLS}</i>\n")
-                else:
-                    # the labels' own reading of the held sets, so the line and the labels agree
-                    held_n = sum(t["id"] in holds and _photos(t["id"]).startswith("🟢") for t in queued)
-                    lines.append(f"🖼 <i>{no_offer_words(held_n)}</i>\n")
-            remaining = sorted((t for t in queued if t["id"] != next_t["id"]), key=lambda t: _waits(t["id"]))
-            if remaining:
-                n_waiting = sum(_waits(t["id"]) for t in queued)
-                heading = None
-                for t in remaining[page*limit:(page+1)*limit]:
-                    under = (f"<b>Waiting</b> · {n_waiting}" if _waits(t["id"]) else
-                             f"<b>In the queue</b> · {len(queued) - n_waiting}")
-                    if under != heading:   # each page says which part of the list it shows
-                        lines.append(("\n" if heading else "") + under)
-                        heading = under
-                    s = topic_serial.get(t['id'], '')
-                    p_badge = " [🚀 Priority]" if t.get("priority", 0) > 0 else ""
-                    rb = _readiness(t['id'])
-                    lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>{_anniversary(t)}")
-                if len(remaining) > limit:
-                    lines.append(f"  <i>{len(remaining)} other topics · use the page buttons below</i>")
-            # Bump and Drop act on topics production would pick, in its order (batch 2026-12-09: the first queued
-            # topic by number was offered during a render, a topic its review wait or an outage held, and one
-            # already next after the render, where Bump changes nothing)
-            try:
-                rank = {t["id"]: i for i, t in enumerate(topic_intake.in_order(db.ranked_topics(), states or {}))}
-            except Exception:
-                rank = {}
-            in_line = sorted((t for t in remaining if t["id"] in rank), key=lambda t: rank[t["id"]])
-            made = next_t["id"] == busy   # the topic being made is "next": the first in line comes after it
-            bump = in_line[1] if made and len(in_line) > 1 else None if made else in_line[0] if in_line else None
-            if bump:
-                buttons.append({"text": f"⬆ Bump #{topic_serial.get(bump['id'], 2)}", "callback_data": f"qbump:{topic_ref(bump['id'])}"})
-            if not made:  # never drop the topic being made
-                buttons.append({"text": f"🗑 Drop #{sn}", "callback_data": f"qdrop:{topic_ref(next_t['id'])}"})
-            elif in_line:  # while it is made, Drop pairs with Bump on the topic after it (Bump alone was offered)
-                after = in_line[0]
-                buttons.append({"text": f"🗑 Drop #{topic_serial.get(after['id'], 2)}", "callback_data": f"qdrop:{topic_ref(after['id'])}"})
-        elif queued:
-            for t in queued[page*limit:(page+1)*limit]:
-                s = topic_serial.get(t['id'], '')
-                rb = _readiness(t['id'])
-                lines.append(f"  {s}. {html.escape(t['title'])}\n    <i>{rb}</i>{_anniversary(t)}")
-            if len(queued) > limit + 1:
-                lines.append(f"  <i>…and {len(queued) - (limit + 1)} more · <code>/queue all</code></i>")
-        else:
-            lines.append("  <i>The queue is empty. Add one with <code>/add Title</code> or research ideas with <code>/ideas research</code>.</i>")
-
-        # Several episodes back to back (/produce N, operator 2026-10-24) from the panel too: the sizes offered
-        # never exceed what is queued; a running batch says how many more will follow. Typed, not tapped: the
-        # Produce 3/5/7 buttons bloated the queue (operator, 2026-10-25).
-        if produce_batch is not None and len(queued) >= 2:
-            end_expired_batch(db)   # rc84 item 7: an expired batch's count is never shown as in progress
-            left = batch_remaining(db)
-            if busy and left > 0:
-                lines.append(f"\n🎬 <b>Batch in progress</b> · {left} more episode(s) start after this one, each after your review decision.")
-            elif not busy:
-                lines.append("\n<b>Several back to back:</b> send <code>/produce N</code> (1–14). "
-                             "Each episode comes to you for review; the next starts after your decision.")
-
-        if requeueable:
-            lines.append(f"\n<b>Can be restored</b> · {len(requeueable)}")
-            for t in (requeueable if show_all else requeueable[:5]):
-                s = topic_serial.get(t['id'], '')
-                st = t.get("status", "")
-                said = stale_words(db, t["id"], stale[t["id"]]) if t["id"] in stale else STATUS_WORDS.get(st, st)
-                lines.append(f"  {s}. {html.escape(t['title'])} · {html.escape(said)}")
-            if len(requeueable) > 5 and not show_all:
-                lines.append(f"  <i>…and {len(requeueable) - 5} more · <code>/queue all</code></i>")
-            example = topic_serial.get(requeueable[0]["id"], 1)
-            lines.append(f"\nRestore one with its number: <code>/queue requeue {example}</code>")
-
-        pages = max(1, (max(0, len(queued) - 1) + limit - 1) // limit)
-        # Rows, not a flat list: Render beside Refresh, Bump beside Drop, every page button on one row.
-        render = [b for b in buttons if b["callback_data"].startswith(("qrender:", "cprog:"))]
-        changes = [b for b in buttons if b["callback_data"].startswith(("qbump:", "qdrop:"))]
-        rows = [render + [{"text": "🔄 Refresh", "callback_data": "qrefresh:"}]]
-        from . import config as app_config
-        # the same topic as a Reel plus the 16:9 documentary (paused while rebuilt)
-        if render and not busy and app_config.documentary_enabled():
-            rows.append([{"text": "🎬 Reel + 16:9 documentary", "callback_data": "qdoc:" + render[0]["callback_data"].partition(":")[2]}])
-        if changes:
-            rows.append(changes)
-        # New topics are found from the queue: Ideas sits under the pages, above the way home.
-        return "\n".join(lines), rows + pager("qpage:", page, pages) + [[{"text": "💡 Ideas", "callback_data": "cideas:"}], [HOME]]
+    def render_queue_text_and_buttons(show_all: bool = False, page: int = 0, starting: str | None = None, said: str = ""
+                                      ) -> tuple[str, list[list[dict[str, str]]]]:
+        from . import queue_page
+        return queue_page.page(db, assets_dir, busy_topic(starting), page, show_all, said)
 
     """run_actions: button actions on a run, e.g. {"pubok": fn(run_id) -> reply, "pubno": ..., "resend": ...}."""
     def set_title(topic_dir: Path) -> str:
@@ -4180,63 +3754,34 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 from .notifications import Outcome
                 return Outcome(said, done=bool(started)), q_buttons
             return said, q_buttons
-        if command in ("qbump", "qdrop"):
-            from .telegram_images import topic_id_of
-            args = topic_id_of(db, args)   # the button's compact token (TG-G4 integration N1)
-        if command == "qbump":
-            if not db.bump_topic(args):
-                return "Queue changed; this item cannot be bumped.", [[HOME]]
-            q_text, q_buttons = render_queue_text_and_buttons()
-            waits = intake_note(db, args, assets_dir)
-            return ("🚀 Bumped: the next run takes it first." + (f"\n{waits}" if waits else "") + f"\n\n{q_text}",
-                    q_buttons)
-        if command == "qdrop":
-            t_obj = db.get_topic_by_id(args)
-            if not db.archive_topics([args], f"Drop of {t_obj['title'] if t_obj else args}"):
-                return "Queue changed; this item cannot be dropped.", [[HOME]]
-            q_text, q_buttons = render_queue_text_and_buttons()
-            return f"🗑 Dropped topic from queue (<code>/queue undo</code> restores it).\n\n{q_text}", q_buttons
+        if command in ("qbump", "qdrop", "pickbump", "pickdrop"):   # rc92's, for a topic it picked itself: nothing is done
+            from . import queue_page
+            old = "That button is old. Nothing was changed."
+            if command in ("qbump", "qdrop"):
+                return queue_page.topic_page(db, assets_dir, args, busy_topic(), old)
+            return render_queue_text_and_buttons(said=old)
+        if command in ("v2.topic", "v2.front", "v2.out", "v2.back", "v2.aside"):   # rc93: a topic's own page
+            from . import queue_page
+            if command == "v2.topic":
+                return queue_page.topic_page(db, assets_dir, args, busy_topic())
+            if command == "v2.aside":
+                return queue_page.aside_page(db, int(args) if args.isdigit() else 0)
+            return queue_page.act(db, assets_dir, command, args, busy_topic())
+        if command == "v2.make":   # as a typed /render of that topic: it goes to the front once it has started
+            return handle("qrender", "#" + args)
         if command in ("qrefresh", "qpage"):
             return render_queue_text_and_buttons(page=int(args) if args.isdigit() else 0)
-        if command in ("pickbump", "pickdrop"):
-            # One paged topic picker for bump and drop: full numbered titles in the message (they wrap),
-            # number buttons, the shared pager, back to the queue.
-            verb = "bump" if command == "pickbump" else "drop"
-            topics = db.list_all_topics()
-            serial = {t["id"]: i for i, t in enumerate(topics, 1)}
-            # Bump leaves out the topic already next (by rank, not the first in the bank: it dropped #7 and
-            # offered #28, already next: review, 2026-10-25)
-            nxt = _next_topic_or_none(db, assets_dir) if verb == "bump" else None
-            queued = [t for t in topics if t.get("status") == "queued" and not (nxt and t["id"] == nxt["id"])]
-            if not queued:
-                return "📋 Nothing in the queue to " + verb + ".", [[{"text": "← Queue", "callback_data": "qrefresh:"}], [HOME]]
-            pages = -(-len(queued) // 8)
-            page = min(int(args) if args.isdigit() else 0, pages - 1)
-            shown = queued[page * 8:page * 8 + 8]
-            title = ("⬆ <b>Bump a topic to the front of the queue</b>" if verb == "bump" else
-                     "🗑 <b>Drop a topic from the queue</b> (<code>/queue undo</code> restores it)")
-            text = title + (f" · page {page + 1} of {pages}" if pages > 1 else "") + "\n\n" + "\n".join(
-                f"<b>{serial[t['id']]}.</b> {html.escape(t['title'])}" for t in shown)
-            numbers = [{"text": str(serial[t["id"]]), "callback_data": f"q{verb}:{topic_ref(t['id'])}"} for t in shown]
-            return text, ([row for row in (numbers[:4], numbers[4:]) if row] + pager(command + ":", page, pages)
-                          + [[{"text": "← Queue", "callback_data": "qrefresh:"}], [HOME]])
         if command in ("bump", "drop_topic", "requeue") and len(topic_refs(args)) > 1:
             return queue_batch(command, topic_refs(args))
         if command == "bump":
             ref = args.strip()
             if not ref:
-                queued = [t for t in db.list_all_topics() if t.get("status") == "queued"]
-                if len(queued) > 1:
-                    text, buttons = handle("pickbump", "0")
-                    if send_message:
-                        send_message(text, buttons)
-                        return ""
-                    return text, buttons
-                return (
-                    "⬆ <b>Bump a topic</b>\n\nTap to copy &amp; edit: <code>/queue bump 2</code>\n\n"
-                    "<i>Usage: <code>/queue bump &lt;number or topic_id&gt;</code>\n"
-                    "Tip: Tap the code box above to copy instantly to input box.</i>"
-                )
+                text, buttons = render_queue_text_and_buttons(said="Tap a topic's number, then Move to the front. "
+                                                              "Or send <code>/queue bump 4</code>.")
+                if send_message:
+                    send_message(text, buttons)
+                    return ""
+                return text, buttons
             topics = db.list_all_topics()
             match = None
             if ref.isdigit():
@@ -4256,7 +3801,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "drop_topic":
             ref = args.strip()
             if not ref:
-                return handle("pickdrop", "0")
+                return render_queue_text_and_buttons(said="Tap a topic's number, then Take it out. "
+                                                     "Or send <code>/queue drop 4</code>.")
             topics = db.list_all_topics()
             match = None
             if ref.isdigit():
@@ -4543,49 +4089,26 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return (f"ℹ️ This progress card is no longer current: {html.escape(db.run_label(run['run_id']) if run else 'the run')} "
                         f"{html.escape(said)}.{note}", [[HOME]])
             if not active_prog:
-                return ("⏸ <b>Nothing is being made right now</b>\n\nStart the next topic from the queue, or check "
-                        "the last run in Full status.",
-                        [[{"text": "📋 Queue", "callback_data": "qrefresh:"}, {"text": "📊 Full status", "callback_data": "cstat:"}], [HOME]])
+                return ("⏳ <b>Nothing is being made right now</b>",
+                        [[{"text": "📋 Queue", "callback_data": "qrefresh:"}, {"text": "📊 Status", "callback_data": "cstat:"}], [HOME]])
             step = active_prog.get("step", 1)
             total_steps = active_prog.get("total_steps", 5)
             topic_title = active_prog.get("topic_title", "Unknown Topic")
             run_id = active_prog.get("run_id", "active_run")
             details = active_prog.get("details", "")
-            mode = db.get_setting("run_mode:" + run_id)
-            mode_text = "🧪 Dry run · publishing/scheduling skipped · generation may incur API costs" if mode == "dry_run" else "🔴 Live production" if mode == "live" else "⚠️ Run mode not recorded"
             worker_state = active_prog.get("worker_state", "unverified")
             if worker_state != "running":
-                note = "The worker has exited or its PID was reused." if worker_state == "interrupted" else "Worker ownership is not recorded or cannot be verified."
-                updated = show_time(active_prog.get("updated_at"), "%d %b %H:%M %Z") if active_prog.get("updated_at") else "unknown"
-                return (f"⚠️ <b>Last recorded progress — {worker_state}</b>\n\n{html.escape(note)}\n"
-                        f"{html.escape(topic_title)} · step {step}/{total_steps}\n"
-                        f"Last update: {html.escape(updated)}\n"
-                        "This is not confirmation of an active run. Check Jobs before starting another.",
+                updated = (f"Its last word came {show_time(active_prog['updated_at'], '%a %H:%M %Z')}. "
+                           if active_prog.get("updated_at") else "")
+                return (f"⚠️ <b>{html.escape(topic_title)}: nobody answers for this run</b>\n\n{html.escape(updated)}It was at "
+                        f"step {step} of {total_steps}. The bot clears a run that has ended by itself, within 10 minutes. "
+                        "Look at Jobs before you start another.",
                         [[{"text": "🧰 Jobs", "callback_data": "jobs:"}], [HOME]])
 
-            from .telegram_bot import PROGRESS_STEPS as milestones
-            lines = [
-                mode_text,
-                f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started "
-                + (show_time(active_prog.get('start_time'), '%H:%M %Z') if active_prog.get('start_time')
-                   else 'earlier'),
-                "",
-            ]
-            from .telegram_bot import progress_estimate, step_running_note
-            bar, pct, eta, elapsed_sec, step_elapsed = progress_estimate(db, active_prog, step, total_steps)
-            for idx, m in enumerate(milestones, start=1):
-                if idx < step:
-                    lines.append(f"✅ <b>Step {idx}/{total_steps}:</b> {m}")
-                elif idx == step:
-                    detail_str = f" <i>({html.escape(details)})</i>" if details else ""
-                    lines.append(f"🔄 <b>Step {idx}/{total_steps}:</b> {m}...{detail_str}{step_running_note(step_elapsed)}")
-                else:
-                    lines.append(f"◽ <b>Step {idx}/{total_steps}:</b> {m}")
-
-            lines.append(f"\nProgress: <code>[{bar}] {pct}%</code>")
-            lines.append(f"⏱ <b>Elapsed:</b> {elapsed_sec // 60:02d}:{elapsed_sec % 60:02d} · <b>Time left:</b> {eta}")
-            lines.append(f"Last stage update: {show_time(active_prog.get('updated_at'), '%H:%M:%S %Z') if active_prog.get('updated_at') else 'unknown'}")
-            return "\n".join(lines)
+            from . import progress_page
+            return (progress_page.text(db, run_id, topic_title, active_prog, step, total_steps, details)
+                    + (f"\n<i>Last word from it: {show_time(active_prog['updated_at'], '%H:%M %Z')}</i>"
+                       if active_prog.get("updated_at") else ""))
         if command in ("ideas", "cideas"):
             from . import free_llm
             text = ("💡 <b>Ideas</b>\n\nResearch new ones, browse UNESCO marvels, or decide on ideas "
@@ -4718,15 +4241,18 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             offer = None if is_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
             number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
             # rc92: the way out stands beside the fault
-            way_out = ([{"text": "▶️ Resume", "callback_data": "cresume:"}] if is_paused(db) else
-                       [offer_button(offer, number, "🎬 Make")]
-                       if offer and number and not db.get_active_progress() else [])
-            return status_text(db, next_run(), voice_quota()), ([way_out] if way_out else []) + [
-                [{"text": "📈 Audience", "callback_data": "canalytics:"}, {"text": "🔗 Accounts", "callback_data": "caccounts:"}],
-                [{"text": "🗒️ What happened", "callback_data": "cnotices:"} if config.TELEGRAM_CLEAN_CHAT
-                 else {"text": "🔔 Alerts", "callback_data": "calerts:"}, {"text": "🛡 Activity", "callback_data": "caudit:"}],
-                [{"text": "🧭 Improvements", "callback_data": "cimprove:"}, {"text": "📰 Digest", "callback_data": "cdigest:"}],
-                [{"text": "🧰 Jobs", "callback_data": "jobs:"}], [HOME]]
+            way_out = ({"text": "▶️ Resume", "callback_data": "cresume:"} if is_paused(db) else
+                       offer_button(offer, number, "🎬 Make")
+                       if offer and number and not db.get_active_progress() else None)
+            from . import status_page
+            return status_page.text(db, voice_quota()), status_page.buttons(db, way_out) + [[HOME]]
+        if command == "v2.figures":
+            from . import status_page
+            return status_text(db, next_run(), voice_quota()), status_page.figures_buttons(db) + [[HOME]]
+        if command == "v2.storage":
+            from . import storage
+            text, buttons = storage.screen(db)
+            return text, buttons + [[HOME]]
         if command in ("analytics", "canalytics"):  # the dashboard; typed subcommands open its other screens
             if args.replace(":", " ").lower().split()[:1] in (["chart"], ["graph"]):  # /analytics chart (2026-10-29)
                 return handle("cachart", "")
@@ -4872,7 +4398,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "cpause":
             handle("pause", "")
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
-            return f"⏸ <b>Paused</b>: no scheduled runs or posts until you resume.\n\n{dash_text}", dash_buttons
+            return dash_text, dash_buttons   # its first lines say that all is paused
         if command == "cresume":
             handle("resume", "")
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
@@ -5067,9 +4593,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("posts", "cposts"):
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             page = int(args) if args.strip().isdigit() else 0
-            text, buttons = posting_panel(db, page)
-            from .posting_view import posting_pages
-            pages = posting_pages(db)
+            from . import posting_page
+            text, buttons = posting_page.panel(db, page)
+            pages = posting_page.pages(db)
             if page >= pages:   # rc86 A9: a page past the end is said; the last page is what is shown
                 text = (f"<i>That page does not exist: Posting has {pages} page{'s' if pages != 1 else ''}. "
                         f"This is the last one.</i>\n\n{text}")
@@ -5369,8 +4895,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 from .notifications import Outcome
                 return Outcome("Updates can only be applied while the daemon is running.", done=False)
             return apply_updates()
-        if command == "status":
-            return status_text(db, next_run(), voice_quota())
         if command == "next":
             t = next_topic(db, assets_dir)
             serial = {x["id"]: i for i, x in enumerate(db.list_all_topics(), 1)}.get(t["id"], 1)

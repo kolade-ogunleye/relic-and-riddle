@@ -161,7 +161,7 @@ def _offered(rows):
     return [b["text"] for b in _buttons(rows)]
 
 
-PROBABLY = ["▶️ Open YouTube Studio", "✅ It's on YouTube", "🔎 Check again", "← Episode", "🏠 Dashboard"]
+PROBABLY = ["▶️ Open YouTube Studio", "✅ It's on YouTube", "🔎 Check again", "← Episode", "🏠 Home"]
 
 
 def test_a_history_item_without_a_youtube_link_is_not_taken_as_proof(db, short, monkeypatch, tmp_path):
@@ -220,7 +220,7 @@ def test_a_retry_that_has_not_succeeded_yet_is_in_flight(db, short, monkeypatch,
     assert ("status", "up-retry-5") in api.gets or retry_status is None
     if in_flight:
         assert "still uploading or retrying" in text and _offered(rows) == ["🔎 Check again", "← Episode",
-                                                                            "🏠 Dashboard"]
+                                                                            "🏠 Home"]
         assert "Nothing was sent" in coord.repost_youtube_short(RUN) and api.posts == []
     else:
         assert "📤 Not there, post it" in _offered(rows)
@@ -248,7 +248,7 @@ def test_history_empty_offers_studio_and_the_two_answers(db, short, monkeypatch,
     assert studio["url"].startswith("https://studio.youtube.com/")
     labels = [b["text"] for b in buttons]
     assert "✅ It's on YouTube" in labels and "📤 Not there, post it" in labels
-    assert all(len(label) <= 28 for label in labels) and labels.count("🏠 Dashboard") == 1
+    assert all(len(label) <= 28 for label in labels) and labels.count("🏠 Home") == 1
     assert f"[Short {db.run_key(RUN)}]" in text   # a reply with the link finds the Short
     assert [s for s, _ in _shorts(db)] == ["unknown"] and api.posts == []
 

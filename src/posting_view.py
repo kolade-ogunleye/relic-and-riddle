@@ -3,7 +3,7 @@ src/posting_view.py
 ===================
 The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on
 its own line; one episode's posts in plain words, with confirmations before anything is posted or cancelled; and
-🗓 Slots, the coming week's posting slots with what is booked in each and which are free, including the slot each
+🗓 The week, the coming week's posting slots with what is booked in each and which are free, including the slot each
 waiting carousel will actually take (one posts in a carousel slot: the one whose deadline is earliest).
 """
 import html
@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import post_schedule
-from .control import (HOME, LIST_PAGE, POST_ICON, POST_NAME, _episode_bookings, _post_links, _when, clip_words,
-                      is_paused, number_buttons, pager)
+from .control import (POST_ICON, POST_NAME, _episode_bookings, _post_links, _when, clip_words, is_paused)
 from .hold_advice import BOOKED, for_surface
 from .notifications import QUOTE_LIMIT
 
@@ -136,6 +135,8 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
         return "expired: " + why_words(why, past=True)
     if p["kind"] == "story" and p["status"] == "unknown":   # gone from both platforms after a day: nothing to check
         return "not known whether it posted"
+    if p["status"] == "unknown" and (p.get("detail") or {}).get("failed"):
+        return "went out in part"
     if p["status"] != "cancelled":
         return words
     reason = str((p.get("detail") or {}).get("reason") or "")
@@ -628,60 +629,6 @@ def spacing_buttons(post: dict[str, Any], wait: dict[str, Any] | None = None) ->
     return [row]
 
 
-def _post_line(db, p: Dict[str, Any], plan: Dict[int, datetime], outlook: dict[str, Any] | None = None) -> str:
-    name, icon = POST_NAME.get(p["kind"], p["kind"]), KIND_ICON.get(p["kind"], "•")
-    if p["status"] == "pending":
-        return f"{icon} {name} {POST_ICON['pending']} {html.escape(_when(p.get('due_at')))}"
-    if p["status"] == "waiting":
-        slot = plan.get(p["id"])
-        wait = spacing_wait(db, p, outlook=outlook)
-        if wait:   # QF-73: the wait and its reason, never a slot it will not take
-            return (f"{icon} {name} {POST_ICON['waiting']} <i>{html.escape(spacing_words(wait, slot))}</i>"
-                    + _reach(p, slot))
-        return f"{icon} {name} {POST_ICON['waiting']} " + (
-            html.escape(_when(slot.isoformat())) + _reach(p, slot) if slot else f"<i>{AFTER_REEL}</i>")
-    return f"{icon} {name} {POST_ICON.get(p['status'], '•')} {html.escape(status_words(db, p))}" + _reach(p)
-
-
-def posting_pages(db) -> int:
-    """How many pages 🗓 Posting has (posting_panel's own count)."""
-    return max(1, (len(_episode_bookings(db)) + LIST_PAGE - 1) // LIST_PAGE)
-
-
-def posting_panel(db, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """🗓 Posting: a numbered list of the episodes, each post on its own line; a number opens one."""
-    from .control import next_slot_line
-    episodes = _episode_bookings(db)
-    pages = posting_pages(db)
-    page = max(0, min(page, pages - 1))
-    shown = episodes[page * LIST_PAGE:(page + 1) * LIST_PAGE]
-    booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # as the dashboard counts it (QF-69b)
-    lines = ["🗓 <b>Posting</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
-             html.escape(_first_upper(next_slot_line(db, booked)))]
-    if is_paused(db):
-        lines.append(PAUSED_LINE)
-    outlook = carousel_outlook(db)   # QF-73: one plan for every line and its warnings
-    plan = outlook["plan"]
-    if load_line(outlook):
-        lines.append(load_line(outlook))
-    if not episodes:
-        lines += ["", "Nothing booked or posted yet. An approved episode is booked into the next free slot; "
-                      "🗓 Slots shows the week."]
-    for n, (run_id, posts) in enumerate(shown, page * LIST_PAGE + 1):
-        lines += ["", f"{n}. <b>{html.escape(db.run_label(run_id))}</b>"]
-        rows = [_post_line(db, p, plan, outlook) for p in posts]
-        reel = next((p for p in posts if p["kind"] == "reel"), None)
-        short = short_state(db, run_id, reel)
-        if short:   # rc89: its own line, after its Reel's: an episode read as fully posted while its Short had failed
-            rows.insert(1 if reel else 0, f"▶️ YouTube Short {short[0]} {html.escape(short[1])}")
-        lines += ["   " + row for row in rows]
-        why = wont_post(db, run_id, outlook) if any(p["status"] in ("pending", "waiting") for p in posts) else None
-        if why:
-            lines.append(f"   ⚠️ <i>Won't post: {html.escape(why)}</i>")
-    buttons = number_buttons([f"cpost:{db.run_key(r)}" for r, _ in shown], page * LIST_PAGE + 1)
-    return "\n".join(lines), buttons + pager("cposts:", page, pages) + [[{"text": "🗓 Slots", "callback_data": "cslots:"}]]
-
-
 def story_frames_sent(db, run_id: str, detail: dict[str, Any]) -> int:
     """How many Story frames of a run have gone out, retries included (QF-103): the distinct frame numbers with a
     published upload-post:story receipt, together with the booking's own record of them, its first send's
@@ -742,7 +689,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     posts = dict(_episode_bookings(db)).get(run_id, [])
     outlook = carousel_outlook(db)   # QF-73: one plan for the slot, the wait, its warning and its buttons
     plan = outlook["plan"]
-    lines = [f"🗓 <b>{e(db.run_label(run_id))}</b>"]
+    lines = [f"<b>{e(db.run_name(run_id))}</b>", e(_first_upper(db.run_label(run_id)))]
     if is_paused(db):
         lines.append(PAUSED_LINE)
     why = wont_post(db, run_id, outlook) if any(p["status"] in ("pending", "waiting") for p in posts) else None
@@ -759,8 +706,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         name, detail = POST_NAME.get(p["kind"], p["kind"]), p.get("detail") or {}
         if p["kind"] == "reel" and any(x.get("status") in ("published", "simulated") for x in shorts):
             name = "Reel & Short"  # its YouTube Short goes with it, and its link is under it (operator, 2026-10-27)
-        lines += ["", f"{KIND_ICON.get(p['kind'], '•')} <b>{e(name)}</b> · {e(status_words(db, p, on_episode=True))}",
-                  f"  Booked: {e(_when(p.get('created_at'), ahead=False))}"]
+        lines += ["", f"{KIND_ICON.get(p['kind'], '•')} <b>{e(name)}</b> · {e(status_words(db, p, on_episode=True))}"]
         if p["kind"] == "story":   # QF-103: what went out (retries included), of an episode posted while they were
             sent = story_frames_sent(db, run_id, detail)
             if sent:
@@ -784,15 +730,15 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 buttons += spacing_buttons(p, wait)
         elif p["status"] == "waiting":
             slot = plan.get(p["id"])
-            lines.append("  Slot: " + (e(_when(slot.isoformat())) if slot else
+            lines.append("  Goes out: " + (e(_when(slot.isoformat())) if slot else
                                        "the first carousel slot 48 h after its Reel posts (the waiting carousel whose "
                                        "deadline is earliest goes first)"))
-        elif p.get("due_at"):
-            lines.append(f"  Slot: {e(_when(p['due_at']))}")
+        elif p.get("due_at") and p["status"] != "published":
+            lines.append(f"  {'Goes out' if p['status'] in ('pending', 'posting') else 'Was due'}: {e(_when(p['due_at']))}")
         if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
             lines.append("  " + e(reach_line(p, plan.get(p["id"]))))
         if p["status"] == "published":
-            lines.append(f"  Published: {e(_when(detail.get('posted_at') or p.get('updated_at')))}")
+            lines.append(f"  Went out: {e(_when(detail.get('posted_at') or p.get('updated_at')))}")
             links = _post_links(db, run_id, p["kind"])
             if links:
                 lines.append(f"  {links}")
@@ -844,8 +790,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             ok = lambda channel: any(x.get("channel") == channel and x.get("status") == "published" for x in pubs)  # noqa: E731
             row = []
             if "facebook" in _post_links(db, run_id, "reel"):
-                lines.append("  Facebook captions: " + ("added" if ok("facebook:captions") else "not yet"))
-                lines.append("  Facebook cover: " + ("set" if ok("facebook:cover") else "not set"))
+                missing = [w for w, c in (("captions", "facebook:captions"), ("cover", "facebook:cover")) if not ok(c)]
+                if missing:   # what is there needs no line
+                    lines.append(f"  ⚠️ Facebook has no {' and no '.join(missing)} yet")
                 row.append({"text": "💬 Captions" + (" again" if ok("facebook:captions") else ""), "callback_data": f"fbcaptions:{key}"})
                 row.append({"text": "🖼 Cover" + (" again" if ok("facebook:cover") else ""), "callback_data": f"fbcover:{key}"})
             shorts = [x for x in pubs if x.get("channel") == "youtube-shorts"]
@@ -870,8 +817,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
                 # that only the YouTube app can change (operator, 2026-10-28: "set" while the Shorts tab showed frames)
                 frame = "a frame of the video, changed only in the YouTube app: the Short, ✏️ Edit, Thumbnail"
-                lines.append("  YouTube thumbnail: " + ("standard thumbnail set (search, watch page); the Shorts tab shows " + frame
-                                                        if thumb == "set" else frame if thumb == "frame" else thumb))
+                if thumb != "set":
+                    lines.append("  YouTube thumbnail: " + (frame if thumb == "frame" else thumb))
                 if thumb != "set":
                     row.append({"text": "▶️ YouTube thumbnail", "callback_data": f"ytthumb:{key}"})
             if row:
@@ -2006,7 +1953,7 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
 
 
 def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """🗓 Slots: the coming week, day by day in time order: each Reel and carousel slot, and each TikTok,
+    """🗓 The week: the coming week, day by day in time order: each Reel and carousel slot, and each TikTok,
     Facebook text post and photo card slot whose flag is on, with what is booked in it, or free; a waiting carousel
     in the slot it will really take."""
     now = now or datetime.now(timezone.utc)
@@ -2041,7 +1988,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
     outlook = carousel_outlook(db, now)
     plan = {slot: pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7, outlook=outlook).items()}
     waiting = {p["id"]: p for p in db.list_scheduled_posts(("waiting",))}
-    lines = ["🗓 <b>Slots</b> · " + ("the next 7 days" if week == 0 else f"week of {start.strftime('%a %d %b')}"),
+    lines = ["🗓 <b>The week</b> · " + ("the next 7 days" if week == 0 else f"week of {start.strftime('%a %d %b')}"),
              "<i>Your time, the audience's (US Eastern) in brackets.</i>"]
     if is_paused(db):
         lines.append(PAUSED_LINE)
@@ -2071,12 +2018,12 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         for when, booked in dated:
             kind = booked["kind"]
             state = "" if booked["status"] == "pending" else f" · {STATUS.get(booked['status'], booked['status'])}"
-            label = html.escape(db.run_label(booked["run_id"]))
+            label = html.escape(db.run_name_within(booked["run_id"], 26))
             rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
         for car in (post_schedule.second_of_day(c, mark, plan) for c in carousel_slots(day)):
             taken = waiting.get(plan.get(car))
             if taken:
-                rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}"
+                rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_name_within(taken['run_id'], 26))}"
                                   + _reach(slot=car)))
             elif "carousel" not in kinds:
                 availability = "no readable booking" if "carousel" in undated_kinds else "<b>free</b>"
@@ -2084,7 +2031,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
                                                                     else availability + _reach(slot=car))))
         rows += _other_free_slots(db, day, reel_at, kinds, now)
         lines += [line for _, line in sorted(rows, key=lambda r: r[0])]
-    summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel slot(s) this week."
+    summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel time{'' if free == 1 else 's'}"
     lines[2:2] = [summary] + ([load_line(outlook)] if load_line(outlook) else [])
     nav = []
     if week > 0:
@@ -2095,13 +2042,14 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
 
 
 def episode_by_number(db, n: str) -> Optional[str]:
-    """The run of episode `n` as numbered on Posting."""
+    """The run of episode `n`, in the order Posting shows them (posting_page.runs_shown)."""
+    from .posting_page import runs_shown
     try:
         index = int(str(n).strip()) - 1
     except ValueError:
         return None
-    episodes = _episode_bookings(db)
-    return episodes[index][0] if 0 <= index < len(episodes) else None
+    runs = runs_shown(db)
+    return runs[index] if 0 <= index < len(runs) else None
 
 
 def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:

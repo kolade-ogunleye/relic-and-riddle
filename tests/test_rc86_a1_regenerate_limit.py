@@ -56,7 +56,7 @@ def test_regenerate_at_the_limit_says_so_and_goes_back_to_the_review(db, tmp_pat
     bot, fake, mid, key = _review(db, tmp_path, monkeypatch, "lim", LIMIT)
     assert tap(bot, f"rvg:{key}", mid) is None
     assert caption(fake, mid).endswith(FACE), caption(fake, mid)
-    assert labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
+    assert labels(fake, mid) == [["← Back to the review", "🏠 Home"]]
     assert answers(fake)[-1] == "No more new versions"
     _nothing_was_decided(db, bot, fake, "lim")
     tap(bot, f"rvk:{key}", mid)
@@ -89,7 +89,7 @@ def test_a_reason_step_drawn_before_the_limit_decides_nothing(db, tmp_path, monk
     _reason_step_from_before(bot, db, "old", mid, key)
     action, _, arg = choice.partition(":")
     assert tap(bot, f"{action}:{key}" + (f":{arg}" if arg else ""), mid) is None
-    assert caption(fake, mid).endswith(FACE) and labels(fake, mid) == [["← Back to the review", "🏠 Dashboard"]]
+    assert caption(fake, mid).endswith(FACE) and labels(fake, mid) == [["← Back to the review", "🏠 Home"]]
     _nothing_was_decided(db, bot, fake, "old")
 
 

@@ -254,13 +254,9 @@ def test_the_topic_card_shows_the_anniversary(tmp_path, monkeypatch):
     assert an.card_line(topic, date(2026, 6, 21)) == "📅 <b>Anniversary in 9 days:</b> 30 Jun 1908 (118 years)"
     assert an.card_line({"id": "t", "anniversaries": [_record(verified=False)]}, date(2026, 6, 21)) == ""
     db = _db(tmp_path, _record())
-    text, _buttons = make_command_handler(db, lambda: None, lambda: "")("qrefresh", "")
-    assert "🎯 <b>Next:</b> 3. Topic 3" in text
+    text, _buttons = make_command_handler(db, lambda: None, lambda: "")("v2.topic", db.list_all_topics()[2]["id"])
+    assert "<b>3. Topic 3</b>" in text
     assert text.count("📅 <b>Anniversary in 9 days:</b> 30 Jun 1908 (118 years)") == 1
-    from src.control import dashboard_text_and_buttons
-    dash, _ = dashboard_text_and_buttons(db, assets_dir=tmp_path)
-    # Next up carries the queue number the Render button names (QF-173)
-    assert "➡️ Next up: <b>3. Topic 3</b>\n📅 <b>Anniversary in 9 days:</b>" in dash
 
 
 # ------------------------------------------------------------------ round 2 (review REL-ANNIV, lander ruling)

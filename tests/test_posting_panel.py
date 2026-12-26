@@ -38,8 +38,8 @@ def _coordinator(db):
 def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it(db, tmp_path):
     run_id, reel, slot = _booked(db, tmp_path)
     text, buttons = control.posting_panel(db)
-    # One line per episode (operator, 2026-10-25), its actions one tap in.
-    assert "Reel 🗓" in text and "TikTok 🗓" in text and "Carousel ⏳" in text
+    # What goes out next, then the rest; one number for the episode, its actions one tap in.
+    assert "Next out" in text and " · TikTok" in text and " · Carousel" in text
     assert [b["callback_data"] for row in buttons for b in row] == [f"cpost:{db.run_key(run_id)}", "cslots:"]
     _, inside = control.posting_episode(db, run_id)
     callbacks = [b["callback_data"] for row in inside for b in row]
@@ -51,7 +51,7 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}:{booking_revision(due)}",
                          f"cancelask:{reel}", f"cancelask:{tiktok}", "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
-    assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting (1)" for row in dash for b in row)
+    assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting" for row in dash for b in row)
     h = make_command_handler(db, lambda: None, lambda: "")
     text, buttons = h("posts", "")
     assert text.startswith("🗓 <b>Posting</b>") and buttons[-1][0]["callback_data"] == "cdash:"   # Status is a hub of its own (2026-10-25)
@@ -184,7 +184,7 @@ def test_captions_can_be_added_to_a_posted_facebook_reel(db, tmp_path, monkeypat
     db.record_publication(db.get_run(run_id)["topic_id"], run_id, "upload-post", "published",
                           {"post_urls": {"facebook": "https://www.facebook.com/reel/1419040693748996"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert "Facebook captions: not yet" in text and any(b["callback_data"] == f"fbcaptions:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert "Facebook has no captions" in text and any(b["callback_data"] == f"fbcaptions:{db.run_key(run_id)}" for row in buttons for b in row)
     sent = []
 
     class FakeResp:
@@ -211,7 +211,7 @@ def test_captions_can_be_added_to_a_posted_facebook_reel(db, tmp_path, monkeypat
     assert sent[0][0] == ["1419040693748996", "captions"] and sent[0][2] == ["captions.en_US.srt"]
     assert "locales_to_delete" in sent[1][1]                                       # the old locale goes first
     text, _ = control.posting_episode(db, run_id)
-    assert "Facebook captions: added" in text
+    assert "no captions" not in text
 
 
 def test_a_reel_that_failed_outright_is_re_sent_and_its_followers_booked_again(db, tmp_path, monkeypatch):
@@ -263,7 +263,7 @@ def test_a_cover_can_be_set_on_a_posted_facebook_reel(db, tmp_path, monkeypatch)
     db.record_publication(db.get_run(run_id)["topic_id"], run_id, "upload-post", "published",
                           {"post_urls": {"facebook": "https://www.facebook.com/reel/1419040693748996"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert "Facebook cover: not set" in text and any(b["callback_data"] == f"fbcover:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert "no cover yet" in text and any(b["callback_data"] == f"fbcover:{db.run_key(run_id)}" for row in buttons for b in row)
     sent = []
 
     class FakeResp:
@@ -281,7 +281,7 @@ def test_a_cover_can_be_set_on_a_posted_facebook_reel(db, tmp_path, monkeypatch)
     assert c.set_facebook_cover(run_id).startswith("🖼 Cover set")
     assert sent[0][0] == ["1419040693748996", "thumbnails"] and sent[0][1]["is_preferred"] == "true"
     assert sent[0][2] == ["thumbnail_cover.jpg"]
-    assert "Facebook cover: set" in control.posting_episode(db, run_id)[0]
+    assert "no cover" not in control.posting_episode(db, run_id)[0]
 
 
 def test_a_reel_without_its_short_can_post_it_once(db, tmp_path, monkeypatch):
@@ -405,7 +405,7 @@ def test_an_episode_action_answers_on_the_episodes_own_card(db, tmp_path):
         return "🖼 Cover set on the Facebook Reel."
     h = control.make_command_handler(db, lambda: None, lambda: "", run_actions={"fbcover": set_cover})
     text, buttons = h("fbcover", db.run_key(run_id))
-    assert text.startswith("🖼 Cover set on the Facebook Reel.") and "Facebook cover: set" in text
+    assert text.startswith("🖼 Cover set on the Facebook Reel.") and "no cover" not in text
     flat = [b["callback_data"] for row in buttons for b in row]
     assert "cposts:" in flat and "cdash:" in flat
 
@@ -451,7 +451,7 @@ def test_a_posted_short_without_its_thumbnail_can_be_given_it_again(db, tmp_path
     assert reply.startswith("▶️ Standard thumbnail set") and "YouTube app" in reply   # the Shorts tab is said apart
     assert calls == [("Mgox2C31_6w", "thumbnail_cover.jpg")]
     text, buttons = control.posting_episode(db, run_id)
-    assert "YouTube thumbnail: standard thumbnail set" in text and "the Shorts tab shows a frame" in text   # never just "set" (2026-10-28)
+    assert "YouTube thumbnail" not in text   # nothing is missing: no line (rc93)
     assert not any(b["callback_data"].startswith("ytthumb:") for row in buttons for b in row)
 
 

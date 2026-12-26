@@ -261,18 +261,17 @@ def test_a_job_queued_behind_busy_workers_says_how_many_it_waits_behind(db, monk
 
 
 # ------------------------------------------------------------------ 7. Queue's Bump/Drop only on topics in line
-def test_queue_bump_and_drop_during_a_render_skip_a_held_topic(db, monkeypatch):
+def test_the_queue_during_a_render_offers_no_other_render(db, monkeypatch):
     from src.control import make_command_handler
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 5)]
-    topics[1]["status"] = "in_production"   # #2 is being made; #1 is held (its review waits), so not in line
+    topics[1]["status"] = "in_production"   # #2 is being made
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "ranked_topics", lambda **k: [topics[2], topics[3]])
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[2])
     text, rows = make_command_handler(db, lambda: None, lambda: "")("qrefresh", "")
-    labels = [b["text"] for row in rows for b in row]
-    assert "⏳ Rendering #2 · progress" in labels
-    assert "⬆ Bump #4" in labels and "🗑 Drop #3" in labels
-    assert not any(label.endswith("#1") for label in labels)   # before: "⬆ Bump #1" on the held topic
+    data = [b["callback_data"] for row in rows for b in row]
+    assert "<b>Topic 2</b> is being made" in text and data[0] == "cprog:"
+    assert "v2.topic:t2" not in data and not any(d.startswith("qrender:") for d in data)
 
 
 # ------------------------------------------------------------------ 8. proposal cards: checks run, or why not

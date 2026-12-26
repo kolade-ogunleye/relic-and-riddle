@@ -46,8 +46,8 @@ def test_a_queue_held_only_by_timeouts_says_so_not_that_everything_was_published
 def test_the_dashboard_and_reviews_offer_the_timed_out_review(db):
     topic = db.ranked_topics()[0]["id"]
     _timed_out(db, "run_t", topic)
-    text, buttons = control.dashboard_text_and_buttons(db)
-    assert "waiting</b>" not in text and any(b["callback_data"] == "creviews:" for row in buttons for b in row)
+    text, _ = control.dashboard_text_and_buttons(db)
+    assert "need you" not in text and "needs you" not in text
     handler = control.make_command_handler(db, lambda: None, lambda: "")
     assert any(b["callback_data"] == "v2.older:" for row in handler("creviews", "")[1] for b in row)
     older, rows = handler("v2.older", "")

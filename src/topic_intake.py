@@ -305,6 +305,36 @@ def _never(at: datetime | None) -> datetime:
     return at or LONG_AGO
 
 
+YOU, SEARCH, LOOK = "you", "search", "look"
+
+
+def next_step(seen: Intake, credits: dict[str, Any]) -> tuple[str, datetime | None]:
+    """What brings the pictures of a waiting topic on: YOU, or a night that looks at the pictures it has (LOOK) or for
+    others (SEARCH, from that time on). ("", None): its pictures are ready."""
+    if seen.kind in (IDENTITY, UNREADABLE):
+        return YOU, None
+    if seen.kind == APPROVE:
+        return (YOU if credits.get("reviewed_by") == "operator" else LOOK), None
+    if seen.kind in (UNMEASURED, SHORT, RIGHTS):
+        start = search_from(seen, credits)
+        return (SEARCH, start) if start else (YOU, None)
+    return "", None
+
+
+def search_from(seen: Intake, credits: dict[str, Any]) -> datetime | None:
+    """From when a night may look for the pictures of a waiting topic, or None: it waits for something else, or for
+    you (a set you decided on). A complete search that left it short rests SEARCH_AGAIN_DAYS, except once for the
+    share-alike rule (rule_search_due)."""
+    from .image_review import short_by_rule
+    if seen.kind not in (UNMEASURED, SHORT, RIGHTS):
+        return None
+    if credits.get("reviewed_by") == "operator" and not (
+            credits.get("reviewed") is True and short_by_rule(credits["images"])):
+        return None
+    done = last_complete_search(credits)
+    return LONG_AGO if done is None or rule_search_due(credits) else done + timedelta(days=SEARCH_AGAIN_DAYS)
+
+
 def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None, now: datetime | None = None
                    ) -> list[dict[str, Any]]:
     """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary or a
@@ -314,7 +344,6 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
     (rule_search_due); one whose subject page is not confirmed, or whose set you decided on, waits for you. A set
     you approved that is short only by that rule is looked for as the others are (what you approved is not touched:
     asset_pipeline._ensure_pool)."""
-    from .image_review import short_by_rule
     from .anniversaries import kept_for, near, today
     now = now or datetime.now(UTC)
     day = today()
@@ -328,12 +357,10 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
         except Exception as e:  # noqa: BLE001 - its record changed since it was judged; the next night reads it again
             log.warning("The picture record of %s cannot be read: %s", t["id"], e)
             continue
-        if credits.get("reviewed_by") == "operator" and not (
-                credits.get("reviewed") is True and short_by_rule(credits["images"])):
+        start = search_from(seen, credits)
+        if start is None or start > now:
             continue
         done = last_complete_search(credits)
-        if done is not None and now - done < timedelta(days=SEARCH_AGAIN_DAYS) and not rule_search_due(credits):
-            continue
         soon = near(t, day, ANNIVERSARY_DAYS)
         rows.append(((-(t.get("priority") or 0), ANNIVERSARY_DAYS + 1 if soon is None else soon,
                       soon is None and kept_for(t, day) is not None, done is not None,

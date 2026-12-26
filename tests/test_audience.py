@@ -73,5 +73,5 @@ def test_telegram_shows_the_audience_from_status_and_by_command(db):
     text, buttons = h("canalytics", "")
     assert "Audience" in text and "Nothing measured yet" in text
     _, status_buttons = h("cstat", "")
-    assert status_buttons[0][0]["callback_data"] == "canalytics:"
+    assert any(b["callback_data"] == "canalytics:" for row in status_buttons for b in row)
     assert json.dumps(h("analytics", "")[0]) == json.dumps(text)

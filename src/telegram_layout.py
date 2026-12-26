@@ -216,6 +216,7 @@ class Layout:
         self._stop = threading.Event()
         self._later: Any | None = None   # a CLI process's one pending redraw
         self._synced = 0.0                 # when the condition items were last derived
+        self._reviews_asked = 0.0          # when the card's number was last compared with the reviews waiting
         self._reviews_checked = 0.0        # when D-13 last checked the home dashboard's Reviews (N)
         self._reaped = 0.0                 # when the reaper last ran
         self._review_round = 0.0           # when the open review was last looked at
@@ -303,7 +304,7 @@ class Layout:
                 notes.set_checks(self.db, False)   # and the next scan comes at the normal cadence, under _lock
         self.ensure(now)   # before _lock: a rebuild draws the dashboard (lock order)
         with self._lock:
-            if force or now - self._synced >= SYNC_SECONDS:
+            if force or now - self._synced >= SYNC_SECONDS or self._reviews_moved(now):
                 self._synced = now
                 from . import notice_conditions
                 notice_conditions.sync(self.db, now)   # condition items follow the state (UI-01b)
@@ -364,6 +365,13 @@ class Layout:
             return
         self._reviews_checked = now
         reviews(now)
+
+    def _reviews_moved(self, now: float) -> bool:
+        """rc93: a review came or left: the card counts it with Home, not up to 20 seconds later."""
+        if now - self._reviews_asked < REVIEWS_SECONDS:
+            return False
+        self._reviews_asked = now
+        return notes.reviews_moved(self.db)
 
     def _undo_live(self, item: dict[str, Any]) -> bool:
         """Whether an info item still offers an Undo with time left (an Approve's, until 15 minutes before its
@@ -560,14 +568,6 @@ class Layout:
         drawn = self._drawn.get(NOTIFICATIONS)
         if drawn == (text, rows):
             return False
-        if drawn and drawn[1] == rows and notes.only_check_times_differ(drawn[0], text):
-            # UI-01g (operator ruling C, 2026-11-14): the conditions were checked again and nothing else changed.
-            # The time on screen is a real check's; it is written again only once it is CHECK_SHOWN_SECONDS old
-            # (at most 288 edits a day, not one a minute). A forced draw (a tap, another process) is no exception:
-            # the time alone is never worth an edit sooner.
-            shown = notes.check_times(drawn[0])
-            if shown and now - min(shown) < notes.CHECK_SHOWN_SECONDS:
-                return False
         return self._edit(mid, text, rows, now)
 
     def _edit(self, mid: int, text: str, rows, now: float) -> bool:

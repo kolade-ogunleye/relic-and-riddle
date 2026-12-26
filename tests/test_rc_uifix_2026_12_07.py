@@ -399,7 +399,7 @@ def test_d07_progress_opened_from_a_queue_page_has_one_way_to_the_queue(db, monk
     shown = [b["text"] for row in rows(fake, panel) for b in row]
     queue = [t for t in shown if "Queue" in t]
     assert queue == ["← Queue"]                                           # never "📋 Queue" beside it
-    assert "📊 Full status" in shown and shown.count("🏠 Dashboard") == 1
+    assert "📊 Full status" in shown and shown.count("🏠 Home") == 1
     press(bot, "cdash:", panel, handler, 63)                              # from the Dashboard, 📋 Queue stays
     press(bot, "cprog:", bot._current_panel(dash), handler, 64)
     shown = [b["text"] for row in rows(fake, bot._current_panel(dash)) for b in row]
@@ -411,7 +411,7 @@ def test_d07_with_nav_keeps_pager_arrows_item_buttons_and_actions_of_the_same_sc
     rows_ = [[{"text": "◀", "callback_data": "qpage:0"}, {"text": "📋 Queue", "callback_data": "qrefresh:"}],
              [{"text": "Review 2", "callback_data": "chist:k2"}]]
     texts = [b["text"] for row in with_nav(rows_, "qpage:1") for b in row]
-    assert texts == ["◀", "Review 2", "← Queue", "🏠 Dashboard"]
+    assert texts == ["◀", "Review 2", "← Queue", "🏠 Home"]
     texts = [b["text"] for row in with_nav(rows_, "chist:k1") for b in row]
     assert "Review 2" in texts and "📋 Queue" in texts                    # another item of the same screen stays
 

@@ -18,7 +18,7 @@ from tests.test_ui01b_dashboard_in_place import make_bot
 BANNED = ("failed:", ": failed", "Traceback", "object has no attribute", "HTTPSConnectionPool", "not enough values",
           "Inspect /jobs", "/images", "/image ", "/filmlist", "/filmundo", "/restore", "/review", "/fetchimages",
           "Could not open")
-HOME = [["🏠 Dashboard"]]
+HOME = [["🏠 Home"]]
 
 
 def _rig(db, monkeypatch, tmp_path):
@@ -88,7 +88,7 @@ def test_a_job_button_for_a_topic_or_set_that_is_gone_starts_no_job(db, tmp_path
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _tap(bot, handle, panel, data)
     text, rows = _plain(wire, panel)
-    assert text.startswith("🤔 That is no longer here.\n") and rows[-1][-1] == "🏠 Dashboard"
+    assert text.startswith("🤔 That is no longer here.\n") and rows[-1][-1] == "🏠 Home"
     assert _jobs(db) == 0
 
 
@@ -100,7 +100,7 @@ def test_a_screen_for_an_unknown_or_empty_reference_says_it_is_no_longer_here(db
     _tap(bot, handle, panel, data)
     text, rows = _plain(wire, panel)
     assert text.startswith("🤔 That is no longer here.\n")   # base: "Could not open…"
-    assert rows[-1][-1] == "🏠 Dashboard"
+    assert rows[-1][-1] == "🏠 Home"
 
 
 @pytest.mark.parametrize(("typed", "words"), [
@@ -114,7 +114,7 @@ def test_a_typed_command_that_is_refused_never_names_the_handlers_own_command(db
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _type(bot, handle, typed)
     text, rows = _plain(wire, bot._current_panel(panel))   # base: "⚠️ /image failed: Unknown topic number"
-    assert text == words + "\nNothing was done." and rows[-1][-1] == "🏠 Dashboard"   # and its way back
+    assert text == words + "\nNothing was done." and rows[-1][-1] == "🏠 Home"   # and its way back
 
 
 def test_an_exception_or_a_failed_requests_address_never_reaches_the_screen(db, tmp_path, monkeypatch):
@@ -149,7 +149,7 @@ def test_a_job_its_handler_refuses_is_not_a_failed_job_and_offers_no_retry(db, t
     _tap(bot, handle, panel, "tadd:1000000000")                        # an idea that is not waiting any more
     text, rows = _plain(wire, panel)
     assert text == "⚠️ <b>Adding an idea</b>: not done.\nNo pending proposal &#x27;1000000000&#x27;."
-    assert rows[-1] == ["🏠 Dashboard"] and ["Jobs"] not in rows
+    assert rows[-1] == ["🏠 Home"] and ["Jobs"] not in rows
 
 
 def test_posts_past_the_last_page_says_so_and_shows_the_last_page(db, tmp_path, monkeypatch):

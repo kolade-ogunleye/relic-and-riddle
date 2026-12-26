@@ -63,10 +63,10 @@ MEMBERS_SHOWN = 600        # ... and the characters of them its page shows, fold
 PUSH_REPEAT_SECONDS = 6 * 3600   # an open item's key rings again only after this
 UNDO_SECONDS = 30          # Dismiss all info, and a single Dismiss or Later, can be undone this long
 RETURN_SECONDS = 120       # the panel returns to its default view after this without a tap
-INFO_SECONDS = 24 * 3600   # an info item leaves the panel by itself this long after it was last written (UI-01g)
+INFO_SECONDS = 24 * 3600   # an info item of no known kind leaves the panel this long after it was last written
+#                            (UI-01g); each kind has its own hours (message_table.Kind.hours, rc93)
 BACK_ONLINE_SECONDS = 12 * 3600   # ... and the info "Back online" after this (a night), or once Posting or History opens
 CHECK_FRESH_SECONDS = 120  # a condition's last check counts as "still true" this long (it is checked every 20 s)
-CHECK_SHOWN_SECONDS = 300  # the panel is written again for a newer check time alone once the one shown is this old
 SERVICE_KEY = "service-state"   # "Bot stopped" and "Back online": one item, the newer replaces the older
 STOPPED_TITLE = "Bot stopped"   # ... the one that leaves only when the bot is back, never by time
 # Keys whose newer item replaces the older text instead of counting it (design §6.1.3).
@@ -92,6 +92,9 @@ GONE_WORDS = {EXPIRED: "This is older: it stands in 📊 Status › 🗒️ What
               DISMISSED: "Dismissed: 📊 Status › 🗒️ What happened keeps it.",   # QF-200
               "": "This has been dealt with."}
 RESTORED, PANEL_FULL, SUPERSEDED, ALREADY_OPEN, NOT_RESTORABLE = "restored", "full", "superseded", "open", "gone"
+# The buttons that answer a question about a post (asks)
+ANSWERS = frozenset({"pubok", "pubno", "rpok", "rpno", "ttok", "ttno", "fbtok", "fbtno", "fbpok", "fbpno", "shlive",
+                     "shnot"})
 CONDITION_PREFIX = "cond:"  # a condition item's key (notice_conditions): derived from the state, not sent
 REVIEWS_KEY = CONDITION_PREFIX + "reviews"   # reviews waiting: a live decision, never replaced by a newer run (M1)
 
@@ -195,6 +198,32 @@ def matter_of(actions: Sequence[dict[str, str]]) -> str:
     return "\n".join(sorted(str(a.get("callback_data", "")) for a in actions if a.get("callback_data")))
 
 
+def asks(item: dict[str, Any]) -> bool:
+    """Whether an item is a question only you can answer (It posted, It didn't post): it has no Dismiss, as the question
+    would come back by itself (notice_conditions.unanswered_uploads) and ring a second time for one event (rc93)."""
+    return any(str(a.get("callback_data", "")).partition(":")[0] in ANSWERS for a in item.get("actions") or [])
+
+
+def _stays_dismissed(row, kind, matter: str | None, sig: str, now: float) -> bool:
+    """rc93: whether a message you dismissed is only said again. The same words, or the same matter where its sender
+    names one, about the same run, topic or post; a kind that names none can happen anew, so only within
+    PUSH_REPEAT_SECONDS."""
+    if row is None or row["state"] != DISMISSED or str(row["dedupe_key"]).startswith(CONDITION_PREFIX):
+        return False
+    same = said_sig("", row["title"], row["subject"], row["body"]) == sig or (
+        matter is not None and row["matter"] == str(matter))
+    named = kind is not None and kind.key.endswith((":", "-"))
+    return same and (named or now - float(row["closed_at"] or 0) < PUSH_REPEAT_SECONDS)
+
+
+def new_attempt(db, run_id: str) -> None:
+    """A run is made again: a failure of it you dismissed is over, so the next one is told, also in the same words."""
+    ensure(db)
+    with db._conn() as conn:
+        conn.executemany("UPDATE notifications SET state = ? WHERE dedupe_key = ? AND state = ?", [
+            (RESOLVED, key + run_id, DISMISSED) for key in (FAIL_PREFIX, "gate:", LATE_PREFIX)])
+
+
 def _noted(conn, now: float, section: str, key: str, title: str, subject: str, body: str, emoji: str, payload: str,
            run: str | None) -> tuple[int, bool]:
     """rc92: a message that stands only in 🗒️ What happened (message_table.NOTED): a closed row, closed when written
@@ -283,7 +312,9 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
         if left:
             bump(db)
         return {"id": item_id, "push": False}
-    matter = matter_of(actions) if matter is None else str(matter)
+    named, matter = matter, matter_of(actions) if matter is None else str(matter)
+    if kind is not None and (ended := table.ENDS.get(kind.key)):
+        close_key(db, ended)
     with db._conn() as conn:
         row = conn.execute("SELECT * FROM notifications WHERE dedupe_key = ? AND state = 'open' ORDER BY id DESC LIMIT 1",
                            (key,)).fetchone()
@@ -294,6 +325,11 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
                                "LIMIT 1", (LATE_PREFIX + key[len(FAIL_PREFIX):],)).fetchone()
             if row is not None:
                 conn.execute("UPDATE notifications SET dedupe_key = ?, cond_count = NULL WHERE id = ?", (key, row["id"]))
+        last = None if row else conn.execute(
+            "SELECT * FROM notifications WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+        if _stays_dismissed(last, kind, named, said_sig("", title, subject, body), now):
+            log.info("%s was dismissed and says nothing new: it stays dismissed.", key)
+            return {"id": last["id"], "push": False}
         if row:
             item = _row(row)
             escalated = item["section"] == INFO and section == NEEDS
@@ -442,24 +478,27 @@ def checked(db, keys: Sequence[str], now: float | None = None) -> None:
 
 
 def expire(db, now: float | None = None, held=None) -> int:
-    """Info leaves the panel by itself (UI-01g, operator 2026-11-14): an info item INFO_SECONDS after it was last
-    written, the info "Back online" after BACK_ONLINE_SECONDS. Its row stays on Notices for RETAIN_DAYS, with
-    Restore. Never a Needs-you item (it stays until handled or its condition clears), never a condition item
+    """Info leaves the panel by itself (UI-01g, operator 2026-11-14): an info item its kind's hours (message_table,
+    else INFO_SECONDS) after it was last written, the info "Back online" after BACK_ONLINE_SECONDS. Its row
+    stays on Notices for RETAIN_DAYS, with Restore. Never a Needs-you item (it stays until handled or its condition
+    clears), never a condition item
     (it leaves when its condition does), and never "Bot stopped" (it is true until the bot is back: only the start
     takes it away, whoever draws the panel meanwhile). `held(item)` keeps an item whose action still has time of
     its own (an Approve's Undo before its slot). An item written again since it was read here is left: the update
     asks again that it is as old as when it was chosen. Returns how many left."""
+    from . import message_table as table
     ensure(db)
     now = time.time() if now is None else now
     with db._conn() as conn:
         rows = conn.execute("SELECT * FROM notifications WHERE state = 'open' AND section = 'info' AND updated_at <= ?",
-                            (now - min(INFO_SECONDS, BACK_ONLINE_SECONDS),)).fetchall()
+                            (now - 3600 * min(k.hours for k in table.TABLE),)).fetchall()
     gone = []
     for item in map(_row, rows):
         key = str(item.get("dedupe_key") or "")
         if key.startswith(CONDITION_PREFIX) or (key == SERVICE_KEY and item.get("title") == STOPPED_TITLE):
             continue
-        limit = BACK_ONLINE_SECONDS if key == SERVICE_KEY else INFO_SECONDS
+        kind = table.find(key)
+        limit = BACK_ONLINE_SECONDS if key == SERVICE_KEY else kind.hours * 3600 if kind else INFO_SECONDS
         if now - float(item["updated_at"]) < limit:
             continue
         try:
@@ -1447,6 +1486,8 @@ def kind_word(item: dict[str, Any]) -> str:
     """The item's kind in a word or two for a list line (the mock's "· failed", "· rejected"): the known kinds by
     their title; any other title as it is, lower-cased, cut at a word to 14 units."""
     title = " ".join(str(item.get("title") or "").split())
+    if title.endswith(" reviews for you"):
+        return title.removesuffix(" for you")
     known = KIND_WORDS.get(title.casefold())
     if known:
         return known
@@ -1464,46 +1505,26 @@ def when(ts: float, now: float) -> str:
 
 
 def checked_line(item: dict[str, Any], now: float) -> str:
-    """A condition item's time (UI-01g, operator 2026-11-14): not when it was first raised, which makes a current
-    item look old, but when it was last found to hold: "still true · checked Sat 14:32". The weekday is always
-    there (the entity's format is the one the panel already uses for a day and a time), so a panel nobody has
-    drawn for days cannot pass for today's. A check older than CHECK_FRESH_SECONDS claims nothing: "not checked
-    since …" (the conditions could not be derived, or one is still being counted). An item not checked again since
-    it was written (a new one, or one whose text just changed) says when it was written, never "still true"."""
+    """A condition item's time: none while it holds (rc93: "still true, checked at" was read by nobody and edited the
+    card all day), and "not checked since ..." once its last check is older than CHECK_FRESH_SECONDS (they
+    could
+    not be derived, or one is still being counted): it then claims nothing."""
     from .local_time import show
-    fresh = not item.get("checked_at") or float(item["checked_at"]) <= float(item["updated_at"])
-    at = float(item["updated_at"]) if fresh else float(item["checked_at"])
-    if fresh and now - at < CHECK_FRESH_SECONDS:
-        return when(at, now)
-    minute = int(at) // 60 * 60   # the minute it shows: a check every 20 s is then at most one edit a minute
-    stamp = f'<tg-time unix="{minute}" format="wt">{html.escape(show(minute, "%a %H:%M"))}</tg-time>'
-    return f"still true · checked {stamp}" if now - at < CHECK_FRESH_SECONDS else f"not checked since {stamp}"
-
-
-_CHECKED = re.compile(r'(still true · checked <tg-time unix=")(\d+)("[^>]*>)[^<]*(</tg-time>)')
-
-
-def check_times(text: str) -> list[int]:
-    """The check times a drawn panel shows on its "still true" lines (each is the minute of a real check)."""
-    return [int(m[2]) for m in _CHECKED.finditer(str(text or ""))]
-
-
-def only_check_times_differ(drawn: str, text: str) -> bool:
-    """Whether a new render of the panel differs from the one drawn in nothing but the time of the last check on
-    its "still true" lines (operator ruling, 2026-11-14): such a render is drawn only once the time on screen is
-    CHECK_SHOWN_SECONDS old (telegram_layout.Layout.draw_notifications). Everything else is a real change and is
-    drawn at once: an item added, closed or written again, a count, a page, and "still true" becoming "not checked
-    since" (that line is not matched here, so a check that stopped is said within CHECK_FRESH_SECONDS as before)."""
-    blank = r"\g<1>\g<3>\g<4>"
-    return drawn != text and _CHECKED.sub(blank, str(drawn or "")) == _CHECKED.sub(blank, str(text or ""))
+    at = max(float(item.get("checked_at") or 0), float(item["updated_at"]))
+    if now - at < CHECK_FRESH_SECONDS:
+        return ""
+    minute = int(at) // 60 * 60
+    return f'not checked since <tg-time unix="{minute}" format="wt">{html.escape(show(minute, "%a %H:%M"))}</tg-time>'
 
 
 def _meta(item: dict[str, Any], now: float) -> str:
     condition = str(item.get("dedupe_key") or "").startswith(CONDITION_PREFIX)
     parts = [checked_line(item, now) if condition else when(float(item["updated_at"]), now)]
+    if not parts[0] and int(item.get("count") or 1) <= 1:
+        return ""
     if int(item.get("count") or 1) > 1:
         parts.append(f"×{int(item['count'])}")
-    return "<i>" + " · ".join(parts) + "</i>"
+    return "<i>" + " · ".join(p for p in parts if p) + "</i>"
 
 
 def _heading(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> str:
@@ -1790,9 +1811,34 @@ def shown_items(db) -> list[dict[str, Any]]:
     return [_named(db, i, seen) for i in open_items(db)]
 
 
+def weight(items: Sequence[dict[str, Any]]) -> int:
+    """How many things need you among these items: one each, and each waiting review one (rc93: the card said "1 needs
+    you" for the two reviews Home counted as two)."""
+    return sum(max(1, int(i.get("cond_count") or 1)) if i.get("dedupe_key") == REVIEWS_KEY else 1 for i in items)
+
+
+def need_you(db, now: float | None = None) -> tuple[int, int]:
+    """(how many things need you, how many of them are reviews), the one number of the pinned card, Home and every
+    button. The reviews are counted as they stand now; the card follows within seconds (Layout.tick)."""
+    reviews = int(db.count_reviews_waiting())
+    return needs_count(db, now) - _reviews_said(db) + reviews, reviews
+
+
+def _reviews_said(db) -> int:
+    """How many reviews the card's item speaks of (0: there is none)."""
+    item = open_item(db, REVIEWS_KEY)
+    return weight([item]) if item else 0
+
+
+def reviews_moved(db) -> bool:
+    """Whether a review came or left since the card's item was written."""
+    return hasattr(db, "count_reviews_waiting") and _reviews_said(db) != int(db.count_reviews_waiting())
+
+
 def needs_count(db, now: float | None = None, snap: dict[str, Any] | None = None) -> int:
-    """Open Needs-you items not parked by Later and not replaced by a newer run of their topic: the panel's "N need
-    you", the push alert's count, and the count that, when it rises, brings the panel back to the top. The same test
+    """Open Needs-you items not parked by Later and not replaced by a newer run of their topic, as `weight` counts
+    them: the panel's "N need you", the push alert's count, and the count that, when it rises, brings the panel back to
+    the top. The same test
     the panel draws with (is_parked, replaced_by), on the draw's snapshot `snap` (L2: read now when not given), so the
     header, the alert and the pin always agree. A timed item (a deadline, a booked slot it blocks) is never parked
     (H2) and never replaced (M1)."""
@@ -1802,7 +1848,7 @@ def needs_count(db, now: float | None = None, snap: dict[str, Any] | None = None
     if not items:
         return 0
     snap = snapshot(db, items) if snap is None else snap
-    return sum(1 for i in items if not is_parked(i, now, snap["slots"]) and not replaced_by(i, snap))
+    return weight([i for i in items if not is_parked(i, now, snap["slots"]) and not replaced_by(i, snap)])
 
 
 def panel_items(db, now: float, items: Sequence[dict[str, Any]] | None = None,
@@ -1906,8 +1952,8 @@ def _footer(db, st: dict[str, Any], now: float) -> tuple[list[str], list[dict[st
     lines, row = [], []
     bulk = undo_state(db, now)
     if bulk:
-        lines.append(f"<i>Dismissed {len(bulk['ids'])} info · Undo</i>")
-        row.append({"text": "↩️ Undo info", "callback_data": f"nundo:{bulk.get('token') or bulk_token(bulk['ids'])}"})
+        lines.append(f"<i>{len(bulk['ids'])} cleared · Undo</i>")
+        row.append({"text": "↩️ Undo", "callback_data": f"nundo:{bulk.get('token') or bulk_token(bulk['ids'])}"})
     said, undo = _last_line(db, now)
     lines += [said] if said else []
     row += [undo] if undo else []
@@ -1916,15 +1962,13 @@ def _footer(db, st: dict[str, Any], now: float) -> tuple[list[str], list[dict[st
         lines.append(_heading(stopped))
     if st["info"]:
         shown = [i for i in st["info"] if i is not stopped][:CAN_WAIT]
-        if st["entries"] or not shown:   # beside what needs you, one line (ruling 2026-12-19: one phone screen)
-            lines.append(f"ℹ️ {len(st['info'])} info")
-        else:   # rc92: with nothing else on the card, what can wait stands there by name; the rest is one tap away
+        if shown and not st["entries"]:   # rc92: with nothing else on the card it stands there by name; beside what
+            # needs you its button says how many (ruling 2026-12-19: one phone screen)
             rest = len(st["info"]) - len(shown) - bool(stopped)
             lines += [("\n" if lines else "") + "<b>Can wait</b>", *map(_wait_line, shown),
                       *([f"and {rest} more"] if rest else [])]
-        row.append({"text": f"ℹ️ Info ({len(st['info'])})", "callback_data": "np:i1"})
+        row.append({"text": f"🕘 Can wait ({len(st['info'])})", "callback_data": "np:i1"})
     if st["later"]:
-        lines.append(f"⏸ {len(st['later'])} later")
         row.append({"text": f"⏸ Later ({len(st['later'])})", "callback_data": "np:l1"})
     return lines, row
 
@@ -1974,9 +2018,10 @@ def _item_rows(item: dict[str, Any], choose: Any = None, prefix: str = "", park:
                  for code, (text, _) in LATER_CHOICES.items()] + [{"text": label(prefix + "← Back"),
                                                                     "callback_data": ref}]
     else:
-        verbs = [{"text": label(prefix + action_label(a)), "callback_data": f"{ref}:{action_ref(a)}"}
+        verbs = [{"text": label(prefix + action_label(a)), "callback_data": f"{ref}:{action_ref(a)}",
+                  **({"style": "primary"} if str(a.get("callback_data")).startswith("rvshow:") else {})}
                  for a in item["actions"]]
-        if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX):
+        if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX) and not asks(item):
             verbs.append({"text": prefix + "Dismiss", "callback_data": f"{ref}:{DISMISS}"})
         if item["section"] == NEEDS and park:
             verbs.append({"text": prefix + "Later", "callback_data": f"{ref}:{LATER}"})
@@ -2094,7 +2139,7 @@ def _needs_view(db, st, state, item_id, now, run_key, checked):
     at = next((k for k, e in enumerate(ents) if any(i["id"] == int(item_id) for i in e)), 0) if item_id else 0
     entry, choose = ents[at], state.get("choose")
     item = next((i for i in entry if item_id and i["id"] == int(item_id)), entry[0])
-    head = needs_header(len(st["needs"]), checked)
+    head = needs_header(weight(st["needs"]), checked)
     block, part, count = _open_item(item, int(state.get("part") or 1) if item_id else 1, now, run_key)
     more = 0 if state.get("alone") else len(entry) - 1   # opened alone from its group's page: ← Group says it
     parts = [open_heading(item, run_key, now, more) + "\n" + head, block]
@@ -2184,7 +2229,7 @@ def _group_page(st, entry, state, now, run_key, checked):
     whole = f" · {len(entry)} items"
     title = words_within(name, lambda t: tg_len("📂 " + t + whole) <= HEADING_ROOM) or clip(name, 30)
     inline = _group_inline(st, entry, f"📂 <b>{html.escape(title)}</b>{whole}\n"
-                           f"{needs_header(len(st['needs']), checked)}\n\n", now, run_key)
+                           f"{needs_header(weight(st['needs']), checked)}\n\n", now, run_key)
     if inline:
         return inline
     last = max(1, -(-len(entry) // GROUP_ROOM))
@@ -2193,7 +2238,7 @@ def _group_page(st, entry, state, now, run_key, checked):
     count_ = f" · {len(entry)} items" + (f" · {page} of {last}" if last > 1 else "")
     name = str(first.get("subject") or "")
     name = words_within(name, lambda t: tg_len("📂 " + t + count_) <= HEADING_ROOM) or clip(name, 30)
-    text = (f"📂 <b>{html.escape(name)}</b>{count_}\n{needs_header(len(st['needs']), checked)}\n\n"
+    text = (f"📂 <b>{html.escape(name)}</b>{count_}\n{needs_header(weight(st['needs']), checked)}\n\n"
             + "\n".join(member_line(k, i, now, run_key) for k, i in shown))
     opens = [{"text": f"{circled(k)} Open", "callback_data": f"n:{i['id']}:{OPEN_ONE}"} for k, i in shown]
     rows = [opens[k:k + 4] for k in range(0, len(opens), 4)]
@@ -2214,10 +2259,8 @@ def _quiet(db, st, lines, tail, checked, now):
     if not st["info"] and not st["later"] and not lines:
         if checked != "ok":
             return ("🔔 <b>Checks incomplete</b>\n\nSome checks could not run yet, so this list may be missing "
-                    "something. They are tried again every 20 seconds.\n<i>New items arrive here; the ones that need "
-                    "you ring once.</i>"), ([tail] if tail else [])
-        return ("🔔 <b>All clear</b>\n\nNothing needs you, and there is nothing new.\n<i>New items arrive here; the "
-                "ones that need you ring once.</i>"), ([tail] if tail else [])
+                    "something. They are tried again every 20 seconds."), ([tail] if tail else [])
+        return "🔔 Nothing needs you\n\nYou are up to date.", ([tail] if tail else [])
     stopped = _stopped(st)
     if stopped:   # the pin strip leads with it when nothing needs you
         lines = [ln for ln in lines if ln != _heading(stopped)]
@@ -2238,14 +2281,14 @@ def _info_page(db, st, state, now):
     page = min(max(1, int(state.get("page") or 1)), last)
     start = (page - 1) * INFO_ROOM
     shown = list(enumerate(info[start:start + INFO_ROOM], start + 1))
-    text = (f"ℹ️ <b>{len(info)} info</b>" + (f" · {page} of {last}" if last > 1 else "") + "\n\n"
+    text = (f"🕘 <b>Can wait</b> · {len(info)}" + (f" · {page} of {last}" if last > 1 else "") + "\n\n"
             + "\n".join(entry_line(n, [i], now) for n, i in shown))
     rows = _number_rows([(n, f"n:{i['id']}") for n, i in shown])
     pager = arrows(page, last, lambda p: f"np:i{p}")
     if pager:
         rows.append(pager)
     real = [i for i in info if i["section"] == INFO]   # a replaced Needs-you item is never dismissed in bulk
-    rows.append(([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(real)}"}] if real else [])
+    rows.append(([{"text": "Clear them all", "callback_data": f"nall:{info_token(real)}"}] if real else [])
                 + [{"text": "← Back", "callback_data": "np:1"}])
     return text, rows
 
@@ -2273,7 +2316,7 @@ def _info_item(db, item, st, state, now, run_key):
                  "rejected or cancelled.</i>\n" + block)
     text = heading + "\n\n" + block + (f"\n\n{said}" if said else "")
     steps = _steps(item, part, count)
-    nav = [{"text": "← Info", "callback_data": f"np:i{k // INFO_ROOM + 1}"}]
+    nav = [{"text": "← Can wait", "callback_data": f"np:i{k // INFO_ROOM + 1}"}]
     if k > 0:
         nav.insert(0, {"text": "◀", "callback_data": f"n:{info[k - 1]['id']}"})
     if k + 1 < len(info):

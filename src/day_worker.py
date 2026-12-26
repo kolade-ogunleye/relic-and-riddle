@@ -91,7 +91,7 @@ def held(db: Any, now: datetime | None = None) -> str:
     if ap.documentary_space_short():
         return "the disk is nearly full"
     if day["usd"] >= config.DAY_WORKER_USD:
-        return f"its ${config.DAY_WORKER_USD:g} for today are used"
+        return f"its ${config.DAY_WORKER_USD:.2f} for today are used"
     if why := autopilot.money(db, now, lambda: False, ROOM_USD):   # it needs no voice
         return why
     if cadence.ready_topics(db)[0] >= topic_intake.FILL_UNTIL:
@@ -214,5 +214,5 @@ def line(db: Any, now: datetime | None = None) -> str:
     day, why = today(db, now), held(db, now)
     said = (f"Between the runs it looks for pictures and facts: {day['searches']} of {config.DAY_WORKER_SEARCHES} "
             f"searches and {day['sheets']} of {config.DAY_WORKER_SHEETS} fact sheets today (${day['usd']:.2f} of "
-            f"${config.DAY_WORKER_USD:g}).")
+            f"${config.DAY_WORKER_USD:.2f}).")
     return said + (f" Now it waits: {why}." if why else "")

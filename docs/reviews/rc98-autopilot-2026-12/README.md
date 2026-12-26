@@ -1,6 +1,6 @@
 # Work by itself (rc98)
 
-The plan is `C:/tmp/autopilot/PLAN_A.md`, changes 1, 2 and 5. One switch, 📊 Status → 🤖 Work by itself, on as installed.
+Changes 1, 2 and 5 of plan A (stock and recovery); its set check (3) and stock (4) follow. One switch, 📊 Status → 🤖 Work by itself, on as installed.
 It works only in the daemon that posts for real: never in the test bot or a dry run. ⏸ Pause stops it with everything else.
 A finished video still needs your approval; nothing here decides, books or posts.
 
@@ -42,6 +42,14 @@ has judged, else a search, else a fact sheet. The night goes on as before.
 - A topic whose run failed although it had enough pictures gets another search once a day; it comes back when its set
   has changed.
 - What the day has had is written before each step: a restart repeats nothing.
+
+## 5. The day in one message
+
+`src/daily_message.py`, sent at the heartbeat (08:00), once a day, silently, in place of the last one: what was made since
+yesterday, what waits for you, what is stuck and what the bot does about it, the next post, the topics ready, the money
+of yesterday and of the month. Read from the records, no model. A stop of the runs rings by its own message.
+
+It does not say how many days are covered yet: that comes with the stock of finished packages (change 4).
 
 ## A week on a moved clock
 

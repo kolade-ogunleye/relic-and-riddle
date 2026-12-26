@@ -36,7 +36,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "_conn", shared)
     db.set_setting(autopilot.LIVE, "1")
     w = SimpleNamespace(db=db, now=MONDAY, kinds={t["id"]: UNMEASURED for t in db.list_all_topics()},
-                        busy=lambda: False, rest=None, hold=None, release=False, asked=[], looks=[], sheets=[], stops=[], lists=set())
+                        busy=lambda: False, rest=None, hold=None, release=False, asked=[], looks=[], sheets=[],
+                        stops=[], lists=set())
     for name, value in {"ANTHROPIC_API_KEY": "", "TIMEZONE": "Etc/GMT+6", "DAILY_RUN_TIME": "07:00",
                         "DAY_WORKER_SEARCHES": 24, "DAY_WORKER_SHEETS": 5, "DAY_WORKER_USD": 1.5,
                         "AUTOPILOT_DAY_USD": 8.0, "PAID_FALLBACK_HEAVY_MONTHLY_USD": 0,
@@ -156,7 +157,7 @@ def test_a_restart_gives_no_second_share_and_loses_nothing(world):
 
 @pytest.mark.parametrize("what, why", [
     ("pause", "paused"), ("off", "switched off"), ("release", "new version"), ("run", "video is being made"),
-    ("night", "other work"), ("hold", "Wikimedia"), ("spent", "$1.5 for today"), ("day", "limit of $8"),
+    ("night", "other work"), ("hold", "Wikimedia"), ("spent", "$1.50 for today"), ("day", "limit of $8"),
     ("claude", "no monthly limit")])
 def test_what_goes_first(world, monkeypatch, what, why):
     db, now = world.db, MONDAY + timedelta(hours=9)

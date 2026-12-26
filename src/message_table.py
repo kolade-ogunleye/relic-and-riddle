@@ -150,6 +150,7 @@ TABLE = (
     Kind("cond:proposals", WAITS, 19, "Suggested fixes", "Improvements"),
     Kind("improvement-cycle", WAITS, 19, "The search for fixes did not finish", "Improvements"),
     # ---- places kept for the other changes of rc92
+    Kind("daily-message", WAITS, 19, "The day: what was made, what waits for you, what is stuck", "Home and Status"),
     Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "The week"),
     Kind("second-episode", WAITS, 16, "No second episode for now", "The week"),
     Kind("share-alike-topics", WAITS, 16, "Topics that wait since share-alike pictures are not used, once", "Queue"),

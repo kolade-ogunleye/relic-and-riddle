@@ -12132,6 +12132,11 @@ def main(argv=None) -> int:
             from src.control import record_heartbeat
             record_heartbeat(coordinator.db)
             backup_check()
+            try:   # rc98: the day in one message, silently, in place of the last one
+                from src import daily_message
+                daily_message.send(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - never in the way of the heartbeat
+                log.warning("The day's message was not sent: %s", e)
             bot.show_dashboard()
             ping_healthcheck()
 

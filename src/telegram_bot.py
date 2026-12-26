@@ -2499,7 +2499,8 @@ class TelegramApprovalBot:
         message on the screen where it is. A send or a deletion is noted in the database too, so the process that
         reads the taps sees those of a run's own process (its progress panel, sent under the review). Another
         process's edits are not: the progress panel is redrawn every minute at the same height, and each redraw would
-        hold back an honest tap."""
+        hold back an honest tap. By the review's clock, which every tap is measured with (ReviewPanel._still)."""
+        now = self.review.clock()
         if method.startswith("editMessage"):
             card = self.review.board()
             try:
@@ -2511,11 +2512,11 @@ class TelegramApprovalBot:
             if moved:
                 from .review_panel import CHAT_MOVED
                 try:
-                    self.db.set_setting(CHAT_MOVED, repr(time.time()))
+                    self.db.set_setting(CHAT_MOVED, repr(now))
                 except (sqlite3.Error, AttributeError) as e:   # Telegram did it: its answer is never lost for this
                     log.warning("Could not note that the chat moved: %s", e)
         if moved:
-            self._chat_moved_at = time.time()
+            self._chat_moved_at = now
 
     def _drew(self, method: str, data: dict[str, Any], answer: Any = None) -> None:
         """Notes when each message was last drawn (_just_moved). An edit that changed nothing moved nothing."""
@@ -3058,7 +3059,8 @@ class TelegramApprovalBot:
             seen(self.db, mid, chat_scope(self))
         if update.get("message") and mid:
             recent = self.__dict__.setdefault("_recent_ids", {})
-            recent[int(mid)] = self._chat_moved_at = time.time()   # it arrived under the review card
+            recent[int(mid)] = time.time()
+            self._chat_moved_at = self.review.clock()   # it arrived under the review card
             for old in [k for k, at in recent.items() if time.time() - at > 120]:
                 recent.pop(old, None)
         sender = (update.get("message") or update.get("callback_query") or {}).get("from") or {}

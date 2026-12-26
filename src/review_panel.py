@@ -101,6 +101,7 @@ REVIEW_ACTIONS = {
 }
 OPENERS = {"rvshow", "rvp", AGAIN}
 DECISION_CONTROLS = {APPROVE, UNDO, WAKE, "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
+REFUSED_SECONDS = 60.0  # after a drawing Telegram refused, the next one the round tries by itself (_follow)
 PARTED_SECONDS = 15.0  # after an edit that left card and video apart, the next try to bring them together
 COPY_LIMIT = 256  # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 APPROVE_STILL_SECONDS = 3.0  # Approve counts on a card that has stood still this long
@@ -348,6 +349,7 @@ class ReviewPanel:
         self._uploads = threading.Lock()  # one upload at a time
         self._uploading = False
         self._tried: dict[str, float] = {}  # run -> when its files were last sent ahead
+        self._refused = (0.0, 0.0)  # when Telegram last refused a drawing, and how long the round then waits
         self._mine = threading.local()  # this thread is drawing the review itself (TelegramApprovalBot._api)
 
     def _later(self, call) -> None:
@@ -1434,6 +1436,7 @@ class ReviewPanel:
         view["drawing"] = None
         if moved:
             view["shown_at"] = self.clock()
+            self._refused = (0.0, 0.0)
         proven = bool(
             view.get("seen")
             and view["seen"] == record.get("fingerprint")
@@ -1739,6 +1742,7 @@ class ReviewPanel:
                 return "shown" if known else "unknown"
             except TelegramRateLimited as e:
                 if waited or e.retry_after > 5:
+                    self._refused = (self.clock(), max(REFUSED_SECONDS, e.retry_after))
                     log.warning("Telegram asks to wait %.0f s before the review is drawn.", e.retry_after)
                     return "refused"
                 waited = True
@@ -1747,6 +1751,8 @@ class ReviewPanel:
                 return "unknown"
             except Exception as e:  # noqa: BLE001 - classified by Telegram's own words
                 said = str(e).lower()
+                if wait := re.search(r"retry after (\d+)", said):  # the video's message: _api gave up waiting
+                    self._refused = (self.clock(), max(REFUSED_SECONDS, float(wait[1])))
                 if "to edit not found" in said or "message_id_invalid" in said or "can't be edited" in said:
                     return "gone"
                 log.warning("The review was not drawn: %s", e)
@@ -2580,7 +2586,20 @@ class ReviewPanel:
                 if not until or now >= until:
                     self._drop_undo(key.partition(":")[2])
 
+    def _current(self, view: dict[str, Any]) -> bool:
+        """Whether the card in the chat is of the review as it is on record. Not after an Undo or new words whose
+        drawing Telegram refused: it would say "Approved" of a review that waits, for as long as it is open."""
+        record = self.record(view["run"]) or {}
+        return record.get("revision") is None or view.get("revision") == record["revision"]
+
     def _follow(self, view: dict[str, Any], now: float) -> None:
+        if not view.get("drawing"):
+            refused, wait = self._refused
+            if 0 <= now - refused < wait:
+                return  # a refused drawing saves the old page, so the same reason would ask again each second
+            if not self._current(view):  # its page and its words are of what the review was: a fresh one
+                self._try({"run": view["run"], "opened": self.clock()}, now)
+                return
         # an edit that was cut off is drawn again, not each second while Telegram refuses
         face, changed = view.get("face"), now - float(view.get("drawing") or now) >= PARTED_SECONDS
         if face in ("reject", "regen", "limit") and now >= float(view.get("face_until") or 0):
@@ -2611,10 +2630,14 @@ class ReviewPanel:
         elif view.get("late") != self.late(view["run"]):
             view["late"] = self.late(view["run"])
             changed = changed or view["late"]
-        if changed:
-            self.draw(view)
-        else:
-            self.renumber()
+        if changed or (self.approve_shown(view) and view.get("number") != self.number()):
+            self._try(view, now)
+
+    def _try(self, view: dict[str, Any], now: float) -> None:
+        """A drawing of the round's own: refused, the next one waits a minute, or longer when Telegram said so."""
+        before = self._refused
+        if not self.draw(view) and self._refused == before:
+            self._refused = (now, REFUSED_SECONDS)
 
     # ---------------------------------------------------------- taps
     def tap(self, cq: dict[str, Any], command_handler=None) -> str | None:

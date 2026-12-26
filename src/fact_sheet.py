@@ -318,7 +318,8 @@ _NOT_FIGURES = re.compile(
 # drawing compares with "U.S. adult man (2021-23 mean)" was refused for our own label, and no repair could reach it
 # (production, Sanxingdui 2026-12-26).
 _SHORT_YEAR = re.compile(r"(?<![\d.,])(1\d|20)(\d\d)(\s?[-\u2013]\s?)(\d\d)"
-    r"(?![\d]|[.,]\d|\s?(?:%|percent|feet|foot|ft|inch|met(?:er|re)|cm|mm|km|m\b|mile|yard|acre|ton|kg|pound|lb|year|people))",
+    r"(?![\d]|[.,]\d|\s?[-\u2013]\s?\d|\s?(?:%|percent|feet|foot|ft|"
+    r"inch|met(?:er|re)|cm|mm|km|m\b|mile|yard|acre|ton|kg|pound|lb|year|people))",
     re.IGNORECASE)
 
 

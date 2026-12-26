@@ -24,7 +24,7 @@ def _pool(tmp_path, n, **extra):
 
 
 def _verdicts(spec):
-    return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(quality=3, depiction="original", 
+    return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(main_subject=1, quality=3, depiction="original", 
         index=i, reason="r", shot_class=("wide", "interior", "detail")[i % 3], **v) for i, v in spec.items()])
 
 

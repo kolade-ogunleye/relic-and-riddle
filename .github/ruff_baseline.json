@@ -1855,9 +1855,6 @@
    "B905": 1,
    "E501": 1
   },
-  "tests/test_qf53_pool_diversity.py": {
-   "W291": 1
-  },
   "tests/test_qf54a_photo_search.py": {
    "E501": 1
   },

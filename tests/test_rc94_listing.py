@@ -97,6 +97,22 @@ def test_every_filter_holds_and_junk_is_never_downloaded(net):
     assert sorted(net.downloads) == [1, 13]
 
 
+def test_a_short_set_of_portraits_reads_on_and_takes_no_further_portrait(net):
+    """rc95: a person's portraits filled the set, 4 of them count, and nothing more was looked for."""
+    seen = {"usable": True, "safe": True, "shows_topic": "yes", "portrait": True}
+    old = [{**_file(n), "file": f"{n:02d}_commons.jpg", "license": "CC0", "vision_review": seen,
+            "source_url": f"https://commons.wikimedia.org/wiki/File:{n}.jpg", "artist": "Ann"} for n in range(1, 10)]
+    (net.tmp / "t").mkdir()
+    for row in old:
+        (net.tmp / "t" / row["file"]).write_bytes(row["file"].encode())
+    (net.tmp / "t" / "credits.json").write_text(json.dumps({"reviewed": False, "images": old}), encoding="utf-8")
+    net.files["Nemi ships"] = [_file(n) for n in range(1, 10)] + [
+        _file(n, categories="Portraits of sailors|Nemi ships") for n in range(20, 26)] + [
+        _file(n) for n in range(30, 40)]
+    net.fetch()
+    assert sorted(net.downloads) == [30, 31, 32, 33, 34] and len(net.credits()["images"]) == 14
+
+
 def test_a_word_the_topic_names_is_no_junk():
     old_map = {"title": "File:Map of California as an island.jpg", "categories": ["Maps of California"]}
     assert commons.listing_junk(old_map, "The Great Pyramid")

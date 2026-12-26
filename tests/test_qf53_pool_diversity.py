@@ -148,7 +148,8 @@ def _review_fixture(tmp_path, *, duplicates=False, count=6):
 def test_model_yes_cannot_approve_pixel_duplicates(monkeypatch, tmp_path):
     from src import image_review
     records = _review_fixture(tmp_path, duplicates=True)
-    verdicts = image_review.PoolReview(verdicts=[image_review.PhotoVerdict(quality=3, depiction="original", 
+    verdicts = image_review.PoolReview(verdicts=[image_review.PhotoVerdict(
+        main_subject=1, quality=3, depiction="original",
         index=i + 1, shows_topic="yes", usable=True, safe=True, reason="Looks good",
         shot_class=record["shot_class"]) for i, record in enumerate(records)])
     monkeypatch.setattr(image_review.free_llm, "call", lambda *a, **k: verdicts)
@@ -176,7 +177,8 @@ def test_changed_pixels_trigger_a_fresh_review(monkeypatch, tmp_path):
     def call(system, content, schema, **kwargs):   # one verdict per photo sent
         sent = [item for item in content if item.get("type") == "text" and item["text"].startswith("Photo ")]
         calls.append(len(sent))
-        return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(quality=3, depiction="original",
+        return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(
+            main_subject=1, quality=3, depiction="original",
             index=i + 1, shows_topic="yes", usable=True, safe=True, reason="Looks good",
             shot_class=records[i]["shot_class"]) for i in range(len(sent))])
     monkeypatch.setattr(image_review.free_llm, "call", call)

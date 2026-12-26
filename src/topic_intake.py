@@ -418,7 +418,7 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
             continue
         if seen.kind == APPROVE and credits.get("reviewed_by") != "operator":
             (judged if seen.have >= seen.need else unchecked).append(t)
-        elif rating_due(credits, folder / t["id"]):   # never a set you decided on
+        elif rating_due(credits, folder / t["id"], t):   # never a set you decided on
             unchecked.append(t)
     if unchecked:   # sets whose review keeps failing take turns: none stands before the others every night
         turn = (now or datetime.now(UTC)).toordinal() * reviews % len(unchecked)

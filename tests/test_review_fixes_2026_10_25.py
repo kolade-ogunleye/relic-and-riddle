@@ -60,7 +60,7 @@ def test_a_re_review_keeps_the_photos_you_kept(tmp_path, monkeypatch):
     imgs[1]["operator_keep"] = True
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": False, "images": imgs}), encoding="utf-8")
     def verdict(i, shows):
-        return image_review.PhotoVerdict(quality=3, depiction="original", index=i, shows_topic=shows, usable=True, safe=True, reason="r")
+        return image_review.PhotoVerdict(main_subject=1, quality=3, depiction="original", index=i, shows_topic=shows, usable=True, safe=True, reason="r")
     monkeypatch.setattr(image_review.free_llm, "call", lambda *a, **k: image_review.PoolReview(verdicts=[verdict(1, "yes"), verdict(2, "no")]))
     monkeypatch.setattr(image_review, "image_block", lambda p, *a: {"type": "image"})
     monkeypatch.setattr(image_review, "MIN_SCENE_IMAGES", 1)

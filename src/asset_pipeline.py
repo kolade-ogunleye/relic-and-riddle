@@ -17,8 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
-from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, retired_licence,
-                      save_credits)
+from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits)
 
 log = logging.getLogger(__name__)
 
@@ -634,6 +633,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         review_pool,
         screen_unchecked,
         short_by_rule,
+        taking_place,
         usable_photos,
     )
     from .topic_intake import SEARCH_COMPLETE, last_complete_search
@@ -691,7 +691,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         return pool_ready(tid, assets_dir)  # the operator held, rejected or approved it; that decision stands
     # rc95: a short set judged by an older rule is judged once more before anything is downloaded, whenever it was last
     # searched; a run that is choosing its topic does so only within its listing time.
-    if rating_due(credits, folder) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
+    if rating_due(credits, folder, topic) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
         log.info("Photo pool for %s, rated again: %s.", tid, review_pool(topic, folder, again=True)["status"])
         credits = _load_pool(folder)
         if settled():
@@ -712,8 +712,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         gap = max(0, r["need"] - r["usable"] - r["unchecked_usable"])  # missing even if every unchecked photo passes
         before = {image.get("source_sha256") or image.get("file") for image in images}
         added: set = set()
-        # as the fetcher counts them (rc92): a share-alike photo takes no place
-        held = sum(1 for image in images if not retired_licence(image))
+        held = len(taking_place(images))   # as the fetcher counts them: a share-alike photo takes no place
         target = min(MAX_PHOTOS, max(TARGET_POOL, need, held + 2 * gap + 2 * attempt))
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all

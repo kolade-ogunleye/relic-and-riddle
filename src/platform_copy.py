@@ -96,7 +96,7 @@ def without_lone_emoji(text: str) -> str:
         said = sentences(line)[0]
         at = len(said) if line.startswith(said) else len(line)
         room = len(line) > _FIRST_LINE or len(line) + 1 + len(mark) <= _FIRST_LINE or any(map(takes, range(i)))
-        if room and not _ANY_EMOJI.search(re.search(r"\W*$", line[:at]).group()):   # no emoji of its own
+        if room and not _ANY_EMOJI.search(re.split(r"\w", line[:at])[-1]):   # no emoji of its own
             lines[i] = f"{line[:at]} {mark}{line[at:]}"
 
     if not any(map(takes, range(len(lines)))):

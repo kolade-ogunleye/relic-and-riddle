@@ -4492,8 +4492,9 @@ class PipelineCoordinator:
         """Why a saved script would run too long or short when spoken at the voice's current measured pace,
         or "" (also when it can't be measured)."""
         from src.models import ScriptPackage
-        from src.script_engine import spoken_length_problems
+        from src.script_engine import recall_kept_length, spoken_length_problems
         try:
+            recall_kept_length(saved)   # a draft kept at its length stays kept after a restart
             return " ".join(spoken_length_problems(ScriptPackage.model_validate(saved)))
         except Exception as e:  # a resume must not fail on the measurement
             log.debug("Spoken length of the saved script not measured: %s", e)

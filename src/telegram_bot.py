@@ -1182,6 +1182,9 @@ def origin_label(origin: str, models: dict | None = None) -> str:
                     "Gemini, billed key" if billed else "Gemini, free tier")
     if origin == "gemini-free":
         return "Gemini, billed key" if not config.FREE_TIER_HEAVY else "Gemini, free tier first (billed key if it is busy)"
+    wrote = [str(m) for m in (models or {}).get("writer") or []]
+    if origin == "claude" and any(not m.startswith("claude") for m in wrote):   # another provider's draft (rc97)
+        return " and ".join(str(m) for m in (models or {}).get("writer_named") or wrote)
     return {"curated": "curated script", "claude": "Claude"}.get(origin, origin)
 
 

@@ -725,6 +725,26 @@ def _short_but_likely(seconds: float, fast: float, slow: float) -> bool:
             and seconds * fast >= TARGET_DURATION_MIN - SHIP_MISS_SECONDS - 1e-9)
 
 
+def kept_length(narration: str) -> dict[str, Any] | None:
+    """The decision to keep this narration at its length, as its script carries it (payload["length_kept"])."""
+    seconds = _near_misses_kept.get(_narration_key(narration))
+    return None if seconds is None else {"seconds": round(seconds, 2), "narration": _kept_digest(narration)}
+
+
+def _kept_digest(narration: str) -> str:
+    import hashlib
+    return hashlib.sha256(_narration_key(narration).encode("utf-8")).hexdigest()[:16]
+
+
+def recall_kept_length(payload: dict[str, Any] | None) -> None:
+    """The decision a saved script carries, taken up again in this process (rc97: a restart forgot it, and the script
+    was written and voiced again). Only for the words it was taken for; the length is measured as ever, and the limits a
+    kept draft is held to stand."""
+    kept, narration = (payload or {}).get("length_kept"), str((payload or {}).get("narration_script") or "")
+    if isinstance(kept, dict) and kept.get("narration") == _kept_digest(narration):
+        _near_misses_kept[_narration_key(narration)] = float(kept.get("seconds") or 0)
+
+
 def spoken_length_problems(pkg: ScriptPackage) -> List[str]:
     """Measures how long the narration will run when spoken (the narrator voice is deterministic) and
     says how to fix it if the voiceover would be too long or short. Empty when fine, when a slightly faster
@@ -2308,6 +2328,31 @@ def story_problems(pkg: ScriptPackage, topic: Optional[Dict[str, Any]] = None) -
     return place_problems(pkg.narration_script, topic) + told_story_problems(pkg)
 
 
+# "What is the Great Pyramid?", "Who was Khufu?": it asks only what the subject is, so it is the subject's label with a
+# question mark. Anything after the name (what was done to it, where), a superlative, a possessive or a contrast asks
+# more.
+_NAME_QUESTION = re.compile(r"^(?:what|who|where)(?:['’]s|\s+(?:is|was|are|were))\s+"
+                            r"((?:[\w'’-]+\s+){0,6}[\w'’-]+)\s*\?$",
+                            re.IGNORECASE)
+_ASKS_MORE = {"this", "that", "these", "those", "it", "there", "he", "she", "they", "in", "on", "at", "under", "behind",
+              "inside", "beneath", "below", "above", "for", "with", "from", "to", "by", "into", "about", "between",
+              "around", "through", "near", "over", "really", "found", "made", "built", "lost", "kept", "left", "gone",
+              "told", "known", "cut", "hid", "sold", "born", "wrong", "true", "real", "missing", "now", "so", "like"}
+
+
+def _asks_only_a_name(first: str) -> bool:
+    m = _NAME_QUESTION.match(first.strip().strip("\"'“”‘’()[]¿¡ "))
+    if m is None:
+        return False
+    words = m.group(1).split()
+    low = [w.lower().replace("’", "'") for w in words]
+    if len(words) > 1 and low[0] not in ("the", "a", "an") and words[0].islower():
+        return False   # "What is hidden here?"
+    return not (any(w in _ASKS_MORE or w.endswith("'s") or w.endswith("s'") or w in _HOOK_SIGNALS["scale"]
+                    or w in _HOOK_SIGNALS["contrast"] or w in _HOOK_SIGNALS["number"] for w in low)
+                or words[-1].islower() and re.search(r"(?:ed|en|ing|ly)$", low[-1]))
+
+
 def is_question(first: str) -> bool:
     """Whether the sentence is a genuine question: it starts on a question word and ends on its question mark, whatever
     verb follows. It poses the riddle, so it is never a label (hook_problems): "How was an unknown void found?" was read
@@ -2347,12 +2392,12 @@ def hook_problems(narration: str) -> List[str]:
     early_number = any(re.search(r"\d", w) or w.strip(".,;:!?\"'“”‘’").lower() in _NUMBER_WORDS
                        for w in words[:HOOK_NUMBER_WITHIN])
     problems = []
-    if _LABEL_OPENERS.match(first) or (not early_number and not is_question(first)
+    if _LABEL_OPENERS.match(first) or _asks_only_a_name(first) or (not early_number and not is_question(first)
                                        and (_DEMONSTRATIVE_LABEL.match(first) or _DEFINITION_LABEL.match(first))):
         problems.append(f"{HOOK_PROBLEM}the first sentence opens on a label ('{head} ...'), not the mystery. Open on "
                         "the impossible fact or the riddle itself: a stark claim with its number or scale up front, "
                         "or a question the opening picture poses; never 'This X was...', 'This is the...', "
-                        "'Meet the...' or 'X is a...'. Keep it a verified fact.")
+                        "'Meet the...', 'X is a...' or 'What is X?'. Keep it a verified fact.")
     if len(words) > HOOK_MAX_WORDS:
         # Worded without "words" or "seconds", which improve.classify files under script.length.
         problems.append(f"{HOOK_PROBLEM}the first sentence is a {len(words)}-word sentence; a hook lands in "
@@ -3644,6 +3689,7 @@ class ScriptEngine:
         self._second_look_spent = False   # _revised: one more short call at most, in one call of this
         self._damage_may_refuse, self._damage_refused = False, None   # this call's (never an older draft's edit)
         _length_history["on"], _length_history["thread"] = True, threading.get_ident()
+        recall_kept_length(previous)
         told = _draft_topic.set(topic)   # the story checks (place, told story) read the topic being written
         figures = _draft_sheet.set(lambda: self._sheets.get(topic.get("id")))   # the headline figures, its sheet
         # A regenerated run's payload carries the last render's credit lines: the writer, the edits and the checks
@@ -3678,6 +3724,9 @@ class ScriptEngine:
             said = payload.get("narration_script") or ""
             if kept := [x for x in self.__dict__.get("_damage_kept") or [] if x in said]:
                 payload["edit_damage"] = kept   # named on the review card (trace_check.copy_check_note)
+            payload.pop("length_kept", None)
+            if length := kept_length(said):
+                payload["length_kept"] = length
             payload.update(promise_fields(payload, [*((previous or {}).get("promise_broken") or []),
                                                     *(self.__dict__.get("_promise_broken") or [])]))
             return payload
@@ -4044,8 +4093,7 @@ class ScriptEngine:
         parts = script_edits.sentences(pkg.narration_script)
         was = draft_problems(pkg)
         held = script_edits.carriers(pkg.model_dump())
-        for i in sorted(script_edits.spare_sentences(pkg.narration_script, shown, held),
-                        key=lambda i: len(parts[i].split())):
+        for i in script_edits.spare_sentences(pkg.narration_script, shown, held):
             said = script_edits.replaced_at(pkg.narration_script, {i: ""})
             cut = pkg.model_copy(update={"narration_script": said, "sentence_trace": trace_following(
                 pkg.sentence_trace, pkg.narration_script, said)})
@@ -4129,6 +4177,14 @@ class ScriptEngine:
             return None
         gone, edits = placed
         text = json.dumps(draft, ensure_ascii=False)
+        for i, e in enumerate(edits):   # a sentence replaced by its words keeps its mark, as by its number
+            if e.find.strip() and e.find.strip() in (draft.get("narration_script") or ""):
+                new = script_edits.marked(e.find.strip(), e.replace.strip())
+                if new is None:
+                    log.warning("Surgical edit leaves a sentence unfinished (%r); rewriting instead.", e.replace[-40:])
+                    return None
+                if new != e.replace.strip():
+                    edits[i] = Edit(find=e.find, replace=new, target=getattr(e, "target", None))
         made: set[str] = set()   # what the edits so far quoted: one asked again for the narration is already made
         for e in edits:
             find_str = e.find.strip()
@@ -4249,6 +4305,11 @@ class ScriptEngine:
                         return None
         # A revision must remove what was rejected: a quoted claim still in the draft (another field kept it, or
         # the edit missed) would be resubmitted and rejected again, as happened twice in a row on Damascus steel.
+        said = str(json.loads(text).get("narration_script") or "")
+        was = str(previous.get("narration_script") or "")
+        if flat := script_edits.lost_hedge(was, said, sheet):
+            log.warning("Surgical edits took the hedge off a disputed figure (%r); rewriting instead.", flat[:80])
+            return None
         kept = script_edits.kept_claims(previous, json.loads(text), findings)
         if kept:
             self._kept_claims = kept
@@ -4286,16 +4347,20 @@ class ScriptEngine:
             if number is None or (e.target or "narration_script").strip() != "narration_script":
                 left.append(e)
                 continue
-            quoted = script_edits.place_of(draft.get("narration_script") or "", e.find) if e.find.strip() else None
+            find = e.find.strip()
+            within = [i for i, s in enumerate(before) if find and find in s]   # quoted word for word, a part or all
+            quoted = (number - 1 if number - 1 in within else within[0] if len(within) == 1 else
+                      script_edits.place_of(draft.get("narration_script") or "", find) if find else None)
             at = number - 1 if quoted is None else quoted   # the quoted words say which one when the number is off
-            if not 1 <= number <= len(before) or at in by_number or (e.find.strip() and quoted is None
-                                                                     and e.find.strip() not in before[at]):
+            if not 1 <= number <= len(before) or at in by_number or (find and quoted is None):
                 log.warning("Narration edit names sentence %s, which is not one to edit; rewriting instead.", number)
                 return None
-            if e.find.strip() and quoted is None:   # a phrase of the sentence, not the whole of it
-                by_number[at] = before[at].replace(e.find.strip(), e.replace.strip(), 1)
-            else:
-                by_number[at] = e.replace.strip()
+            part = script_edits.part_replaced(before[at], e.find.strip(), e.replace.strip())
+            new = script_edits.marked(before[at], part if part is not None else e.replace.strip())
+            if new is None:
+                log.warning("Narration edit leaves sentence %s unfinished; rewriting instead.", number)
+                return None
+            by_number[at] = new
         if by_number:
             self._set_sentences(draft, by_number, findings)
         return {" ".join(before[i].split()) for i in by_number}, left
@@ -4869,6 +4934,7 @@ class ScriptEngine:
             ScriptPackage.model_validate(script_payload)
         except ValidationError as e:
             return False, script_payload, f"REJECTED: payload does not match schema: {e.error_count()} errors."
+        recall_kept_length(script_payload)
         # A saved or cached script meets today's copy rules by what they remove first (review REL-BAIT F3)
         normalized = normalize_saved(script_payload)
         if normalized is not script_payload:

@@ -234,6 +234,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/run_cost.py` | Per-run context propagation, stage cost accounting and monthly ledger reconciliation. |
 | `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
 | `src/scene_planner.py` | Matches pictures to what is being said. |
+| `src/script_edits.py` | Edits the narration by position and makes the repairs code does alone: closing the last sentence, dropping a spare one, and what an edit must keep (the rejected claims gone, the hedges and the headline's promise there). |
 | `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |
 | `src/script_library.py` | Research and scripts already paid for, reused instead of being bought again. |
 | `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |

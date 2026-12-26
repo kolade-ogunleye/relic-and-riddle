@@ -140,7 +140,7 @@ def test_a_number_that_names_no_sentence_is_refused(engine, monkeypatch):
 @pytest.mark.parametrize("last, closing, expected", [
     ("Nobody has opened it since", "Nobody has opened it since", "Nobody has opened it since."),
     ("Nobody has opened it since…", "Nobody has opened it since", "Nobody has opened it since."),
-    ("So why was the door sealed", "So why was the door sealed", "So why was the door sealed."),
+    ("So why was the door sealed", "So why was the door sealed", "So why was the door sealed?"),
     ("Why was the door sealed", "Why was the door sealed", "Why was the door sealed?"),
     ("Nobody has opened", "Nobody has opened it since.", "Nobody has opened it since."),   # cut off
 ])
@@ -280,7 +280,7 @@ def test_a_draft_with_another_blocking_fault_never_ships(engine, monkeypatch):
 
 @pytest.mark.parametrize("sentences, shown, spare", [
     ([HOOK, *BODY, PAYOFF, CLOSE], "", [2, 3]),
-    ([HOOK, "A bronze pin holds the hinge.", "It never rusted.", PAYOFF, CLOSE], "", [2]),        # referred back to
+    ([HOOK, "A bronze pin holds the hinge.", "It never rusted.", PAYOFF, CLOSE], "", []),         # each leans on one
     ([HOOK, BODY[0], "The slab weighs 40 tons.", BODY[1], PAYOFF, CLOSE], "40 TONS", [3]),        # the cover's figure
     ([HOOK, BODY[0], "Rain filled the shaft.", BODY[1], PAYOFF, CLOSE], "", [3]),                 # the payoff's word
     ([HOOK, "Miners cut it in 210 B.C.", "Red paint survives.", BODY[1], PAYOFF, CLOSE], "", [3]),   # perhaps one half

@@ -22,6 +22,24 @@ _ASKS = re.compile(rf"^(?:{_VERB}|(?:how|why|what|who|where|when)\s+{_VERB})\b",
 _ABBREVIATED = re.compile(r"(?:\b[A-Za-z]\.|\b(?:St|Dr|Mr|Mrs|Ms|Mt|Ft|No|Nos|vs|ca|approx|Jr|Sr|Prof|Gen|Capt|Lt"
                           r"|Col|Sgt|etc|AD|BC|BCE|CE|Inc|Co|Ltd)\.)[\"'”’)]*$")
 _STARTS = re.compile(r"[\"'“‘(]*[A-Z0-9]")
+_FINITE = re.compile(r"\b(?:is|are|was|were|has|had|stands?|stood|lies|lay|remains?|became|becomes|still|now|once"
+                     r"|nobody|no one)\b", re.IGNORECASE)
+_DENIES = re.compile(r"\b(?:never|nothing|nobody|not|no|but)\b", re.IGNORECASE)
+# A sentence that opens on one of these answers, counters or continues the one before it.
+_CONTINUES = re.compile(r"^\W*(?:" + "|".join("""however another
+    the\\s+(?:other|rest|first|second|third|last|latter|former) other others one some most
+    none neither either each first second third fourth fifth last next finally also and or nor
+    yet though although only even instead meanwhile therefore thus hence similarly likewise today now no not
+    """.split()) + r")\b", re.IGNORECASE)
+# Words that say how sure something is, or point at what was said (_DENIES: that it is not so): without
+# the sentence they are in, its neighbour says more than is known.
+_QUALIFIES = re.compile(r"\b(?:" + "|".join("""this that these those it they them he she him her disput\\w* debat\\w*
+    sources? evidence estimat\\w* agree\\w* disagree\\w* legends? legendary tradition\\w* myths? folklore
+    may might could perhaps maybe possibl[ey] probabl[ey] likely doubt\\w* uncertain\\w* unclear unproven unconfirmed
+    claim\\w* theor(?:y|ies) hypothes[ie]s suggest\\w* propos\\w* believ\\w* thought said says? reported\\w*
+    supposed\\w*
+    alleged\\w* experts? scholars? records? recorded account\\w* contradict\\w* confirm\\w* prov(?:e|es|ed|en)
+    """.split()) + r")\b", re.IGNORECASE)
 SAME_SENTENCE = 0.75      # how alike a quoted sentence and the narration's are to be the same one
 MIN_CLOSED_WORDS = 4      # a shorter last fragment is not a sentence to close
 
@@ -79,13 +97,50 @@ def replaced_at(narration: str, edits: dict[int, str], adding: bool = False) -> 
             out.append(old)
             continue
         new = sentences(edits[i])
-        at = max(range(len(new)), key=lambda j: alike(new[j], old), default=None)
+        at = max(range(len(new)), key=lambda j: alike(new[j], old), default=0)
         if adding and len(new) > 1 and alike(new[at], old) >= SAME_SENTENCE:
             new[at] = old
         elif adding and (i == 0 or i >= len(parts) - 2) and not (new and alike(new[at], old) >= SAME_SENTENCE):
             new = [old, *new] if i == 0 else [*new, old]
         out.extend(new)
     return " ".join(s.strip() for s in out if s.strip())
+
+
+def marked(old: str, new: str) -> str | None:
+    """`new` with the mark `old` closed on when it came without one, or None when its last word needs another."""
+    if not new or not ended(old) or ended(new):
+        return new
+    words = _norm(new).split()
+    from .script_engine import BANNED_ENDINGS
+    if not words or words[-1] in _UNFINISHED | BANNED_ENDINGS:
+        return None
+    return re.sub(r"[\s,;:…–—-]+$", "", new) + next(c for c in reversed(old) if c in ".!?")
+
+
+def part_replaced(sentence: str, find: str, replace: str) -> str | None:
+    """`sentence` with the part of it that `find` quotes replaced, the rest as it was; None when `find` is the whole of
+    it (its last mark aside), or is not in it word for word."""
+    if not find or find not in sentence or _norm(find) == _norm(sentence):
+        return None
+    at = sentence.index(find)
+    rest = sentence[at + len(find):]
+    if re.match(r"\s*[\w,;:(]", rest):   # the sentence goes on: a full stop the new words came with is not its end
+        replace = re.sub(r"[.!?]+$", "", replace)
+    return " ".join((sentence[:at] + replace + rest).split())
+
+
+def lost_hedge(before: str, after: str, sheet: dict[str, Any] | None) -> str:
+    """The changed sentence that states a disputed fact's figure flatly where the narration hedged it before, or ""."""
+    from . import fact_sheet
+    from .narrative_hedges import is_question, markers
+    disputed: set[float] = set()
+    for f in (sheet or {}).get("facts") or []:
+        if f.get("disputed"):
+            disputed |= set(fact_sheet.numbers_in(str(f.get("statement") or "")))
+    old = sentences(before)
+    hedged = {n for s in old if markers(s) for n in fact_sheet.numbers_in(s)} & disputed
+    return next((s for s in sentences(after) if s not in old and not is_question(s) and not markers(s)
+                 and hedged & set(fact_sheet.numbers_in(s))), "")
 
 
 def followed(before: str, after: str, edits: dict[int, str], fields: dict[str, Any]) -> dict[str, str]:
@@ -141,8 +196,14 @@ def kept_claims(before: dict[str, Any], after: dict[str, Any], findings: str) ->
     now, was = _copy_sentences(after), _copy_sentences(before)
     split = _EARLIER.search(findings)
     current, earlier = (findings[:split.start()], findings[split.start():]) if split else (findings, "")
-    out = [c for c in _CLAIM.findall(current) if any(_plain(c) in s for s in now & was) or _plain(c) in now]
-    return out + [c for c in _CLAIM.findall(earlier) if _plain(c) in now]
+
+    def pieces(claim: str) -> list[str]:   # several sentences, or one the splitter parts at "St.": each has to stand
+        return [p for p in (_plain(s) for s in sentences(claim)) if p]
+
+    def stands(claim: str) -> bool:
+        return all(any(p in s for s in now & was) or p in now for p in pieces(claim))
+    return ([c for c in _CLAIM.findall(current) if stands(c)]
+            + [c for c in _CLAIM.findall(earlier) if all(p in now for p in pieces(c))])
 
 
 def closed(narration: str, closing: str) -> str:
@@ -160,10 +221,15 @@ def closed(narration: str, closing: str) -> str:
     bare = re.sub(r"[\s…]+$", "", last)
     words = said.split()
     from .script_engine import BANNED_ENDINGS
+    asked = re.sub(r"^(?:But|And|So|Yet|Then),?\s+", "", bare)
+    # "What was once a quarry is now a tomb" may be a question or a statement: only its writer knows which mark it takes
+    opens = re.match(r"(?:how|why|what|who|whose|where|when|which)\b", asked, re.IGNORECASE)
+    if opens and (not _ASKS.match(asked) or _FINITE.search(" ".join(asked.split()[2:]))):
+        return narration
     if (len(words) < MIN_CLOSED_WORDS or words[-1] in _UNFINISHED | BANNED_ENDINGS or said != whole
             or not re.search(r"[\w\"'”’)%]$", bare)):
         return narration
-    return " ".join([*parts[:-1], bare + ("?" if _ASKS.match(bare) else ".")])
+    return " ".join([*parts[:-1], bare + ("?" if _ASKS.match(asked) else ".")])
 
 
 def _names(text: str) -> set[str]:
@@ -243,7 +309,10 @@ def spare_sentences(narration: str, shown: str, held: Iterable[int] = ()) -> lis
     the subject and its place are named), the payoff or the close; none that `shown` (the title, the cover, the
     caption's first line, the graphics and emphasis words) states a figure or a name of; none that may be half of a
     sentence split at an abbreviation; none that brings in a word a later sentence uses, or that the next sentence
-    refers back to; none of `held` (carriers: it alone keeps the headline's promise)."""
+    refers back to or continues; none that itself refers back, continues, or says how sure something is ("No early
+    source supports this." answers the sentence before it), nor the one such a sentence follows; none
+    of `held` (carriers: it alone keeps the headline's promise).
+    The one least tied to its neighbours first, then the shortest."""
     from . import fact_sheet
     from .script_engine import _BACK_REFERENCE, spelled_numbers
     parts = sentences(narration)
@@ -255,9 +324,15 @@ def spare_sentences(narration: str, shown: str, held: Iterable[int] = ()) -> lis
         numbers = set(fact_sheet.numbers_in(s)) | set(spelled_numbers(s))
         whole = (not any(_ABBREVIATED.search(p) for p in (parts[i - 1], s))
                  and all(_STARTS.match(p) for p in (s, parts[i + 1])))
-        if (i in held or not whole or _BACK_REFERENCE.match(parts[i + 1]) or numbers & shown_numbers
+        tied = _DENIES.search(s) or any(_BACK_REFERENCE.match(p) or _CONTINUES.match(p) or _QUALIFIES.search(p)
+                                         for p in (s, parts[i + 1]))
+        if (i in held or not whole or tied or numbers & shown_numbers
                 or any(n.lower() in shown.lower() and n not in before + after for n in _names(s))
                 or (_said_words(s) - _said_words(before)) & _said_words(after)):
             continue
         out.append(i)
-    return out
+
+    def ties(i: int) -> tuple[int, int]:
+        beside = _said_words(parts[i - 1]) | _said_words(parts[i + 1])
+        return len(_said_words(parts[i]) & beside), len(parts[i].split())
+    return sorted(out, key=ties)

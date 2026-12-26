@@ -505,6 +505,48 @@ def test_an_edit_whose_answer_was_lost_is_replaced_by_the_approved_card(chat, db
     assert not items(db, "review-lost:") and c.bot.review.view()["run"] == "one"
 
 
+def test_an_undo_telegram_did_not_draw_is_drawn_at_a_later_round(chat, db):
+    """The Undo counts and says so, but Telegram refused the drawing: the card said "Approved", with a dead Undo, of a
+    review that waited, for as long as it stayed open."""
+    c = chat("one")
+    c.after(4).tap(APPROVE)
+    for method in ("editMessageText", "editMessageCaption", "editMessageMedia"):
+        c.fake.says[method] = (429, "Too Many Requests: retry after 40")
+    assert "undone" in c.after(5).tap(UNDO) and c.decision("one") == "pending"
+    c.after(20).bot.review.tick(c.now())                                  # still refused: it tries, nothing breaks
+    assert c.decision("one") == "pending"
+    c.fake.says.clear()
+    c.after(60).bot.review.tick(c.now())
+    board = c.bot.review.board()
+    assert c.codes(board)[2] == [APPROVE] and "Approved" not in caption(c.fake, board)
+    drawn = len(c.drawn())
+    c.after(60).bot.review.tick(c.now())
+    assert len(c.drawn()) == drawn                                        # and it is not drawn again and again
+    c.after(4).tap(c.data(APPROVE, board), mid=board)
+    assert c.decision("one") == "approved"
+
+
+def test_an_undo_on_a_card_that_was_just_sent_is_held_back_once_and_says_so(chat, db):
+    """The end of a double tap: within a second of the new card. A second tap counts."""
+    c = chat("one")
+    approve = c.after(4).data(APPROVE)
+    c.fake._gone(c.mid)
+    c.tap(approve)
+    new = c.bot.review.board()
+    assert c.after(0.5).tap(c.data(UNDO, new), mid=new) == review_panel.JUST_MOVED
+    assert c.decision("one") == "approved" and c.codes(new)[0] == [UNDO] and c.codes(new)[2] == [LABEL]
+    assert "undone" in c.after(1).tap(c.data(UNDO, new), mid=new) and c.decision("one") == "pending"
+
+
+def test_when_the_chat_moved_is_told_by_the_clock_the_taps_are_measured_with(chat, db):
+    """CI, 26 December: the bot noted the new card by the computer's clock, the tap was measured by the review's. On a
+    computer that took between eight and nine seconds the card counted as sent a moment before the Undo."""
+    c = chat("one")
+    c.after(4)
+    c.bot._api("sendMessage", data={"chat_id": "100", "text": "x"})
+    assert c.bot._chat_moved_at == c.now() == float(db.get_setting(review_panel.CHAT_MOVED))
+
+
 def test_a_card_that_is_gone(chat, db):
     c = chat("one")
     approve = c.after(4).data(APPROVE)

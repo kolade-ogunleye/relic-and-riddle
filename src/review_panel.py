@@ -2580,6 +2580,12 @@ class ReviewPanel:
                 if not until or now >= until:
                     self._drop_undo(key.partition(":")[2])
 
+    def _current(self, view: dict[str, Any]) -> bool:
+        """Whether the card in the chat is of the review as it is on record. Not after an Undo or new words whose
+        drawing Telegram refused: it would say "Approved" of a review that waits, for as long as it is open."""
+        record = self.record(view["run"]) or {}
+        return record.get("revision") is None or view.get("revision") == record["revision"]
+
     def _follow(self, view: dict[str, Any], now: float) -> None:
         # an edit that was cut off is drawn again, not each second while Telegram refuses
         face, changed = view.get("face"), now - float(view.get("drawing") or now) >= PARTED_SECONDS
@@ -2611,6 +2617,8 @@ class ReviewPanel:
         elif view.get("late") != self.late(view["run"]):
             view["late"] = self.late(view["run"])
             changed = changed or view["late"]
+        if not changed and not view.get("drawing") and not self._current(view):
+            changed = True
         if changed:
             self.draw(view)
         else:

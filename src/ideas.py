@@ -474,17 +474,14 @@ def answer(db: Any, command: str, args: str, research: Callable[..., Any] | None
 def job(db: Any, idea: dict[str, Any] | None = None, field: str = "", some: bool = False) -> Screen:
     """The work behind Add on one card, behind Check some now, and behind the search: what came of it, as a page."""
     from . import idea_pool, topic_proposer
-    from .run_cost import stage_context
-    if some:
+    if some:   # why it ended before stands on the page
         n = idea_pool.some_now(db)
         return home(db, f"▶️ {_count(n, 'more idea', 'more ideas')} passed every check.")
     if idea is None:
         try:
-            idea_pool._may_start(db, "search", idea_pool.before_the_run, by_itself=False)
+            found = idea_pool.search(db, field)
         except idea_pool.Stop as stop:
             return card_screen(db, field, f"Nothing was searched for: {html.escape(str(stop))}.")
-        with stage_context("ideas"):
-            found = topic_proposer.propose(db, field=field)
         return home(db, f"🔎 {_count(len(found), 'new idea', 'new ideas')} found. Each is checked before it is offered."
                     if found else "🔎 No new idea held up this time. Nothing was added.")
     name = html.escape(idea["title"])

@@ -35,6 +35,7 @@ RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days,
 
 # What is left must hold this many episodes for each day still to come, and two more: the second one and a dear one
 A_DAY, MORE = 1.2, 2
+NOT_KNOWN = f"what an episode costs is known from {RECORD_EPISODES} episodes on"
 COMPARE_DAYS, COMPARE_FROM = 14, 3   # days at two a day before its reach is compared, and Reels measured on each side
 
 STATE = "reels_per_day"            # {"allowed": 1 (as installed) or 2; "two", "since", "one_since", "ready",
@@ -369,7 +370,7 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime, a_day: float = A
     since = (now - timedelta(days=RECORD_DAYS)).isoformat()
     episodes = _query(db, "SELECT COUNT(DISTINCT topic_id) FROM approvals WHERE created_at >= ?", (since,))[0][0]
     if (caps or voice) and episodes < RECORD_EPISODES:
-        return f"what an episode costs is known from {RECORD_EPISODES} episodes on"
+        return NOT_KNOWN
     month = now.astimezone(UTC).strftime("%Y-%m")
     left = calendar.monthrange(now.astimezone(UTC).year, now.astimezone(UTC).month)[1] - now.astimezone(UTC).day
     for name, cap, table, cost, where, args in caps:

@@ -5,7 +5,10 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -150,7 +153,7 @@ def test_the_list_ships_only_what_a_card_needs_and_nothing_private_or_known():
     offered = [i for i in LIST if i["state"] != "dropped"]
     assert len(offered) > 400 and len({i["n"] for i in LIST}) == len(LIST) == len({i["title"] for i in LIST})
     keys = {"n", "title", "opening", "why", "field", "region", "sensitive", "photos", "photos_unsure", "score",
-            "source", "state", "page", "also"}
+            "source", "state", "page", "also", "categories"}
     for i in offered:
         assert set(i) <= keys and i["state"] in ideas.STATES and i["field"] in ideas.FIELDS and i["photos"] >= 9, i
         assert not hook_problems(i["opening"]) and i["opening"].endswith("?"), i["title"]
@@ -1169,7 +1172,7 @@ def test_the_nights_work_stands_in_jobs_and_cancel_ends_it_with_its_step(prover)
         return ensure(*a, **k)
     prover.monkeypatch.setattr(ap, "ensure_pool", during)
     main.ideas_job(bot, prover.db, lambda: pool.evening(prover.db))
-    assert prover.paid == ["pictures"] and prover.db.get_setting(pool.PAUSED_KEY) == "you cancelled it"
+    assert prover.paid == ["pictures"] and prover.db.get_setting(pool.PAUSED_KEY) == "you cancelled it for this night"
     assert bot.jobs.recent()[0]["state"] == "cancelled" and not bot.jobs.active
     pool.set_auto(prover.db, False)
     main.ideas_job(bot, prover.db, _raises(AssertionError("switched off")))
@@ -1331,3 +1334,222 @@ def test_new_ideas_are_searched_for_once_a_night(prover):
     prover.db.set_setting(pool.TONIGHT_KEY, "")              # the next night
     pool.evening(prover.db)
     assert len(asked) == 2
+
+
+# ------------------------------------------------------------------ the third review
+def test_a_question_barer_than_its_corrected_fact_is_hedged_and_the_gate_takes_it(prover):
+    """The check asks the gate's question rules: what it calls ready, the gate takes."""
+    _many(prover)
+    said = "The Amber Kettle was made by about 40 smiths."
+    second = pool._ask_second
+
+    def ask(record, sheet, news):
+        if record["title"] == "Amber Kettle" and not any(f["statement"] == said for f in sheet["facts"]):
+            for f in sheet["facts"]:
+                if f["id"] == "F0":
+                    f["evidence"][0]["quote"] = "Perhaps 40 smiths made it."
+            (prover.sheets / f"{SLUG}.json").write_text(json.dumps(sheet))
+            prover.verdicts.insert(0, {"facts": {"F0": {"too_certain": True, "correction": said}}})
+        return second(record, sheet, news)
+    prover.monkeypatch.setattr(pool, "_ask_second", ask)
+    out = pool.prove(prover.db, _idea("Amber Kettle"))
+    record = tp.pending(prover.db)[SLUG]
+    assert out == ("ready", "") and "about 40" in record["hook"] and pool.gate(prover.db, record) == ""
+    assert not pool.lapsed(prover.db)
+
+
+@pytest.mark.parametrize("hook, facts, says", [
+    ("How did 40 smiths make it?", ["About 40 smiths made it."], "surer than its facts"),
+    ("How did about 40 smiths make it?", ["About 40 smiths made it."], ""),
+    ("How did 40 smiths make it.", ["40 smiths made it."], "opening rule")])
+def test_the_question_rules_are_one_for_check_and_gate(world, hook, facts, says):
+    record = {"hook": hook, "key_facts": facts}
+    assert says in pool.question_problem(record) and bool(says) == bool(pool.question_problem(record))
+    if "surer" in says:
+        assert pool._hedged(hook, facts) == "How did about 40 smiths make it?"
+    sheet = {"facts": [{"id": "F0", "statement": facts[0]}]}
+    world.monkeypatch.setattr(pool, "question_problem", lambda r: f"asked over {r['key_facts']}")
+    world.passed("Amber Kettle")
+    assert pool.gate(world.db, tp.pending(world.db)[SLUG]).startswith("asked over")
+    assert f"asked over {facts}" in pool._faults(record, sheet, _silent())
+
+
+def test_what_the_gate_refuses_is_not_counted_and_takes_no_place_the_next_night(prover):
+    _many(prover)
+    gate = pool.gate
+    prover.monkeypatch.setattr(pool, "gate", lambda db, r, *a, **k: "its facts are gone" if r["title"] == "Amber Kettle"
+                               else gate(db, r, *a, **k))
+    pool.evening(prover.db)
+    assert SLUG not in tp.pending(prover.db) and pool.resting(pool.proving(prover.db)[SLUG])
+    assert pool._tonight(prover.db)["passed"] == len(prover.ready()) == 3
+    paid = len(prover.paid)
+    prover.db.set_setting(pool.TONIGHT_KEY, "")
+    pool.evening(prover.db)
+    assert prover.paid[paid:].count("pictures") == pool._tonight(prover.db)["looked"] == len(prover.ready()) - 3
+
+
+def test_a_tap_waits_for_the_episodes_money_too_and_says_so(prover):
+    _many(prover)
+    pool.set_auto(prover.db, False)
+    prover.monkeypatch.setattr(cadence, "_too_dear", lambda *a, **k: "the billed AI cap: $30 is kept for 6 days left")
+    prover.monkeypatch.setattr(tp, "propose", _raises(AssertionError("a search with the episodes' money")))
+    assert pool.some_now(prover.db) == 0 and not prover.paid
+    assert "the episodes' money comes first: the billed AI cap" in prover.db.get_setting(pool.PAUSED_KEY)
+    with pytest.raises(pool.Stop, match="the episodes' money comes first"):
+        pool.prove(prover.db, _idea("Amber Kettle"))
+    with pytest.raises(pool.Stop, match="the episodes' money comes first"):
+        pool.search(prover.db)
+    prover.monkeypatch.setattr(cadence, "_too_dear", lambda *a, **k: cadence.NOT_KNOWN)   # a new bot's first ideas
+    assert pool.some_now(prover.db) == 3
+    pool.set_auto(prover.db, True)
+    with pytest.raises(pool.Stop, match="is known from"):
+        pool._may_start(prover.db, "look", pool.before_the_run, by_itself=True)
+
+
+def test_a_stop_in_an_addition_leaves_the_topic_its_searches_and_only_clears_the_list(world):
+    from src import topic_store
+    world.passed("Amber Kettle")
+    queries = json.loads(tp.QUERIES.read_text())
+    tp.QUERIES.write_text(json.dumps({**queries, SLUG: {"queries": ["x"], "keywords": ["x"]}}))
+    commit = topic_store.commit
+
+    def stop(*a):
+        commit(*a)
+        raise KeyboardInterrupt
+    world.monkeypatch.setattr(topic_store, "commit", stop)
+    with pytest.raises(KeyboardInterrupt):
+        pool.add_ready(world.db, pool.token(pool.ready(world.db)))
+    world.monkeypatch.setattr(topic_store, "commit", commit)
+    assert SLUG in _bank_ids(world.db) and SLUG in tp.pending(world.db) and not pool.lapsed(world.db)
+    pool._again(world.db)
+    assert SLUG not in tp.pending(world.db) and SLUG in topic_store.read_queries(tp.QUERIES)
+    assert (world.assets / SLUG).exists() and SLUG in _bank_ids(world.db)
+    pool._drop(world.db, SLUG, _idea("Amber Kettle"), "It repeats itself.")
+    assert SLUG in topic_store.read_queries(tp.QUERIES) and (world.assets / SLUG).exists()
+
+
+def _cancels(prover):
+    """A bot whose job is cancelled while its first pictures are looked for."""
+    from src.operator_jobs import Jobs
+    bot, ensure = SimpleNamespace(jobs=Jobs(prover.db)), ap.ensure_pool
+
+    def during(*a, **k):
+        for key in list(bot.jobs.active):
+            bot.jobs.cancel(key)
+        return ensure(*a, **k)
+    prover.monkeypatch.setattr(ap, "ensure_pool", during)
+    return bot, ensure
+
+
+@pytest.mark.parametrize("part", ["evening", "night"])
+def test_cancel_holds_for_that_night_and_nothing_is_added_by_itself(prover, part):
+    import main
+    _many(prover)
+    prover.passed("Zinc Goblet")
+    prover.monkeypatch.setattr(pool, "fill", prover.fill)
+    bot, ensure = _cancels(prover)
+    work = {"evening": lambda: pool.evening(prover.db), "night": lambda: pool.night(prover.db, prover.notify)}
+    main.ideas_job(bot, prover.db, work[part])
+    prover.monkeypatch.setattr(ap, "ensure_pool", ensure)
+    main.ideas_job(bot, prover.db, work["night"])
+    assert prover.paid == ["pictures"] and not _bank_ids(prover.db)
+    assert pool.some_now(prover.db)   # your own tap is still answered
+    prover.db.set_setting(pool.TONIGHT_KEY, json.dumps({**pool._tonight(prover.db), "night": "2020-01-01"}))
+    main.ideas_job(bot, prover.db, work["night"])
+    assert "zinc_goblet" in _bank_ids(prover.db)
+
+
+def test_every_search_for_ideas_is_booked_as_the_ideas_money(prover):
+    from src.run_cost import current_stage
+    stages = []
+    prover.monkeypatch.setattr(tp, "propose", lambda db, n=3, field="": stages.append(current_stage()) or [])
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 10 ** 6)
+    pool.refill(prover.db, pool.before_the_night)
+    pool.search(prover.db)
+    assert stages == ["ideas", "ideas"]
+
+
+def test_the_command_line_search_asks_the_ideas_limit(prover, monkeypatch, capsys):
+    import main
+    monkeypatch.setattr(main, "PipelineDatabase", lambda *a, **k: prover.db)
+    monkeypatch.setattr(tp, "propose", _raises(AssertionError("over the limit")))
+    _bill(prover, 10.0, stage="ideas")
+    assert main.main(["topic", "propose"]) == 1
+    assert "Nothing was searched for" in capsys.readouterr().out
+
+
+def test_the_months_count_can_be_read_by_the_build_before(prover):
+    pool._count(prover.db, looked=1)
+    [month] = json.loads(prover.db.get_setting(pool.COST_KEY)).values()
+    assert month["usd"] == 0 and month["looked"] == 1
+
+
+def _script(tmp_path, monkeypatch, body):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "fetch_commons_images.py").write_text(body)
+    monkeypatch.setattr(ap, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(ap, "STOP_POLL_SECONDS", 0.2)
+    monkeypatch.setattr(ap, "search_rests", lambda: None)
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda: None)
+
+
+def test_a_picture_search_ends_within_seconds_when_something_goes_first(tmp_path, monkeypatch):
+    done = tmp_path / "ran_on"
+    _script(tmp_path, monkeypatch, f"import time\ntime.sleep(4)\nopen({str(done)!r}, 'w').close()\n")
+    asked = []
+    with ap.stop_when(lambda: asked.append(1) or len(asked) > 2), pytest.raises(ap.SearchStopped):
+        ap._fetch("x", tmp_path)
+    assert len(asked) == 3
+    with ap.stop_when(lambda: True), pytest.raises(ap.SearchStopped):   # nor does the next pass begin
+        ap._fetch("x", tmp_path)
+
+    def fault():
+        if len(asked) > 3:
+            raise RuntimeError("the database is away")
+        asked.append(1)
+    with ap.stop_when(fault), pytest.raises(RuntimeError):
+        ap._fetch("x", tmp_path)
+    time.sleep(4.5)
+    assert not done.exists()   # the process was ended, not only left
+
+
+def test_a_picture_search_nobody_stops_runs_to_its_end_or_its_time(tmp_path, monkeypatch):
+    _script(tmp_path, monkeypatch, "import time\nprint('Museum sources for x: none')\ntime.sleep(0.6)\n")
+    with ap.stop_when(lambda: False):
+        assert ap._fetch("x", tmp_path) is True
+        out = ap._run_fetch([sys.executable, "-c", "print('ok')"], 20)
+        assert out.returncode == 0 and out.stdout.strip() == "ok"
+        with pytest.raises(subprocess.TimeoutExpired):
+            ap._run_fetch([sys.executable, "-c", "import time; time.sleep(9)"], 0.5)
+    assert ap._stop.get() is None
+
+
+@pytest.mark.parametrize("by_itself, change, why", [
+    (True, lambda p: p.monkeypatch.setattr(control, "release_waits", lambda: True), "a new version waits"),
+    (False, lambda p: p.monkeypatch.setattr(control, "release_waits", lambda: True), "a new version waits"),
+    (True, lambda p: pool.set_auto(p.db, False), "Keep the queue full is off")])
+def test_a_release_ends_the_picture_search_of_an_idea_and_it_begins_there_again(prover, by_itself, change, why):
+    ensure = ap.ensure_pool
+
+    def search(*a, **k):
+        assert not ap._stop.get()()
+        change(prover)
+        assert ap._stop.get()()
+        raise ap.SearchStopped
+    prover.monkeypatch.setattr(ap, "ensure_pool", search)
+    with pytest.raises(pool.Stop, match=why):
+        pool.prove(prover.db, _idea("Amber Kettle"), by_itself=by_itself)
+    work = pool.proving(prover.db)[SLUG]
+    assert work["step"] == "pictures" and work["tries"] == 0 and "aside" not in work
+    prover.monkeypatch.setattr(control, "release_waits", lambda: False)
+    prover.monkeypatch.setattr(ap, "ensure_pool", ensure)
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "ready"
+
+
+def test_an_idea_is_looked_for_in_the_category_its_pictures_were_counted_in(prover):
+    from src.photo_queries import can_list
+    kept = {}
+    prover.monkeypatch.setattr(tp, "keep_spec", lambda slug, spec: kept.update({slug: spec}))
+    prover.monkeypatch.setattr(ap, "search_rests", lambda: datetime.now(UTC) + timedelta(hours=1))
+    assert pool.prove(prover.db, _idea("Amber Kettle", categories=["Amber kettles"]))[0] == "ready"
+    assert kept[SLUG]["commons_categories"] == ["Amber kettles"] and can_list({"id": SLUG}, kept[SLUG])

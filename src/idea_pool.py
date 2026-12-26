@@ -44,7 +44,8 @@ AUTO_KEY = "ideas_auto"         # {"on", "day", "n"}: Keep the queue full, and h
 COST_KEY = "ideas_cost"         # {"2026-12": {"looked", "judged", "proven", "passed"}}; the money is in llm_usage
 LIMIT_KEY = "ideas_limit"       # what the ideas may cost in a month, in dollars (LIMIT_USD until you change it)
 REFILLED_KEY = "ideas_refilled"   # {"at", "found"}: the last night's search for new ideas
-TONIGHT_KEY = "ideas_tonight"   # {"night", "looked", "passed", "searched"}: what the night starting that evening did
+# {"night", "looked", "passed", "searched", "cancelled"}: what the night starting that evening did
+TONIGHT_KEY = "ideas_tonight"
 PAUSED_KEY = "ideas_paused"     # why the last night proved no more ideas, for the page ("": it went on)
 
 SITES = 2              # as many sites as the facts must come from, Wikipedia being one at most
@@ -199,13 +200,22 @@ def question_mark(record: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(open_questions(record), sort_keys=True).encode()).hexdigest()[:6]
 
 
+def question_problem(record: dict[str, Any]) -> str:
+    """Why an opening question may not stand over its facts ("" when it may): the one rule of the check and the gate."""
+    from .topic_policy import hook_hedge_problems, hook_passes
+    if not hook_passes(record["hook"]) or "?" not in record["hook"]:
+        return "its opening question does not pass the opening rule"
+    if problems := hook_hedge_problems(record):
+        return "its opening question is surer than its facts: " + problems[0]
+    return ""
+
+
 def gate(db: Any, record: dict[str, Any], allow: tuple[str, ...] = (), known: Taken | None = None) -> str:
     """The first criterion an idea does not meet now, in plain words; "" when it may be added. Every way in asks it.
     `allow`: the open questions you answered on its card; nothing else can be passed over. `known`: what it must not
     repeat, when already read."""
     from . import topic_intake
     from .llm import base_model
-    from .topic_policy import hook_hedge_problems, hook_passes
     from .topic_proposer import bank_topic
     if record.get("stage") == "short":
         return "it waits for the short Reel"
@@ -216,8 +226,8 @@ def gate(db: Any, record: dict[str, Any], allow: tuple[str, ...] = (), known: Ta
             return words[:1].lower() + words[1:]
     if why := title_problem(record["title"]):
         return why
-    if not hook_passes(record["hook"]) or "?" not in record["hook"] or hook_hedge_problems(record):
-        return "its opening question does not pass the opening rule"
+    if why := question_problem(record):
+        return why
     if not str(record.get("answer") or "").strip():
         return "its facts do not answer its opening question"
     if dup := repeats(record["title"], known or taken(db)):
@@ -412,8 +422,7 @@ def _wishes(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> li
 
 
 def _faults(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> list[str]:
-    """What the second check found wrong, in plain words."""
-    from .topic_policy import hook_passes
+    """What the second check found wrong, in plain words, and what the gate would refuse of the question."""
     seen = {f.id: f for f in v.facts}
     out = [f"fact {f['id']} " + ("was not judged" if f["id"] not in seen else "is not in its source" if
                                  not seen[f["id"]].in_source else "is surer than its source")
@@ -424,8 +433,8 @@ def _faults(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) -> li
         out.append("newer research speaks against it: " + " ".join(v.contradicted.split())[:160])
     if not v.title_fits:
         out.append("its name does not fit a public heading")
-    if not hook_passes(record["hook"]):
-        out.append("its opening question does not pass the opening rule")
+    if why := question_problem({**record, "key_facts": [_said(f) for f in sheet["facts"]]}):
+        out.append(why)
     return out
 
 
@@ -454,6 +463,19 @@ def _corrected(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) ->
         record["hook"] = v.question_correction.strip()
     if v.answer_correction.strip():
         record["answer"] = v.answer_correction.strip()
+    record["hook"] = _hedged(record["hook"], [_said(f) for f in facts])
+
+
+def _hedged(question: str, facts: list[str]) -> str:
+    """The question with "about" before a number its facts hedge, when that makes it stand ("How did 40 smiths" over
+    "about 40 smiths"); else as it is."""
+    from .topic_policy import hook_hedge_problems
+    now = {"hook": question, "key_facts": facts}
+    for number in re.findall(r"\d[\d,.]*\d|\d", question):
+        if any(f" {number.replace(',', '')} without" in p for p in hook_hedge_problems(now)):
+            alone = rf"(?<![\d.,]){re.escape(number)}(?![\d.,]*\d)"
+            now["hook"] = re.sub(alone, f"about {number}", now["hook"], count=1)
+    return now["hook"] if not question_problem(now) else question
 
 
 # ------------------------------------------------------------------ the steps
@@ -507,6 +529,7 @@ def _begin(idea: dict[str, Any]) -> dict[str, Any]:
 def _pictures(db: Any, work: dict[str, Any]) -> str:
     from . import asset_pipeline as ap
     from . import topic_intake
+    from .photo_queries import with_categories
     from .topic_proposer import NotChecked, bank_topic, keep_spec, photo_spec
     record = work["record"]
 
@@ -514,7 +537,7 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
         seen = topic_intake.pictures(record["slug"])
         return seen.ready and not seen.pending
     if not work.get("spec"):
-        spec = photo_spec(record)
+        spec = with_categories(photo_spec(record), {"commons_categories": work["idea"].get("categories") or []})
         if spec.get("subject_unresolved"):
             if work.get("looked"):
                 raise TooFewPictures("No exact Wikipedia page names it, so its pictures cannot be checked.")
@@ -532,7 +555,7 @@ def _pictures(db: Any, work: dict[str, Any]) -> str:
         raise NotChecked(seen.why or "its pictures are not all checked")
     work["seen"] = topic_intake.pictures(record["slug"]).have
     proof, sheet = record.get("proof") or {}, topic_intake.sheet_on_file(bank_topic(record))
-    if sheet and proof.get("saw") == _digest(sheet, record) and not facts_problem(
+    if sheet and proof.get("saw") == _digest(sheet, record) and not question_problem(record) and not facts_problem(
             sheet, tuple(proof["weak"]), SHORT_FACTS):   # it had passed, and only its pictures had not held
         proof["pictures"] = work["seen"]
         return "done"
@@ -608,6 +631,9 @@ def _check(db: Any, work: dict[str, Any]) -> str:
         raise NotProven("After the second check " + why + ".")
     facts, sites = serious_facts(sheet, tuple(weak))
     record["key_facts"] = [_said(f) for f in facts][:8]
+    record["hook"] = _hedged(record["hook"], record["key_facts"])
+    if why := question_problem(record):   # over the facts it keeps, as the gate asks it
+        raise NotProven("After the second check " + why + ".")
     doubts = [" ".join(verdict.doubt.split())] if verdict.doubt.strip() else []
     if wishes:
         doubts.append("The second check still wants " + "; ".join(wishes))
@@ -647,35 +673,46 @@ def before_the_night(seconds: float, now: datetime | None = None) -> bool:
 def _may_start(db: Any, step: str, clock: Clock, by_itself: bool) -> None:
     """Asked before every step, the search for new ideas ("search") included, so whatever you or the bot decide in the
     meantime waits for one step at most. Raises Stop with the reason. `by_itself`: nobody tapped: it needs the switch,
-    and the coming episodes' money comes first. A tap asks everything else."""
+    and it stops for Pause. A tap asks everything else."""
     from . import asset_pipeline as ap
     from . import cadence, ideas
-    from .control import is_paused, release_waits
     from .operator_jobs import checkpoint
     checkpoint()   # Cancel in Jobs
-    if by_itself and not auto(db):
-        raise Stop("Keep the queue full is off")
-    if by_itself and is_paused(db):
-        raise Stop("everything is paused")
-    if release_waits():
-        raise Stop("a new version waits to be installed")
-    if db.get_active_progress() or _run_begins(db):
-        raise Stop("a video is being made")
+    if why := _goes_first(db, by_itself):
+        raise Stop(why)
     if ideas.switched_off():
         raise Stop("the monthly limit for heavy AI tasks is $0")
     used, limit = spent(db), limit_usd(db)
     if used + STEP_USD[step] * ideas.price_factor() > limit:
         raise Stop(f"the ideas' limit for this month is reached (${used:.2f} of ${limit})")
-    if ap.rate_limit_hold() or ap.search_rests():
+    if ap.rate_limit_hold():   # a search engine that is too busy stops no listing of a category (rc94), nor a text
         raise Stop("Wikimedia asked for a pause")
     if step == "pictures" and ap.documentary_space_short():
         raise Stop("the disk is nearly full")
     if not clock(_seconds(step)):
         raise Stop("the time was up")
-    if by_itself:   # as many episodes a day as are made, and some more
-        dear = cadence._too_dear(db, lambda: False, datetime.now(UTC), cadence.A_DAY * (2 if cadence.two(db) else 1))
-        if dear or dear is None:
-            raise Stop(dear or "what an episode costs could not be read")
+    # the episodes' money comes first, for as many a day as are made and some more; only a tap asks before their cost is
+    # known
+    dear = cadence._too_dear(db, lambda: False, datetime.now(UTC), cadence.A_DAY * (2 if cadence.two(db) else 1))
+    if dear is None:
+        raise Stop("what an episode costs could not be read")
+    if dear == cadence.NOT_KNOWN:
+        if by_itself:
+            raise Stop(dear)
+    elif dear:
+        raise Stop(f"the episodes' money comes first: {dear}")
+
+
+def _goes_first(db: Any, by_itself: bool) -> str:
+    """What ends the work on ideas at once, a picture search included, or ""."""
+    from .control import is_paused, release_waits
+    if by_itself and not auto(db):
+        return "Keep the queue full is off"
+    if by_itself and is_paused(db):
+        return "everything is paused"
+    if release_waits():
+        return "a new version waits to be installed"
+    return "a video is being made" if db.get_active_progress() or _run_begins(db) else ""
 
 
 def _run_begins(db: Any) -> bool:
@@ -717,7 +754,7 @@ def set_limit(db: Any, usd: int) -> None:
 def _count(db: Any, **more: int) -> None:
     """Adds to the month's counts: ideas "looked" at, "judged" (to the end), "proven", and "passed" for Add all."""
     def change(months: dict[str, Any]) -> None:
-        month = months.setdefault(datetime.now(UTC).strftime("%Y-%m"), {})
+        month = months.setdefault(datetime.now(UTC).strftime("%Y-%m"), {"usd": 0.0})   # "usd": an earlier build read it
         for name, n in more.items():
             month[name] = month.get(name, 0) + n
     _change(db, COST_KEY, {}, change)
@@ -728,12 +765,13 @@ def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: 
     too few pictures) or ("later", why: no verdict). Stop, a spent cap, a cancelled job and a missing second model go
     on to the caller; the step it stood at is kept."""
     from . import topic_proposer
+    from .asset_pipeline import SearchStopped, stop_when
     from .commons import RateLimited
     from .credits import PoolBusy
     from .fact_sheet import MIN_VERIFIED_FACTS, ResearchHeld
     from .free_evidence import SearchUnanswered
     from .llm import watch_answered
-    from .operator_jobs import JobCancelled, Refusal
+    from .operator_jobs import JobCancelled, Refusal, checkpoint
     from .run_cost import stage_context
     slug = topic_proposer._slugify(idea["title"])
     begun = proving(db).get(slug)
@@ -748,11 +786,18 @@ def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: 
 
     def keep() -> None:
         _change(db, PROVING_KEY, {}, lambda all_: all_.__setitem__(slug, work))
+
+    def ended() -> bool:
+        try:
+            checkpoint()
+        except JobCancelled:
+            return True
+        return bool(_goes_first(db, by_itself))
     keep()
     while work["step"] != "done":
         _may_start(db, work["step"], clock or before_the_run, by_itself)
         try:
-            with stage_context("ideas"), watch_answered() as answered:
+            with stage_context("ideas"), watch_answered() as answered, stop_when(ended):
                 step = STEPS[work["step"]](db, work)
             if work["step"] in ("look", "facts"):
                 work["writers"] = sorted({*work["writers"], *answered})
@@ -769,6 +814,9 @@ def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: 
         except (Later, RateLimited, PoolBusy, ResearchHeld, SearchUnanswered) as e:   # not the idea's
             log.info("Idea left at its step %r: %s: %s", work["step"], idea["title"], e)
             return "later", str(e) if isinstance(e, Later) else "Wikimedia does not answer just now"
+        except SearchStopped:   # its pictures are looked for again
+            checkpoint()
+            raise Stop(_goes_first(db, by_itself) or "something else goes first") from None
         except (JobCancelled, NoSecondModel):
             raise
         except Exception as e:  # noqa: BLE001 - no verdict: the next idea is asked, and this one again later
@@ -788,6 +836,12 @@ def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: 
     record["sensitivity"] = care(record)
     record["stage"] = ("short" if record["proof"]["facts"] < MIN_VERIFIED_FACTS else
                        "decide" if open_questions(record) else "ready")
+    if refused := record["stage"] != "short" and gate(db, record, tuple(open_questions(record))):
+        # only what the gate takes has passed, and it takes no place in the next nights
+        work.update(step="pictures", aside={"at": datetime.now(UTC).isoformat(), "days": FAIL_DAYS})
+        keep()
+        log.info("Idea set aside for %d days, checked but not taken: %s: %s", FAIL_DAYS, idea["title"], refused)
+        return "aside", str(refused)
     topic_proposer.file(db, record, idea.get("slug") or record["slug"])
     _change(db, PROVING_KEY, {}, lambda all_: all_.pop(slug, None))
     _count(db, proven=1, judged=1, passed=int(record["stage"] == "ready"))
@@ -795,8 +849,13 @@ def prove(db: Any, idea: dict[str, Any], clock: Clock | None = None, by_itself: 
 
 
 def _drop(db: Any, slug: str, idea: dict[str, Any], why: str) -> None:
-    """An idea that does not hold leaves for good, with its reason."""
+    """An idea that does not hold leaves for good, with its reason. One that is a topic already only leaves the waiting
+    list: its searches and pictures are the topic's."""
     from . import ideas, topic_proposer
+    if slug in {t["id"] for t in ideas.bank_topics()}:
+        topic_proposer.discard(db, slug)
+        _change(db, PROVING_KEY, {}, lambda all_: all_.pop(slug, None))
+        return
     ideas.decide(db, idea["title"], f"{NOT_PROVEN}: {why}")
     topic_proposer.discard(db, slug, idea.get("slug") or slug)
     topic_proposer.keep_spec(slug, None)
@@ -831,15 +890,18 @@ def lapsed(db: Any) -> list[tuple[dict[str, Any], str]]:
     """The proven ideas that do not pass any more, with the reason: a picture was refused, a fact changed, another
     topic came first. Those behind a better idea of the same story are none."""
     from .topic_proposer import pending
-    known = taken(db)
-    return [(r, why) for r in pending(db).values() if r.get("stage") in ("ready", "decide")
+    from .ideas import bank_topics
+    known, topics = taken(db), {t["id"] for t in bank_topics()}
+    return [(r, why) for r in pending(db).values() if r.get("stage") in ("ready", "decide") and r["slug"] not in topics
             and (why := gate(db, r, tuple(open_questions(r)), known))]
 
 
 def _again(db: Any) -> None:
     """Sends every lapsed idea back to its checks, with all that is known of it: only what failed is done again. One
     that repeats a topic by now leaves."""
-    from . import topic_proposer
+    from . import ideas, topic_proposer
+    topics = {t["id"] for t in ideas.bank_topics()}   # a stop in the middle of an addition left them here too
+    topic_proposer.discard(db, *[slug for slug in topic_proposer.pending(db) if slug in topics])
     known = taken(db)
     for r, why in lapsed(db):
         idea = {"title": r["title"], "slug": r["slug"], "opening": r["hook"], "why": r["why_it_works"],
@@ -883,7 +945,7 @@ def candidates(db: Any) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------ the night
 def evening(db: Any) -> None:
     """The first part of the night, from the evening to the nightly pass: ideas alone, while nothing else runs."""
-    if auto(db):
+    if auto(db) and not _tonight(db).get("cancelled"):
         _pass(db, before_the_night)
 
 
@@ -893,7 +955,10 @@ def night(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> N
     from . import asset_pipeline as ap
     if not auto(db):
         return
-    _pass(db, ap.documentary_step_fits)
+    if not _tonight(db).get("cancelled"):
+        _pass(db, ap.documentary_step_fits)
+    if _tonight(db).get("cancelled"):   # Cancel in Jobs holds for the whole night: nothing is added either
+        return
     try:
         fill(db, notify, now)
         warn_low(db, notify)
@@ -909,7 +974,7 @@ def some_now(db: Any) -> int:
 
 
 def _pass(db: Any, clock: Clock, by_itself: bool = True) -> None:
-    from .operator_jobs import JobCancelled, Refusal
+    from .operator_jobs import JobCancelled, Refusal, checkpoint
     try:
         with _WORKING:
             try:
@@ -917,9 +982,12 @@ def _pass(db: Any, clock: Clock, by_itself: bool = True) -> None:
                 if by_itself:
                     refill(db, clock)
                 _prove_some(db, clock, by_itself)
+                checkpoint()
                 paused = ""
             except JobCancelled:
-                paused = "you cancelled it"
+                paused = "you cancelled it for this night" if by_itself else "you cancelled it"
+                if by_itself:
+                    _tonight(db, cancelled=1)
             except (Stop, Refusal, NoSecondModel) as e:   # it is the same for every idea
                 paused = str(e).rstrip(".")
             except Exception as e:  # noqa: BLE001 - what is ready can still be added
@@ -940,9 +1008,9 @@ def _tonight(db: Any, **more: int) -> dict[str, Any]:
     def change(done: dict[str, Any]) -> dict[str, Any]:
         if done.get("night") != night:
             done.clear()
-            done.update(night=night, looked=0, passed=0, searched=0)
+            done.update(night=night, looked=0, passed=0, searched=0, cancelled=0)
         for name, n in more.items():
-            done[name] += n
+            done[name] = done.get(name, 0) + n
         return dict(done)
     return _change(db, TONIGHT_KEY, {}, change)
 
@@ -987,23 +1055,32 @@ def weeks_left(db: Any) -> int:
     return int(left_to_check(db) * rate / (7 * (2 if cadence.two(db) else 1)))
 
 
+def search(db: Any, field: str = "", n: int = 3, clock: Clock | None = None, by_itself: bool = False) -> list[Any]:
+    """The paid search for new ideas, by the night, a tap or the command line: it asks what every step asks (Stop), and
+    its calls are booked as the ideas' money."""
+    from . import topic_proposer
+    from .run_cost import stage_context
+    _may_start(db, "search", clock or before_the_run, by_itself)
+    with stage_context("ideas"):
+        return topic_proposer.propose(db, n=n, field=field)
+
+
 def refill(db: Any, clock: Clock) -> None:
     """Under STOCK_LOW ideas left, one search a night for the field with the fewest, if time and money allow. What it
     finds goes through the same checks as the others."""
     from collections import Counter
 
-    from . import ideas, topic_proposer
+    from . import ideas
     from .operator_jobs import JobCancelled, Refusal
-    from .run_cost import stage_context
     if left_to_check(db) >= STOCK_LOW or _tonight(db)["searched"]:
         return
-    _may_start(db, "search", clock, by_itself=True)
     have = Counter(i.get("field") for i in candidates(db))
     field = min(ideas.FIELDS, key=lambda f: have[f])
+    asked = 1
     try:
-        with stage_context("ideas"):
-            found = topic_proposer.propose(db, n=REFILL, field=field)
-    except JobCancelled:
+        found = search(db, field, REFILL, clock, by_itself=True)
+    except (JobCancelled, Stop):
+        asked = 0
         raise
     except Refusal as e:
         if not e.temporary:
@@ -1013,7 +1090,7 @@ def refill(db: Any, clock: Clock) -> None:
         log.info("No new ideas found tonight: %s: %s", type(e).__name__, e)
         found = None
     finally:
-        _tonight(db, searched=1)
+        _tonight(db, searched=asked)
     if found is not None:
         db.set_setting(REFILLED_KEY, json.dumps({"at": datetime.now(UTC).isoformat(), "found": len(found)}))
         log.info("The list of ideas ran low: %d new ones found (%s).", len(found), field)

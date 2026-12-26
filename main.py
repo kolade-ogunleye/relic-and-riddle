@@ -12488,9 +12488,14 @@ def main(argv=None) -> int:
             db.requeue_topic(args.topic_id)
             print(f"Requeued {args.topic_id}.")
         elif args.topic_action == "propose":
-            from src import llm, topic_proposer
+            from src import idea_pool, llm
             llm.configure_usage(db.record_llm_usage, db.claude_cap_spend)
-            for p in topic_proposer.propose(db):
+            try:
+                found = idea_pool.search(db)
+            except idea_pool.Stop as stop:
+                print(f"Nothing was searched for: {stop}.")
+                return 1
+            for p in found:
                 print(f"\n[{p.slug}] {p.title}\n  {p.hook}\n  sources: {', '.join(s.url for s in p.sources[:2])}")
             print("\nThey are candidates: the bot checks each at night, and those that pass stand on its Ideas page.")
         elif args.topic_action == "add":

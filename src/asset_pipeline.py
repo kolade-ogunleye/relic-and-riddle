@@ -12,6 +12,8 @@ import logging
 import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -289,6 +291,54 @@ def listing_due(topic: dict[str, Any], credits: dict, now=None) -> bool:
         and can_list(topic, read_queries(TOPICS_DIR / "image_queries.json").get(topic["id"]))
 
 
+class SearchStopped(Exception):
+    """A picture search was ended before its end because something else goes first (stop_when)."""
+
+
+STOP_POLL_SECONDS = 5
+_stop: contextvars.ContextVar[Callable[[], object] | None] = contextvars.ContextVar("stop_the_picture_search",
+                                                                                  default=None)
+
+
+@contextlib.contextmanager
+def stop_when(asked: Callable[[], object]):
+    """Inside, a picture search ends within seconds once `asked()` is true (SearchStopped): it took up to half an hour
+    a pass, three passes, and a release waited for it (rc93). The fetch's process is ended as at its time limit: what
+    it had saved stays, and the search counts as not made."""
+    token = _stop.set(asked)
+    try:
+        yield
+    finally:
+        _stop.reset(token)
+
+
+def _run_fetch(cmd: list[str], limit: float) -> subprocess.CompletedProcess:
+    """The fetch script, to its end, its time limit (TimeoutExpired) or stop_when's (SearchStopped)."""
+    asked = _stop.get()
+    if asked is None:
+        return subprocess.run(cmd, cwd=str(BASE_DIR), timeout=limit, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+    if asked():
+        raise SearchStopped
+    ends = time.monotonic() + limit
+    proc = subprocess.Popen(cmd, cwd=str(BASE_DIR), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", errors="replace")
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=max(0.1, min(STOP_POLL_SECONDS, ends - time.monotonic())))
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                if asked():
+                    raise SearchStopped from None
+                if time.monotonic() >= ends:
+                    raise
+    finally:
+        if proc.poll() is None:   # stopped, out of time, or a fault: it never runs on alone
+            proc.kill()
+            proc.communicate()
+
+
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary: bool = False,
            max_downloads: int | None = None, keep_approval: bool = False, listing: bool = False) -> bool:
     """Run the photo search. False only when it was not made: another writer held the pool (POOL_BUSY_EXIT), or a
@@ -323,8 +373,10 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     if rests and left is not None:
         limit = min(limit, max(1, left.total_seconds()))
     try:
-        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=limit, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace")
+        done = _run_fetch(cmd, limit)
+    except SearchStopped:
+        log.info("Fetching photos for %s was ended: something else goes first.", tid)
+        raise
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
         _downloads_made = max_downloads or 0   # not known: counted as all it was allowed

@@ -473,6 +473,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
         checkpoint = Checkpoints(work_dir / "stage_cache" / clip.stem)
         if checkpoint.reusable("clip", inputs):
             return clip, False
+        clip.unlink(missing_ok=True)   # a new file: the pass kept beside this one may link the old one (best_pass)
         render_clip(Path(scene), clip, duration, preset, variant=variant, **({"box": box} if box else {}),
                     **({"view": view} if view else {}))
         try:

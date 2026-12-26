@@ -1,0 +1,202 @@
+"""
+src/best_pass.py
+================
+The best pass goes on (rc97). A Reel is rendered, looked at and, when a picture is wrong, planned and rendered again.
+The last pass always went on, though of 36 repaired runs 2 ended worse than a pass before it.
+
+- `rank` orders the passes by their findings: what the release gate would hold, critical findings, major findings, the
+  audit's score, then the findings about pictures. A tie keeps the earlier pass.
+- `Keeper` keeps the best pass while the next one is made: every file a pass writes (its master, clips, graphics, crops,
+  captions, audits and records) in the run's FOLDER, and its payload in memory. `restore` puts all of it back, so what
+  goes on belongs to one pass. The master is moved and the clips are linked, so there are never more than two masters.
+- A run stopped in the middle leaves FOLDER behind; `put_back` returns its files before the next making of the run.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .credits import sha256_file
+
+log = logging.getLogger(__name__)
+
+FOLDER = "best_pass"
+MANIFEST = "manifest.json"
+# What a pass writes, below the run's folder. Photos and clips fetched for a line (beat_images, footage) and paid motion
+# clips (motion) are only added to, and the voice, the music and the cover are the run's: no pass changes them.
+FOLDERS = ("parallax", "graphics", "detail_crops", "qa_frames", "qa_opening", "audit", "stage_cache/render",
+           "stage_cache/opening", "stage_cache/caption_exports")
+FILES = ("beat_coverage.json", "graphic_withdrawals.json", "scale_exclusions.json")
+LINKED = "parallax"        # its clips are written as new files (parallax.render_scenes), so a link keeps the old one
+ROOM = 512 * 1024 * 1024   # free space left over once the next pass has written as much as this one
+
+
+class PassLost(RuntimeError):
+    """A kept pass is not whole any more: nothing of it may go on beside another pass's files."""
+
+
+def rank(qa: Any, audit: dict[str, Any] | None, coverage: dict[str, Any] | None, pictures: int) -> tuple[Any, ...]:
+    """A pass by its findings, lower is better: (what the release gate would hold, critical, major, minus the audit's
+    score, `pictures`: the findings a picture repair answers). A look or an audit that did not run counts as one thing
+    held: a pass nobody saw is never better than one that was seen."""
+    from . import config, story_retired
+    from .release import split_checker_false_positives
+    from .video_qa import coverage_severity
+    look = [{"beat": i.beat, "severity": str(i.severity).lower(), "issue": i.issue} for i in (qa.issues if qa else [])]
+    look, _ = split_checker_false_positives(look)
+    said = [i for i in (audit or {}).get("issues") or [] if isinstance(i, dict) and not story_retired.about_story(i)]
+    held = [i for i in [*said, *coverage_severity(look, coverage)] if i.get("severity") != "info"
+            and (i.get("severity") != "minor" or config.MINOR_FINDINGS_BLOCK_RELEASE)]
+    severity = [i.get("severity") for i in [*said, *look]]
+    return (len(held) + (qa is None) + (not audit), severity.count("critical"), severity.count("major"),
+            -float((audit or {}).get("score") or 0), pictures)
+
+
+def _files(run_dir: Path, stem: str) -> list[Path]:
+    """Every file of the pass that stands in the run's folder, its master first."""
+    found = [run_dir / f"{stem}.mp4", *sorted(p for p in run_dir.glob(f"{stem}[._]*") if p.name != f"{stem}.mp4"),
+             *(run_dir / name for name in FILES)]
+    for folder in FOLDERS:
+        found += sorted((run_dir / folder).rglob("*"))
+    return [p for p in found if p.is_file()]
+
+
+def _remove(run_dir: Path) -> None:
+    shutil.rmtree(run_dir / FOLDER, ignore_errors=True)
+
+
+def put_back(run_dir: Path | str) -> bool:
+    """The kept pass's files back in their places, and the later pass's files away. Safe to do again after a stop in the
+    middle. False when no pass is kept (one whose keeping was not finished puts back what it had moved); raises PassLost
+    when a file of it is missing or changed."""
+    run_dir = Path(run_dir)
+    folder = run_dir / FOLDER
+    if not folder.is_dir():
+        return False
+    try:
+        kept = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):   # stopped while it was being kept: the originals stand, but for a moved master
+        for moved in folder.glob("*_master.mp4"):
+            if not (run_dir / moved.name).exists():
+                os.replace(moved, run_dir / moved.name)
+        _remove(run_dir)
+        return False
+    for name, digest in kept["files"].items():   # all of it is proven before any of it is moved
+        source = folder / name if (folder / name).is_file() else run_dir / name
+        if sha256_file(source) != digest:
+            raise PassLost(f"{name} of the kept pass is missing or was changed")
+    for old in _files(run_dir, kept["stem"]):
+        if old.relative_to(run_dir).as_posix() not in kept["files"]:
+            old.unlink(missing_ok=True)
+    for name in kept["files"]:
+        if (folder / name).is_file():
+            (run_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(folder / name, run_dir / name)
+    _remove(run_dir)
+    return True
+
+
+def resume(run_dir: Path | str) -> None:
+    """At the start of a making: a pass an earlier making of this run left in FOLDER stands again, so what it made is
+    reused. One that is not whole is dropped, and everything is made again where its inputs ask for it."""
+    try:
+        if put_back(run_dir):
+            log.info("The run was stopped during a repair: its best pass so far stands again.")
+    except (OSError, PassLost, KeyError, TypeError) as e:
+        log.warning("The pass kept before the run was stopped is not whole (%s); it is dropped.", e)
+        _remove(Path(run_dir))
+
+
+class Keeper:
+    """The best pass of one making. `offer` each rendered pass; `save` it before the next pass touches a file;
+    `restore` when it goes on after all."""
+
+    def __init__(self, run_dir: Path | str, stem: str):
+        self.run_dir, self.stem = Path(run_dir), stem
+        self.rank: tuple[Any, ...] | None = None
+        self.attempt = 0
+        self.saved = False
+        self.stands = False   # the pass offered last is the best one
+        self._state: dict[str, Any] = {}
+
+    def offer(self, attempt: int, found: tuple[Any, ...]) -> bool:
+        """True when this pass is better than every one before it: it is the best now, and the one kept is let go."""
+        self.stands = self.rank is None or found < self.rank
+        if not self.stands:
+            return False
+        if self.saved:
+            _remove(self.run_dir)
+        self.rank, self.attempt, self.saved, self._state = found, attempt, False, {}
+        return True
+
+    def save(self, payload: dict[str, Any], notes: Any = None, **state: Any) -> str:
+        """Keeps the pass that stands in the run's folder. "" when kept, else why not; then nothing was changed."""
+        folder, files = self.run_dir / FOLDER, _files(self.run_dir, self.stem)
+        _remove(self.run_dir)
+        master = self.run_dir / f"{self.stem}.mp4"
+        try:
+            size = {p: p.stat().st_size for p in files}
+            again = sum(n for p, n in size.items() if p == master or p.parent.name == LINKED)
+            need = sum(size.values()) - again + 2 * again + ROOM
+            if (free := shutil.disk_usage(self.run_dir).free) < need:
+                return f"the disk has {free / 1e9:.1f} GB free and a repair needs {need / 1e9:.1f} GB"
+            kept: dict[str, str] = {}
+            for p in files:
+                name = p.relative_to(self.run_dir).as_posix()
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                kept[name] = sha256_file(p)
+                if p == master:
+                    continue   # moved last
+                if p.suffix == ".mp4" and p.parent.name == LINKED:
+                    try:
+                        os.link(p, folder / name)
+                        continue
+                    except OSError:
+                        log.debug("%s cannot be linked; copied.", name)
+                shutil.copy2(p, folder / name)
+            if master.is_file():
+                os.replace(master, folder / master.name)
+            folder.mkdir(parents=True, exist_ok=True)
+            partial = folder / (MANIFEST + ".tmp")
+            partial.write_text(json.dumps({"stem": self.stem, "attempt": self.attempt, "files": kept}, indent=1),
+                               encoding="utf-8", newline="\n")
+            os.replace(partial, folder / MANIFEST)
+        except OSError as e:
+            put_back(self.run_dir)   # no manifest: the moved master returns, the copies go
+            return f"it could not be kept ({e})"
+        self._state = {"payload": copy.deepcopy(payload), "notes": notes, **state}
+        self.saved = True
+        return ""
+
+    def restore(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """The saved pass stands again: its files, and in `payload` (the same object) what it recorded. The repairs
+        tried since stay in payload["self_healing_actions"]. Returns the state given to `save`. Raises PassLost."""
+        put_back(self.run_dir)
+        state, self._state, self.saved = self._state, {}, False
+        tried = payload.get("self_healing_actions")
+        payload.clear()
+        payload.update(state.pop("payload"))
+        if tried:
+            payload["self_healing_actions"] = tried
+        return state
+
+
+def attempted(make: Callable[[], Any], keeper: Keeper) -> tuple[Any, str]:
+    """One step of a pass: (what it made, ""), or (None, the error's words) when it failed and a kept pass can go on
+    instead. Without one, and for a cancel or the deadline, the error goes on as before."""
+    from .operator_jobs import JobCancelled
+    try:
+        return make(), ""
+    except JobCancelled:
+        raise
+    except Exception as e:  # noqa: BLE001 - a repair never costs the video that is already made
+        if not keeper.saved:
+            raise
+        log.warning("The repair failed (%s: %s); the pass before it goes on.", type(e).__name__, e, exc_info=True)
+        return None, f"{type(e).__name__}: {e}"[:300]

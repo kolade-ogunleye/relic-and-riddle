@@ -263,6 +263,23 @@ def supersede(source: str, reason: str) -> int:
     return len(gone)
 
 
+def run_notes() -> list[dict[str, Any]]:
+    """The current run's buffered notes as they stand (best_pass: what a kept pass noted)."""
+    run = _owner()
+    with _lock:
+        return [dict(n) for n in _buffer if n.get("run") == run]
+
+
+def stand_on_notes(notes: list[dict[str, Any]], reason: str) -> None:
+    """The run goes on with an earlier pass (best_pass): its notes stand again, and those made since are superseded."""
+    run = _owner()
+    with _lock:
+        since = [n for n in _buffer if n.get("run") == run and n not in notes]
+        _buffer[:] = [n for n in _buffer if n.get("run") != run] + [dict(n) for n in notes]
+        _superseded[:] = [n for n in _superseded if {k: v for k, v in n.items() if k != "superseded"} not in notes]
+        _superseded.extend({**n, "superseded": reason} for n in since)
+
+
 def begin_attempt(db, run_id: str) -> int:
     """QF-186: a run's production attempt starts (a first render, or a resume of the same run): numbered, stored, and
     this process's notes made outside a run context belong to it until it is finalized. Returns the attempt."""

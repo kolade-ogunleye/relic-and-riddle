@@ -119,3 +119,50 @@ def test_on_the_claude_engine_the_card_names_the_model_that_wrote_the_draft():
               "asked_for_draft": "gemini-y (billed)"}
     assert origin_label("claude", models) == "claude-x and gemini-y (billed)"
     assert origin_label("claude", {"writer": ["claude-x"]}) == origin_label("claude") == "Claude"
+
+
+# ------------------------------------------------------------------ rc97, second round: what a refused edit gets
+@pytest.mark.parametrize("new, marked", [
+    ("Nobody knows why the door was sealed", "Nobody knows why the door was sealed."),
+    ("Why was the door sealed", "Why was the door sealed?"),
+    ("The door fell. And how did they lift it", "The door fell. And how did they lift it?"),
+    ("What was once a door is now a wall", None), ("Masons raised it in the", None),
+    ("It stays shut!", "It stays shut!")])
+@pytest.mark.parametrize("old", ["Who sealed the door?", "The door was sealed."])
+def test_a_sentence_without_its_mark_takes_the_one_its_own_words_ask_for(old, new, marked):
+    assert script_edits.marked(old, new) == marked
+
+
+FACT = {"id": "f1", "statement": "The door was raised in 2560 BC.", "disputed": True, "evidence": [],
+        "hedge": "By one estimate, the door was raised in 2560 BC."}
+GOOD = "By one estimate, masons raised the door in 2560 BC."
+
+
+def _asked(engine, monkeypatch, *replies):
+    draft = _package(engine.payload, HOOK, BODY[0], RAISED, PAYOFF, CLOSE)
+    engine._second_look_spent, engine._promise_broken = False, []
+    monkeypatch.setattr(script_engine.fact_sheet, "as_prompt", lambda sheet: "facts")
+    asked = []
+
+    def ask(system, prompt, schema, **k):
+        asked.append(prompt)
+        reply = replies[min(len(asked), len(replies)) - 1]
+        return Edits(edits=[Edit(target="narration_script", sentence=3, find="", replace=reply)])
+    monkeypatch.setattr(script_engine, "_structured", ask)
+    return asked, lambda: engine._revised(draft.model_dump(), "1 claim", {**SHEET, "facts": [FACT]})
+
+
+@pytest.mark.parametrize("bad, why", [
+    ("Masons raised the door in 2560 BC.", "states a disputed figure without its hedge"),
+    ("By one estimate, masons raised it in the", "is not a whole sentence"),
+    ("What was once a door is now a wall", "is not a whole sentence")])
+def test_a_refused_edit_gets_the_one_second_look_with_the_reason(engine, monkeypatch, bad, why):
+    asked, revise = _asked(engine, monkeypatch, bad, GOOD)
+    assert GOOD in revise().narration_script
+    assert len(asked) == 2 and why in asked[1] and why not in asked[0]
+
+
+def test_a_refused_edit_is_never_asked_a_third_time(engine, monkeypatch):
+    asked, revise = _asked(engine, monkeypatch, "Masons raised the door in 2560 BC.")
+    assert revise() is None and len(asked) == 2
+    assert revise() is None and len(asked) == 3          # the second look is spent: one call, no other

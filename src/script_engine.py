@@ -3663,6 +3663,9 @@ def _note_kept_hook(problems: List[str]) -> None:
         improve.note_problems(weak, "structure")
 
 
+_UNFINISHED_EDIT = "“{}” is not a whole sentence closed on a full stop or a question mark"
+
+
 class ScriptEngine:
     def __init__(self, fact_checker: Optional[ClaimFactChecker] = None):
         self.fact_checker = fact_checker or ClaimFactChecker()
@@ -4133,19 +4136,22 @@ class ScriptEngine:
         """_revise_surgically for a length or fact finding, which may take a sentence out. The edit is told which
         sentences alone keep the title's and the cover's promise (production, 2026-12-26: a cover said burned and
         buried, and the shortened, corrected narration never said burned). One that drops such a word all the same, or
-        leaves a rejected claim standing, is asked once more with that said: one short call at most in a script call.
+        leaves a rejected claim standing, or was refused for what it broke (a sentence left unfinished, the hedge of a
+        disputed figure gone), is asked once more with that said: one short call at most in a script call.
         The second is used when it is better and brings no new blocking fault, else the first stands and the card names
         the word (promise_fields); it never sends a draft back."""
         asked = findings + script_edits.promise_note(previous)
         self._kept_claims: list[str] = []
+        self._edit_broke = ""   # why _revise_surgically refused the edit it was given
         first = self._revise_surgically(previous, asked, sheet)
-        kept = list(self._kept_claims)
+        kept, broke = list(self._kept_claims), self._edit_broke
         lost = script_edits.broken_promises(previous, first.model_dump()) if first is not None else []
-        if not (kept or lost):
+        if not (kept or lost or broke):
             return first
         if not self.__dict__.get("_second_look_spent"):
             self._second_look_spent = True
             more = (["the rejected claim still stands: " + "; ".join(f"“{c}”" for c in kept)] if kept else []) + (
+                [broke] if broke else []) + (
                 [f"the narration no longer says “{', '.join(lost)}”, which the title or the cover promises"]
                 if lost else [])
             log.info("The edit is asked once more: %s.", "; ".join(more)[:300])
@@ -4192,6 +4198,7 @@ class ScriptEngine:
                 new = script_edits.marked(e.find.strip(), e.replace.strip())
                 if new is None:
                     log.warning("Surgical edit leaves a sentence unfinished (%r); rewriting instead.", e.replace[-40:])
+                    self._edit_broke = _UNFINISHED_EDIT.format(e.replace.strip()[-160:])
                     return None
                 if new != e.replace.strip():
                     edits[i] = Edit(find=e.find, replace=new, target=getattr(e, "target", None))
@@ -4319,6 +4326,7 @@ class ScriptEngine:
         was = str(previous.get("narration_script") or "")
         if flat := script_edits.lost_hedge(was, said, sheet):
             log.warning("Surgical edits took the hedge off a disputed figure (%r); rewriting instead.", flat[:80])
+            self._edit_broke = f"“{flat[:200]}” states a disputed figure without its hedge"
             return None
         kept = script_edits.kept_claims(previous, json.loads(text), findings)
         if kept:
@@ -4369,6 +4377,7 @@ class ScriptEngine:
             new = script_edits.marked(before[at], part if part is not None else e.replace.strip())
             if new is None:
                 log.warning("Narration edit leaves sentence %s unfinished; rewriting instead.", number)
+                self._edit_broke = _UNFINISHED_EDIT.format(e.replace.strip()[-160:])
                 return None
             by_number[at] = new
         if by_number:

@@ -174,7 +174,7 @@ def test_three_refused_claims_are_all_shown_whole_and_kept_with_the_run(review, 
     assert len(listed) == 3 and len(reply) <= 4096
     for n, line in zip(("one", "two", "three"), listed, strict=True):
         assert line.startswith("• “") and f"({n})" not in line          # each clipped short, and marked so
-        assert "…”" in line and "untraced: No fact on the sheet states this." in line
+        assert "…”" in line and "no fact on the sheet says this: No fact on the sheet states this." in line
     kept = json.loads((review.run_dir / edit_refusal.EDIT_REFUSED_FILE).read_text(encoding="utf-8"))
     assert [c["claim"] for c in kept["claims"]] == claims                # kept whole
     assert kept["revision"] == db.get_approval("review")["revision"] and kept["fields"] == ["caption"]
@@ -201,7 +201,7 @@ def test_a_long_list_is_counted_past_the_message_room_never_cut_mid_claim():
     assert all(line.startswith("• “") and "untraced: no fact" in line for line in lines[1:-1])
 
 
-def test_the_panel_notice_is_the_refusal_s_line_not_its_list_cut_at_300(db, monkeypatch):
+def test_the_panel_notice_is_the_refusal_s_line_and_its_first_claim_not_its_list_cut_at_300(db, monkeypatch):
     from src.review_panel import ReviewPanel
     from tests.test_telegram_release_safety import offline_bot
     bot, _ = offline_bot(db, monkeypatch)
@@ -213,7 +213,11 @@ def test_the_panel_notice_is_the_refusal_s_line_not_its_list_cut_at_300(db, monk
     monkeypatch.setattr(panel, "draw", lambda view: drawn.append(dict(view)))
     found = [{"claim": LONG, "where": "caption", "why": "untraced"}] * 3
     ReviewPanel._edit_result.__wrapped__(panel, "r", 0, edit_refusal.reply("caption", found))
-    assert drawn[-1]["notice"] == "❌ Not changed: the new caption failed the fact check (3 claims refused)."
+    # its first line whole, then (rc97) the first refused sentence and why, and where the others stand
+    first, said, why, others = drawn[-1]["notice"].split("\n")
+    assert first == "❌ Not changed: the new caption failed the fact check (3 claims refused)."
+    assert said.startswith("“The carved slabs record") and said.endswith("…”")
+    assert (why, others) == ("Why: untraced", "The others stand under Posts.")
 
 
 # ------------------------------------------------------------------ C. conflicting readings

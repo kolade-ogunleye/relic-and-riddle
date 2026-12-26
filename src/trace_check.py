@@ -513,8 +513,8 @@ def _no_evidence(sentence: str, fact: dict[str, Any], other: dict[str, Any], own
                  name: set[str]) -> bool:
     """Whether the words `hit` that a sentence shares with a reading are no evidence that it states it: nothing but
     the topic's name and the reading's source (`name`, as _idle gives them), or, where the two readings are two dates
-    or figures of a thing that both say is so, nothing but that and everyday words in a sentence that says no figure and nothing of when. Never where the reading has no
-    other words."""
+    or figures of a thing that both say is so, nothing but that and everyday words in a sentence that
+    says no figure and nothing of when. Never where the reading has no other words."""
     said = str(fact.get("statement") or "")
     if not own - name:
         return False

@@ -2085,16 +2085,17 @@ class ReviewPanel:
     @_serial
     def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
         """After Edit text: a text that passed is on the card already (deliver drew it); one that did not says why right
-        above the buttons, and its refused claims stand under Posts. The operator may have gone on meanwhile, or closed
-        the review: said there too, never lost."""
-        from .notifications import clip, plain
+        above the buttons, with the refused sentence and the reason; all of them stand under Posts. The operator may
+        have gone on meanwhile, or closed the review: said there too, never lost."""
+        from .edit_refusal import card_notice
+        from .notifications import plain
 
-        view, said = self.view(), plain(reply or "").split("\n• ", 1)[0]
+        view, said = self.view(), card_notice(plain(reply or ""))
         if self.message() and view.get("run") == run_id and view.get("face") == "got":
-            view.update(face=None, typed=None, notice=clip(said, 300) or None)
+            view.update(face=None, typed=None, notice=said or None)
             self.draw(view)
         elif reply and not reply.startswith("✅"):
-            words = f"Run #{self.db.run_key(run_id)}: " + clip(said, 250)
+            words = f"Run #{self.db.run_key(run_id)}: " + said
             if self.message():
                 self.say(words)
             else:

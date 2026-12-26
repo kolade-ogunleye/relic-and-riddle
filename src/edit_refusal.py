@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 
 EDIT_REFUSED_FILE = "edit_refused.json"
 CLAIM_ROOM = 200   # characters of a refused claim said in a list; a longer one ends with "…", never cut silently
-WHY_ROOM = 160     # characters of the checker's reason
+WHY_ROOM = 210     # characters of the reason
+CARD_CLAIM_ROOM = 130   # characters of the refused sentence said above the card's buttons
 REPLY_ROOM = 3500  # the reply's list within Telegram's 4,096 characters, with room for its first line
 
 
@@ -80,12 +81,62 @@ def unreadable(text: str) -> str:
     return ""
 
 
-def claims(findings: Any) -> list[dict[str, str]]:
-    """The refused claims as {"claim", "where", "why"}, readable ones only."""
+# What a checker's verdict means, in words to act on (rc97); its own note follows.
+_VERDICTS = {
+    "untraced": "no fact on the sheet says this",
+    "contradicts": "a fact on the sheet says otherwise",
+    "overstated": "the facts are less sure of this than the sentence",
+    "unsupported": "the sources do not say this",
+    "contradicted": "the sources say otherwise",
+}
+_WHOLE = {
+    "number check": "Take the figure out, or use the one the facts give.",
+    "headline gate": "Say it as the facts do, or leave it out.",
+    "untraced: Empirical claim requires valid fact identifiers.": _VERDICTS["untraced"],
+    "unsupported: Empirical claim requires valid evidence quote identifiers.": _VERDICTS["unsupported"],
+}
+_DISPUTED = re.compile(r"^disputed reading: it states .+?'s reading as settled, but \S+ gives another "
+                       r"\(\"(?P<other>.*)\"\); say it as one reading", re.DOTALL)
+# A fact's number on the sheet and a quote's in the prompt: names only the checkers use.
+_FACT_ID = r"\b[Ff](?:act)?[ _-]?\d{1,3}\b"
+_QUOTE_ID = r"\b[Qq]uotes?(?: ids?)?:? ?[#\[(]?\d{1,3}(?:(?:, ?(?:and )?| and |\], ?\[)\d{1,3})*[\])]?"
+
+
+def plain_reason(why: str, facts: Any = None) -> str:
+    """Why a claim was refused, in plain words (rc97): a disputed reading with what the other fact says and how to say
+    it, a verdict as what it means. A fact is said by its words, never by its id on the sheet (`facts`: its facts)."""
+    why = " ".join(str(why or "").split())
+    if why in _WHOLE:
+        return _WHOLE[why]
+    if m := _DISPUTED.match(why):
+        return (f"this is disputed; another fact says “{clip(m['other'], 80)}” Say it as one view "
+                "(“thought to be …”, “one view is …”) or leave it out.")
+    verdict, _, note = why.partition(":")
+    if verdict in _VERDICTS:
+        note = note.strip()
+        why = f"{_VERDICTS[verdict]}: {note}" if note else _VERDICTS[verdict]
+    said = {str(f.get("id")): str(f.get("statement") or "") for f in facts or [] if isinstance(f, dict) and f.get("id")}
+    ids = "|".join([rf"(?<![\w-]){re.escape(i)}(?![\w-])" for i in sorted(said, key=len, reverse=True)] + [_FACT_ID])
+    why = re.sub(rf"\s*[\[(](?:facts? )?(?:{ids})(?:(?:, | and |; )(?:{ids}))*[\])]", "", why)   # only a reference
+    named: set[str] = set()
+
+    def words(m: re.Match[str]) -> str:
+        known = m.group("id")
+        if not said.get(known) or named:   # one fact in its words; a second would push the reason off the card
+            return "another fact" if named else "a fact"
+        named.add(known)
+        return f"the fact “{clip(said[known], 80)}”"
+    why = re.sub(rf"(?:\b(?:the )?facts? )?(?P<id>{ids})", words, why)
+    return re.sub(_QUOTE_ID, "a source", why)
+
+
+def claims(findings: Any, facts: Any = None) -> list[dict[str, str]]:
+    """The refused claims as {"claim", "where", "why"}, readable ones only, each reason in plain words."""
     out = []
     for f in findings or []:
         if isinstance(f, dict) and str(f.get("claim") or "").strip():
-            out.append({"claim": str(f["claim"]), "where": str(f.get("where") or ""), "why": str(f.get("why") or "")})
+            out.append({"claim": str(f["claim"]), "where": str(f.get("where") or ""),
+                        "why": plain_reason(f.get("why") or "", facts)})
     return out
 
 
@@ -99,7 +150,7 @@ def line(claim: dict[str, str]) -> str:
 
 
 def headline(names: str, count: int) -> str:
-    """The reply's first line, whole in itself (the review panel shows only it, and lists the claims on Posts)."""
+    """The reply's first line, whole in itself (the review panel says the first claim under it: card_notice)."""
     return f"❌ Not changed: the new {names} failed the fact check ({count} claim{'s' if count != 1 else ''} refused)."
 
 
@@ -118,6 +169,27 @@ def reply(names: str, found: list[dict[str, str]], room: int = REPLY_ROOM) -> st
         lines.append(said)
         used += len(said) + 1
     return "\n".join([headline(names, len(found))] + lines)
+
+
+_SAID_LINE = re.compile(r"^“(?P<claim>.*)”(?: \([^()]*\))?(?:: (?P<why>.*))?$", re.DOTALL)
+
+
+def card_notice(said: str) -> str:
+    """What stands above the review's buttons, from a reply in plain text (rc97: the card said only that a claim was
+    refused): its first line, then the first refused sentence and why, short, and where the others stand. A reply that
+    lists no claim: its own words."""
+    first, *listed = (said or "").split("\n• ")
+    first = clip(first, 300)
+    if not listed:
+        return first
+    one = listed[0].split("\n…and ", 1)[0]
+    m = _SAID_LINE.match(one)
+    out = [first, f"“{clip(m['claim'], CARD_CLAIM_ROOM)}”" if m else clip(one, CARD_CLAIM_ROOM + WHY_ROOM)]
+    if m and m["why"]:
+        out.append(f"Why: {clip(m['why'], WHY_ROOM)}")
+    if len(listed) > 1 or "\n…and " in said:
+        out.append("The others stand under Posts.")
+    return "\n".join(out)
 
 
 def save(run_dir: Path, revision: Any, fields: list[str], found: list[dict[str, str]], summary: str) -> None:

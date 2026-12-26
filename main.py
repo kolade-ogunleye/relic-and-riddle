@@ -2281,7 +2281,11 @@ class PipelineCoordinator:
             self._verify_final_copy(payload, topic, approved=approved)
         except FactCheckRefused as e:
             # every refused claim said, and kept with the run for this review (rc87)
-            found = edit_refusal.claims(e.findings)
+            try:   # a reason names a fact in its words, never by its id
+                facts = json.loads(fact_sheet_path(topic["id"]).read_text(encoding="utf-8")).get("facts")
+            except (OSError, ValueError, AttributeError):
+                facts = None
+            found = edit_refusal.claims(e.findings, facts)
             log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
             if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
                 return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "

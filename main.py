@@ -4153,6 +4153,10 @@ class PipelineCoordinator:
 
             from src.checkpoints import Checkpoints, file_inputs, topic_inputs
             from src import config as pipeline_config
+            # rc98: a process that died in a repair left the best pass aside, with its bed and its stage records: back
+            # in place before any stage reads them
+            from src import best_pass
+            best_pass.resume(run_dir)
             checkpoints = Checkpoints(run_dir)
             timer, t0 = StageTimer(run_dir), time.perf_counter()
             script_inputs = {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
@@ -5540,7 +5544,6 @@ class PipelineCoordinator:
                                 prepared=None, bed_for_cuts=None):
         tid = topic["id"]
         from src import best_pass, improve
-        best_pass.resume(run_dir)   # rc97: a making stopped in a repair left its best pass aside
         # 6. Source quality: upscale stills too small for a sharp 1080x1920 crop (local Real-ESRGAN)
         # and balance their colour. Usually already done in the background while the music bed was made (`prepared`).
         timer, t0 = StageTimer(run_dir), time.perf_counter()
@@ -5768,7 +5771,14 @@ class PipelineCoordinator:
                 {"attempt": tried, "kept_pass": keeper.attempt, "why": why})
             log.info("Pass %d goes on (attempt %d: %s).", keeper.attempt, tried, why)
         self._check_cancel(run_id)
-        for attempt in (1, 2, 3):  # up to 3 passes: the best one goes on
+        scenes: list[Path] = []
+
+        def one_pass(attempt: int) -> bool:
+            """Plans, renders and looks at the Reel once, and prepares the repair when a picture is wrong. True when
+            another pass is to follow."""
+            nonlocal beats, scenes, durations, where, planned, candidates, own_graphics, beat_credits, feedback, qa
+            nonlocal hook, render_schedule, render_beats, pinned_beats, repair_spans, flagged_before, gate_searched
+            nonlocal short_noted
             # D-16b (lander ruling 2026-12-08): an optional graphic never blocks a release on its own. When the next
             # plan leaves a span the video check or the audit found a major fault in exactly as it was, and that span
             # is one of our graphics, the graphic is withdrawn for this run and the beat is planned again with its own
@@ -5840,7 +5850,7 @@ class PipelineCoordinator:
                 stand_on_best("the plan left every flagged span as it was", attempt)
                 if own:   # said only of the pass that goes on
                     self._repair_stopped(payload, attempt, same)
-                break
+                return False
             planned = list(scenes)
             used = beat_images.used_credits(scenes, beat_credits)
             used_footage = [c for c in footage_credits if Path(c["file"]) in scenes]
@@ -5908,7 +5918,7 @@ class PipelineCoordinator:
                         stand_on_best("the plan left every flagged span as it was", attempt)
                         if own:
                             self._repair_stopped(payload, attempt, same)
-                        break
+                        return False
                 if holds_repaired:   # every record made before the cut, in the numbering the video now has
                     coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                     held = {**held, "merged": split_numbers(origin, held["merged"]),
@@ -5951,10 +5961,7 @@ class PipelineCoordinator:
                              "new_pictures": [c.get("title") for c in gap_credits]})
                         log.info("The plan would be refused (%s); planning again with %d new picture(s), nothing "
                                  "rendered.", "; ".join(coverage_gate["problems"]), len(gap_credits))
-                        continue
-                if not coverage_gate["ok"] and keeper.saved:   # the video that is made goes on, never a failed run
-                    stand_on_best("its plan was refused: " + "; ".join(coverage_gate["problems"])[:300], attempt)
-                    break
+                        return True
                 if not coverage_gate["ok"]:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     from src.scene_planner import coverage_refusal
@@ -5991,7 +5998,6 @@ class PipelineCoordinator:
                                                                       "crop_summary", "crop_check")}
             # Which cascade tier filled each beat (src/picture_coverage.py), in the run folder for the video check and
             # the operator; a beat a lower tier covered is a warning there, not a blocker (video_qa.coverage_severity).
-            from src import picture_coverage
             coverage = picture_coverage.write(run_dir, beats, scenes, fit_report, subject=topic.get("title", ""))
             payload["beat_coverage"] = {"file": picture_coverage.COVERAGE_FILE, "summary": coverage["summary"]}
             used_graphics = [p.stem.replace("graphic_", "") for p in own_graphics if p in scenes]
@@ -6111,13 +6117,9 @@ class PipelineCoordinator:
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
             # rc92: each graphic is drawn for its beat (its exact length, every figure on its spoken word; cached per
             # beat) and shown in its place; the plan's own records keep its name
-            drawn, failed = best_pass.attempted(functools.partial(
-                graphics.draw_for_beats, scenes, render_durations, render_schedule["total"], render_words, payload, topic,
-                run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction")), keeper)
-            if failed:
-                stand_on_best("its graphics failed: " + failed, attempt)
-                break
-            render_scenes, payload["graphics_on_beats"] = drawn
+            render_scenes, payload["graphics_on_beats"] = graphics.draw_for_beats(
+                scenes, render_durations, render_schedule["total"], render_words, payload, topic,
+                run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"))
             render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
                              "presentation": policy_inputs(render_scenes),
@@ -6135,17 +6137,13 @@ class PipelineCoordinator:
             self._check_cancel(run_id)
             if not render_checkpoint.reusable("master", render_inputs):
                 self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · rendering the master video")
-                _, failed = best_pass.attempted(functools.partial(
-                    self.video_composer.compose_video, render_scenes, render_schedule["voice"], render_schedule["bed"],
-                    render_words, render_schedule["total"], master_mp4, durations=render_durations,
-                    **({"opening_card": hook, "caption_offset_s": render_schedule["offset"]} if hook else {}),
-                    emphasis=payload.get("emphasis_words"),
-                    grade_bias=float((payload.get("art_direction") or {}).get("grade_bias") or 0.0),
-                    end_card=card_share,
-                    macro_drifts=fit_report.get("macro_drifts", [])), keeper)
-                if failed:   # a full disk, a renderer that stopped: the video that is made goes on
-                    stand_on_best("its render failed: " + failed, attempt)
-                    break
+                self.video_composer.compose_video(render_scenes, render_schedule["voice"], render_schedule["bed"],
+                                                  render_words, render_schedule["total"], master_mp4, durations=render_durations,
+                                                  **({"opening_card": hook, "caption_offset_s": render_schedule["offset"]} if hook else {}),
+                                                  emphasis=payload.get("emphasis_words"),
+                                                  grade_bias=float((payload.get("art_direction") or {}).get("grade_bias") or 0.0),
+                                                  end_card=card_share,
+                                                  macro_drifts=fit_report.get("macro_drifts", []))
                 outputs = [master_mp4, master_mp4.with_name(master_mp4.stem + "_captions.ass"),
                            master_mp4.with_suffix(".composition.json"), master_mp4.with_suffix(".srt"), master_mp4.with_suffix(".vtt")]
                 if all(path.is_file() for path in outputs):
@@ -6231,10 +6229,11 @@ class PipelineCoordinator:
                                               *audit_scene_findings(payload.get("self_healing"))]}
             better = keeper.offer(attempt, found)
             if not better and (not feedback or attempt == 3 or flagged_beats <= flagged_before):
-                stand_on_best("nothing better: " + (feedback.replace("\n", " | ")[:300] or "no picture finding"), attempt)
-                break
+                stand_on_best("nothing better: " + (feedback.replace("\n", " | ")[:300] or "no picture finding"),
+                              attempt)
+                return False
             if not feedback or attempt == 3:
-                break
+                return False
             flagged_before = flagged_beats
             # a pass that is no better leads to the next one, and the best stays kept beside it
             unkept = "" if not better else keeper.save(
@@ -6244,7 +6243,7 @@ class PipelineCoordinator:
                 log.warning("No repair: the finished pass could not be kept (%s).", unkept)
                 payload.setdefault("self_healing_actions", []).append(
                     {"attempt": attempt, "not_repaired": feedback.splitlines(), "why": unkept})
-                break
+                return False
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
             # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on
@@ -6272,7 +6271,7 @@ class PipelineCoordinator:
                 stand_on_best("no repair answers a small finding on our own graphic", attempt + 1)
                 if own:   # said only of the pass that goes on
                     self._repair_stopped(payload, attempt + 1, repair_spans)
-                break
+                return False
             # Beats whose picture doesn't show what is said get their own Commons search when the first
             # pictures did not cover them (same licence and relevance steps as the first search).
             gaps = beat_images.mismatched_beats(fix_qa)
@@ -6323,6 +6322,16 @@ class PipelineCoordinator:
                 if pinned_beats:
                     log.info("Self-healing: pinned %d verified passing beat(s) for attempt %d: %s",
                              len(pinned_beats), attempt + 1, [f"Beat {k+1}: {p.name}" for k, p in pinned_beats.items()])
+            return True
+
+        for attempt in (1, 2, 3):  # up to 3 passes: the best one goes on
+            another, failed = best_pass.attempted(functools.partial(one_pass, attempt), keeper)
+            if failed:   # a repair never costs the video that is made
+                stand_on_best("the repair failed: " + failed, attempt)
+                improve.note("pictures.repair_failed", failed, source="repair")
+                break
+            if not another:
+                break
         self._check_cancel(run_id)
         if getattr(self, "progress_msg_id", None):
             # Every step is reported, so its length is recorded for the next run's estimate (step 5 never

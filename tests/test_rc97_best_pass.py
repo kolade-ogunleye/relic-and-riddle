@@ -13,6 +13,7 @@ import pytest
 from src import best_pass, config
 from src.models import QAIssue, QAReport
 from src.operator_jobs import JobCancelled
+from src.worker_deadline import RunDeadlineExceeded
 from tests.test_d16_graphic_repair import _photos, _setup
 
 WRONG = "The picture shows a modern road, which contradicts the narration."
@@ -35,11 +36,11 @@ def stage(db, monkeypatch, tmp_path, curated_payload):
     photos = _photos(tmp_path)
 
     class Stage:
-        run, payload, passes, scores, sent = tmp_path / "run", None, [], {}, []
-        on_compose = on_plan = None
+        run, payload, passes, beds, scores, sent = tmp_path / "run", None, [], [], {}, []
+        on_compose = on_plan = on_mix = arrange = None
 
         def __call__(self, reports, again=False):
-            coord, _renders, start = _setup(db, monkeypatch, tmp_path, photos, self.plan, reports, drawn=())
+            coord, _renders, _start = _setup(db, monkeypatch, tmp_path, photos, self.plan, reports, drawn=())
             self.coord, self.plans = coord, 0
             monkeypatch.setattr(coord.video_composer, "compose_video", self.compose)
             monkeypatch.setattr(main, "render_parallax", self.parallax)
@@ -51,12 +52,25 @@ def stage(db, monkeypatch, tmp_path, curated_payload):
             self.run.mkdir(exist_ok=True)
             covers = [Path(shutil.copy2(photos[0], self.run / n)) for n in ("thumbnail_cover.jpg", "grid.jpg")]
             monkeypatch.setattr(coord.visual_engine, "generate_thumbnails", lambda *a, **k: covers)
-            for name in ("v.mp3", "bed.wav"):
-                (tmp_path / name).write_bytes(b"sound")
+            (tmp_path / "v.mp3").write_bytes(b"sound")
+            if self.arrange:
+                self.arrange(coord)
             if not again:
                 db.create_run("r_best", "01_topic")
             self.payload = dict(curated_payload, caption="Story.")
-            return start(self.payload, self.run, "r_best")
+            return coord._render_approve_publish(
+                {"id": "01_topic", "title": "Nazca lines"}, "r_best", self.run, self.payload, list(photos), photos[0],
+                tmp_path / "v.mp3", self.run / "ambient_bed.wav", [], 12.0, True, True, None, bed_for_cuts=self.mix)
+
+        def mix(self, durations, *, opening_offset_s=0.0):
+            """main.bed_for_cuts: the bed is mixed again in its place when a pass moves the cuts, and recorded."""
+            if self.on_mix:
+                self.on_mix(self.plans)
+            bed, sound = self.run / "ambient_bed.wav", f"bed of plan {self.plans}"
+            if not bed.is_file() or bed.read_text() != sound:
+                bed.write_text(sound)
+                (self.run / "ambient_bed.wav.rights.json").write_text(json.dumps({"sha256": _sha(bed)}))
+                (self.run / "checkpoints.json").write_text(json.dumps({"bed": _sha(bed)}))
 
         def plan(self, media, feedback):
             self.plans += 1
@@ -77,12 +91,13 @@ def stage(db, monkeypatch, tmp_path, curated_payload):
         def compose(self, scenes, voice, bed, words, total, out, **k):
             self.passes.append([Path(s).read_text() for s in scenes])
             n = len(self.passes)
+            self.beds.append(Path(bed).read_text())
             out.write_bytes(f"master of pass {n}".encode())
             if self.on_compose:
                 self.on_compose(n)
             out.with_name(out.stem + "_captions.ass").write_text(f"captions {n}")
             out.with_suffix(".composition.json").write_text(json.dumps(
-                {"pass": n, "scenes": {str(p): _sha(p) for p in scenes}}))
+                {"pass": n, "ambient_bed": {str(bed): _sha(bed)}, "scenes": {str(p): _sha(p) for p in scenes}}))
             (self.run / "graphics").mkdir(exist_ok=True)
             (self.run / "graphics" / f"only_pass_{n}.jpg").write_bytes(b"x")
 
@@ -96,6 +111,12 @@ def stage(db, monkeypatch, tmp_path, curated_payload):
             assert master.read_bytes() == f"master of pass {n}".encode()
             assert (run / f"{STEM}_captions.ass").read_text() == f"captions {n}"
             assert json.loads(master.with_suffix(".composition.json").read_text())["pass"] == n
+            bed = run / "ambient_bed.wav"      # the release gate compares its bytes with the master's record
+            made_of = json.loads(master.with_suffix(".composition.json").read_text())
+            assert bed.read_text() == self.beds[n - 1]
+            assert made_of["ambient_bed"] == {str(bed): _sha(bed)}
+            assert json.loads((run / "ambient_bed.wav.rights.json").read_text())["sha256"] == _sha(bed)
+            assert json.loads((run / "checkpoints.json").read_text())["bed"] == _sha(bed)
             coverage = json.loads((run / "beat_coverage.json").read_text(encoding="utf-8"))
             assert [b["picture"] for b in coverage["beats"]] == self.passes[n - 1]
             assert self.payload["self_healing"]["master_sha256"] == _sha(master)
@@ -205,19 +226,102 @@ def test_an_error_in_the_first_pass_still_fails_the_run(stage):
         stage([_report()])
 
 
-def test_a_cancel_in_a_repair_stops_the_run_and_a_resume_finds_the_best_pass(stage, db):
+def _breaks(stage, monkeypatch, step):
+    """The named step of pass 2 raises."""
+    import main
+
+    def second(k=None):
+        if (stage.plans if k is None else k) == 2:
+            raise RuntimeError(f"{step} broke")
+
+    def before(obj, name):
+        kept = getattr(obj, name)
+
+        def call(*a, **k):
+            second()
+            return kept(*a, **k)
+        monkeypatch.setattr(obj, name, call)
+    if step == "the planner":
+        stage.on_plan = second
+    elif step == "the music":
+        stage.on_mix = second
+    elif step == "the picture fit":
+        stage.arrange = lambda coord: before(coord, "_fit_pictures")
+    elif step == "the motion":
+        stage.arrange = lambda coord: before(main.motion, "apply")
+    elif step == "the look":
+        stage.arrange = lambda coord: before(main, "review_render")
+    else:   # the preparation of the repair, once the pass is kept
+        def raises(*a, **k):
+            raise RuntimeError(f"{step} broke")
+        stage.arrange = lambda coord: monkeypatch.setattr("src.graphic_repair.flags", raises)
+
+
+@pytest.mark.parametrize("step", ["the planner", "the picture fit", "the music", "the motion", "the look",
+                                  "the preparation"])
+def test_an_error_anywhere_in_a_repair_leaves_the_finished_pass_standing(stage, monkeypatch, step):
+    """rc98 review: only the graphics and the render were guarded; a failed planner failed the run, its master aside."""
+    _breaks(stage, monkeypatch, step)
+    stage([_report((2, "major")), _report()])
+    assert stage.stands(1) and _said(stage, "kept_pass") == [1]
+    assert f"{step} broke" in _said(stage, "why")[-1]
+
+
+@pytest.mark.parametrize("stop", [JobCancelled("Cancelled by operator"), RunDeadlineExceeded("took over 180 minutes")])
+def test_a_cancel_in_a_repair_stops_the_run_with_its_best_pass_in_place(stage, stop):
     def cancel(n):
         if n == 2:
-            raise JobCancelled("Cancelled by operator")     # its master is half written
+            masters = [p for p in stage.run.rglob("*.mp4") if p.name == f"{STEM}.mp4"]
+            assert len(masters) == 2                        # never more than two
+            raise stop                                      # its master is half written
     stage.on_compose = cancel
-    with pytest.raises(JobCancelled):
+    with pytest.raises(type(stop)):
         stage([_report((2, "major")), _report()])
-    assert (stage.run / f"{STEM}.mp4").read_bytes() == b"master of pass 2"
-    masters = [p for p in stage.run.rglob("*.mp4") if p.name == f"{STEM}.mp4"]
-    assert len(masters) == 2                                # never more than two
+    assert (stage.run / f"{STEM}.mp4").read_bytes() == b"master of pass 1"      # at once, not after a resume
+    assert (stage.run / "ambient_bed.wav").read_text() == stage.beds[0]
+    assert not (stage.run / best_pass.FOLDER).exists()
     stage.on_compose = None
     stage([_report()], again=True)
-    assert len(stage.passes) == 2 and stage.stands(1)       # pass 1 stands again and is not rendered a second time
+    assert len(stage.passes) == 2 and stage.stands(1)       # and a resume does not render it a second time
+
+
+def test_a_process_that_dies_in_a_repair_leaves_the_best_pass_for_the_next_making(stage):
+    class Dead(BaseException):
+        pass
+
+    def dies(n):
+        if n == 2:
+            raise Dead
+    stage.on_compose = dies
+    with pytest.raises(Dead):
+        stage([_report((2, "major")), _report()])
+    assert (stage.run / f"{STEM}.mp4").read_bytes() == b"master of pass 2" and (stage.run / best_pass.FOLDER).is_dir()
+    stage.on_compose = None
+    best_pass.resume(stage.run)                             # main._produce_and_publish, before its first stage
+    stage([_report()], again=True)
+    assert len(stage.passes) == 2 and stage.stands(1)
+
+
+def test_a_making_puts_the_kept_pass_back_before_its_records_are_read():
+    import inspect
+
+    from main import PipelineCoordinator
+    source = inspect.getsource(PipelineCoordinator._produce_and_publish)
+    assert source.index("best_pass.resume(run_dir)") < source.index("checkpoints = Checkpoints(run_dir)")
+
+
+def test_a_reader_that_still_has_a_file_open_is_waited_for(tmp_path, monkeypatch):
+    real, tries = best_pass.os.replace, []
+
+    def busy(a, b):
+        tries.append(b)
+        if len(tries) < 3:
+            raise PermissionError(13, "The process cannot access the file")
+        return real(a, b)
+    monkeypatch.setattr(best_pass.os, "replace", busy)
+    (tmp_path / "a").write_text("x")
+    best_pass._move(tmp_path / "a", tmp_path / "b")
+    assert len(tries) == 3 and (tmp_path / "b").read_text() == "x"
 
 
 def test_a_stop_while_putting_back_is_finished_by_the_next_making(tmp_path, monkeypatch):

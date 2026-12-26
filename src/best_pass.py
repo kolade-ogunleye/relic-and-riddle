@@ -9,7 +9,9 @@ The last pass always went on, though of 36 repaired runs 2 ended worse than a pa
 - `Keeper` keeps the best pass while the next one is made: every file a pass writes (its master, clips, graphics, crops,
   captions, audits and records) in the run's FOLDER, and its payload in memory. `restore` puts all of it back, so what
   goes on belongs to one pass. The master is moved and the clips are linked, so there are never more than two masters.
-- A run stopped in the middle leaves FOLDER behind; `put_back` returns its files before the next making of the run.
+- `attempted` guards a whole pass: an error in a repair leaves the finished pass standing, and a cancel or the deadline
+  puts its files back before the run stops.
+- Only a process that dies in a repair leaves FOLDER behind; `resume` returns its files before the run is made again.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import json
 import logging
 import os
 import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,10 +32,12 @@ log = logging.getLogger(__name__)
 FOLDER = "best_pass"
 MANIFEST = "manifest.json"
 # What a pass writes, below the run's folder. Photos and clips fetched for a line (beat_images, footage) and paid motion
-# clips (motion) are only added to, and the voice, the music and the cover are the run's: no pass changes them.
+# clips (motion) are only added to, and the voice, the chosen music and the cover are the run's: no pass changes them.
+# The bed is the pass's: it is mixed again when the cuts move (main.bed_for_cuts), and checkpoints.json names its bytes.
 FOLDERS = ("parallax", "graphics", "detail_crops", "qa_frames", "qa_opening", "audit", "stage_cache/render",
-           "stage_cache/opening", "stage_cache/caption_exports")
-FILES = ("beat_coverage.json", "graphic_withdrawals.json", "scale_exclusions.json")
+           "stage_cache/opening", "stage_cache/opening-bed", "stage_cache/caption_exports")
+FILES = ("beat_coverage.json", "graphic_withdrawals.json", "scale_exclusions.json", "checkpoints.json")
+BED = "ambient_bed*"       # the bed, the one mixed for an opening card, and their rights records
 LINKED = "parallax"        # its clips are written as new files (parallax.render_scenes), so a link keeps the old one
 ROOM = 512 * 1024 * 1024   # free space left over once the next pass has written as much as this one
 
@@ -61,10 +66,23 @@ def rank(qa: Any, audit: dict[str, Any] | None, coverage: dict[str, Any] | None,
 def _files(run_dir: Path, stem: str) -> list[Path]:
     """Every file of the pass that stands in the run's folder, its master first."""
     found = [run_dir / f"{stem}.mp4", *sorted(p for p in run_dir.glob(f"{stem}[._]*") if p.name != f"{stem}.mp4"),
-             *(run_dir / name for name in FILES)]
+             *(run_dir / name for name in FILES), *sorted(run_dir.glob(BED))]
     for folder in FOLDERS:
         found += sorted((run_dir / folder).rglob("*"))
     return [p for p in found if p.is_file()]
+
+
+def _move(source: Path, target: Path, wait: float = 10.0) -> None:
+    """os.replace, waiting for a reader that still has `target` open (Windows refuses until it is closed)."""
+    until = time.monotonic() + wait
+    while True:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.2)
 
 
 def _remove(run_dir: Path) -> None:
@@ -84,7 +102,7 @@ def put_back(run_dir: Path | str) -> bool:
     except (OSError, ValueError):   # stopped while it was being kept: the originals stand, but for a moved master
         for moved in folder.glob("*_master.mp4"):
             if not (run_dir / moved.name).exists():
-                os.replace(moved, run_dir / moved.name)
+                _move(moved, run_dir / moved.name)
         _remove(run_dir)
         return False
     for name, digest in kept["files"].items():   # all of it is proven before any of it is moved
@@ -97,14 +115,14 @@ def put_back(run_dir: Path | str) -> bool:
     for name in kept["files"]:
         if (folder / name).is_file():
             (run_dir / name).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(folder / name, run_dir / name)
+            _move(folder / name, run_dir / name)
     _remove(run_dir)
     return True
 
 
 def resume(run_dir: Path | str) -> None:
-    """At the start of a making: a pass an earlier making of this run left in FOLDER stands again, so what it made is
-    reused. One that is not whole is dropped, and everything is made again where its inputs ask for it."""
+    """Before any stage of a making: a pass an earlier making of this run left in FOLDER stands again, so what it made
+    is reused. One that is not whole is dropped, and everything is made again where its inputs ask for it."""
     try:
         if put_back(run_dir):
             log.info("The run was stopped during a repair: its best pass so far stands again.")
@@ -161,7 +179,7 @@ class Keeper:
                         log.debug("%s cannot be linked; copied.", name)
                 shutil.copy2(p, folder / name)
             if master.is_file():
-                os.replace(master, folder / master.name)
+                _move(master, folder / master.name)
             folder.mkdir(parents=True, exist_ok=True)
             partial = folder / (MANIFEST + ".tmp")
             partial.write_text(json.dumps({"stem": self.stem, "attempt": self.attempt, "files": kept}, indent=1),
@@ -188,12 +206,19 @@ class Keeper:
 
 
 def attempted(make: Callable[[], Any], keeper: Keeper) -> tuple[Any, str]:
-    """One step of a pass: (what it made, ""), or (None, the error's words) when it failed and a kept pass can go on
-    instead. Without one, and for a cancel or the deadline, the error goes on as before."""
+    """A whole pass, `make`: (its answer, ""), or (None, the error's words) when it failed and a kept pass can go on
+    instead. Without one the error goes on as before. So does a cancel or the deadline, once the kept pass's files are
+    back in their places."""
     from .operator_jobs import JobCancelled
     try:
         return make(), ""
-    except JobCancelled:
+    except (JobCancelled, KeyboardInterrupt, SystemExit):
+        if keeper.saved:
+            try:
+                put_back(keeper.run_dir)
+                keeper.saved = False
+            except (OSError, PassLost) as e:   # the next making tries again (resume)
+                log.warning("The best pass could not be put back while the run stopped: %s", e)
         raise
     except Exception as e:  # noqa: BLE001 - a repair never costs the video that is already made
         if not keeper.saved:

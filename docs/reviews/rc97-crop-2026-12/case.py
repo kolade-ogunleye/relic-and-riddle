@@ -33,14 +33,21 @@ def ends(clip):
 
 def main(run: Path, root: Path, out: Path):
     clips = sorted((run / "parallax").glob("scene_*.mp4"))
-    scenes, presets = [], []
+    scenes, presets, kept = [], [], []
+    for clip in clips:                   # the photographs the run shows whole, for the crops cut beside them
+        path = Path(json.loads(Path(str(clip) + ".lineage.json").read_text(encoding="utf-8"))["sources"][0]["path"])
+        if "detail_crops" not in path.parts:
+            kept.append(path)
     for clip in clips:
         rec = json.loads(Path(str(clip) + ".lineage.json").read_text(encoding="utf-8"))
         path = Path(rec["sources"][0]["path"])
         if "detail_crops" in path.parts:
             source = next(p for p in (root / "assets").glob(f"*/{path.stem}.jpg")
                           if any(p.parent.name in part for part in path.parts))
-            path = picture_coverage.detail_crop(source, out / "crops", [], 9 / 16, min_width=600)[0]
+            taken = [w for p in kept if pf._steps(p)[0].resolve() == source.resolve()
+                     for w in pf.in_original(p, parallax.shown_windows(p, "", TITLE, out / "s.jpg"))]
+            path = picture_coverage.detail_crop(source, out / "crops", [], 9 / 16, min_width=600, taken=taken,
+                                                title=TITLE)[0]
         scenes.append(path)
         presets.append((rec["settings"]["preset"], rec["settings"].get("variant", 0)))
     sheet = Image.new("RGB", (len(clips) * (2 * SIZE[0] + 12), 2 * (SIZE[1] + 20)), (20, 20, 20))

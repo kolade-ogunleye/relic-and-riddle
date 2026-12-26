@@ -632,7 +632,7 @@
   },
   "src/picture_coverage.py": {
    "B905": 2,
-   "E501": 5
+   "E501": 4
   },
   "src/picture_qa.py": {
    "B905": 3,

@@ -13,6 +13,7 @@ Falls back (available() == False) when OpenCV is missing; the composer then uses
 import logging
 import subprocess
 import time
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, Optional, Set, Union
 
@@ -115,33 +116,120 @@ def rest_window(rgb, variant: int = 0, box=None) -> tuple[float, float, float, f
     return x + (fx - size / 2) * w, y + (fy - size / 2) * h, x + (fx + size / 2) * w, y + (fy + size / 2) * h
 
 
+@lru_cache(maxsize=2)
+def _still(path: str, _size: int, _mtime: int):
+    """(the picture as RGB, upright; its own area without a scan's margin: photo_focus.picture_area), kept for the
+    several moves one picture is planned for; None when it cannot be read."""
+    import cv2
+    from PIL import Image
+
+    from .photo_focus import picture_area
+    bgr = cv2.imread(path, cv2.IMREAD_COLOR)
+    if bgr is None:
+        return None
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    return rgb, picture_area(Image.fromarray(rgb))
+
+
+def _today(path: Path, preset: str, variant: int = 0, box=None):
+    """(the picture, its area, today's window at zoom 1, the zoom at the start and the end, the window's travel in
+    source px) for one move, or None when the picture cannot be read."""
+    st = Path(path).stat()
+    still = _still(str(path), st.st_size, st.st_mtime_ns)
+    if still is None:
+        return None
+    rgb, area = still
+    if preset == MACRO:       # a held shot's own move starts on the whole covering window (still_camera's macro)
+        x, y, cw, ch = _cover_box(rgb, VIDEO_WIDTH, VIDEO_HEIGHT, box)
+        rest = (float(x), float(y), float(x + cw), float(y + ch))
+    else:
+        rest = rest_window(rgb, variant, box)
+    amount, sx, sy = PRESETS[preset]
+    unit = (rest[2] - rest[0]) / VIDEO_WIDTH
+    return rgb, area, rest, (1.0, 1.0 + amount) if amount > 0 else (1.0 - amount, 1.0), (sx * unit, sy * unit)
+
+
 def view_for(path: Path, line: str, title: str, preset: str, variant: int = 0, box=None, wanted: list | None = None,
              focus: dict | None = None) -> dict[str, Any] | None:
     """The camera's first and last window on the picture that hold what counts in it (photo_focus.plan), for
     render_clip's `view`; None where today's window stands. `wanted`: what to hold, else photo_focus.holds of `focus`
     for this line and title."""
-    import cv2
-
     from . import photo_focus as pf
     wanted = pf.holds(focus, line, title) if wanted is None else wanted
-    if not wanted:
+    today = _today(path, preset, variant, box) if wanted else None
+    if today is None:
         return None
-    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if bgr is None:
-        return None
-    h, w = bgr.shape[:2]
-    if preset == MACRO:       # a held shot's own move starts on the whole covering window (still_camera's macro)
-        x, y, cw, ch = _cover_box(bgr, VIDEO_WIDTH, VIDEO_HEIGHT, box)
-        rest = (float(x), float(y), float(x + cw), float(y + ch))
-    else:
-        rest = rest_window(bgr[..., ::-1], variant, box)
-    amount, sx, sy = PRESETS[preset]
-    zoom = (1.0, 1.0 + amount) if amount > 0 else (1.0 - amount, 1.0)
-    unit = (rest[2] - rest[0]) / VIDEO_WIDTH
-    from PIL import Image
-    return pf.plan((w, h), (VIDEO_WIDTH, VIDEO_HEIGHT), rest, zoom, (sx * unit, sy * unit), wanted,
-                   [r["box"] for r in (focus or {}).get("heads") or []],
-                   pf.picture_area(Image.fromarray(bgr[..., ::-1].copy())))
+    rgb, area, rest, zoom, pan = today
+    return pf.plan((rgb.shape[1], rgb.shape[0]), (VIDEO_WIDTH, VIDEO_HEIGHT), rest, zoom, pan, wanted,
+                   [r["box"] for r in (focus or {}).get("heads") or []], area)
+
+
+def framed(p: Path, line: str, title: str, preset: str, variant: int, chosen, beat: int = 0):
+    """(box, view) of a still: a reviewed region first, then what counts in the picture (photo_focus), then the window
+    chosen for the line (`chosen()`: chosen_box), moved onto the telling part when that part is in it. The render and
+    the plan's check of a crop against its photograph (shown_windows) both read this."""
+    from . import photo_focus as pf, subject_region
+    box = None
+    try:
+        rec = subject_region.region(p)
+        if subject_region.trusted(rec):
+            wanted = [{"kind": "telling", "box": tuple(rec["box"]), "name": "the reviewed region"}]
+            view = view_for(p, line, title, preset, variant, list(rec["box"]), wanted)
+            if view:
+                return list(rec["box"]), view
+        focus = pf.of(p)
+        if len((focus or {}).get("heads") or []) > 1:   # which of them the line is about: the look at the windows
+            box = chosen()
+        wanted = pf.holds(focus, line, title, box)
+        if any(h["kind"] != "telling" for h in wanted):
+            view = view_for(p, line, title, preset, variant, box, wanted, focus)
+            if view:
+                if beat:
+                    log.info("Window for beat %d (%s): holds %s%s%s.", beat, p.name, view["name"],
+                             ", on the ground" if view["ground"] else "",
+                             f"; {view['cuts']} other head(s) at its edge" if view["cuts"] else "")
+                return box, view
+    except Exception as e:  # noqa: BLE001 - the window is a choice: today's stands
+        log.warning("Window for %s not planned (%s).", p.name, e)
+        wanted, focus = [], None
+    box = box or chosen()
+    told = [h for h in wanted if h["kind"] == "telling" and (
+        box is None or box[0] <= (h["box"][0] + h["box"][2]) / 2 <= box[2])]
+    return box, view_for(p, line, title, preset, variant, box, told, focus) if told else None
+
+
+def shown_windows(p: Path, line: str, title: str, strip: Path, held: bool = False) -> list[tuple[float, ...]]:
+    """What a still shows at the start and the end of its shot (fractions of the picture), for every move it may get:
+    a beat's place in the plan, and so its move, may still change. `held`: the shot is held over another line too
+    (fit_to_lines' macro drift). The look at the windows for its line is the render's own (kept: asked once)."""
+    p = Path(p)
+    known: list = []
+
+    def chosen():
+        if not known:
+            known.append(chosen_box(p, line, strip))
+        return known[0]
+    out = []
+    for preset in PRESETS:
+        if preset == MACRO and not held:
+            continue
+        box, view = framed(p, line, title, preset, 0, chosen)
+        today = _today(p, preset, 0, box)
+        if today is None:
+            return []
+        rgb, _area, rest, zoom, pan = today
+        h, w = rgb.shape[:2]
+        if view:
+            ends = [view["start"], view["end"]]
+        else:
+            ends = []
+            for end, z in enumerate(zoom):
+                rw, rh = (rest[2] - rest[0]) / z, (rest[3] - rest[1]) / z
+                x = (rest[0] + rest[2]) / 2 + (end - 0.5) * pan[0] - rw / 2
+                y = (rest[1] + rest[3]) / 2 + (end - 0.5) * pan[1] - rh / 2
+                ends.append((x, y, x + rw, y + rh))
+        out += [(x0 / w, y0 / h, x1 / w, y1 / h) for x0, y0, x1, y1 in ends]
+    return out
 
 
 def windows(w: int, h: int, target: float) -> tuple[list[int], int]:
@@ -366,7 +454,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
     from .image_presentation import full_image
     from concurrent.futures import ThreadPoolExecutor
 
-    from . import photo_focus as pf, subject_region
+    from . import photo_focus as pf
     from .checkpoints import Checkpoints, file_inputs
     from .lineage import sidecar
 
@@ -374,39 +462,6 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
     budget: dict = {}   # this render's crop looks (chosen_box): failures in a row and seconds waited
     work_dir.mkdir(parents=True, exist_ok=True)
     renderer = file_inputs([Path(__file__)])
-
-    def framed(p: Path, i: int, line: str, preset: str, variant: int):
-        """(box, view) of a still: a reviewed region first, then what counts in the picture (photo_focus), then the
-        window chosen for the line, moved onto the telling part when that part is in it."""
-        box = None
-
-        def chosen():
-            return chosen_box(p, line, work_dir / f"scene_{i + 1:02d}.choices.jpg", i + 1, budget)
-        try:
-            rec = subject_region.region(p)
-            if subject_region.trusted(rec):
-                wanted = [{"kind": "telling", "box": tuple(rec["box"]), "name": "the reviewed region"}]
-                view = view_for(p, line, title, preset, variant, list(rec["box"]), wanted)
-                if view:
-                    return list(rec["box"]), view
-            focus = pf.of(p)
-            if len((focus or {}).get("heads") or []) > 1:   # which of them the line is about: the look at the windows
-                box = chosen()
-            wanted = pf.holds(focus, line, title, box)
-            if any(h["kind"] != "telling" for h in wanted):
-                view = view_for(p, line, title, preset, variant, box, wanted, focus)
-                if view:
-                    log.info("Window for beat %d (%s): holds %s%s%s.", i + 1, p.name, view["name"],
-                             ", on the ground" if view["ground"] else "",
-                             f"; {view['cuts']} other head(s) at its edge" if view["cuts"] else "")
-                    return box, view
-        except Exception as e:  # noqa: BLE001 - the window is a choice: today's stands
-            log.warning("Window for beat %d (%s) not planned (%s).", i + 1, p.name, e)
-            wanted, focus = [], None
-        box = box or chosen()
-        told = [h for h in wanted if h["kind"] == "telling" and (
-            box is None or box[0] <= (h["box"][0] + h["box"][2]) / 2 <= box[2])]
-        return box, view_for(p, line, title, preset, variant, box, told, focus) if told else None
 
     def clip_for(i, scene, duration, preset, variant=0, box=None, view=None):
         # A clip is reused (QA re-plan, resume) only for the same still, subject box, timing, move,
@@ -450,7 +505,9 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
                     preset = moves[(variant - 1 + i) % len(moves)]
                 moved.setdefault(str(scene), []).append(preset)
                 line = (lines[i] if lines and i < len(lines) else "") or ""
-                box, view = framed(p, i, line, preset, variant)   # serial: its looks are asked one by one
+                strip = work_dir / f"scene_{i + 1:02d}.choices.jpg"
+                box, view = framed(p, line, title, preset, variant,   # serial: its looks are asked one by one
+                                   partial(chosen_box, p, line, strip, i + 1, budget), i + 1)
                 jobs[i] = pool.submit(clip_for, i, scene, dur + 3 * transition, preset, variant, box, view)
             elif is_macro and not is_video(p) and not is_reconstruction and not full_image(p):
                 # a held shot's deeper push stays the composer's (still_camera) unless a head or a named part would

@@ -33,6 +33,33 @@ above and after below, with the free area (white: `safe_zones.graphics_box`) and
   composition record exempts it from the bar check.
 - No answer (switch off, outage, no key): exactly the crop of before.
 
+### After review 1
+
+- **A photo and its own crop looked the same** (beats 8 and 10: both the head). What the photograph shows on another beat,
+  at the start and the end of every move it may get, now counts as shown: a crop of it takes another named part, the
+  telling part or the detail elsewhere, cutting no head, or there is none (`picture_coverage.regions`, `taken`). The plan
+  gate asks again on the final plan (`scene_planner.crop_repeats`): a crop that looks like its photograph is that photo
+  shown again. `settle_repeats` first cuts another part of the same photograph, then uses its other fallbacks; when none
+  takes the beat the gate refuses the plan, as for any repeated photo.
+- Heads none of which touches the telling part are not the subject (a face in a cloud, a passer-by at the edge): the look
+  per line decides as before.
+- A finding of the video check about a picture has its kept answer asked again when it is next used, with the finding
+  told, at most twice a picture. Until then the old answer stands.
+- A part the line names is held with the head, or the head alone is; "signs of", "traces of", "a sign that" name no sign.
+- A turned photograph (EXIF) is turned before it is sent.
+
+`own_crop.py`: largest overlap (IoU) of what the camera shows of a photograph and of its own crop, over every move of
+both, on the 29 labelled photographs with one or two heads.
+
+| | crops | median | largest | over the limit (0.25) | a head cut |
+| --- | --- | --- | --- | --- | --- |
+| crop cut without regard to the photograph | 26 | 0.88 | 1.00 | 26 | |
+| crop cut while the photograph is on another beat | 25 | 0.05 | 0.22 | 0 | 0 |
+
+The other part is not always a strong picture: beat 7 of the case now shows the paws and a modern walkway. In a run the
+crop's own look (is it a recognisable part of the topic?) may still refuse it, and crops of photographs that are not on
+screen are tried first; the case sheets are drawn without either.
+
 ## Measurement
 
 `python measure.py CHECKOUT OUT`. Source: every camera clip record of the finished runs whose photograph is in
@@ -71,8 +98,8 @@ edge given to the planner was moved at random by up to 2 % of the picture, the c
 
 ## Known trade-offs
 
-- A head wider than the free area at the picture's smallest size (the statue from the front, beats 8 and 10; the profile
-  of beat 9) is whole and clear of the captions, with the face in the free area and the headdress past its sides, where a
+- A head wider than the free area at the picture's smallest size (the statue from the front, beat 10; the profile of
+  beat 9) is whole and clear of the captions, with the face in the free area and the headdress past its sides, where a
   platform draws its buttons.
 - Beat 6: the head lies low in the photograph. It is whole, but the captions' band still crosses the lower face, a little
   less than before.
@@ -90,3 +117,4 @@ edge given to the planner was moved at random by up to 2 % of the picture, the c
 - The look itself has not been run: the environment did not allow the development key to be loaded for a measurement
   outside the development checkout. Before release: run it on these 60 photographs, compare with `labels.json`, and only
   then trust the counts above for production.
+  `python compare.py cache/photo_focus.json` makes that comparison from the cache of a normal run alone.

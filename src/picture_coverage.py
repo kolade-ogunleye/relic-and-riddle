@@ -38,7 +38,7 @@ beat showing a wrong or invented subject stays a blocker.
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -101,52 +101,77 @@ def _detail(gray, box_px: tuple[int, int, int, int]) -> float:
     return float(ImageStat.Stat(region).mean[0])
 
 
+def like(region: Box, taken: Sequence[Box]) -> bool:
+    """Whether a crop of `region` would look like one of the `taken` windows: more than DETAIL_MAX_IOU of overlap, as
+    cut or as the camera shows a crop (its middle, at rest and at the end of a push)."""
+    from .parallax import OVERSCAN
+    cx, cy = (region[0] + region[2]) / 2, (region[1] + region[3]) / 2
+    w, h = region[2] - region[0], region[3] - region[1]
+    return any(iou((cx - w * k / 2, cy - h * k / 2, cx + w * k / 2, cy + h * k / 2), t) > DETAIL_MAX_IOU
+               for k in (1.0, 1 / OVERSCAN, 1 / OVERSCAN / 1.16) for t in taken)
+
+
 def choose_region(size: tuple[int, int], aspect: float, used: Sequence[Box], gray=None,
-                  min_width: int = 0, focus: dict[str, Any] | None = None, line: str = "") -> Box | None:
-    """The punch-in window (fractions) with the most detail among DETAIL_GRID x DETAIL_GRID positions, of the
-    frame's `aspect` (width / height), that overlaps none of `used` by more than DETAIL_MAX_IOU; None when no
-    window is wide enough (min_width source pixels) or every one repeats a region already shown. `focus`
+                  min_width: int = 0, focus: dict[str, Any] | None = None, line: str = "",
+                  taken: Sequence[Box] = ()) -> Box | None:
+    """The first of regions(): the punch-in window, None when there is none."""
+    return next(iter(regions(size, aspect, used, gray, min_width, focus, line, taken)), None)
+
+
+def regions(size: tuple[int, int], aspect: float, used: Sequence[Box], gray=None,
+            min_width: int = 0, focus: dict[str, Any] | None = None, line: str = "",
+            taken: Sequence[Box] = ()) -> Iterator[Box]:
+    """The punch-in windows (fractions), best first: those with the most detail among DETAIL_GRID x DETAIL_GRID
+    positions, of the frame's `aspect` (width / height), that overlap none of `used` by more than DETAIL_MAX_IOU;
+    none when no window is wide enough (min_width source pixels) or every one repeats a region already shown. `focus`
     (src/photo_focus.of): a window round the head or the part `line` names comes first (rc97: by detail alone the
-    chest of a statue was shown without its head), and no window cuts through a head of the subject."""
+    chest of a statue was shown without its head), and no window cuts through a head of the subject. `taken`: what
+    the photograph itself shows on another beat (parallax.shown_windows): a window like one of those is left out, and
+    the other named parts and the telling part are tried before the detail alone (rc97 review: a photo and its own
+    crop looked the same)."""
     from . import config, photo_focus
     w, h = size
     if w <= 0 or h <= 0 or aspect <= 0:
-        return None
+        return
     fit_w = min(w, h * aspect)
     cw = fit_w * DETAIL_SCALE
     ch = cw / aspect
     if cw < min_width or ch > h:
-        return None
-    for box in photo_focus.crop_windows(focus, size, (config.VIDEO_WIDTH, config.VIDEO_HEIGHT), cw, line
-                                        ) if abs(aspect - config.VIDEO_WIDTH / config.VIDEO_HEIGHT) < 0.01 else []:
-        if not any(iou(box, u) > DETAIL_MAX_IOU for u in used):
-            return box
-    best, best_score = None, -1.0
+        return
+
+    def free(box: Box) -> bool:
+        return not any(iou(box, u) > DETAIL_MAX_IOU for u in used) and not like(box, taken)
+    frame = (config.VIDEO_WIDTH, config.VIDEO_HEIGHT)
+    fits = abs(aspect - frame[0] / frame[1]) < 0.01
+    for box in photo_focus.crop_windows(focus, size, frame, cw, line, others=bool(taken)) if fits else []:
+        if free(box):
+            yield box
+    found = []
     for i in range(DETAIL_GRID):
         for j in range(DETAIL_GRID):
             x0 = (w - cw) * i / max(1, DETAIL_GRID - 1)
             y0 = (h - ch) * j / max(1, DETAIL_GRID - 1)
             box = (x0 / w, y0 / h, (x0 + cw) / w, (y0 + ch) / h)
-            if any(iou(box, u) > DETAIL_MAX_IOU for u in used) or photo_focus.cuts_head(focus, box):
+            if not free(box) or photo_focus.cuts_head(focus, box):
                 continue
             score = _detail(gray, (int(x0), int(y0), int(x0 + cw), int(y0 + ch))) if gray is not None else 0.0
             # Ties (a flat picture, or no pixels given) keep the most central window.
             centred = -abs(box[0] + box[2] - 1) - abs(box[1] + box[3] - 1)
-            if best is None or score > best_score + 1e-9 or (abs(score - best_score) <= 1e-9 and centred > best[1]):
-                best, best_score = (box, centred), score
-    return best[0] if best else None
+            found.append((round(score, 9), centred, box))
+    yield from (box for _score, _centred, box in sorted(found, key=lambda f: (-f[0], -f[1])))
 
 
 def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
-                min_width: int = 0, line: str = "") -> tuple[Path, Box] | None:
-    """A punch-in of `photo` on a region not already shown (choose_region), saved under out_dir/DETAIL_DIR/<n>/
+                min_width: int = 0, line: str = "", taken: Sequence[Box] = (), title: str = ""
+                ) -> tuple[Path, Box] | None:
+    """A punch-in of `photo` on a region not already shown (regions; `taken`: what the photograph itself shows on
+    another beat, checked against what the camera will show of the crop as cut), saved under out_dir/DETAIL_DIR/<n>/
     with the photo's stem and a PNG extension, and a checked lineage record
     back to it (operation DETAIL_OPERATION). (path, box), or None when no region qualifies or the photo can't be read."""
     from PIL import Image, ImageOps
 
     from . import photo_focus
     from .image_presentation import full_image
-    from .lineage import record_derived
     if full_image(photo):
         return None
     try:
@@ -158,23 +183,24 @@ def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
     gray = im.convert("L").reduce(4) if min(im.size) >= 64 else im.convert("L")
     scale = gray.size[0] / im.size[0]
     # Scored on the reduced copy (cheap), in fractions, then cut from the full photo.
-    box = choose_region(gray.size, aspect, used, gray=gray, min_width=int(min_width * scale),
-                        focus=photo_focus.of(photo), line=line)
-    if box is None:
-        return None
-    px = (round(box[0] * im.size[0]), round(box[1] * im.size[1]), round(box[2] * im.size[0]), round(box[3] * im.size[1]))
-    n = 1
-    while (Path(out_dir) / DETAIL_DIR / str(n) / Path(photo).with_suffix(".png").name).exists():
-        n += 1
-    out = Path(out_dir) / DETAIL_DIR / str(n) / Path(photo).with_suffix(".png").name
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        im.crop(px).save(out, "PNG")
-        record_derived(out, [photo], DETAIL_OPERATION, {"box": [round(x, 4) for x in box]})
-    except (OSError, ValueError) as e:
-        log.debug("Detail crop of %s not saved (%s).", Path(photo).name, e)
-        return None
-    return out, box
+    for box in regions(gray.size, aspect, used, gray=gray, min_width=int(min_width * scale),
+                       focus=photo_focus.of(photo), line=line, taken=taken):
+        out = _save_crop(photo, im, box, out_dir, {})
+        if out is None:
+            return None
+        if not taken or overlap(out, line, title, photo_focus.in_original(photo, taken)) <= DETAIL_MAX_IOU:
+            return out, box
+        discard_crop(out)
+    return None
+
+
+def overlap(crop: Path, line: str, title: str, taken: Sequence[Box]) -> float:
+    """The most any window the camera shows of `crop` overlaps one of `taken` (both read as fractions of the photograph
+    the crop's lineage starts from)."""
+    from .parallax import shown_windows
+    from .photo_focus import in_original
+    seen = in_original(crop, shown_windows(crop, line, title, Path(crop).with_suffix(".choices.jpg")))
+    return max((iou(a, b) for a in seen for b in taken), default=0.0)
 
 
 # ------------------------------------------------------------------ located crops (named subjects, 2026-11-02)
@@ -260,9 +286,11 @@ def _save_crop(photo: Path, im, box: Box, out_dir: Path, settings: dict[str, Any
 
 
 def located_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float, subject: str, line: str = "",
-                 min_width: int = 0, locate=None, confirm=None) -> tuple[Path, Box] | None:
+                 min_width: int = 0, locate=None, confirm=None, taken: Sequence[Box] = (), title: str = ""
+                 ) -> tuple[Path, Box] | None:
     """A crop of `photo` around the named feature (locate_feature, then window_around), not repeating a region
-    already shown, that a second look confirms shows it (crop_shows); (path, box) or None. `locate` / `confirm`
+    already shown (`taken`: by the photograph itself on another beat), that a second look confirms shows it
+    (crop_shows); (path, box) or None. `locate` / `confirm`
     replace the two checks (tests). A crop the second look rejects is removed."""
     from PIL import Image, ImageOps
     locate = locate or locate_feature
@@ -283,6 +311,10 @@ def located_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
         return None
     out = _save_crop(photo, im, box, out_dir, {"located": subject, "feature": [round(x, 4) for x in feature]})
     if out is None:
+        return None
+    from .photo_focus import in_original
+    if taken and overlap(out, line, title, in_original(photo, taken)) > DETAIL_MAX_IOU:   # the photo itself shows it
+        discard_crop(out)
         return None
     if not confirm(out, subject):
         log.info("Located crop of %s does not show %r on a second look; not used.", Path(photo).name, subject)

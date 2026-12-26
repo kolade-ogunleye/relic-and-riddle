@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -108,13 +109,30 @@ def can_ask() -> bool:
 
 
 @llm_task("photo_focus")
-def _ask(path: Path) -> dict[str, Any] | None:
-    """The one look, as the kept record; None when the model could not look or its answer is no answer."""
+def _ask(path: Path, doubted: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The one look, as the kept record; None when the model could not look or its answer is no answer. The picture is
+    turned upright first (its EXIF note), as the camera reads it. `doubted`: the answer the video check spoke against
+    (doubt), told with what it said."""
+    import io
+
+    from PIL import Image, ImageOps
+
     from . import free_llm
     from .beat_images import PICTURE_LOOK_TIMEOUT
     from .llm import image_block, structured_call
-    content = [{"type": "text", "text": QUESTION}, image_block(path, LOOK_SIDE)]
+    question = QUESTION
+    if doubted:
+        told = {k: doubted.get(k) for k in ("heads", "parts", "telling")}
+        question += (f"\nLook again with fresh eyes: a check of the finished video said of this picture: "
+                     f"\"{doubted['doubt']}\". The answer before was (x0, y0, x1, y1 in shares of the picture): "
+                     f"{json.dumps(told)}. Correct it where it is wrong.")
     try:
+        with Image.open(path) as im:
+            upright = ImageOps.exif_transpose(im).convert("RGB")
+        upright.thumbnail((LOOK_SIDE, LOOK_SIDE))
+        sent = io.BytesIO()
+        upright.save(sent, "JPEG", quality=92)
+        content = [{"type": "text", "text": question}, image_block(sent, LOOK_SIDE)]
         if free_llm.claude_engine():
             got = structured_call(SYSTEM, content, Look, effort="low", max_tokens=900, models=config.LIGHT_TASK_MODELS)
         else:
@@ -136,27 +154,58 @@ def _ask(path: Path) -> dict[str, Any] | None:
             "telling": telling[0] if telling else None}
 
 
+RELOOKS_MAX = 2             # looks again at one photograph, after findings of the video check
+
+
+def _keep(digest: str, rec: dict[str, Any], name: str) -> None:
+    from .atomic_files import write_json
+    from .beat_images import _fit_lock
+    with _fit_lock:
+        try:
+            write_json(Path(CACHE_FILE), {**_cache(), digest: rec})
+        except OSError as e:
+            log.debug("The key parts of %s could not be kept: %s", name, e)
+
+
+def doubt(path: Path, said: str) -> bool:
+    """Marks the kept answer for a picture the video check found wrong under its line (`said`): it is asked again, once
+    a finding and at most RELOOKS_MAX times, when the picture is next used. The answer stands until a new one is there.
+    Never raises."""
+    from .credits import sha256_file
+    path = Path(path)
+    for _ in range(6):
+        up = _source(path)
+        if up is None:
+            break
+        path = up[0]
+    digest = sha256_file(path)
+    rec = _kept(digest) if digest else None
+    if rec is None or rec.get("doubt") or int(rec.get("again") or 0) >= RELOOKS_MAX:
+        return False
+    _keep(digest, {**rec, "doubt": " ".join(str(said).split())[:300] or "the crop misses the subject"}, path.name)
+    return True
+
+
 def look(path: Path, ask: bool = True) -> dict[str, Any] | None:
-    """The kept answer for the photograph at `path` (by its bytes), else (with `ask`) one light look, kept."""
+    """The kept answer for the photograph at `path` (by its bytes), else (with `ask`) one light look, kept. An answer
+    the video check spoke against (doubt) is asked again first; it stands while that look cannot run."""
     from .credits import sha256_file
     digest = sha256_file(Path(path))
     if not digest:
         return None
     hit = _kept(digest)
-    if hit is not None or not ask or not can_ask():
+    again = hit is not None and bool(hit.get("doubt"))
+    if (hit is not None and not again) or not ask or not can_ask():
         return hit
-    rec = _ask(Path(path))
+    rec = _ask(Path(path), hit if again else None)
     _outage["fails"] = 0 if rec is not None else _outage["fails"] + 1
     if _outage["fails"] >= FAILS_MAX:
         _outage.update(fails=0, until=time.monotonic() + REST_S)
-    if rec is not None:
-        from .atomic_files import write_json
-        from .beat_images import _fit_lock
-        with _fit_lock:
-            try:
-                write_json(Path(CACHE_FILE), {**_cache(), digest: rec})
-            except OSError as e:
-                log.debug("The key parts of %s could not be kept: %s", Path(path).name, e)
+    if rec is None:
+        return hit
+    if hit is not None:
+        rec["again"] = int(hit.get("again") or 0) + 1
+    _keep(digest, rec, Path(path).name)
     return rec
 
 
@@ -204,20 +253,55 @@ def _through(row: dict[str, Any], view: Box) -> dict[str, Any] | None:
     return {**row, "box": [(a - view[0]) / w, (b - view[1]) / h, (c - view[0]) / w, (d - view[1]) / h]}
 
 
-def of(path: Path, ask: bool = True) -> dict[str, Any] | None:
-    """What counts in the picture at `path`, in its own fractions: {"heads", "parts", "telling"}, from the look at the
-    photograph its lineage starts from. None when nobody looked."""
-    path = Path(path)
+def _steps(path: Path) -> tuple[Path, list[tuple[Box | None, dict[str, Any]]]]:
+    """(the photograph `path` was made from, each copy's (view, settings) on the way there, `path`'s own first)."""
     steps: list[tuple[Box | None, dict[str, Any]]] = []
+    path = Path(path)
     for _ in range(6):
         up = _source(path)
         if up is None:
             break
         path, view, settings = up
         steps.append((view, settings))
+    return path, steps
+
+
+def in_original(path: Path, boxes: Iterable[Sequence[float]]) -> list[Box]:
+    """`boxes` (fractions of the picture at `path`) in fractions of the photograph it was made from."""
+    views = [view for view, _settings in _steps(path)[1] if view is not None]
+    out = []
+    for box in boxes:
+        x0, y0, x1, y1 = (float(v) for v in box)
+        for a, b, c, d in views:
+            x0, y0, x1, y1 = a + x0 * (c - a), b + y0 * (d - b), a + x1 * (c - a), b + y1 * (d - b)
+        out.append((x0, y0, x1, y1))
+    return out
+
+
+def from_original(path: Path, boxes: Iterable[Sequence[float]]) -> list[Box]:
+    """`boxes` (fractions of the photograph `path` was made from) in fractions of `path` (past 0 to 1 where it does not
+    show them)."""
+    views = [view for view, _settings in _steps(path)[1] if view is not None]
+    out = []
+    for box in boxes:
+        x0, y0, x1, y1 = (float(v) for v in box)
+        for a, b, c, d in reversed(views):
+            x0, y0, x1, y1 = (x0 - a) / (c - a), (y0 - b) / (d - b), (x1 - a) / (c - a), (y1 - b) / (d - b)
+        out.append((x0, y0, x1, y1))
+    return out
+
+
+def of(path: Path, ask: bool = True) -> dict[str, Any] | None:
+    """What counts in the picture at `path`, in its own fractions: {"heads", "parts", "telling"}, from the look at the
+    photograph its lineage starts from. None when nobody looked. Heads none of which touches the telling part (a face
+    seen in a cloud, a passer-by at the edge) are not the picture's subject and are left out."""
+    path, steps = _steps(path)
     rec = look(path, ask)
     if rec is None:
         return None
+    told = (rec.get("telling") or {}).get("box")
+    if told and rec["heads"] and not any(_share(h["box"], told) > 0 for h in rec["heads"]):
+        rec = {**rec, "heads": []}
     heads, parts, telling = list(rec["heads"]), list(rec.get("parts") or []), rec.get("telling")
     for view, settings in reversed(steps):
         if view is None:
@@ -252,10 +336,14 @@ def _area(b: Sequence[float]) -> float:
     return (b[2] - b[0]) * (b[3] - b[1])
 
 
+# "Signs of erosion", "traces of paint", "a sign that": words for evidence, never a sign one could see.
+_EVIDENCE = re.compile(r"\b(?:signs?|traces?|hints?|symbols?)\s+(?:of|that)\b", re.I)
+
+
 def _named(parts: Iterable[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     """The parts whose own noun (the last word of the name) the text says."""
     from .graphic_match import tokens
-    said = tokens(text)
+    said = tokens(_EVIDENCE.sub(" ", str(text or "")))
     out = []
     for p in parts:
         words = str(p.get("name") or "").split()
@@ -292,9 +380,9 @@ def holds(focus: dict[str, Any] | None, line: str = "", title: str = "",
             if on:
                 add("head", [on[0]["box"], part["box"]], f"{part['name']} ({on[0]['name']})")
                 continue
-            if heads:
-                add("named", [part["box"], heads[0]["box"]], f"{part['name']} and {heads[0]['name']}")
-            add("named", [part["box"]], part["name"])
+            # with a head in the picture, only together with it: where both do not fit, the head is held
+            add("named", [part["box"], *(h["box"] for h in heads[:1])],
+                " and ".join([part["name"], *(h["name"] for h in heads[:1])]))
     if 1 < len(heads) <= TOGETHER_MAX:
         add("head", [h["box"] for h in heads], ", ".join(h["name"] for h in heads))
     for h in heads:
@@ -499,7 +587,8 @@ def plan(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], zoom
         return result(found[0], found[1][0][0], found[1][1])
     if ow >= oh:
         return None
-    for hold in whole:                                # no covering window holds any of it: the picture on the ground
+    # no covering window holds any of it: the picture on the ground, a head first
+    for hold in sorted(whole, key=lambda h: h["kind"] != "head"):
         for bound in (*bounds, everything):
             bw, bh = bound[2] - bound[0], bound[3] - bound[1]
             need = min(bw, (hold["box"][2] - hold["box"][0]) * W * max(zoom) / GROUND_FILL)
@@ -529,17 +618,22 @@ CROP_FILL = 0.8         # of the free area a held part may fill in a crop made f
 
 
 def crop_windows(focus: dict[str, Any] | None, size: tuple[int, int], out: tuple[int, int], width: float,
-                 line: str = "") -> list[Box]:
+                 line: str = "", others: bool = False) -> list[Box]:
     """The windows of the frame's shape (fractions) a crop of a `size` px photograph should show, best first: round
     each thing it is to hold (holds, less the telling part), `width` px wide or as much wider as the thing needs for
-    the camera to keep it in the free area. Empty when nothing is to be held, or nothing fits the photograph."""
+    the camera to keep it in the free area. Empty when nothing is to be held, or nothing fits the photograph.
+    `others`: then round the other parts by name and the telling part too, for a photograph whose first ones are
+    already on screen, where that cuts no head."""
     w, h = size
     aspect = out[0] / out[1]
     area = free_areas(out)[0]
     out_boxes: list[Box] = []
-    for hold in holds(focus, line):
-        if hold["kind"] == "telling":
-            continue
+    wanted = [h for h in holds(focus, line) if h["kind"] != "telling"]
+    first = len(wanted)
+    if others:
+        rest = [*((focus or {}).get("parts") or []), (focus or {}).get("telling")]
+        wanted += [{"kind": "part", "box": r["box"], "name": r["name"]} for r in rest if r]
+    for n, hold in enumerate(wanted):
         x0, y0, x1, y1 = hold["box"][0] * w, hold["box"][1] * h, hold["box"][2] * w, hold["box"][3] * h
         need = max((x1 - x0) * out[0] / (area[2] - area[0]), (y1 - y0) * out[1] / (area[3] - area[1]) * aspect)
         cw = min(max(width, need / CROP_FILL), w, h * aspect)
@@ -549,7 +643,9 @@ def crop_windows(focus: dict[str, Any] | None, size: tuple[int, int], out: tuple
         cx = (x0 + x1) / 2 + (0.5 - (area[0] + area[2]) / 2 / out[0]) * cw     # the part in the free area's middle
         cy = (y0 + y1) / 2 + (0.5 - (area[1] + area[3]) / 2 / out[1]) * ch
         left, top = min(max(0.0, cx - cw / 2), w - cw), min(max(0.0, cy - ch / 2), h - ch)
-        out_boxes.append((left / w, top / h, (left + cw) / w, (top + ch) / h))
+        window = (left / w, top / h, (left + cw) / w, (top + ch) / h)
+        if n < first or not cuts_head(focus, window):
+            out_boxes.append(window)
     return out_boxes
 
 

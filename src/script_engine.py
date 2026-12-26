@@ -1273,6 +1273,18 @@ def _apply_fragment(draft: Dict[str, Any], find: str, replace: str) -> bool:
     return _update_entry(draft[field][i] if i is not None else draft[field], replace)
 
 
+def promise_fields(copy: dict[str, Any], broken: list[str]) -> dict[str, Any]:
+    """payload["promise_broken"] and the review card's line for it: the headline words an edit took out of the
+    narration (`broken`) that the title or the cover still says and the narration still does not. {} without any."""
+    still = set(script_edits.broken_promises({"narration_script": " ".join(broken)}, copy))
+    words = [w for w in dict.fromkeys(broken) if w in still]
+    if not words:
+        return {}
+    return {"promise_broken": words,
+            "promise_note": f"⚠️ The title or the cover says “{', '.join(words)}”, and a correction took it "
+                            "out of the narration. Judge whether the video still keeps what it promises."}
+
+
 def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[Dict[str, Any]]:
     """The draft with the sentences a checker quoted as blocking taken out, or None when there is nothing safe to
     take out (the reason is logged). Used once, after the last rewrite failed on a claim or two (production
@@ -1445,6 +1457,8 @@ def without_blocked_sentences(payload: Dict[str, Any], notes: str) -> Optional[D
     out["word_count"] = len((out.get("narration_script") or "").split())
     out["trimmed_sentences"] = list(removed)
     out["trimmed_from"] = [", ".join(w) for w in removed.values()]
+    out.update(promise_fields(out, [*(payload.get("promise_broken") or []),
+                                    *script_edits.broken_promises(payload, out)]))
     return out
 
 
@@ -3622,10 +3636,12 @@ class ScriptEngine:
         key = (topic.get("id"), getattr(self, "length_run", None))
         if previous is None or _length_history["key"] != key:
             begin_length_history(key)
+            self._promise_broken: list[str] = []   # headline words an edit took out of the narration (promise_fields)
             self._other_asks = 0   # the other provider's drafts asked in this run (OTHER_WRITER_ASKS)
             # a new run or process: _undamaged's one refusal, and what `previous` says an earlier one kept (the card)
             self._damage_spent = False
             self._damage_kept = list((previous or {}).get("edit_damage") or [])
+        self._second_look_spent = False   # _revised: one more short call at most, in one call of this
         self._damage_may_refuse, self._damage_refused = False, None   # this call's (never an older draft's edit)
         _length_history["on"], _length_history["thread"] = True, threading.get_ident()
         told = _draft_topic.set(topic)   # the story checks (place, told story) read the topic being written
@@ -3662,6 +3678,8 @@ class ScriptEngine:
             said = payload.get("narration_script") or ""
             if kept := [x for x in self.__dict__.get("_damage_kept") or [] if x in said]:
                 payload["edit_damage"] = kept   # named on the review card (trace_check.copy_check_note)
+            payload.update(promise_fields(payload, [*((previous or {}).get("promise_broken") or []),
+                                                    *(self.__dict__.get("_promise_broken") or [])]))
             return payload
         finally:
             _length_history["on"] = False
@@ -3690,8 +3708,8 @@ class ScriptEngine:
         if sheet is None or not _ready():
             return None
         try:
-            pkg = self._revise_surgically(previous, "FINAL REPAIR: change only the sentences these findings quote.\n"
-                                          + notes, sheet)
+            pkg = self._revised(previous, "FINAL REPAIR: change only the sentences these findings quote.\n" + notes,
+                                sheet)
         except LLMError as e:
             log.warning("Final repair failed (%s); the rejection stands.", e)
             return None
@@ -3747,7 +3765,7 @@ class ScriptEngine:
                     # and its close's qualifiers (QF-16): kept sentences get no new flag-only hedge edit
                     self.__dict__.setdefault("_hedges_tried", set()).update(
                         _hedge_keys(previous.get("narration_script") or ""))
-                    pkg = self._revise_surgically(previous, revision_notes, sheet)
+                    pkg = self._revised(previous, revision_notes, sheet)
                     if pkg is not None and any(k in revision_notes for k in ("OPENING:", "PAYOFF:", "HEDGE:")):
                         # this revision was the one opening edit (a library script's hook or payoff): not asked again
                         self.__dict__.setdefault("_story_tried", set()).add(pkg.narration_script)
@@ -4025,7 +4043,9 @@ class ScriptEngine:
                                      ensure_ascii=False), pkg.poll.question])
         parts = script_edits.sentences(pkg.narration_script)
         was = draft_problems(pkg)
-        for i in sorted(script_edits.spare_sentences(pkg.narration_script, shown), key=lambda i: len(parts[i].split())):
+        held = script_edits.carriers(pkg.model_dump())
+        for i in sorted(script_edits.spare_sentences(pkg.narration_script, shown, held),
+                        key=lambda i: len(parts[i].split())):
             said = script_edits.replaced_at(pkg.narration_script, {i: ""})
             cut = pkg.model_copy(update={"narration_script": said, "sentence_trace": trace_following(
                 pkg.sentence_trace, pkg.narration_script, said)})
@@ -4050,6 +4070,44 @@ class ScriptEngine:
                 log.warning("No fact sheet for %s (%s); writing from research notes.", topic["id"], e)
                 self._sheets[topic["id"]] = None
         return self._sheets[topic["id"]]
+
+    def _revised(self, previous: dict[str, Any], findings: str, sheet: dict[str, Any]) -> ScriptPackage | None:
+        """_revise_surgically for a length or fact finding, which may take a sentence out. The edit is told which
+        sentences alone keep the title's and the cover's promise (production, 2026-12-26: a cover said burned and
+        buried, and the shortened, corrected narration never said burned). One that drops such a word all the same, or
+        leaves a rejected claim standing, is asked once more with that said: one short call at most in a script call.
+        The second is used when it is better and brings no new blocking fault, else the first stands and the card names
+        the word (promise_fields); it never sends a draft back."""
+        asked = findings + script_edits.promise_note(previous)
+        self._kept_claims: list[str] = []
+        first = self._revise_surgically(previous, asked, sheet)
+        kept = list(self._kept_claims)
+        lost = script_edits.broken_promises(previous, first.model_dump()) if first is not None else []
+        if not (kept or lost):
+            return first
+        if not self.__dict__.get("_second_look_spent"):
+            self._second_look_spent = True
+            more = (["the rejected claim still stands: " + "; ".join(f"“{c}”" for c in kept)] if kept else []) + (
+                [f"the narration no longer says “{', '.join(lost)}”, which the title or the cover promises"]
+                if lost else [])
+            log.info("The edit is asked once more: %s.", "; ".join(more)[:300])
+            try:
+                again = self._revise_surgically(
+                    previous, f"{asked}\n\nA first edit was not good enough: {'; '.join(more)}. Make every edit again, "
+                    "with this put right.", sheet)
+            except LLMError as e:
+                log.warning("The second look failed (%s).", e)
+                again = None
+            left = script_edits.broken_promises(previous, again.model_dump()) if again is not None else lost
+            if again is not None and (first is None or len(left) < len(lost) and set(
+                    blocking_problems(draft_problems(prune_graphics(again)))) <= set(
+                    blocking_problems(draft_problems(prune_graphics(first))))):
+                first, lost = again, left
+        if lost:
+            log.warning("The narration lost what the title or the cover promises: %s.", ", ".join(lost))
+            improve.note("script.promise", f"an edit dropped the headline's {', '.join(lost)}"[:300], "structure")
+            self.__dict__.setdefault("_promise_broken", []).extend(lost)
+        return first
 
     def _revise_surgically(self, previous: Dict[str, Any], findings: str, sheet: Dict[str, Any]) -> Optional[ScriptPackage]:
         """Replace only the sentences the checks rejected, using the fact sheet; everything else stays.
@@ -4193,6 +4251,7 @@ class ScriptEngine:
         # the edit missed) would be resubmitted and rejected again, as happened twice in a row on Damascus steel.
         kept = script_edits.kept_claims(previous, json.loads(text), findings)
         if kept:
+            self._kept_claims = kept
             log.warning("Surgical revision kept a rejected claim (%r); rewriting instead.", kept[0][:60])
             return None
         try:
@@ -4294,8 +4353,8 @@ class ScriptEngine:
             # is a name off the verified sheet (L2: its own short edit, never a reason to rewrite)
             length = [p for p in problems if _is_length(p)]
             repeats = [p for p in problems if p.startswith(REPEAT_PROBLEM)]
-            fitted = self._revise_surgically(pkg.model_dump(), "LENGTH: " + " ".join(length)
-                                             + (" REPEAT: " + " ".join(repeats) if repeats else ""), sheet)
+            fitted = self._revised(pkg.model_dump(), "LENGTH: " + " ".join(length)
+                                   + (" REPEAT: " + " ".join(repeats) if repeats else ""), sheet)
         except LLMError as e:
             log.warning("Length edit failed (%s); rewriting the draft.", e)
             return self._kept_near_miss(pkg, problems)
@@ -4312,7 +4371,7 @@ class ScriptEngine:
             # A few words out (production, Derinkuyu 2026-10-29: 106 words against 99-103, then a full rewrite):
             # one more short edit of these words, not a rewrite that starts the length over.
             try:
-                again = self._revise_surgically(fitted.model_dump(), "LENGTH: " + " ".join(still), sheet)
+                again = self._revised(fitted.model_dump(), "LENGTH: " + " ".join(still), sheet)
             except LLMError as e:
                 log.warning("Second length edit failed (%s).", e)
                 again = None

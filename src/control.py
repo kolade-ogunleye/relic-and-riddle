@@ -3430,7 +3430,7 @@ def topic_refs(args: str) -> List[str]:
 
 def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[str], dict[str, Any]] | None,
                             send_photo: SendPhoto | None) -> Any:
-    """ccar:<run>[:<page>]: the review's carousel as it would post (QF-81), drawn on demand by `preview`
+    """ccar:<run>[:<page>]: a review's or a booked episode's carousel as it would post (QF-81), drawn by `preview`
     (main.PipelineCoordinator.preview_carousel: both copies, audited as at its slot, reused while nothing changed).
     Page 0 is both copies on one sheet (Instagram above, Facebook's grid copy below) with the verdict and every
     finding; page n is Instagram's slide n with its alt text (and Facebook's, where it differs). In the one panel."""
@@ -3450,11 +3450,13 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
     label = html.escape(db.run_label(run_id))
     verdict = carousel_preview_verdict(record)
     found = summary(record, limit=500)
+    booked = ([[{"text": "🗓 Episode", "callback_data": f"cpost:{ref}"}]]   # opened from its Posting page
+              if db.list_scheduled_posts(("waiting",), run_id=run_id) else [])
     if not slides:
         text = f"🖼 <b>Carousel preview</b> · {label}" + nl * 2 + verdict + (nl * 2 + html.escape(found) if found else "")
-        return text, [[HOME]]
+        return text, booked + [[HOME]]
     page = min(int(page_arg), len(slides)) if page_arg.isdigit() else 0
-    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1)
+    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1) + booked
     if page == 0:
         path = stage / SHEET
         caption = (f"🖼 <b>Carousel preview</b> · {label}" + nl + verdict + nl

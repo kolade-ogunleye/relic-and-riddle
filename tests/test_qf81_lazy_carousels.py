@@ -476,12 +476,30 @@ def test_the_preview_screen_shows_the_sheet_then_each_slide_with_its_alt_text(co
     sent = []
     first = carousel_preview_screen(coord.db, "r1", coord.preview_carousel, lambda p, c, b: sent.append((p, c, b)) or True)
     assert first == "" and Path(sent[0][0]).name == "preview_sheet.jpg" and "Its checks pass" in sent[0][1]
-    assert sent[0][2] == [[{"text": "▶", "callback_data": "ccar:r1:1"}, {"text": "⏭", "callback_data": "ccar:r1:3"}]]
+    assert sent[0][2] == [[{"text": "▶", "callback_data": "ccar:r1:1"}, {"text": "⏭", "callback_data": "ccar:r1:3"}],
+                          [{"text": "🗓 Episode", "callback_data": "cpost:r1"}]]
     carousel_preview_screen(coord.db, "r1:2", coord.preview_carousel, lambda p, c, b: sent.append((p, c, b)) or True)
     assert Path(sent[1][0]).name == "carousel_slide_02.jpg" and "Slide 2 of 3" in sent[1][1]
     assert "Alt text (Instagram): alt of carousel/carousel_slide_02.jpg" in sent[1][1]
     assert "Alt text (Facebook): alt of carousel_fb/carousel_slide_02.jpg" in sent[1][1]
     assert len(coord.drawn) == 2   # paging reuses the one drawing
+
+
+def test_the_posting_page_offers_the_preview_while_the_carousel_waits(coord):
+    """rc93: a booked deck could be looked at only on an open review, so never again after a release."""
+    from src.posting_view import posting_episode
+    coord.make("r1", TUE - timedelta(days=3))
+    preview = f"ccar:{coord.db.run_key('r1')}"
+
+    def offered():
+        return [b["callback_data"] for row in posting_episode(coord.db, "r1")[1] for b in row].count(preview)
+    assert offered() == 1
+    reel = next(p for p in coord.db.list_scheduled_posts(("published",), run_id="r1") if p["kind"] == "reel")
+    coord.db.update_scheduled_post(reel["id"], "pending")         # its Reel is booked, not out yet
+    coord.db.update_run("r1", "scheduled")
+    assert offered() == 1
+    coord.db.update_scheduled_post(_carousels(coord, "r1")[0]["id"], "published")
+    assert offered() == 0
 
 
 def test_a_run_drawn_before_qf81_still_posts_its_slides(coord, tmp_path, curated_payload):

@@ -839,6 +839,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             lines.append(f"  Slot: {e(_when(p['due_at']))}" + _own(p, outlook))
         if p["kind"] == "carousel" and p["status"] == "waiting" and post_schedule.carousel_reel(db, p)[0] != "waiting":
             buttons += own_time.buttons(db, p, run_id)
+            from .carousel_lazy import no_real_photo, planned
+            folder = Path(run.get("master_video_path") or "").parent
+            if run.get("master_video_path") and planned(folder) and not no_real_photo(folder):
+                buttons.append([{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}])
         if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
             lines.append("  " + e(reach_line(p, plan.get(p["id"]))))
         if p["status"] == "published":

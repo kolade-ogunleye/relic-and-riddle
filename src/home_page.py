@@ -348,11 +348,11 @@ def earlier_chat_buttons(db, active) -> list[list[dict[str, str]]]:
     return [row] if row else []
 
 
-def started_line(mode: str, at: str, zone: str) -> str:
+def started_line(mode: str, at: str, zone: str, began: float | None = None) -> str:
     """The line under Home's first block after a start, until Home is next opened."""
     from .local_time import show
 
-    now = html.escape(show(time.time(), "%H:%M %Z"))
+    now = html.escape(show(began or time.time(), "%H:%M %Z"))
     return f"{STARTED} {now}" + (
         f" · a video is made daily at {html.escape(at)} {html.escape(zone)}" if mode == "daemon" else ""
     )

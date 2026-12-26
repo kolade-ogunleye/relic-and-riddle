@@ -409,8 +409,8 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     assert n.plain(text).startswith("🖼 Photos not ready · Claw of Archimedes\n")
     assert not any(x["text"].startswith("📂") for row in rows for x in row)
     n.post(db, n.NEEDS, "fail:y", "Run failed", "y", emoji="❌", subject="Petra", now=T0 + 5)   # Petra, newest
-    n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "3 of 9 usable.", emoji="🖼",
-           subject="Claw of Archimedes", now=T0 + 2)
+    n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "4 of 9 usable.", emoji="🖼",
+           subject="Claw of Archimedes", now=T0 + 2)   # rc93: news; the same words stay dismissed
     n.set_view(db)                                                   # the default view (as after RETURN_SECONDS)
     text, _ = render(db, time.time())
     assert also_waiting(text) == ["2. 🖼 Claw of Archimedes (2)"]   # a group's line: its count, never "2 items"
@@ -933,7 +933,7 @@ def test_r3_a_member_opened_alone_fits_one_phone_screen_on_the_dev_shapes(db, mo
     assert [b["text"] for b in own] == ["Resend for review", "Details", "Dismiss", "Later"]
     assert all(len(row) <= 4 and max(n.tg_len(b["text"]) for b in row) <= n.ROW_ROOM[len(row)]
                for row in rows if not all(b["text"].isdigit() for b in row))
-    assert ["← Group", "▶", "🕘 Can wait (1)"] == labels(rows[-1:])
+    assert [["← Group", "▶"], ["🕘 Can wait (1)"]] == [labels([row]) for row in rows[-2:]]
 
 
 def test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leaves(db):

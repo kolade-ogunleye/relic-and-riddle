@@ -339,8 +339,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             parked = bool(item.get("parked_until")) and float(item["parked_until"]) > now
             # H2: a deadline or a slot it blocks takes an item out of Later at once (it never hides past its time)
             changed = item.get("parked_sig") != said_sig(kept_section, title, subject, body)
-            if changed and item.get("matter") == matter and (named is not None or key.startswith("cond:")) and (
-                    cond_count or 0) <= (item.get("cond_count") or 0):
+            if changed and item.get("matter") == matter and (cond_count or 0) <= (item.get("cond_count") or 0) and (
+                    named is not None or (cond_count is not None and key.startswith("cond:"))):
                 changed = False   # rc93: other words for the same matter (a new version's): its sender names the
                 # matter, or it is a condition (its key names it) that asks the same and has not grown
             back = parked and (changed or due_at is not None or slot_at is not None)

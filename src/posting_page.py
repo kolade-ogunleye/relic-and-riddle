@@ -176,7 +176,9 @@ def _went(db, run_id: str, posts: list[dict[str, Any]]) -> str:
     if out:
         last = max(str((p.get("detail") or {}).get("posted_at") or p.get("updated_at") or "") for p in out)
         kinds = " and ".join(dict.fromkeys(_kind(p) for p in out))
-        return f"✅ {show(last, '%a %d %b')} · {html.escape(_name(db, run_id))} · {kinds}"
+        lost = " and ".join(dict.fromkeys(_kind(p) for p in posts if p["status"] in ("expired", "failed")))
+        lost = f"; its {lost.lower()} did not go out" if lost else ""  # its page says why
+        return f"✅ {show(last, '%a %d %b')} · {html.escape(_name(db, run_id))} · {kinds}{lost}"
     p = posts[0]
     mark = {"cancelled": "⏹", "expired": "⌛", "failed": "❌"}.get(p["status"], "•")
     return f"{mark} {html.escape(_name(db, run_id))} · {html.escape(_short(status_words(db, p)))}"

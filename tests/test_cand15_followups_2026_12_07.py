@@ -586,8 +586,11 @@ def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_exa
     later = time.time() + 2 * bot.REVIEWS_REDRAW_SECONDS
     bot.layout.clock = lambda: later
     bot.layout.tick()
-    assert len(_edits(fake)) == edits and draws == ["photo-set-count", "MainThread"]
-    assert fake.messages[dash]["text"] == final
+    # rc93: the first round has made its checks, so Home may say that nothing needs you: one edit, and no count again
+    assert len(_edits(fake)) == edits + 1 and draws == ["photo-set-count", "MainThread"]
+    assert fake.messages[dash]["text"].replace("✅ Nothing needs you\n", "") == final
+    bot.layout.tick()
+    assert len(_edits(fake)) == edits + 1
     assert getattr(bot, "_repost_from", None) is None
 
 

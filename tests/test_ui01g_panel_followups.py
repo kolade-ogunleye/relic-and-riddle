@@ -671,7 +671,7 @@ def test_over_48_hours_nothing_stays_in_the_panel_past_its_rule(db, monkeypatch)
             assert checked == [], (k, checked)   # rc93: they hold, so they say no time
     assert open_keys(db) == {"post-failed:1", "fail:gone", "cond:empty-queue", "cond:digest"}
     assert left_at["service-state"] == pytest.approx(12, abs=0.2)
-    for key, hours in (("job:1", 12), ("job:2", 42), ("rejected:r9", 30)):   # its hours, or once its Undo is over
+    for key, hours in (("job:1", 12), ("job:2", 42), ("rejected:r9", 1)):   # its hours (no Undo stands on it)
         assert left_at[key] == pytest.approx(hours, abs=0.4), key
     assert left_at["posted:r1"] == pytest.approx(30, abs=0.4)                   # with its Undo, not before
     states = {i["dedupe_key"]: i["state"] for i in n.recent(db, limit=50)}
@@ -1013,7 +1013,7 @@ def test_a_held_carousel_expired_before_seven_days_says_why_and_until_when_on_po
     listed, details = _posting_words(c, "r1")
     for screen in (listed, details):
         assert "7 days" not in screen
-    assert " · expired: held at its slot" in listed and f"🖼 <b>Carousel</b> · expired: {why} {until}" in details
+    assert "· Reel; its carousel did not go out" in listed and f"🖼 <b>Carousel</b> · expired: {why} {until}" in details
     assert "cancelled with the failed slot" not in details                      # nothing was cancelled
     assert details.count(why) == 1                                              # said once, in its status
 
@@ -1027,7 +1027,8 @@ def test_a_carousel_that_waited_past_its_deadline_keeps_its_words(carousel_desk)
     c.db.update_scheduled_post(post["id"], "expired", detail=c._spacing_expiry(post, qf81.TUE))   # main's own record
     post = qf81._carousels(c, "r1")[0]
     assert status_words(c.db, post) == "expired (it waited over 7 days)"
-    assert " · expired (it waited over 7 days)" in _posting_words(c, "r1")[0]
+    listed, details = _posting_words(c, "r1")
+    assert "· Reel; its carousel did not go out" in listed and " · expired (it waited over 7 days)" in details
 
 
 _UNREAD = ("the credit record of 1 of its photos (credits.json beside the photo) cannot be read, and the episode's "

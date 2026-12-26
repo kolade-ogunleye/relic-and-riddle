@@ -11531,7 +11531,9 @@ def main(argv=None) -> int:
             from src.control import startup_dashboard_card, when_pools_counted
             # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card
             # is built again by this builder (its started line kept) once they are
-            bot.startup_card = lambda: startup_dashboard_card(db, mode="bot", assets_dir=config.ASSETS_DIR)
+            began = time.time()   # the start itself: Home is built again and must not move it
+            bot.startup_card = lambda: startup_dashboard_card(
+                db, mode="bot", assets_dir=config.ASSETS_DIR, began=began)
             when_pools_counted(getattr(bot, "pools_counted", None))
             card_text, card_buttons = bot.startup_card()
             bot.warm_up()
@@ -12317,8 +12319,12 @@ def main(argv=None) -> int:
         try:
             from src.control import startup_dashboard_card, when_pools_counted
 
+            began = time.time()   # the start itself: Home is built again and must not move it
+
             def startup_card():
-                card_text, card_buttons = startup_dashboard_card(coordinator.db, mode="daemon", time_str=args.time, timezone_str=TIMEZONE, assets_dir=config.ASSETS_DIR)
+                card_text, card_buttons = startup_dashboard_card(
+                    coordinator.db, mode="daemon", time_str=args.time, timezone_str=TIMEZONE,
+                    assets_dir=config.ASSETS_DIR, began=began)
                 if args.dry_run:
                     card_text = card_text.replace("\n\n", "\n\n🧪 <b>Validation mode</b>: runs, reviews and approvals work, but nothing is posted.\n\n", 1)
                 if release_note:  # the chat was just cleared: the release leads the panel (one panel, not two)

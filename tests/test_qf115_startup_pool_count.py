@@ -280,8 +280,7 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
     shown = fake.dashboards()
     assert len(shown) == 1, shown
     assert "counting their pictures…" not in shown[-1][1]
-    assert "📋 Queue: 0 ready · 3 waiting" in shown[-1][1]
-    assert "📋 No topic is ready to be made." in shown[-1][1]
+    assert "📋 <b>No topic is ready</b>, 3 wait: 3 for pictures" in shown[-1][1]
 
 
 def _redraw_with_a_tap(db, monkeypatch, slow_pools, tap):
@@ -340,7 +339,7 @@ def test_a_note_leading_the_dashboard_is_kept_by_the_redraw(db, monkeypatch, slo
     slow_pools["gate"].set()
     counted()
     final = fake.messages[panel]["text"]
-    assert "⏸ <b>Paused.</b>" in final and "3 topics are ready" in final, final[:200]
+    assert final.startswith("⏸ <b>Paused</b>:") and "3 topics are ready" in final, final[:200]
 
 
 def test_a_record_of_the_wrong_shape_is_treated_as_missing(pool, monkeypatch, tmp_path):

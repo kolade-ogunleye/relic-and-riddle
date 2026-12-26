@@ -138,7 +138,8 @@ def test_every_message_the_code_sends_is_in_the_table():
 
 def test_every_row_is_sent_by_somebody():
     sent = set(sent_keys())
-    built = {"short-", "credits-page:"}   # short-<what>:<run> and the credits page's own item
+    # short-<what>:<run>, the credits page's own item, and the disk (rc93: notice_conditions._disk adds its key)
+    built = {"short-", "credits-page:", "cond:disk"}
     unused = [k.key for k in message_table.TABLE if not k.held and k.key not in built and k.key not in sent
               and not any(message_table.find(s) is k for s in sent if s)]
     assert not unused, f"Rows of src/message_table.py nobody sends: {unused}"

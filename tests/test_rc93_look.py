@@ -25,6 +25,7 @@ from src import (
     telegram_ui,
     topic_intake,
 )
+from src.local_time import show
 from src.telegram_images import topic_ref
 
 GIB = 1024**3
@@ -645,3 +646,16 @@ def test_a_slot_an_approval_just_named_is_said_and_free_nowhere(db, monkeypatch)
         for ln in posting_view.slots_screen(db, 0)[0].splitlines()
         if f"{slot:%H:%M}" in ln and "free" in ln and f"{slot:%d %b}" in ln
     ]
+
+
+def test_the_time_of_the_start_does_not_move_when_home_is_built_again(db, monkeypatch):
+    """Home is compared every minute: a start said with the time of now is false and an edit a minute."""
+    import inspect
+
+    import main
+
+    began = time.time() - 3 * 3600
+    assert control.startup_dashboard_card(db, began=began)[0] == control.startup_dashboard_card(db, began=began)[0]
+    assert f"{home_page.STARTED} {show(began, '%H:%M %Z')}" in control.startup_dashboard_card(db, began=began)[0]
+    source = inspect.getsource(main)
+    assert source.count("startup_dashboard_card(") == source.count("began=began)") == 2  # both ways the bot starts

@@ -112,7 +112,8 @@ def test_a_content_failure_after_a_late_outage_and_try_again_is_said_as_a_conten
     bot.finish_progress_card(mid, "Topic 1", "run_m2", success=False, error="Video check failed: 3 black frames")
     item = _item(db, "run_m2")
     assert "provider outage" not in item["body"] and [a["text"] for a in item["actions"]][0] == "Re-render"
-    assert _panel(db, fake, "run_m2")[1].endswith("Video check failed: 3 black frames · see Notifications")
+    assert _panel(db, fake, "run_m2")[1].endswith(
+        "Video check failed: 3 black frames.\nThe pinned card says what you can do.")
 
 
 # ------------------------------------------------------------------------------------------------------------ M3
@@ -146,7 +147,7 @@ def test_a_late_outage_holds_its_topic_for_try_again_and_an_early_one_leaves_it_
     reply, _ = _handler(db, started)("qrender", "#1")
     assert started == [] and "Try again" in reply and "waits for its run a provider outage stopped" in reply
     from src.control import make_command_handler
-    shown = make_command_handler(db, lambda: None, lambda **k: "")("queue", "")
+    shown = make_command_handler(db, lambda: None, lambda **k: "")("v2.topic", "01_topic")
     assert "Waits for 🔁 Try again on its stopped run" in (shown[0] if isinstance(shown, tuple) else shown)
     # (a) nor does a run of the daily slot (run_cycle with no topic named)
     made = _picks(coord, monkeypatch)

@@ -1,6 +1,6 @@
 # rc93, step F: the look of Home, the pinned card, Queue, Status, Posting and Progress
 
-Branch `claude/rc93-look`, on `claude/rc93-review` @ `a5d6dc04`. This is the builder's own record, not a review. The plan
+Branch `claude/rc93-look`, on `claude/rc93-review` @ `c726a79c`. This is the builder's own record, not a review. The plan
 with its inventory is `PLAN.md`. All pictures are drawn by the code of this tree on made-up topics, runs and bookings.
 
 ## One number
@@ -93,8 +93,8 @@ say it.
 | Drawn by | Tapped in | Buttons | Changed something | Failed | Rang at the start |
 |---|---|---|---|---|---|
 | rc92 | this tree | 36 | Pause, as it says | 0 | 0 |
-| this tree | rc92 | 51 | Pause | 0 | 0 |
-| this tree | this tree | 51 | Pause, Move to the front, Take it out, Put it back | 0 | 0 |
+| this tree | rc92 | 50 | Pause | 0 | 0 |
+| this tree | this tree | 50 | Pause, Move to the front, Take it out, Put it back | 0 | 0 |
 
 A message dismissed in rc92 stays dismissed; rc92's "A backup is late" leaves the card for What happened. In rc92 the new
 buttons (`v2.`) are unknown: they do nothing and open its dashboard.

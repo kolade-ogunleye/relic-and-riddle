@@ -3086,14 +3086,15 @@ STARTED_MARKS = (home_page.STARTED,)   # the startup card's own line (startup_da
 
 
 def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: str | None = None,
-                           timezone_str: str | None = None, assets_dir: Path = ASSETS_DIR
+                           timezone_str: str | None = None, assets_dir: Path = ASSETS_DIR, began: float | None = None
                            ) -> tuple[str, list[list[dict[str, str]]]]:
-    """Home as it stands after a start: its first block, then when it started and when the daily run is."""
+    """Home as it stands after a start: its first block, then when it started and when the daily run is. `began`: the
+    start itself, given by a card that is built again (Home is compared every minute: the time must not move)."""
     from .local_time import zone_label   # the operator's zone by its label (TIMEZONE_LABEL), another by its name
     zone = zone_label() if timezone_str and timezone_str == config.TIMEZONE else (timezone_str or "UTC")
     text, buttons = dashboard_text_and_buttons(db, assets_dir=assets_dir)
     heading, _, body = text.partition("\n\n")
-    return f"{heading}\n\n{home_page.started_line(mode, time_str or '09:00', zone)}\n\n{body}", buttons
+    return f"{heading}\n\n{home_page.started_line(mode, time_str or '09:00', zone, began)}\n\n{body}", buttons
 
 
 RUN_STARTING_KEY = "run_starting"  # the topic a queue Render just started, until its worker marks it

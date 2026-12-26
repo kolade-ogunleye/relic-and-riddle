@@ -217,6 +217,21 @@ def fetch_images(db, assets_dir, ref):
         if held := held_words():   # rc88 R3: a 429 another process met holds this Fetch too
             raise NotNow(held)
 
+        def standing() -> str:
+            """What the set has now, and who goes on (rc97: "What was found is kept" said neither how much nor whether
+            anything is left to do)."""
+            import time
+            from datetime import UTC, datetime, timedelta
+
+            from . import today, topic_intake
+            seen = topic_intake.pictures(topic["id"], Path(assets_dir))
+            said = f" It has {seen.have} usable picture{'s' * (seen.have != 1)}, {seen.need} are needed."
+            due = topic_intake.search_from(seen, load_credits(Path(assets_dir) / topic["id"]))
+            if (topic.get("status") == "queued" and today.due_time(db, time.time()) is not None
+                    and due is not None and due <= datetime.now(UTC) + timedelta(days=1)):
+                said += " The nights look for more by themselves."
+            return said
+
         def look() -> None:   # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             try:
                 from .image_review import screen_unchecked
@@ -228,13 +243,13 @@ def fetch_images(db, assets_dir, ref):
             count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
         except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
             if held := held_words():
-                raise NotNow(held) from e
+                raise NotNow(held + standing()) from e
             raise
         except commons.requests.RequestException as e:
             if commons.search_rest_seconds():   # rc92: Commons' search is too busy; what was found is kept
                 look()   # rc96: and looked at: twelve maps the topic's category gave stood unrated, so it never counted
                 raise NotNow("Commons' picture search is too busy just now. What was found is kept. Fetch again in "
-                             "about 10 minutes.") from e
+                             "about 10 minutes." + standing()) from e
             raise
         look()
         return topic["id"], count, licences

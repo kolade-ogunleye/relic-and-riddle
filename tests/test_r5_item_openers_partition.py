@@ -188,7 +188,7 @@ def test_a_job_results_review_buttons_leave_its_item_open(db, monkeypatch):
     result's buttons: 🖼 Review the set (fetchimages, control.py) and Review waiting (mfetch) open a review."""
     bot, _fake = _bot(db, monkeypatch)
     captured = {}
-    monkeypatch.setattr(bot.jobs, "submit", lambda pool, title, work, complete, resource, announce, waiting=None:
+    monkeypatch.setattr(bot.jobs, "submit", lambda pool, title, work, complete, resource, announce, waiting=None, **_:
                         captured.update(complete=complete) or {"id": "j9"})
     monkeypatch.setattr(bot, "update_navigation_target", lambda *a, **k: False)   # the screen was left meanwhile
     bot.start_operator_job("Fetching images", lambda: None, "fetchimages:k1", navigation=(60, False, 0))

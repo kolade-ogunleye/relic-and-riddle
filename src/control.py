@@ -4319,8 +4319,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "Editing works while the bot or daemon is running."
             bound = re.fullmatch(r"([0-9]{1,19})@([0-9]{1,19})", key)
             if bound:
-                return action(db.resolve_run(bound[1]), changes, expected_revision=int(bound[2]))
-            return action(db.resolve_run(key), changes)
+                reply = action(db.resolve_run(bound[1]), changes, expected_revision=int(bound[2]))
+            else:
+                reply = action(db.resolve_run(key), changes)
+            if not isinstance(reply, str):
+                return reply
+            from .notifications import Outcome   # "Titles are at most 60 characters": nothing was done
+            return Outcome(reply, done=reply.startswith("✅"))
         if command == "cimprove":
             from . import improve
             text, buttons = improve.improve_text(db)

@@ -83,28 +83,6 @@ def test_the_answer_stands_under_what_was_typed_and_only_there(rig, typed, answe
     assert rig.review in rig.fake.deleted                      # and no video is left over it
 
 
-def test_a_refused_command_stays_to_be_sent_again(rig):
-    number = rig.say("/photos 999")
-    assert number not in rig.fake.deleted and number in rig.bot.words_left()
-
-
-@pytest.mark.parametrize("typed", [
-    "/ask what is wrong with run 999?", "/queue bump 999", "/queue requeue 999", "/queue drop 999", "/queue undo",
-    "/render 999", "/ideas research", "/covers 999", "/posts 999", "/photos 1 keep 99",
-    "/photos subject 999 Something I typed", "/footage 999 | source: https://example.org/a | licence: CC BY 4.0"])
-def test_a_command_refused_in_words_stays_too(rig, typed):
-    """Review M2: only a refusal that was raised kept what was typed; most are an answer like any other."""
-    number = rig.say(typed)
-    assert number not in rig.fake.deleted and number in rig.bot.words_left()
-    assert _navigator(rig)[0] > number                         # its answer stands under it
-
-
-def test_a_duplicate_topic_stays_with_what_was_typed_for_it(rig):
-    assert rig.say("/add The Same Topic") in rig.fake.deleted
-    number = rig.say("/add The Same Topic")
-    assert number not in rig.fake.deleted and number in rig.bot.words_left()
-
-
 @pytest.mark.parametrize("typed", [
     "/queue", "/queue bump 2", "/queue drop 3", "/photos", "/photos 1", "/status", "/ideas", "/accounts", "/help",
     "/progress", "/analytics",
@@ -124,13 +102,13 @@ def test_the_words_of_a_refusal_are_read_and_an_outcome_counts_before_them():
     assert not notes.reads_refused(None)
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_long_report_stays_until_it_was_saved(rig, fails):
-    """/issue, /ask, /add run as a job: the words leave when it is done, never when it failed."""
-    rig.broken = fails
-    number = rig.say("/issue The label on the map covers the pin in the third scene")
-    assert (number in rig.fake.deleted) != fails and (number in rig.bot.words_left()) == fails
-    assert rig.db.count_issues("open") == (0 if fails else 1)
+def test_a_long_report_is_saved_or_given_back(rig):
+    """/issue, /ask, /add run as a job: the command left when it began, and a failed one is given back (rc97)."""
+    for fails in (False, True):
+        rig.broken = fails
+        number = rig.say("/issue The label on the map covers the pin in the third scene")
+        assert number in rig.fake.deleted and rig.db.count_issues("open") == 1
+        assert ("You sent:" in _navigator(rig)[1]) == fails
 
 
 def test_an_answer_with_nothing_below_the_navigator_is_drawn_in_place(rig):
@@ -192,12 +170,12 @@ def test_a_text_the_bot_cannot_use_stays_in_the_chat(rig):
     rig.bot.layout.repost.sweep(force=True, below=rig.fake.next_id + 1, depth=200)
     assert number not in rig.fake.deleted                      # the sweep of the gaps leaves it
     unknown = rig.say("/requeu 27")
-    assert unknown not in rig.fake.deleted
+    assert unknown in rig.fake.deleted                         # a command leaves, whatever comes of it (rc97)
     used = rig.say("/queue")
     assert used in rig.fake.deleted                            # answered: it leaves, as before
     rig.say("/clear")
     gone = {int(m) for method, d in rig.fake.calls if method == "deleteMessages" for m in json.loads(d["message_ids"])}
-    assert {number, unknown} <= gone and rig.bot.words_left() == []
+    assert number in gone and rig.bot.words_left() == []
 
 
 def test_words_a_changed_review_does_not_take_stay(rig):
@@ -261,14 +239,14 @@ def test_a_kept_message_that_is_changed_is_answered_and_not_acted_on(rig):
     assert "send it as a new message" in _navigator(rig)[1] and len(rig.ran) == ran + 1
 
 
-def test_what_was_typed_while_the_bot_was_off_stays_and_is_said_on_the_card(rig):
+def test_what_was_typed_while_the_bot_was_off_is_said_on_the_card(rig):
     rig.fake.next_id += 1
     number = rig.fake.next_id
     rig.bot._process_update({"update_id": number, "message": {
         "message_id": number, "text": "/pause", "chat": {"id": 100}, "from": {"id": 7}, "date": time.time() - 9000}},
         lambda *a: pytest.fail("not replayed"))
-    assert number not in rig.fake.deleted
-    item = notes.open_item(rig.db, "typed-while-off")
+    assert number in rig.fake.deleted                          # it left; the card gives it back (rc97)
+    item = notes.open_item(rig.db, "commands-not-done")
     assert item["section"] == notes.INFO and "/pause" in item["body"]
 
 

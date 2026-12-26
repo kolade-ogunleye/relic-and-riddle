@@ -252,6 +252,13 @@ def _running(db: Any) -> str | None:
     return running_job(db, RESOURCE)
 
 
+def _which() -> str:
+    """", now <b>Amber Kettle</b>": the idea that is being checked."""
+    from .idea_pool import being_checked
+    title = being_checked()
+    return f", now <b>{html.escape(title)}</b>" if title else ""
+
+
 def _topic_states(db: Any) -> dict[str, Any] | None:
     """The queued topics' states as Home and Queue keep them counted (control.intakes); None while they are counted."""
     from .control import count_wait, intakes
@@ -316,7 +323,7 @@ def home(db: Any, said: str = "") -> Screen:
         facts.append(f"🔁 Under {want}{' with those' if apart else ''}, the best ideas join by themselves, at most "
                      f"{idea_pool.AUTO_A_DAY} a day")
     if started:
-        facts.append(f"⏳ Ideas are being checked since {html.escape(started)}: Jobs can stop it")
+        facts.append(f"⏳ Ideas are being checked since {html.escape(started)}{_which()}: Jobs can stop it")
     some = not started and not switched_off() and stock + again + begun > 0
     if some:
         facts.append(f"▶️ Check some now: up to {idea_pool.NIGHT_PASSED} that pass, "
@@ -400,7 +407,7 @@ def card_screen(db: Any, args: str = "", said: str = "", undo: str = "") -> Scre
     stock = f"{len(ideas)} left" if ideas else "none left"
     head = f"👆 <b>One by one</b>\n<i>{html.escape(_name(field))} · {stock}</i>"
     buttons: list[list[dict[str, str]]] = []
-    note = f"⏳ A look-up is running since {html.escape(started)}." if started else ""
+    note = f"⏳ A look-up is running since {html.escape(started)}{_which()}." if started else ""
     if ideas:
         idea = ideas[at]
         body = card(idea)

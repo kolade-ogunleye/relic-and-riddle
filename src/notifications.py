@@ -1205,10 +1205,11 @@ class Outcome(str):
 # How an answer that did nothing reads: by its sign, or by what its first lines say
 _REFUSED_SIGNS = ("⚠️", "🤔", "❌", "✋", "⛔")
 _REFUSED_WORDS = re.compile(
-    r"\b(nothing (was|to|restored)\b|not (added|started|found|set|offered|posted|re-rendered|back in|a view)\b"
+    r"\b(nothing (was|to|restored)\b|not (added|started|found|set|offered|posted|re-rendered|back in|a view|"
+    r"moved|cancelled|changed|saved|sent|booked|removed|made|done|applied)\b"
     r"|unknown\b|no longer\b|does not exist|is not valid|there is no\b|can(?:no|')t\b|could ?n[o']t\b"
     r"|only works? while|works while|need the bot"
-    r"|usage:|already (queued|running|in progress)|no unqueued)", re.IGNORECASE)
+    r"|usage:|at most \d|already (queued|running|in progress)|no unqueued)", re.IGNORECASE)
 
 
 def reads_refused(said: Any, prose: bool = False) -> bool:
@@ -2433,6 +2434,7 @@ def _item_body(body: str, part: int = 1, open_lines: int | None = None) -> tuple
     notice lost its failure reason past a 1,200-character quote): a body longer than BODY_ROOM is shown in parts,
     `part` (from 1) being the one shown. With `open_lines` (the panel's open item: grill 1) the measure is a phone's
     lines: a body within them shows whole, a longer one opens on what fits above the folded quote's own lines."""
+    from .asset_names import TYPED_BACK
     from .telegram_pages import shown_len, split
     body = (body or "").strip()
     if not body:
@@ -2444,7 +2446,7 @@ def _item_body(body: str, part: int = 1, open_lines: int | None = None) -> tuple
         body = "\n".join(ln for ln in body.splitlines() if ln.strip())
     short = folded_height(body) <= open_lines if open_lines else tg_len(body) <= PLAIN_BODY
     room = max(PHONE_COLS, (open_lines - FOLDED_LINES) * PHONE_COLS) if open_lines else LINES_LIMIT
-    if short or "<blockquote" in body:
+    if short or "<blockquote" in body or TYPED_BACK.search(body):   # a command to be copied is shown as it is
         chunks = split(body, BODY_ROOM)
         return chunks[min(max(1, part), len(chunks)) - 1], len(chunks)
     # UI-01h: the opening is said once. The lines shown whole above the quote are not quoted again (a blocked

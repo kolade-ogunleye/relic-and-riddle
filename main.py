@@ -6650,7 +6650,15 @@ class PipelineCoordinator:
             if not mine:
                 log.info("Another process is posting scheduled items; skipping this pass.")
                 return None
-            return self._post_due(now)
+            try:
+                return self._post_due(now)
+            except Exception as e:
+                e.booking = self._posting_now   # type: ignore[attr-defined]   # which post it was (say_posting_error)
+                raise
+            finally:
+                self._posting_now = None
+
+    _posting_now: dict[str, Any] | None = None   # the booking this pass is at
 
     def _post_due(self, now: Optional[datetime] = None) -> None:
         now = now or datetime.now(timezone.utc)
@@ -6665,6 +6673,7 @@ class PipelineCoordinator:
         story_retired.cancel_bookings(self.db)   # any an earlier release's process still booked
         self._recover_photo_claims()   # QF-69b: a carousel or card upload its process never finished
         for post in self.db.list_scheduled_posts(("pending",)):
+            self._posting_now = post
             try:
                 self._post_one_due(post, now)
                 self._close_held_item(post)
@@ -6677,6 +6686,7 @@ class PipelineCoordinator:
                     self._unknown_booking(post, e)
                 elif self.db.booking_open(post["id"], due=post["due_at"]):   # one moved meanwhile posts at its new time
                     self._hold_booking(post, e)
+        self._posting_now = None
         self._post_carousel_if_due(now)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
@@ -9669,7 +9679,8 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     begun = db.get_setting(BATCH_STARTED_KEY)
     if remaining <= 0 and launched and not run_id and status in ("failed", "paused"):   # rc92: no run speaks for it
         why = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or BATCH_STOPS.get(status) or status).strip())[:300]
-        notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why)}", group="needs",
+        notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why.rstrip('.'))}."
+               + _next_in_queue(db), group="needs",
                key="batch-failed", replace=True, matter=f"{begun} ended",
                buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
         return False
@@ -9699,7 +9710,8 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         silent = status == "paused" or (status not in BATCH_STOPS and not run_id)
         if not silent:
             notifications.resolve(db, "batch-failed")   # "The batch goes on" is no longer true
-        notify(f"⚠️ <b>Batch stopped</b>: {why}. {remaining} episode(s) were not started.{after}",
+        last = f" Its last episode: {label}." if run_id else ""
+        notify(f"⚠️ <b>Batch stopped</b>: {why}. {remaining} episode(s) were not started.{last}{after}",
                group="needs", key=RESEARCH_WAIT if status == WAITED else "batch-failed" if silent else "batch-stopped",
                **over,
                buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
@@ -9732,7 +9744,7 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
                matter=f"{begun} {same}")
     else:
         notify(f"🎬 Next episode of the batch is queued ({remaining - 1} more after it); its progress card shows when "
-               "it starts.", group="runs", key="batch-next")
+               f"it starts.{_next_in_queue(db)}", group="runs", key="batch-next")
     return True
 
 
@@ -10184,7 +10196,9 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         try:
             from src.operator_jobs import Jobs
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-            lost = [j["title"] for j in Jobs(db).recent() if j["state"] == "interrupted" and str(j.get("updated_at", "")) >= cutoff]
+            jobs = Jobs(db)
+            lost = [jobs.named(j["id"]) or j["title"] for j in jobs.recent()
+                    if j["state"] == "interrupted" and str(j.get("updated_at", "")) >= cutoff]
             if lost:
                 text += ("\n⏹ Interrupted by the restart: " + ", ".join(html.escape(t) for t in lost)
                          + ". Start them again from their screens.")
@@ -10985,6 +10999,47 @@ def _error_words(error: Exception) -> str:
 POSTING_ERROR_KEY = "posting_error_said"
 
 
+def _booking_name(db, post: dict[str, Any] | None) -> str:
+    """" at Petra · Reel · Sun 18:00 ABT", or "" when the error was at no one booking."""
+    if not post:
+        return ""
+    from src.fb_text_post import LANES
+    from src.local_time import show
+    kind = LANES[post["kind"]].noun if post.get("kind") in LANES else {"tiktok": "TikTok"}.get(
+        str(post.get("kind")), str(post.get("kind") or "post").capitalize())
+    try:
+        name = db.run_name(post["run_id"]) if post.get("run_id") else ""
+    except Exception as e:  # noqa: BLE001 - the error itself is said all the same
+        log.debug("The post of the error has no name: %s", e)
+        name = ""
+    when = show(post["due_at"], "%a %H:%M %Z") if post.get("due_at") else ""
+    return " at " + html.escape(" · ".join(x for x in (name, kind, when) if x))
+
+
+def _run_under_way(db) -> str:
+    """": Petra · run #12", the run that is being made now, or ""."""
+    try:
+        with db._conn() as conn:
+            row = conn.execute("SELECT run_id FROM runs WHERE status = 'producing' "
+                               "ORDER BY rowid DESC LIMIT 1").fetchone()
+        return f": {html.escape(db.run_name(row[0]))} · run #{db.run_key(row[0])}" if row else ""
+    except Exception as e:  # noqa: BLE001 - said without its name
+        log.debug("The run under way has no name: %s", e)
+        return ""
+
+
+def _next_in_queue(db) -> str:
+    """" Next in the queue: Petra.", as the queue stands now, or ""."""
+    try:
+        from src.control import next_made
+        from src.db import short_title
+        topic = next_made(db)[0]
+        return f" Next in the queue: {html.escape(short_title(topic['title']))}." if topic else ""
+    except Exception as e:  # noqa: BLE001 - said without it
+        log.debug("The next topic is not known: %s", e)
+        return ""
+
+
 def say_posting_error(db, bot, error: Exception | None) -> None:
     """A posting pass's error is said once, and again only when it changes or after a pass that worked (QF-110:
     one blocked Reel was reported about once a minute for days). `error` None: the pass worked."""
@@ -10998,8 +11053,9 @@ def say_posting_error(db, bot, error: Exception | None) -> None:
     if error is None:
         notifications.resolve(db, "posting-error")   # P-03: a pass that worked answers the error's item
     else:
-        bot.notify(f"⚠️ Scheduled posting hit an error: {html.escape(str(error)[:300])}\n\nIt is tried again each "
-                   "minute; you'll hear again only if the error changes.", group="needs", key="posting-error",
+        about = _booking_name(db, getattr(error, "booking", None))
+        bot.notify(f"⚠️ Scheduled posting hit an error{about}: {html.escape(str(error)[:300])}\n\nIt is tried again "
+                   "each minute; you'll hear again only if the error changes.", group="needs", key="posting-error",
                    actions=[{"text": "🗓️ Posting", "callback_data": "cposts:"}])
 
 
@@ -11097,9 +11153,9 @@ def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
         def work():
             text, buttons = ideas.job(db, idea, field, some)
             return text, with_nav(buttons, "cideas:")
-        bot.start_operator_job(f"Checking {idea['title']}" if idea else "Checking ideas" if some else
-                               "Searching for ideas", work,
-                               resource=ideas.RESOURCE, late=True)
+        bot.start_operator_job("Checking an idea" if idea else "Checking ideas" if some else
+                               "Searching for ideas", work, resource=ideas.RESOURCE, late=True,
+                               subject=idea["title"] if idea else ideas.FIELDS.get(field))
         return ""
     return trigger
 
@@ -11870,8 +11926,9 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - it waits all the same
                     log.warning("How long the daily run can wait is not known: %s", e)
                     until = "its slot"
-                notifications.say(bot.notify, "⏳ <b>Today's video waits</b>\n\nAnother run is still going. The daily "
-                                  f"run starts when that one ends, if that is before {until}. If not, a message rings.",
+                notifications.say(bot.notify, "⏳ <b>Today's video waits</b>\n\nAnother run is still going"
+                                  f"{_run_under_way(coordinator.db)}. The daily run starts when that one ends, if that "
+                                  f"is before {until}. If not, a message rings.",
                                   group="info", key="daily-skipped", replace=True)
                 return
             status, result = None, {}

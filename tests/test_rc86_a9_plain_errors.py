@@ -78,7 +78,7 @@ def test_a_mistyped_number_is_answered_at_once_and_starts_no_job(db, tmp_path, m
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _type(bot, handle, typed)
     text, rows = _plain(wire, bot._current_panel(panel))                # rc92: it comes down under what was typed
-    assert text == words + "\nNothing was done." and rows == HOME
+    assert text == f"{words}\nNothing was done.\nYou sent: <code>{typed}</code>" and rows == HOME
     assert _jobs(db) == 0                                              # base: 1 "failed" job each
 
 
@@ -114,7 +114,8 @@ def test_a_typed_command_that_is_refused_never_names_the_handlers_own_command(db
     bot, wire, handle, panel = _rig(db, monkeypatch, tmp_path)
     _type(bot, handle, typed)
     text, rows = _plain(wire, bot._current_panel(panel))   # base: "⚠️ /image failed: Unknown topic number"
-    assert text == words + "\nNothing was done." and rows[-1][-1] == "🏠 Home"   # and its way back
+    assert text == f"{words}\nNothing was done.\nYou sent: <code>{typed}</code>"
+    assert rows[-1][-1] == "🏠 Home"   # and its way back
 
 
 def test_an_exception_or_a_failed_requests_address_never_reaches_the_screen(db, tmp_path, monkeypatch):
@@ -127,7 +128,7 @@ def test_an_exception_or_a_failed_requests_address_never_reaches_the_screen(db, 
     monkeypatch.setattr("src.telegram_images.fetch_images", offline)
     _tap(bot, handle, panel, f"fetchimages:{topic}")
     text, rows = _shown(wire, panel)
-    assert text == ("⚠️ <b>Fetching images</b>: failed.\nExisting approved assets and usage records are preserved.\n"
+    assert text == ("⚠️ <b>Fetching images</b>: failed.\nTopic 1 · #1\n"
                     "A network request did not go through. Try again in a while.")
     said = _everything_said(wire)
     assert "HTTPSConnectionPool" not in said and "example.org" not in said and "Inspect /jobs" not in said

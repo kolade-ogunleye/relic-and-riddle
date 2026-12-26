@@ -314,11 +314,25 @@ _NOT_FIGURES = re.compile(
     re.IGNORECASE)
 
 
+# "2021-23", "1914-18": the second year in short. Read as 23 it was a figure no source has: every script whose scale
+# drawing compares with "U.S. adult man (2021-23 mean)" was refused for our own label, and no repair could reach it
+# (production, Sanxingdui 2026-12-26).
+_SHORT_YEAR = re.compile(r"(?<![\d.,])(1\d|20)(\d\d)(\s?[-\u2013]\s?)(\d\d)"
+    r"(?![\d]|[.,]\d|\s?(?:%|percent|feet|foot|ft|inch|met(?:er|re)|cm|mm|km|m\b|mile|yard|acre|ton|kg|pound|lb|year|people))",
+    re.IGNORECASE)
+
+
+def _whole_years(text: str) -> str:
+    """"2021-23" -> "2021-2023", when the second is the later year ("1950-45" is left as it stands)."""
+    return _SHORT_YEAR.sub(lambda m: m.group(0) if m.group(4) <= m.group(2)
+                           else f"{m.group(1)}{m.group(2)}{m.group(3)}{m.group(1)}{m.group(4)}", text)
+
+
 def numbers_in(text: str) -> List[float]:
-    """Numbers as values: '20,000' -> 20000, '85 m' -> 85, '8th century' -> 8, '1963' -> 1963. Addresses, file
-    titles and licence versions are not read (_NOT_FIGURES)."""
+    """Numbers as values: '20,000' -> 20000, '85 m' -> 85, '8th century' -> 8, '1963' -> 1963, '2021-23' -> 2021 and
+    2023. Addresses, file titles and licence versions are not read (_NOT_FIGURES)."""
     out = []
-    for m in re.findall(r"\d[\d,]*(?:\.\d+)?", _NOT_FIGURES.sub(" ", text or "")):
+    for m in re.findall(r"\d[\d,]*(?:\.\d+)?", _whole_years(_NOT_FIGURES.sub(" ", text or ""))):
         try:
             out.append(float(m.replace(",", "")))
         except ValueError:

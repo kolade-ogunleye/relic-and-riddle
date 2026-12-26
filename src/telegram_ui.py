@@ -140,7 +140,7 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
 STARTS = frozenset({
     "qrender", "qdoc", "qretry", "v2.make", "rerender", "newversion",                       # a run
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
-    "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo"})               # a post, or a part of one
+    "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo"})   # a post, or a part of one
 START_STILL_SECONDS = 1.5
 JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
 SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})

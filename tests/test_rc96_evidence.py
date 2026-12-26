@@ -11,7 +11,8 @@ WITNESS = ["Drawings by Frederic Norden in 1737 show the bell missing.",
 
 
 def _numbers(sentence):
-    return any(c.isdigit() for c in sentence)
+    """What quotes_for takes: a sentence with a figure or a word of the subject."""
+    return any(c.isdigit() for c in sentence) or "tower" in sentence or "bell" in sentence
 
 
 def test_what_the_topic_asks_is_found_at_the_end_of_a_long_page():
@@ -42,3 +43,21 @@ def test_the_subjects_own_words_are_not_what_is_asked():
 def test_one_shared_word_is_no_reason():
     page = [*FILLER, "Another book lists the prices."]
     assert "Another book lists the prices." not in fe.choose(page, _numbers, fe._asked(TOPIC, ["tower"]), 20)
+
+
+def test_a_line_about_something_else_is_never_asked_for():
+    """Review: a cited guide's sentence about a chapel shared two words with the topic's points and became a fact."""
+    guide = ["The tower stands near the car park.", "Its book of prices was blamed by the historian of the chapel."]
+    assert fe.choose(guide, _numbers, fe._asked(TOPIC, ["tower"]), 8) == guide[:1]
+
+
+def test_everyday_words_ask_for_nothing():
+    asked = fe._asked({"title": "More than people have said", "key_facts": ["It was only made after some years."]}, [])
+    assert asked == set()
+
+
+def test_a_myth_brings_its_answer_along():
+    myth = "Norden blamed the bell's loss on a cannon."
+    page = [*FILLER, myth, "This story is false.", "The tower has a gate."]
+    chosen = fe.choose(page, _numbers, fe._asked(TOPIC, ["tower"]), 20)
+    assert chosen[-2:] == [myth, "This story is false."]

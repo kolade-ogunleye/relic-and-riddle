@@ -180,6 +180,23 @@ def _topic_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 3 and w not in STOPWORDS}
 
 
+# Words of a topic's points that every page says: they ask for nothing (review: "more" with "than" took a good
+# sentence's place).
+EVERYDAY = frozenset(
+    "about above across after again against almost along already also although always among another anyone anything "
+    "around away back because been before began behind being below best better between both came cannot come could "
+    "does doing done down during each early either else enough even ever every find first found gave gone good "
+    "great half have having here hers highly himself however instead itself just kept known large largest last late "
+    "later least left less like little long made main make many might more most much must near nearly never next "
+    "none nothing often once only other others ours part people perhaps place probably quite rather really said "
+    "same second seen several shall show shown shows since small some something still such take taken than their "
+    "them then there these they thing things third this those though three through time today together told took "
+    "toward under until upon used uses very want well went whether while whole whose will within without work would "
+    "year years your".split())
+# A sentence that answers the one before it: "This story is false." belongs to the myth it follows.
+_ANSWERS = re.compile(r"(?:This|That|These|Those|It|However|But|Yet|In fact|Actually)\b")
+
+
 def _asked(topic: dict, terms: list[str]) -> set[str]:
     """What the topic asks: the words, names and years of its title, opening question and points to check, without the
     subject's own (every sentence of its article says those). The points may be wrong: they only say where to look."""
@@ -190,19 +207,25 @@ def _asked(topic: dict, terms: list[str]) -> set[str]:
 
 def _asked_words(text: str) -> set[str]:
     folded = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().casefold()
-    return {w[:6] for w in re.findall(r"[a-z]{4,}|\b\d{3,4}\b", folded) if w not in STOPWORDS}
+    return {w[:6] for w in re.findall(r"[a-z]{4,}|\b\d{3,4}\b", folded) if w not in STOPWORDS and w not in EVERYDAY}
 
 
 def choose(said: list[str], usual: Callable[[str], bool], asked: set[str], limit: int) -> list[str]:
     """At most `limit` sentences of a page, in its own order: up to half of them are those that say most of what the
-    topic asks, the rest its first `usual` ones. Read from the top only, the article on the Great Sphinx was used up
-    before its section on the nose, and an episode on who broke the nose never met the two best known witnesses
-    (production, 2026-12-26). A word most of the page says counts little, one it says once counts most."""
+    topic asks, each with the answer that follows it, the rest its first ones. Only `usual` sentences (a figure, a
+    word of the subject) are asked for: a cited guide's line about a chapel is no fact of the sphinx beside it. Read
+    from the top only, the article on the Great Sphinx was used up before its section on the nose, and an episode on
+    who broke the nose never met the two best known witnesses (production, 2026-12-26). A word most of the page says
+    counts little, one it says once counts most."""
     words = [_asked_words(s) & asked for s in said]
     often = Counter(w for found in words for w in found)
-    worth = [sum(1 / often[w] ** 0.5 for w in found) if len(found) > 1 else 0.0 for found in words]
-    first = sorted((i for i, w in enumerate(worth) if w), key=lambda i: (-worth[i], i))[:limit // 2]
-    kept = set(first)
+    worth = [sum(1 / often[w] ** 0.5 for w in found) if len(found) > 1 and usual(s) else 0.0
+             for s, found in zip(said, words, strict=True)]
+    kept: set[int] = set()
+    for i in sorted((i for i, w in enumerate(worth) if w), key=lambda i: (-worth[i], i)):
+        answer = {i + 1} if i + 1 < len(said) and _ANSWERS.match(said[i + 1]) else set()
+        if len(kept | {i} | answer) <= limit // 2:
+            kept |= {i} | answer
     for i, sentence in enumerate(said):
         if len(kept) >= limit:
             break

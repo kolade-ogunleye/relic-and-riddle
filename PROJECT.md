@@ -138,6 +138,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
 | `src/graphic_repair.py` | A repair pass never re-renders a span it could not change: each flagged span checked against the next plan, the loop stopped and the review card told (D-16). |
 | `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and whether the beat reads it (FX-MOTION F01); a route alone is still drawn faster on a short beat. |
+| `src/best_pass.py` | The best pass of a Reel goes on, with all its files and records; an error in a repair never costs it. |
 | `src/beat_cues.py` | rc92: what a graphic shows on its beat and when: only figures and dates the beat says, each 0.1 s before its word, in within 0.3 s; a beat that says them too late, or is too short to read them, keeps its photograph. `graphics.draw_for_beats` draws each at its beat's exact length. |
 | `src/calm_place.py` | rc92: the calmest of up to three places for a graphic's words. |
 | `src/map_card.py` | rc92: the Reel's map: the place's name, one line, the lit country and the pin, on `graphics.relief_base`. The documentary and the carousel slide keep `graphics.render_locator`. |

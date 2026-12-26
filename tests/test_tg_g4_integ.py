@@ -109,7 +109,7 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
     seen += switches
     _tap_now(bot, handle, wire, switches[1])
     assert len(load_credits(folder)["images"]) == PHOTOS - 1
-    page = _tap_now(bot, handle, wire, switches[1])          # the same button puts it back
+    page = _tap_now(bot, handle, wire, switches[1].removesuffix(":off") + ":on")   # the button that stands there now
     assert len(load_credits(folder)["images"]) == PHOTOS
     _tap_now(bot, handle, wire, next(c for c in page if c.startswith("v2.use:")))
     assert load_credits(folder)["reviewed"] is True        # the set shown, never another row

@@ -45,6 +45,7 @@ TEXT_CHECKS = {"caption_length"}
 # A measurement check that fails is the checker failing, not a fault found in the video
 MEASUREMENT_CHECKS = {"media_measurement", "picture_measurement", "audio_measurement"}
 NOTE_KEYS = (
+    "operator_copy_note",
     "scene_plan_note",
     "topic_origin_note",
     "fact_sheet_note",
@@ -202,6 +203,7 @@ class Review:
     cost: str = ""
     refused: list[str] = field(default_factory=list)  # what the fact check refused in the last Edit text
     note: str = ""  # what was asked for, on a new version
+    effect: str = ""  # what an approval would do to other episodes' carousels (own_time.approve_effect)
 
     @property
     def posted(self) -> dict[str, Any]:
@@ -387,7 +389,7 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     held_copy = [plain_text(h) for h in posted.get("copy_held") or []]
     sensitive = [n for n in notes(r) if SENSITIVE_CHIP in n]
     look = len(open_checks) + len(notes(r)) + len(held_copy)
-    said = f"{look} thing{'s' if look != 1 else ''} to look at" if look else "nothing blocks it"
+    said = f"{look} note{'s' if look != 1 else ''}" if look else "nothing blocks it"
     return Verdict(
         True,
         "⚠️ Voice not commercially licensed · Approve will not post it" if held else f"✅ Can be approved · {said}",
@@ -415,6 +417,7 @@ def when_brief(r: Review) -> list[str]:
     why = f" ({posted['slot_reason']})" if slot and posted.get("slot_reason") else ""
     return [
         (f"Goes out {slot}{why}" if slot else "Goes out as soon as you approve") + (f" · {where}" if where else ""),
+        *([r.effect] if r.effect else []),
         *([f"Decide by {until}"] if until else []),
     ]
 
@@ -436,7 +439,7 @@ def when_line(r: Review) -> str:
         )
     until = moment(posted.get("closes"))
     note = f"⚠️ {posted['booking_note']}" if posted.get("booking_note") else ""
-    return "\n".join(x for x in (first, f"Decide by {until}." if until else "", note) if x)
+    return "\n".join(x for x in (first, r.effect, f"Decide by {until}." if until else "", note) if x)
 
 
 def moment(value: Any, brief: bool = False) -> str:
@@ -736,7 +739,7 @@ def brief(r: Review, v: Verdict, notice: str = "") -> list[dict[str, Any]]:
 
         fix = (v.fix or {}).get("text", "").partition(" ")[2].lower()
         rest = [clip(v.more[0], BRIEF), *([f"Fix: {fix} (more above)"] if fix else [])]
-    said = v.head + (" above" if v.head.endswith(" to look at") else "")  # it stands in the card over the video
+    said = v.head + (" above" if re.search(r" notes?$", v.head) else "")  # they stand in the card over the video
     return [para(bold(said), *("\n" + x for x in rest))] + ([para(bold(notice))] if notice else [])
 
 

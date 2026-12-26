@@ -207,7 +207,7 @@ def test_the_card_says_plainly_what_was_withdrawn(db, monkeypatch, tmp_path, cur
     note = payload["scene_plan_note"]
     assert ("🗺 Map withdrawn at beat 2: the video check found “The map scale is mathematically contradictory: 200 km "
             "is depicted as equal to 60 miles, but 200 km is approximately 124 miles…” The beat shows its photo "
-            "instead; a Regenerate offers the map again.") in note
+            "instead; a new version offers the map again.") in note
     line = next(n for n in note.splitlines() if "withdrawn" in n)
     assert "graphic_" not in line and ".mp4" not in line and "major" not in line and "”." not in line
 
@@ -225,7 +225,7 @@ def test_each_kind_has_its_own_mark_and_one_full_stop(tmp_path):
          "finding": "The levels are mislabelled"}]), encoding="utf-8")
     lines = graphic_repair.withdrawal_note(run).splitlines()
     assert lines[0] == ("📅 Timeline withdrawn at beat 3: the video check found “The dates run the wrong way.” "
-                        "The beat shows its photo instead; a Regenerate offers the timeline again.")
+                        "The beat shows its photo instead; a new version offers the timeline again.")
     assert lines[1].startswith("Cross-section withdrawn at beat 4: the video check found "
                                "“The levels are mislabelled”. ")
     assert "🗺" not in "\n".join(lines)

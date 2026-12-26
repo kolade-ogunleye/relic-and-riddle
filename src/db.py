@@ -1226,7 +1226,8 @@ class PipelineDatabase:
     def record_approval(self, run_id: str, topic_id: str, message_id: Optional[int] = None,
                         *, only_pending: bool = False, window_seconds: float | None = None) -> int | None:
         """A review delivered now. `window_seconds`: how long its card is open (the bot's approval_window, the
-        window the card itself states; with one slot a day up to 27.5 hours): its expires_at is that window's end. Without it, a 24 h
+        window the card itself states; with one slot a day up to 27.5 hours): its expires_at is that window's end.
+        Without it, a 24 h
         placeholder that the review's wait narrows; the Needs-you item read that placeholder as the closing time
         until the wait began (D-01: "closes first, at 05:35", a day after the resend, for a review closing 17:35)."""
         try:
@@ -1694,7 +1695,7 @@ class PipelineDatabase:
             return f"It closed more than {TIMEOUT_HOLD_DAYS} days ago. Its topic can be made anew."
         return ""
 
-    def older_reviews(self) -> List[Dict[str, Any]]:
+    def older_reviews(self) -> list[dict[str, Any]]:
         """Older reviews: those of timed_out_reviews that can be opened again, their topic not made again since."""
         return [r for r in self.timed_out_reviews() if not self.made_again(r["run_id"])]
 

@@ -262,9 +262,10 @@ def people_open(im: dict[str, Any]) -> bool:
 
 
 def video_photos(data: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(the photos a video takes from this set, those of usable_photos it takes only where a picture would else be shown
-    twice). An open question about people keeps a picture out while the others are enough for a video; where they are not,
-    it is used as before, for a topic that could be made stays one. A set you approved yourself is taken as it is."""
+    """(the photos a video takes from this set, those of usable_photos it takes only where a picture would else be
+    shown twice). An open question about people keeps a picture out while the others are enough for a video;
+    where they are not, it is used as before, for a topic that could be made stays one. A set you approved
+    yourself is taken as it is."""
     photos = usable_photos(data["images"])
     yours = data.get("reviewed") is True and data.get("reviewed_by") == "operator"
     asked = [] if yours else [im for im in photos if people_open(im)]

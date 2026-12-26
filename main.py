@@ -12367,7 +12367,8 @@ def main(argv=None) -> int:
                       "The review stays open: approve, edit or reject it.")
                 return 1
             if decision == "regenerate" and (short := new_version_short(db, args.run_id)):
-                print(f"Refusing: no new version can be made now: {short}. The review stays open; look for pictures first.")
+                print(f"Refusing: no new version can be made now: {short}. The review stays open. "
+                      "Look for pictures first.")
                 return 1
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
             stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None

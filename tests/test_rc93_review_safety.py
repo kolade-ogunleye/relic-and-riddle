@@ -20,13 +20,13 @@ from tests.test_ui01e_review_panel import (
     approve_of,
     caption,
     card,
-    clean_chat,  # noqa: F401  (the fixture)
     deliver,
     labels,
     make_bot,
     settled,
     tap,
 )
+from tests.test_ui01e_review_panel import clean_chat as clean_chat  # the fixture
 
 REFUSALS = [(429, "Too Many Requests: retry after 40"), (400, "Bad Request: nope")]
 
@@ -93,6 +93,11 @@ def test_while_they_cannot_be_brought_together_nothing_can_be_approved(db, tmp_p
         assert tap(bot, stale, old) is None
         bot.review.tick()
     assert {db.get_approval(n)["decision"] for n in ("aa", "bb")} == {"pending"} and live(bot, fake) == {}
+    tried = len([m for m, _ in fake.calls if m == "sendRichMessage"])
+    for second in range(17, 31):                                        # not each second while Telegram refuses
+        bot.review.clock = lambda second=second: time.time() + second
+        bot.review.tick()
+    assert len([m for m, _ in fake.calls if m == "sendRichMessage"]) - tried <= 2
     fake.says.clear()                                                   # Telegram takes it again
     bot.review.clock = lambda: time.time() + 60
     bot.review.tick()
@@ -188,9 +193,7 @@ def test_a_remake_of_an_episode_that_went_out_before_can_be_approved(db, tmp_pat
         for day in (-3, 1):
             conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, created_at) VALUES (?, 'first', "
                          "'instagram', 'published', ?)", (topic, (datetime.now(UTC) + timedelta(days=day)).isoformat()))
-    monkeypatch.setattr(db, "list_all_topics", lambda real=db.list_all_topics: real()[:1])
-    root, payload = a_review(db, tmp_path, monkeypatch, "rv")
-    assert db.get_run("rv")["topic_id"] == topic
+    root, payload = a_review(db, tmp_path, monkeypatch, "rv", topic=topic)
     assert approve_of(fake, deliver(bot, db, root, payload, "rv"))
 
 
@@ -283,6 +286,29 @@ def test_two_reviews_never_go_out_in_one_slot_and_the_answer_names_the_real_one(
     assert main.PipelineCoordinator._reel_slot(coordinator, "aa", now, taken) == first
 
 
+def test_what_an_approval_moves_stands_under_the_time_and_in_its_answer(db, tmp_path, monkeypatch, slots):
+    line = "Gol Gumbaz carousel moves from today 11:00 to Mon 28 Dec 18:00."
+    monkeypatch.setattr("src.own_time.approve_effect", lambda db, run_id, now=None: line)
+    bot, fake = slotted(db, tmp_path, monkeypatch, "rv")
+    bot.review.open("rv")
+    board = bot.review.board()
+    under = caption(fake, board).split("\n")
+    assert next(i for i, x in enumerate(under) if x.startswith("Goes out")) + 1 == under.index(line)
+    settled(bot)
+    assert tap(bot, approve_of(fake, board), board) == "approved"
+    assert line in answers(fake)[-1] and len(answers(fake)[-1]) <= 200 and line in caption(fake, board)
+
+
+def test_an_approval_that_moves_nothing_says_nothing_of_it(db, tmp_path, monkeypatch, slots):
+    bot, fake = slotted(db, tmp_path, monkeypatch, "rv")
+    bot.review.open("rv")
+    board = bot.review.board()
+    assert "carousel moves" not in caption(fake, board)
+    settled(bot)
+    tap(bot, approve_of(fake, board), board)
+    assert "carousel moves" not in answers(fake)[-1] + caption(fake, board)
+
+
 # ------------------------------------------------------------------------------ 7: beside Approve
 def test_what_matters_for_the_decision_stands_under_the_video(db, tmp_path, monkeypatch, slots):
     bot, fake = make_bot(db, monkeypatch)
@@ -295,7 +321,7 @@ def test_what_matters_for_the_decision_stands_under_the_video(db, tmp_path, monk
     monkeypatch.setattr(publishable, "card_record", lambda *a, **k: {
         **real(*a, **k), "copy_held": ["The Short's text is the caption word for word."]})
     said = html.unescape(caption(fake, deliver(bot, db, root, payload, "rv")))
-    assert "nothing blocks it" not in said and "to look at above" in said
+    assert "nothing blocks it" not in said and " notes above" in said
     assert "(the anniversary: 30 Jun 1908)" in said and "Sensitive topic · Human remains" in said
     assert "⚠️ The Short's text is the caption word for word." in said
     blocks = json.loads(fake.messages[bot.review.message()]["rich_message"])["blocks"]

@@ -52,7 +52,7 @@ def make_bot(db, monkeypatch, fake=None, token="123:abc"):
     return bot, fake
 
 
-def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, closes=None):
+def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, closes=None, topic=None):
     """The real development run's records (tests/fixtures/ui02_review_v2) in a folder of its own, with a stand-in
     video and cover (bytes only); `passing` turns its two failed checks to pass (an approvable version). Two carousel
     slides are its pictures; a Story picture, as an earlier release drew, is shown nowhere.
@@ -89,13 +89,14 @@ def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, slides=2, close
     with db._conn() as conn:
         made = {row[0] for row in conn.execute("SELECT topic_id FROM runs")}
     listed = [t["id"] for t in db.list_all_topics()]
-    topic = next((t for t in listed if t not in made), None)
+    topic = topic or next((t for t in listed if t not in made), None)
     if not topic:
         topic = f"more_{len(made)}"
         with db._conn() as conn:
             row = dict(conn.execute("SELECT * FROM topics WHERE id=?", (listed[0],)).fetchone())
             row.update(id=topic, title=f"Topic {len(made) + 1}")
-            conn.execute(f"INSERT INTO topics ({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+            marks = ",".join("?" * len(row))
+            conn.execute(f"INSERT INTO topics ({','.join(row)}) VALUES ({marks})", tuple(row.values()))
     payload["topic_id"] = topic
     db.create_run(run_id, topic)
     db.update_run(

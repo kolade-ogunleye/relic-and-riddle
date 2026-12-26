@@ -6,7 +6,7 @@ import pytest
 import test_b1209_short_take_2026_12_09 as takes
 import test_rc90_edit_text as edits
 
-from src import operator_copy, telegram_bot
+from src import operator_copy, review_card
 from src.credits import asset_attribution
 from src.llm import ProviderUnavailable
 from src.trace_check import FactCheckRefused
@@ -62,7 +62,7 @@ def test_a_script_written_again_says_the_caption_was_not_kept(world):
     shown, _ = world.make("hook")
     assert shown["caption"] == "Written again."
     note = "✏️ Your corrected caption was not kept: the text was written again. Please check it."
-    assert shown["operator_copy_note"] == note and "operator_copy_note" in telegram_bot.V2_NOTE_KEYS
+    assert shown["operator_copy_note"] == note and "operator_copy_note" in review_card.NOTE_KEYS
     world._operator_feedback = None                                  # resumed after a restart: still said
     world._produce_and_publish(TOPIC, "r_new", world.db.db_path.parent / "r_new", True, True, "queued")
     assert world.seen["rendered"]["operator_copy_note"] == note

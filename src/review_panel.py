@@ -578,6 +578,8 @@ class ReviewPanel:
             goes = f"Waits for a time: {posted['scheduling_hold']}"
         else:
             goes = "Goes out when the Undo time is over" + to
+        if view.get("effect") and state in ("undo", "booking"):
+            goes += f"\n{view['effect']}"
         if state == "undo":
             then = f"Undo until {self._undo_ends(until)}."
         elif state == "booking":
@@ -617,7 +619,16 @@ class ReviewPanel:
             refused = edit_refusal.blocks(claims)
         master = run.get("master_video_path")
         posted = evidence.posted if isinstance(evidence.posted, dict) else {}
+        effect = ""
+        if number and posted.get("posting") == "slot":
+            from .own_time import approve_effect
+
+            try:
+                effect = approve_effect(self.db, run_id)
+            except Exception as e:  # noqa: BLE001 - one line of the card, never the card
+                log.warning("What approving %s would move could not be worked out: %s", run_id, e)
         return review_card.Review(
+            effect=effect,
             run_id=run_id,
             key=self.db.run_key(run_id),
             name=self.db.run_name(run_id),
@@ -1626,7 +1637,9 @@ class ReviewPanel:
                 or previous.get("run") != run_id
             ) and not self.decided(view)
             if previous.get("drawing") or (other and (not view.get("video") or not self._proves(view, record))):
-                return self._pair(view)  # after an edit that was cut off, nobody knows which video the message shows
+                if previous.get("drawing"):  # an edit that was cut off: nobody knows which video the message shows
+                    self._save({**self.view(), "drawing": self.clock()})  # if this fails too, the next try waits
+                return self._pair(view)
             blocks, rows, caption, keys = self.page(view)
             now, outcome = _digest(blocks, rows), "shown"
             if now != previous.get("card") or not view.get("video"):  # the card changes only with what it is made of
@@ -1829,7 +1842,8 @@ class ReviewPanel:
                     # new messages take its place
                     self._pair({"run": run_id, "opened": self.clock(), "notice": why})
             return why, None
-        if not self._decide(view, int(mid), "approved", by):
+        effect = self.review(run_id).effect  # what the card said beside this Approve
+        if not self._decide({**view, "effect": effect}, int(mid), "approved", by):
             return self._refused_decision(view), None
         until, drawn = self.undo_until(run_id), False
         try:  # decided: whatever fails from here on, the answer says so
@@ -1840,6 +1854,7 @@ class ReviewPanel:
         return (
             f"Approved: {name}."
             + self._goes_out(run_id)
+            + (f" {effect}" if effect else "")
             + (f" Undo until {self._undo_ends(until)}." if until else "")
             + ("" if drawn else " The card is not redrawn yet; Undo is also in the notifications.")
         ), "approved"
@@ -1868,7 +1883,9 @@ class ReviewPanel:
         view["input_until"] = self.clock() + seconds
         waiting = self.bot._awaiting
         if waiting and waiting[0] != INPUT and float(waiting[1]) > self.clock():  # said on the page that takes over
-            view["notice"] = f"/{waiting[0]} is no longer waiting for your text: this page asks for it now."
+            from .own_time import waits_for
+
+            view["notice"] = f"{waits_for(waiting[0])} is no longer waiting for your text: this page asks for it now."
 
     def _sync_input(self, view: dict[str, Any]) -> None:
         """Only a page on the screen that asks for words takes the next message."""
@@ -2180,9 +2197,9 @@ class ReviewPanel:
         return True
 
     def _no_more_versions(self, view: dict[str, Any], run_id: str, wanted: str = "regenerate") -> str | None:
-        """A new version of a video that has had every one it may have, or whose topic has too few pictures to be made at
-        all, is refused before anything is decided: the card says so, the review stays open and nothing is queued. Returns
-        the toast, or None when one can be made."""
+        """A new version of a video that has had every one it may have, or whose topic has too few pictures to be made
+        at all, is refused before anything is decided: the card says so, the review stays open and nothing is queued.
+        Returns the toast, or None when one can be made."""
         from .control import NO_MORE_VERSIONS, new_version_short, regeneration_limit_reached
 
         if wanted != "regenerate":
@@ -2260,12 +2277,18 @@ class ReviewPanel:
                     raise self._ApprovalHeld(f"{evidence.hold}. The card says why.")
             decided = self.db.decide_telegram_review(run_id, mid, decision, by, revision=view["revision"], conn=conn)
             if decided and decision == "approved" and evidence.posted.get("posting") == "slot":
-                put(self.db, publishable.PROMISED, run_id, {k: evidence.posted.get(k) for k in publishable.PLAN}, conn=conn)
+                plan = {k: evidence.posted.get(k) for k in publishable.PLAN}
+                put(self.db, publishable.PROMISED, run_id, plan, conn=conn)
             if decided:
                 # In the same transaction the card is this decision's: an edit Telegram refuses, a crash or a restart
                 # leaves it decided, and the renderer's round draws it (tick)
                 self._save(
-                    {**shown, "back": None, "notice": None, "asleep": None, "stands": None, "opened": self.clock()},
+                    {
+                        **shown,
+                        "effect": view.get("effect"),
+                        **dict.fromkeys(("back", "notice", "asleep", "stands")),
+                        "opened": self.clock(),
+                    },
                     conn=conn,
                 )
         if decided:

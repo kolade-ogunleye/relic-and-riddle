@@ -428,8 +428,8 @@ PROMISE_HOURS = 2.0
 
 
 def promised(db: Any, run_id: str = "") -> list[dict[str, Any]]:
-    """The slots named to you by approvals whose Undo time still runs, as bookings to be (not `run_id`'s own): the next
-    review shows, and its approval books, another one."""
+    """The slots named to you by approvals whose Undo time still runs, as bookings to be (not `run_id`'s own): the
+    next review shows, and its approval books, another one."""
     from .telegram_state import get
     try:
         with db._conn() as conn:
@@ -444,9 +444,9 @@ def promised(db: Any, run_id: str = "") -> list[dict[str, Any]]:
 
 
 def as_planned(db: Any, run_id: str, record: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """The card's record with its times as they are now: a review outlives the slot it was delivered for, and another one
-    can take it. Until it is approved the slot an approval would book now; after it, the slot the approval named. When it
-    closes is the approval's own record (approvals.expires_at), nothing else."""
+    """The card's record with its times as they are now: a review outlives the slot it was delivered for, and
+    another one can take it. Until it is approved the slot an approval would book now; after it, the slot the
+    approval named. When it closes is the approval's own record (approvals.expires_at), nothing else."""
     from .telegram_state import get
     if not isinstance(record, dict) or record.get("error") or not hasattr(db, "get_approval"):
         return record
@@ -826,8 +826,9 @@ def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
 
 
 def shown_record(db: Any, run_id: str) -> dict[str, Any]:
-    """The card's record for display and timers (Undo, the posting line), its times as they are now (as_planned): {} when
-    there is none or it cannot be read. It never authorizes anything; a post is checked with load_record."""
+    """The card's record for display and timers (Undo, the posting line), its times as they are now (as_planned): {}
+    when there is none or it cannot be read. It never authorizes anything; a post is checked with
+    load_record."""
     try:
         record = load_record(db, run_id)
     except (ValueError, sqlite3.Error):

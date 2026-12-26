@@ -29,6 +29,8 @@ from src.bot_identity import PRODUCTION_BOT_ID  # noqa: E402
 DERINKUYU, NAZCA = "run_derinkuyu_underground_city_1798148063", "run_nazca_lines_runway_paradox_1798143997"
 config.OUTPUT_DIR, config.TELEGRAM_BOT_TOKEN = RUNS, f"{PRODUCTION_BOT_ID}:made-up"
 control.quota_lines = lambda q: []
+short_of = []   # the copy has no pictures: only where a screen shows it
+control.new_version_short = lambda db, run_id: short_of[0] if short_of else ""
 notice_conditions._queue = lambda db: []   # only the reviews ring here
 chat = Chat()
 bench = Bench(work, chat, PRODUCTION_BOT_ID)
@@ -92,13 +94,16 @@ def show(title, mids, clip=""):
 
 
 kick, bot.layout.kick = bot.layout.kick, lambda: None
-for run, hours in ((DERINKUYU, 9), (NAZCA, 20)):
+from src import post_schedule  # noqa: E402
+
+closes = post_schedule.review_closes(datetime.now(UTC)).timestamp()   # as main gives it
+for run in (DERINKUYU, NAZCA):
     record = PipelineCoordinator._recredited(SimpleNamespace(db=db), db.get_run(run))   # as "Open it again" does
     sent = bot.send_approval_request(RUNS / run / "review_proxy.mp4", RUNS / run / "thumbnail_cover.jpg",
                                      record["script_payload"], run)
     assert sent, run
     with db._conn() as c:
-        c.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + hours * 3600, run))
+        c.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (closes, run))
 
 
 def nazca(decision):
@@ -132,6 +137,11 @@ bench.press("Keep it")
 bench.press("New version")
 show("7. New version: the reasons", open_(), "clip")
 bench.press("Keep it")
+short_of.append("Has 5, needs at least 9 usable pictures; 13 held back for rights (share-alike)")
+bench.press("New version")
+show("7b. It cannot be made now (an example)", open_(), "clip")
+short_of.clear()
+bench.press("Back to the review")
 nazca("pending")
 bot.review.draw()
 show("8. Two reviews wait", open_(), "clip")

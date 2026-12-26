@@ -213,7 +213,7 @@ def test_a_topic_left_in_production_after_its_run_ended_can_be_restored(db):
     assert stale_topics(db) == {stuck: "regenerate"}                               # one waiting for review is not stale
     text = _h(db)("queue", "")
     text = text[0] if isinstance(text, tuple) else text
-    assert "sent back to Regenerate; its new version never started" in text
+    assert "sent back for a new version, which never started" in text
     serial = [t["id"] for t in db.list_all_topics()].index(stuck) + 1
     reply = _h(db)("requeue", str(serial))
     reply = reply[0] if isinstance(reply, tuple) else reply

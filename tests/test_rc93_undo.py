@@ -12,7 +12,8 @@ import main
 from src import config
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY
 from tests.test_rc92_safe_approval import APPROVE, UNDO, Chat
-from tests.test_ui01e_review_panel import answers, clean_chat  # noqa: F401  (the fixture)
+from tests.test_ui01e_review_panel import answers
+from tests.test_ui01e_review_panel import clean_chat as clean_chat  # the fixture
 
 
 @pytest.fixture
@@ -194,7 +195,7 @@ def _the_wait_ends(c, monkeypatch, timeout, act=None):
     monkeypatch.setattr(c.bot, "cleanup_transient_messages", lambda: None)
     monkeypatch.setattr(c.bot, "timeout_notice", lambda run_id: None)
     c.bot.review.remind = lambda *a: None
-    assert c.bot.wait_for_decision("one", timeout, poll_interval=5) == "timeout"
+    assert c.bot.wait_for_decision("one", timeout, poll_interval=60) == "timeout"
     return clock["t0"] + clock["dt"]
 
 
@@ -211,7 +212,7 @@ def test_after_an_undo_the_review_closes_when_its_answer_and_its_card_said(appro
     assert f"open until {until}." in said
     from tests.test_ui01e_review_panel import caption
     assert f"Decide by {until}" in caption(approved.fake, approved.bot.review.board())
-    assert abs(_the_wait_ends(approved, monkeypatch, 20 * 3600) - given) < 10       # not 20 hours later
+    assert abs(_the_wait_ends(approved, monkeypatch, 20 * 3600) - given) < 70       # not 20 hours later
     assert abs(db.get_approval("one")["expires_at"] - given) < 1
 
 
@@ -229,7 +230,7 @@ def test_a_review_delivered_again_after_an_undo_waits_its_own_window(approved, d
     with db._conn() as conn:
         given = conn.execute("SELECT expires_at FROM approvals WHERE run_id='one'").fetchone()[0]
     ended = _the_wait_ends(approved, monkeypatch, 1800, again if during else None)
-    assert ended - started <= (max(given - started, 0) + 1830 if during else 1830)
+    assert ended - started <= (max(given - started, 0) + 1900 if during else 1900)
 
 
 def test_an_undo_gives_back_no_more_than_a_review_may_have(approved, db, monkeypatch):

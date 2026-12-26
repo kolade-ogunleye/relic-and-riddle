@@ -1292,7 +1292,7 @@ def test_the_review_panel_shows_the_sensitivity_chip_and_the_waiting_line(sensit
     monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})
     db = sensitive_db
     bot, fake = ui01e.make_bot(db, monkeypatch)
-    root, payload = ui01e.a_review(db, tmp_path, monkeypatch, "sens")
+    root, payload = ui01e.a_review(db, tmp_path, monkeypatch, "sens", topic="0")
     assert payload["topic_id"] == "0"
     payload["topic_origin_note"] = topic_proposer.origin_note(db.get_topic_by_id("0"))
     db.update_run("sens", "pending_approval", script_payload=payload)

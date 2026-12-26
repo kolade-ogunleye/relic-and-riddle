@@ -114,6 +114,7 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
 def _note_complete(topic: dict, assets_dir: Path | None) -> None:
     """rc92: the search ran to its end, kept in the set's record (topic_intake.last_complete_search), so a topic still
     short of pictures is not looked for again for a month. fetch_topic calls it only for a search nothing cut short."""
+    from src.asked_pictures import LOOKED
     from src.topic_intake import OPEN_ONLY, SEARCH_COMPLETE
     folder = (assets_dir or ASSETS_DIR) / topic["id"]
     try:
@@ -121,6 +122,7 @@ def _note_complete(topic: dict, assets_dir: Path | None) -> None:
             credits = load_credits(folder, include_missing=True)
             credits[SEARCH_COMPLETE] = datetime.now(UTC).isoformat()
             credits[OPEN_ONLY] = True
+            credits[LOOKED] = True
             save_credits(folder, credits)
     except PoolBusy:
         print(f"  {topic['id']}: the photo set was busy; its search is not marked complete")
@@ -229,7 +231,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 credits["reviewed"] = False
                 save_credits(topic_dir, credits)
     from src import photo_pool
-    from src.asked_pictures import NOTE as ASKED_NOTE, Asked, poor
+    from src.asked_pictures import Asked, holding, poor
     from src.photo_queries import with_categories
     asked = Asked(topic, with_categories(spec, topic))
 
@@ -238,7 +240,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         review held for them, and only such a one, takes them although its places are full."""
         return max(0, (share or -(-target_images // 3)) - sum(asked.shows(im) for im in taking_place(images))) \
             if asked else 0
-    held_for_asked = bool(credits.get(ASKED_NOTE)) and credits.get("reviewed") is not True and asked_short() > 0
+    held_for_asked = bool(holding(credits)) and asked_short() > 0
     photo_pool.refresh(topic_dir, images)
     if credits.get("reviewed_by") != "operator":
         old_reserve = credits.get("diversity_reserve", [])
@@ -498,8 +500,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 answer = ask(lambda: next(readers[name] if name in readers else commons.category_files(name)))
                 if answer is not None:
                     cands.extend(cand | {"listed_in": name} for cand in ranked(answer[0], of(name)))
-                    if name in readers and not answer[1]:
-                        del readers[name]
+                if name in readers and (answer is None or not answer[1]):
+                    del readers[name]
             for name in [name for name in names if asked.named(name)]:
                 read_asked(name)
             for name in [*own, *context]:
@@ -531,7 +533,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             """The group's requests, a yield after each round: a first page of every category, more of them, their
             subcategories, then whatever is left."""
             for name in group:
-                if left > floor:
+                if left > floor and name in readers:   # look_for_asked may have read it whole
                     read(name)
             yield
             for name in group:
@@ -573,7 +575,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
 
         before = added
         if asked_short():
-            look_for_asked()
+            from src.operator_jobs import JobCancelled
+            try:
+                look_for_asked()
+            except (commons.RateLimited, commons.ServerLag, JobCancelled):
+                raise
+            except Exception as e:  # noqa: BLE001 - this step only chooses better: the categories are read as before it
+                print(f"    what the topic asks to see was not looked for: {type(e).__name__}: {e}")
+                cuts.append("what the topic asks to see was not looked for")
+                found.clear()
+                readers.update({name: commons.category_files(name) for name in names})
         fill(own, target_images, 2 if context else 0)
         if context and counted() < target_images:
             here = {normalize(name) for name in context}

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from .asked_pictures import NOTE as ASKED_NOTE
+from .asked_pictures import holding
 from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
 from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits)
 
@@ -78,7 +78,7 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
         return f"approved, but short for a video: {text}"
     if credits.get("reviewed_by") == "operator":
         return f"held by you: {text}"
-    if unseen := credits.get(ASKED_NOTE):
+    if unseen := holding(credits):
         return f"not approved: {unseen}; {text}"
     return f"not approved: {text}"
 
@@ -771,7 +771,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
             target = max(target, min(2 * doc_photos, held + 2 * doc_gap + 2 * attempt))
-        unseen = credits.get(ASKED_NOTE) and credits.get("reviewed") is not True   # rc97: looked for first
+        unseen = holding(credits)   # rc97: looked for first, while the set waits for it
         if (held < target or refresh_due(credits) or gap or doc_gap or unseen or not shot_quotas_met(images)) \
                 and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within

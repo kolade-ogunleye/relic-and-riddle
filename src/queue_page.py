@@ -369,6 +369,9 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
             ]
         else:
             lines += ["", "🟢 <b>Ready.</b>"]
+        if state.missed:
+            lines.append(f"⚠️ {html.escape(state.missed[:1].upper() + state.missed[1:])}. It is last in the automatic "
+                         "order; you can start it.")
         lines.append("The video comes to you for review; nothing goes out without your yes.")
         if (seconds := _usual()) is not None:
             lines.append(f"It takes about {round(seconds / 60)} minutes.")

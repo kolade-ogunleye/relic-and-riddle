@@ -54,6 +54,7 @@ class Intake:
     authority: str = ""    # AUTHORITY or WIKIPEDIA_ONLY once its facts are proven: shown, never required
     pending: bool = False  # approved, and a run's start looks at its unchecked pictures first
     failed: bool = False   # its facts were researched and did not suffice
+    missed: str = ""       # why it goes to the back of the automatic order: what it asks to see is in no picture
 
     @property
     def ready(self) -> bool:
@@ -124,6 +125,7 @@ def pictures(topic_id: str, assets_dir: Path | None = None) -> Intake:
 def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     """The topic's pictures alone: `in` when the video could be made from them (approved and 9 usable, or approved with
     unchecked ones the run looks at first), else what they wait for."""
+    from .asked_pictures import MISSED, NOTE, holding
     from .asset_pipeline import pool_readiness
     from .image_review import needs_text, rights_held_text
     r = pool_readiness(topic_id, assets_dir)
@@ -134,8 +136,9 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     needs = needs_text(r["usable"], r["need"])
     needs = needs[0].upper() + needs[1:]
     if r["ready"] or r["pending"]:
-        return replace(says(IN, ""), pending=not r["ready"])
-    if r["usable"] >= r["need"] and (unseen := _unseen(credits)) and not r["unchecked_usable"]:
+        missed = credits.get(MISSED) and credits.get("reviewed_by") != "operator"
+        return replace(says(IN, ""), pending=not r["ready"], missed=str(credits.get(NOTE) or "") if missed else "")
+    if r["usable"] >= r["need"] and (unseen := holding(credits)) and not r["unchecked_usable"]:
         return says(SHORT, unseen[0].upper() + unseen[1:])
     if r["usable"] >= r["need"]:
         return says(APPROVE, "Enough pictures: waiting for approval")
@@ -152,19 +155,12 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
     return says(SHORT, needs)
 
 
-def _unseen(credits: dict[str, Any]) -> str:
-    """Why a set with enough pictures is still looked for: what its topic asks to see is in none, or one, of them
-    (asked_pictures, as the review found). "" for a set you decided on."""
-    from .asked_pictures import NOTE
-    return "" if credits.get("reviewed") is True or credits.get("reviewed_by") == "operator" else str(
-        credits.get(NOTE) or "")
-
-
 def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
     """A topic's subject page was set: its picture search is no longer held for one, and has not been made for this
     page yet, so the next nightly check or run makes it. Its record is left as
     it is when it cannot be written; Fetch then clears the hold."""
     from . import asset_pipeline
+    from .asked_pictures import LOOKED
     from .asset_pipeline import LISTED_AT
     from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
     folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
@@ -176,6 +172,7 @@ def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
             credits.pop("fetch_held", None)
             credits.pop("pool_fetch_added", None)
             credits.pop(LISTED_AT, None)   # another page, another category
+            credits.pop(LOOKED, None)
             credits[SEARCH_COMPLETE] = ""
             save_credits(folder, credits)
     except (PoolBusy, *PHOTO_RECORD_ERRORS) as e:
@@ -265,6 +262,8 @@ def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> lis
             return _RANK[DATED]
         if s is None:   # not known: as a topic never looked at
             return _RANK[UNMEASURED]
+        if s.missed:
+            return 9.5   # after every topic that waits: made by itself only when nothing else can be
         return 2.5 if s.failed else _RANK[s.kind]
     return sorted(topics, key=group)
 

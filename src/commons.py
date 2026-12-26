@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Iterator, List, Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import requests
 from PIL import Image, ImageOps
@@ -526,10 +526,20 @@ def category_names(category: str) -> tuple[list[str], list[str]]:
             [m["title"].removeprefix("Category:") for m in members if m.get("type") == "subcat"])
 
 
+TITLES_LENGTH = 6000   # encoded characters of titles in one address: servers refuse one past about 8,000
+
+
 def described(titles: list[str]) -> list:
-    """The files named by `titles` (at most LIST_BATCH) as search() gives them, in that order, by one request; with
-    their structured captions ("caption")."""
-    data = _get(API, params={"action": "query", "format": "json", "titles": "|".join(titles[:LIST_BATCH]),
+    """The files named by `titles` as search() gives them, in that order, by one request, so only the first LIST_BATCH
+    and no more than TITLES_LENGTH allows; with their structured captions ("caption")."""
+    length, fit = 0, []
+    for title in titles[:LIST_BATCH]:
+        length += len(quote(title, safe="")) + 3   # and its "|"
+        if length > TITLES_LENGTH:
+            break
+        fit.append(title)
+    titles = fit
+    data = _get(API, params={"action": "query", "format": "json", "titles": "|".join(titles),
                              **FILE_PROPS, "prop": FILE_PROPS["prop"] + "|entityterms", "wbetterms": "label"},
                 timeout=30).json()
     if error := data.get("error"):

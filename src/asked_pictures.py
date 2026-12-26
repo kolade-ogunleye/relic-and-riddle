@@ -12,6 +12,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -20,6 +21,11 @@ from .credits import normalize
 LEAST = 2   # pictures of a set that must show what the topic asks
 # in a set's credits.json, written by the review: how many show it, which files, and in plain words what is missing
 SHOWN, FILES, NOTE = "asked_shown", "asked_files", "asked_note"
+# A set held for it waits only so long: a search that ran to its end looked for it (LOOKED), or HOLD_FOR has
+# passed since SINCE, whatever the searches did. MISSED: such a set was approved without it although its whole
+# question is that very thing, so it goes to the back of the automatic order.
+SINCE, LOOKED, MISSED = "asked_held_since", "asked_looked", "asked_missed"
+HOLD_FOR = timedelta(hours=44)   # two nights: held in one, searched in the next, let go at the start of the third
 
 
 @lru_cache(maxsize=1)
@@ -37,6 +43,25 @@ def _groups(text: str) -> frozenset[str]:
     tokens = set(re.findall(r"[a-z]+", said))
     tokens |= {t[:-1] for t in tokens if t.endswith("s")}
     return frozenset(name for name, words in _words()["groups"].items() if tokens & set(words))
+
+
+def hold_over(credits: dict[str, Any], now: datetime | None = None) -> bool:
+    """Whether a set need not wait (any longer) for a picture of what its topic asks to see."""
+    if credits.get(LOOKED) is True:
+        return True
+    try:
+        return bool(credits.get(SINCE)) and (now or datetime.now(UTC)) - datetime.fromisoformat(
+            credits[SINCE]) >= HOLD_FOR
+    except (TypeError, ValueError):   # a damaged mark holds nothing
+        return True
+
+
+def holding(credits: dict[str, Any], now: datetime | None = None) -> str:
+    """The reason a set waits for a picture of what its topic asks to see, or "": none does, its time is over, it is
+    approved, or you decided on it."""
+    if not credits.get(SINCE) or credits.get("reviewed") is True or credits.get("reviewed_by") == "operator":
+        return ""
+    return "" if hold_over(credits, now) else str(credits.get(NOTE) or "")
 
 
 def _says(text: str, words: Iterable[str]) -> bool:
@@ -57,6 +82,10 @@ class Asked:
         self.words = _asked(topic, [title.split(":")[0], own]) if self.things else set()   # what else it speaks of
         # in plain words, what the title promises to show ("" when only the opening question names it: such a topic's
         # pictures are chosen by it, and its set is not held for it)
+        # held for it: the title promises it and it can be shown; `whole`: the opening question asks for that very thing
+        self.holds = bool(_groups(title) & self.things) and not topic.get("asked_no_hold") and not _says(
+            normalize(f"{title} | {hook}"), _words()["unseen"])
+        self.whole = self.holds and bool(_groups(title) & _groups(hook) & self.things)
         said = title.split(":", 1)[-1].strip() if ":" in title else ""
         names = [w for w in re.findall(r"[^\W\d_]+", title) if _groups(w) & self.things]
         text = " ".join([hook, *(str(fact) for fact in topic.get("key_facts") or [])])
@@ -65,6 +94,10 @@ class Asked:
 
     def __bool__(self) -> bool:
         return bool(self.things)
+
+    def kinds(self) -> str:
+        """The words of the list that count as showing it, for the look: one rule for the search and the look."""
+        return ", ".join(word for name in sorted(self.things) for word in _words()["groups"][name])
 
     def named(self, text: str) -> bool:
         """Whether `text` (a file's or a category's name, a search) names what is asked."""

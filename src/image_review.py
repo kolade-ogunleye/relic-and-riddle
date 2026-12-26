@@ -21,7 +21,7 @@ import json
 import logging
 import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -257,7 +257,6 @@ def _rated(verdict: PhotoVerdict, subjects: list[dict[str, Any]], topic: dict[st
         "reason": said, "seen": reason if said != reason else ""})
 
 
-@llm_task("image_review")
 def asked_of(topic: dict[str, Any]) -> asked_pictures.Asked:
     """What the topic asks to see, its own category left out (its photo plan names it)."""
     from .config import TOPICS_DIR
@@ -265,6 +264,7 @@ def asked_of(topic: dict[str, Any]) -> asked_pictures.Asked:
     return asked_pictures.Asked(topic, read_queries(TOPICS_DIR / "image_queries.json").get(topic["id"]))
 
 
+@llm_task("image_review")
 def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]],
                     subjects: dict[str, Any]) -> dict[int, PhotoVerdict] | None:
     loc = topic.get("location") or {}
@@ -273,7 +273,8 @@ def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[st
         f"Topic: {topic.get('title', topic['id'])}\nMain subjects:\n{main_subjects.lines(subjects)}\n"
         f"Place: {loc.get('name', '')}, {loc.get('country', '')}\n"
         f"Key facts: {'; '.join(topic.get('key_facts', [])[:5])}\n"
-        + (f"Asked to see: {asked.phrase or 'what the question is about'} ({topic.get('hook') or topic.get('title')})\n"
+        + (f"Asked to see: {asked.phrase or 'what the question is about'} ({topic.get('hook') or topic.get('title')}); "
+           f"any of these counts: {asked.kinds()}\n"
            if (asked := asked_of(topic)) else "") + "\n"
         + prompt_fence.fence_note(mark) + "\n\nPhotos:")}]
     for i, img in enumerate(images, 1):   # each archive caption a short JSON string inside the call's fence (QF-41)
@@ -859,6 +860,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     returned: list[dict[str, Any]] = []
     subjects: dict[str, Any] = {}
     new_photo = force or not all(_judged(im) for im in images)
+    let_go = bool(credits.get(asked_pictures.SINCE)) and asked_pictures.hold_over(credits)   # it waited long enough
     if again and rating_due(credits, topic_dir, topic):
         subjects = main_subjects.of(topic, credits)
         if about := main_subjects.about(subjects):   # else no model named them: nothing is judged again, it stays due
@@ -871,7 +873,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                     save_credits(topic_dir, current)
             except PoolBusy:   # a fetch holds the set: decided again next time
                 log.info("The main subjects of %s were not kept now: its set is being changed.", topic["id"])
-        if not about and not new_photo:
+        if not about and not new_photo and not let_go:
             return {"topic": topic["id"], "status": "review unavailable", "kept": len(images)}
     fresh = list(images) if force else [im for im in images if not _judged(im) or any(im is o for o in own)]
     reviewed_set = photo_identity(topic_dir, images)
@@ -880,7 +882,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
             row.pop("surplus", None)   # its file is still here, and it is judged as the others are
         photo_pool.refresh(topic_dir, returned)
         images, fresh = images + returned, fresh + returned
-    if not fresh and images and (credits.get("reviewed") is True
+    if not fresh and images and not let_go and (credits.get("reviewed") is True
                                  or fingerprint_matches(credits.get("review_fingerprint") or "", images)):
         # An approval made before 2026-10-28 counted yes + partly; the video's rule decides what is said now.
         status = "approved" if video_ready(images, credits.get("reviewed")) else "held"
@@ -953,10 +955,15 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     kept = [im for im in kept if not any(im is s for s in surplus)]
     diversity = photo_pool.assess(kept)
     holds = diversity["holds"]
-    # rc97: a set with no picture of what its topic asks to see waits for one; one approved before stays so
-    asked = asked_of(topic).record(kept)
+    # rc97: a set with no picture of what its topic asks to see waits for one, for a time; one approved before does not
+    wanted = asked_of(topic)
+    asked = wanted.record(kept)
     unseen = asked.get(asked_pictures.NOTE, "")
-    approved = video_ready(kept) and not holds and (not unseen or _standing(credits, kept))
+    waits = bool(unseen) and wanted.holds and not asked_pictures.hold_over(credits) and not _standing(credits, kept)
+    approved = video_ready(kept) and not holds and not waits
+    if asked:
+        asked |= {asked_pictures.SINCE: (credits.get(asked_pictures.SINCE) or datetime.now(UTC).isoformat())
+                  if waits else "", asked_pictures.MISSED: bool(unseen) and approved and wanted.whole}
     notices = [p for p in diversity["problems"] if p not in holds] + (
         [f"{len(aside)} new photo(s) set aside ({'; '.join(sorted({a['reserve_reason'] for a in aside}))})"]
         if aside else [])
@@ -986,7 +993,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                            review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
                                         f"{len(images)} ({usable_note})"
                                         + ("" if approved else "; held: " + "; ".join(
-                                            holds + ([unseen] if unseen else []) + ([] if video_ready(kept) else [
+                                            holds + ([unseen] if waits else []) + ([] if video_ready(kept) else [
                                                 f"a video needs at least {MIN_SCENE_IMAGES} usable pictures"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=[row for row in current.get("rejected_by_review", [])

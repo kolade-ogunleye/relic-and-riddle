@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .platform_copy import _EMOJI, _HASHTAG_ONLY
+from .platform_copy import _EMOJI, _HASHTAG_ONLY, without_lone_emoji
 
 FACEBOOK_MAX, FACEBOOK_MIN = 400, 10     # Facebook's quality checklist, counted as `count` does
 CAPTION_AIM, CAPTION_MAX = 400, 480      # Instagram, the Short, TikTok
@@ -294,7 +294,7 @@ def body_of(caption: str) -> Body:
     disclosure are not body. What follows the question is left out (a share line of an old caption)."""
     from .credits import is_attribution_line
     from .publisher import ILLUSTRATION_DISCLOSURE
-    lines = [ln.strip() for ln in (caption or "").splitlines()]
+    lines = [ln.strip() for ln in without_lone_emoji(caption or "").splitlines()]
     lines = [ln for ln in lines if ln and not _HASHTAG_ONLY.match(ln) and not is_attribution_line(ln)
              and ln != ILLUSTRATION_DISCLOSURE]
     if not lines:

@@ -107,14 +107,17 @@ def replaced_at(narration: str, edits: dict[int, str], adding: bool = False) -> 
 
 
 def marked(old: str, new: str) -> str | None:
-    """`new` with the mark `old` closed on when it came without one, or None when its last word needs another."""
+    """`new`, put in place of the closed `old`, with the mark its own words ask for when it came without one, or None
+    when they do not say which, or its last word needs another."""
     if not new or not ended(old) or ended(new):
         return new
     words = _norm(new).split()
     from .script_engine import BANNED_ENDINGS
     if not words or words[-1] in _UNFINISHED | BANNED_ENDINGS:
         return None
-    return re.sub(r"[\s,;:…–—-]+$", "", new) + next(c for c in reversed(old) if c in ".!?")
+    bare = re.sub(r"[\s,;:…–—-]+$", "", new)
+    mark = _mark_for(sentences(bare)[-1]) if bare else None
+    return None if mark is None else bare + mark
 
 
 def part_replaced(sentence: str, find: str, replace: str) -> str | None:
@@ -206,6 +209,16 @@ def kept_claims(before: dict[str, Any], after: dict[str, Any], findings: str) ->
             + [c for c in _CLAIM.findall(earlier) if all(p in now for p in pieces(c))])
 
 
+def _mark_for(text: str) -> str | None:
+    """The mark a sentence without one takes by its own words, or None when they do not say: "What was once a quarry is
+    now a tomb" may be a question or a statement, and only its writer knows."""
+    asked = re.sub(r"^(?:But|And|So|Yet|Then),?\s+", "", text)
+    opens = re.match(r"(?:how|why|what|who|whose|where|when|which)\b", asked, re.IGNORECASE)
+    if opens and (not _ASKS.match(asked) or _FINITE.search(" ".join(asked.split()[2:]))):
+        return None
+    return "?" if _ASKS.match(asked) else "."
+
+
 def closed(narration: str, closing: str) -> str:
     """The narration with its last sentence closed by code, or as it was when its words are not plainly complete. Two
     cases: the writer gave the same words as closing_sentence, so only the mark is missing; or closing_sentence, itself
@@ -221,15 +234,13 @@ def closed(narration: str, closing: str) -> str:
     bare = re.sub(r"[\s…]+$", "", last)
     words = said.split()
     from .script_engine import BANNED_ENDINGS
-    asked = re.sub(r"^(?:But|And|So|Yet|Then),?\s+", "", bare)
-    # "What was once a quarry is now a tomb" may be a question or a statement: only its writer knows which mark it takes
-    opens = re.match(r"(?:how|why|what|who|whose|where|when|which)\b", asked, re.IGNORECASE)
-    if opens and (not _ASKS.match(asked) or _FINITE.search(" ".join(asked.split()[2:]))):
+    mark = _mark_for(bare)
+    if mark is None:
         return narration
     if (len(words) < MIN_CLOSED_WORDS or words[-1] in _UNFINISHED | BANNED_ENDINGS or said != whole
             or not re.search(r"[\w\"'”’)%]$", bare)):
         return narration
-    return " ".join([*parts[:-1], bare + ("?" if _ASKS.match(asked) else ".")])
+    return " ".join([*parts[:-1], bare + mark])
 
 
 def _names(text: str) -> set[str]:

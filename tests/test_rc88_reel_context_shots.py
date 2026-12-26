@@ -123,7 +123,7 @@ def test_a_five_photo_set_for_eight_beats_still_fails_and_says_the_set_is_thin(t
     assert message.startswith("Reel photo coverage: ")
     assert "The photo set is too thin (5 distinct photos for 8 photo beats): no unused photo of the topic was left " \
            "for “By one estimate, soldiers of Nazi Germany" in message
-    assert message.endswith(" Add distinct photos or revise the storyboard before rendering.")
+    assert " What to do: add a photo in /photos: one that shows “By one estimate, soldiers" in message   # rc93
     # beat 4: nothing left; beat 7: its own pick (a detail, no stand-in) was left by beat 4's hold
     assert [u["hold_refused"] for u in fit["unshown"]] == ["thin", "no_stand_in"]
 
@@ -142,7 +142,7 @@ def test_a_line_naming_a_feature_the_set_records_keeps_the_ruling_and_says_why(t
     assert not gate["ok"]
     assert ("Unused photos of the topic are left, but none may stand in for “Sunlight during the winter solstice "
             "illuminated the facade…”: 2 show text, 1 is a detail or close-up, 1 could be taken for what the line "
-            "names, 1 is an inside view, and the line names a part of the site. Add distinct") in \
+            "names, 1 is an inside view, and the line names a part of the site. What to do: add a photo") in \
         scene_planner.coverage_refusal(gate, fit, {"short": False})
     assert sum(row["stand_in_refusals"].values()) == row["unused_own"] == 5
 
@@ -161,8 +161,8 @@ def test_the_message_says_only_details_were_left_when_that_is_why(tmp_path, monk
     assert all(set(u["stand_in_refusals"]) == {"detail"} for u in rows)
     message = scene_planner.coverage_refusal(gate, fit, held)
     assert re.search(r"none may stand in for “By one estimate, soldiers[^”]*”: (\d+) are details or close-ups; nor "
-                     r"for “Royal Air Force bombing in August 1944 struck\.”: (\d+) are details or close-ups\. Add",
-                     message)
+                     r"for “Royal Air Force bombing in August 1944 struck\.”: (\d+) are details or close-ups\. "
+                     "What to do: add", message)
     assert [u["stand_in_refusals"]["detail"] for u in rows] == [u["unused_own"] for u in rows]
     assert "could be taken" not in message
 
@@ -306,13 +306,15 @@ def test_a_landscape_video_is_unchanged(tmp_path, monkeypatch):
     assert not any(u.get("hold_refused") for u in fit["unshown"])
 
 
-def test_the_message_is_unchanged_when_no_hold_was_refused():
-    gate = {"problems": ["a photograph on screen over 6 s: beat 4 6.1 s"]}
+def test_the_message_for_a_long_hold_alone_says_what_to_do():
+    gate = {"problems": ["a photograph on screen over 6 s: beat 4 6.1 s"],
+            "long_holds": [{"beats": [4], "seconds": 6.1}]}
     assert scene_planner.coverage_refusal(gate, {"unshown": []}, {"short": False}) == (
-        "Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. Add distinct photos or revise the "
-        "storyboard before rendering.")
+        "Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. What to do: shorten the line said "
+        "over that photo with Regenerate (Re-render keeps the script as it is), or add a photo in /photos that shows "
+        "the end of the line. Then make the video again.")
 
 
 def test_the_main_run_raises_the_planners_message():
     source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
-    assert "raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held))" in source
+    assert "raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held," in source

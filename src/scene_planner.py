@@ -901,6 +901,31 @@ FIT_NOTE_LABEL = "🖼 Pictures checked against their lines before the render"
 FIT_NOTE_MAX_BEATS = 4   # beats named on the card; the rest are counted
 
 
+def _crop_looks_for(k: int, subject: str, cache: dict[str, Any], work_dir: Path | None, report: dict[str, Any],
+                    cancel=None, extra: int = 0, known_only: bool | None = None):
+    """Beat k's detail-crop tier look (picture_coverage.crop_look): cached, within the run's cap (and `extra` beyond
+    it), never a stop; `known_only` (by default once the checks stopped): only an answer already known. Each answer is
+    recorded in report["crop_check"] (yes, no, no answer, the cap), with the crop used."""
+    from .picture_coverage import crop_look
+
+    def look(crop: Path) -> dict[str, Any] | None:
+        if work_dir is None:
+            return None
+        if cancel is not None:
+            cancel()
+        v = crop_look(crop, subject, cache, Path(work_dir), extra=extra,
+                      known_only=bool(report.get("stopped")) if known_only is None else known_only)
+        if v is not None and not v.get("cached") and not v.get("failed"):
+            report["crop_looks"] = report.get("crop_looks", 0) + 1
+        answer = ("cap spent" if v is None else "no answer" if v.get("failed")
+                  else "yes" if v.get("fits") else "no")
+        report.setdefault("crop_check", []).append(
+            {"beat": k + 1, "crop": Path(crop).name, "answer": answer,
+             "cached": bool(v and v.get("cached")), "reason": str((v or {}).get("reason") or "")})
+        return v
+    return look
+
+
 def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Path], subject: str,
                  durations: Optional[List[float]] = None, line_beat: Optional[Dict[Path, int]] = None,
                  cancel=None, max_calls: Optional[int] = None, swaps: Optional[int] = None,
@@ -908,7 +933,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                  topic: Optional[Dict[str, Any]] = None,
                  work_dir: Path | None = None,
                  kept: dict[str, dict[str, Any]] | None = None,
-                 demoted: dict[str, set] | None = None) -> tuple[list[Path], dict[str, Any]]:
+                 demoted: dict[str, set] | None = None,
+                 judged: dict[str, Any] | None = None, last: bool = False) -> tuple[list[Path], dict[str, Any]]:
     """Each photo beat's picture judged against its own line before the render (render audit 2026-10-28), with a
     bounded repair. Returns (scenes, report).
 
@@ -948,8 +974,15 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     Repair rounds (rc92, src/picture_coverage.repair_round): `kept` {line: {"picture", "tier"}} are the lower-tier
     beats the last video check passed; a beat saying that very line keeps that picture on that tier, with no look
     (report["kept_fallback"]). `demoted` {line: tiers} are the rungs a line was flagged on in two rounds running: its
-    beat is not filled from them again and goes on down the cascade. A detail crop enters the plan only once a look
-    says it shows its line (_cascade_fill)."""
+    beat is not filled from them again and goes on down the cascade.
+
+    Fillers (rc93): a detail crop its look refused never enters the plan, in no round (_cascade_fill). `judged`
+    (picture_coverage.judged_pictures): what the video checks so far said of the pictures; one flagged is no filler
+    again (a stand-in only under another line, after every other). `last`, the last repair round: nothing is checked
+    and repaired after it, so a filler is one a look or the video check already passed: a crop its look passed, one
+    of the topic's approved photos, a film clip (the operator approved it), a graphic or map an earlier round showed
+    unflagged; a declared general view comes before the planner's own pick that a look found wrong. A beat this
+    leaves on a hold the Reel gate refuses gets its last fallbacks in settle_repeats."""
     from . import beat_images
     out = [Path(p) for p in scenes]
     report: Dict[str, Any] = {"judged": 0, "cached": 0, "swapped": [], "graphic": [], "held": [], "related": [],
@@ -973,8 +1006,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     # from the check before the voice, the run's fact sheet and its per-run call budget.
     ictx = _illustration_context(beats, topic, work_dir, durations, pool)
     from .picture_coverage import (ABSTRACT, DETAIL_CROP, GRAPHIC, KEPT_TIERS, NAMED_SUBJECT, SAME_KIND, STAND_IN,
-                                   line_key)
-    from .picture_coverage import crop_look as pc_crop_look
+                                   line_key, refused_sources)
     # A line the plan reads as naming a made mark (rc92 A, prevoice_lines.planned_visual) keeps the model's class for
     # every rule here, so no plan is stricter than today's; it only tries a crop located on that mark first.
     visual_of = [((v or {}).get("visual_was") or (v or {}).get("visual")
@@ -982,6 +1014,17 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     mark_of = [str((v or {}).get("visual_subject") or "") for v in ictx["verdicts"]]
     kept = {line_key(t): r for t, r in (kept or {}).items() if isinstance(r, dict) and r.get("tier") in KEPT_TIERS}
     demoted = {line_key(t): set(r) for t, r in (demoted or {}).items()}
+    failed_at: dict[str, set] = {line_key(t): set(ids) for t, ids in ((judged or {}).get("failed") or {}).items()}
+    failed = set().union(*failed_at.values())
+    passed = set((judged or {}).get("passed") or ())
+
+    def allowed(p: Path) -> bool:
+        """Whether a film clip, map, graphic or related photo may fill a beat (see "Fillers" above)."""
+        source = picture_id(Path(p))
+        if _is_graphic(Path(p)) and Path(p).stem.startswith("graphic_"):   # drawn again under the same name
+            return not last or source in passed
+        return source not in failed and (not last or is_video(Path(p)) or source in passed
+                                         or _approved_strong(Path(p)))
 
     def tiered(k: int, tier: str, to: Path, cascade: bool = True) -> None:
         report["tiers"] = [r for r in report["tiers"] if r.get("beat") != k + 1] + [
@@ -1014,25 +1057,6 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             return None
         report["cached" if v["cached"] else "judged"] += 1
         return v
-
-    def crop_looks_for(k: int):
-        """Beat k's detail-crop tier look (picture_coverage.crop_look): cached, within the run's cap, never a stop.
-        Each answer is recorded in report["crop_check"] (yes, no, no answer, the cap), with the crop used."""
-        def look(crop: Path) -> dict[str, Any] | None:
-            if work_dir is None:
-                return None
-            if cancel is not None:
-                cancel()
-            v = pc_crop_look(crop, subject, cache, Path(work_dir))
-            if v is not None and not v.get("cached") and not v.get("failed"):
-                report["crop_looks"] = report.get("crop_looks", 0) + 1
-            answer = ("cap spent" if v is None else "no answer" if v.get("failed")
-                      else "yes" if v.get("fits") else "no")
-            report.setdefault("crop_check", []).append(
-                {"beat": k + 1, "crop": Path(crop).name, "answer": answer,
-                 "cached": bool(v and v.get("cached")), "reason": str((v or {}).get("reason") or "")})
-            return v
-        return look
 
     def guarded(k: int, slack: int = 0):
         """verdict for a look beyond beat k's own: a new look is taken only while the run keeps one for every later
@@ -1171,9 +1195,10 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # A same-kind photo under a named subject would need an on-screen "COMPARABLE EXAMPLE" label, which the
             # composer does not draw: not used for a named subject (2026-11-02, illustration panel).
             if skip and not _lower_rung(k, line, out, pool, durations, crop_regions, work_dir,
-                                        named=visual_of[k] == NAMED_SUBJECT, skip=skip, beat=beats[k]):
+                                        named=visual_of[k] == NAMED_SUBJECT, skip=skip, beat=beats[k],
+                                        allowed=allowed):
                 skip = set()   # rc92 review 3: nothing below the failed rung; it is drawn on again, never left bare
-            related = (related_shot(line, spare_all, cache)
+            related = (related_shot(line, [p for p in spare_all if allowed(p)], cache)
                        if visual_of[k] != NAMED_SUBJECT and SAME_KIND not in skip else None)
             if related is not None:
                 out[k], entry["fallback"], entry["related"] = related, "related", related.name
@@ -1196,12 +1221,14 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                        only=("located_crop", "archive_film") if named else (
                                            MARKED_TIERS if mark_of[k] else None),
                                        subject=mark_of[k] or " ".join(_subject_terms(line, topic)),
-                                       look=crop_looks_for(k), skip=skip, beat=beats[k], marked=bool(mark_of[k]))
+                                       look=_crop_looks_for(k, subject, cache, work_dir, report, cancel), skip=skip,
+                                       beat=beats[k], marked=bool(mark_of[k]), allowed=allowed, failed=failed,
+                                       proven=last)
                 if filled is None and named:
                     if _illustrate(k, line, out, durations, report, ictx, pick, entry, visual_of, tiered):
                         continue
                     filled = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
-                                           only=("map",), skip=skip, beat=beats[k])
+                                           only=("map",), skip=skip, beat=beats[k], allowed=allowed)
                 if filled is not None:
                     tier, asset = filled
                     out[k], entry["fallback"] = asset, tier
@@ -1215,19 +1242,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # A named subject goes map, then held shot (follow-up review, 2026-11-02): a graphic not matched to that
             # very thing is never put between them.
             if (holds or cascade_on) and not named and GRAPHIC not in skip:
-                filler = None
                 # Never once the checks stopped (their budget, or the model down): what the graphic says would go
                 # unjudged against the line; the shot is held, as before.
-                for g in ([] if report["stopped"] else pool):
-                    if (_is_graphic(Path(g)) and Path(g).stem.startswith("graphic_")
-                            and picture_id(Path(g)) not in in_use
-                            and graphic_match.judgeable(Path(g))   # it shows real declared content
-                            and graphic_match.carries(Path(g), beats[k])):
-                        trial = list(out)
-                        trial[k] = Path(g)
-                        if _graphics_count(trial) <= MAX_GRAPHICS and _graphics_share(trial, durations) <= GRAPHICS_MAX_SHARE:
-                            filler = Path(g)
-                            break
+                filler = None if report["stopped"] else _filler_graphic(k, beats[k], out, pool, durations, allowed)
                 if filler is not None:
                     out[k], entry["fallback"] = filler, "graphic"
                     report["graphic"].append({"beat": k + 1, "from": pick.name, "to": filler.name, "filler": True})
@@ -1252,15 +1269,20 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 target = out[0] if still(out[0]) else None
             refused = target is not None and _hold_refused(out, durations, k, Path(target), pool, reserve)
             why: dict[str, int] = {}   # why no unused photo stood in (_stand_in), for the gate's message
-            if refused and line_beat.get(Path(pick)) == k + 1 and _distinct_pick(out, k):
+
+            def general_view(k: int = k, line: str = line, why: dict[str, int] = why) -> Path | None:
+                return _stand_in(k, line, out, pool, reserve, visual_of[k], cache, subject, places,
+                                 kept_for={Path(p) for p, b in line_beat.items() if b != k + 1}, why=why,
+                                 never=failed_at.get(line_key(line)) or (),
+                                 doubtful=failed | refused_sources(work_dir))
+            stand_in = general_view() if refused and last else None   # rc93: before a pick a look found wrong
+            if refused and stand_in is None and line_beat.get(Path(pick)) == k + 1 and _distinct_pick(out, k):
                 entry["fallback"] = "kept"
                 report.setdefault("kept", []).append({"beat": k + 1, "picture": pick.name,
                                                       "instead_of": Path(target).name})
                 log.info("Beat %d: no picture shows its line; %s stays (holding %s would be refused by the Reel gate).",
                          k + 1, pick.name, Path(target).name)
-            elif refused and (stand_in := _stand_in(k, line, out, pool, reserve, visual_of[k], cache, subject,
-                                                    places, kept_for={Path(p) for p, b in line_beat.items()
-                                                                      if b != k + 1}, why=why)) is not None:
+            elif refused and (stand_in := stand_in or (None if last else general_view())) is not None:
                 # A hold the Reel gate would refuse stops the run after the voice (production 2026-12-18: 9.0 s,
                 # a repeat). In its place, a general view of the topic's own site or object, declared as one:
                 # never a detail, a repeat, another object of its kind, or (for a named subject) an inside view that
@@ -1326,6 +1348,22 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
         if report["judged"] or report.get("crop_looks"):
             beat_images.save_fit_cache(cache)
     return out, report
+
+
+def _filler_graphic(k: int, beat: dict[str, Any], out: list[Path], pool: list[Path], durations: list[float],
+                    allowed=None) -> Path | None:
+    """The first of our graphics not on screen that beat k (0-based) carries (graphic_match.carries), within the
+    graphics caps; `allowed(graphic)`: whether it may fill a beat at all."""
+    in_use = {picture_id(p) for p in out}
+    for g in map(Path, pool):
+        if (_is_graphic(g) and g.stem.startswith("graphic_") and picture_id(g) not in in_use
+                and graphic_match.judgeable(g)   # it shows real declared content
+                and (allowed is None or allowed(g)) and graphic_match.carries(g, beat)):
+            trial = list(out)
+            trial[k] = g
+            if _graphics_count(trial) <= MAX_GRAPHICS and _graphics_share(trial, durations) <= GRAPHICS_MAX_SHARE:
+                return g
+    return None
 
 
 def _hold_refused(out: list[Path], durations: list[float], k: int, target: Path, pool: list[Path],
@@ -1677,6 +1715,14 @@ _PART_KINDS = (frozenset({"room", "chamber", "hall"}), frozenset({"temple", "shr
                frozenset({"stair", "staircase", "stairway"}), frozenset({"cave", "grotto"}),
                frozenset({"column", "pillar", "colonnade"}), frozenset({"fresco", "mural"}),
                frozenset({"relief", "frieze"}), frozenset({"bath", "pool", "basin", "cistern"}))
+# A topic that IS one room (its title says so: "the Amber Room"): an inside view is its general view, as an exterior
+# is a site's (rc93: production's Amber Room stopped twice more, with whole-room photos unused, because its lines said
+# "walls" and "panels"). What such a view shows as a whole is then no part it could be mistaken for.
+_ONE_ROOM = frozenset({"room", "chamber", "hall", "chapel", "crypt", "grotto"})
+_ROOM_FITTINGS = frozenset({"wall", "panel", "ceiling", "floor", "window", "door", "doorway", "arch", "column",
+                            "pillar", "mosaic", "mural", "fresco", "frieze", "relief", "niche"})
+_BUILDINGS = frozenset({"castle", "palace", "museum", "church", "cathedral", "fortress", "citadel", "monastery",
+                        "abbey", "villa", "mansion", "house", "station", "bunker", "mine", "fort", "tower", "temple"})
 # A definite name ("the Hall of Mirrors", "the Court of the Myrtles", "the Battle of Actium"), and a name in
 # quotation marks
 _DEFINITE_NAME = re.compile(r"\b[Tt]he\s+((?:[A-Z][\w'’-]*)"
@@ -1717,6 +1763,27 @@ def _part_by_name(name: str) -> bool:
     return head in _PART_WORDS or bool(_part_word(before.split()[-1])) or head in {_plain(w) for w in after.split()}
 
 
+def _is_one_room(subject: str) -> bool:
+    return bool(_ONE_ROOM & _part_words(subject))
+
+
+def _other_buildings(line: str, subject: str, places: str = "") -> set[str]:
+    """The buildings a line names that the topic's own title and places do not ("shipped to Königsberg Castle")."""
+    own = _words(subject) | _words(places)
+    return {w for w in map(_plain, re.findall(r"[^\W\d_]+", str(line or "")))
+            if w in _BUILDINGS and not any(_same_word(w, o) for o in own)}
+
+
+def _part_elsewhere(line: str, subject: str, places: str = "") -> bool:
+    """Whether a line names a part of another building ("the castle walls", "the museum's great hall") or a hall by
+    somebody's name ("the Knights' Hall"): an inside view of the topic could pass for that place."""
+    others = _other_buildings(line, subject, places)
+    words = [re.sub(r"['’]s?$", "", w) for w in re.findall(r"[^\W\d_][\w'’]*", str(line or "").replace("-", " "))]
+    if any(_plain(w) in others and any(_part_word(x) for x in words[i + 1:i + 3]) for i, w in enumerate(words)):
+        return True
+    return any(_part_word(m.group(1)) for m in re.finditer(r"\b[A-Z]\w+['’]s?\s+([A-Z]\w+)", str(line or "")))
+
+
 def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
     """Whether a line names a part of the site or object beyond the topic's own name (rc88 review R5, keeping the
     2026-12-18 ruling): a part word (_PART_WORDS: "its innermost shrine", "the upper gallery"), or a part by name: a
@@ -1724,13 +1791,18 @@ def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
     Mirrors", "the Holy of Holies"). Never the topic's own title words, nor the part words of its own kind
     (_PART_KINDS: "the chamber" of the Amber Room), nor its places (`places`: city, region, country). "the Second
     World War", "the Red Army", "the Church of England" name no part; a line about the topic as a whole ("Yet the
-    room remains lost.") names none."""
+    room remains lost.") names none. A topic that is one room (_is_one_room): neither do the fittings a view of the
+    whole room shows ("the fragile walls", "450 kilograms of amber panels"), while a part of another building does
+    (_part_elsewhere); a photo whose own record names the fitting is still refused (_names_a_feature)."""
+    room = _is_one_room(subject)
+    if room and _part_elsewhere(line, subject, places):
+        return True
     own = _words(subject) | _words(places) | _part_words(subject) | _part_words(places)
     kin = set().union(*(group for group in _PART_KINDS if any(_same_word(x, o) for x in group for o in own)))
 
     def mine(w: str) -> bool:
         return w in kin or any(_same_word(w, o) for o in own)
-    if any(not mine(p) for p in _part_words(line)):
+    if any(not mine(p) and not (room and p in _ROOM_FITTINGS) for p in _part_words(line)):
         return True
     for m in _QUOTED_NAME.finditer(line or ""):
         if any(not mine(w) for w in _words(m.group(1))):
@@ -1799,7 +1871,8 @@ def _set_names_line(line: str, subject: str, photos: list[Path], places: str = "
     gone = _words(places)
     names = _feature_names(line, _words(subject) | gone)
     named = [w for w in line_names(line, subject) if w not in MONTHS and w not in _VIEW_TITLE_WORDS
-             and not any(_same_word(w, g) for g in gone)]
+             and not any(_same_word(w, g) for g in gone)
+             and not (_is_one_room(subject) and _part_word(w) in _ROOM_FITTINGS)]   # _line_names_a_part
     if not named and not names:
         return False
     carries = [re.compile(rf"(?<![\w'’-]){re.escape(n)}(?![\w-])") for n in names]
@@ -1851,13 +1924,16 @@ STAND_IN_REFUSALS = {
     "inside": ("is an inside view, and the line names a part of the site",
                "are inside views, and the line names a part of the site"),
     "names": ("could be taken for what the line names", "could be taken for what the line names"),
+    "flagged": ("was found wrong for this line by the video check",
+                "were found wrong for this line by the video check"),
     "kept": ("was found for another beat's line", "were found for another beat's line"),
 }
 
 
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
               visual: str | None, cache: dict[str, Any] | None, subject: str = "", places: str = "",
-              kept_for: set[Path] | frozenset = frozenset(), why: dict[str, int] | None = None) -> Path | None:
+              kept_for: set[Path] | frozenset = frozenset(), why: dict[str, int] | None = None,
+              never: Any = (), doubtful: Any = ()) -> Path | None:
     """A general view of the topic's own site or object for beat k (0-based), whose line no photo shows, where a
     held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo (no rights gap: what
     usable_photos offers), never a detail crop, never one another beat shows (beat k's own pick may stay as one).
@@ -1885,7 +1961,12 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     (_set_names_line): an inside view could then pass for no feature of the site. A line naming one (the Holy of
     Holies) keeps the 2026-12-18 rule: never an inside view. A photo fetched for another beat's line (`kept_for`,
     fit_to_lines' line_beat) is never taken: that line may still show it. `why`, when given, counts why each unused
-    rights-clean photo of the topic's own was not taken (STAND_IN_REFUSALS), for the gate's message."""
+    rights-clean photo of the topic's own was not taken (STAND_IN_REFUSALS), for the gate's message.
+
+    rc93: a photograph (picture_id) in `never` (the video check flagged it under this very line) does not stand in;
+    A topic that is one room (_is_one_room) takes a view of the whole room as a site takes its exterior, and no
+    exterior of a building while its line names another one. One in `doubtful`
+    (flagged under another line, or a crop of it was refused as off topic) stands in only after every other."""
     from .credits import rights_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
@@ -1918,12 +1999,18 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             continue
         if not own:
             continue
+        if source in never:
+            refused(entry, "flagged")
+            continue
         if _TEXT_IN_PICTURE.search(_record_text(entry) + " " + str(entry.get("description") or "")):
             refused(entry, "text")
             continue
         if view not in allowed:
             refused(entry, "inside" if view == "interior" and _line_names_a_part(line, subject, places) else
                     "names" if view == "interior" else view if view in STAND_IN_REFUSALS else "unknown")
+            continue
+        if view == "exterior" and _is_one_room(subject) and _other_buildings(line, subject, places):
+            refused(entry, "names")   # a palace front under "shipped to the castle" would pass for that castle
             continue
         if (_names_another(entry, line, subject, places) or _other_front(entry, line, subject)) if kind \
                 else _names_a_feature(entry, line, subject):
@@ -1934,7 +2021,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         else:
             closest = (view != "plan", -(scale_score(entry) or 0.0))
         # an inside view for a named subject only after every exterior view and plan (rc88)
-        rank = (not kind and view == "interior", _judged_wrong(cand, line, cache), *closest, order)
+        rank = (source in doubtful, not kind and view == "interior", _judged_wrong(cand, line, cache), *closest, order)
         if best is None or rank < best[0]:
             best = (rank, cand)
     return best[1] if best else None
@@ -2197,7 +2284,7 @@ def _crop_box(p: Path) -> tuple | None:
 def _crop_summary(report: dict[str, Any], out: list[Path], work_dir: Path | None) -> dict[str, Any]:
     """The run's record of the crop tier's looks (rc92): new looks, the answers (yes, no, no answer, cap spent), the
     run's cap used (located-crop calls included) and, per beat a crop filled, the crop used and whether a look passed
-    it (False: today's first crop by detail, as before the look)."""
+    it (False: no look was possible; a refused crop is never used)."""
     from . import picture_coverage as pc
     rows = report.get("crop_check") or []
     count = {a: sum(r["answer"] == a for r in rows) for a in ("yes", "no", "no answer", "cap spent")}
@@ -2250,7 +2337,7 @@ def _place_kept(kept: dict[str, dict[str, Any]], beats: list[dict[str, Any]], ou
 
 def _lower_rung(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
                 crop_regions: dict[str, list], work_dir: Path | None, named: bool, skip: set,
-                beat: dict[str, Any] | None = None) -> bool:
+                beat: dict[str, Any] | None = None, allowed=None) -> bool:
     """Whether a tier other than the failed ones (`skip`) could fill beat k (0-based) now, judged with no call:
     archive film or the map (_cascade_fill), or, for a line that names no particular thing, one of our graphics
     within the caps that its beat carries (graphic_match.carries, where the graphics lane has it). A demotion applies
@@ -2259,7 +2346,7 @@ def _lower_rung(k: int, line: str, out: list[Path], pool: list[Path], durations:
     trial_regions = {k2: list(v) for k2, v in crop_regions.items()}
     lower = tuple(t for t in (pc.ARCHIVE_FILM, pc.MAP) if t not in skip)
     if lower and _cascade_fill(k, line, list(out), pool, durations, trial_regions, work_dir, "",
-                               only=lower, beat=beat) is not None:
+                               only=lower, beat=beat, allowed=allowed) is not None:
         return True
     if named or pc.GRAPHIC in skip:
         return False
@@ -2267,6 +2354,7 @@ def _lower_rung(k: int, line: str, out: list[Path], pool: list[Path], durations:
     carries = getattr(graphic_match, "carries", None)
     for g in pool:
         if (_is_graphic(Path(g)) and Path(g).stem.startswith("graphic_") and picture_id(Path(g)) not in in_use
+                and (allowed is None or allowed(Path(g)))
                 and graphic_match.judgeable(Path(g)) and (carries is None or carries(Path(g), beat or {}))):
             trial = list(out)
             trial[k] = Path(g)
@@ -2335,7 +2423,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                   crop_regions: dict[str, list], work_dir: Path | None, stopped: str,
                   only: tuple[str, ...] | None = None, subject: str = "", look=None,
                   skip: set | None = None, beat: dict[str, Any] | None = None,
-                  marked: bool = False) -> tuple[str, Path] | None:
+                  marked: bool = False, allowed=None, failed: Any = (),
+                  proven: bool = False) -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
     first; in a Reel never past the hold limit beside its own photograph, _crop_hold_ok), archive film whose record
@@ -2346,12 +2435,16 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     beat itself (its word times), for the graphics lane's checks of what it carries. `marked`: `subject` is a made
     mark the plan found in an abstract line (rc92 A); only then do the located calls count in the run's crop cap.
 
-    A detail crop is ranked by `look(crop)` (rc92: fit_to_lines' crop look, picture_coverage.crop_look: is it a
-    recognisable part of the topic, not a scan's margin, a colour chart, bare ground, plants or an obstruction): the
-    first that passes is used. Colossi of Memnon was planned a colour chart, then empty ground, unseen. When none
-    passes, or no look is possible (none given, the checks stopped, the cap spent, the model down), today's crop (the
-    first by detail) is used, so no plan becomes worse or fails for want of a look. At most DETAIL_LOOKS new looks a
-    beat; a crop not used is removed.
+    A detail crop is ranked by `look(crop)` (rc92: _crop_looks_for, picture_coverage.crop_look: is it a recognisable
+    part of the topic, not a scan's margin, a colour chart, bare ground, plants or an obstruction): the first that
+    passes is used. Colossi of Memnon was planned a colour chart, then empty ground, unseen. A crop the look refused
+    is never used (rc93: a dev run of 2026-12-25 showed one, a street crowd, because nothing else passed), and its
+    photograph is not tried again in the run (picture_coverage.crop_sources). When none passes, the first by detail
+    that could NOT be looked at (none given, the checks stopped, the cap spent, the model down) is used, so no plan
+    fails for want of a look; with `proven` (the last repair round) not even that one: only a crop its look passed,
+    the photographs whose crop passed before (a known answer costs nothing) first. At most DETAIL_LOOKS new looks a
+    beat; a crop not used is removed. `failed`: photographs the video check flagged, never cut again. `allowed(p)`:
+    whether a film clip or the map may fill a beat (fit_to_lines).
     (tier, asset) or None; no model call but the crops' looks."""
     from . import picture_coverage as pc
     from .footage import clip_record, placement_problem
@@ -2362,7 +2455,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     tiers -= set(skip or ())
     if work_dir is not None and "located_crop" in tiers and subject and not stopped:
         strong = [Path(p) for p in pool if not is_video(Path(p)) and Path(p).is_file()
-                  and not pc.is_detail_crop(Path(p)) and _approved_strong(Path(p))
+                  and not pc.is_detail_crop(Path(p)) and picture_id(Path(p)) not in failed
+                  and _approved_strong(Path(p))
                   and _crop_allowed(crop_regions, Path(p)) and _crop_hold_ok(out, durations, k, Path(p))]
         strong.sort(key=lambda p: (picture_id(p) in in_use, len(crop_regions.get(picture_id(p), []))))
         aspect = config.VIDEO_WIDTH / config.VIDEO_HEIGHT
@@ -2384,11 +2478,17 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                 return pc.DETAIL_CROP, got[0]
     if work_dir is not None and pc.DETAIL_CROP in tiers:
         strong = [Path(p) for p in pool if not is_video(Path(p)) and Path(p).is_file()
-                  and not pc.is_detail_crop(Path(p)) and _approved_strong(Path(p))
+                  and not pc.is_detail_crop(Path(p)) and picture_id(Path(p)) not in failed
+                  and _approved_strong(Path(p))
                   and _crop_allowed(crop_regions, Path(p)) and _crop_hold_ok(out, durations, k, Path(p))]
         strong.sort(key=lambda p: (picture_id(p) in in_use, len(crop_regions.get(picture_id(p), []))))
         aspect = config.VIDEO_WIDTH / config.VIDEO_HEIGHT
-        today = chosen = None   # today's crop (the first by detail), and the first the look passes
+        passed = pc.crop_sources(work_dir, "passed")
+        refused = pc.refused_sources(work_dir)
+        strong = [p for p in strong if picture_id(p) not in refused]
+        if proven:
+            strong.sort(key=lambda p: picture_id(p) not in passed)
+        unseen = chosen = None   # the first crop nobody could look at, and the first the look passes
         new_looks = 0
         for src in strong[:DETAIL_TRIES]:
             pid = picture_id(src)
@@ -2396,29 +2496,28 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                                  min_width=int(getattr(config, "DETAIL_CROP_MIN_WIDTH", 600)))
             if got is None:
                 continue
-            today = today or (pid, got)
-            if look is None or stopped:
-                break
-            seen = look(got[0])   # None: the run's cap is spent and nothing is cached for this crop
-            if seen is not None and seen.get("failed"):   # the model could not look: skip this crop, today's stands
-                if (pid, got) != today:
+            seen = look(got[0]) if look is not None else None
+            if seen is None or seen.get("failed"):   # no look: none given, only known answers, the cap, the model down
+                if unseen is None and not proven:
+                    unseen = (pid, got)
+                else:
                     pc.discard_crop(got[0])
-                break
-            if seen is not None and not seen.get("cached"):
-                new_looks += 1
-            if seen is not None and seen.get("fits"):
+                if look is None or seen is not None:
+                    break
+                continue
+            new_looks += not seen.get("cached")
+            pc.note_crop_answer(Path(work_dir), pid, bool(seen.get("fits")))
+            if seen.get("fits"):
                 chosen = (pid, got)
                 break
-            if seen is not None:
-                log.info("Beat %d: detail crop of %s is not a clear part of the topic (%s).", k + 1, src.name,
-                         seen.get("reason"))
-            if (pid, got) != today:
-                pc.discard_crop(got[0])
+            log.info("Beat %d: detail crop of %s is not a clear part of the topic (%s).", k + 1, src.name,
+                     seen.get("reason"))
+            pc.discard_crop(got[0])
             if new_looks >= DETAIL_LOOKS:
                 break
-        pick = chosen or today
-        if today is not None and pick != today:
-            pc.discard_crop(today[1][0])
+        pick = chosen or unseen
+        if unseen is not None and pick is not unseen:
+            pc.discard_crop(unseen[1][0])
         if pick is not None:
             crop_regions.setdefault(pick[0], []).append(pick[1][1])
             return pc.DETAIL_CROP, pick[1][0]
@@ -2426,7 +2525,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     if words:
         for clip in pool:
             c = Path(clip)
-            if not (c.stem.startswith("footage_") and is_video(c)) or picture_id(c) in in_use:
+            if not (c.stem.startswith("footage_") and is_video(c)) or picture_id(c) in in_use or (
+                    allowed is not None and not allowed(c)):
                 continue
             if not words & _clip_words(c) or placement_problem(
                     clip_record(c), line, float(durations[k]) if k < len(durations) else MAX_BEAT):
@@ -2437,7 +2537,9 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                 return pc.ARCHIVE_FILM, c
     for g in (pool if pc.MAP in tiers else []):
         gp = Path(g)
-        if not _is_map(gp) or picture_id(gp) in in_use or not graphic_match.on_beat(gp, beat or {"text": line}):
+        if not _is_map(gp) or picture_id(gp) in in_use or (allowed is not None and not allowed(gp)):
+            continue
+        if not graphic_match.on_beat(gp, beat or {"text": line}):
             continue
         trial = list(out)
         trial[k] = gp
@@ -2548,7 +2650,8 @@ def no_picture_issues(fit: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
                "graphic": "one of our graphics is shown", "related": "a related photo of what it names is shown",
                "detail_crop": "a detail of one of the topic's photos is shown", "archive_film": "a film clip is shown",
                "map": "the locator map is shown", "generated_art": "a labelled reconstruction is shown",
-               "stand_in": STAND_IN_NOTE}.get(u.get("fallback"), "its planned photo stayed")
+               "beside": "the shot(s) beside it are held", "stand_in": STAND_IN_NOTE}.get(
+            u.get("fallback"), "its planned photo stayed")
         rows.append({"type": "picture_line", "card": "Pictures", "severity": "info", "beat": u.get("beat"),
                      "line": line, "issue": f"{NO_PICTURE_ISSUE}{line} (beat {u.get('beat', '?')}: {how})"})
     return rows
@@ -2571,6 +2674,7 @@ def fit_note(report: Dict[str, Any]) -> str:
                         f"({u.get('filled_by', 'a photo')})")
             continue
         how = {"held": "the previous shot is repeated, reframed", "held_over": "the previous shot is held over it",
+               "beside": "the shot(s) beside it are held over it",
                "graphic": "one of our graphics is shown instead",
                "related": f"a related photo of what it names is shown instead ({u.get('related', 'a photo')})",
                "detail_crop": f"a detail of one of the topic's photos is shown instead ({u.get('filled_by', 'a crop')})",
@@ -2589,6 +2693,8 @@ def fit_findings(report: Dict[str, Any]) -> List[str]:
     def how(u):
         if u.get("fallback") in ("held", "held_over"):
             return "previous shot held"
+        if u.get("fallback") == "beside":
+            return "the shot(s) beside it held over it"
         if u.get("fallback") == "related":
             return f"related photo {u.get('related', '')} shown"
         if u.get("fallback") == "generated_art":
@@ -2864,7 +2970,8 @@ def place_clips_again(beats: list[dict[str, Any]], scenes: list[Path], durations
     (last_footage_trace) records each."""
     from .footage import clip_record, placement_problem
     out, changed = [Path(s) for s in scenes], []
-    photos = [Path(s) for s in stills if not is_video(Path(s))]
+    # the topic's approved photos first (rc93): this one gets no look before the video check
+    photos = sorted((Path(s) for s in stills if not is_video(Path(s))), key=lambda p: not _approved_strong(p))
     for k, clip in enumerate(out):
         why = placement_problem(clip_record(clip), str(beats[k].get("text") or ""), float(durations[k])) if (
             _is_footage(clip)) else ""
@@ -3314,6 +3421,229 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
     return beats, scenes, durations, where, report
 
 
+def _join_beats(k: int, beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
+                words: list[dict[str, Any]], usable) -> list[tuple[list[dict[str, Any]], list[Path], list[float], int]]:
+    """The ways beat k's words can be said over the pictures beside it, each still at most REEL_PHOTO_HOLD_MAX on
+    screen, the best first: all of them over one neighbour (the shorter hold first), else shared between the two, cut
+    at the start of one of its words (a sentence end first, then the evenest holds). Each as (beats, scenes,
+    durations, the old beat whose picture its line is said over, from 0). `usable(j)`: whether beat j's picture may
+    be held longer."""
+    limit = config.REEL_PHOTO_HOLD_MAX + 1e-6
+    sides = [j for j in (k - 1, k + 1) if usable(j)]
+    start, end = (float(beats[k].get(edge, 0.0)) for edge in ("start", "end"))
+    said = _spoken(words, start, end)
+
+    def grown(j: int, new_start: float, new_end: float) -> dict[str, Any]:
+        spanned = _spanned(beats[j], _spoken(words, float(beats[j]["start"]), float(beats[j]["end"])))
+        return _respoken(beats[j], words, new_start, new_end, spanned)
+    whole = []
+    for j in sides:
+        seconds = float(durations[j]) + float(durations[k])
+        if seconds > limit:
+            continue
+        lo, hi = sorted((j, k))
+        joined = grown(j, float(beats[lo]["start"]), float(beats[hi]["end"])) if words else {
+            **beats[j], "start": beats[lo].get("start"), "end": beats[hi].get("end"),
+            "text": " ".join(t for t in (str(beats[i].get("text") or "") for i in (lo, hi)) if t)}
+        whole.append((seconds, (beats[:lo] + [joined] + beats[hi + 1:], scenes[:lo] + [scenes[j]] + scenes[hi + 1:],
+                                durations[:lo] + [seconds] + durations[hi + 1:], j)))
+    ways = [way for _, way in sorted(whole, key=lambda w: w[0])]
+    if len(sides) < 2 or abs(end - start - float(durations[k])) > 1e-3:
+        return ways
+    shared = []
+    for last_word, i in zip(said, said[1:], strict=False):
+        cut = float(words[i]["start"])
+        before, after = float(durations[k - 1]) + cut - start, float(durations[k + 1]) + end - cut
+        if max(before, after) <= limit:
+            sentence = str(words[last_word]["word"]).rstrip()[-1:] in ".!?"
+            shared.append((not sentence, max(before, after), cut, before, after))
+    for _, _, cut, before, after in sorted(shared):
+        ways.append((beats[:k - 1] + [grown(k - 1, float(beats[k - 1]["start"]), cut),
+                                      grown(k + 1, cut, float(beats[k + 1]["end"]))] + beats[k + 2:],
+                     scenes[:k] + scenes[k + 1:], durations[:k - 1] + [before, after] + durations[k + 2:],
+                     k - 1 if cut - start >= end - cut else k + 1))
+    return ways
+
+
+def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], fit: dict[str, Any],
+                   words: list[dict[str, Any]], pool: list[Path], reserve: list[Path] | None, subject: str,
+                   topic: dict[str, Any] | None = None, work_dir: Path | None = None,
+                   judged: dict[str, Any] | None = None, line_beat: dict[Path, int] | None = None, cancel=None
+                   ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], dict[str, Any], list[int]]:
+    """A Reel's last fallbacks for a photo the plan shows twice (rc93): the plan gate (reel_photo_coverage) ends the
+    run on one ("a photo shown again: beat 3 repeats beat 1", production) although the topic has unused photos and a
+    picture beside the beat could stay a little longer. For each beat the gate names, where its own line has no
+    picture judged right (else the beat it repeats), never the hook, the first of these that removes the repeat and
+    gives the gate nothing new. The same for a photograph held over several beats past the limit (the two come
+    together where the fill held the shot before, and repair_long_holds repairs only a hold on one beat):
+
+    1. a declared general view of the topic (_stand_in), for a repeat no stand-in was looked for;
+    2. another region of an approved photo, only when its look passes it (_cascade_fill, `proven`; LAST_CROP_LOOKS
+       looks beyond the run's cap: a lost run costs more); for a named subject only of a general view (_stand_in's
+       own rules decide which photos are one), never of a detail or a named feature;
+    3. its words said over the pictures beside it (_join_beats: stills not judged wrong, not the hook's, each within
+       the hold limit). After 2: a new picture declared as a detail of the topic reads better than one held to the
+       limit, and the video check may block a picture under words it does not show, a declared detail it does not;
+    4. a film clip, the map or one of our graphics that carries the line, also one no earlier round has shown.
+
+    Nothing is changed in 16:9 (no such gate) or when the pictures were not checked (`fit["stopped"]` off). `judged`:
+    picture_coverage.judged_pictures. `line_beat`: a photo found for a line -> that line's beat (from 1) in `beats`.
+    Returns (beats, scenes, durations, where, fit, joined): where[old] is each old beat's new index, joined the old
+    beats whose words the pictures beside them now carry; `fit` is the report in the new numbering, saying what each
+    changed beat shows."""
+    from . import beat_images
+    from . import picture_coverage as pc
+    rows = ("swapped", "graphic", "held", "related", "unshown", "tiers", "stand_in", "generated", "kept",
+            "kept_fallback", "illustration_skipped", "references_not_shown", "crop_check")
+    beats, scenes, durations = [dict(b) for b in beats], [Path(p) for p in scenes], [float(d) for d in durations]
+    where, joined = list(range(len(beats))), []
+    same = (beats, scenes, durations, where, fit, joined)
+    if config.VIDEO_WIDTH >= config.VIDEO_HEIGHT or len({len(beats), len(scenes), len(durations)}) != 1:
+        return same
+    gate = reel_photo_coverage(scenes, durations)
+
+    def shared(g: dict[str, Any]) -> list[tuple[int, int]]:
+        """(beat, the beat that shows its photo first) of each repeat and each long hold over several beats."""
+        found = {r["beat"]: r["first"] for r in g["repeats"]}
+        for hold in g["long_holds"]:
+            if len(hold["beats"]) > 1 and not set(hold["beats"][1:]) & set(found):
+                found[hold["beats"][-1]] = hold["beats"][0]
+        return sorted(found.items())
+
+    if not shared(gate) or str(fit.get("stopped") or "") == "off":
+        return same
+    fit = {**fit, **{key: [dict(r) for r in fit[key]] for key in rows if fit.get(key)}}
+    for key in ("unshown", "tiers"):
+        fit.setdefault(key, [])
+    down = str(fit.get("stopped") or "").startswith(("the picture check could not run", "error"))
+    failed_at = (judged or {}).get("failed") or {}
+    failed = set().union(*failed_at.values())
+    found = dict(line_beat or {})   # photo -> the old beat (from 1) it was found for
+    site = (topic or {}).get("location") if isinstance((topic or {}).get("location"), dict) else {}
+    places = " ".join(str(site.get(f) or "") for f in ("city", "region", "country"))
+    cache = beat_images.load_fit_cache()
+    looks_before = int(fit.get("crop_looks") or 0)
+    given_up: set[int] = set()   # old beats nothing could settle
+
+    def better(trial: list[Path], seconds: list[float]) -> dict[str, Any] | None:
+        after = reel_photo_coverage(trial, seconds)
+        worse = any(len(after[key]) > len(gate[key]) for key in ("problems", "long_holds"))
+        return after if len(shared(after)) < len(shared(gate)) and not worse else None
+
+    def filled(step: str, k: int, visual: str | None) -> tuple[str, Path] | None:
+        """(tier, picture) for beat k from 1, 2 or 4."""
+        line = str(beats[k].get("text") or "").strip()
+        never = failed_at.get(pc.line_key(line)) or ()
+        kept_for = {p for p, b in found.items() if where[b - 1] != k}
+        refused = pc.refused_sources(work_dir)
+        if step == "stand_in":
+            view = _stand_in(k, line, scenes, pool, reserve, visual, cache, subject, places, kept_for=kept_for,
+                             never=never, doubtful=failed | refused)
+            return (pc.STAND_IN, view) if view is not None else None
+        named = visual == pc.NAMED_SUBJECT
+        if step == "crop":
+            sources = [p for p in map(Path, [*pool, *(reserve or [])]) if picture_id(p) not in failed | refused]
+            if named:
+                views: list[Path] = []
+                while sources:   # each general view of the set, one after the other, those on screen included
+                    view = _stand_in(0, line, [sources[0]], sources, None, visual, cache, subject, places)
+                    if view is None:
+                        break
+                    views.append(view)
+                    sources = [p for p in sources if picture_id(p) != picture_id(view)]
+                sources = views
+            regions: dict[str, list] = {}
+            for p in scenes:
+                if (box := _crop_box(p)) is not None:
+                    regions.setdefault(picture_id(p), []).append(box)
+            look = _crop_looks_for(k, subject, cache, work_dir, fit, cancel, extra=pc.LAST_CROP_LOOKS, known_only=down)
+            return _cascade_fill(k, line, scenes, sources, durations, regions, work_dir, "", only=(pc.DETAIL_CROP,),
+                                 look=look, proven=True)
+        got = _cascade_fill(k, line, scenes, pool, durations, {}, work_dir, "", beat=beats[k],
+                            only=(pc.ARCHIVE_FILM, pc.MAP),
+                            allowed=lambda p: _is_map(Path(p)) or picture_id(Path(p)) not in failed)
+        if got is None and not named and (g := _filler_graphic(k, beats[k], scenes, pool, durations)) is not None:
+            got = (pc.MAP if _is_map(g) else pc.GRAPHIC), g
+        return got
+
+    def usable(j: int) -> bool:
+        wrong = {u.get("beat") for u in fit["unshown"] if u.get("fallback") == "kept"}
+        return 1 <= j < len(scenes) and _shot_kind(scenes[j]) is not None and j + 1 not in wrong
+
+    def settled(row: dict[str, Any], fallback: str, **said: Any) -> None:
+        """The report's rows for the beat of `row` as it now is: nothing of what it showed before."""
+        beat = row["beat"]
+        for key in rows:
+            if key not in ("crop_check", "illustration_skipped", "references_not_shown") and fit.get(key):
+                fit[key] = [r for r in fit[key] if r.get("beat") != beat]
+        fit["fits"] = [b for b in fit.get("fits") or [] if b != beat]
+        fit["macro_drifts"] = [i for i in fit.get("macro_drifts") or [] if i != beat - 1]
+        fit["unshown"].append({**{f: v for f, v in row.items() if f not in ("hold_refused", "related", "filled_by")},
+                               "fallback": fallback, **said})
+
+    while shared(gate):
+        fits = set(fit.get("fits") or [])
+        targets = [b - 1 for beat, first in shared(gate) for b in ([beat, first] if beat in fits else [beat])
+                   if b > 1 and where.index(b - 1) not in given_up]
+        targets.sort(key=lambda k: k + 1 in fits)   # a line with no picture of its own gives way first
+        if not targets:
+            break
+        k = targets[0]
+        planned = pc.planned_visuals(Path(work_dir), beats, subject)[k] if work_dir is not None else None
+        row = next((u for u in fit["unshown"] if u.get("beat") == k + 1), None)
+        if row is None:
+            row = {"beat": k + 1, "line": str(beats[k].get("text") or ""), "picture": scenes[k].name,
+                   "reason": "its photo was already shown"}
+        done = False
+        for step in ("stand_in", "crop", "join", "other"):
+            if step == "join":
+                way = next(((w, g) for w in _join_beats(k, beats, scenes, durations, words, usable)
+                            if (g := better(w[1], w[2])) is not None), None)
+                if way is None:
+                    continue
+                joined.append(where.index(k))
+                (beats, scenes, durations, over), gate = way
+                settled(row, "beside")
+                moved = [over - (over > k) if i == k else i - (i > k) for i in range(len(beats) + 1)]
+                fit = remap_beats(fit, moved, scenes, keys=rows)
+                fit["macro_drifts"] = [moved[i] for i in fit["macro_drifts"]]
+                where = [moved[w] for w in where]
+                log.info("Beat %d: its photo was already shown; its words are said over the picture(s) beside it.",
+                         k + 1)
+                done = True
+                break
+            got = filled(step, k, planned or beats[k].get("visual"))
+            if got is None:
+                continue
+            tier, picture = got[0], Path(got[1])
+            trial = [*scenes[:k], picture, *scenes[k + 1:]]
+            after = better(trial, durations)
+            if after is None:
+                if tier == pc.DETAIL_CROP:
+                    pc.discard_crop(picture)
+                continue
+            before, scenes, gate = scenes[k], trial, after
+            settled(row, tier, filled_by=picture.name)
+            fit["tiers"].append({"beat": k + 1, "tier": tier, "to": picture.name, "cascade": True})
+            if tier == pc.STAND_IN:
+                fit.setdefault("stand_in", []).append(
+                    {"beat": k + 1, "from": before.name, "to": picture.name, "instead_of": before.name,
+                     "names": line_names(row["line"], subject)})
+            elif tier in (pc.MAP, pc.GRAPHIC):
+                fit.setdefault("graphic", []).append({"beat": k + 1, "from": before.name, "to": picture.name,
+                                                      "filler": True})
+            log.info("Beat %d: its photo was already shown; %s (%s) takes its place.", k + 1, picture.name, tier)
+            done = True
+            break
+        if not done:
+            given_up.add(where.index(k))
+    if work_dir is not None and fit.get("crop_check"):
+        fit["crop_summary"] = _crop_summary(fit, scenes, Path(work_dir))
+    if int(fit.get("crop_looks") or 0) > looks_before:
+        beat_images.save_fit_cache(cache)
+    return beats, scenes, durations, where, fit, joined
+
+
 def stand_in_beats(fit: dict[str, Any] | None, scenes: list[Path]) -> set[int]:
     """The beats (1-based) that still show the declared stand-in fit["stand_in"] put there: a row whose beat's picture
     in `scenes` (the plan as rendered, after any hold or re-plan) is not that photo or a copy of it declares nothing."""
@@ -3438,12 +3768,13 @@ def _refusals(row: dict[str, Any]) -> str:
 
 
 def coverage_refusal(gate: dict[str, Any], fit: dict[str, Any] | None = None,
-                     held: dict[str, Any] | None = None) -> str:
+                     held: dict[str, Any] | None = None, storyboard: bool = False) -> str:
     """The run's failure when the Reel photo coverage gate (reel_photo_coverage) refuses the plan: its problems, and
     why no photo took a held line's beat (rc88): the set too thin (fewer distinct photos than photo beats, `held`
     from hold_for_short_pool, or no unused photo of the topic left for a line, fit_to_lines' "hold_refused"), else
     unused photos left that none may stand in for the line, with why (STAND_IN_REFUSALS: details, inside views
-    for a line that names a part of the site ...)."""
+    for a line that names a part of the site ...); then what to do about it (rc93: `storyboard`, an approved one,
+    which the pipeline does not change)."""
     rows = [u for u in (fit or {}).get("unshown") or [] if isinstance(u, dict) and u.get("hold_refused")]
     held = held or {}
 
@@ -3460,8 +3791,23 @@ def coverage_refusal(gate: dict[str, Any], fit: dict[str, Any] | None = None,
     elif rows:
         note = " Unused photos of the topic are left, but none may stand in " + "; nor ".join(
             f"for {lines([u])}: {_refusals(u)}" for u in rows) + "."
-    return ("Reel photo coverage: " + "; ".join(gate.get("problems") or []) + "." + note
-            + " Add distinct photos or revise the storyboard before rendering.")
+    return ("Reel photo coverage: " + "; ".join(gate.get("problems") or []) + "." + note + " What to do: "
+            + _what_to_do(gate, [str(u.get("line") or "") for u in rows], storyboard) + " Then make the video again.")
+
+
+def _what_to_do(gate: dict[str, Any], lines: list[str], storyboard: bool) -> str:
+    """The steps that settle a plan the gate refused, in plain words, for coverage_refusal."""
+    if storyboard:
+        return "edit the approved storyboard so no photo is shown twice or stays longer than the limit."
+    said = [f"“{clip(line, 60)}”" for line in lines if line.strip()]
+    if gate.get("repeats") or said:
+        return ("add a photo in /photos: one that shows " + (" or ".join(said) or "what the repeated beat says")
+                + ", or a general view of the whole topic. Or reword that line with Regenerate (Re-render keeps the "
+                "script as it is).")
+    if gate.get("long_holds"):
+        return ("shorten the line said over that photo with Regenerate (Re-render keeps the script as it "
+                "is), or add a photo in /photos that shows the end of the line.")
+    return "add more photos of the topic in /photos."
 
 
 def hold_note(report: Dict[str, Any], reserve_used: Optional[List[str]] = None,

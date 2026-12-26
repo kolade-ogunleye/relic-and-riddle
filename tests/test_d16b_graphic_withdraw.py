@@ -349,14 +349,15 @@ def test_the_record_is_written_only_once_the_plan_reaches_the_render(db, monkeyp
     photos = _photos(tmp_path)
     calls = []
 
-    def gate(scenes, durations):   # the first render's, then the withdrawal's own pass; the render's refuses
-        calls.append(1)
-        return {"ok": len(calls) < 3, "problems": [] if len(calls) < 3 else ["a stand-in refusal"]}
+    def gate(scenes, durations):   # rc93: each plan's own look for a repeat comes first (settle_repeats: calls 1, 3
+        calls.append(1)            # and 4); 2 is the first render's, 5 the withdrawal's own pass; the render's refuses
+        ok = len(calls) < 6
+        return {"ok": ok, "repeats": [], "long_holds": [], "problems": [] if ok else ["a stand-in refusal"]}
     coord, renders, start = _setup(db, monkeypatch, tmp_path, photos, _locked(photos), [_flag(2, FINDING)],
                                    lines=NAZCA)
     monkeypatch.setattr(scene_planner, "reel_photo_coverage", gate)
     db.create_run("r_nazca", "01_topic")
     with pytest.raises(MissingAssetsError):
         start(dict(curated_payload, caption="Story."), tmp_path / "run", "r_nazca")
-    assert len(calls) == 3 and len(renders) == 1
+    assert len(calls) == 6 and len(renders) == 1
     assert not (tmp_path / "run" / RECORD).exists()

@@ -224,6 +224,14 @@ def review_card_stands_still(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def pages_stand_still(monkeypatch):
+    """rc93: a test taps a page the moment it is drawn; in production a tap that starts a run or posts counts only on a
+    page that has stood still for 1.5 seconds. tests/test_rc93_look.py puts the rule back."""
+    from src import telegram_ui
+    monkeypatch.setattr(telegram_ui, "START_STILL_SECONDS", float("-inf"))
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default settings, whatever the developer's .env says."""
     from src import config

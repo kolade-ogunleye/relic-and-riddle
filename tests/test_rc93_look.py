@@ -855,7 +855,7 @@ def test_pictures_that_wait_for_your_look_have_their_button(db, monkeypatch, tmp
     )
     control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
     look = {b["text"]: b["callback_data"] for b in flat(control.dashboard_text_and_buttons(db, assets_dir=tmp_path)[1])}
-    assert look["🖼 Look at Place 4"] == "v2.pics:" + topic_ref(db.list_all_topics()[3]["id"])
+    assert look["🖼 See Place 4"] == "v2.pics:" + topic_ref(db.list_all_topics()[3]["id"])
     states = control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
     held = {db.list_all_topics()[3]["id"]: "on hold"}
     assert queue_page.look_button(db.list_all_topics(), states, held, tmp_path) is None
@@ -975,3 +975,169 @@ def test_a_new_review_does_not_wait_for_the_pictures_to_be_counted(bench, monkey
 def test_reviews_can_be_reached_by_buttons_when_none_waits(bench):
     bench.tap("cstat:", bench.home())
     assert "creviews:" in codes(bench.chat.rows(bench.home()))
+
+
+# ------------------------------------------------------------------ a start needs a page that stood still
+@pytest.fixture
+def still(bench, monkeypatch):
+    """The bot with production's rule, every start and post recorded instead of done; `rest`: the pages stood still."""
+    monkeypatch.setattr(telegram_ui, "START_STILL_SECONDS", 1.5)
+    monkeypatch.setattr(control, "render_blocker", lambda *a, **k: "")
+    sets(monkeypatch, bench.db, ready=(0, 1))
+    control.intakes(bench.db, [t for t in bench.db.list_all_topics() if t["status"] == "queued"])
+    bench.started = []
+    real = control.make_command_handler(
+        bench.db, lambda: None, lambda *a, extra=None, **k: bench.started.append(extra) or "Started."
+    )
+    bench.asked = []
+
+    def handler(command, args):
+        bench.asked.append(command)
+        return "Done." if command in telegram_ui.STARTS - {"qrender", "v2.make"} else real(command, args)
+
+    bench.handler = bench.bot.command_handler = handler
+
+    def rest(seconds=1.6):
+        bench.bot._drawn_at = {k: at - seconds for k, at in bench.bot._drawn_at.items()}
+        moved = float(bench.db.get_setting("review-chat-moved") or 0)
+        bench.db.set_setting("review-chat-moved", repr(moved - seconds))
+
+    bench.rest = rest
+    return bench
+
+
+def test_a_double_tap_on_move_to_the_front_starts_nothing(still):
+    """The review's own case: the second tap landed on "Make ... now" of another topic."""
+    other = topic_ref(still.db.list_all_topics()[4]["id"])
+    for page in ("qrefresh:", f"v2.topic:{other}", f"v2.front:{other}"):
+        still.tap(page, still.home())
+    make = next(d for d in codes(still.chat.rows(still.home())) if d.startswith("qrender"))
+    assert still.tap(make, still.home()) == telegram_ui.JUST_MOVED
+    assert not still.started and "qrender" not in still.asked and make in codes(still.chat.rows(still.home()))
+    still.rest()
+    still.tap(make, still.home())
+    assert len(still.started) == 1
+
+
+def test_on_every_page_a_start_waits_for_the_page_to_stand_still(still):
+    db, ref = still.db, topic_ref(still.db.list_all_topics()[0]["id"])
+    run = a_review(db, 5)
+    db.update_run(run, "failed", error="It stopped.", master_video_path="x/master.mp4")
+    pages = [
+        "cdash:",
+        "qrefresh:",
+        f"v2.topic:{ref}",
+        "cstat:",
+        "cresume:",
+        f"v2.out:{ref}",
+        f"v2.back:{ref}",
+        "qpage:0",
+    ]
+    pages += ["chistory:", f"chist:{db.run_key(run)}", "creviews:", "cposts:"]
+    seen = set()
+    for page in pages:
+        still.rest()
+        still.tap(page, still.home())
+        for data in [d for d in codes(still.chat.rows(still.home())) if d.partition(":")[0] in telegram_ui.STARTS]:
+            seen.add((page.partition(":")[0], data.partition(":")[0]))
+            before = list(still.asked)
+            assert still.tap(data, still.home()) == telegram_ui.JUST_MOVED, (page, data)
+            assert still.asked == before and not still.started, (page, data)
+    assert {("cdash", "qrender"), ("qrefresh", "qrender"), ("v2.topic", "v2.make"), ("v2.back", "qrender")} <= seen
+
+
+@pytest.mark.parametrize("code", sorted(telegram_ui.STARTS))
+def test_each_button_that_starts_or_posts_is_held_back_and_then_counts(still, code):
+    still.tap("qrefresh:", still.home())
+    assert still.tap(f"{code}:1:x", still.home()) == telegram_ui.JUST_MOVED and code not in still.asked
+    still.rest(1.0)
+    still.tap(f"{code}:1:x", still.home())
+    assert code not in still.asked  # one second is too early
+    still.rest(0.6)
+    still.tap(f"{code}:1:x", still.home())
+    assert code in still.asked
+
+
+def test_the_pinned_cards_own_start_is_held_back_too_and_other_taps_never_are(still):
+    db = still.db
+    db.create_run("run_p", db.list_all_topics()[3]["id"])
+    db.update_run("run_p", "failed", error="x")
+    item = notes.post(db, notes.NEEDS, "fail:run_p", "Production failed", "x", run="run_p",
+                      actions=[{"text": "Re-render", "callback_data": f"rerender:{db.run_key('run_p')}"}])  # fmt: skip
+    card = int(db.get_telegram_card("layout:notifications")["message_id"])
+    notes.set_view(db, 1, item["id"])
+    still.bot.layout.tick(force=True)
+    again = next(
+        d for d in codes(still.chat.rows(card)) if d.startswith(f"n:{item['id']}:") and len(d.split(":")[2]) == 6
+    )
+    assert still.tap(again, card) == telegram_ui.JUST_MOVED and "rerender" not in still.asked
+    still.tap(f"n:{item['id']}:x", card)
+    assert notes.get(db, item["id"])["state"] == notes.DISMISSED  # no start: at once
+
+
+def test_an_edit_that_changed_nothing_and_an_old_time_hold_nothing_back(still):
+    still.tap("qrefresh:", still.home())
+    still.rest()
+    still.bot._drew("editMessageText", {"message_id": still.home()}, {"message_not_modified": True})
+    tap = {"data": "qrender:x", "message": {"message_id": still.home()}, "_received": time.time()}
+    assert not still.bot._just_moved(tap)
+    still.bot._drawn_at[still.home()] = time.time() + 3600  # written before the clock was set back
+    assert not still.bot._just_moved(tap)
+    still.bot._drew("editMessageText", {"message_id": still.home()}, {})
+    assert still.bot._just_moved({**tap, "_received": time.time()})
+
+
+def test_every_action_that_can_post_is_named_a_start_or_not():
+    """A new action of the coordinator is sorted here on purpose: does its tap start a run or send something?"""
+    import pathlib
+
+    text = pathlib.Path("main.py").read_text(encoding="utf-8")
+    blocks = re.findall(r"run_actions=\{(.*?)\n?\s*\},?\s*\n", text, re.S)
+    actions = {k for block in blocks for k in re.findall(r'"([a-z0-9.]+)":', block)}
+    records = {"pubok", "pubno", "resend", "cancelpost", "movepost", "npqueue", "rpok", "rpno", "carexpire"}
+    records |= {"edit", "shfind", "shlive", "shundo", "carpreview"}  # a form, a look, your answer, its Undo, a preview
+    assert len(actions) > 15 and actions - telegram_ui.STARTS <= records, actions - telegram_ui.STARTS - records
+    assert telegram_ui.STARTS <= telegram_ui.BUTTONS
+
+
+HARD = {
+    "Girl with a Pearl Earring": "Pearl Earring now",
+    "Zhang Heng's Earthquake Detector (AD 132)": "Earthquake Detector",
+    "Jefferson's Giant Claw": "Giant Claw now",
+    "The Unsolved Voynich Manuscript": "Voynich Manuscript",
+    "The Baltic Sea Anomaly": "Baltic Sea Anomaly",
+    "Operation Acoustic Kitty": "Acoustic Kitty now",
+    "The Mystery of Roman Self-Healing Concrete": "Self-Healing Concrete",
+    "The Unicorn Throne of Denmark": "Unicorn Throne now",
+    "The Underground City of Derinkuyu": "Derinkuyu now",
+    "Mary Anning and the Seashells": "Mary Anning now",
+    "The Liberty Bell: The Crack": "Liberty Bell now",
+    "The Woman Who Is Not Sappho": "Sappho now",
+}
+
+
+def test_a_name_on_a_button_is_whole_words_that_name_the_thing():
+    import pathlib
+
+    for title, said in HARD.items():
+        assert queue_page.make_words("🎬 Make", {"id": "x", "title": title}) == f"🎬 Make {said}"
+    bank = json.loads(pathlib.Path("data/topics/topic_bank.json").read_text(encoding="utf-8"))["topics"]
+    made = [queue_page.make_words("🎬 Make", t) for t in bank]
+    assert len(set(made)) == len(made) > 80
+    for topic, words in zip(bank, made, strict=True):
+        name = words.removeprefix("🎬 Make ").removesuffix(" now")
+        assert len(words) <= telegram_ui.BUTTON_LIMIT
+        assert set(re.findall(r"[^\s,]+", name)) <= set(re.findall(r"[^\s,:]+", topic["title"].replace("’", "'"))), (
+            words
+        )
+        assert name.split()[-1].casefold() not in queue_page.SMALL and not name.endswith("'s"), words
+        assert name.split()[0].casefold() not in queue_page.SMALL, words
+
+
+def test_nothing_needs_you_never_stands_over_pictures_for_your_look(db):
+    notes.set_checks(db, True)
+    assert home_page.needs(db) == "✅ Nothing needs you"
+    assert home_page.needs(db, 1) == "✅ Nothing urgent. 1 set waits for your look"
+    assert home_page.needs(db, 3) == "✅ Nothing urgent. 3 sets wait for your look"
+    a_review(db, 0)
+    assert "urgent" not in home_page.needs(db, 1)

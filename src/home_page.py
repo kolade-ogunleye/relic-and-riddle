@@ -148,12 +148,15 @@ def making(db, active: dict[str, Any] | None) -> str:
     return said or "Nothing is being made"
 
 
-def needs(db) -> str:
-    """The one number, and what is behind it."""
+def needs(db, looks: int = 0) -> str:
+    """The one number, and what is behind it. `looks`: the sets that wait for your look; they are not urgent, but
+    "Nothing needs you" does not stand above them."""
     total, reviews = notifications.need_you(db)
     said = f"{reviews} review{'' if reviews == 1 else 's'}"
     if not total:
         fine = notifications.checks(db) == "ok" and not today.not_in_order(db)
+        if fine and looks:
+            return f"✅ Nothing urgent. {looks} set{' waits' if looks == 1 else 's wait'} for your look"
         return "✅ Nothing needs you" if fine else ""
     if reviews == total:
         return f"🎬 <b>{said} need{'s' if total == 1 else ''} you</b>"
@@ -211,18 +214,19 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     mode = "" if known else run_mode_label(db)
     head = HEADING + ("" if known else " · IDENTITY UNVERIFIED" + (f" · <b>{mode}</b>" if mode else ""))
     clean = config.TELEGRAM_CLEAN_CHAT
+    holds = db.topic_holds()
+    looks = len(queue_page.yours(queued, states, holds, assets_dir))
     # first what needs you and what goes out, then what is made and what comes after it
     stopped, said, wrong = (
         "⏸ <b>Paused.</b> Nothing new is made or posted" if paused else "",
         *_today(db, active, paused),
     )
-    blocks = ["\n".join(x for x in (head, stopped, needs(db) if clean else "", said if wrong else "") if x)]
+    blocks = ["\n".join(x for x in (head, stopped, needs(db, looks) if clean else "", said if wrong else "") if x)]
     if not clean:
         blocks += earlier_chat_needs(db, queued, states, active)
     blocks.append("\n".join(posts(db)))
     made = making(db, active) if active else ""
     blocks.append("\n".join(x for x in (made, "" if wrong else said, agent_line(db)) if x))
-    holds = db.topic_holds()
     blocks.append(queue_page.summary(db, queued, states, holds, assets_dir)[0])  # the night stands on Queue
     if not paused and (line := next_video(db, assets_dir)):
         blocks[-1] += f"\n{line}"

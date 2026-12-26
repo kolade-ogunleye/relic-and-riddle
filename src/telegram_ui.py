@@ -133,6 +133,16 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     "photoundo", "mdel", "mnext", "mcancel", "cov", "covlock", "uploadcancel", "uploadlic", "uploadnew", "uploadown",
     # ideas and marvels, improvement proposals
     "propose", "cpropose", "ptadd", "ptskip", "uadd", "uskip", "tadd", "tskip", "impok", "impno", "imprev"}
+# rc93: every button that starts a run or sends something to a platform. Its tap counts only on a message that has
+# stood still for START_STILL_SECONDS (TelegramApprovalBot._just_moved): the second half of a double tap, which lands on
+# whatever the first one drew, starts nothing. Wherever such a button stands, on any page and on the pinned card. The
+# review's own decisions have their own times (review_panel.APPROVE_STILL_SECONDS).
+STARTS = frozenset({
+    "qrender", "qdoc", "qretry", "v2.make", "rerender", "newversion",                       # a run
+    "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
+    "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo"})               # a post, or a part of one
+START_STILL_SECONDS = 1.5
+JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
 SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 

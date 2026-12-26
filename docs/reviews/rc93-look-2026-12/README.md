@@ -38,8 +38,13 @@ queue and the next video. In the normal case it fits a phone without scrolling: 
 The blue button is the next useful one. Figures, money and the version stand under Status, Reviews, History and Music too.
 
 - **Pictures that wait for your look** have their button, here and on Queue.
-- **Make stands under the pages' buttons and names its topic.** It is never where Resume, "Put it back" or a topic's number
-  was, counted from the top or from the bottom: the second half of a double tap started a run.
+- **A start needs a page that stood still.** A tap that starts a run or posts counts only 1.5 seconds after its message was
+  last drawn, on every page and on the pinned card (`telegram_ui.STARTS`). A tap too early says "Tap again" and starts
+  nothing: it is the second half of a double tap. Approve keeps its own three seconds. Make also stands under the pages'
+  buttons.
+- **Make names its topic in whole words** that name the thing ("Make Earthquake Detector", "Make Unicorn Throne now"), without
+  "now" where the name needs the room. Checked on all 103 titles of the next topic bank: none is cut, none is there twice.
+- **"Nothing needs you" never stands over pictures that wait for your look:** then it says "Nothing urgent. 1 set waits".
 - **The queue in one line:** how many are ready, what the others wait for, and those on hold apart. What the night does stands
   on Queue, counted by the night's own rules and without the topics on hold, which it never sees. The test bot has no night, and
   says so.

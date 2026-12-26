@@ -1426,10 +1426,8 @@ def offer_button(offer: dict[str, Any], number: int | None, words: str) -> dict[
     """The one-tap start of an offered topic, named; one kept for its day says the day, and its number for want of
     room. `words`: "🎬 Make" or "🎬 Try"."""
     from . import queue_page
-    from .telegram_ui import BUTTON_LIMIT
     day = offer_day(offer)
-    name = queue_page.on_button(offer, BUTTON_LIMIT - len(f"{words}  now"))
-    return {"text": f"{words} #{number} · for {day}" if day and number else f"{words} {name} now",
+    return {"text": f"{words} #{number} · for {day}" if day and number else queue_page.make_words(words, offer),
             "callback_data": f"qrender:{topic_ref(offer['id'])}"}
 
 

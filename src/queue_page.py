@@ -8,6 +8,7 @@ night takes on is counted by the night's own rules (topic_intake.next_step). Not
 from __future__ import annotations
 
 import html
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -28,9 +29,44 @@ def name(topic: dict[str, Any], room: int = NAME) -> str:
     )
 
 
+# a name in a button neither ends nor begins with one of these
+SMALL = {"a", "an", "the", "of", "with", "and", "&", "in", "at", "to", "for", "on", "from", "by", "who", "is", "not"}
+KINDS_OF_PLACE = {"city", "town", "gallery"}  # "Underground City of Derinkuyu" is known as Derinkuyu
+
+
 def on_button(topic: dict[str, Any], room: int) -> str:
-    """A topic's name in a button, cut at a word and without dots: "Make Old Harbour now"."""
-    return name(topic, room).rstrip(".… ")
+    """A topic's name in a button: its short title whole when that fits, else the part of it that still names the thing,
+    in whole words: what is somebody's ("Jefferson's Giant Claw": "Giant Claw"), the first of two ("Mary Anning and the
+    Seashells": "Mary Anning"), the place when the title has it, what it is ("Unicorn Throne of Denmark":
+    "Unicorn Throne"), what
+    name_within finds, else its last words ("Roman Self-Healing Concrete":
+    "Self-Healing Concrete")."""
+    from .db import short_title
+
+    whole = " ".join(short_title(topic.get("title") or topic["id"]).split()).replace("’", "'")
+    if len(whole) <= room:
+        return whole
+    place = str((topic.get("location") or {}).get("name") or "")
+    of, _, _ = whole.rpartition(" of ")
+    found = name(topic, room)
+    parts = [
+        whole.partition("'s ")[2],
+        re.split(r", | and | & ", whole)[0] if re.search(r", | and | & ", whole) else "",
+        place if place and place.casefold() in whole.casefold() else "",
+        of if " " in of and of.split()[-1].casefold() not in KINDS_OF_PLACE else "",
+        "" if found.endswith("…") else found,
+    ]
+    words = whole.split()
+    parts += [" ".join(words[k:]) for k in range(1, len(words)) if words[k].casefold() not in SMALL]
+    fits = next((p for p in parts if p and len(p) <= room), "")
+    return fits or words[-1][:room]  # one word longer than a button
+
+
+def make_words(verb: str, topic: dict[str, Any]) -> str:
+    """ "🎬 Make Lycurgus Cup now", within a button's room; without "now" where the name then stands whole."""
+    room = BUTTON_LIMIT - len(f"{verb} ")
+    whole = on_button(topic, room)
+    return f"{verb} {whole} now" if len(whole) + len(" now") <= room else f"{verb} {whole}"
 
 
 # ------------------------------------------------------------------ the queue in two lines
@@ -65,23 +101,29 @@ def summary(db, topics: list[dict[str, Any]], states, holds: dict[str, str], ass
     return [f"{head}, {len(rest)} wait{'s' if len(rest) == 1 else ''}: {said}", night(db, waiting, steps, free)]
 
 
-def look_button(topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> dict[str, str] | None:
-    """The way to the pictures that wait for your look: one topic's own, or the list of those that need you."""
+def yours(topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> list[dict[str, Any]]:
+    """The topics whose pictures wait for your look (none while the sets are counted, none on hold)."""
     from .control import search_steps
-    from .telegram_images import topic_ref
 
     if states is None:
-        return None
+        return []
     rest = [t for t in topics if not states[t["id"]].ready and t["id"] not in holds]
     steps = search_steps(rest, assets_dir)
-    yours = [t for t in rest if steps[t["id"]][0] == topic_intake.YOU]
-    if not yours:
+    return [t for t in rest if steps[t["id"]][0] == topic_intake.YOU]
+
+
+def look_button(topics: list[dict[str, Any]], states, holds: dict[str, str], assets_dir=None) -> dict[str, str] | None:
+    """The way to the pictures that wait for your look: one topic's own, or the list of those that need you."""
+    from .telegram_images import topic_ref
+
+    found = yours(topics, states, holds, assets_dir)
+    if not found:
         return None
-    if len(yours) > 1:
+    if len(found) > 1:
         return {"text": "🖼 Pictures for your look", "callback_data": "cimages:"}
     return {
-        "text": f"🖼 Look at {on_button(yours[0], BUTTON_LIMIT - 10)}",
-        "callback_data": f"v2.pics:{topic_ref(yours[0]['id'])}",
+        "text": f"🖼 See {on_button(found[0], BUTTON_LIMIT - 6)}",
+        "callback_data": f"v2.pics:{topic_ref(found[0]['id'])}",
     }
 
 

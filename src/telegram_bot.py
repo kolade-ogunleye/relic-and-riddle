@@ -2360,6 +2360,7 @@ class TelegramApprovalBot:
                 interrupted = isinstance(e, (requests.ConnectionError, requests.Timeout))
                 if interrupted:   # it may have arrived: the chat may have moved
                     self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
+                    self._drew(method, kwargs.get("data") or kwargs.get("json") or {})
                 if retry_edit and attempt < 2 and interrupted:
                     ambiguous = True
                     for stream, position in streams:
@@ -2373,6 +2374,7 @@ class TelegramApprovalBot:
             try:
                 answer = self._api_answer(method, resp, kwargs, attempt)
                 self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
+                self._drew(method, kwargs.get("data") or kwargs.get("json") or {}, answer)
                 self._navigator_drawn(method, kwargs.get("data") or kwargs.get("json") or {})
                 return answer
             except _Retry:
@@ -2385,6 +2387,7 @@ class TelegramApprovalBot:
                 # a 5xx: it may have been done. A 429 was not, but it is the same error here: one more wait at most
                 if isinstance(e, (TelegramTransient, TelegramEditUncertain)):
                     self._chat_moved(method, kwargs.get("data") or kwargs.get("json") or {})
+                    self._drew(method, kwargs.get("data") or kwargs.get("json") or {})
                 if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
                     raise uncertain(f"{e} (after an interrupted attempt)") from None
                 raise
@@ -2505,6 +2508,53 @@ class TelegramApprovalBot:
                     log.warning("Could not note that the chat moved: %s", e)
         if moved:
             self._chat_moved_at = time.time()
+
+    def _drew(self, method: str, data: dict[str, Any], answer: Any = None) -> None:
+        """Notes when each message was last drawn (_just_moved). An edit that changed nothing moved nothing."""
+        drawn = self.__dict__.setdefault("_drawn_at", {})
+        if method.startswith("editMessage"):
+            mids = [] if isinstance(answer, dict) and answer.get("message_not_modified") else [data.get("message_id")]
+        elif method.startswith("send") and method != "sendChatAction":
+            sent = answer if isinstance(answer, list) else [answer]
+            mids = [m.get("message_id") for m in sent if isinstance(m, dict)]
+        else:
+            return
+        now = time.time()
+        for mid in mids:
+            if str(mid or "").isdecimal():
+                drawn[int(mid)] = now
+        if len(drawn) > 500:
+            for old in [k for k, at in drawn.items() if now - at > 60]:
+                drawn.pop(old, None)
+
+    def _starts(self, data: str) -> bool:
+        """Whether a button starts a run or posts: by its own code, or, on the pinned card, by the action it names."""
+        from . import telegram_ui
+        action, _, rest = data.partition(":")
+        if action == "n":
+            from . import notifications as notes
+            ref, _, verb = rest.partition(":")
+            item = notes.get(self.db, int(ref)) if verb and ref.isdecimal() else None
+            named = (notes.find_action(item, verb) if item else None) or {}
+            action = str(named.get("callback_data", "")).partition(":")[0]
+        return action in telegram_ui.STARTS
+
+    def _just_moved(self, cq: dict[str, Any]) -> bool:
+        """rc93: whether a tap that starts a run or posts came less than START_STILL_SECONDS after its message was
+        drawn, or after a message came or went around it: it was meant for what stood there before. It starts nothing. A
+        time still to come was written before the computer's clock was set back: it says nothing."""
+        from . import telegram_ui
+        from .review_panel import CHAT_MOVED
+        mid = (cq.get("message") or {}).get("message_id")
+        if not mid or not self._starts(str(cq.get("data") or "")):
+            return False
+        try:
+            elsewhere = float(self.db.get_setting(CHAT_MOVED) or 0)   # by a run's own process
+        except (TypeError, ValueError):
+            elsewhere = 0.0
+        moved = (getattr(self, "_drawn_at", {}).get(int(mid), 0.0), elsewhere)
+        since = max((at for at in moved if at <= time.time()), default=0.0)
+        return float(cq.get("_received") or time.time()) - since < telegram_ui.START_STILL_SECONDS
 
     _heard_at: float | None = None
 
@@ -5379,6 +5429,12 @@ class TelegramApprovalBot:
                         # when it comes back (review of 2026-10-25); a decision (first wins) or a screen still does.
                         log.info("Skipping a %s tap made while the bot was offline.", cq["data"].partition(":")[0])
                         self._answer_callback(cq["id"], OFFLINE_TAP)
+                        continue
+                    if self._just_moved(cq):
+                        from .telegram_ui import JUST_MOVED
+                        log.info("A %s tap came right after its page was drawn; nothing was started.",
+                                 cq["data"].partition(":")[0])
+                        self._answer_callback(cq["id"], JUST_MOVED)
                         continue
                     message = cq.get("message") or {}
                     if message.get("message_id"):

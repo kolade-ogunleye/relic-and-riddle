@@ -51,7 +51,7 @@ def _between(view):
 
 
 @pytest.mark.parametrize("preset", MOVES)
-@pytest.mark.parametrize("land", [(0.0, 0.2, 0.15, 0.7), (0.1, 0.3, 0.3, 0.95), (0.8, 0.05, 0.98, 0.5)])
+@pytest.mark.parametrize("land", [(0.0, 0.2, 0.15, 0.7), (0.1, 0.3, 0.3, 0.95), (0.8, 0.0, 0.98, 0.5)])
 def test_the_titles_land_is_whole_in_a_frame_the_map_fills(picture, monkeypatch, preset, land):
     view = _view(picture, _map(land), preset=preset, monkeypatch=monkeypatch)
     assert view["name"] == "California" and view["ground"] is None
@@ -63,6 +63,64 @@ def test_the_titles_land_is_whole_in_a_frame_the_map_fills(picture, monkeypatch,
         tightest = max(tightest, w[3] - w[1])
     assert tightest == pytest.approx(SIZE[1])                 # as tall as the map
     assert view["start"] != view["end"]                       # never a still picture
+
+
+@pytest.fixture
+def sharp(picture, monkeypatch):
+    """The same map from a scan sharper than the screen (two and a half source pixels a frame pixel)."""
+    monkeypatch.setattr(pf, "picture_area", lambda im: (0.0, 0.0, float(im.width), float(im.height)))
+    Image.open(picture).resize((7000, 4550)).save(picture, quality=80)
+    return picture
+
+
+def _shown(land, w, size=(7000, 4550)):
+    k = 1080 / (w[2] - w[0])
+    return [(land[0] * size[0] - w[0]) * k, (land[1] * size[1] - w[1]) * k, (land[2] * size[0] - w[0]) * k,
+            (land[3] * size[1] - w[1]) * k]
+
+
+@pytest.mark.parametrize("preset", ["push", "pull", "drift_left", "rise", "hook"])
+@pytest.mark.parametrize("land", [(0.3, 0.2, 0.42, 0.4), (0.7, 0.6, 0.8, 0.75), (0.05, 0.1, 0.15, 0.45)])
+def test_the_camera_goes_closer_to_a_small_land_on_a_sharp_scan(sharp, monkeypatch, preset, land):
+    view = _view(sharp, _map(land), preset=preset, monkeypatch=monkeypatch)
+    closest = min((view["start"], view["end"]), key=lambda w: w[2] - w[0])
+    assert closest[2] - closest[0] >= 1080 - 1e-6
+    for w in _between(view):
+        x0, y0, x1, y1 = _shown(land, w)
+        assert x0 >= 0 and x1 <= 1080 and y0 >= 0 and y1 <= 1130 + 1e-3      # whole, clear of the captions
+        assert x1 - x0 <= 0.67 * 1080 + 1e-3 and y1 - y0 <= 0.7 * 1130 + 1e-3
+    x0, y0, x1, y1 = _shown(land, closest)
+    assert x1 - x0 >= 0.5 * 1080 or y1 - y0 >= 0.6 * 1130 or closest[3] - closest[1] == pytest.approx(0.3 * 4550)
+
+
+def test_a_land_at_the_foot_of_a_map_stands_as_high_as_it_can(sharp, monkeypatch):
+    land = (0.7, 0.8, 0.8, 0.95)
+    close = _view(sharp, _map(land), monkeypatch=monkeypatch)
+    tall = parallax.today_ends(*parallax._today(sharp, "push")[2:])
+    assert _shown(land, close["end"])[1] < _shown(land, tall[0])[1] and pf._share(
+        [v * s for v, s in zip(land, (7000, 4550) * 2, strict=True)], close["end"]) > 0.999
+
+
+def test_a_land_cut_by_the_edge_or_wider_than_the_frame_keeps_its_surroundings(sharp, monkeypatch):
+    for land in ((0.0, 0.3, 0.1, 0.5), (0.4, 0.85, 0.5, 1.0), (0.1, 0.4, 0.8, 0.5)):
+        view = _view(sharp, _map(land), monkeypatch=monkeypatch, preset="drift_right")
+        assert max(w[3] - w[1] for w in _between(view)) == pytest.approx(4550)
+
+
+def test_no_push_takes_a_soft_scan_below_one_source_pixel(picture, monkeypatch):
+    for preset in MOVES:
+        view = _view(picture, _map((0.4, 0.3, 0.5, 0.6)), preset=preset, monkeypatch=monkeypatch)
+        assert min(w[2] - w[0] for w in _between(view)) >= 1080 - 1e-6
+
+
+def test_two_shots_in_a_row_over_one_map_are_two_windows(sharp, tmp_path, monkeypatch):
+    from src.lineage import sidecar
+    monkeypatch.setattr(pf, "of", lambda path, ask=True, title="": _map((0.3, 0.2, 0.42, 0.4)))
+    out = parallax.render_scenes([sharp, sharp], [0.1, 0.1], tmp_path / "px", 0.0, exempt_indices=[1],
+                                 lines=["One.", "Two."], title=TITLE)
+    one, two = (json.loads(sidecar(c).read_text(encoding="utf-8"))["settings"]["view"] for c in out)
+    assert pc.iou(one["end"], two["start"]) <= parallax.SAME_WINDOW
+    assert two["holds"] == "California"                       # the land again, in the tall window
 
 
 def test_the_line_comes_before_the_title_and_the_title_before_the_telling_part():
@@ -99,7 +157,7 @@ def test_an_ornament_is_left_whole_where_another_window_shows_the_land_as_well(p
 
 
 def test_the_sheets_margins_stay_out_but_never_for_a_closer_look_than_todays(picture, monkeypatch):
-    sheet = _view(picture, _map((0.2, 0.3, 0.3, 0.6), drawing=(0.05, 0.05, 0.95, 0.93)), monkeypatch=monkeypatch)
+    sheet = _view(picture, _map((0.2, 0.15, 0.3, 0.3), drawing=(0.05, 0.05, 0.95, 0.93)), monkeypatch=monkeypatch)
     assert sheet["start"][1] >= 0.05 * SIZE[1] - 1e-6 and sheet["start"][3] <= 0.93 * SIZE[1] + 1e-6
     strip = _view(picture, _map((0.2, 0.45, 0.3, 0.5), drawing=(0.05, 0.4, 0.95, 0.55)), monkeypatch=monkeypatch)
     rest = parallax._today(picture, "push")[2]

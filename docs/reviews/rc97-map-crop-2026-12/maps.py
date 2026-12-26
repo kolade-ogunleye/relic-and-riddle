@@ -39,7 +39,7 @@ MAPS = {
                                    [row("lake", 55, 12, 80, 35)], [
         row(ROSE, 29, 75, 39, 93), row("column", 69, 26, 73, 44), row("fort", 54, 67, 60, 77)])),
     "isles": (F, "01", answer(row("Flannan Isles", 60, 38, 82, 77), (3, 2, 96.5, 95.5),
-                              [row("western isles", 16, 46, 28, 58)],
+                              [row("western isles", 16, 46, 28, 58), row("Eilean Mor", 61, 38, 72, 47)],
                               [row("title", 37, 4, 54, 25), row("inset", 71, 2, 96.5, 30), row("inset", 3, 2, 20, 27),
                                row("compass rose", 33, 39, 54, 68), row("table", 78, 92, 96, 95.5)])),
     "survey": (F, "02", answer(row("Eilean Mor", 63, 5, 82, 20), (0, 2, 100, 97), [row("western isles", 8, 20, 22, 37)],
@@ -50,7 +50,10 @@ MAPS = {
 SHOTS = [("venice", "", "drift_right"), ("alexandria", "", "drift_right"), ("europe", "", "drift_left"),
          ("europe", "Sailors charted Britain first.", "push"), ("world", "", "rise"),
          ("world", "A great southern land closed the ocean.", "drift_right"), ("isles", "", "push"),
-         ("siberia", "Trees fell as far as Baikal.", "pull")]
+         ("siberia", "Trees fell as far as Baikal.", "pull"),
+         # small lands on sharp scans: the camera goes closer
+         ("isles", "The light stood on Eilean Mor.", "push"), ("survey", "", "drift_left"),
+         ("world", "Africa was drawn well.", "pull"), ("venice", "A ship lies in the lagoon.", "push")]
 TITLE = "The map that got it wrong"
 SIZE = (180, 320)
 
@@ -58,7 +61,7 @@ SIZE = (180, 320)
 def main(root, out):
     known = {}
     pf.of = lambda path, ask=True, title="": known.get(Path(path))
-    sheet = Image.new("RGB", (4 * (4 * SIZE[0] + 30), 2 * (SIZE[1] + 34)), (28, 28, 28))
+    sheet = Image.new("RGB", (4 * (4 * SIZE[0] + 30), -(-len(SHOTS) // 4) * (SIZE[1] + 34)), (28, 28, 28))
     draw = ImageDraw.Draw(sheet)
     for k, (name, line, preset) in enumerate(SHOTS):
         folder, number, told = MAPS[name]
@@ -75,16 +78,20 @@ def main(root, out):
                       "after: " + view["name"] if view else "before: the middle", fill=(150, 255, 160) if n else (255, 170, 140))
             for e, window in enumerate(ends):
                 shot = Image.fromarray(rgb).crop(tuple(round(v) for v in window)).resize(SIZE, Image.LANCZOS)
+                ImageDraw.Draw(shot).line((0, SIZE[1] * 1130 / 1920, SIZE[0], SIZE[1] * 1130 / 1920), fill=(255, 220, 0))
                 sheet.paste(shot, (x + 4 + n * (2 * SIZE[0] + 10) + e * (SIZE[0] + 2), y + 30))
             if view:
                 w, h = rgb.shape[1], rgb.shape[0]
                 part = [v * s for v, s in zip(next(p["box"] for p in told["parts"] + told["ornaments"]
                                                    if p["name"] == view["name"]), (w, h, w, h), strict=True)]
                 along = (ends[1][0] - ends[0][0]) / (ends[0][2] - ends[0][0])
+                foot = max((part[3] - e[1]) / (e[3] - e[1]) for e in ends)
+                fill = max((part[2] - part[0]) / (e[2] - e[0]) for e in ends)
                 print(f"{name:11}{preset:12}{view['name']:16} width {(ends[0][2] - ends[0][0]) / w:.2f} of the sheet, "
                       f"land shown {pf._share(part, ends[0]):.2f} -> {pf._share(part, ends[1]):.2f}, "
                       f"ornaments cut {view['cuts']}, travel {along:+.2f}, "
-                      f"source px a frame px {min(e[2] - e[0] for e in ends) / 1080:.2f}")
+                      f"source px a frame px {min(e[2] - e[0] for e in ends) / 1080:.2f}, "
+                      f"land {fill:.2f} of the frame wide, {'UNDER' if foot > 1130 / 1920 else 'above'} the captions")
     sheet.save(out, quality=85)
 
 

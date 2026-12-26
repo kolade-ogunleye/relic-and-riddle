@@ -235,7 +235,8 @@ def says_map(path: Path) -> bool:
     from .own_lettering import kinds
     from .scene_planner import _photo_entry
     entry = _photo_entry(Path(path)) or {}
-    review = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    review = entry.get("vision_review")
+    review = review if isinstance(review, dict) else {}
     return "map" in kinds(" ".join(str(x or "") for x in (entry.get("title"), entry.get("description"),
                                                          review.get("reason"))))
 
@@ -700,17 +701,25 @@ def plan(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], zoom
 MAP_TRAVEL = 0.45       # of the window's width the camera goes along a wider land, at most: slow even in a short shot
 MAP_DRIFT = 0.05        # ... and along a map it neither pushes into nor travels over: never a still picture
 MAP_SPOTS = 40
+MAP_FILLS = (0.56, 0.6, 0.64, 0.67)   # of the frame's width a land takes at the closest: the first clear of captions
+MAP_TALL = 0.7          # ... and at most this of the height above the captions
+MAP_CONTEXT = 0.3       # of the map's height a window keeps at least: enough round a small land to see what it is
+MAP_EDGE = 0.015        # of the map's side: a land this near its edge is cut off by it, and is not gone closer to
 
 
 def plan_map(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], zoom: tuple[float, float],
              pan: tuple[float, float], wanted: list[dict[str, Any]], ornaments: Iterable[Sequence[float]] = (),
-             drawing: Sequence[float] | None = None) -> dict[str, Any] | None:
+             drawing: Sequence[float] | None = None, foot: float | None = None, closer: bool = True
+             ) -> dict[str, Any] | None:
     """The camera's first and last window over a map (source px), as plan gives them: always filling the frame, as
     tall as the map itself (`drawing`, px: inside the sheet's margins), on the first of `wanted` (map_holds). A land
     that fits is whole all along; of a land wider than the window the camera goes along as much as MAP_TRAVEL allows.
     Place names may be cut at the edge, as when a camera moves over a map; of the positions that show the land equally
-    well, the one that cuts the fewest `ornaments` (fractions) is taken, then the most central. Never closer than
-    today's own move comes, or than one source pixel a frame pixel. None when there is nothing to show."""
+    well, the one that cuts the fewest `ornaments` (fractions) is taken, then the most central. Where the scan is
+    sharper than the screen the camera goes closer, until the land fills over half the frame (MAP_FILLS, MAP_TALL),
+    whole and clear of the captions; not to a land the map's edge cuts off or one wider than the frame, which only its
+    surroundings explain. `foot`: how far down the sheet reaches; `closer` False keeps to the tall window. Else never
+    closer than today's own move comes, or than one source pixel a frame pixel. None when there is nothing to show."""
     if not wanted:
         return None
     W, H = src
@@ -752,9 +761,40 @@ def plan_map(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], 
         return min(tried, key=lambda t: (cuts(t[1]), t[0]))[1]
     held = [min(b[2], x1) - max(b[0], x0), min(b[3], y1) - max(b[1], y0)]
     ends = None
-    if held[0] <= cover * (1 - 2 * EDGE):
+    above = _above_captions(out)                      # of the frame's height
+    rise = 0.5 - _free_middle(out)                    # the land's middle stands this much over the frame's
+    entire = (b[0] > x0 + MAP_EDGE * (x1 - x0) and b[2] < x1 - MAP_EDGE * (x1 - x0)
+              and b[1] > y0 + MAP_EDGE * (y1 - y0) and b[3] < y1 - MAP_EDGE * (y1 - y0))
+
+    def close(fill: float, low: float, clear: float) -> list[Box] | None:
+        """The windows at which the land takes `fill` of the frame's width at the closest, none reaching under `low`,
+        its foot at most `clear` down the frame."""
+        near = max(held[0] / fill, held[1] / (MAP_TALL * above) * ow / oh, float(ow), MAP_CONTEXT * (y1 - y0) * ow / oh)
+        if near >= cover / max(zoom):
+            return None
+        widths = [near * max(zoom) / z for z in zoom]
+        slide = pan[0] / cover * near
+        room = max(0.0, (near * (1 - 2 * EDGE) - held[0]) / 4 - abs(slide) / 2)
+        tried = []
+        for k in range(MAP_SPOTS + 1):
+            off = room * (2 * k / MAP_SPOTS - 1)
+            two = []
+            for e, w in enumerate(widths):
+                h = w * oh / ow
+                left = min(max(x0, middle[0] + off + (e - 0.5) * slide - w / 2), x1 - w)
+                top = min(max(y0, middle[1] + rise * h - h / 2), low - h)
+                two.append((left, top, left + w, top + h))
+            if all(_share(b, t) > 1 - 1e-6 and (b[3] - t[1]) / (t[3] - t[1]) <= clear for t in two):
+                tried.append((abs(off), two))
+        return best(tried) if tried else None
+    if closer and entire and held[0] <= cover * (1 - 2 * EDGE):
+        lows = dict.fromkeys((y1, max(y1, min(foot or y1, float(H)))))       # the sheet's margin only for the captions
+        ends = next((got for low in lows for fill in MAP_FILLS if (got := close(fill, low, above))), None)
+        # a land at the very foot of a map cannot stand clear of the captions: as near to that as there is
+        ends = ends or close(MAP_FILLS[-1], max(lows), 1.0)
+    if ends is None and held[0] <= cover * (1 - 2 * EDGE):
         for calm in CALM:
-            widths = [max(least, cover / (1 + (z - 1) * calm)) for z in zoom]
+            widths = [max(least, min(cover, float(ow)), cover / (1 + (z - 1) * calm)) for z in zoom]
             if held[0] > min(widths) * (1 - 2 * EDGE) or (calm and held[1] > min(widths) * oh / ow * (1 - 2 * EDGE)):
                 continue
             slide = pan[0] * calm
@@ -787,6 +827,18 @@ def plan_map(src: tuple[int, int], out: tuple[int, int], rest: Sequence[float], 
             "ground": None}
 
 
+def _above_captions(out: tuple[int, int]) -> float:
+    """The share of the frame's height above the captions."""
+    from .safe_zones import caption_band_top
+    return caption_band_top(*out) / out[1]
+
+
+def _free_middle(out: tuple[int, int]) -> float:
+    """Where the middle of the free area stands, of the frame's height."""
+    area = free_areas(out)[0]
+    return (area[1] + area[3]) / 2 / out[1]
+
+
 def on_ground(clip: Path) -> bool:
     """Whether a camera clip shows its photograph as a band on the plain ground (plan's "ground"), by its record."""
     from .lineage import sidecar
@@ -812,7 +864,7 @@ def crop_windows(focus: dict[str, Any] | None, size: tuple[int, int], out: tuple
     aspect = out[0] / out[1]
     area = free_areas(out)[0]
     out_boxes: list[Box] = []
-    found = map_holds(focus, line) if (focus or {}).get("map") else holds(focus, line)
+    found = map_holds(focus, line) if focus and focus.get("map") else holds(focus, line)
     wanted = [h for h in found if h["kind"] != "telling"]
     first = len(wanted)
     if others:

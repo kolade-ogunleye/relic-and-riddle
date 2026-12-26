@@ -6429,6 +6429,8 @@ class TelegramApprovalBot:
             self.command_answered()
             from .telegram_commands import ALIASES, menu, normalise_command
             public = {entry["command"] for entry in menu()} | set(ALIASES)
+            if command == "review":   # only typed: to the handler, "review" is a topic's pictures (/photos N review)
+                command = "reviews"
             if command not in public:
                 self._settle_command(self._typed_id, command, args, "refused", known=False)
                 self.answer_typed(f"🤔 I don't know <code>/{html.escape(command[:40])}</code>. Nothing was done. Help "

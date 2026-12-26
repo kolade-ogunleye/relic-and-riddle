@@ -12464,6 +12464,9 @@ def main(argv=None) -> int:
             # QF-115: built again by the same builder once the photo sets it had not counted yet are counted
             bot.startup_card = startup_card
             when_pools_counted(getattr(bot, "pools_counted", None))
+            from src import ideas
+            threading.Thread(target=ideas.compare_once, args=(coordinator.db,), name="ideas-compared",
+                             daemon=True).start()
             # A daemon restarted after its beat time (17 Dec: down 09:31-16:58 UTC over the 08:00 beat) was said
             # "overdue, the daemon may not be running" by its own dashboard until the next day's beat. Once it has
             # stayed up DAEMON_UP_AFTER, its start is kept under its own key (control.record_daemon_up): the overdue

@@ -87,22 +87,25 @@ def set_allowed(db: Any, most: str) -> None:
         _change(db, allowed=2)
 
 
-def ready_topics(db: Any) -> tuple[int, int]:
+def ready_topics(db: Any, known: dict[str, Any] | None = None) -> tuple[int, int]:
     """(the topics ready to be made, those whose record could not be read): what two a day and Keep the queue full
     (idea_pool.fill) both count. The stock: a topic that only waits for a clear day between two sensitive ones is in it
     (spaced_topics), one whose review, stopped run or editorial hold keeps it is not. Home and Queue count
-    what can be made now."""
+    what can be made now. `known`: the topics' states, when a page has them already (control.intakes); without it each
+    set is read again, as a decision of the night needs it."""
     from .topic_intake import UNREADABLE, state as intake
     holds = db.topic_holds(lasting=True)
-    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and t["id"] not in holds]
+    kinds = [(known or {}).get(t["id"]) or intake(t) for t in db.list_all_topics()
+             if t.get("status") == "queued" and t["id"] not in holds]
     return sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
 
 
-def spaced_topics(db: Any) -> int:
+def spaced_topics(db: Any, known: dict[str, Any] | None = None) -> int:
     """How many of ready_topics only wait for a clear day, so that the pages say why their number is smaller."""
     from .topic_intake import state as intake
     waits = set(db.topic_holds()) - set(db.topic_holds(lasting=True))
-    return sum(intake(t).ready for t in db.list_all_topics() if t["id"] in waits and t.get("status") == "queued")
+    return sum(((known or {}).get(t["id"]) or intake(t)).ready for t in db.list_all_topics()
+               if t["id"] in waits and t.get("status") == "queued")
 
 
 def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:

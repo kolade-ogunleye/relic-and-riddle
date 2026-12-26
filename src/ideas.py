@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
-from . import config
+from . import config, topic_intake
 from .config import TOPICS_DIR
 
 log = logging.getLogger(__name__)
@@ -90,11 +90,16 @@ def bank_topics() -> list[dict[str, Any]]:
     return read_bank(topic_proposer.BANK).get("topics", [])
 
 
-@lru_cache(maxsize=4)
-def _known(titles: tuple[str, ...], ideas: tuple[str, ...]) -> frozenset[str]:
+@lru_cache(maxsize=2048)
+def _repeating(title: str, ideas: tuple[str, ...]) -> frozenset[str]:
+    """Those of `ideas` that repeat this title. Kept for each title, so one new topic costs one comparison with the
+    catalogue, not all of them again (rc97)."""
     from .topic_proposer import near_duplicate
-    have = list(titles)
-    return frozenset(title for title in ideas if near_duplicate(title, have))
+    return frozenset(i for i in ideas if near_duplicate(i, [title]))
+
+
+def _known(titles: tuple[str, ...], ideas: tuple[str, ...]) -> frozenset[str]:
+    return frozenset().union(*(_repeating(title, ideas) for title in dict.fromkeys(titles)))
 
 
 def left(db: Any, field: str = ALL) -> list[dict[str, Any]]:
@@ -122,11 +127,40 @@ def _twins(titles: tuple[str, ...]) -> dict[str, frozenset[str]]:
     return {title: frozenset(others) for title, others in found.items()}
 
 
+def _pairs(titles: set[str]) -> dict[str, frozenset[str]]:
+    """_twins of these titles: the catalogue's are kept as a whole, whichever of them are left (rc97: each idea taken
+    out had all pairs compared again); the few of a search are compared here."""
+    from .topic_proposer import near_duplicate
+    shipped = tuple(sorted({i["title"] for i in catalogue() if i["state"] != "dropped"}))
+    pairs, more = dict(_twins(shipped)), titles - set(shipped)
+    for title in more:
+        for other in _twins_of(title, shipped) | {o for o in more if o != title and near_duplicate(
+                min(title, o), [max(title, o)])}:
+            pairs[title] = pairs.get(title, frozenset()) | {other}
+            pairs[other] = pairs.get(other, frozenset()) | {title}
+    return pairs
+
+
+@lru_cache(maxsize=1024)
+def _twins_of(title: str, others: tuple[str, ...]) -> frozenset[str]:
+    from .topic_proposer import near_duplicate
+    return frozenset(o for o in others if near_duplicate(min(title, o), [max(title, o)]))
+
+
+def compare_once(db: Any) -> None:
+    """At the bot's start, beside everything else: the titles are compared, so the first Ideas page does not wait."""
+    from . import idea_pool
+    try:
+        idea_pool.left_to_check(db)
+    except Exception as e:  # noqa: BLE001 - the page then compares them itself
+        log.debug("The ideas' titles were not compared at the start: %s", e)
+
+
 def without_twins(ideas: list[dict[str, Any]], others: list[tuple[str, float]]) -> list[dict[str, Any]]:
     """`ideas`, best first, without one that repeats a better one before it, or one of `others` (title, score negated:
     the smaller the better) that is as good. It comes back by itself once the other is gone."""
     from .topic_proposer import near_duplicate
-    pairs = _twins(tuple(sorted({i["title"] for i in ideas})))
+    pairs = _pairs({i["title"] for i in ideas})
     out: list[dict[str, Any]] = []
     kept: set[str] = set()
     for i in ideas:
@@ -147,17 +181,28 @@ def ranked(ideas: list[dict[str, Any]], share: Counter[str]) -> list[dict[str, A
     def region(i: dict[str, Any]) -> str:
         return str(i.get("region") or i.get("region_group") or "")
 
-    def worth(i: dict[str, Any], last: list[dict[str, Any]]) -> float:
-        repeats = sum((x.get("field") == i.get("field")) + (region(x) == region(i)) for x in last)
-        return float(i.get("score", UNSCORED) - REGION_WEIGHT * share[region(i)] / total - REPEAT_WEIGHT * repeats
-                     - (1000 if i.get("sensitive") or i.get("sensitivity") else 0))
+    # Ideas of one field, one region and one worth stand in one line: only its first can be next, so the next is looked
+    # for among some hundred lines' firsts, not among all ideas each time (rc97)
+    lines: dict[tuple[Any, ...], list[tuple[int, int, dict[str, Any]]]] = {}
+    for n, i in enumerate(sorted(ideas, key=lambda i: str(i["title"]))):
+        worth = i.get("score", UNSCORED) - REGION_WEIGHT * share[region(i)] / total
+        lines.setdefault((i.get("field"), region(i), worth, 1000 if i.get("sensitive") or i.get("sensitivity") else 0),
+                         []).append((-i.get("photos", 0), n, i))
+    for line in lines.values():
+        line.sort(key=lambda row: row[:2], reverse=True)   # its first at the end
     out: list[dict[str, Any]] = []
-    rest = sorted(ideas, key=lambda i: str(i["title"]))
-    while rest:
-        last = out[-3:]
-        best = max(rest, key=lambda i: (worth(i, last), i.get("photos", 0)))
-        rest.remove(best)
-        out.append(best)
+    while lines:
+        last = [(x.get("field"), region(x)) for x in out[-3:]]
+
+        def place(key: tuple[Any, ...], last: list[tuple[Any, str]] = last) -> tuple[float, int, int]:
+            field, place_, worth, care = key
+            repeats = sum((f == field) + (r == place_) for f, r in last)
+            photos, n, _ = lines[key][-1]
+            return float(worth - REPEAT_WEIGHT * repeats - care), -photos, -n
+        best = max(lines, key=place)
+        out.append(lines[best].pop()[2])
+        if not lines[best]:
+            del lines[best]
     return out
 
 
@@ -207,6 +252,12 @@ def _running(db: Any) -> str | None:
     return running_job(db, RESOURCE)
 
 
+def _topic_states(db: Any) -> dict[str, Any] | None:
+    """The queued topics' states as Home and Queue keep them counted (control.intakes); None while they are counted."""
+    from .control import count_wait, intakes
+    return intakes(db, [t for t in db.list_all_topics() if t.get("status") == "queued"], wait=count_wait())
+
+
 def _joined(*blocks: str) -> str:
     return "\n\n".join(b for b in blocks if b)
 
@@ -225,14 +276,17 @@ def _undo_rows(db: Any) -> list[list[dict[str, str]]]:
 
 
 # ------------------------------------------------------------------ the page
+@topic_intake.one_look()
 def home(db: Any, said: str = "") -> Screen:
     from . import cadence, idea_pool
+    from .control import COUNTING_POOLS
     found = idea_pool.passing(db)
     ready = idea_pool.ready(db, found=found)
     out = len(found) - len(ready)
     decisions, short = len(idea_pool.undecided(db)), idea_pool.short_ones(db)
     begun = sum(not idea_pool.resting(w) for w in idea_pool.proving(db).values())
-    stock, weeks = idea_pool.left_to_check(db), idea_pool.weeks_left(db)
+    stock = idea_pool.left_to_check(db)
+    weeks = idea_pool.weeks_left(db, stock)
     on, started, n = idea_pool.auto(db), _running(db), len(ready)
     lines = [f"<b>{_count(n, 'idea', 'ideas')} passed every check</b>" if n else
              "<b>No idea has passed every check yet</b>"]
@@ -251,9 +305,11 @@ def home(db: Any, said: str = "") -> Screen:
         facts.append(f"♻️ {_count(again, 'idea that passed needs', 'ideas that passed need')} another check")
     if short:
         facts.append(f"⏱ {_count(short, 'waits', 'wait')} for the short Reel: 4 or 5 proven facts")
-    have, want = cadence.ready_topics(db)[0], idea_pool.wanted_ready(db)
-    apart = cadence.spaced_topics(db)   # Home and Queue count what can be made now; the stock has these too
-    facts.append(f"📋 {_count(have - apart, 'topic is', 'topics are')} ready in the queue"
+    want, known = idea_pool.wanted_ready(db), _topic_states(db)
+    # Home and Queue count what can be made now; the stock has those that wait for a clear day too
+    apart = 0 if known is None else cadence.spaced_topics(db, known)
+    facts.append(f"📋 The queue's topics: {COUNTING_POOLS}" if known is None else
+                 f"📋 {_count(cadence.ready_topics(db, known)[0] - apart, 'topic is', 'topics are')} ready in the queue"
                  + (f", {_count(apart, 'more waits', 'more wait')} for a clear day between sensitive ones"
                     if apart else ""))
     if on:

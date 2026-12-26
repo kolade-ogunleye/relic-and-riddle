@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,6 +45,21 @@ FILL_SEARCHES, FILL_REVIEWS, FILL_SHEETS = 8, 4, 5
 SHEET_SECONDS = 10 * 60   # a waiting topic's sheet starts only if this fits before the daily run
 ANNIVERSARY_DAYS = 30   # a topic whose own anniversary, or planned day, is this near is looked for first
 SEARCH_AGAIN_DAYS = 30   # a complete search that left a topic short is not made again before
+
+
+# rc97: while one page is drawn, each set's record is looked at once (a Queue page asked for its time 830 times)
+ONE_LOOK: ContextVar[dict[str, tuple[str, float]] | None] = ContextVar("one_look_at_each_set", default=None)
+
+
+@contextmanager
+def one_look() -> Iterator[None]:
+    """For the drawing of one page, after what the tap changed was written: never around a change."""
+    token = ONE_LOOK.set({}) if ONE_LOOK.get() is None else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            ONE_LOOK.reset(token)
 
 
 @dataclass(frozen=True)

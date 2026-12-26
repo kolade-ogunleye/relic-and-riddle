@@ -1048,13 +1048,14 @@ def left_to_check(db: Any) -> int:
     return sum(not i.get("sensitive") for i in candidates(db))
 
 
-def weeks_left(db: Any) -> int:
-    """How many weeks the stock lasts, from the share of ideas that pass and the Reels a day."""
+def weeks_left(db: Any, stock: int | None = None) -> int:
+    """How many weeks the stock lasts, from the share of ideas that pass and the Reels a day. `stock`: left_to_check,
+    when already counted."""
     from . import cadence
     months = _kept(db, COST_KEY, {}).values()
     judged, passed = (sum(m.get(k, 0) for m in months) for k in ("judged", "passed"))
     rate = passed / judged if judged >= RATE_FROM else PASS_RATE
-    return int(left_to_check(db) * rate / (7 * (2 if cadence.two(db) else 1)))
+    return int((left_to_check(db) if stock is None else stock) * rate / (7 * (2 if cadence.two(db) else 1)))
 
 
 def search(db: Any, field: str = "", n: int = 3, clock: Clock | None = None, by_itself: bool = False) -> list[Any]:

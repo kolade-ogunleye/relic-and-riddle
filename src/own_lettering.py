@@ -66,7 +66,8 @@ def own(entry: dict[str, Any] | None, subject: str) -> str:
     """What the picture of a record is (KINDS' name) when it is such an object and `subject` (what the documentary, the
     search or the line is about) speaks of one of that kind; "" otherwise."""
     entry = entry or {}
-    review = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    said = entry.get("vision_review")
+    review: dict[str, Any] = said if isinstance(said, dict) else {}
     shown = kinds(" ".join(str(x or "") for x in (entry.get("title"), entry.get("description"), review.get("reason"))))
     both = shown & kinds(subject)
     return next((name for kind, (name, _words) in KINDS.items() if kind in both), "")

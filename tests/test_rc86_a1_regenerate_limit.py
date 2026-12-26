@@ -160,7 +160,7 @@ def _clean_bot(db, monkeypatch):
 
 @pytest.mark.parametrize("topic_status, then", [
     (None, "Render the topic again from the queue for a fresh start."),
-    ("rejected", "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start.")],
+    ("rejected", "Its topic is set aside: restore it from the queue's “Set aside” list for a fresh start.")],
     ids=["after-a-decision", "make-again-on-a-rejected-run"])
 def test_the_worker_s_refusal_is_a_needs_you_item_that_rings(db, monkeypatch, topic_status, then):
     """`run --regenerate-from` at the limit (launched after a decision, by Make again on a rejected run and by Make
@@ -220,7 +220,7 @@ def test_a_cycle_at_the_limit_tells_the_operator_that_its_topic_was_set_aside(db
     assert kw["section"] == "needs" and kw["group"] == "needs" and kw["run"] == "run_01_topic_1"
     assert kw["actions"] == [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
     assert "Regeneration limit reached" in text
-    assert "Its topic is set aside: restore it from the queue's “Can be restored” list" in text   # the screen's title
+    assert "Its topic is set aside: restore it from the queue's “Set aside” list" in text   # the screen's title
 
 
 def test_one_limit_is_read_by_the_review_and_by_the_makers():

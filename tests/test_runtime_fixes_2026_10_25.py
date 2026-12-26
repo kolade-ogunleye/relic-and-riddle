@@ -14,7 +14,7 @@ def _coordinator(db, bot, **extra):
     me = SimpleNamespace(db=db, telegram_bot=bot, _approval_window=lambda: 60,
                          REVIEW_ACTED_PREFIX=main.PipelineCoordinator.REVIEW_ACTED_PREFIX, **extra)
     me._decide_review = lambda run_id, act, **k: main.PipelineCoordinator._decide_review(me, run_id, act, **k)
-    me._schedule_run = lambda run_id, now=None: main.PipelineCoordinator._schedule_run(me, run_id, now)
+    me._schedule_run = lambda *a: main.PipelineCoordinator._schedule_run(me, *a)
     me._refused_for_good = main.PipelineCoordinator._refused_for_good
     return me
 

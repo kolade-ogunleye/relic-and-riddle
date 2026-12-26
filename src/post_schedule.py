@@ -159,14 +159,15 @@ def carousel_platforms(day: date | str) -> tuple[str, ...]:
     the settings each time: a booking keeps no platform of its own, so a change of the setting (a restart) applies
     to every carousel still waiting, and nothing is booked again or moved. A day's second carousel (second_of_day)
     goes to Instagram alone."""
-    second = isinstance(day, InstagramSlot)
+    if isinstance(day, InstagramSlot):
+        return ("instagram",)
     if isinstance(day, datetime):
         day = day.astimezone(tz()).date()
     name = day if isinstance(day, str) else WEEKDAYS[day.weekday()]
     if name not in config.CAROUSEL_DAYS:
         return ()
     facebook = config.FACEBOOK_CAROUSEL_DAYS
-    if (facebook is None or name in facebook) and not second:
+    if facebook is None or name in facebook:
         return CAROUSEL_PLATFORMS
     return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")
 
@@ -229,7 +230,7 @@ def booking_time(value: object) -> Optional[datetime]:
     return moment
 
 
-UNREADABLE_BOOKING = ("This Reel's booked time is unreadable, so it is held: fix it on Posting with Next free slot "
+UNREADABLE_BOOKING = ("This Reel's booked time is unreadable, so it is held: fix it on Posting with Change time "
                       "or Cancel booking")
 
 
@@ -260,11 +261,35 @@ def unreadable_note(posts: Iterable[dict[str, Any]]) -> str:
             f"{'is' if count == 1 else 'are'} held: fix {'it' if count == 1 else 'them'} on Posting")
 
 
+OWN_TIME = "own_time"   # a booking's detail: the time the operator chose for it (src/own_time.py)
+FOLLOW = timedelta(minutes=30)   # a carousel at an own time goes out at least this long after its Reel
+AGAINST_RULE = "against_clear_day"   # beside it: chosen although a sensitive topic is too close (a carousel's alone)
+
+
+def own_at(post: dict[str, Any]) -> datetime | None:
+    """The operator's own time of this booking while it still is its time: whatever moves the booking later changes
+    due_at alone, and it is an ordinary booking again."""
+    due = post.get("due_at")
+    return _parse(due) if due and (post.get("detail") or {}).get(OWN_TIME) == due else None
+
+
+def own_slot(post: dict[str, Any], reel_at: datetime, posted: bool, now: datetime,
+             grace: timedelta) -> datetime | None:
+    """When a carousel at its own time goes out: then, or FOLLOW after a late Reel. None once that is more than
+    `grace` after its time, or has passed by as much: the carousel plan gives it a slot again."""
+    at = own_at(post)
+    if not at:
+        return None
+    slot = max(at, (reel_at if posted else max(reel_at, now)) + FOLLOW)
+    return slot if slot <= at + grace and now < slot + grace else None
+
+
 def booked_reel_days(posts: Iterable[dict[str, Any]]) -> set:
     """The audience's days of the booked Reels among `posts` whose time can be read. A Reel whose time cannot be read
-    holds no day: it never posts while unreadable (main._post_one_due holds it), and each way back (Next free slot,
+    holds no day: it never posts while unreadable (main._post_one_due holds it), and each way back (Change time,
     Cancel) places it against these days, so other Reels book normally beside it (TG-G4 integration Q3; the lander's
-    ruling replacing S1-5's hold on every booking). unreadable_reels names them."""
+    ruling replacing S1-5's hold on every booking). unreadable_reels names them. A Reel at the operator's own time is
+    extra: it holds its day only when it is within APART of the day's slot."""
     days = set()
     for p in posts:
         if p.get("kind") != "reel":
@@ -274,7 +299,9 @@ def booked_reel_days(posts: Iterable[dict[str, Any]]) -> set:
         except ValueError:
             continue
         if moment is not None:
-            days.add(moment.astimezone(tz()).date())
+            day = moment.astimezone(tz()).date()
+            if own_at(p) is None or abs(moment - reel_time(day)) < APART:
+                days.add(day)
     return days
 
 

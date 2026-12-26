@@ -710,7 +710,8 @@ def test_a_used_fonts_entry_repointed_to_another_fonts_licence_blocks(font_run):
 def test_a_held_booking_moved_past_its_slot_says_why_once(two_bookings):
     c, slot = two_bookings
     c.publish_run = lambda rid, **k: (_ for _ in ()).throw(
-        fe.RecheckUnavailable("the checkers gave no verdict 6 times; tap Post now to try once more"))
+        fe.RecheckUnavailable("the checkers gave no verdict 6 times; choose Instantly among its times on Posting "
+                              "to try once more"))
     c.post_due(now=slot + timedelta(minutes=1))              # held: one alert per booking
     held = len(c.alerts)
     for day in range(4):                                      # each day it misses its slot again

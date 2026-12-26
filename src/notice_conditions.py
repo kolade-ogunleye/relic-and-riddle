@@ -125,6 +125,7 @@ def _accounts(db) -> list[dict[str, Any]]:
     if problems:
         out.append({"key": PREFIX + "accounts", "section": notes.NEEDS, "emoji": "⚠️", "title": "Publishing accounts",
                     "subject": "", "body": "\n".join(f"• {e(p)}" for p in problems), "count": len(problems),
+                    "matter": sorted(str(p) for p in problems),
                     "actions": [{"text": "🔗 Accounts", "callback_data": "caccounts:"}]})
     return out
 

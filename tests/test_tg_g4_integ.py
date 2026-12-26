@@ -109,7 +109,7 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
     seen += switches
     _tap_now(bot, handle, wire, switches[1])
     assert len(load_credits(folder)["images"]) == PHOTOS - 1
-    page = _tap_now(bot, handle, wire, switches[1])          # the same button puts it back
+    page = _tap_now(bot, handle, wire, switches[1].removesuffix(":off") + ":on")   # the button that stands there now
     assert len(load_credits(folder)["images"]) == PHOTOS
     _tap_now(bot, handle, wire, next(c for c in page if c.startswith("v2.use:")))
     assert load_credits(folder)["reviewed"] is True        # the set shown, never another row
@@ -221,7 +221,7 @@ def _days(db, exclude=None):
 
 
 @pytest.mark.parametrize("due", DAMAGED_TIMES)
-def test_n2_next_free_slot_repairs_an_unreadable_booking_through_the_posting_screen(db, tmp_path, monkeypatch, due):
+def test_n2_change_time_repairs_an_unreadable_booking_through_the_posting_screen(db, tmp_path, monkeypatch, due):
     from datetime import UTC, datetime, timedelta
 
     from scripts import release_gate
@@ -238,11 +238,21 @@ def test_n2_next_free_slot_repairs_an_unreadable_booking_through_the_posting_scr
                                           assets_dir=tmp_path / "assets", run_actions={"movepost": c.move_post})
     assert any("unreadable time" in r for r in release_gate.check(str(db.db_path)))
     wire.messages[42] = {"text": "Posting"}
-    from src.posting_view import booking_revision
-    _tap(bot, handle, 42, f"movepost:{reel}:{booking_revision(due)}")   # the Episode screen's ⏭ Next free slot
+    master = tmp_path / "damaged.mp4"
+    master.write_bytes(b"video")                                        # a Yes is bound to the bytes it posts
+    db.update_run("damaged", "scheduled", master_video_path=master)
+    monkeypatch.setattr("src.publisher.attempted_platforms", lambda documentary=False: ["facebook", "instagram"])
 
-    text = wire.messages[max(k for k in wire.messages if k not in wire.deleted)]["text"]
-    assert "moved to" in text and "not valid" not in text
+    def tap(start):
+        _tap(bot, handle, 42, start)
+        shown = wire.messages[max(k for k in wire.messages if k not in wire.deleted)]
+        markup = shown.get("reply_markup") or {}
+        markup = json.loads(markup) if isinstance(markup, str) else markup
+        return shown["text"], [b["callback_data"] for row in markup.get("inline_keyboard", []) for b in row]
+    _, times = tap(f"v2.time:b{reel}")                                  # the Episode screen's 🕐 Change time
+    _, asked = tap(next(t for t in times if t.startswith("v2.timeat:")))
+    text, _ = tap(next(t for t in asked if t.startswith("v2.timeok:")))
+    assert "Booked: it goes out" in text and "Undo time change" not in str(wire.messages)
     moved = next(p for p in db.list_scheduled_posts(("pending",), run_id="damaged") if p["kind"] == "reel")
     slot = post_schedule.booking_time(moved["due_at"])
     assert slot > datetime.now(UTC) and slot.astimezone(post_schedule.tz()).date() not in _days(db, exclude=reel)
@@ -271,7 +281,7 @@ def test_n2_a_due_pass_holds_an_unreadable_booking_once_without_a_crash_log(db, 
     held = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel)
     assert (held.get("detail") or {}).get("held") == post_schedule.UNREADABLE_BOOKING
     reel_notes = [t for t in said if "Reel not posted yet" in t]
-    assert len(reel_notes) == 1 and "Next free slot or Cancel booking" in reel_notes[0]
+    assert len(reel_notes) == 1 and "Change time or Cancel booking" in reel_notes[0]
 
 
 @pytest.mark.parametrize("due", DAMAGED_TIMES)
@@ -281,21 +291,21 @@ def test_q3_an_unreadable_reel_holds_only_itself_card_booking_and_gate_agree(db,
     import main
     from scripts import release_gate
     from src import publishable
-    from src.telegram_bot import _schedule_line
+    from tests.telegram_stand_in import when_words
     monkeypatch.setattr(config, "POST_SCHEDULING", True, raising=False)
     first, second = db.list_all_topics()[:2]
     _booked_episode(db, "damaged", first["id"], due)
     now = datetime.now(UTC)
     forecast = publishable.schedule(db, now=now, posting="slot", topic_id=second["id"], run_id="next")
     assert forecast["posting"] == "slot" and forecast["slot"] and "scheduling_hold" not in forecast
-    line = _schedule_line(forecast)
-    assert "Slot:" in line and "Waiting" not in line and "1 booked Reel has an unreadable time" in line
+    line = when_words(forecast)
+    assert "Goes out" in line and "Waits for" not in line and "1 booked Reel has an unreadable time" in line
     said = []
     c = _coordinator(db, said)
     days = main.PipelineCoordinator._booked_reel_days(c)     # the booking the card announced is the one made
     assert days == set() and c._reel_slot("next", now, days) == datetime.fromisoformat(forecast["slot"])
     reasons = release_gate.check(str(db.db_path))            # a deploy still waits, and is told the fix
-    assert any("unreadable time: fix it on Posting with Next free slot or Cancel booking" in r for r in reasons)
+    assert any("unreadable time: fix it on Posting with Change time or Cancel booking" in r for r in reasons)
 
 
 # ---------------------------------------------------------------- N3: the remaining readers of damaged records

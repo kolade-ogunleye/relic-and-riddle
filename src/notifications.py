@@ -338,8 +338,12 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
                 kept_section = section   # an outcome's section is its latest one (QF-198), a kind's the table's (rc92)
             parked = bool(item.get("parked_until")) and float(item["parked_until"]) > now
             # H2: a deadline or a slot it blocks takes an item out of Later at once (it never hides past its time)
-            back = parked and (item.get("parked_sig") != said_sig(kept_section, title, subject, body)
-                               or due_at is not None or slot_at is not None)
+            changed = item.get("parked_sig") != said_sig(kept_section, title, subject, body)
+            if changed and item.get("matter") == matter and (named is not None or key.startswith("cond:")) and (
+                    cond_count or 0) <= (item.get("cond_count") or 0):
+                changed = False   # rc93: other words for the same matter (a new version's): its sender names the
+                # matter, or it is a condition (its key names it) that asks the same and has not grown
+            back = parked and (changed or due_at is not None or slot_at is not None)
             still = parked and not back
             # L3: a repeat that says the same while parked is the one item it was, not counted again
             count = (int(item["count"]) if still else 1 if (replace or replaceable(key)) else int(item["count"]) + 1)

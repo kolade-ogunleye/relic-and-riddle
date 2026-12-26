@@ -771,7 +771,7 @@ def test_a_reel_that_fails_or_goes_unknown_never_cancels_the_runs_text_post(setu
     reel = db.add_scheduled_post(post["run_id"], "reel", due.isoformat(), [])
     tiktok = db.add_scheduled_post(post["run_id"], "tiktok", (due + timedelta(hours=2)).isoformat(), [])
     c = _coordinator(db, None, False)
-    c._publish_booking = lambda pid, rid: {"status": "failed", "publish_result": {"error": "x"}}
+    c._publish_booking = lambda pid, rid, **kw: {"status": "failed", "publish_result": {"error": "x"}}
     c._post_one_due(next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel), due)
     assert ft.get(db, post["id"])["status"] == "pending" and ft.get(db, tiktok) is None
     assert next(p for p in db.list_scheduled_posts(("cancelled",)) if p["id"] == tiktok)

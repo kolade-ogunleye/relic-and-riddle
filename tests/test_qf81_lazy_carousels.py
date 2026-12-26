@@ -476,12 +476,60 @@ def test_the_preview_screen_shows_the_sheet_then_each_slide_with_its_alt_text(co
     sent = []
     first = carousel_preview_screen(coord.db, "r1", coord.preview_carousel, lambda p, c, b: sent.append((p, c, b)) or True)
     assert first == "" and Path(sent[0][0]).name == "preview_sheet.jpg" and "Its checks pass" in sent[0][1]
-    assert sent[0][2] == [[{"text": "▶", "callback_data": "ccar:r1:1"}, {"text": "⏭", "callback_data": "ccar:r1:3"}]]
+    assert sent[0][2] == [[{"text": "▶", "callback_data": "ccar:r1:1"}, {"text": "⏭", "callback_data": "ccar:r1:3"}],
+                          [{"text": "🗓 Episode", "callback_data": "cpost:r1"}]]
     carousel_preview_screen(coord.db, "r1:2", coord.preview_carousel, lambda p, c, b: sent.append((p, c, b)) or True)
     assert Path(sent[1][0]).name == "carousel_slide_02.jpg" and "Slide 2 of 3" in sent[1][1]
     assert "Alt text (Instagram): alt of carousel/carousel_slide_02.jpg" in sent[1][1]
     assert "Alt text (Facebook): alt of carousel_fb/carousel_slide_02.jpg" in sent[1][1]
     assert len(coord.drawn) == 2   # paging reuses the one drawing
+
+
+def test_the_posting_page_offers_the_preview_while_the_carousel_waits(coord):
+    """rc93: a booked deck could be looked at only on an open review, so never again after a release."""
+    from src.posting_view import posting_episode
+    coord.make("r1", TUE - timedelta(days=3))
+    preview = f"ccar:{coord.db.run_key('r1')}"
+
+    def offered():
+        return [b["callback_data"] for row in posting_episode(coord.db, "r1")[1] for b in row].count(preview)
+    assert offered() == 1
+    reel = next(p for p in coord.db.list_scheduled_posts(("published",), run_id="r1") if p["kind"] == "reel")
+    coord.db.update_scheduled_post(reel["id"], "pending")         # its Reel is booked, not out yet
+    coord.db.update_run("r1", "scheduled")
+    assert offered() == 1
+    coord.db.update_scheduled_post(_carousels(coord, "r1")[0]["id"], "published")
+    assert offered() == 0
+
+
+def test_a_cancelled_bookings_preview_never_replaces_the_approved_drawing(coord, monkeypatch):
+    """Cancel booking makes the run "simulated" again; an old Preview button must still keep the approved drawing."""
+    from src import carousel_lazy
+    coord.make("r1", TUE - timedelta(days=3))
+    coord.db.record_approval("r1", "01_topic")
+    asked = []
+    monkeypatch.setattr(carousel_lazy, "draw", lambda *a, approved=False, **k: asked.append(approved) or {})
+    coord.db.update_run("r1", "simulated")
+    coord.preview_carousel("r1")                                  # a dry run nobody has approved yet
+    coord.db.update_approval_decision("r1", "approved")
+    coord.db.update_run("r1", "simulated")
+    coord.preview_carousel("r1")
+    assert asked == [False, True]
+
+
+def test_the_preview_leads_back_to_its_episode_after_posting_and_on_an_error(coord):
+    from src.control import carousel_preview_screen
+    coord.make("r1", TUE - timedelta(days=3))
+    coord.db.update_scheduled_post(_carousels(coord, "r1")[0]["id"], "published")
+    back = [{"text": "🗓 Episode", "callback_data": "cpost:r1"}]
+    sent = []
+    carousel_preview_screen(coord.db, "r1", coord.preview_carousel, lambda p, c, b: sent.append(b) or True)
+
+    def gone(run_id):
+        raise ValueError("This run has no run folder.")
+    assert back in sent[0] and back in carousel_preview_screen(coord.db, "r1", gone, None)[1]
+    coord.db.update_run("r1", "pending_approval")                 # an open review has its own way back
+    assert back not in carousel_preview_screen(coord.db, "r1", gone, None)[1]
 
 
 def test_a_run_drawn_before_qf81_still_posts_its_slides(coord, tmp_path, curated_payload):

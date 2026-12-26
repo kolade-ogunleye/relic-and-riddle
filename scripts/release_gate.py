@@ -102,7 +102,7 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
                 due = None   # the daemon cannot place it in a day either (src/post_schedule.booking_time)
             if due is None:   # when it posts is unknown, so it may be due now: never idle (TG-G4 review S1-5)
                 reasons.append(f"a {row['kind']} post is booked at an unreadable time: fix it on Posting "
-                               "with Next free slot or Cancel booking")
+                               "with Change time or Cancel booking")
             elif due - now <= POST_HORIZON:
                 reasons.append(f"a {row['kind']} post is due at {row['due_at']}")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'short_uploads'").fetchone():

@@ -192,6 +192,46 @@ def test_a_run_whose_checks_stopped_it_is_not_told_a_second_time(db, monkeypatch
     assert notice_conditions._late(db) == []
 
 
+def test_a_parked_message_stays_parked_while_its_matter_is_the_same(db):
+    """Production, 25 December: a parked notice came back after a restart, as the new version had other words for it."""
+    now = time.time()
+
+    def told(title, matter, at):
+        return notes.post(db, notes.NEEDS, "preflight", title, "Words.", matter=matter, now=at)
+
+    item = told("A check failed", "disk", now)
+    notes.park(db, item["id"], None, now=now)
+    assert (
+        not told("A pre-flight check did not pass", "disk", now + 60)["push"] and notes.needs_count(db, now + 61) == 0
+    )
+    told("A pre-flight check did not pass", "disk, voice", now + 120)
+    assert notes.needs_count(db, now + 121) == 1
+
+
+def test_a_parked_condition_comes_back_only_when_it_grows_or_asks_something_else(db):
+    now = time.time()
+    act = [{"text": "🧭 Open", "callback_data": "cimprove:"}]
+
+    def told(title, count, actions, at):
+        return notes.post(
+            db, notes.NEEDS, "cond:photo-hold", title, "Words.", actions=actions, cond_count=count, now=at
+        )
+
+    def parked():
+        with db._conn() as conn:
+            return bool(conn.execute("SELECT parked_until FROM notifications WHERE state = 'open'").fetchone()[0])
+
+    item = told("Photo searches rest", 2, act, now)
+    notes.park(db, item["id"], None, now=now)
+    told("Photo searches are paused", 2, act, now + 60)
+    assert parked()  # other words, the same matter
+    told("Photo searches are paused", 3, act, now + 120)
+    assert not parked()  # one more
+    notes.park(db, item["id"], None, now=now + 130)
+    told("Photo searches are paused", 3, [{"text": "📋 Queue", "callback_data": "qrefresh:"}], now + 180)
+    assert not parked()  # it asks something else
+
+
 # ------------------------------------------------------------------ what is over leaves by itself
 @pytest.mark.parametrize(
     "key, hours", [("went-out:5", 6), ("approved:r", 2), ("release:v", 6), ("job:1", 12), ("typed-while-off", 24)]
@@ -318,6 +358,20 @@ def test_next_step_agrees_with_the_night_s_own_choice(monkeypatch):
         due = bool(topic_intake.due_for_search([{"id": "a"}], now=now))
         step, at = topic_intake.next_step(seen, credits)
         assert due == (step == topic_intake.SEARCH and at <= now), credits
+
+
+def test_home_names_what_the_next_run_really_makes(db, monkeypatch, tmp_path):
+    """Production, 25 December: "Next up" named a topic that waited for a photo."""
+    sets(monkeypatch, db, ready=(4,))
+    ids = [t["id"] for t in db.list_all_topics()]
+    db.bump_topic(ids[1])  # to the front, but it has no pictures
+    control.intakes(db, db.list_all_topics(), assets_dir=tmp_path)
+    assert control.next_topic(db, tmp_path)["id"] == ids[4]
+    text, rows = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    assert "Next video: <b>Place 5</b>, unless pictures for Place 2 are found first" in text
+    assert "🎬 Make #5 now" in [b["text"] for b in flat(rows)]
+    db.bump_topic(ids[4])
+    assert "Next video: <b>Place 5</b>" in control.dashboard_text_and_buttons(db, assets_dir=tmp_path)[0]
 
 
 @pytest.fixture

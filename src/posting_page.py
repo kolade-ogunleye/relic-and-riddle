@@ -21,7 +21,7 @@ from .posting_view import (
     reel_failed_platforms,
     reel_targets,
     short_state,
-    skipped,
+    _skipped,
     spacing_wait,
     status_words,
 )
@@ -50,7 +50,7 @@ def _fresh(p: dict[str, Any]) -> bool:
 def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any]) -> list[str]:
     """What of this episode needs you, a line each (HTML): it may be out, it did not go out, or it has no free time."""
     out = []
-    if not _is_over(posts) and (why := skipped(db, run_id)):
+    if not _is_over(posts) and (why := _skipped(db, run_id)):
         out.append(f"⚠️ It is booked, but {html.escape(why)}")
     run = db.get_run(run_id) or {}
     for p in posts:
@@ -107,7 +107,7 @@ def upcoming(db, episodes, outlook) -> list[tuple[datetime | None, str, dict[str
     with no time yet comes last."""
     rows = []
     for run_id, posts in episodes:
-        if skipped(db, run_id):
+        if _skipped(db, run_id):
             continue  # it stands under Needs you: it does not go out
         for p in posts:
             if p["status"] not in ("pending", "waiting", "posting"):

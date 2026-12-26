@@ -129,9 +129,12 @@ def _order(db, queued: list[dict[str, Any]], states, holds: dict[str, str]) -> l
         rank = {}
 
     def key(t):
-        ready, held = states is None or states[t["id"]].ready, t["id"] in holds
-        place = 0 if (t.get("priority") or 0) > 0 and not held else 1 if ready and not held else 2 if ready else 3
-        return place, rank.get(t["id"], len(rank))  # what you moved to the front is taken first, whatever it waits for
+        state = states[t["id"]] if states else None
+        can, held = state is None or state.pictures_ready, t["id"] in holds
+        moved, ready = (t.get("priority") or 0) > 0, state is None or state.ready
+        # as the run takes them: what you moved to the front, once it can be started; the ready ones; those on hold
+        place = 0 if moved and can and not held else 1 if ready and not held else 2 if ready else 3 if moved else 4
+        return place, rank.get(t["id"], len(rank))
 
     return sorted(queued, key=key)
 
@@ -186,7 +189,7 @@ def page(
         state = states.get(t["id"]) if states else None
         said_ = short_state(t["id"], state, holds.get(t["id"], ""), busy)
         mark = "🟢 " if said_ == "ready" else ""
-        first = "⬆️ " if (t.get("priority") or 0) > 0 and t is rows[0] else ""
+        first = "⬆️ " if (t.get("priority") or 0) > 0 else ""
         lines.append(f"{serial[t['id']]}. {first}{html.escape(name(t))} · {mark}{html.escape(said_)}")
     buttons: list[list[dict[str, str]]] = [[undo]] if undo else []
     if busy:
@@ -241,7 +244,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
         ) + ([[{"text": "↩️ Put it back", "callback_data": f"v2.back:{token}"}]] if back else []) + [[pictures], BACK]
     states = intakes(db, [t], wait=count_wait(), assets_dir=assets_dir)
     state, hold = (states or {}).get(t["id"]), db.topic_holds().get(t["id"], "")
-    lines.append("In the queue" + (" · first" if (t.get("priority") or 0) > 0 else ""))
+    lines.append("In the queue" + (" · moved to the front" if (t.get("priority") or 0) > 0 else ""))
     blocked = "" if state is None else render_blocker(db, t, assets_dir)
     can = state is not None and state.pictures_ready and not hold and not blocked
     if state is None:
@@ -309,8 +312,16 @@ def act(db, assets_dir, verb: str, ref: str, busy: str | None) -> tuple[str, lis
                 db, assets_dir, ref, busy, "It could not be moved: it left the queue. Nothing was changed."
             )
         state = topic_intake.state(t, assets_dir)
-        waits = "" if state.ready else f"\n⏳ It still waits: {html.escape(short_state(t['id'], state, '', None))}"
-        return page(db, assets_dir, busy, said=f"⬆️ First now: {called}{waits}")
+        if state.pictures_ready:
+            return page(db, assets_dir, busy, said=f"⬆️ The next video: {called}")
+        waits = html.escape(short_state(t["id"], state, "", None))
+        return page(
+            db,
+            assets_dir,
+            busy,
+            said=f"⬆️ Moved to the front: {called}\n⏳ It waits ({waits}), so the next run "
+            "looks for its pictures first and makes another topic if it finds too few.",
+        )
     if verb == "v2.out":
         first = (t.get("priority") or 0) > 0
         if not db.archive_topics([t["id"]], f"Take out {t['title']}"):

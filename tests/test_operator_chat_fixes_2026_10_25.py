@@ -2,7 +2,7 @@
 item listed or "…and N more", ← back to the screen you came from, no stale "Rendering #8", Alerts drawn as a
 screen, and card lists folded whole instead of cut mid-word."""
 from src import control
-from src.control import make_command_handler, shown_and_more
+from src.control import make_command_handler
 from src.telegram_ui import came_from, step
 from tests.telegram_stand_in import card_text
 
@@ -57,12 +57,6 @@ def test_a_topic_waiting_for_review_is_not_shown_as_rendering(db):
     db.update_run("run_r", "producing")                                 # while it is made, it says so
     labels = [b["text"] for row in h("qrefresh", "")[1] for b in row]
     assert any(l == "⏳ Show the progress" for l in labels) or not db.get_next_topic()
-
-
-def test_a_long_section_ends_with_and_n_more():
-    assert shown_and_more(["a", "b"]) == ["  • a", "  • b"]
-    lines = shown_and_more([str(i) for i in range(12)])
-    assert len(lines) == 6 and lines[-1] == "  <i>…and 7 more in Photo sets</i>"
 
 
 def test_alerts_from_status_are_a_screen_not_a_pair_in_a_pair(db):

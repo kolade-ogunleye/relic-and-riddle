@@ -329,7 +329,7 @@ def withdrawal_note(run_dir: Path | str) -> str:
         lines.append(f"{mark + ' ' if mark else ''}{name} withdrawn at beat {r.get('beat', '?')}: "
                      f"{r.get('by') or VIDEO_CHECK} found {_quoted(r.get('finding') or '')} "
                      f"The beat shows its {r.get('shown') or 'photo'} instead; "
-                     f"a Regenerate offers the {name.lower()} again.")
+                     f"a new version offers the {name.lower()} again.")
     return "\n".join(lines)
 
 

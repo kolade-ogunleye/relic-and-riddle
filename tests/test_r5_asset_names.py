@@ -185,17 +185,6 @@ def test_a_failed_runs_reasons_name_no_file_or_host_path(db, tmp_path, monkeypat
     assert leaks(reasons) == [], reasons
 
 
-def test_an_unreadable_photo_on_the_sheet_is_named_by_its_sheet_number(tmp_path, monkeypatch):
-    from src.credits import unreadable_tiles
-    named = topic_set(tmp_path, "r5_topic", monkeypatch)
-    folder = tmp_path / "assets" / "r5_topic"
-    (folder / "02_commons.jpg").write_bytes(b"not a picture")
-    images = json.loads((folder / "credits.json").read_text(encoding="utf-8"))["images"]
-    bad = unreadable_tiles(folder, images)
-    assert bad and bad[0][1] == named["02_commons.jpg"]
-    assert leaks(bad[0][1]) == []
-
-
 # -------------------------------------------------------------------------------- the naming rules themselves
 @pytest.mark.parametrize("raw, said", [
     ("Carousel slide 1 (carousel_slide_01.jpg): text over", "Carousel slide 1: text over"),

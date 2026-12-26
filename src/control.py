@@ -427,17 +427,6 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
 
 
 
-def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict, list] | None:
-    """Count and measure one saved set (with its photo records). An unreadable set contributes to no readiness
-    total."""
-    try:
-        cr = load_credits(topic_dir)
-        reviewed = cr["reviewed"]
-        return len(cr["images"]), reviewed, readiness(cr["images"], reviewed), cr["images"]
-    except PHOTO_RECORD_ERRORS:
-        return None
-
-
 def documentary_photos(topic_id: str, images: list[dict[str, Any]]) -> str:
     """doc-adaptive: 'documentary: N of M photos' for a documentary candidate, M being what its documentary needs at
     DOC_TARGET_MINUTES (documentary_length.photo_target) and N its usable photos as the video counts them; '' for any
@@ -464,13 +453,14 @@ def picture_line(folder: Path, topic: dict[str, Any], hold: str = "") -> tuple[i
     if not listed:
         return 2, "none yet"
     states = [p.state for p in listed]
-    on, asked = sum(s in picture_set.ON for s in states), states.count("people")
-    if yours and on + asked >= MIN_SCENE_IMAGES:
-        said, need = f"✅ {on + asked} in use", 0
-    elif on + asked < MIN_SCENE_IMAGES:
+    from .image_review import required_photos
+    on, asked, least = sum(s in picture_set.ON for s in states), states.count("people"), required_photos()
+    if yours and on + asked >= least:   # those with people of today only where the others are too few
+        said, need = f"✅ {on if on >= least else on + asked} in use", 0
+    elif on + asked < least:
         from .image_review import rights_held_text
         held = rights_held_text(readiness(data["images"])["rights_held"])
-        said, need = f"⛔ {on + asked} of {MIN_SCENE_IMAGES}" + (f", {held}" if held else ""), 2
+        said, need = f"⛔ {on + asked} of {least}" + (f", {held}" if held else ""), 2
     else:
         said, need = f"look through {len(listed)}" + (f", {asked} ask you" if asked else ""), 1
     return need, " · ".join(x for x in (said, doc, hold) if x)
@@ -507,17 +497,6 @@ def picture_list(db: PipelineDatabase, assets_dir: Path, args: str = "") -> tupl
         {"text": "🔎 Any topic", "callback_data": "cimages:all"}
     return "\n".join(lines).rstrip(), [row for row in (numbers[:4], numbers[4:]) if row] + turn + [
         [other], [{"text": "🎨 Covers", "callback_data": "ccov:"}, {"text": "🎞 Footage", "callback_data": "cfootage:"}], [HOME]]
-
-
-SECTION_SHOWN = 5
-
-
-def shown_and_more(items: List[str], shown: int = SECTION_SHOWN, where: str = "Photo sets") -> List[str]:
-    """A section's first `shown` lines, then '…and N more in <where>': the one way a screen says it holds more."""
-    out = [f"  • {x}" for x in items[:shown]]
-    if len(items) > shown:
-        out.append(f"  <i>…and {len(items) - shown} more in {html.escape(where)}</i>")
-    return out
 
 
 COVER_VARIANTS = {"a": "thumbnail_variant_a_blueprint.jpg", "b": "thumbnail_variant_b_intrigue.jpg",
@@ -711,6 +690,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
                "rvr": "Reject", "rvg": "New version", "rvk": "Keep it", "rvs": "Reason",
@@ -858,6 +839,19 @@ def regeneration_limit_reached(db: PipelineDatabase, run_id: str | None) -> bool
     worker refuses the next one), so every place that records that decision refuses it first (rc86 A1: production,
     20 Dec, a review at the limit was consumed with "New version started")."""
     return regenerations_of(db, run_id) >= MAX_REGENERATIONS
+
+
+def new_version_short(db: PipelineDatabase, run_id: str | None) -> str:
+    """Why no new version of this run can be made now, or "": its topic's pictures, counted as the run that makes it
+    counts them at its start (visual_engine.get_scene_sequence), under today's licence rules. Asked before the review is
+    given up (production, 25 December: the review was gone, and the new version stopped at its first step)."""
+    from . import host_state
+    from . import topic_intake
+    topic_id = (db.get_run(run_id) or {}).get("topic_id") if run_id else None
+    if not topic_id or not host_state.exists(Path(ASSETS_DIR) / topic_id / CREDITS_FILE):
+        return ""   # pictures supplied by hand, without a record: the run reads the folder
+    found = topic_intake.pictures(topic_id, ASSETS_DIR)
+    return "" if found.kind == topic_intake.IN else found.why.rstrip(".")
 
 
 def no_more_versions_words(approve: bool = True) -> str:
@@ -1334,7 +1328,8 @@ def intakes(db: PipelineDatabase, topics: list[dict[str, Any]], wait: float | No
     return out
 
 
-def search_steps(topics: list[dict[str, Any]], assets_dir: Path | None = None) -> dict[str, tuple[str, datetime | None]]:
+def search_steps(topics: list[dict[str, Any]],
+                 assets_dir: Path | None = None) -> dict[str, tuple[str, datetime | None]]:
     """{topic id: topic_intake.next_step} of the topics counted already (intakes)."""
     out = {}
     for t in topics:
@@ -1354,11 +1349,31 @@ def known_intakes(db: PipelineDatabase, topics: list[dict[str, Any]],
 
 
 def next_topic(db: PipelineDatabase, assets_dir: Path | None = None) -> dict[str, Any]:
-    """The topic the next episode is chosen from first, as run_cycle orders them (topic_intake.in_order), once the
-    sets are counted; before that production's own order. Raises QueueEmpty as ranked_topics does."""
+    """The topic the next episode is made of, as run_cycle picks it (next_made), once the sets are counted; before that, or
+    with none a run can start on, the first in production's own order. Raises QueueEmpty as ranked_topics does."""
     first = db.get_next_topic()
-    known = known_intakes(db, ranked := db.ranked_topics(), assets_dir)
-    return topic_intake.in_order([first] + [t for t in ranked if t["id"] != first["id"]], known)[0] if known else first
+    return next_made(db, assets_dir)[0] or first
+
+
+def next_made(db: PipelineDatabase,
+              assets_dir: Path | None = None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(the topic the next run makes, a topic you moved to the front that it looks for pictures of first). The run takes
+    the first of its order whose pictures are ready (main.run_cycle, asset_pipeline.first_ready); a topic kept for its
+    day and one whose new version waits for its own button are passed over. (None, None) while the sets are counted, or
+    when no topic can be started (production 2026-12-25: "Next up" named a topic that waited for a photo)."""
+    from . import notifications
+    from .db import QueueEmpty
+    try:
+        ranked = db.ranked_topics()
+    except (QueueEmpty, IndexError):
+        return None, None
+    known = known_intakes(db, ranked, assets_dir)
+    asked = set(notifications.version_waits(db).values()) if known else set()
+    rows = topic_intake.in_order([t for t in topic_intake.for_today(ranked) if not (
+        t["id"] in asked and t.get("status") == "in_production")], known) if known else []
+    found = next((t for t in rows if known[t["id"]].pictures_ready), None)
+    before = rows[0] if found and rows[0] is not found and (rows[0].get("priority") or 0) > 0 else None
+    return found, before
 
 
 def intake_note(db: PipelineDatabase, topic_id: str, assets_dir: Path | None = None) -> str:
@@ -1501,7 +1516,7 @@ def reviews_waiting_count(db: PipelineDatabase) -> int:
 def older_reviews(db: PipelineDatabase) -> tuple[str, list]:
     """Older reviews (rc93): those that closed undecided in the last week, each with its one button."""
     from .db import TIMEOUT_HOLD_DAYS
-    rows = db.timed_out_reviews()
+    rows = db.older_reviews()
     back = [[{"text": "← Reviews", "callback_data": "creviews:"}, HOME]]
     if not rows:
         return "🕘 <b>Older reviews</b>\n\nNone: every review of the last week was decided or still waits.", back
@@ -2893,7 +2908,7 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
     return out
 
 
-STALE_WORDS = {"regenerate": "sent back to Regenerate; its new version never started", "rejected": "its last run was rejected",
+STALE_WORDS = {"regenerate": "sent back for a new version, which never started", "rejected": "its last run was rejected",
                "failed": "its last run failed", "cancelled": "its last run was cancelled", "timeout": "its review closed undecided"}
 
 
@@ -2915,7 +2930,7 @@ def stale_words(db: PipelineDatabase, topic_id: str, status: str) -> str:
             row = conn.execute("SELECT run_id FROM runs WHERE topic_id = ? AND status <> ? ORDER BY rowid DESC LIMIT 1",
                                (topic_id, WAITED)).fetchone()
         if row and version_wait(db, row["run_id"]):
-            return "sent back to Regenerate; its new version waits for Wikimedia (ask again from Notifications)"
+            return "sent back for a new version, which waits for Wikimedia (ask again from Notifications)"
     return STALE_WORDS.get(status, "its last run is over")
 
 
@@ -3128,7 +3143,7 @@ def topic_refs(args: str) -> List[str]:
 
 def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[str], dict[str, Any]] | None,
                             send_photo: SendPhoto | None) -> Any:
-    """ccar:<run>[:<page>]: the review's carousel as it would post (QF-81), drawn on demand by `preview`
+    """ccar:<run>[:<page>]: a review's or a booked episode's carousel as it would post (QF-81), drawn by `preview`
     (main.PipelineCoordinator.preview_carousel: both copies, audited as at its slot, reused while nothing changed).
     Page 0 is both copies on one sheet (Instagram above, Facebook's grid copy below) with the verdict and every
     finding; page n is Instagram's slide n with its alt text (and Facebook's, where it differs). In the one panel."""
@@ -3138,10 +3153,13 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
     if preview is None:
         return "🖼 The carousel preview works while the bot or daemon is running.", [[HOME]]
     run_id = db.resolve_run(ref)
+    status = (db.get_run(run_id) or {}).get("status")   # once its review is decided it was opened from its Posting page
+    decided = status not in (None, "pending_approval")
+    episode = [[{"text": "🗓 Episode", "callback_data": f"cpost:{ref}"}]] if decided else []
     try:
         record = preview(run_id)
     except ValueError as e:
-        return "🖼 <b>Carousel preview</b>" + nl * 2 + html.escape(str(e)), [[HOME]]
+        return "🖼 <b>Carousel preview</b>" + nl * 2 + html.escape(str(e)), episode + [[HOME]]
     stage = Path(record["run_dir"]) / STAGE
     slides = (record.get("slides") or {}).get("carousel") or []
     alts = record.get("alts") or {}
@@ -3150,9 +3168,9 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
     found = summary(record, limit=500)
     if not slides:
         text = f"🖼 <b>Carousel preview</b> · {label}" + nl * 2 + verdict + (nl * 2 + html.escape(found) if found else "")
-        return text, [[HOME]]
+        return text, episode + [[HOME]]
     page = min(int(page_arg), len(slides)) if page_arg.isdigit() else 0
-    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1)
+    buttons = pager(f"ccar:{ref}:", page, len(slides) + 1) + episode
     if page == 0:
         path = stage / SHEET
         caption = (f"🖼 <b>Carousel preview</b> · {label}" + nl + verdict + nl
@@ -4179,7 +4197,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = improve.improve_text(db)
             return text, buttons + [[HOME]]
         if command in ("reviews", "creviews"):  # typed /reviews opens the same panel as the dashboard button
-            pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.timed_out_reviews())
+            pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.older_reviews())
             older = [[{"text": f"🕘 Older reviews ({closed})", "callback_data": "v2.older:"}]] if closed else []
             if not pending and not candidates:
                 # Not a dead end (QF-154): what stopped after rendering, and dry runs past the window, are named
@@ -4616,6 +4634,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
             return text, buttons + [[HOME]]
+        if command.startswith("v2.time"):   # rc93: a post at your own day and time (src/own_time.py)
+            from .own_time import answer
+            text, buttons = answer(db, command, args, run_actions or {})
+            return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
             text, buttons = confirm_post_now(db, db.resolve_run(args.strip()))
@@ -4745,9 +4767,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
-            if verb == "move" and reel:   # the booking as this command read it (QF-197)
-                from .posting_view import booking_revision
-                return handle("movepost", f"{reel['id']}:{booking_revision(reel.get('due_at'))}")
+            held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
+            if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
+                return handle("v2.time", f"b{(reel or held)['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
             if verb == "retry":
@@ -4776,6 +4798,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             run_of = next((p["run_id"] for p in db.list_scheduled_posts(
                 ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
                 if p["id"] == post_id), None)
+            if command == "movepost" and any(p["id"] == post_id for p in db.list_scheduled_posts(("pending",))):
+                return handle("v2.time", f"b{post_id}")   # an older page's Next free slot: the page that has it now
             try:
                 if command == "movepost":
                     # QF-197: only from the time its button showed; an older button without it moves nothing
@@ -4788,7 +4812,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = posting_episode(db, run_of) if run_of else posting_panel(db)  # back to where it was
             if command == "movepost" and not revision and any(
                     b.get("callback_data", "").startswith("movepost:") for row in buttons for b in row):
-                result += " Use ⏭ Next free slot below to move it from its time now."
+                result += " Use ⏭ Book again below."
             return f"{result}\n\n{text}", buttons + [[HOME]]
         if command == "produce":
             if produce_batch is None:
@@ -4855,8 +4879,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if stale:
                     run = db.get_run(run_id) or {}
                     if run.get("status") == "scheduled":   # Post now of its booking, asked again as it is now
-                        return (f"⚡ Not posted. {stale} Open Post now again to confirm it as it is now.",
-                                [[{"text": "⚡ Post now", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
+                        return (f"⚡ Not posted. {stale} Open it again to confirm it as it is now.",
+                                [[{"text": "⚡ Instantly", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
                                  [HOME]])
                     again = _postable(run, db)   # offered again only where it can post
                     return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."

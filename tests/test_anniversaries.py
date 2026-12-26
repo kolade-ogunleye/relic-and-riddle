@@ -339,12 +339,12 @@ def test_the_card_and_the_receipt_say_why_a_reel_is_booked_days_out(tmp_path):
     # F5: the slot line and the receipt name the anniversary.
     from datetime import UTC, datetime
     from src import publishable
-    from src.telegram_bot import _schedule_line
+    from tests.telegram_stand_in import when_words
     db = _db(tmp_path, _record())
     plan = publishable.schedule(db, now=datetime(2026, 6, 20, 15, tzinfo=UTC), posting="slot", topic_id="t3",
                                 run_id="r")
     assert plan["slot_reason"] == "the anniversary: 30 Jun 1908"
-    assert "(the anniversary: 30 Jun 1908)" in _schedule_line(plan)
+    assert "(the anniversary: 30 Jun 1908)" in when_words(plan)
     assert "slot_reason" not in publishable.schedule(db, now=datetime(2026, 6, 20, 15, tzinfo=UTC), posting="slot",
                                                      topic_id="t1", run_id="r")
 

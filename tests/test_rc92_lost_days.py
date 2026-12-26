@@ -13,10 +13,17 @@ from src import config, control, notifications as notes, today
 NOW = datetime.now(UTC)
 
 
+@pytest.fixture(autouse=True)
+def midday(monkeypatch):
+    """The time of this test, not of the import (a run of the suite takes longer than an hour), in a zone where it is
+    early afternoon: what the tests put minutes and hours before it is on the day they mean, whenever they run."""
+    monkeypatch.setitem(globals(), "NOW", datetime.now(UTC))
+    monkeypatch.setattr(config, "TIMEZONE", f"Etc/GMT{NOW.hour - 13:+d}")
+
+
 @pytest.fixture
 def day(db, tmp_path, monkeypatch):
     """The daemon with the real panel behind its messages; the daily run was due ten minutes ago."""
-    monkeypatch.setattr(config, "TIMEZONE", "UTC")
     monkeypatch.setattr("src.today.due_time", lambda db_, now: day.due)
     monkeypatch.setattr("src.today.start_until", lambda db_, due: day.until)
 
@@ -45,7 +52,8 @@ def _rang(db, key):
     return items[0] if items else None
 
 
-def _run(db, run_id, status, made=NOW):
+def _run(db, run_id, status, made=None):
+    made = made or NOW
     db.create_run(run_id, db.list_all_topics()[0]["id"], content_format="reel")
     db.update_run(run_id, status)
     with db._conn() as conn:

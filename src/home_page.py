@@ -31,9 +31,9 @@ def moment(when: datetime) -> str:
 def next_out(db, outlook: dict[str, Any] | None = None) -> tuple[datetime | None, dict[str, Any]] | None:
     """(its time, its booking) of the post that goes out next: one going out now, else the soonest booked or planned."""
     from .post_schedule import booking_time
-    from .posting_view import carousel_outlook, skipped
+    from .posting_view import carousel_outlook, _skipped
 
-    posts = [p for p in db.list_scheduled_posts(("pending", "waiting", "posting")) if not skipped(db, p["run_id"])]
+    posts = [p for p in db.list_scheduled_posts(("pending", "waiting", "posting")) if not _skipped(db, p["run_id"])]
     if now := next((p for p in posts if p["status"] == "posting"), None):
         return None, now
     plan = (outlook or carousel_outlook(db))["plan"] if any(p["status"] == "waiting" for p in posts) else {}
@@ -52,11 +52,11 @@ def days_without_reel(db, now: datetime | None = None) -> tuple[list[datetime], 
     """(the slot of each of the next REEL_DAYS days, from tomorrow on, that no Reel is booked for; whether no Reel is
     booked at all). A day is the audience's, as the slots are."""
     from . import post_schedule
-    from .posting_view import skipped
+    from .posting_view import _skipped
 
     now = now or datetime.now(UTC)
     held = post_schedule.booked_reel_days(
-        p for p in db.list_scheduled_posts(("pending", "posting")) if not skipped(db, p["run_id"])
+        p for p in db.list_scheduled_posts(("pending", "posting")) if not _skipped(db, p["run_id"])
     )
     first = now.astimezone(post_schedule.tz()).date()
     days = [first + timedelta(days=n) for n in range(1, REEL_DAYS + 1)]
@@ -131,6 +131,17 @@ def needs(db) -> str:
     )
 
 
+def next_video(db, assets_dir) -> str:
+    """What the next run really makes: not a topic that waits for pictures, whatever its place (control.next_made)."""
+    from .control import next_made
+
+    found, before = next_made(db, assets_dir)
+    if not found:
+        return ""
+    line = f"🎬 Next video: <b>{html.escape(queue_page.name(found, 34))}</b>"
+    return line + (f", unless pictures for {html.escape(queue_page.name(before))} are found first" if before else "")
+
+
 def _today(db, active, paused: bool) -> str:
     try:
         said = today.video(db)
@@ -173,6 +184,8 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
         blocks += [_today(db, active, paused)] + earlier_chat_needs(db, queued, states, active)
     blocks.append("\n".join(posts(db)))
     blocks.append("\n".join(queue_page.summary(db, queued, states, db.topic_holds(), assets_dir)))
+    if not paused and (line := next_video(db, assets_dir)):
+        blocks[-1] += f"\n{line}"
     if low := storage.warning(db):
         blocks.append(low)
 
@@ -280,7 +293,7 @@ def earlier_chat_needs(db, queued, states, active) -> list[str]:
     if late and not (recent and late["run_id"] == recent[0]["run_id"]):
         what = {
             "rejected": "Rejected, can be made again",
-            "regenerate": "Sent back to Regenerate; its new version did not start",
+            "regenerate": "Sent back for a new version, which did not start",
             "timed_out": "Stopped at its deadline, files kept",
         }.get(late.get("status") or "") or (
             "Failed after rendering" if late.get("master_video_path") else "Failed after its fact check"

@@ -47,9 +47,9 @@ def episode(db, tmp_path, monkeypatch):
 
         def line(self):
             """What the pages say of the Short beside its Reel (posting_view.short_state), "" for nothing."""
-            found = posting_view.short_state(db, run_id, next(
-                p for p in db.list_scheduled_posts(("pending", "published")) if p["id"] == reel))
             control.posting_panel(db)   # and Posting is drawn with it
+            post = next((p for p in db.list_scheduled_posts(("pending", "published")) if p["id"] == reel), None)
+            found = post and posting_view.short_state(db, run_id, post)
             return f"▶️ YouTube Short {found[0]} {found[1]}" if found else ""
 
         def card(self):

@@ -208,6 +208,10 @@ again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booki
 episode rc91 made has no Story pictures and posts without them; its **Re-render** stops at the Story step on rc89, so
 use **New version** there.
 
+**A rollback from rc93 (own times).** An earlier release posts a Reel once, at the operator's own time. A carousel booked at
+an own time posts once too, but at the carousel plan's slot: that release does not know own times. A carousel booked without
+the free day between sensitive topics waits for that day again. Before the rollback, look at Posting for "your own time".
+
 **Before a rollback from rc92 to rc91 or earlier (film clips).** Those releases call every film clip real film and draw no
 word on it, so a clip that is not recorded as real is kept from them:
 

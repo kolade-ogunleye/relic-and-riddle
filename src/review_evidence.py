@@ -43,6 +43,7 @@ class ReviewEvidence:
     report: dict | None
     posted: dict
     blockers: list[dict]
+    again: str = ""   # another run of its topic that waits, is booked or went out since (db.made_again): its name
 
     @classmethod
     def _assess(cls, db, run, report, posted):
@@ -79,10 +80,16 @@ class ReviewEvidence:
         # passing file remained. An older card without this binding can obtain it by resending for review.
         if report and gate_digest != fingerprint(report):
             report = None
-        return cls._assess(db, run, report, posted)
+        found = cls._assess(db, run, report, posted)
+        found.posted = publishable.as_planned(db, run_id, found.posted)
+        newer = db.made_again(run_id) if hasattr(db, "made_again") else None
+        found.again = db.run_label(newer) if newer else ""
+        return found
 
     @property
     def hold(self):
+        if self.again:
+            return f"Its topic was made again since: {self.again}"
         if self.posted.get(publishable.MADE_BEFORE_RELEASE):
             # r5: a card an earlier release wrote, not an edit (publishable.made_before_release): Resend for review
             # makes it again with the text this release posts. It still never posts as it is.

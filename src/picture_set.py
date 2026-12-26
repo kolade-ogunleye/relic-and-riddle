@@ -7,13 +7,13 @@ leaves it out too.
 
 What a video may use is image_review.usable_photos, unchanged. Two things are asked of the operator: a picture in
 which people of today stand out, and one whose licence cannot be shown to be in order. Until it is answered the first
-is used by an automatic run as before; "Use these pictures" leaves it out, and says so. The second is never used."""
+stays out of an automatic video too, unless the others are too few for one (image_review.video_photos); "Use these
+pictures" leaves it out, and says so. The second is never used."""
 
 import functools
 from pathlib import Path
 from typing import Any
 
-from .config import MIN_SCENE_IMAGES
 from .credits import (
     SHARE_ALIKE_GAP,
     StalePhotoSelection,
@@ -26,7 +26,7 @@ from .credits import (
     set_rows,
     sha256_file,
 )
-from .image_review import readiness, tier, usable_photos
+from .image_review import people_open, readiness, required_photos, tier, usable_photos
 
 ON = ("used", "fresh")  # the states in which it is part of the set a video takes from
 GONE = "That picture is not in this set any more. Nothing was changed."
@@ -68,9 +68,7 @@ def approved(data: dict[str, Any]) -> bool:
 
 
 def _people(row: dict[str, Any], data: dict[str, Any]) -> bool:
-    asked = (row.get("vision_review") or {}).get("people_prominent") is True
-    yours = approved(data) and data.get("reviewed_by") == "operator"  # you took this set as it is
-    return asked and not row.get(ANSWERED) and row.get("operator_keep") is not True and not yours
+    return people_open(row) and not (approved(data) and data.get("reviewed_by") == "operator")  # you took it as it is
 
 
 def pictures(topic_dir: Path, data: dict[str, Any] | None = None) -> list[Picture]:
@@ -187,12 +185,13 @@ def use(topic_dir: Path, digest: str) -> int:
                 "The set changed since this page was drawn. Look at it once more; nothing was approved."
             )
         listed = pictures(topic_dir)
-        if missing := max(0, MIN_SCENE_IMAGES - sum(p.state in ON for p in listed)):
-            raise ValueError(f"{missing} too few: a video needs {MIN_SCENE_IMAGES}. Nothing was approved.")
+        need = required_photos()
+        if missing := max(0, need - sum(p.state in ON for p in listed)):
+            raise ValueError(f"{missing} too few: a video needs {need}. Nothing was approved.")
         data = load_credits(topic_dir, include_missing=True)
         for p in listed:
             if p.state == "people":
                 _off(topic_dir, data, next(r for r in data["images"] if r.get("file") == p.row["file"]))
         save_credits(topic_dir, data)
-        _approve_set(topic_dir, MIN_SCENE_IMAGES)
+        _approve_set(topic_dir, need)
         return sum(p.state in ON for p in pictures(topic_dir))

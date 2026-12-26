@@ -5,7 +5,7 @@ and of the topic's picture menu. A tap switches the picture it stands under (pic
 became of the numbers), and the same message is drawn again. Pictures that need your word are asked one at a time,
 large.
 
-Codes: v2.pics:<topic>[:<page>] opens it, v2.pic:<topic>:<picture> switches, v2.ask:<topic>[:<picture>] asks,
+Codes: v2.pics:<topic>[:<page>] opens it, v2.pic:<topic>:<picture>:<on|off> switches, v2.ask:<topic>[:<picture>] asks,
 v2.say:<topic>:<picture>:<use|out> answers, v2.use:<topic>@<set> takes the set. Lock order: ours, then the message's."""
 
 import contextlib
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config, picture_set, review_card
-from .config import MIN_SCENE_IMAGES
+from .image_review import required_photos
 from .credits import PHOTO_RECORD_ERRORS, PoolBusy, author_name, load_credits
 from .review_card import bold, head, para, photo
 from .telegram_ui import HOME
@@ -120,7 +120,7 @@ class PictureCard:
         from .control import documentary_photos
         from .telegram_images import fetch_hold, review_digest, subject_line, topic_ref
 
-        ref, folder, need = topic_ref(topic["id"]), self._folder(topic), MIN_SCENE_IMAGES
+        ref, folder, need = topic_ref(topic["id"]), self._folder(topic), required_photos()
         try:
             data = load_credits(folder)
             listed = picture_set.pictures(folder, data)
@@ -142,9 +142,10 @@ class PictureCard:
         page = min(max(int(view.get("page") or 0), 0), pages - 1)
         view["page"], view["set"] = page, review_digest(folder, drawing=True)
         making, yours, missing = self._making(topic), picture_set.approved(data), max(0, need - on)
+        lent = yours and bool(missing) and on + people >= need  # an automatic video takes those with people too
         if making:
             state = "🎬 " + MAKING
-        elif yours and not missing:
+        elif yours and (lent or not missing):
             state = "✅ In use. The next video of this topic takes them."
         elif missing:
             state = f"⛔ {missing} too few. Switch more on, or find more."
@@ -160,11 +161,17 @@ class PictureCard:
             *notes,
             state,
         )
-        if people and not yours:
+        if people:
+            them = "it" if people == 1 else "them"
             out.append(
                 para(
-                    f"❓ {_count(people, 'shows', 'show')} people of today. If you do not answer, "
-                    f"{'it stays' if people == 1 else 'they stay'} out."
+                    f"❓ {_count(people, 'shows', 'show')} people of today. "
+                    + (
+                        f"If you do not answer, a video takes {them} only if the others run short."
+                        if not missing
+                        else f"Without {them} there are {on} of {need}, so if you do not answer, an automatic video "
+                        f"takes {them}."
+                    )
                 )
             )
         if fresh:
@@ -231,6 +238,8 @@ class PictureCard:
             )
         if making:
             rows.append([dead("🎬 A video is being made")])
+        elif lent:
+            rows.append([dead(f"✅ In use · {_count(on + people, 'picture')}")])
         elif missing:
             rows.append([dead(f"{missing} too few")])
         elif yours and not people:
@@ -258,7 +267,7 @@ class PictureCard:
         if p.state == "barred":
             return {"text": f"✕ {p.number} · licence not used", "callback_data": f"v2.pic:{ref}:{p.token}"}
         return {
-            "callback_data": f"v2.pic:{ref}:{p.token}",
+            "callback_data": f"v2.pic:{ref}:{p.token}:{'off' if p.state in picture_set.ON else 'on'}",
             **(
                 {"text": f"✓ {p.number} · used", "style": "success"}
                 if p.state == "used"
@@ -482,8 +491,10 @@ class PictureCard:
                     before = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)
                     if not before:
                         raise StalePhotoSelection(picture_set.GONE)
-                    on = answer == "use" if action == "v2.say" else before.state not in picture_set.ON
-                    picture_set.switch(folder, wanted, on)
+                    # the button says what it was drawn to do: a second tap on it changes nothing
+                    on = answer in ("use", "on") if answer else before.state not in picture_set.ON
+                    if action == "v2.say" or on != (before.state in picture_set.ON):
+                        picture_set.switch(folder, wanted, on)
                     now = next((p for p in picture_set.pictures(folder) if p.token == wanted), None)
                     used = bool(now and now.state in picture_set.ON)
                     said = f"{before.number} is {'used' if used else 'not used'} now"

@@ -69,6 +69,20 @@ nothing. An open review never holds up a daily run: its worker hands the wait ov
     +---- Home, another page, a typed command, 15 min without a tap, /start, the daily re-post ----- any state
 ```
 
+**One run on the card and below it.** The review is two messages, so an edit can go through on one and be refused on the
+other. When they would then name two runs, two texts, or a verdict and an Approve that do not agree, no message decides
+anything, the buttons under the video go, and two new messages take their place, at once or at a later round.
+
+**A topic never goes out twice.** A review whose topic was made again since cannot be opened again or approved, and the
+booking and the slot look once more (`db.made_again`). A remake of an episode that went out before is no such case.
+
+**Times are those of now.** The slot is worked out when the review is drawn and when it is approved. An approval keeps the
+slot it named until it is booked, so a second review shows and takes the next one. When a review closes is one record
+(`approvals.expires_at`); an Undo keeps it.
+
+**A new version is looked at first.** If its topic has too few pictures for a video, the card says how many there are and
+offers to look for more; the review stays.
+
 A decision needs all of these, as before: the open run, the revision and the question on the button, the bound message,
 the files as they were when the video was shown, the release gate, and for Approve the number and the 3 seconds. After an
 edit that was cut off, nobody knows which video a message shows: the review is sent as two new messages.
@@ -105,8 +119,11 @@ edit that was cut off, nobody knows which video a message shows: the review is s
 - **Off keeps the file and its place**, so no number moves and a tap brings it back. rc92 leaves it out too, and lists it
   among its dropped pictures.
 - **Questions one at a time**, large: people of today who stand out ("Use it" or "Leave it out"), and a doubtful licence,
-  which can only be left out. Pictures with an open question are used by an automatic run as before; "Use these N
-  pictures" switches them off, and the page says so before.
+  which can only be left out. Without an answer a picture with people stays out of an automatic video too, unless a
+  picture would else be shown twice, or the others are too few for a video; the page says which. "Use these N pictures"
+  switches them off.
+- **A switch says what it does.** Its button carries "on" or "off", so a second tap on it changes nothing.
+- **How many a video needs** is said in one place, `image_review.required_photos`.
 - **"Use these N pictures" is bound to the set as shown.** If it changed, nothing is approved and the page is drawn anew.
 - No command to copy. `/photos 31 drop 8 9`, `keep`, `unkeep` and `restore` work with the numbers of the page as you last
   saw it; if they moved since, the page is shown first and nothing changes.
@@ -134,8 +151,9 @@ booked episode. Then every button left in the chat is tapped, the Undo is used, 
 Each of the six ran twice: with a text still being checked, and without.
 
 The row's own tests, on a stand-in that keeps the chat as Telegram does (`tests/telegram_stand_in.py`, with its limits):
-`test_ui01e_review_panel` (55), `test_rc93_pictures` (25),
-`test_rc93_review_close` (25); the rules of rc92 stay in `test_rc92_safe_approval` (77). The code they test is
+`test_ui01e_review_panel` (55), `test_rc93_pictures` (29),
+`test_rc93_review_close` (25),
+`test_rc93_review_safety` and `test_rc93_undo` (what the independent review found); the rules of rc92 stay in `test_rc92_safe_approval` (77). The code they test is
 not in rc92, so they fail there. Older tests that read the old cards read the new pages now; those of deleted code are deleted
 with it. The whole suite runs on CI, on Linux and Windows.
 

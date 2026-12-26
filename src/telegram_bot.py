@@ -286,13 +286,13 @@ REVIEW_VIDEO_KEY = "review-video:"   # the info item a review's video being made
 
 
 def review_video_notice(bot, db, run_id: str) -> Callable[[], None]:
-    """What a review being sent says while its review video is made again (TG G1 F6)."""
+    """What a review being made ready says while its review video is made again (TG G1 F6)."""
     from . import notifications
 
     def notice() -> None:
         label = html.escape(db.run_label(run_id))
-        notifications.say(bot.notify, f"🎞 <b>Preparing the review video</b> · {label}\n\nThe review card follows; "
-                          "the bot stays usable meanwhile.", record_alert=False, transient=True, group="reviews",
+        notifications.say(bot.notify, f"🎞 <b>Preparing the review video</b> · {label}\n\nThe pinned card says when "
+                          "you can open it. You can keep using the bot.", record_alert=False, transient=True, group="reviews",
                           key=REVIEW_VIDEO_KEY + run_id, run=run_id, replace=True)
     return notice
 
@@ -368,16 +368,6 @@ def approval_is_dry(db: Any, run_id: str) -> bool:
     from . import publishable
     mode = db.get_setting("run_mode:" + run_id) if hasattr(db, "get_setting") else None
     return publishable.shown_record(db, run_id).get("posting") == "dry_run" or mode == "dry_run"
-
-
-def approval_consequence(db: Any, run_id: str) -> str:
-    """What an approval that has no Undo window does now, from the run's own frozen mode (QF-198): a dry run never
-    promises publishing ("release check and publishing under way" was said of dry runs)."""
-    from . import publishable
-    if approval_is_dry(db, run_id):
-        return "dry run: nothing will be posted"
-    posting = publishable.shown_record(db, run_id).get("posting")
-    return "release check, then it books its slot" if posting == "slot" else "release check and publishing under way"
 
 
 def upload_switch_screen(switch: Any) -> tuple[str, list[list[dict[str, str]]]]:
@@ -701,46 +691,6 @@ def _one_line(text: str) -> str:
 # the close in both zones with the audience's named; in both zones; in the operator's alone; then "compact", the slot
 # and the close each a weekday and a time in the operator's zone ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), which
 # keeps the slot line on a card too full for the others (r5 review F1), never taken for the count's sake.
-
-
-def _schedule_line(posted: dict[str, Any]) -> str:
-    """'🗓 Slot: Tue 27 Oct 17:00 MDT · review closes Tue 27 Oct 16:40 MDT': the Reel slot an Approve books now
-    (post_schedule.next_reel_slot), only when it books one (otherwise that it posts at once, or nothing on a dry
-    run), and when this review closes (QF-43)."""
-    from . import post_schedule
-    if posted.get("error"):   # nothing was worked out: Approve posts nothing (the "Also posted" list says why)
-        return ""
-
-    def moment_of(iso: str | None) -> datetime | None:
-        try:
-            return datetime.fromisoformat(str(iso))
-        except (TypeError, ValueError):
-            return None
-
-    def when(iso: str | None) -> str:
-        moment = moment_of(iso)
-        return post_schedule.fmt(moment) if moment else ""
-    slot = when(posted.get("slot"))
-    closes = when(posted.get("closes"))
-    if posted.get("scheduling_hold") and posted.get("posting") != "dry_run":   # QF-73: Approve cannot post it yet
-        return ("🗓 <b>Waiting:</b> " + html.escape(str(posted["scheduling_hold"]))
-                + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + "\n")
-    if slot and closes and slot[:10] == closes[:10]:   # the same day: its time alone ("Tue 27 Oct 16:40 MDT" -> "16:40 MDT")
-        closes = closes[11:]
-    line = "🗓 <b>Slot:</b> " + (html.escape(slot) if slot else "none, a dry run posts nothing"
-                                 if posted.get("posting") == "dry_run" else "posted as soon as you approve")
-    if slot and posted.get("slot_reason"):   # a slot days out: its anniversary (src/anniversaries.slot_reason)
-        line += f" ({html.escape(str(posted['slot_reason']))})"
-    # Q3: other Reels with an unreadable time are a note, never a hold on this booking
-    note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
-    return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + note + "\n"
-
-
-def _posted_hashtags_line(posted: dict[str, Any]) -> str:
-    """The hashtags posted (the topic's candidate list decides)."""
-    tags = posted.get("hashtags") or []
-    line = f"<b>Hashtags:</b> {html.escape(' '.join(tags))}" if tags else "<b>Hashtags:</b> none (none is on this topic's list)"
-    return line   # the written ones left out are in the "Also posted" list (_also_posted)
 
 
 def _changed_lines(shown: str, posted: str) -> str:
@@ -1473,7 +1423,8 @@ class TelegramApprovalBot:
         if command in ("ask", "issue") and not review:
             return   # its own text; the bare one still waits
         if review or other or waits_for_file:
-            what = ("The review" if review else f"/{waiting[0]}" if other else "The picture upload")
+            from .own_time import waits_for
+            what = ("The review" if review else waits_for(waiting[0]) if other else "The picture upload")
             left = ("Open the review again to send them." if review else "It still waits." if waits_for_file and not other
                     else "Send it again to start over.")
             said = f"✋ {html.escape(str(what))} was waiting for your words. Nothing was sent to it. {left}"
@@ -1944,6 +1895,18 @@ class TelegramApprovalBot:
             return key if owned and marker else None
         # An old marker cannot prove which revision of an actual approval was shown.
         return None if self.db.get_approval(self.db.resolve_run(key)) else key
+
+    def _own_time_wait(self, reply: dict | None) -> str | None:
+        """The post whose ⌨️ Own time page waits for a typed time (own_time.WAIT), taken by this message; None
+        when none waits, or the message replies to another card than the dashboard."""
+        from .own_time import WAIT
+        with self._panel_lock:
+            waiting = self._awaiting
+            if not waiting or waiting[0] != WAIT or waiting[1] <= time.time() or (
+                    reply and not self._is_dashboard(reply.get("message_id"))):
+                return None
+            self._awaiting = None
+        return waiting[2]
 
     def _fb_text_edit(self, reply: dict | None) -> str | None:
         """The "<post>@<revision>" of the Facebook text post whose open Edit text prompt `reply` answers
@@ -4641,8 +4604,11 @@ class TelegramApprovalBot:
         """A review closed undecided (from the wait, and from the stale sweep): one line in What happened, nothing to do
         and nothing that rings. It stands under Older reviews, where it can be opened again."""
         from . import notifications as notes
+        from .db import TIMEOUT_HOLD_DAYS
+        from .local_time import show
+        until = show(time.time() + TIMEOUT_HOLD_DAYS * 86400, "%a %d %b")
         notes.say(self.notify, f"🕘 <b>Review closed, not decided</b> · {html.escape(self.db.run_label(run_id))}\n\n"
-                  "Nothing was posted. Its video stands under Older reviews for a week.",
+                  f"Nothing was posted. Its video stands under Older reviews, and its topic waits, until {until}.",
                   group="info", key=f"review-closed:{run_id}", run=run_id, replace=True, subject=self.db.run_label(run_id),
                   silent=True)
 
@@ -4655,7 +4621,7 @@ class TelegramApprovalBot:
             return bool(mark(run_id, revision) if revision is not None else mark(run_id))
         return self.db.update_approval_decision(run_id, "timeout", decided_by="system")
 
-    def cleanup_stale_approvals(self, max_age_hours: int = 26) -> int:  # past the longest review window (24 h)
+    def cleanup_stale_approvals(self, max_age_hours: int = 29) -> int:  # past the longest review window (27.5 h)
         """Sweeps any pending approvals older than max_age_hours: each is marked stale (still pending, QF-70), its
         buttons are stripped and the timeout notice offers Resend."""
         if not hasattr(self.db, "list_pending_approvals"):
@@ -4683,6 +4649,7 @@ class TelegramApprovalBot:
                             log.warning("Could not post the timeout notice for %s: %s", r_id, _MASKER.mask(str(exc)))
             if cleaned:
                 log.info("Cleaned up %d stale/timed-out approval(s) from Telegram.", cleaned)
+            self.db.sweep_expired_telegram_cards()   # the rows of the cards earlier releases sent
         except Exception as e:
             log.debug("Error in cleanup_stale_approvals: %s", e)
         return cleaned
@@ -5197,8 +5164,9 @@ class TelegramApprovalBot:
         if tapped is not None and clean_chat() and waiting[1] > time.time():
             try:   # which panel it was is read in here too (fix round 2): a failed read never costs the tap either
                 if not self._is_dashboard(tapped):
-                    self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: "
-                                        "you tapped a button instead. Send the command again to start over.",
+                    from .own_time import waits_for
+                    self.show_dashboard(f"⌨️ {html.escape(waits_for(waiting[0]))} is no longer waiting for your "
+                                        "text: you tapped a button instead. Open it again to start over.",
                                         [[DONE_BUTTON]])
             except Exception as e:  # noqa: BLE001 - rc86 fix round 1, R5: the tap (an Approve, say) is still dispatched
                 log.warning("Could not say that /%s stopped waiting for text: %s", waiting[0], _MASKER.mask(str(e)))
@@ -6006,7 +5974,7 @@ class TelegramApprovalBot:
                 self.answer_typed("📎 <b>Photo received</b>, but its caption doesn't say what to do with it.\n\n"
                                     "• Report a problem: caption <code>/issue what is wrong</code>\n"
                                     "• Ask about it: caption <code>/ask your question</code>\n"
-                                    "• Add it to a topic: Pictures → Photo sets → the topic → Upload my image", navigation_buttons(None))
+                                    "• Add it to a topic: Pictures → the topic → Send my own", navigation_buttons(None))
                 if not caption:
                     self._leave_unanswered(msg, hint=False)   # the dashboard says what to do; the photo leaves
                 return
@@ -6144,7 +6112,8 @@ class TelegramApprovalBot:
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
         remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
-        if not text.startswith('/') and not reply_to:
+        own_time_of = None if text.startswith('/') else self._own_time_wait(reply_to)
+        if not text.startswith('/') and not reply_to and own_time_of is None:
             from .review_panel import INPUT
             with self._panel_lock:
                 waiting = self._awaiting
@@ -6191,6 +6160,9 @@ class TelegramApprovalBot:
                     self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                     return
             audit_payload = text
+        elif own_time_of is not None:   # rc93: the day and time a post is to go out (src/own_time.py)
+            command, args = 'v2.timeat', f'{own_time_of}:{text}'
+            audit_payload = f'v2.timeat:{own_time_of}:{text[:80]}'
         elif (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
             command = 'fbtextset'
@@ -6607,19 +6579,20 @@ class TelegramApprovalBot:
             decided = (self.db.get_approval(run_id) or {}).get("decision")
             return decided if decided in DECISIONS else "timeout"
         with self.db._conn() as conn:
-            # A review an Undo reopened keeps the time the Undo gave it (UI-02); any other is narrowed to this wait
-            conn.execute("UPDATE approvals SET expires_at=CASE WHEN decided_by='undone' THEN MAX(COALESCE(expires_at,0),?) "
+            # A review an Undo reopened closes when the Undo said (its answer and its card name that time); any other is
+            # narrowed to this wait
+            conn.execute("UPDATE approvals SET expires_at=CASE WHEN decided_by='undone' THEN COALESCE(expires_at,?) "
                          "ELSE MIN(COALESCE(expires_at,?),?) END WHERE run_id=?",
                          (time.time()+timeout_seconds, time.time()+timeout_seconds, time.time()+timeout_seconds, run_id))
         log.info("Awaiting human decision for %s (timeout %ss)...", run_id, timeout_seconds)
         started = time.monotonic()
         deadline = started + timeout_seconds
         card = self.db.get_approval(run_id) or {}
-        if card.get("decided_by") != "undone":   # an Undo's own time is followed below, as before
-            try:   # the card closes when its expires_at says (a resumed wait: the card delivered before the restart)
-                deadline = min(deadline, started + float(card["expires_at"]) - time.time())
-            except (KeyError, TypeError, ValueError):
-                pass
+        try:   # the card closes when its expires_at says (a resumed wait: the card delivered before the restart)
+            left = started + float(card["expires_at"]) - time.time()
+            deadline = left if card.get("decided_by") == "undone" else min(deadline, left)
+        except (KeyError, TypeError, ValueError):
+            pass
         delivered: Optional[str] = None  # when the card was last sent: a resend restarts the window
         observed: int | None = None   # the delivery (approvals.revision) this wait follows: only it can expire
         while True:

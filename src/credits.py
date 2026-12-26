@@ -2174,20 +2174,6 @@ def write_contact_sheet(
     return path
 
 
-def unreadable_tiles(topic_dir: Path, images: list[dict[str, Any]]) -> list[tuple[int, str]]:
-    """(sheet number, how /photos names it: "photo 3, <title>") of each photo of the sheet whose file cannot be
-    decoded (never its file name, which is not its sheet number: r5 item 6)."""
-    from PIL import Image
-    bad = []
-    for n, row in enumerate(sheet_order(topic_dir, images), 1):
-        try:
-            with Image.open(topic_dir / row["file"]) as im:
-                im.load()
-        except (OSError, ValueError, Image.DecompressionBombError):
-            bad.append((n, dropped_name(n, row)))
-    return bad
-
-
 def approve_set(topic_dir: Path, min_images: int, digest: str | None = None) -> str:
     """Marks a fetched set reviewed. Raises ValueError if it can't be. With `digest` (the reviewed sheet's
     review_digest) it approves only that set, compared under the pool lock: a fetch that finished while the tap

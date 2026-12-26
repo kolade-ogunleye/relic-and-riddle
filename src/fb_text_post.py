@@ -188,8 +188,11 @@ def _day(iso: Any) -> date | None:
 def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | None:
     """Why `day` already has its one non-Reel Facebook feed post (a booked or posted text post or photo card), or
     None."""
+    from .posting_view import carousel_reach
     for p in db.list_scheduled_posts(LIVE):
         if p["kind"] in FEED_KINDS + ("carousel",) and p["id"] != exclude_id and _day(p.get("due_at")) == day:
+            if p["kind"] == "carousel" and carousel_reach(p):
+                continue   # it went to Instagram alone
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
             return f"{db.run_label(p['run_id'])} has a {what} booked or posted that day"
     # a carousel posted that day under an older booking date (a retry) is that day's post too (round 3, R2-6)

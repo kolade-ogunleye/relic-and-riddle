@@ -29,6 +29,7 @@ from .operator_jobs import Refusal
 DB_PATH = DATA_DIR / "pipeline.db"
 # A topic stuck "in_production" longer than this is assumed to be from a crashed run.
 STALE_PRODUCTION_HOURS = 6
+REVIEW_WINDOW_MOST = 2 * 86400.0   # no review is open longer than this (Telegram deletes its messages for 48 h)
 TIMEOUT_HOLD_DAYS = 7  # a review that closed undecided stands under Older reviews, and holds its topic, this long
 # A run a provider outage stopped -> what was unavailable (notifications.note_outage, L-3); "" once that run starts
 # again or ends otherwise (RC-LLMFAIL M2)
@@ -678,6 +679,24 @@ class PipelineDatabase:
                 (run_id,)).fetchone()
         return row["run_id"] if row else None
 
+    def made_again(self, run_id: str, posting: bool = False) -> str | None:
+        """Another run of the same topic that this one must not go out beside, or None: one made after it that is being
+        made, waits, is booked or went out (one that ended with nothing does not count), one that is booked now, or one
+        that went out since this one was made. A remake of an episode posted before it was made is no such case.
+        `posting`: a booking at its slot, which only one booked later or posted since may stop: a newer version that
+        still waits for you is refused by its own approval, never the other way round."""
+        out = "'scheduled', 'publishing', 'published', 'publish_unknown'"
+        alive = out if posting else out + ", 'producing', 'pending_approval', 'approved', 'simulated'"
+        older = "'publishing', 'publish_unknown'" + ("" if posting else ", 'scheduled'")
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "
+                f"WHERE o.run_id = ? AND ((n.rowid > o.rowid AND n.status IN ({alive})) OR n.status IN ({older}) OR "
+                "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
+                "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
+                (run_id,)).fetchone()
+        return row["run_id"] if row else None
+
     def bump_topic(self, topic_id: str) -> bool:
         """Promotes a topic to highest priority in the queue."""
         with self._conn() as conn:
@@ -843,12 +862,13 @@ class PipelineDatabase:
                 raise KeyError(f"Unknown run '{run_id}'")
 
     def claim_publication(self, run_id: str, booking: int | None = None,
-                          settings: dict[str, str] | None = None) -> bool:
+                          settings: dict[str, str] | None = None, due: str | None = None) -> bool:
         """Only one caller may initiate an upload for a finished run. A run a human rejected (or
         sent back for regeneration) can never be claimed, whatever code path asks.
         `booking`: the scheduled post this upload makes; the claim holds only while it is still open, in the same
         transaction (QF-69): a cancel and a claim are serialized, so either the cancel wins (nothing is uploaded) or
         the claim does (the run is publishing and the cancel is refused).
+        `due`: the booking's time as its slot read it; one moved since is not claimed (rc93).
         `settings`: written with the claim, in the same transaction (short_upload.claim_mark: whose Short this Reel's
         is, known before its upload begins)."""
         with self._conn() as conn:
@@ -856,8 +876,9 @@ class PipelineDatabase:
             conn.execute("BEGIN IMMEDIATE")
             if booking is not None:
                 marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
-                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks})",
-                                (int(booking), *self.OPEN_BOOKING_STATUSES)).fetchone() is None:
+                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
+                                "AND due_at = COALESCE(?, due_at)",
+                                (int(booking), *self.OPEN_BOOKING_STATUSES, due)).fetchone() is None:
                     return False
             from .topic_policy import topic_problem
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -1205,14 +1226,15 @@ class PipelineDatabase:
     def record_approval(self, run_id: str, topic_id: str, message_id: Optional[int] = None,
                         *, only_pending: bool = False, window_seconds: float | None = None) -> int | None:
         """A review delivered now. `window_seconds`: how long its card is open (the bot's approval_window, the
-        window the card itself states): its expires_at is that window's end from the start. Without it, a 24 h
+        window the card itself states; with one slot a day up to 27.5 hours): its expires_at is that window's end.
+        Without it, a 24 h
         placeholder that the review's wait narrows; the Needs-you item read that placeholder as the closing time
         until the wait began (D-01: "closes first, at 05:35", a day after the resend, for a review closing 17:35)."""
         try:
             window = float(window_seconds) if window_seconds is not None else 86400.0
         except (TypeError, ValueError):
             window = 86400.0
-        window = window if 0 < window <= 86400 else 86400.0
+        window = window if 0 < window <= REVIEW_WINDOW_MOST else 86400.0
         with self._conn() as conn:
             row = conn.execute("""
             INSERT INTO approvals (run_id, topic_id, telegram_message_id, decision, created_at)
@@ -1665,8 +1687,20 @@ class PipelineDatabase:
             WHERE substr(created_at, 1, 7) = ? GROUP BY COALESCE(task, 'other') ORDER BY cost DESC""", (month,)).fetchall()
         return [dict(r) for r in rows]
 
+    def review_gone(self, run_id: str) -> str:
+        """Why a review that closed undecided cannot be opened again, as a sentence, or ""."""
+        if newer := self.made_again(run_id):
+            return f"Its topic was made again since: {self.run_label(newer)}."
+        if run_id not in {r["run_id"] for r in self.timed_out_reviews()}:
+            return f"It closed more than {TIMEOUT_HOLD_DAYS} days ago. Its topic can be made anew."
+        return ""
+
+    def older_reviews(self) -> list[dict[str, Any]]:
+        """Older reviews: those of timed_out_reviews that can be opened again, their topic not made again since."""
+        return [r for r in self.timed_out_reviews() if not self.made_again(r["run_id"])]
+
     def timed_out_reviews(self) -> List[Dict[str, Any]]:
-        """Older reviews: closed undecided within TIMEOUT_HOLD_DAYS, the last closed first. Each can be opened again."""
+        """Closed undecided within TIMEOUT_HOLD_DAYS, the last closed first: what holds a topic."""
         with self._conn() as conn:
             rows = conn.execute(_TIMED_OUT_REVIEWS + " ORDER BY updated_at DESC", _timed_out_params()).fetchall()
         return [dict(r) for r in rows]
@@ -1812,14 +1846,15 @@ class PipelineDatabase:
 
     # --------------------------------------------------------- scheduled posts
     def add_scheduled_post(self, run_id: str, kind: str, due_at: Optional[str], files: List[str],
-                           status: str = "pending") -> int:
+                           status: str = "pending", detail: dict[str, Any] | None = None) -> int:
         now = _now()
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._check_topic_booking(conn, run_id, kind, due_at, status)
             cur = conn.execute("""
-            INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, status, json.dumps(files), now, now))
+            INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, status, json.dumps(files),
+                                                 json.dumps(detail) if detail else None, now, now))
             return cur.lastrowid
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
@@ -1835,7 +1870,7 @@ class PipelineDatabase:
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and row["status"] != expect):
                 return False if expect is not None else None
-            if expect_due is not None and row["due_at"] != expect_due:   # QF-197: moved since the caller read it
+            if expect_due is not None and (row["due_at"] or "") != expect_due:   # QF-197: moved since it was read
                 return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
@@ -1910,13 +1945,14 @@ class PipelineDatabase:
                                (json.dumps({"reason": reason}), _now(), int(post_id), *self.OPEN_BOOKING_STATUSES))
             return cur.rowcount == 1
 
-    def booking_open(self, post_id: int) -> bool:
+    def booking_open(self, post_id: int, due: str | None = None) -> bool:
         """True while the booking has not been cancelled, posted or settled (QF-69: the poster checks it under the
-        run's upload lock, so a booking cancelled after the pass read it is never posted)."""
+        run's upload lock, so a booking cancelled after the pass read it is never posted), nor moved from `due`."""
         marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
         with self._conn() as conn:
-            return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks})",
-                                (int(post_id), *self.OPEN_BOOKING_STATUSES)).fetchone() is not None
+            return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
+                                "AND (? IS NULL OR due_at = ?)",
+                                (int(post_id), *self.OPEN_BOOKING_STATUSES, due, due)).fetchone() is not None
 
     def list_scheduled_posts(self, statuses: tuple = ("pending", "waiting"), run_id: Optional[str] = None) -> List[Dict[str, Any]]:
         q = f"SELECT * FROM scheduled_posts WHERE status IN ({','.join('?' * len(statuses))})"

@@ -114,7 +114,7 @@ def test_each_picture_has_its_switch_under_it_two_side_by_side(page, topic):
     at = next(i for i, b in enumerate(blocks) if b["type"] == "collage")
     assert [b["type"] for b in blocks[at : at + 8]] == ["collage", "buttons"] * 4
     listed = picture_set.pictures(topic[1])
-    assert [b["callback_data"].rpartition(":")[2] for b in buttons(bot, fake)] == [p.token for p in listed[:8]]
+    assert [b["callback_data"].split(":")[2] for b in buttons(bot, fake)] == [p.token for p in listed[:8]]
     numbers = [
         fake.files[p["photo"]["media"]] if isinstance(p.get("photo"), dict) else None
         for b in blocks
@@ -366,3 +366,56 @@ def test_nothing_offers_to_copy_a_command_for_a_picture(page):
     copied = [b["copy_text"]["text"] for b in rows(bot, fake) if "copy_text" in b]
     assert not [c for c in copied if "drop" in c or "keep" in c or "restore" in c]
     assert review_card.size(json.loads(fake.messages[shown(bot, fake)]["rich_message"])["blocks"])[2] <= 50
+
+
+# ------------------------------------------------------------------ the independent review, 25 December
+def test_a_second_tap_on_the_same_switch_changes_nothing(page, topic):
+    bot, fake, ref = page
+    button = under(bot, fake, topic[1], "03_commons.jpg")["callback_data"]
+    tap(bot, button)
+    assert states(topic[1])["03_commons.jpg"] == "off"
+    tap(bot, button)                                                    # a slow phone, or another device
+    assert states(topic[1])["03_commons.jpg"] == "off" and "not used now" in answers(fake)[-1]
+    tap(bot, under(bot, fake, topic[1], "03_commons.jpg")["callback_data"])
+    assert states(topic[1])["03_commons.jpg"] == "used"
+
+
+@pytest.mark.parametrize("others", [9, 8])
+def test_people_nobody_was_asked_about_stay_out_of_an_automatic_video_unless_it_needs_them(page, topic, monkeypatch,
+                                                                                          others):
+    from src import control
+    from src.image_review import review_pool
+    from src.visual_engine import VisualEngine
+    bot, fake, ref = page
+    t, folder = topic
+    data = load_credits(folder)
+    good = [r for r in data["images"] if r["vision_review"].get("usable") and "BY" not in r["license"]]
+    asked = [r for r in good if r["vision_review"].get("people_prominent")]
+    plain = [r for r in good if r not in asked][:others]
+    save_credits(folder, {**data, "images": plain + asked})
+    assert review_pool(t, folder)["status"] == "approved"
+    engine = VisualEngine(folder.parent)
+    taken = {p.name for p in engine.get_scene_sequence(t)}
+    names, plain_names = {r["file"] for r in asked}, {r["file"] for r in plain}
+    bot.pictures.open(ref)
+    said = caption(fake, shown(bot, fake))
+    assert "In use" in said and "people of today" in said and f"{others} used" in said
+    if others == 9:
+        assert taken == plain_names                                     # the words are true
+        assert names <= {p.name for p in engine.reserve_sequence(t)}    # only where a picture would be shown twice
+        assert "only if the others run short" in said and control.picture_line(folder, t)[1].startswith("✅ 9 in use")
+    else:
+        assert taken == plain_names | names                             # a topic that could be made stays one
+        assert "8 of 9" in said and "an automatic video takes them" in said
+        assert control.picture_line(folder, t)[1].startswith("✅ 10 in use")
+
+
+def test_how_many_pictures_a_video_needs_is_said_in_one_place(page, topic, monkeypatch):
+    from src import control, picture_card, picture_set
+    bot, fake, ref = page
+    for module in (picture_card, picture_set):
+        monkeypatch.setattr(module, "required_photos", lambda beats=None: 20)
+    monkeypatch.setattr("src.image_review.required_photos", lambda beats=None: 20)
+    bot.pictures.open(ref)
+    assert "a video needs 20" in caption(fake, shown(bot, fake))
+    assert "of 20" in control.picture_line(topic[1], topic[0])[1]

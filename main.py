@@ -60,7 +60,7 @@ from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_headi
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
 from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
-from src.control import REGENERATIONS_PREFIX, regeneration_limit_reached, regenerations_of
+from src.control import REGENERATIONS_PREFIX, new_version_short, regeneration_limit_reached, regenerations_of
 from src.control import RESEARCH_WAIT, WAITED, version_wait
 from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
@@ -152,6 +152,8 @@ PHOTO_UPLOAD_NAME = {"carousel": "carousel", "fb_text": "Facebook text post",
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
+# ... and the time its slot read, which its claim asks for again: one moved meanwhile is not posted (rc93)
+_POSTING_DUE: contextvars.ContextVar[str | None] = contextvars.ContextVar("posting_due", default=None)
 # A YouTube Short of unknown outcome is asked again (PipelineCoordinator.recheck_shorts) every SHORT_RECHECK_MINUTES, at
 # most SHORT_RECHECK_TRIES unanswered times (6 h), and never once its record is older than SHORT_RECHECK_HOURS
 SHORT_RECHECK_MINUTES, SHORT_RECHECK_TRIES, SHORT_RECHECK_HOURS = 10, 36, 72
@@ -1254,6 +1256,26 @@ class PipelineCoordinator:
         graphic_repair.restore_exclusions(saved, previous)
         return saved
 
+    def _with_operator_copy(self, topic: dict[str, Any], run_id: str, script: dict[str, Any]) -> dict[str, Any]:
+        """A kept script with the text the operator corrected on the review it comes from (src/operator_copy.py), the
+        changed sentences fact-checked again. Refused beside this script, a correction is left out and the card says so.
+        While no checker answers, the script goes on with it, unchecked: its final fact check then stops the run, which
+        can be resumed (_script_for_voice)."""
+        from src import operator_copy
+        from src.llm import ProviderUnavailable
+        corrected = operator_copy.put_in(self.db, run_id, script)
+        if corrected is script:
+            return script
+        try:
+            self._verify_final_copy(corrected, topic, approved=script)
+        except ProviderUnavailable as e:
+            log.warning("The operator's corrected text of %s is not checked yet: %s", run_id, e)
+        except ValueError as e:
+            log.warning("The operator's corrected text is not kept in %s: %s", run_id, e)
+            operator_copy.lose(self.db, run_id, script, operator_copy.REFUSED)
+            return script
+        return corrected
+
     @staticmethod
     def _passes_today(saved: Dict[str, Any], origin: str) -> bool:
         """A kept script must pass today's checks, not only those it passed when written (2026-10-25: a kept
@@ -2278,6 +2300,8 @@ class PipelineCoordinator:
         checkpoint()   # Cancel job, asked before anything is put in place, changes nothing
         if not self.db.commit_review_copy(run_id, appr.get("revision", 0), payload):
             return EDIT_OVERTAKEN   # decided or edited during the check
+        from src import operator_copy
+        operator_copy.edited(self.db, run_id, changes)   # a new version that keeps the script keeps them too
         from src.atomic_files import write_json
         write_json(run_dir / "script_metadata.json", payload)
         from src.release import ReleaseReportLocked, locked_report, write_release_report
@@ -2329,6 +2353,9 @@ class PipelineCoordinator:
             raise ReviewSettled(f"Run status '{run and run['status']}' has no approval to re-send.")
         dry_run = dry_run or self.db.get_setting("run_mode:" + run_id) == "dry_run"
         appr = self.db.get_approval(run_id)
+        closed = (appr or {}).get("decision") == "timeout" or self.db.review_stale(run_id)
+        if resend and closed and (gone := self.db.review_gone(run_id)):
+            raise ReviewSettled(gone)
         if resend and appr and appr["decision"] == "approved":  # never a fresh card with Approve on an approved run
             raise ValueError("That review was already approved; it is being posted or booked.")
         if appr and appr["decision"] == "timeout":
@@ -2756,6 +2783,8 @@ class PipelineCoordinator:
         if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
             # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
             return regeneration_limit_refusal(self.db, run_id)
+        if run["status"] in ("rejected", "regenerate") and (short := new_version_short(self.db, run_id)):
+            return f"A new version cannot be made now: {short}. Look for pictures first."
         if not (OUTPUT_DIR / run_id).is_dir():
             # round 3, L3: a run a late outage stopped held its topic for this Re-render; it can't be resumed now, so
             # the hold ends here and Render works, as this answer says
@@ -2878,6 +2907,8 @@ class PipelineCoordinator:
                     "made: check the platforms first.")
         if regeneration_limit_reached(self.db, run_id):   # rc86 fix round 1, R1: the worker would refuse it later
             return regeneration_limit_refusal(self.db, run_id, booked=bool(blocked))
+        if short := new_version_short(self.db, run_id):   # rc93: before its booking is given up
+            return f"A new version cannot be made now: {short}. Look for pictures first; nothing was changed."
         if self.db.get_active_progress() is not None:
             return "A run is being made now; make the new version when it has finished."
         if waits := research_wait_words(self.db, run):
@@ -2955,36 +2986,32 @@ class PipelineCoordinator:
             f"; it is not offered for posting: {html.escape(why.rstrip('.'))}" if why else "") + "." + also
 
     def move_post(self, post_id: int, revision: str | None = None) -> str:
-        """Moves a Reel booking to the next free slot after its own; its TikTok moves with it. `revision`: the
-        booking's time as the button showed it (posting_view.booking_revision); a booking moved since (a replayed or
-        doubled Next free slot) is not moved again (QF-197: two identical taps moved it two slots)."""
+        """⏭ Book again: a Reel held at its slot is booked into the next free slot, its TikTok with it. `revision`: the
+        booking's time as the button showed it (posting_view.booking_revision), so a replayed or doubled tap books it
+        once (QF-197). A booked Reel's time is changed on its own page (src/own_time.py)."""
         post = next((p for p in self.db.list_scheduled_posts(("pending", "blocked"))
                      if p["id"] == int(post_id) and p["kind"] == "reel"), None)
         if post is None:
             return "⏭ That Reel booking is no longer pending."
         from src.posting_view import booking_revision
-        if revision is not None and booking_revision(post["due_at"]) != revision:
+        if post["status"] == "pending":
             return self._already_moved(post)
-        blocked = post["status"] == "blocked"
-        if blocked:
-            # r5: a Reel held at its slot is booked again only when what held it no longer does (a release that fixes
-            # it, lander ruling 2026-12-19), checked now with the checks its slot runs; else it stays as it is
-            why = self._rebook_problem(post)
-            if why:
-                return f"⏭ Not booked again: {html.escape(why)}"
-        try:
-            booked = post_schedule.booking_time(post["due_at"])
-        except ValueError:   # an unreadable or unplaceable time: Next free slot is its fix, booked from now (N2)
-            booked = None
+        if revision is not None and booking_revision(post["due_at"]) != revision:
+            return ("⏭ Not booked again: that button is from an older page, and the checks hold this Reel. "
+                    "Nothing was changed.")
+        # r5: booked again only when what held it no longer does (a release that fixes it, lander ruling 2026-12-19),
+        # checked now with the checks its slot runs; else it stays as it is
+        why = self._rebook_problem(post)
+        if why:
+            return f"⏭ Not booked again: {html.escape(why)}"
         now = datetime.now(UTC)
-        after = max(booked or now, now) + timedelta(minutes=1) if blocked else (booked or now) + timedelta(minutes=1)
+        after = max(post_schedule._parse(post["due_at"]) or now, now) + timedelta(minutes=1)
         with self._choosing_a_slot():
             slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(
                 post["id"], (self.db.get_run(post["run_id"]) or {}).get("topic_id") or ""))
             written = _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                                     expect=post.get("status"), expect_due=post["due_at"],
-                                     **({"detail": {"rebooked_from": "blocked", "was": post.get("detail") or {}}}
-                                        if blocked else {}))   # QF-69, QF-197: one move
+                                     expect="blocked", expect_due=post["due_at"],   # QF-69, QF-197: booked once
+                                     detail={"rebooked_from": "blocked", "was": post.get("detail") or {}})
         if not written:
             moved = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == post["id"]), None)
             return self._already_moved(moved) if moved else "⏭ That Reel booking is no longer pending."
@@ -2992,14 +3019,12 @@ class PipelineCoordinator:
             if other["kind"] in post_schedule.TIMED_FOLLOWERS:   # its TikTok moves with it
                 _write_booking(self.db, other["id"], "pending", expect=other.get("status"),
                                due_at=post_schedule.follower_time(other["kind"], slot).astimezone(UTC).isoformat())
-        lines = self._rebook_tiktok(post["run_id"], slot) if blocked else []
-        if blocked:
-            notifications.resolve(self.db, f"post-held:{post['id']}")   # its "Not posted" item: booked again now
-            if (self.db.get_run(post["run_id"]) or {}).get("status") in ("approved", "failed"):
-                self.db.update_run(post["run_id"], "scheduled")
-        verb = "booked again for" if blocked else "moved to"
-        return (f"⏭ {html.escape(self.db.run_label(post['run_id']))} {verb} {html.escape(post_schedule.fmt(slot))}."
-                + "".join(f"\n{html.escape(x)}" for x in lines))
+        lines = self._rebook_tiktok(post["run_id"], slot)
+        notifications.resolve(self.db, f"post-held:{post['id']}")   # its "Not posted" item: booked again now
+        if (self.db.get_run(post["run_id"]) or {}).get("status") in ("approved", "failed"):
+            self.db.update_run(post["run_id"], "scheduled")
+        return (f"⏭ {html.escape(self.db.run_label(post['run_id']))} booked again for "
+                f"{html.escape(post_schedule.fmt(slot))}." + "".join(f"\n{html.escape(x)}" for x in lines))
 
     REBOOKABLE = ("scheduled", "approved", "failed")   # the run statuses a held booking leaves (review F1)
     REEL_CHANNELS = ("upload-post", "instagram-graph", "facebook-page", "reel-retry")   # a Reel's publication rows
@@ -3129,7 +3154,8 @@ class PipelineCoordinator:
             except ValueError:   # its upload is under way in another process (or thread)
                 claimed = False
             else:
-                claimed = _write_booking(self.db, post["id"], PHOTO_POSTING, expect=post.get("status"), detail=dict(
+                claimed = _write_booking(self.db, post["id"], PHOTO_POSTING, expect=post.get("status"),
+                                         expect_due=post.get("due_at") or "", detail=dict(
                     post.get("detail") or {}, claim={"at": datetime.now(timezone.utc).isoformat(), "retry": retry}))
             yield claimed
 
@@ -3173,7 +3199,7 @@ class PipelineCoordinator:
                     detail.update(retries=int(detail.get("retries") or 0) + 1,
                                   last_retry={"status": "unknown", "error": error})
                 if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
-                                      detail=dict(detail, error=error)):
+                                      detail=dict(detail, error=error, tried_at=claim.get("at"))):
                     continue
                 self._release_unsent_rows(post)   # a claim that ended before it released them
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
@@ -3998,11 +4024,12 @@ class PipelineCoordinator:
             return f"🔁 Reel re-sent to {', '.join(platforms)} for {label}: posted. {links}{then}{said}{short}"
         return f"🔁 Reel retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
 
-    def promote_run(self, run_id: str, now: bool = False) -> str:
+    def promote_run(self, run_id: str, now: bool = False, at: datetime | None = None) -> str:
         """Your per-video go-ahead: a finished dry run (simulated) is posted for real while the daemon
         stays in dry-run mode. The live release gate decides first. With posting slots on, the Reel is
         booked and this daemon posts it when due (from a dry-run daemon only promoted runs post);
-        with `now`, or without slots, it posts at once and its carousel is booked after it.
+        with `now`, or without slots, it posts at once and its carousel is booked after it. `at`: booked at the
+        operator's own time instead of the next free slot (src/own_time.py).
         Returns what happened, in words (never raises for the operator)."""
         run = self.db.get_run(run_id)
         if not run:
@@ -4024,7 +4051,7 @@ class PipelineCoordinator:
         label = html.escape(self.db.run_label(run_id))
         try:
             if self.schedule_posts and POST_SCHEDULING and run.get("content_format") != "deep_dive" and not now:
-                res = self.schedule_run(run_id)
+                res = self.schedule_run(run_id, **({"at": at} if at else {}))
                 when = post_schedule.fmt(datetime.fromisoformat(res["scheduled_for"]))
                 return (f"🚀 <b>{label}</b> is booked for real posting: Reel at {html.escape(when)}, the carousel in "
                         "its next slot. This daemon posts it when due; you get the receipt here.")
@@ -4127,6 +4154,8 @@ class PipelineCoordinator:
             too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
                             and self._spoken_length_now(saved))
             kept_words = False  # a script carried over word for word: its voiceover carries over too
+            from src import operator_copy
+            operator_copy.carry(self.db, self._feedback().get("from_run") or getattr(self, "reuse_from", None), run_id)
             if too_long_now:
                 # A re-render of a run whose take ran over: the saved script is shortened for the voice's measured
                 # pace (ElevenLabs is never stretched), then fact-checked again as any revision is.
@@ -4136,8 +4165,11 @@ class PipelineCoordinator:
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 checkpoints.complete("script", script_inputs, [saved_script])
             elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
-                payload = saved
+                payload = self._with_operator_copy(topic, run_id, saved)
                 log.info("Resuming with verified script inputs and intact metadata.")
+                if payload is not saved:
+                    saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                    checkpoints.complete("script", script_inputs, [saved_script])
             else:
                 fb = self._feedback()
                 if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
@@ -4154,7 +4186,7 @@ class PipelineCoordinator:
                     if kept is not None:
                         # The review was about pictures, sound or the cover: the script it passed stays word for
                         # word, so its voiceover carries over too (a regeneration rewrote it, 2026-10-24).
-                        payload, kept_words = kept, True
+                        payload, kept_words = self._with_operator_copy(topic, run_id, kept), True
                         log.info("Script kept from %s: %s.", fb.get("from_run") or self.reuse_from,
                                  f"the review was about {fb.get('reason')}, not the words" if fb.get("from_run") else "reused as asked")
                     elif library is not None:
@@ -4288,6 +4320,8 @@ class PipelineCoordinator:
                                                            f"voiceover {'reused' if reusable else 'made'}, {vo_dur:.1f} s long")
                 except Exception:
                     pass
+            if lost := operator_copy.lose(self.db, run_id, payload):   # the words are final now: said on the card
+                payload["operator_copy_note"] = lost
             # Checked before any rendering: the master is exactly as long as the voiceover.
             from src.script_engine import duration_problem
             too_long_or_short = duration_problem(vo_dur)
@@ -6291,17 +6325,17 @@ class PipelineCoordinator:
         return "now"
 
     # ------------------------------------------------------------ posting slots
-    def schedule_run(self, run_id: str, now: Optional[datetime] = None) -> Dict[str, Any]:
+    def schedule_run(self, run_id: str, now: Optional[datetime] = None, at: datetime | None = None) -> Dict[str, Any]:
         """Books an approved run's Reel into the next free slot and its
         carousel into the carousel queue. The daemon's post_due() publishes them when due. Under the run's
         booking lock: the check for an existing booking and the booking itself are one step (two interleaved
-        calls booked two Reels: review, 2026-10-25)."""
+        calls booked two Reels: review, 2026-10-25). `at`: the operator's own time (src/own_time.py)."""
         db_path = getattr(self.db, "db_path", None)
         if db_path is None:
-            return self._schedule_run(run_id, now)
+            return self._schedule_run(run_id, now, at)
         from src.publication_lock import publication_lock
         with publication_lock(db_path, "booking:" + run_id, wait=30):
-            return self._schedule_run(run_id, now)
+            return self._schedule_run(run_id, now, at)
 
     def _choosing_a_slot(self):
         """Choosing a free Reel slot and booking it are one step, for every Reel: two Reels approved together took the
@@ -6312,7 +6346,7 @@ class PipelineCoordinator:
         from src.publication_lock import publication_lock
         return publication_lock(db_path, "reel-slot", wait=60)
 
-    def _schedule_run(self, run_id: str, now: Optional[datetime] = None) -> Dict[str, Any]:
+    def _schedule_run(self, run_id: str, now: Optional[datetime] = None, at: datetime | None = None) -> Dict[str, Any]:
         now = now or datetime.now(timezone.utc)
         run = self.db.get_run(run_id)
         if not run or not run.get("master_video_path"):
@@ -6330,9 +6364,13 @@ class PipelineCoordinator:
         self._require_release(run)
         run_dir = Path(run["master_video_path"]).parent
         with self._choosing_a_slot():   # never around the re-check of its facts above, which can take minutes
-            taken = self._booked_reel_days(topic_id=run["topic_id"])
-            slot = self._reel_slot(run_id, now, taken)
-            booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
+            taken = self._booked_reel_days(topic_id=run["topic_id"], run_id=run_id)
+            from src.own_time import TAKEN, own_mark, slot_taken
+            if at and slot_taken(self.db, "reel", at, taken):
+                raise ValueError(TAKEN)
+            slot = at or self._reel_slot(run_id, now, taken)
+            booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [],
+                                                 **({"detail": own_mark(self.db, "reel", at)} if at else {}))
         from src import content_ledger   # REL-LEDGER: what it says and shows holds while its booking does
         try:
             plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("reel",))["reel"]
@@ -6341,9 +6379,10 @@ class PipelineCoordinator:
         else:
             content_ledger.record_booked(self.db, plan, booking)
         # A run approved after the slot it was made for is booked later, and says so (it did silently: QF-74)
-        worker_deadline.missed_slot_notice(self.db, run, slot, now, taken,   # Needs you, as _reschedule's (QF-71)
-                                           lambda text: _notice(self, text, section="needs", key=f"missed:{run_id}",
-                                                                actions=self._episode_action(run_id)))
+        if not at:
+            worker_deadline.missed_slot_notice(self.db, run, slot, now, taken,   # Needs you, as _reschedule's (QF-71)
+                                               lambda text: _notice(self, text, section="needs", key=f"missed:{run_id}",
+                                                                    actions=self._episode_action(run_id)))
         worker_deadline.forget(self.db, run_id)  # decided and booked: its production start has served its purpose
         from src.anniversaries import slot_reason   # a slot days out says why (its anniversary)
         why = slot_reason(self.db.get_topic_by_id(run["topic_id"]), slot)
@@ -6471,12 +6510,14 @@ class PipelineCoordinator:
         return next_safe_slot(self.db, (self.db.get_run(run_id) or {}).get("topic_id") or "", after, taken,
                               run_id=run_id)
 
-    def _booked_reel_days(self, exclude_id: Optional[int] = None, topic_id: str = "") -> set:
-        """The days booked Reels hold (with two a day: the slots, for a Reel of `topic_id`; src/cadence.py).
+    def _booked_reel_days(self, exclude_id: Optional[int] = None, topic_id: str = "", run_id: str = "") -> set:
+        """The days booked Reels hold (with two a day: the slots, for a Reel of `topic_id`; src/cadence.py), and those
+        an approval other than `run_id`'s named to you and books when its Undo time is over.
         A Reel whose time cannot be read holds only itself (it is held at
         _post_one_due), so the others book normally beside it (TG-G4 integration Q3)."""
-        return cadence.taken(self.db, [p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] != exclude_id],
-                             topic_id)
+        from src.publishable import promised
+        return cadence.taken(self.db, [p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] != exclude_id]
+                             + promised(self.db, run_id), topic_id)
 
     def post_due(self, now: Optional[datetime] = None) -> None:
         """Publishes every post whose slot has come. A Reel slot missed by more than
@@ -6516,7 +6557,7 @@ class PipelineCoordinator:
                     log.exception("Booking %s (%s) could not post.", post["id"], post["kind"])
                 if post["kind"] == "reel" and (self.db.get_run(post["run_id"]) or {}).get("status") == "publish_unknown":
                     self._unknown_booking(post, e)
-                else:
+                elif self.db.booking_open(post["id"], due=post["due_at"]):   # one moved meanwhile posts at its new time
                     self._hold_booking(post, e)
         self._post_carousel_if_due(now)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
@@ -6531,7 +6572,7 @@ class PipelineCoordinator:
                 raise post_schedule.UnreadableBooking(post_schedule.UNREADABLE_BOOKING)
             if post["kind"] == "tiktok" and (self.db.get_run(post["run_id"]) or {}).get("status") != "published":
                 raise post_schedule.UnreadableBooking(
-                    "Its booked time is unreadable, so it is held: on Posting, its Reel's Next free slot books it "
+                    "Its booked time is unreadable, so it is held: on Posting, its Reel's Change time books it "
                     "again with the Reel, or Cancel TikTok removes it")
             from src.fb_text_post import LANES  # no Reel action is left for it, or it has none
             what = LANES[post["kind"]].noun if post["kind"] in LANES else "TikTok"
@@ -6549,9 +6590,10 @@ class PipelineCoordinator:
             if now - due > MISSED_SLOT_GRACE:
                 self._reschedule(post, run, now)
                 return
-            res = self._publish_booking(post["id"], post["run_id"])
+            res = self._publish_booking(post["id"], post["run_id"], due=post["due_at"])
+            own = {post_schedule.OWN_TIME: post["due_at"]} if post_schedule.own_at(post) else {}   # it was extra
             self.db.update_scheduled_post(post["id"], res["status"], detail={
-                "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat()})
+                "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat(), **own})
             if res["status"] != "published":
                 for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
                     if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
@@ -7326,7 +7368,8 @@ class PipelineCoordinator:
         (detail "waiting_for": "spacing", "spacing": the reason) and keeps it: a carousel spacing held back that then
         loses its spaced slot to another carousel still waited for spacing (posting_view.carousel_outlook). Post
         anyway (post_carousel_anyway) sets spacing aside for this carousel."""
-        if (post.get("detail") or {}).get("spacing_override"):
+        detail = post.get("detail") or {}
+        if detail.get("spacing_override") or (post_schedule.own_at(post) and detail.get(post_schedule.AGAINST_RULE)):
             return False
         problem = self.db.topic_problem(run["topic_id"], slot, run_id=post["run_id"], spacing_only=True)
         self._record_spacing(post, slot, problem)
@@ -7784,23 +7827,35 @@ class PipelineCoordinator:
         self._say_owed_expiries()           # rc86: an expiry whose Info notice was not sent is said now
         self._watch_carousel_spacing(now)   # QF-73: a carousel spacing leaves no slot for is said, never silent
         self._expire_held_carousels(now)    # UI-01g: a held carousel past its window stops offering a Redraw
+        from src import carousel_lazy, own_time
+        from src.posting_view import carousel_outlook
+        for post, said in own_time.moved_by_itself(self.db, now, self._may_post):   # rc93: never learned by chance
+            _notice(self, f"🖼 {html.escape(said)}.", section="info", key=f"carousel-moved:{post['id']}",
+                    run=post["run_id"], replace=True, actions=self._episode_action(post["run_id"]))
+        waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
+        # rc93: one at your own time posts then, takes no slot and leaves no mark for the day (src/own_time.py)
+        outlook = (carousel_outlook(self.db, now, may_post=self._may_post)
+                   if any(post_schedule.own_at(p) for p in waiting) else {"own": set()})
+        chosen = outlook["own"]
+        slot = own = next((outlook["plan"][pid] for pid in sorted(chosen) if outlook["plan"][pid] <= now), None)
         local = now.astimezone(post_schedule.tz())
         mark = self.db.get_setting("carousel_posted_on")
-        slot = next((s for s in cadence.carousel_slots(self.db)(local.date())
-                     if s <= now < s + MISSED_SLOT_GRACE and not post_schedule.carousel_taken(mark, s)), None)
+        slot = slot or next((s for s in cadence.carousel_slots(self.db)(local.date())
+                             if s <= now < s + MISSED_SLOT_GRACE and not post_schedule.carousel_taken(mark, s)), None)
         if not slot:
             return
-        waiting = [p for p in self.db.list_scheduled_posts(("waiting",)) if self._may_post(p["run_id"])]
+
+        def mark_day(value: str) -> None:
+            if not own:
+                self.db.set_setting("carousel_posted_on", value)
         # One rule with Posting and the booking's confirmation (post_schedule.carousel_may_take), measured at the
         # slot: from 48 h after its Reel posted (or its slot, while it hasn't) to its deadline, 7 days after it or its
         # first carousel slot when later
         for post in waiting:
             reel_at = post_schedule.carousel_reel(self.db, post)[1]
-            if post_schedule.carousel_expired(slot, reel_at):  # a week-old carousel is stale next to newer Reels
+            if post["id"] not in chosen and post_schedule.carousel_expired(slot, reel_at):   # stale next to newer Reels
                 self._expire_carousel(post, self._spacing_expiry(post, now))
                 self._close_booking_item(post)   # QF-73b: its spacing or slot notice is answered by the expiry
-        from src import carousel_lazy
-        from src.posting_view import carousel_outlook
         # QF-73b: the slot posts the carousel plan's pick (posting_view.carousel_outlook, the one answer every screen,
         # notice and reply gives): priority (QF-81's redraw, QF-73's Post anyway, the earlier choice first), then the
         # one whose deadline is earliest (rc86), its Reel posted, in its window; a sensitive topic's carousel too
@@ -7851,7 +7906,7 @@ class PipelineCoordinator:
                 break
             self._hold_carousel(post, carousel_lazy.CarouselHeld(broken), binding=True)
         taken_on = self.db.get_setting("carousel_posted_on")
-        self.db.set_setting("carousel_posted_on", post_schedule.carousel_mark(slot))  # before posting: never twice
+        mark_day(post_schedule.carousel_mark(slot))  # before posting: never twice (an own time: by its claim alone)
         from src.publication_lock import publication_lock
         db_path = getattr(self.db, "db_path", None)
         with contextlib.ExitStack() as stack:
@@ -7864,7 +7919,7 @@ class PipelineCoordinator:
                     return
                 # a drawn one is tried again at the next pass of its posting window
                 log.warning("Carousel %s of %s not posted at %s: %s", post["id"], post["run_id"], slot, e)
-                self.db.set_setting("carousel_posted_on", taken_on or "")
+                mark_day(taken_on or "")
                 return
             if not post["files"]:
                 # Only the episode that takes the slot is drawn (QF-81), or its preview's drawing reused when nothing
@@ -7890,7 +7945,7 @@ class PipelineCoordinator:
                 if missing or broken:   # nothing was drawn or posted: the slot is left to the next ready episode
                     self._hold_carousel(post, carousel_lazy.CarouselHeld(missing or broken), binding=bool(broken),
                                         final=bool(missing))
-                    self.db.set_setting("carousel_posted_on", taken_on or "")
+                    mark_day(taken_on or "")
                     return
                 _write_booking(self.db, post["id"], "waiting", files=files, expect=post.get("status"))
                 post = {**post, "files": files}
@@ -7899,7 +7954,7 @@ class PipelineCoordinator:
             repeat = self._carousel_repeat(post, run)
             if repeat:
                 self._hold_carousel(post, carousel_lazy.CarouselHeld(repeat))
-                self.db.set_setting("carousel_posted_on", taken_on or "")
+                mark_day(taken_on or "")
                 return
             # QF-73b: sensitive-topic spacing checked again under the lock, after any drawing, just before posting:
             # another sensitive publication claimed (or posted) while this carousel was chosen or drawn keeps it
@@ -7908,7 +7963,7 @@ class PipelineCoordinator:
             if self._spacing_holds(post, run, slot):
                 log.info("Carousel %s of %s waits: sensitive-topic spacing changed while it was prepared.",
                          post["id"], post["run_id"])
-                self.db.set_setting("carousel_posted_on", taken_on or "")
+                mark_day(taken_on or "")
                 return
             # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
             # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
@@ -7918,7 +7973,7 @@ class PipelineCoordinator:
             reach = post_schedule.carousel_platforms(outlook["plan"][post["id"]])   # a day's second: Instagram only
             only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
             if self._post_photos(post, run, "carousel", **only) == "cancelled":   # QF-69b: cancelled meanwhile
-                self.db.set_setting("carousel_posted_on", taken_on or "")
+                mark_day(taken_on or "")
 
     def _say_feed_day(self, slot: datetime, now: datetime) -> None:
         """A carousel that would have taken today's slot but for the day's text post or photo card (one non-Reel
@@ -8024,8 +8079,8 @@ class PipelineCoordinator:
             raise fe.RecheckUnavailable("a run is using the checkers now; checked when it has finished")
         if not retry_now:
             if int(state.get("tries") or 0) >= self.RECHECK_MAX_TRIES:
-                raise fe.RecheckUnavailable(f"the checkers gave no verdict {state['tries']} times; tap Post now to try "
-                                            "once more")
+                raise fe.RecheckUnavailable(f"the checkers gave no verdict {state['tries']} times; choose Instantly "
+                                            "among its times on Posting to try once more")
             if float(state.get("next_at") or 0) > time.time():
                 raise fe.RecheckUnavailable(str(state.get("why") or "waiting before the next try"))
         from src import trace_check
@@ -8059,6 +8114,12 @@ class PipelineCoordinator:
         if not dry_run:
             if run.get("run_id"):
                 self._require_binding(run["run_id"])   # QF-114: only the review you approved posts
+                newer = (self.db.made_again(run["run_id"], posting=_POSTING_BOOKING.get() is not None)
+                         if hasattr(self.db, "made_again") and run.get("status") != "published" else None)
+                if newer:   # rc93: checked at the approval too; a topic never goes out twice
+                    from src.release import ReleaseBlocked
+                    raise ReleaseBlocked(f"Its topic was made again since ({self.db.run_label(newer)}), so this one is "
+                                         "not posted.")
             if recheck:
                 self._recheck_facts(run, retry_now=retry_now)
         if not dry_run and run.get("run_id"):
@@ -8306,12 +8367,13 @@ class PipelineCoordinator:
         if not carousel_lazy.planned(run_dir):
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+            # cancelling its booking leaves an approved run "simulated": the approval itself still says so
+            approved = (self.db.get_approval(run_id) or {}).get("decision") == "approved" or run.get("status") in (
+                "approved", "scheduled", "publishing", "publish_unknown", "published")
             with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
-                    in_use=self._photo_in_use(run_id),
-                    approved=run.get("status") in ("approved", "scheduled", "publishing", "publish_unknown",
-                                                   "published"))
+                    in_use=self._photo_in_use(run_id), approved=approved)
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
@@ -8322,21 +8384,25 @@ class PipelineCoordinator:
                 raise ValueError("Its booking was cancelled; nothing was posted.")
             return self._publish_run_locked(run_id, dry_run, previous_status)
 
-    def _publish_booking(self, booking: int, run_id: str, **kw: Any) -> dict[str, Any]:
+    def _publish_booking(self, booking: int, run_id: str, due: str | None = None, **kw: Any) -> dict[str, Any]:
         """publish_run for a scheduled post: the booking is checked under the run's upload lock, so a booking
-        cancelled (an Undo, Posting's cancel) after the caller read it is never posted (QF-69)."""
-        token = _POSTING_BOOKING.set(int(booking))
+        cancelled (an Undo, Posting's cancel) after the caller read it is never posted (QF-69), nor one moved from the
+        time `due` its slot read (None: Post now, whatever its time)."""
+        token, at = _POSTING_BOOKING.set(int(booking)), _POSTING_DUE.set(due)
         try:
             return self.publish_run(run_id, **kw)
         finally:
             _POSTING_BOOKING.reset(token)
+            _POSTING_DUE.reset(at)
 
     def _claim_with(self, run_id: str, shorts: bool) -> dict[str, Any]:
         """What the claim of a slot is given: its booking, and whose Short its Reel's will be (short_upload.claim_mark),
         written with the claim. Each only when there is one."""
         from src.short_upload import claim_mark
         booking, mark = _POSTING_BOOKING.get(), claim_mark(self.db, run_id) if shorts else {}
-        return {**({"booking": booking} if booking is not None else {}), **({"settings": mark} if mark else {})}
+        due = _POSTING_DUE.get()
+        return {**({"booking": booking} if booking is not None else {}), **({"settings": mark} if mark else {}),
+                **({"due": due} if due else {})}
 
     def _timed_upload(self, run: dict[str, Any], upload):
         """An upload, timed as the run's "upload" stage; its stage budgets are checked once it ends (QF-74)."""
@@ -9161,6 +9227,8 @@ def gate_problems(db, run_id: str, dry_run: Optional[bool] = None) -> List[str]:
     check the Telegram card applies (no Approve on a blocked version), for approvals made elsewhere."""
     from src.release import release_problems, write_release_report
     run = db.get_run(run_id) or {}
+    if newer := db.made_again(run_id):
+        return [f"Its topic was made again since: {db.run_label(newer)}"]
     if not run.get("master_video_path"):
         return []   # nothing rendered: publish_run refuses it with its own reason
     if dry_run is None:  # the mode it would post in: production has no dry run, whatever the run was made as (review 2026-10-28)
@@ -11032,7 +11100,7 @@ def main(argv=None) -> int:
                 # regeneration started on Greek Fire with Kailasa's feedback attached (2026-10-24).
                 args.topic_id = args.topic_id or regeneration_topic(coordinator.db, previous)
                 if not args.topic_id:
-                    not_started(coordinator, "Regenerate", f"Unknown run '{previous}'")
+                    not_started(coordinator, "New version", f"Unknown run '{previous}'")
                     _write_result(getattr(args, "result_file", None), {"status": "refused", "error": f"Unknown run '{previous}'"})
                     return 1
                 # The chain's count lives with the runs, so the limit holds across restarts (each resumed
@@ -12122,6 +12190,7 @@ def main(argv=None) -> int:
                 if n:
                     log.info("Audience metrics: %d snapshot(s) stored.", n)
                     log.info("Audience sources: %s", " | ".join(audience.sources_health(coordinator.db)["lines"]))
+                audience.star_slots(coordinator.db)   # rc93: the posting times that did better so far
                 # Weak results go to the audit ledger, where a recurring one becomes a proposal.
                 filed = audience.file_findings(coordinator.db)
                 if filed:
@@ -12296,6 +12365,10 @@ def main(argv=None) -> int:
                 # rc86 A1: refused here as on the review panel: the worker would make nothing
                 print(f"Refusing: {args.run_id} has had {MAX_REGENERATIONS} new versions, the most allowed. "
                       "The review stays open: approve, edit or reject it.")
+                return 1
+            if decision == "regenerate" and (short := new_version_short(db, args.run_id)):
+                print(f"Refusing: no new version can be made now: {short}. The review stays open. "
+                      "Look for pictures first.")
                 return 1
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
             stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None

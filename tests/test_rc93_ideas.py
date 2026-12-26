@@ -1361,13 +1361,15 @@ def test_a_question_barer_than_its_corrected_fact_is_hedged_and_the_gate_takes_i
 
 @pytest.mark.parametrize("hook, facts, says", [
     ("How did 40 smiths make it?", ["About 40 smiths made it."], "surer than its facts"),
+    ("How did the 40 smiths make it?", ["About 40 smiths made it."], "surer than its facts"),
     ("How did about 40 smiths make it?", ["About 40 smiths made it."], ""),
     ("How did 40 smiths make it.", ["40 smiths made it."], "opening rule")])
 def test_the_question_rules_are_one_for_check_and_gate(world, hook, facts, says):
     record = {"hook": hook, "key_facts": facts}
     assert says in pool.question_problem(record) and bool(says) == bool(pool.question_problem(record))
     if "surer" in says:
-        assert pool._hedged(hook, facts) == "How did about 40 smiths make it?"
+        assert pool._hedged(hook, facts) == ("How did the roughly 40 smiths make it?" if "the" in hook.split() else
+                                             "How did about 40 smiths make it?")
     sheet = {"facts": [{"id": "F0", "statement": facts[0]}]}
     world.monkeypatch.setattr(pool, "question_problem", lambda r: f"asked over {r['key_facts']}")
     world.passed("Amber Kettle")
@@ -1387,6 +1389,14 @@ def test_what_the_gate_refuses_is_not_counted_and_takes_no_place_the_next_night(
     prover.db.set_setting(pool.TONIGHT_KEY, "")
     pool.evening(prover.db)
     assert prover.paid[paid:].count("pictures") == pool._tonight(prover.db)["looked"] == len(prover.ready()) - 3
+
+
+def test_an_idea_not_added_says_how_long_it_really_rests(prover):
+    prover.listed(_idea("Amber Kettle", 1), _idea("Brass Lantern", 2))
+    prover.monkeypatch.setattr(pool, "gate", lambda *a, **k: "its facts are gone")
+    assert "its facts are gone. It is looked at again in 7 days." in ideas.job(prover.db, _idea("Amber Kettle", 1))[0]
+    prover.found = 5
+    assert "It is looked at again in 90 days." in ideas.job(prover.db, _idea("Brass Lantern", 2))[0]
 
 
 def test_a_tap_waits_for_the_episodes_money_too_and_says_so(prover):

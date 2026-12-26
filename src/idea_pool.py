@@ -468,13 +468,15 @@ def _corrected(record: dict[str, Any], sheet: dict[str, Any], v: IdeaVerdict) ->
 
 def _hedged(question: str, facts: list[str]) -> str:
     """The question with "about" before a number its facts hedge, when that makes it stand ("How did 40 smiths" over
-    "about 40 smiths"); else as it is."""
+    "about 40 smiths"), "roughly" after a word like "the"; else as it is."""
     from .topic_policy import hook_hedge_problems
     now = {"hook": question, "key_facts": facts}
     for number in re.findall(r"\d[\d,.]*\d|\d", question):
         if any(f" {number.replace(',', '')} without" in p for p in hook_hedge_problems(now)):
             alone = rf"(?<![\d.,]){re.escape(number)}(?![\d.,]*\d)"
-            now["hook"] = re.sub(alone, f"about {number}", now["hook"], count=1)
+            the = r"(?i:\b(?:the|this|that|these|those|its|his|her|their) )"
+            word = "roughly" if re.search(the + alone, now["hook"]) else "about"
+            now["hook"] = re.sub(alone, f"{word} {number}", now["hook"], count=1)
     return now["hook"] if not question_problem(now) else question
 
 

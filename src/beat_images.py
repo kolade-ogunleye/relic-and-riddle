@@ -648,9 +648,9 @@ def _copy_of(record: dict[str, Any], held: list[dict]) -> bool:
 
 def _folder_records(folder: Path) -> list[dict[str, Any]]:
     """The records of the photos earlier searches kept in `folder` (its credits.json)."""
-    import json
+    from .credits import pool_record
     try:
-        rows = json.loads((folder / "credits.json").read_text(encoding="utf-8")).get("images")
+        rows = pool_record(folder / "credits.json").get("images")
     except (OSError, ValueError, AttributeError):
         return []
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []

@@ -230,6 +230,8 @@ class Bench:
             while t <= until:
                 times.add(t)
                 t += timedelta(minutes=every)
+        with db._conn() as conn:
+            out = conn.execute("SELECT COALESCE(MAX(id), 0) FROM publications").fetchone()[0]
         coord.seen = {}   # slot -> the run the plan named for it a minute before
         for t in sorted(x for x in times if now <= x <= until):
             while events and events[0][0] <= t:
@@ -241,6 +243,9 @@ class Bench:
                 named = self.pv.carousel_outlook(db, t)["plan"]
                 coord.seen[slot] = next((n for n, one in ids.items() if named.get(one["car"]) == slot), None)
             coord._post_carousel_if_due(t)
+            with db._conn() as conn:   # it went out at the clock's time, not at the real one of this run
+                conn.execute("UPDATE publications SET created_at = ? WHERE id > ?", (t.astimezone(UTC).isoformat(), out))
+                out = conn.execute("SELECT COALESCE(MAX(id), 0) FROM publications").fetchone()[0]
         return {name: coord.posted_at.get(one["car"]) for name, one in ids.items()}
 
     def due_rows(self, db):

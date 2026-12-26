@@ -283,7 +283,8 @@ def limit_screen(db: Any) -> Screen:
     now = idea_pool.limit_usd(db)
     text = _joined(f"💰 <b>Limit for ideas</b>\n<i>${idea_pool.spent(db):.2f} of ${now} used this month</i>",
                    f"A proven idea costs {price()}. At the limit the checks stop until the next month.",
-                   "The episodes' own limits stay as they are, and their money is kept first.")
+                   "The episodes' own limits stay as they are. Their money is kept first as soon as the bot knows what "
+                   "an episode costs.")
     cells = [_button(("✅ " if usd == now else "") + (f"${usd}" if usd else "$0: nothing"), f"v2.idealimit:{usd}")
              for usd in idea_pool.LIMITS]
     return text, [cells[k:k + 3] for k in range(0, len(cells), 3)]
@@ -501,9 +502,10 @@ def job(db: Any, idea: dict[str, Any] | None = None, field: str = "", some: bool
                     f"✅ {name} passed every check.")
     if outcome == "short":
         return home(db, f"⏱ {name} holds, with too few facts for a normal Reel. It waits for the short one.")
-    if outcome == "aside":
-        return card_screen(db, field, f"🖼 Not added: {name}\n{html.escape(why)} It is looked at again in "
-                                      f"{idea_pool.AGAIN_DAYS} days.")
+    if outcome == "aside":   # too few pictures, or checked and not taken: each rests its own time
+        rest = ((idea_pool.proving(db).get(slug) or {}).get("aside") or {}).get("days", idea_pool.AGAIN_DAYS)
+        return card_screen(db, field, f"⏸ Not added: {name}\n{html.escape(why.rstrip('.'))}. It is looked at again in "
+                                      f"{rest} days.")
     if outcome == "decide":
         return decide_screen(db, slug)
     if outcome == "dropped":

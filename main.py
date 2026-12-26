@@ -52,6 +52,7 @@ from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
 from src.topic_proposer import origin_note as topic_origin_note
 from src.upscale import ensure_all, ensure_resolution
+from src import own_lettering
 from src.music import music_for, music_note, music_selection_rows
 from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
@@ -4135,7 +4136,7 @@ class PipelineCoordinator:
             self._still_turned = set(still_turned or ())  # the reserve photos (_reserve_stills) skip these too
             # Photos with text printed into them (a placard, a caption strip) are set aside, looked at once each.
             scene_media = beat_images.without_burned_in_text(
-                scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES
+                scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES, about=own_lettering.about(topic)
             )
             from src.image_review import strong_stems
             # The carousel: no context
@@ -5223,7 +5224,8 @@ class PipelineCoordinator:
             turned = getattr(self, "_still_turned", set()) or set()
             stills = [topic_dir / n for n in side.get("reserve") or [] if (topic_dir / n).is_file() and n not in turned]
             if stills:
-                stills = beat_images.without_burned_in_text(stills, topic.get("title", ""), 0)
+                stills = beat_images.without_burned_in_text(stills, topic.get("title", ""), 0,
+                                                            about=own_lettering.about(topic))
                 stills = [prepared_still(p) for p in stills]
             have = {c.get("title") for c in beat_credits}
             found = [dict(c) for c in side.get("found") or [] if isinstance(c, dict) and c.get("file")
@@ -5254,7 +5256,8 @@ class PipelineCoordinator:
                        and not any(o.startswith(p.stem) for o in offered)][:short]
             if not reserve:
                 return []
-            reserve = beat_images.without_burned_in_text(reserve, topic.get("title", ""), 0)
+            reserve = beat_images.without_burned_in_text(reserve, topic.get("title", ""), 0,
+                                                         about=own_lettering.about(topic))
             reserve = [prepared_still(p) for p in reserve]
             log.info("Pictures: %d photo beat(s) short; %d context photo(s) held in reserve against a repeat: %s.",
                      short, len(reserve), ", ".join(Path(p).name for p in reserve))
@@ -5569,7 +5572,8 @@ class PipelineCoordinator:
                 found = len(_distinct_photos(refreshed))
                 if found > had:
                     refreshed = beat_images.without_burned_in_text(refreshed, topic.get("title", ""),
-                                                                   config.MIN_SCENE_IMAGES)
+                                                                   config.MIN_SCENE_IMAGES,
+                                                                   about=own_lettering.about(topic))
                     log.info("Photo pool refilled for %d beats: %d distinct photos, was %d.", len(beats),
                              found, had)
                     self._strong_stems = strong_stems(ASSETS_DIR / tid)

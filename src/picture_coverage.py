@@ -359,12 +359,13 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
     the cap); else one light look counted against the run's cap (and `extra` beyond it): None when the cap is spent
     or only a known answer is asked for (`known_only`: the checks stopped), {"failed": True} when the model could not
     look (never cached; the caller skips the crop, the check goes on)."""
-    from . import beat_images
+    from . import beat_images, own_lettering
     from .credits import sha256_file
     digest = sha256_file(Path(crop))
     if not digest:
         return {"failed": True}
-    key = beat_images.fit_key(digest, CROP_QUESTION_KEY + (subject or ""))
+    own = own_lettering.of_file(Path(crop), subject)   # a map's own names; asked anew where the older rule refused them
+    key = beat_images.fit_key(digest, CROP_QUESTION_KEY + ("own|" if own else "") + (subject or ""))
     hit = cache.get(key)
     if isinstance(hit, dict) and "fits" in hit:
         return {"fits": bool(hit["fits"]), "reason": str(hit.get("reason") or ""), "cached": True}
@@ -372,7 +373,8 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
         return None
     count_crop_look(run_dir)
     try:
-        look = beat_images.picture_look(Path(crop), subject, ask=crop_question(subject))
+        look = beat_images.picture_look(Path(crop), subject, ask=crop_question(subject),
+                                        **({"own": own} if own else {}))
     except (OSError, ValueError):
         return {"failed": True}
     if not look.get("checked"):

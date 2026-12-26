@@ -2231,6 +2231,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     A topic that is one room (_is_one_room) takes a view of the whole room as a site takes its exterior, and no
     exterior of a building while its line names another one. One in `doubtful`
     (flagged under another line, or a crop of it was refused as off topic) stands in only after every other."""
+    from . import own_lettering
     from .credits import rights_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
@@ -2266,7 +2267,9 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         if source in never:
             refused(entry, "flagged")
             continue
-        if _TEXT_IN_PICTURE.search(_record_text(entry) + " " + str(entry.get("description") or "")):
+        said = _record_text(entry) + " " + str(entry.get("description") or "")
+        if _TEXT_IN_PICTURE.search(said) and (own_lettering.added(said) or not own_lettering.own(
+                entry, f"{subject} {line}")):   # an old map's place names are its own where maps are the subject
             refused(entry, "text")
             continue
         if view not in allowed:

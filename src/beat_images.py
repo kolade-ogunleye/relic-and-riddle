@@ -884,8 +884,23 @@ def used_credits(scenes: List[Path], credits: List[Dict[str, Any]]) -> List[Dict
             or Path(c.get("upscaled") or c["file"]).resolve() in chosen]
 
 
+def shown_credits(topic_dir: Path, shown: list[Path]) -> dict[str, Any]:
+    """The topic set's credit records of the pictures in `shown` (a plan's scenes and the cover's photo), found along
+    their lineage as used_credits finds a beat image's (rc97: the caption named every photo of the set, also those
+    the rule on licences keeps out of a new video). A picture that cannot be traced: every photo the video may show,
+    so a credit that may be due is never left out."""
+    from .credits import load_credits, retired_licence
+    images = [{**c, "file": str(Path(topic_dir) / str(c.get("file") or ""))}
+              for c in load_credits(topic_dir).get("images", [])]
+    try:
+        return {"images": used_credits(shown, images)}
+    except (ValueError, KeyError, OSError) as e:
+        log.warning("Which photos of the set are shown could not be read (%s); all it may show are credited.", e)
+        return {"images": [c for c in images if not retired_licence(c)]}
+
+
 def credit_caption(caption: str, topic_credits: Dict[str, Any], extra: List[Dict[str, Any]]) -> str:
-    """Replaces the caption's image credit line with one covering the topic and beat images used.
+    """Replaces the caption's image credit line with one covering the topic images (shown_credits) and beat images used.
     Idempotent, so a resumed run doesn't stack credit lines."""
     from .credits import caption_credit_line
     new = caption_credit_line({"images": topic_credits.get("images", []) + extra})

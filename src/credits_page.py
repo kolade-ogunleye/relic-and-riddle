@@ -216,7 +216,14 @@ def picture_records(run_dir: Path) -> list[dict[str, Any]]:
 def record_of(run_id: str, run_dir: Path) -> dict[str, Any]:
     """The page's section for one run. Raises PageProblem when its ledger cannot be read or a credit the licences ask
     for is incomplete: a page never states half a credit."""
-    from .credits import _bed_record, _reference_records, incomplete_credit, is_share_alike, required_credits
+    from .credits import (
+        COVER_ASSETS,
+        _bed_record,
+        _reference_records,
+        incomplete_credit,
+        is_share_alike,
+        required_credits,
+    )
     try:
         data = json.loads((Path(run_dir) / "provenance.json").read_text(encoding="utf-8"))
         required = required_credits(data, Path(run_dir))
@@ -227,7 +234,9 @@ def record_of(run_id: str, run_dir: Path) -> dict[str, Any]:
         if lacking:
             raise PageProblem(f"a credit lacks {lacking}")
     photos: dict[tuple[str, ...], dict[str, str]] = {}
+    cover = {"assets": data.get(COVER_ASSETS) or []}
     groups = ((data.get("assets") or [], VIDEO_CHANGES), (_reference_records(data), DRAWN_CHANGES),
+              (cover["assets"], PICTURE_CHANGES), (_reference_records(cover), DRAWN_CHANGES),
               (picture_records(run_dir), PICTURE_CHANGES))
     for records, changes in groups:
         for record in records:

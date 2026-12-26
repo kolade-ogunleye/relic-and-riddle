@@ -1924,7 +1924,7 @@ class PipelineCoordinator:
                     result = self._render_and_certify_deep_dive(
                         topic, tid, run_id, run_dir, parent_run_id, payload, words, vo_dur, vo_path, bed_path, words_path,
                         extended_scenes, durations, cuts, master_mp4, checkpoints, file_inputs, cached_artifacts,
-                        fut_thumbs, auto_approve, dry_run, act_cuts=cue_timestamps)
+                        fut_thumbs, auto_approve, dry_run, act_cuts=cue_timestamps, cover_photo=hero_img)
                 finally:
                     concurrent.futures.wait([fut_thumbs])  # never leave a writer running past the run
                 finish(result.get("status") not in ("failed", "blocked"), result.get("error", ""))  # blocked at the gate is no success
@@ -1958,7 +1958,7 @@ class PipelineCoordinator:
     def _render_and_certify_deep_dive(self, topic, tid, run_id, run_dir, parent_run_id, payload, words, vo_dur,
                                       vo_path, bed_path, words_path, extended_scenes, durations, cuts, master_mp4,
                                       checkpoints, file_inputs, cached_artifacts, fut_thumbs, auto_approve, dry_run,
-                                      act_cuts=None):
+                                      act_cuts=None, cover_photo=None):
         timer = StageTimer(run_dir)
         t0 = time.perf_counter()
         cached_artifacts(run_dir, "caption_exports", {"words": words, "rules": file_inputs([Path("src/video_composer.py")])},
@@ -2044,6 +2044,7 @@ class PipelineCoordinator:
             bed_path=bed_path,
             media_items=extended_scenes,
             self_healing=quality_audit,
+            cover_photo=cover_photo,
         )
         log.info("Recorded cryptographic provenance ledger -> %s", prov_ledger.name)
         from src.credits import add_provenance_attributions, short_link_lookup
@@ -4757,7 +4758,11 @@ class PipelineCoordinator:
                 payload["caption"] = with_share_line(without_credit_lines(payload["caption"]), share)
             if payload.get("carousel_caption"):
                 payload["carousel_caption"] = with_share_line(payload["carousel_caption"], share)
-            credit = caption_credit_line(load_credits(ASSETS_DIR / tid))
+            # What the video shows is not known yet: every photo it may show, until the plan names those it does
+            # (_credit_caption) and the ledger has the last word (credits.add_provenance_attributions; rc97)
+            from src.credits import retired_licence
+            credit = caption_credit_line({"images": [c for c in load_credits(ASSETS_DIR / tid).get("images", [])
+                                                     if not retired_licence(c)]})
             if credit:  # CC BY images must be attributed where the work is shared (the only credit block above)
                 payload["caption"] = f"{payload['caption']}\n\n{credit}"
                 if len(payload["caption"]) > 2200:
@@ -5314,10 +5319,12 @@ class PipelineCoordinator:
         return check, keep
 
     @staticmethod
-    def _credit_caption(tid, caption_base, beat_credits, then_clip, then_credits, used_footage, shown):
-        """(the beat images among the pictures `shown`, the caption crediting them, the topic's and the footage)."""
+    def _credit_caption(tid, caption_base, beat_credits, then_clip, then_credits, used_footage, shown, cover=None):
+        """(the beat images among the pictures `shown`, the caption crediting them, the topic's photos among them and
+        the one the `cover` is drawn from, and the footage)."""
         on = beat_images.used_credits(shown, beat_credits)
-        text = beat_images.credit_caption(caption_base, load_credits(ASSETS_DIR / tid),
+        pictured = [*shown, *([cover] if cover else [])]
+        text = beat_images.credit_caption(caption_base, beat_images.shown_credits(ASSETS_DIR / tid, pictured),
                                           on + (then_credits if then_clip and then_clip in shown else []))
         return on, footage.with_credits(text, used_footage)
 
@@ -5820,12 +5827,11 @@ class PipelineCoordinator:
             used = beat_images.used_credits(scenes, beat_credits)
             used_footage = [c for c in footage_credits if Path(c["file"]) in scenes]
             # Then-and-now photos are Commons images too: credited with the others when that graphic is used.
-            used_images = used + (then_credits if then_clip and then_clip in scenes else [])
-            caption = beat_images.credit_caption(caption_base, load_credits(ASSETS_DIR / tid), used_images)
-            caption = footage.with_credits(caption, used_footage)
+            _, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits, used_footage,
+                                              scenes, cover=hero_img)
             if len(caption) > 2200:  # can't credit them within Instagram's limit, so don't use them
                 log.warning("Image/footage credits would overflow the caption; using the topic's images and our graphics only.")
-                candidates, used, used_footage, caption = scene_media + own_graphics, [], [], caption_base
+                candidates, used, used_footage = scene_media + own_graphics, [], []
                 beats = plan_beats    # a fresh plan: from the narration's own beats again
                 available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **reserve_arg)
@@ -5838,6 +5844,8 @@ class PipelineCoordinator:
                     run_id, topic, beats, scenes, durations, fit_report, available,
                     storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, []))
                 planned = list(scenes)  # the plan the repair pass judges (the overflow re-plan replaced the first)
+                _, caption = self._credit_caption(tid, caption_base, [], then_clip, then_credits, [], scenes,
+                                                  cover=hero_img)
             # FX-MOTION F01: a graphic too short to read even with its build played faster gets a later cut
             from src.scene_planner import fit_graphic_beats
             beats, durations, graphic_moves = fit_graphic_beats(beats, scenes, durations, words)
@@ -5870,7 +5878,7 @@ class PipelineCoordinator:
                      holds_unrepaired) = self._repair_long_holds(
                         run_id, topic, beats, scenes, durations, words, candidates + reserve, fit_report,
                         functools.partial(self._credit_caption, tid, caption_base, beat_credits, then_clip,
-                                          then_credits, used_footage),
+                                          then_credits, used_footage, cover=hero_img),
                         # the photos fetched for a line, by the video's beat that says it (tried first)
                         {Path(c["upscaled"]): where[c["beat"] - 1] + 1 for c in beat_credits if c.get("upscaled")
                          and isinstance(c.get("beat"), int) and 0 < c["beat"] <= len(where)})
@@ -5897,7 +5905,7 @@ class PipelineCoordinator:
                 if clips_out:   # rc92: judged on the beats as they now are; the pictures and credits are the new ones
                     used_footage = [c for c in used_footage if Path(c["file"]) in scenes]
                     used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
-                                                         used_footage, scenes)
+                                                         used_footage, scenes, cover=hero_img)
                     coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
@@ -6312,10 +6320,12 @@ class PipelineCoordinator:
 
         ledger = generate_provenance_ledger(run_dir, topic, payload, master_mp4,
                                    render_schedule["voice"], render_schedule["bed"],
-                                   media_items=[*scenes, *([hook] if hook else [])],
+                                   media_items=[*scenes, *([hook] if hook else [])], cover_photo=hero_img,
                                    self_healing=payload.get("self_healing"))
         from src.credits import add_provenance_attributions, short_link_lookup
         add_provenance_attributions(payload, ledger, lookup=short_link_lookup())
+        from src.multi_format import write_companion
+        write_companion(run_dir, payload)   # again, with the credits of what the video shows (rc97)
         self.db.update_run(run_id, "producing", script_payload=payload)
         (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         from src.release import ReleaseReportLocked, locked_report, write_release_report

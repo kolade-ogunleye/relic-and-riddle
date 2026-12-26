@@ -566,6 +566,11 @@ def _bed_record(data: dict, run_dir: Path | None) -> dict:
     return {}
 
 
+# rc97: the ledger's records of the photo the covers are drawn from, which the video itself need not show. A ledger
+# without the key (made before rc97) does not say what its cover shows; nothing of its post is written otherwise.
+COVER_ASSETS = "cover_assets"
+
+
 def required_credits(data: dict, run_dir: Path | None = None) -> list[dict[str, Any]]:
     """Every credit a post of the run's video must carry, from its provenance ledger (`data`), in the order they
     are written: the share-alike notice, one line for each photo (and each illustration's reference photo) whose
@@ -574,7 +579,9 @@ def required_credits(data: dict, run_dir: Path | None = None) -> list[dict[str, 
     complete line too). Each is {"kind", "line", "record"}. Public-domain and CC0 assets ask for none. A photo's
     record carries its Commons page id when the run's folder records one (source_page_ids, QF-126b): its line is the
     same, and a compact line may then name its page by that id."""
-    records = with_page_ids(list(data.get("assets", [])) + _reference_records(data), run_dir)
+    cover = {"assets": [r for r in data.get(COVER_ASSETS) or [] if isinstance(r, dict)]}   # rc97: its photo too
+    records = with_page_ids([*data.get("assets", []), *cover["assets"], *_reference_records(data),
+                             *_reference_records(cover)], run_dir)
     out: list[dict[str, Any]] = []
     if any(is_share_alike(r.get("license") or "") for r in records):
         out.append({"kind": "share_alike", "line": SHARE_ALIKE_NOTICE, "record": None})
@@ -1071,6 +1078,25 @@ def _with_compact_credits(caption: str, required: list[dict[str, Any]]) -> str:
     return _append_credits(text, out)
 
 
+def _only_shown(text: str, required: list[dict[str, Any]], summary: str) -> str:
+    """`text` without a photo's credit line, or an "adapted" notice, that is not among the `required` credits (an
+    earlier render's, for a photo this one does not show), and its summary credit line, where it has one,
+    as `summary`."""
+    from .beat_images import CREDIT_PREFIXES
+    kinds = {item["kind"] for item in required}
+    lines, out = (text or "").splitlines(), []
+    for line in lines:
+        if line.startswith(CREDIT_PREFIXES):
+            if summary and summary not in out:
+                out.append(summary)
+        elif not (_credit_fields(line) and not any(
+                item["kind"] == "image" and credit_present(item["record"], line) for item in required)
+                or line.strip() == ADAPTED_NOTICE and "adapted" not in kinds
+                or line.strip() == CLIPS_ADAPTED_NOTICE and "clips_adapted" not in kinds):
+            out.append(line)
+    return (text or "") if out == lines else re.sub(r"\n{3,}", "\n\n", "\n".join(out)).rstrip()
+
+
 def add_provenance_attributions(payload, ledger, lookup=None):
     """`payload` with every credit its video must carry (required_credits) in its description and its caption. The
     description takes them all. The caption takes them all when they fit Instagram's 2,200 characters, the summary
@@ -1080,7 +1106,8 @@ def add_provenance_attributions(payload, ledger, lookup=None):
     they are needed (find_source_links); when they still do not fit, the ones that fit are added in order and the
     release gate holds the post (release "licence_credits"): a credit is never shortened, and the post never goes out
     without one. The length is the caption's as it is posted (with the illustration disclosure when the run has
-    one)."""
+    one). Where the ledger says what the cover shows too (COVER_ASSETS), no photo it does not hold keeps a credit in
+    them (_only_shown); an earlier ledger's copy is left as it is."""
     data = json.loads(Path(ledger).read_text(encoding="utf-8"))
     # Credit lines already in the copy (a regeneration's held lines, a run written before QF-42) are rewritten
     # first, so the line added below is not a second copy of an old one.
@@ -1090,6 +1117,13 @@ def add_provenance_attributions(payload, ledger, lookup=None):
     for field in CREDITED_TEXT_FIELDS:
         if isinstance(payload.get(field), str):
             payload[field] = rewrite_share_alike(payload[field], used)
+    if isinstance(data.get(COVER_ASSETS), list):
+        # a film clip has its own line (footage.with_credits)
+        summary = caption_credit_line({"images": [{**item["record"], "attribution_required": True} for item in required
+                                                  if item["kind"] == "image" and not item["record"].get("changes")]})
+        for field in ("caption", "description"):
+            if isinstance(payload.get(field), str):
+                payload[field] = _only_shown(payload[field], required, summary)
     if not required:
         return payload
 
@@ -1269,11 +1303,13 @@ def generate_provenance_ledger(
     run_dir: Path, topic: Dict[str, Any], payload: Dict[str, Any],
     master_mp4: Path, vo_path: Optional[Path] = None,
     bed_path: Optional[Path] = None, media_items: Optional[List[Path]] = None,
-    self_healing: Optional[Dict[str, Any]] = None,
+    self_healing: Optional[Dict[str, Any]] = None, cover_photo: Path | None = None,
 ) -> Path:
     """Record file identity and available rights evidence without assuming clearance. The assets are the scenes the
     master's composition record lists (what it used); `media_items` are the pictures the plan chose, each scene one of
-    them or recorded as drawn from one (lineage.record_derivation). Without a composition record, `media_items`."""
+    them or recorded as drawn from one (lineage.record_derivation). Without a composition record, `media_items`.
+    `cover_photo`: the photo the covers are drawn from, recorded apart (COVER_ASSETS): it is no scene of the master, and
+    its licence asks for its credit all the same. One that cannot be traced leaves the key out."""
     from .config import ASSETS_DIR
     run_dir = Path(run_dir).resolve()
     roots = [Path.cwd(), run_dir, run_dir / "graphics", ASSETS_DIR / topic.get("id", "")]
@@ -1469,6 +1505,18 @@ def generate_provenance_ledger(
             assets.append(derived)
         for key in sorted(planned.keys() - used):
             issues.append(f"Planned picture {Path(key).name} is not in the master")
+    cover_assets = None
+    if cover_photo is not None:
+        so_far = len(issues)
+        record = file_record(cover_photo)
+        found = describe(cover_photo, record) if record["sha256"] else None
+        if found and len(issues) == so_far and (
+                found["license"] or found["origin"] != "source_media"):   # else what it asks for is not known
+            cover_assets = [found]
+        else:
+            logging.getLogger(__name__).warning("The cover's photo could not be traced to its credit record: %s",
+                                                Path(cover_photo).name)
+        del issues[so_far:]   # the video's record stands on its own scenes
     master = file_record(master_mp4)
     voice = file_record(vo_path) if vo_path else None
     bed = file_record(bed_path) if bed_path else None
@@ -1517,6 +1565,7 @@ def generate_provenance_ledger(
         "assets_count": len(assets), "assets": assets, "license_evidence": evidence_files,
         "derived_sources": list(lineage_records.values()), "factual_evidence": factual_evidence,
         "composition_manifest": composition_record, "resource_evidence": resource_evidence,
+        **({COVER_ASSETS: cover_assets} if cover_assets is not None else {}),
     }
     prov_path = run_dir / PROVENANCE_FILE
     prov_path.write_text(json.dumps(provenance, indent=2, ensure_ascii=False), encoding="utf-8")

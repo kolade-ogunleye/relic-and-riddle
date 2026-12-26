@@ -86,8 +86,14 @@ PICTURE_SYSTEM = ("You judge whether a photograph shows the subject a documentar
                   "Also say whether text is printed into or shown in the picture itself (a caption strip, a scale bar with "
                   "units, a watermark, a logo, a date stamp, a museum label, placard or specimen tag, an accession or "
                   "catalogue number on a tag): such a picture is cropped on screen and the text shows cut off. "
-                  "An inscription that is part of the subject (carved on a monument, written on a manuscript page) is not "
-                  "printed text. When there is text: text_reason says what it is and where; text_edge is \"top\", "
+                  "Lettering that belongs to the object itself is not printed text when that object is what was "
+                  "searched for or what the line speaks of: an inscription carved on a monument, the writing of a "
+                  "manuscript, book page or document, the place names, title, cartouche, legend and scale of an "
+                  "old map, sea chart, globe or plan, the legend of a coin. What was added to it or to its "
+                  "picture later still is: a library or collection stamp, a shelf mark, a scanner's colour chart "
+                  "or ruler, a modern caption, watermark or logo; so is a street sign, a placard or a map board "
+                  "in a picture of something else. "
+                  "When there is text: text_reason says what it is and where; text_edge is \"top\", "
                   "\"bottom\", \"left\" or \"right\" when all of it lies in a band along that edge of the picture, "
                   "otherwise \"inside\"; text_box is [ymin, xmin, ymax, xmax] around all of it, as integers from 0 to "
                   "1000. Text always comes with its text_box, or at least its text_edge; \"none\" and [] are for a "
@@ -140,7 +146,7 @@ def _text_fields(verdict: "PictureVerdict") -> Dict[str, Any]:
 
 
 @llm_task("picture_check")   # the run's call log and timings name these calls (they were "other")
-def picture_look(path: Path, query: str, size: int = 512, ask: Optional[str] = None) -> Dict[str, Any]:
+def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None, own: str = "") -> dict[str, Any]:
     """One look at the pixels: {"checked", "shows", "burned_in_text", "reason", "text_reason", "text_edge",
     "text_box", "edge_object", "object_edge", "object_box"}, the picture sent at `size` px on its long side. A
     check that fails is asked once more (not when the billed key has already been tried twice: the same wait
@@ -149,16 +155,19 @@ def picture_look(path: Path, query: str, size: int = 512, ask: Optional[str] = N
     off (PICTURE_VISION_CHECK=false) is the only way a picture goes unlooked at. An answer that cannot stand as a
     look (look_problem) is asked once more at once; a second such answer is used for this run with "invalid"
     saying why, and is never cached (without_burned_in_text, line_fit). `ask` replaces the question put with the
-    picture (the line check before the render asks about a narration line, not a search)."""
+    picture (the line check before the render asks about a narration line, not a search). `own`
+    (own_lettering.own): the picture is of an object that is itself the subject and has lettering of its own; the
+    question says so, and an answer that names nothing but that lettering finds no text ("own_text" keeps it)."""
+    from . import own_lettering
     if not config.PICTURE_VISION_CHECK:
         return {"checked": False, "shows": True, "burned_in_text": False, "reason": "not checked"}
     from . import free_llm
     from .llm import image_block
     import time
-    question = ask or f"Searched for: {query}\nDoes this picture show it?"
+    question = (ask or f"Searched for: {query}\nDoes this picture show it?") + own_lettering.told(own)
     content = [{"type": "text", "text": question}, image_block(path, size)]
     asked = PICTURE_SYSTEM + " " + (question.replace(query, " ") if query else question)  # the fixed wording only
-    verdict, problem = None, ""
+    verdict, problem, mine = None, "", ""
     for attempt in (1, 2):
         try:
             if free_llm.claude_engine():
@@ -186,6 +195,12 @@ def picture_look(path: Path, query: str, size: int = 512, ask: Optional[str] = N
                 continue
             log.warning("Picture check for %s could not run (%s); the picture is not used.", path.name, e)
             return {"checked": False, "shows": False, "burned_in_text": False, "reason": UNAVAILABLE}
+        mine = ""
+        if own and answer.burned_in_text and own_lettering.only_own(answer.text_reason):
+            # the map's place names, the page's writing: told not to be text, and said to be it all the same
+            mine = verdict_reason(answer.text_reason)
+            answer = answer.model_copy(update={"burned_in_text": False, "text_box": [], "text_edge": "none",
+                                               "text_reason": ""})
         verdict, problem = answer, look_problem(answer, asked)
         if not problem:
             break
@@ -196,7 +211,8 @@ def picture_look(path: Path, query: str, size: int = 512, ask: Optional[str] = N
                  path.name, problem)
     return {"checked": True, "shows": bool(verdict.shows_subject), "burned_in_text": bool(verdict.burned_in_text),
             # whole (the card folds it), less a model's stray working notes (verdict_reason)
-            "reason": verdict_reason(verdict.reason), **_text_fields(verdict), **({"invalid": problem} if problem else {})}
+            "reason": verdict_reason(verdict.reason), **_text_fields(verdict),
+            **({"invalid": problem} if problem else {}), **({"own_text": mine} if mine else {})}
 
 
 UNCHECKED_FILE = "set_aside_unchecked.json"
@@ -249,21 +265,26 @@ def unusable_verdict(verdict: Dict[str, Any]) -> str:
     return degenerate_reason(verdict.get("reason"))
 
 
-def screened_picture(path: Path, query: str) -> Tuple[bool, str, Path]:
+def screened_picture(path: Path, query: str, record: dict[str, Any] | None = None) -> tuple[bool, str, Path]:
     """(shows, why, the file to use) for a picture found for a beat. The pool screen's look (audit 2026-10-28): at
     TEXT_SCREEN_SIZE, where a museum label or accession number is seen (at 512 px Trepanation photo 14's label
     was missed), and text in an edge band, or a foreign object along an edge, is cropped away and the copy looked
     at again (clear_edges), so a found photo with a label strip or a wing tip is kept cropped rather than set
     aside. The crop's own look decides whether it shows the subject; it is kept beside its original
-    (src/lineage.py), whose credit it resolves to."""
+    (src/lineage.py), whose credit it resolves to. `record`: the found photo's own title and description; one that is a
+    map by its record, found by a search for a map, is asked about as a map (own_lettering.own)."""
+    from . import own_lettering
     path = Path(path)
-    look = picture_look(path, query, TEXT_SCREEN_SIZE)
+    own = own_lettering.own(record, query)
+    asked = {"own": own} if own else {}
+    look = picture_look(path, query, TEXT_SCREEN_SIZE, **asked)
     seen = _text_verdict(look)
     if seen is None or not (seen["text"] or seen["object"]):
         return look["shows"], look["reason"], path
     if not look["shows"]:  # the wrong picture: no crop makes it right
         return False, (TEXT_PREFIX + seen["reason"]) if seen["text"] else look["reason"], path
-    use, final, why = clear_edges(path, seen, lambda c: _text_verdict(picture_look(c, query, TEXT_SCREEN_SIZE)))
+    use, final, why = clear_edges(path, seen,
+                                  lambda c: _text_verdict(picture_look(c, query, TEXT_SCREEN_SIZE, **asked)))
     if use is None:
         return False, why, path
     return final["shows"], final["subject"], use
@@ -697,6 +718,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
     earlier = _folder_records(work_dir)   # what earlier searches kept there
     names = _topic_names(topic)
     held_names, held = _held(topic)
+    from . import own_lettering
     from .credits import is_share_alike, share_alike_kept
     share_alike = share_alike_kept()
     unasked: set[int] = set()   # beats whose search was cut short: a source, a download or the look not to be had
@@ -811,7 +833,8 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         continue
                     # The pool screen's look (1024 px, an edge band of text cropped away and looked at again): a found
                     # photo with a label strip was set aside at 512 px, uncropped (audit 2026-10-28).
-                    shows, why, use = screened_picture(dest, item.query)
+                    lettered = {"record": cand} if own_lettering.kinds(item.query) else {}
+                    shows, why, use = screened_picture(dest, item.query, **lettered)
                     if why == UNAVAILABLE:  # nobody looked: left out, and said on the card (found again next run)
                         _note_unchecked(work_dir, item.beat, cand)
                         unasked.add(item.beat)
@@ -1274,7 +1297,7 @@ def without_caption_strips(photos: list[Path]) -> list[Path]:
     return out
 
 
-def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> List[Path]:
+def without_burned_in_text(photos: list[Path], subject: str, minimum: int, about: str = "") -> list[Path]:
     """The topic's reviewed photos without those that carry text printed into the picture (a museum placard,
     a caption strip, a scale bar): cropped on screen, the text shows cut off or under the captions (the
     Tunguska development run, 2026-10-25). Text in a band along one edge is cropped away instead (the copy is
@@ -1282,13 +1305,17 @@ def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> Li
     window frame, a finger; Nazca 2026-10-28), when it lies within the band that may be cut (clear_edges); a larger
     one sets the photo aside. Each photo is looked at once; the verdict is cached beside it by its hash, so later
     runs pay nothing. Videos are kept. Never leaves fewer than `minimum` items: when it would, the photos stay and
-    the run log says which carry text or an intrusion."""
+    the run log says which carry text or an intrusion. `about` (own_lettering.about; else `subject`): what the topic is
+    about. A picture of an object that is itself that subject (an old map of a topic about maps) keeps its own
+    lettering; a verdict that found text in one before that rule is asked again, once."""
+    from . import own_lettering
     from .credits import sha256_file
     import json as _json
     # The screen cache stays beside the topic's own photos: a caption-strip copy lives under cache/text_crop
     # (PR review, 2026-11-02: the whole pool's cache followed the first photo there).
     folder = Path(photos[0]).parent if photos else None
-    photos = without_caption_strips(photos)
+    own_of = {Path(p): own_lettering.of_file(Path(p), about or subject) for p in photos}
+    photos = [p if own_of[Path(p)] else without_caption_strips([p])[0] for p in photos]   # a map's title is no strip
     if not config.PICTURE_VISION_CHECK or not photos:
         return list(photos)
     cache_path = folder / TEXT_SCREEN_FILE
@@ -1313,8 +1340,11 @@ def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> Li
             log.info("Photo %s: its cached screen verdict is looked at again (%s).", p.name, bad)
         # A picture cut from its sheet is used only when its look says it shows the subject: one without is renewed
         unsaid = isinstance(verdict, dict) and "shows" not in verdict and _frame_copy(p)
-        if (verdict is None or verdict.get("screen", 1) < TEXT_SCREEN_VERSION or bad or unsaid) and not down:
-            seen = _text_verdict(picture_look(p, subject, TEXT_SCREEN_SIZE))
+        own = own_lettering.of_file(p, about or subject)
+        older = bool(own) and isinstance(verdict, dict) and verdict.get("text") and (
+            verdict.get("own_rule") != own_lettering.RULE)
+        if (verdict is None or verdict.get("screen", 1) < TEXT_SCREEN_VERSION or bad or unsaid or older) and not down:
+            seen = _text_verdict(picture_look(p, subject, TEXT_SCREEN_SIZE, **({"own": own} if own else {})))
             if seen is None:
                 # Not looked at: an older verdict stands, or none (kept, asked again next run). The rest of this
                 # pool is not asked now: each look would wait out its retry (a screen-version bump asks them all).
@@ -1323,6 +1353,8 @@ def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> Li
                 return _logged(verdict)
             verdict = {"text": seen["text"], "reason": seen["reason"], "edge": seen["edge"], "box": seen["box"],
                        "shows": seen.get("shows"), "screen": TEXT_SCREEN_VERSION, "answer_check": ANSWER_CHECK}
+            if own:
+                verdict["own_rule"] = own_lettering.RULE
             if seen["object"]:   # written only when there is one: the record stays as it was for the rest
                 verdict.update(object=seen["object"], object_edge=seen["object_edge"], object_box=seen["object_box"])
             if seen.get("invalid"):   # used this run, never cached: looked at again next run

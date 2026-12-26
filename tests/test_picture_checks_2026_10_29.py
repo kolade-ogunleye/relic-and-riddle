@@ -74,7 +74,7 @@ def test_text_with_neither_box_nor_edge_is_asked_again(monkeypatch, tmp_path):
     "x" * 320,
     "text_edge is bottom and text_box is given.",
     # the question repeated: eight words in a row of the system prompt
-    "An inscription that is part of the subject (carved on a monument, written on a manuscript page) is not printed.",
+    "Lettering that belongs to the object itself is not printed text when that object is the subject.",
 ])
 def test_a_degenerate_reason_is_asked_again_and_never_kept(monkeypatch, tmp_path, reason):
     p = _jpg(tmp_path / "11_commons.jpg")

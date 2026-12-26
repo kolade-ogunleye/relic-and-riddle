@@ -116,7 +116,7 @@ def test_every_pending_follower_has_one_cancel_of_its_own_in_order(co):
     flat = [b["callback_data"] for row in buttons for b in row]
     for post_id in (co.reel, _row(co, "tiktok")["id"], *ids.values()):
         assert flat.count(f"cancelask:{post_id}") == 1
-    assert flat[0].startswith("postnowask:") and flat[-1] == "cposts:"
+    assert flat[0].startswith("v2.time:") and flat[-1] == "cposts:"
 
 
 def test_the_book_again_audit_name_is_neutral():

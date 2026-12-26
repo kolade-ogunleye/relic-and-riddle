@@ -3218,7 +3218,7 @@ class PipelineCoordinator:
                     detail.update(retries=int(detail.get("retries") or 0) + 1,
                                   last_retry={"status": "unknown", "error": error})
                 if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
-                                      detail=dict(detail, error=error)):
+                                      detail=dict(detail, error=error, tried_at=claim.get("at"))):
                     continue
                 self._release_unsent_rows(post)   # a claim that ended before it released them
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])

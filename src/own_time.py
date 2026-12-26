@@ -617,6 +617,7 @@ def _binding(db: Any, target: dict[str, Any] | None, at: datetime, at_once: bool
         return None
     post = target["post"]
     return {"at": NOW if at_once else at.astimezone(UTC).isoformat(), "post": post["id"] if post else None,
+            "against": _spacing(db, target["run"], at),   # a sensitive run may post at once, with no booking
             "booked": sorted([p["id"], p["status"], p["due_at"]] for p in db.list_scheduled_posts(
                 ("pending", "waiting", "posting"))),
             **{k: held[k] for k in ("decision", "revision", "card", "fingerprint", "targets", "status")}}

@@ -305,14 +305,19 @@ def _rank(post: dict[str, Any], deadline: datetime, reel_at: datetime, overrides
 
 
 def _carousels_out(db, now: datetime) -> list[datetime]:
-    """When carousels really went out (or may have) in the last two days, one being uploaded counted as now. One at the
-    operator's own time leaves no mark (carousel_posted_on), and may follow a late Reel hours after its booked time."""
+    """When carousels really went out (or may have) in the last two days. One at the operator's own time leaves no mark
+    (carousel_posted_on), and may follow a late Reel hours after its booked time; one whose upload the bot's end cut off
+    leaves no publication, only its booking and when it was tried."""
     with db._conn() as conn:
         rows = conn.execute("SELECT created_at FROM publications WHERE channel = 'upload-post:carousel' AND status IN "
                             "('published', 'unknown') AND created_at >= ?",
                             ((now - timedelta(days=2)).astimezone(UTC).isoformat(),)).fetchall()
-    out = [post_schedule._parse(r[0]) for r in rows] + [
-        now for p in db.list_scheduled_posts(("posting",)) if p["kind"] == "carousel"]
+    out = [post_schedule._parse(r[0]) for r in rows]
+    for p in db.list_scheduled_posts(("posting", "unknown")):
+        if p["kind"] == "carousel":
+            detail = p.get("detail") or {}
+            tried = detail.get("tried_at") or (detail.get("claim") or {}).get("at")
+            out.append(post_schedule._parse(tried or p.get("due_at") or p.get("updated_at")))
     return [t.astimezone(post_schedule.tz()) for t in out if t]
 
 

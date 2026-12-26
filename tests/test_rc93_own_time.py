@@ -596,6 +596,41 @@ def test_no_carousel_follows_minutes_after_one_that_went_out_late(carousel_week,
     assert [run for run, _ in out] == ["r0", "r2"] and out[1][1] - out[0][1] >= post_schedule.APART, out
 
 
+def test_a_carousel_whose_upload_was_cut_off_counts_when_it_was_tried(carousel_week, tmp_path, monkeypatch):
+    """The bot stopped in the middle of its upload: it may be out, so the next one keeps its distance."""
+    week, db = carousel_week, carousel_week.db
+    _files(db, tmp_path)
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", list(config.WEEKDAYS))
+    monkeypatch.setattr(main, "_notice", lambda *a, **k: True)
+    slot = post_schedule.carousel_time((week.monday + timedelta(days=4)).date())
+    ready = next(p for p in db.list_scheduled_posts(("published",), run_id="r2") if p["kind"] == "reel")
+    db.update_scheduled_post(ready["id"], "published",
+                             detail={"posted_at": (slot - timedelta(hours=49)).astimezone(UTC).isoformat()})
+    car, tried = qf73._carousel(db, "r0"), slot - timedelta(minutes=30)
+    own_time.move(db, own_time._target(db, f"b{car['id']}"), slot - timedelta(hours=3))   # its Reel let it out later
+    with db._conn() as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'posting', detail_json = ? WHERE id = ?",
+                     (json.dumps({"claim": {"at": tried.astimezone(UTC).isoformat()}}), car["id"]))
+    week._recover_photo_claims()
+    assert [p["id"] for p in db.list_scheduled_posts(("unknown",))] == [car["id"]]
+    plan = posting_view.carousel_outlook(db, slot + timedelta(minutes=1))["plan"]
+    assert plan[qf73._carousel(db, "r2")["id"]].date() > slot.date()
+
+
+def test_a_yes_is_refused_when_the_time_came_to_need_a_free_day_meanwhile(carousel_week, tmp_path):
+    """A sensitive run went out at once, never booked, between the question and the Yes."""
+    db, monday = carousel_week.db, carousel_week.monday
+    _files(db, tmp_path)
+    car, now = qf73._carousel(db, "r0"), monday + timedelta(days=2)
+    ref = f"b{car['id']}"
+    text, buttons = _page(db, ref, now, "v2.timeat", f"{_at(monday, 3, 7).astimezone(ALBERTA):%d %b %Y %H:%M}")
+    assert "Sensitive topics need" not in text
+    qf73._shown(db, "r1", "reel", now)
+    db.update_run("r1", "published")
+    said, _ = _page(db, ref, now, "v2.timeok", _data(buttons, "✅ Yes").split(f":{ref}:")[1])
+    assert "Not booked" in said and not qf73._carousel(db, "r0")["due_at"]
+
+
 def test_an_old_button_of_a_held_reel_says_why_and_what_can_be_done(coord):
     db, post = coord.db, _booked(coord, TUESDAY)
     db.update_scheduled_post(post["id"], "blocked", detail={"reasons": ["x"]})

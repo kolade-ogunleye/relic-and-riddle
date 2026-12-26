@@ -154,7 +154,7 @@ def test_a_job_that_runs_is_known_by_what_was_typed(rig, monkeypatch):
 def test_what_was_sent_while_the_bot_was_off_is_named_each_and_no_title_is_lost(rig):
     long_ago = int(time.time()) - 90000
     typed = ["/add The Lost Labyrinth of Egypt", "/add The Singing Stones of Sardinia", "/photos subject 1 Hawara",
-             "/isue the pin hides", "some own words here", "/photos 1 fetch", "/queue"]
+             "/isue the pin hides", "some own words here", "/review 1 2", "/queue"]
     numbers = [rig.say(t, date=long_ago) for t in typed]
     assert _standing(rig, *numbers) == [*numbers[:5], numbers[6]]   # of the plain commands the last one
     body = notes.open_item(rig.db, "typed-while-off")["body"]

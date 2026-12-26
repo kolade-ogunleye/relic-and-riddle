@@ -6643,7 +6643,7 @@ class TelegramApprovalBot:
         if stale and command and command not in self.NAME_COMMANDS:   # the pinned card names each one not done
             from .telegram_commands import ALIASES, menu
             word = text[1:].split(" ", 1)[0].partition("@")[0].lower()
-            known = word in {e["command"] for e in menu()} | set(ALIASES)
+            known = word in {e["command"] for e in menu()} | set(ALIASES) | {"review"}
             self._settle_command(msg["message_id"], command, args, "refused", known=known)
         elif msg.get("text") or (msg.get("caption") and hint):
             self.keep_words(msg["message_id"])

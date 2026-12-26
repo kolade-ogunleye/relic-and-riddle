@@ -22,7 +22,7 @@ from test_rc_progress_2026_12_08 import _in_window
 import test_ui01c_progress_panel as ui01c_tests
 
 import main
-from src import worker_deadline
+from src import config, worker_deadline
 from src.operator_jobs import JobCancelled
 from src.stage_timer import StageTimer
 
@@ -150,11 +150,12 @@ def test_parallel_after_a_repair_render_the_carousel_and_the_proxy_are_made_once
     assert order.index("master_render_attempt2") < order.index("review_proxy")
 
 
-# -------------------------------------------------------------------------------------------- production is unchanged
-def test_production_makes_its_proxy_on_this_thread_before_the_release_report_and_draws_nothing(
+# ----------------------------------------------------------------------------- rc97: production shows its slides too
+def test_production_draws_its_slides_beside_the_proxy_and_both_are_done_before_the_review(
         db, monkeypatch, tmp_path, curated_payload):
     import src.release as release
-    seen = _in_window(monkeypatch, lambda self, run_id: pytest.fail("a production run draws no review carousel"))
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", (0, 1, 2, 3, 4, 5, 6))
+    seen = _in_window(monkeypatch, lambda self, run_id: seen.append(("drawn", run_id)))
     _timed(monkeypatch, seen)
     real = release.write_release_report
     monkeypatch.setattr(release, "write_release_report",
@@ -162,7 +163,18 @@ def test_production_makes_its_proxy_on_this_thread_before_the_release_report_and
     _at_flip(db, monkeypatch, before=lambda run_id: seen.append(("flip",)))
     _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False)
     order = [c[0] if c[0] != "stage" else c[1] for c in seen]
-    assert ("stage", "review_proxy", True) in seen                 # on the run's own thread, as before
-    assert order.index("review_proxy") < order.index("report") < order.index("flip") < order.index("finish")
+    assert order.count("drawn") == order.count("review_proxy") == 1, order
+    assert order.index("report") < order.index("drawn") < order.index("flip") < order.index("finish")
+    assert order.index("review_proxy") < order.index("flip")
     assert ("report", "producing") in seen
+
+
+def test_production_without_carousel_days_makes_only_its_proxy(db, monkeypatch, tmp_path, curated_payload):
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", ())
+    seen = _in_window(monkeypatch, lambda self, run_id: pytest.fail("no slot will ever post these slides"))
+    _timed(monkeypatch, seen)
+    _at_flip(db, monkeypatch, before=lambda run_id: seen.append(("flip",)))
+    _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False)
+    order = [c[0] if c[0] != "stage" else c[1] for c in seen]
+    assert order.index("review_proxy") < order.index("flip")
     assert not [c for c in seen if c[0] == "draw" or c[:2] == ("note", 5)]

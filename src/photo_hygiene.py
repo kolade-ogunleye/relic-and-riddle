@@ -135,6 +135,7 @@ FRAME_LETTERS = (16, 150.0, 0.45)   # a line of letters across an edge: at least
 FOLD_WIDTH = 0.012       # half the width a fold and its shadow take (share of the long side)
 FOLD_DARK = 20.0         # grey levels a fold is darker than the picture on both sides of it
 FOLD_LENGTH = 0.85       # share of the picture's height or width it runs through
+FRAME_KEEPS = 0.7        # share of everything on the sheet that lies in the picture (the rest: titles, captions, marks)
 FRAME_INSET = 0.006      # cut inside the edge found (share of the long side): the drawn frame line
 
 
@@ -206,7 +207,12 @@ def _framed(grey: np.ndarray, flat: np.ndarray, paper: int, surround: bool) -> t
         if best is None or share > best[0]:
             (above, below), (before, after) = _trimmed(inside.mean(axis=1)), _trimmed(inside.mean(axis=0))
             best = (share, (x + before, y + above, x + after, y + below), (x, y, x + bw, y + bh))
-    return None if best is None or _another(solid, other, best[2]) else best
+    if best is None or _another(solid, other, best[2]):
+        return None
+    # an old map's cartouche is a framed picture too, but the map lies all round it: most of what is on the sheet
+    # must be in the picture
+    left, top, right, bottom = best[2]
+    return best if other[top:bottom, left:right].sum() >= FRAME_KEEPS * other.sum() else None
 
 
 def _tones(grey: np.ndarray) -> np.ndarray:
@@ -266,13 +272,13 @@ def _another(solid: np.ndarray, other: np.ndarray, whole: Rect) -> bool:
 
 
 def picture_frame(im: Image.Image, depth: int = FRAME_DEPTH) -> tuple[int, int, int, int] | None:
-    """The rectangle (left, top, right, bottom; pixels) of the one picture printed or mounted on a sheet of paper, None
-    when the scan is not such a sheet: an engraved plate with its title above and its caption below, a print on a mount
-    with a colour chart beside it (rc97). The picture is the largest patch that is not the sheet's tone, fills its own
-    upright rectangle, and has the sheet on all four sides; so it is found whole, and nothing in it is ever cut. A
-    drawing with no edge of its own, a photo that reaches the scan's border, a sheet with several pictures and an
-    ordinary photo have none. A patch that is itself mostly one even tone (a sheet on a scanner's backing) is looked
-    into for the picture on it, at most `depth` deep."""
+    """The rectangle (left, top, right, bottom; pixels) of the one picture printed or mounted on a sheet of paper,
+    None when the scan is not such a sheet: an engraved plate with its title above and its caption below, a print on
+    a mount with a colour chart beside it (rc97). The picture is the largest patch that is not the sheet's tone,
+    fills its own upright rectangle, and has the sheet on all four sides; so it is found whole, and nothing in it is
+    ever cut. A drawing with no edge of its own, a photo that reaches the scan's border, a sheet with several
+    pictures, a map round its framed cartouche and an ordinary photo have none. A patch that is itself mostly one
+    even tone (a sheet on a scanner's backing) is looked into for the picture on it, at most `depth` deep."""
     import cv2
     scale = FRAME_W / max(im.size)
     if scale >= 1:

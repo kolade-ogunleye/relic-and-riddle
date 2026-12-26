@@ -172,6 +172,7 @@ def task(name: str):
 # The model that actually answered each call made inside watch_served() (the photo callouts' audit records it: a
 # budget swap, a refusal fallback or the free engine's Claude last resort serves another model than configured).
 _served: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_served", default=None)
+_named: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_named", default=None)
 _searched: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_searched", default=None)
 
 
@@ -211,11 +212,29 @@ def base_model(model: str) -> str:
     return re.sub(r"-\d{8}$", "", str(model).strip())
 
 
-def note_served(model: str | None) -> None:
-    """Records `model` as the one that answered (only inside watch_served)."""
+def note_served(model: str | None, key: str = "") -> None:
+    """Records `model` as the one that answered (only inside watch_served), and for watch_named the Gemini `key` it
+    answered on ("free", "spare", "billed"; "" for a model with one way of being paid)."""
     got = _served.get()
     if got is not None and model:
         got.append(str(model))
+    named = _named.get()
+    if named is not None and model:
+        named.append(f"{model} ({'billed' if key == 'billed' else 'free tier'})" if key else str(model))
+
+
+@contextmanager
+def watch_named():
+    """Collects, in order, every model that answered inside the block as a person should read it: with the key that
+    paid for it ("gemini-3.8-flash (billed)"). A watch around this one sees them too."""
+    outer, got = _named.get(), []
+    token = _named.set(got)
+    try:
+        yield got
+    finally:
+        _named.reset(token)
+        if outer is not None:
+            outer += got
 
 
 def served_count() -> int:
@@ -261,12 +280,16 @@ def _record(response) -> None:
         log.warning("Could not record Claude usage: %s", e)
 
 
+def month_spent() -> float:
+    """What Claude cost this month (UTC), as the monthly cap counts it."""
+    return _month_spend(datetime.now(timezone.utc).strftime("%Y-%m")) if _month_spend is not None else 0.0
+
+
 def model_chain(models: Optional[List[str]] = None) -> List[str]:
     """Models to try, best first (or `models` if given), honouring the monthly budget."""
     chain = list(models) if models else [CLAUDE_MODEL] + [m for m in CLAUDE_FALLBACK_MODELS if m != CLAUDE_MODEL]
     if CLAUDE_MONTHLY_BUDGET_USD > 0 and _month_spend is not None:
-        month = datetime.now(timezone.utc).strftime("%Y-%m")
-        spent = _month_spend(month)
+        spent = month_spent()
         if spent >= CLAUDE_MONTHLY_BUDGET_USD:
             if not CLAUDE_BUDGET_MODEL:
                 raise BudgetExceeded(f"Monthly Claude budget reached (${spent:.2f} of ${CLAUDE_MONTHLY_BUDGET_USD:.2f}).")

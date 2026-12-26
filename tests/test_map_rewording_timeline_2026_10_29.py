@@ -106,7 +106,7 @@ def test_the_plan_keeps_the_map_over_the_graphics_cap_and_the_planners_choice(fo
 
 CREDITS = {"reviewed": True, "images": [
     {"file": f"{i:02d}_commons.jpg", "title": f"File:Photo {i}.jpg", "artist": f"Photographer number {i} of the archive",
-     "license": "CC BY-SA 4.0", "attribution_required": True} for i in range(1, 15)]}
+     "license": "CC BY 4.0", "attribution_required": True} for i in range(1, 15)]}
 
 
 def _coordinator(tmp_path, monkeypatch, engine):
@@ -143,6 +143,15 @@ class Engine:
 
     def _load_curated(self, topic_id):
         return None
+
+
+def test_a_new_script_names_no_photo_the_licence_rule_keeps_out(tmp_path, monkeypatch):
+    """rc97: three CC BY-SA photos of a set no new video may use were credited in a video of CC0 photos."""
+    c = _coordinator(tmp_path, monkeypatch, Engine("A city lies beneath Cappadocia.\n\n#history"))
+    sets = [{**r, "license": "CC BY-SA 4.0"} for r in CREDITS["images"]]
+    (tmp_path / "assets" / "t" / "credits.json").write_text(json.dumps({**CREDITS, "images": sets}), encoding="utf-8")
+    made = c._write_and_check_script({"id": "t", "title": "T"}, "run", tmp_path, dry_run=False)
+    assert beat_images.CREDIT_PREFIX not in made["caption"] and "Photographer" not in made["caption"]
 
 
 def test_a_revision_of_a_verified_script_carries_one_credit_block(tmp_path, monkeypatch):

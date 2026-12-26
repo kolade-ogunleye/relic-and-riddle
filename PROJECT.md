@@ -58,6 +58,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/archive_film.py` | Real archive film for a topic, found where its rights are stated, held for the operator's approval (operator, 2026-10-28: Archive.org as a footage source; real film over AI motion). |
 | `src/art_direction.py` | Art direction for the graphics (quality step 2, operator 2026-10-24): one look per topic, derived rather than hand-picked, and one grammar for every graphic... |
 | `src/asset_names.py` | Assets named as the operator knows them on every operator screen: a topic photo by its /photos sheet name, a file the run made by its plain name, never a file name or a host path (r5). |
+| `src/asked_pictures.py` | What a topic asks to see (the two tones, the bright weapons): searched first, and waited for. |
 | `src/asset_pipeline.py` | Gets a topic's photo pool ready without waiting for a person: fill it from the licensed sources if it is short, then have the vision review approve it on... |
 | `src/atomic_files.py` | Atomic replacement of small application metadata files. |
 | `src/audience.py` | How the published videos actually did, measured where the platforms measure it. |
@@ -77,6 +78,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
+| `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
 | `src/cadence.py` | One or two Reels a day (rc92): two start by themselves while enough topics are ready, and the weeks of each are compared. |
@@ -235,6 +237,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/run_cost.py` | Per-run context propagation, stage cost accounting and monthly ledger reconciliation. |
 | `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
 | `src/scene_planner.py` | Matches pictures to what is being said. |
+| `src/script_edits.py` | Edits the narration by position and makes the repairs code does alone: closing the last sentence, dropping a spare one, and what an edit must keep (the rejected claims gone, the hedges and the headline's promise there). |
 | `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |
 | `src/script_library.py` | Research and scripts already paid for, reused instead of being bought again. |
 | `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |

@@ -253,7 +253,7 @@ def test_a_narration_fault_with_a_copy_fault_is_still_rewritten(monkeypatch, eng
     _lengthen(monkeypatch, engine)
     _copy_model(monkeypatch, engine, _CopyEdit())
     engine.generate_script({"id": "t1", "title": "T"})
-    assert len(engine.written) == 2 and not engine.copy_calls
+    assert len(engine.written) == 2 and len(engine.copy_calls) == 1   # rc97: both are edited in place first
 
 
 def test_a_surgical_revision_that_leaves_a_copy_fault_gets_the_copy_edit(monkeypatch, engine, curated_payload):

@@ -29,9 +29,10 @@ from . import config, url_guard
 
 # anniversaries: the anniversary calendar (src/anniversaries.py)
 # commons_categories: the topic's own Commons categories, for a topic whose photo plan names none (photo_queries);
+# asked_no_hold: why its set is never held for a picture of what it asks to see (asked_pictures): it cannot be shown
 # free_photos: how many large, freely licensed files the fullest of them held when measured (the night's order)
 EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries", "season", "commons_categories",
-                  "free_photos")
+                  "free_photos", "asked_no_hold")
 UNASSESSED = "Editorial sensitivity assessment pending"   # a topic nobody has assessed is treated as sensitive
 UNCLASSIFIED = "unclassified"
 VIRAL_TAG = "#reelsviral"
@@ -137,7 +138,9 @@ def intake_problems(topic: dict[str, Any]) -> list[str]:
 def picture_problems(entry: dict[str, Any]) -> list[str]:
     """What is wrong with an entry's optional commons_categories and free_photos."""
     names, free = entry.get("commons_categories", []), entry.get("free_photos", 0)
-    return (["commons_categories must be a list of names without \"Category:\""] if not isinstance(names, list) or any(
+    no_hold = entry.get("asked_no_hold", "a reason")
+    return (["asked_no_hold must be a reason"] if not isinstance(no_hold, str) or not no_hold.strip() else []) + (
+        ["commons_categories must be a list of names without \"Category:\""] if not isinstance(names, list) or any(
         not isinstance(n, str) or not n.strip() or n.startswith("Category:") or set(n) & set("|#[]{}<>")
         for n in names) else []) + (
         ["free_photos must be a count"] if type(free) is not int or free < 0 else [])

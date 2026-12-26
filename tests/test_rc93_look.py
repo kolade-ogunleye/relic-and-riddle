@@ -983,10 +983,13 @@ def test_reviews_can_be_reached_by_buttons_when_none_waits(bench):
 
 
 # ------------------------------------------------------------------ a start needs a page that stood still
+SLOW = 20  # the rule's 1.5 seconds and every rest are this much longer here: a busy computer draws slower than that
+
+
 @pytest.fixture
 def still(bench, monkeypatch):
     """The bot with production's rule, every start and post recorded instead of done; `rest`: the pages stood still."""
-    monkeypatch.setattr(telegram_ui, "START_STILL_SECONDS", 1.5)
+    monkeypatch.setattr(telegram_ui, "START_STILL_SECONDS", SLOW * 1.5)
     monkeypatch.setattr(control, "render_blocker", lambda *a, **k: "")
     sets(monkeypatch, bench.db, ready=(0, 1))
     control.intakes(bench.db, [t for t in bench.db.list_all_topics() if t["status"] == "queued"])
@@ -1003,6 +1006,7 @@ def still(bench, monkeypatch):
     bench.handler = bench.bot.command_handler = handler
 
     def rest(seconds=1.6):
+        seconds *= SLOW
         bench.bot._drawn_at = {k: at - seconds for k, at in bench.bot._drawn_at.items()}
         moved = float(bench.db.get_setting("review-chat-moved") or 0)
         bench.db.set_setting("review-chat-moved", repr(moved - seconds))

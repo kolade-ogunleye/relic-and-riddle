@@ -940,7 +940,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     bounded repair. Returns (scenes, report).
 
     Judged: every beat after the hook whose pick is a still. Not judged: the hook (the opening shot is the
-    topic's strongest picture whatever the first line says), our own graphics and real footage (clips: a
+    topic's strongest picture whatever the first line says; a drawing there is, _check_drawn_opening),
+    our own graphics and real footage (clips: a
     graphic is placed by the words it declares, src/graphic_match.py), and AI motion (made after this).
     A picture that does not show what its line says is repaired, in order:
       1. another unused still from `pool` (what the planner chose from) that does show it, the photos found
@@ -1101,6 +1102,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                   "fallback": "related" if tier == SAME_KIND else tier, "filled_by": out[k].name})
         log.info("Beat %d: %s kept on the %s tier (the last video check passed it).", k + 1, out[k].name, tier)
     try:
+        if out and beats and not storyboard and still(out[0]) and picture_id(out[0]) not in passed:
+            _check_drawn_opening(beats, out, pool, set(held_kept), report, verdict, swaps)
         for k in range(1, min(len(out), len(beats))):
             line = (beats[k].get("text") or "").strip()
             if k in held_kept:
@@ -1374,6 +1377,50 @@ def _filler_graphic(k: int, beat: dict[str, Any], out: list[Path], pool: list[Pa
             if _graphics_count(trial) <= MAX_GRAPHICS and _graphics_share(trial, durations) <= GRAPHICS_MAX_SHARE:
                 return g
     return None
+
+
+def _each_once(pool: list[Path]) -> list[Path]:
+    """The pictures of `pool` in its order, each once whatever copies of it there are (picture_id)."""
+    seen: dict[str, Path] = {}
+    for p in map(Path, pool):
+        seen.setdefault(picture_id(p), p)
+    return list(seen.values())
+
+
+def _drawing(p: Path) -> bool:
+    """Whether the photo review saw a drawing, print or painting, not a photograph."""
+    return ((_photo_entry(p) or {}).get("vision_review") or {}).get("depiction") == "drawing"
+
+
+def _check_drawn_opening(beats: list[dict[str, Any]], out: list[Path], pool: list[Path], kept: set[int],
+                         report: dict[str, Any], look, tries: int) -> None:
+    """A drawing that opens the video is judged against the first line, in `out` (rc97: an old print of the Sphinx with
+    its nose whole, under "How did the nose break off?"). A photograph is not: the opening is the topic's strongest
+    view whatever the line says (2026-10-28), and shows the thing as it is. A drawing the look refuses gives way to one
+    of the topic's strong photographs (strong_shot), the widest first: the first of `tries` a look finds right for the
+    line, else the first; an unused one, or a later beat's, which then takes the drawing and is judged in its turn."""
+    line = str(beats[0].get("text") or "").strip()
+    if not line or not _drawing(out[0]):
+        return
+    first = look(out[0], line)
+    if first is None or first["fits"]:
+        return
+    shown = [picture_id(p) for p in out]
+    able = [p for p in _each_once(pool) if strong_shot(p) and p.is_file() and not _drawing(p)
+            and _shot_kind(p) == "photo" and shown.count(picture_id(p)) < 2
+            and not any(picture_id(out[j]) == picture_id(p) for j in kept)]
+    able.sort(key=lambda p: (picture_id(p) in shown, -(scale_score(_photo_entry(p)) or 0.0)))
+    if not able:
+        log.info("Beat 1: the drawing %s does not show its line; no photograph can open instead.", out[0].name)
+        return
+    best = next((p for p in able[:tries] if (v := look(p, line)) and v["fits"]), able[0])
+    drawing = out[0]
+    if picture_id(best) in shown:
+        out[shown.index(picture_id(best))] = drawing
+    out[0] = best
+    report["swapped"].append({"beat": 1, "from": drawing.name, "to": best.name, "opening": True})
+    log.info("Beat 1: the drawing %s does not show its line (%s); %s opens instead.", drawing.name, first["reason"],
+             best.name)
 
 
 def _hold_refused(out: list[Path], durations: list[float], k: int, target: Path, pool: list[Path],

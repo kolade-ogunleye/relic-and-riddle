@@ -130,7 +130,15 @@ FRAME_SLIVER = 0.02      # at most this share of its height or width on each sid
 FRAME_TONES = 4          # even tones tried as the sheet's
 FRAME_OTHER = (0.02, 4.0, 0.5)   # a second picture: at least this share of the scan, at most this many times longer
 #                                  than wide, at least this much of it not sheet (text has less)
+FRAME_LETTERS = (16, 150.0, 0.45)   # a line of letters across an edge: at least so many separate marks, on a ground so
+#                                     light, of which at least this share is even
+FOLD_WIDTH = 0.012       # half the width a fold and its shadow take (share of the long side)
+FOLD_DARK = 20.0         # grey levels a fold is darker than the picture on both sides of it
+FOLD_LENGTH = 0.85       # share of the picture's height or width it runs through
 FRAME_INSET = 0.006      # cut inside the edge found (share of the long side): the drawn frame line
+
+
+Rect = tuple[int, int, int, int]
 
 
 def _trimmed(share: np.ndarray) -> tuple[int, int]:
@@ -153,8 +161,9 @@ def _longest(share: np.ndarray) -> tuple[int, int]:
     return (start + int(kept[0]), start + int(kept[-1]) + 1) if kept.size else (0, 0)
 
 
-def _framed(grey: np.ndarray, flat: np.ndarray, paper: int, surround: bool) -> tuple[float, int, int, int, int] | None:
-    """(share of the scan, x, y, width, height) of the largest picture on a sheet of the tone `paper`, or None.
+def _framed(grey: np.ndarray, flat: np.ndarray, paper: int, surround: bool) -> tuple[float, Rect, Rect] | None:
+    """(share of the scan, the picture without slivers of sheet, the picture to its plate line) of the largest picture
+    on a sheet of the tone `paper`, each rectangle (left, top, right, bottom), or None.
     `surround`: what reaches the scan's border lies round the sheet (a black backing, a colour chart) and is left out;
     a book's fold reaches it too, so both are tried."""
     import cv2
@@ -173,7 +182,7 @@ def _framed(grey: np.ndarray, flat: np.ndarray, paper: int, surround: bool) -> t
     other = cv2.morphologyEx(other, cv2.MORPH_OPEN, dot, **edge)
     solid = cv2.morphologyEx(other, cv2.MORPH_CLOSE, kernel, **edge)
     solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, kernel, **edge)
-    band, best, whole = max(4, round(0.012 * FRAME_W)), None, (0, 0, 0, 0)
+    band, best = max(4, round(0.012 * FRAME_W)), None
     for contour in cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
         x, y, bw, bh = cv2.boundingRect(contour)
         if bw * bh < FRAME_AREA[0] * h * w:
@@ -196,9 +205,8 @@ def _framed(grey: np.ndarray, flat: np.ndarray, paper: int, surround: bool) -> t
             continue
         if best is None or share > best[0]:
             (above, below), (before, after) = _trimmed(inside.mean(axis=1)), _trimmed(inside.mean(axis=0))
-            best = (share, x + before, y + above, after - before, below - above)
-            whole = (x, y, bw, bh)
-    return None if best is None or _another(solid, other, whole) else best
+            best = (share, (x + before, y + above, x + after, y + below), (x, y, x + bw, y + bh))
+    return None if best is None or _another(solid, other, best[2]) else best
 
 
 def _tones(grey: np.ndarray) -> np.ndarray:
@@ -206,13 +214,49 @@ def _tones(grey: np.ndarray) -> np.ndarray:
     return np.convolve(np.bincount(grey, minlength=256).astype(np.float32), np.ones(2 * FRAME_NEAR_TONE + 1), "same")
 
 
-def _another(solid: np.ndarray, other: np.ndarray, whole: tuple[int, int, int, int]) -> bool:
+def _cuts_letters(grey: np.ndarray, cut: list[int], side: int) -> bool:
+    """Whether the edge `side` (left, top, right, bottom) of `cut` runs through a line of letters: many separate dark
+    marks across it on a light, even ground (FRAME_LETTERS). Hatched ground, a hill or a figure at the edge is none."""
+    along = grey if side % 2 else grey.T
+    start, end = (cut[0], cut[2]) if side % 2 else (cut[1], cut[3])
+    rows = along[max(0, cut[side] - 1):cut[side] + 2, start:end]
+    ground = float(np.median(rows))
+    most, light, even = FRAME_LETTERS
+    if ground < light or (np.abs(rows - ground) < FRAME_NEAR).mean() < even:
+        return False
+    marks = (rows < ground - FRAME_NEAR).all(axis=0).astype(np.int8)
+    return int((np.diff(np.concatenate(([0], marks))) == 1).sum()) >= most
+
+
+def fold_sides(im: Image.Image, area: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
+    """`area` as one picture, or, when a book's fold runs through it (one narrow dark line from edge to edge), the two
+    sides of the fold, the larger first."""
+    part = im.crop(area).convert("L")
+    scale = FRAME_W / max(part.size)
+    small = np.asarray(part.resize((max(1, round(part.width * scale)), max(1, round(part.height * scale))),
+                                   Image.BILINEAR), dtype=np.float32)
+    for across in (small, small.T):
+        n, reach = across.shape[1], max(6, round(FOLD_WIDTH * FRAME_W))
+        for x in range(round(0.1 * n), round(0.9 * n)):
+            beside = np.minimum(across[:, x - reach], across[:, x + reach])
+            if (across[:, x] < beside - FOLD_DARK).mean() < FOLD_LENGTH:
+                continue
+            before, after = (x - reach) / n, (x + reach) / n
+            left, top, right, bottom = area
+            w, h = right - left, bottom - top
+            sides = [(left, top, left + round(before * w), bottom), (left + round(after * w), top, right, bottom)] \
+                if across is small else [(left, top, right, top + round(before * h)), (left, top + round(after * h),
+                                                                                      right, bottom)]
+            return sorted(sides, key=lambda s: -(s[2] - s[0]) * (s[3] - s[1]))
+    return [area]
+
+
+def _another(solid: np.ndarray, other: np.ndarray, whole: Rect) -> bool:
     """Whether the sheet carries a second picture beside the one at `whole` (a page of portraits, a manuscript
     with two scenes): which one is meant is not ours to say. A line or block of text or a long colour chart is none."""
     import cv2
     rest = solid.copy()
-    x, y, bw, bh = whole
-    rest[y:y + bh, x:x + bw] = 0
+    rest[whole[1]:whole[3], whole[0]:whole[2]] = 0
     for contour in cv2.findContours(rest, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
         px, py, pw, ph = cv2.boundingRect(contour)
         if (pw * ph >= FRAME_OTHER[0] * solid.size and max(pw, ph) < FRAME_OTHER[1] * min(pw, ph)
@@ -248,12 +292,18 @@ def picture_frame(im: Image.Image, depth: int = FRAME_DEPTH) -> tuple[int, int, 
             best = found
     if best is None:
         return None
-    inset = FRAME_INSET * FRAME_W
-    _share, x, y, bw, bh = best
-    area = (round((x + inset) / scale), round((y + inset) / scale), round((x + bw - inset) / scale),
-            round((y + bh - inset) / scale))
-    even = grey[y:y + bh, x:x + bw][flat[y:y + bh, x:x + bw]].astype(np.int64)
-    if depth > 1 and _tones(even).max() > FRAME_EVEN * bw * bh:
+    _share, clean, whole = best
+    inset = round(FRAME_INSET * FRAME_W)
+    cut = [clean[0] + inset, clean[1] + inset, clean[2] - inset, clean[3] - inset]
+    for side in range(4):   # a title just inside the plate line: the edge goes back to that line, never through letters
+        if _cuts_letters(grey, cut, side):
+            cut[side] = whole[side]
+            if _cuts_letters(grey, cut, side):
+                return None
+    area = tuple(round(v / scale) for v in cut)
+    left, top, right, bottom = whole
+    even = grey[top:bottom, left:right][flat[top:bottom, left:right]].astype(np.int64)
+    if depth > 1 and _tones(even).max() > FRAME_EVEN * (right - left) * (bottom - top):
         inner = picture_frame(im.crop(area), depth - 1)
         if inner is not None:
             return area[0] + inner[0], area[1] + inner[1], area[0] + inner[2], area[1] + inner[3]

@@ -1104,7 +1104,10 @@ def clear_edges(path: Path, verdict: Dict[str, Any], look_again) -> Tuple[Option
     if use is not None:
         return use, final, why
     crop, again = clear_frame(path, verdict, look_again)
-    return (use, final, why) if crop is None else _clear_bands(crop, again, look_again)
+    if crop is None:
+        return use, final, why
+    cleared, seen, still = _clear_bands(crop, again, look_again)
+    return (use, final, why) if seen.get("shows") is False else (cleared, seen, still)
 
 
 def _clear_bands(path: Path, verdict: dict[str, Any], look_again) -> tuple[Path | None, dict[str, Any], str]:
@@ -1191,36 +1194,53 @@ CAPTION_STRIP_CROP = "caption_strip_crop"
 PLATE_FRAME_CROP = "plate_frame_crop"
 
 
-def crop_to_frame(path: Path) -> Path | None:
+def crop_to_frame(path: Path, side: int = 0) -> Path | None:
     """A copy of `path` cut to the one picture on its sheet (photo_hygiene.picture_frame), or None when it is no such
     sheet or the copy would fall below the resolution a found photo needs. The printed titles, captions, plate numbers
     and colour charts in the margins go; nothing of the picture does (rc97: two engravings of the Description de
-    l'Égypte were set aside for the lines above and below them). Kept, named and recorded as crop_text_band's copy."""
+    l'Égypte were set aside for the lines above and below them). A picture a book's fold runs through is
+    cut to one side of it: the larger, or the other with `side` 1. Kept, named and recorded as crop_text_band's copy."""
     from .image_presentation import full_image
-    from .photo_hygiene import picture_frame
+    from .photo_hygiene import fold_sides, picture_frame
     path = Path(path)
     if full_image(path):
         return None
     with Image.open(path) as im:   # the stored pixels, as crop_text_band cuts them
         area = picture_frame(im)
+        area = (fold_sides(im, area) + [None])[side] if area else None
         return _cropped_copy(path, im, area, PLATE_FRAME_CROP, {"pixels": list(area)}, ("frame", *map(str, area))) \
             if area else None
 
 
-def clear_frame(path: Path, verdict: dict[str, Any], look_again) -> tuple[Path | None, dict[str, Any]]:
-    """(the copy cut to the picture on its sheet, its verdict) when a second look finds no text left in it, else (None,
-    `verdict`)."""
+def _frame_copy(path: Path) -> bool:
+    """Whether a file is a crop_to_frame copy (its lineage record's operation)."""
+    from .lineage import sidecar
+    import json as _json
     try:
-        crop = crop_to_frame(path)
-    except (OSError, ValueError) as e:
-        log.info("Photo %s: no picture could be cut from its sheet (%s).", Path(path).name, e)
-        return None, verdict
-    again = look_again(crop) if crop is not None else None
-    if not again or again.get("text"):
-        return None, verdict
-    log.info("Photo %s: cut to the picture itself, off its printed sheet (%s).", Path(path).name,
-             verdict_reason(verdict.get("reason", "")))
-    return crop, again
+        return _json.loads(sidecar(Path(path)).read_text(encoding="utf-8")).get("operation") == PLATE_FRAME_CROP
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def clear_frame(path: Path, verdict: dict[str, Any], look_again) -> tuple[Path | None, dict[str, Any]]:
+    """(the copy cut to the picture on its sheet, its verdict) when a second look finds no text left in it and says it
+    still shows the subject ("shows": a doorway or one painting of a wall may be framed like a plate), else (None,
+    `verdict`). With a fold, the smaller side is looked at when the larger one does not do."""
+    for side in (0, 1):
+        try:
+            crop = crop_to_frame(path, side)
+        except (OSError, ValueError) as e:
+            log.info("Photo %s: no picture could be cut from its sheet (%s).", Path(path).name, e)
+            return None, verdict
+        again = look_again(crop) if crop is not None else None
+        if again and not again.get("text") and again.get("shows") is True:
+            log.info("Photo %s: cut to the picture itself, off its printed sheet (%s).", Path(path).name,
+                     verdict_reason(verdict.get("reason", "")))
+            return crop, again
+        if again:
+            log.info("Photo %s: the picture cut from its sheet is not used (%s).", Path(path).name,
+                     verdict_reason(again.get("reason", "")))
+    return None, verdict
 
 
 def without_caption_strips(photos: list[Path]) -> list[Path]:
@@ -1291,7 +1311,9 @@ def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> Li
         bad = unusable_verdict(verdict) if isinstance(verdict, dict) and not verdict.get("answer_check") else ""
         if bad and not down:
             log.info("Photo %s: its cached screen verdict is looked at again (%s).", p.name, bad)
-        if (verdict is None or verdict.get("screen", 1) < TEXT_SCREEN_VERSION or bad) and not down:
+        # A picture cut from its sheet is used only when its look says it shows the subject: one without is renewed
+        unsaid = isinstance(verdict, dict) and "shows" not in verdict and _frame_copy(p)
+        if (verdict is None or verdict.get("screen", 1) < TEXT_SCREEN_VERSION or bad or unsaid) and not down:
             seen = _text_verdict(picture_look(p, subject, TEXT_SCREEN_SIZE))
             if seen is None:
                 # Not looked at: an older verdict stands, or none (kept, asked again next run). The rest of this
@@ -1300,7 +1322,7 @@ def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> Li
                 log.info("Picture screen could not run for %s; the other photos keep their verdicts this run.", p.name)
                 return _logged(verdict)
             verdict = {"text": seen["text"], "reason": seen["reason"], "edge": seen["edge"], "box": seen["box"],
-                       "screen": TEXT_SCREEN_VERSION, "answer_check": ANSWER_CHECK}
+                       "shows": seen.get("shows"), "screen": TEXT_SCREEN_VERSION, "answer_check": ANSWER_CHECK}
             if seen["object"]:   # written only when there is one: the record stays as it was for the rest
                 verdict.update(object=seen["object"], object_edge=seen["object_edge"], object_box=seen["object_box"])
             if seen.get("invalid"):   # used this run, never cached: looked at again next run

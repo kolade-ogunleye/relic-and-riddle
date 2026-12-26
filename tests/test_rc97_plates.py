@@ -127,7 +127,7 @@ def test_what_is_no_single_picture_on_a_sheet_has_no_frame(made):
 
 # ------------------------------------------------------------------ the crop and the second look
 INSIDE = {"text": True, "reason": "Titles in the top and bottom margins.", "edge": "inside", "box": [28, 17, 951, 977]}
-CLEAR = {"text": False, "reason": "the monument", "edge": "none", "box": []}
+CLEAR = {"text": False, "reason": "the monument", "edge": "none", "box": [], "shows": True}
 
 
 def saved(tmp_path, im=None, name="09_commons.jpg") -> Path:
@@ -206,3 +206,122 @@ def test_a_chart_noted_on_the_sheet_does_not_follow_the_picture(tmp_path):
     (photo.parent / beat_images.TEXT_SCREEN_FILE).write_text(json.dumps({sha256_file(photo): {
         "text": True, "object": "calibration scale bar"}}), encoding="utf-8")
     assert beat_images.intrusion_noted(photo) and not beat_images.intrusion_noted(copy)
+
+
+# ------------------------------------------------------------------ review: the crop must still show the subject
+@pytest.mark.parametrize("says", [{"shows": False}, {}])
+def test_a_frame_that_no_longer_shows_the_subject_or_is_not_said_to_is_not_used(tmp_path, says):
+    """A doorway or a window in an even wall, one painting of a gallery: framed like a plate, but not the subject."""
+    seen = {k: v for k, v in CLEAR.items() if k != "shows"} | says
+    use, verdict, why = beat_images.clear_edges(saved(tmp_path), INSIDE, lambda p: seen)
+    assert use is None and verdict == INSIDE and why.startswith("burned-in text: ")
+
+
+def test_the_pool_keeps_whether_the_copy_shows_the_subject_and_asks_again_when_that_is_missing(tmp_path, monkeypatch):
+    from src.credits import sha256_file
+    photo, looked = saved(tmp_path), []
+    cache = photo.parent / beat_images.TEXT_SCREEN_FILE
+    stamp = {"screen": beat_images.TEXT_SCREEN_VERSION, "answer_check": beat_images.ANSWER_CHECK}
+    copy = beat_images.crop_to_frame(photo)
+    cache.write_text(json.dumps({sha256_file(photo): {**INSIDE, **stamp}, sha256_file(copy): {
+        "text": False, "reason": "a doorway", "edge": "none", "box": [], **stamp}}), encoding="utf-8")
+
+    def look(path, query, size=512, ask=None):
+        looked.append(Path(path).name)
+        return {"checked": True, "shows": False, "burned_in_text": False, "reason": "a bare doorway"}
+    monkeypatch.setattr(beat_images.config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    for _ in range(2):
+        assert beat_images.without_burned_in_text([photo], "The inscription", 0) == []
+    assert looked == [copy.name]                                             # asked once; its answer is kept
+    assert json.loads(cache.read_text(encoding="utf-8"))[sha256_file(copy)]["shows"] is False
+
+
+# ------------------------------------------------------------------ review: a fold, a title at the plate line
+def folded(at=1190):
+    book = sheet()
+    ImageDraw.Draw(book).rectangle((at, 0, at + 16, 1800), fill=(20, 15, 10))
+    return book
+
+
+def test_a_fold_through_the_picture_leaves_one_side_of_it():
+    area = picture_frame(folded(1300))
+    larger, smaller = photo_hygiene.fold_sides(folded(1300), area)
+    assert larger[0] == area[0] and larger[2] < 1300 and smaller[0] > 1316 and smaller[2] == area[2]
+    assert photo_hygiene.fold_sides(sheet(), picture_frame(sheet())) == [picture_frame(sheet())]
+    turned = folded(1300).transpose(Image.ROTATE_90)
+    assert len(photo_hygiene.fold_sides(turned, picture_frame(turned))) == 2
+
+
+def test_the_side_of_the_fold_that_shows_the_subject_is_used(tmp_path):
+    big = folded(1300).resize((4800, 3600))
+    photo, answers = saved(tmp_path, big), [{**CLEAR, "shows": False}, CLEAR]
+    use, _, _ = beat_images.clear_edges(photo, INSIDE, lambda p: answers.pop(0))
+    pixels = json.loads(sidecar(use).read_text(encoding="utf-8"))["settings"]["pixels"]
+    assert answers == [] and pixels[0] > 2630                                # the smaller, right-hand side
+
+
+def title_at_the_line(gap):
+    im = sheet(line=6)
+    draw = ImageDraw.Draw(im)
+    x0, y0, x1, _ = PLATE
+    draw.rectangle((x0 + 6, y0 + 6, x1 - 6, y0 + 60), fill=(200, 194, 182))
+    words(draw, x0 + 60, x1 - 60, y0 + gap, 24)
+    return im
+
+
+def test_no_edge_runs_through_a_line_of_letters():
+    """The title stands just inside the plate line, where the edge would be cut: it goes back to the line, whole."""
+    found = picture_frame(title_at_the_line(8))
+    assert found is None or found[1] <= PLATE[1] + 8
+
+
+# ------------------------------------------------------------------ review: a drawing that opens the video
+def opening(tmp_path, monkeypatch, shows, depictions, scenes=(0, 1, 2), **more):
+    from src import config, image_gen, picture_coverage, scene_planner
+    from tests.test_stab_standin import make_set
+    monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
+    monkeypatch.setattr(image_gen, "find_references", lambda *a, **k: ([], "none"))
+    monkeypatch.setattr(picture_coverage, "locate_feature", lambda *a, **k: None)
+    pool = make_set(tmp_path / "topic", [(f"Monument {i}.jpg", "Shows the monument.", "yes", True)
+                                         for i in range(len(depictions))])
+    record = json.loads((tmp_path / "topic" / "credits.json").read_text(encoding="utf-8"))
+    for image, depiction in zip(record["images"], depictions, strict=True):
+        image["vision_review"]["depiction"] = depiction
+    (tmp_path / "topic" / "credits.json").write_text(json.dumps(record), encoding="utf-8")
+    scene_planner._folder_credits.cache_clear()
+    lines, asked = ["How did it break?", "It stands by the river.", "It is still there."], []
+
+    def look(path, query, size=512, ask=None):
+        asked.append((int(Path(path).name[:2]) - 1, lines.index(query.strip())))
+        ok = asked[-1][1] > 0 or asked[-1][0] in shows
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "the nose is whole"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    beats = [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
+    out, fit = scene_planner.fit_to_lines(beats, [pool[i] for i in scenes], pool, "The monument",
+                                          work_dir=tmp_path / "run", **more)
+    return [pool.index(p) for p in out], fit, asked
+
+
+def test_a_drawing_its_first_line_does_not_fit_gives_the_opening_to_a_photograph(tmp_path, monkeypatch):
+    order, fit, asked = opening(tmp_path, monkeypatch, {4}, ["drawing", "original", "original", "original", "original"])
+    assert order == [4, 1, 2] and asked[0] == (0, 0)                          # the unused photograph that shows it
+    assert [r for r in fit["swapped"] if r.get("opening")] == [{"beat": 1, "from": "01_commons.jpg",
+                                                                "to": "05_commons.jpg", "opening": True}]
+    order, _, _ = opening(tmp_path / "none", monkeypatch, set(), ["drawing", "original", "original", "original"])
+    assert order[0] == 3                                                       # none shows it: still a photograph
+    order, _, _ = opening(tmp_path / "later", monkeypatch, set(), ["drawing", "original", "original"])
+    assert order[0] == 1 and order[1] == 0                                     # a later beat's; it takes the drawing
+
+
+def test_a_fitting_drawing_a_photograph_and_a_storyboard_s_opening_stay(tmp_path, monkeypatch):
+    order, _, _ = opening(tmp_path / "fits", monkeypatch, {0}, ["drawing", "original", "original", "original"])
+    assert order[0] == 0
+    order, _, asked = opening(tmp_path / "photo", monkeypatch, set(), ["original"] * 4)
+    assert order[0] == 0 and not any(beat == 0 for _, beat in asked)
+    order, _, asked = opening(tmp_path / "board", monkeypatch, set(), ["drawing", *["original"] * 3], storyboard=True)
+    assert order[0] == 0 and not any(beat == 0 for _, beat in asked)
+    order, _, _ = opening(tmp_path / "drawn", monkeypatch, set(), ["drawing"] * 4)
+    assert order[0] == 0                                                       # nothing else to open with

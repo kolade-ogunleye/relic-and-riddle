@@ -231,5 +231,6 @@ def test_an_approved_proposal_is_added_inside_the_bank_lock_with_its_cited_page(
 
     monkeypatch.setattr(topic_store, "transaction", transaction)
     monkeypatch.setattr(topic_store, "commit", commit)
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")   # proven and allowed (tests/test_rc93_ideas.py)
     assert topic_proposer.add(db, "pavlopetri") == "pavlopetri"
     assert json.loads(queries.read_text(encoding="utf-8"))["pavlopetri"]["wikidata_title"] == "Pavlopetri"

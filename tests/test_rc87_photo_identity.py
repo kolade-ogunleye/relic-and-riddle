@@ -122,6 +122,7 @@ def test_an_approved_proposal_takes_its_page_from_its_own_searches(db, tmp_path,
     monkeypatch.setattr(tp, "QUERIES", queries)
     p = PROPOSALS["Iron pillar of Delhi"]
     db.set_setting(tp.PENDING_KEY, json.dumps({p.slug: p.model_dump(mode="json")}))
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")   # proven and allowed (tests/test_rc93_ideas.py)
     assert tp.add(db, p.slug) == p.slug
     spec = json.loads(queries.read_text(encoding="utf-8"))[p.slug]
     assert spec["wikidata_title"] == "Iron pillar of Delhi" and spec["queries"][0] == "Iron pillar of Delhi"

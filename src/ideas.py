@@ -215,7 +215,7 @@ def _undo_rows(db: Any) -> list[list[dict[str, str]]]:
     from . import idea_pool
     from .control import show_time
     mine = [a for a in idea_pool.additions(db) if a["by"] == "you"]
-    return [[_button(f"↩️ Undo · until {show_time(mine[-1]['until'], '%H:%M')}",
+    return [[_button(f"↩️ Undo · until {show_time(mine[-1]['until'], '%H:%M %Z')}",
                      f"v2.ideaundo:{mine[-1]['token']}")]] if mine else []
 
 

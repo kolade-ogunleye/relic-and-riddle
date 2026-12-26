@@ -164,6 +164,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/lineage.py` | Source identity for transformed assets |
 | `src/llm.py` | Thin wrapper around the Anthropic SDK. |
 | `src/local_time.py` | Times shown to the operator, in DEFAULT_TIMEZONE. |
+| `src/main_subjects.py` | rc95: what a topic is about (its main persons, things, places and events), decided once from its own record and kept with its photo set; the photo review (`src/image_review.py`) rates against it. |
 | `src/maintenance.py` | Dependency maintenance: finds outdated and vulnerable pinned packages, and applies approved updates safely. |
 | `src/map_geometry.py` | GEOS geometry and PROJ projections for map ground, clipping and placement. |
 | `src/map_layers.py` | Hash-bound Natural Earth water and neutral ground for the map renderer. |

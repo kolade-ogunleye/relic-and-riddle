@@ -204,12 +204,15 @@ def _fetch_pass(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
 
 def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: Path,
                        checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
+    from src.image_review import HELD_MAX, full, not_again, portraits_full, says_portrait, taking_place
     credits = load_credits(topic_dir)
     images = credits["images"]
 
     def counted() -> int:
-        """The set's pictures a new video may use: one whose licence we no longer use (share-alike) takes no place."""
-        return sum(1 for record in images if not retired_licence(record))
+        """The set's pictures that take a place (image_review.taking_place): never one whose licence we no longer use,
+        and in a short set only those a video can count or nobody looked at yet, so the fetch reads on past a person's
+        further portraits until enough pictures pass."""
+        return len(taking_place(images))
     essential_titles = spec.get("essential_images") or {}
     if not isinstance(essential_titles, dict):
         raise TypeError("essential_images must map exact source titles to reasons")
@@ -266,15 +269,20 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     museum_keywords = [normalize(k) for k in naming_keywords(spec)]
     exclude = [normalize(x) for x in spec.get("exclude", [])]
 
+    no_portraits = portraits_full(images)
+
     def namesake(cand: dict) -> bool:
-        """A file about something else that shares the name (curated per topic)."""
+        """A file about something else that shares the name (curated per topic); or one more portrait where the set
+        already has as many as count."""
+        if no_portraits and cand.get("title") not in essential_titles and says_portrait(cand, credits):
+            return True
         text = normalize(" ".join([cand.get("title", ""), cand.get("description", "")] + cand.get("categories", [])))
         return any(x in text for x in exclude)
     loc = topic.get("location") or {}
     place = ({"lat": loc["latitude"], "lon": loc["longitude"]}
              if loc.get("latitude") and loc.get("longitude") else None)  # 0,0 means unknown
     # Photos a review already rejected are never fetched again.
-    have = {c["title"] for c in images} | {c.get("title") for c in credits.get("rejected_by_review", [])}
+    have = {c["title"] for c in images} | not_again(credits, topic)
     have |= {c.get("title") for c in credits.get("diversity_reserve", [])}
     # Nor is one you dropped, under another title either (rc92): its file is gone, so its stored hashes are compared.
     dropped = [c for c in credits.get("rejected_by_review", []) if c.get("operator_drop")]
@@ -293,8 +301,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             return f"less than {LEAST_FREE_GB} GB of disk is free"
         return ""
 
-    def capped() -> bool:   # rc88: the documentary's nightly download cap is used; or the ceiling of any fetch
-        return (downloads is not None and downloads["made"] >= downloads["left"]) or bool(ceiling())
+    def capped() -> bool:   # rc88: the documentary's nightly download cap is used; or the ceiling of any fetch; or the
+        # short set holds all it may (no cut: until a review takes its surplus out, no search can add to it)
+        return full(images) or (downloads is not None and downloads["made"] >= downloads["left"]) or bool(ceiling())
 
     def fetch_picture(cand, dest):
         nonlocal made
@@ -325,7 +334,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
 
     def quota_full(cand: dict, kind: str) -> str:
         """Which quota of the set a picture by this author, of this shot class, would exceed, or ""."""
-        placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
+        placed = taking_place(images)   # as counted(): the others take no place in a quota either
         author = photo_pool.known_author(cand)
         if photo_pool.author_quota_applies(target_images) and author and sum(
                 photo_pool.known_author(c) == author for c in placed) >= max(1, int(target_images * 0.35)):
@@ -578,6 +587,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
         admit(ranked_lists)
 
+    if full(images):
+        print(f"  {topic['id']}: the set holds {len(images)} pictures and is still short: {HELD_MAX} is the most, "
+              "those held back for rights aside")
     if stopped := ceiling():
         cuts.append(stopped)
     if not keep_approval:
@@ -601,13 +613,14 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         if images:
             write_contact_sheet(topic_dir, images)
 
-    status = "ok, needs review" if counted() >= MIN_SCENE_IMAGES else f"SHORT (need {MIN_SCENE_IMAGES})"
-    print(f"  {topic['id']}: {counted()} images, +{added} new [{status}]")
+    kept = sum(1 for record in images if not retired_licence(record))
+    status = "ok, needs review" if kept >= MIN_SCENE_IMAGES else f"SHORT (need {MIN_SCENE_IMAGES})"
+    print(f"  {topic['id']}: {kept} images, +{added} new [{status}]")
     if commons_error is not None:   # short of its pictures, the exit code and the 429 hold are as if it had not been
         if counted() < target_images or missing_essential - {record.get("title") for record in images}:   # caught
             raise commons_error
         cuts.append("a Commons request failed")   # full all the same: no failure, only a search that was not whole
-    return counted()
+    return kept
 
 
 def main() -> int:

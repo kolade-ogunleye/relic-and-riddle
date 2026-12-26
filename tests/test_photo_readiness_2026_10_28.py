@@ -16,9 +16,9 @@ from src.config import MIN_SCENE_IMAGES
 from src.credits import approve_set, load_credits, save_credits
 
 TOPIC = {"id": "t1", "title": "Some Site", "location": {"name": "Somewhere", "country": "X"}}
-VERDICT = {"topic": {"shows_topic": "yes", "usable": True, "safe": True},
-           "context": {"shows_topic": "partly", "usable": True, "safe": True},
-           "weak": {"shows_topic": "no", "usable": True, "safe": True}}
+VERDICT = {"topic": {"shows_topic": "yes", "usable": True, "safe": True, "rule": 2, "about": ""},
+           "context": {"shows_topic": "partly", "usable": True, "safe": True, "rule": 2, "about": ""},
+           "weak": {"shows_topic": "no", "usable": True, "safe": True, "rule": 2, "about": ""}}
 
 
 def _real_pipeline():
@@ -50,7 +50,7 @@ def _pool(d, tiers, start=1, **extra):
 
 
 def _verdicts(tiers):
-    return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(quality=3, depiction="original", index=i, reason="r",
+    return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(main_subject=1, quality=3, depiction="original", index=i, reason="r",
                                              shot_class=("wide", "interior", "detail")[i % 3], **VERDICT[t])
                                              for i, t in enumerate(tiers, 1)])
 
@@ -140,8 +140,7 @@ def test_a_full_pool_of_context_shots_is_topped_up(monkeypatch, tmp_path):
     monkeypatch.setattr(ap.subprocess, "run", _fake_fetch(tmp_path, ["topic"] * 7, seen))
     _fake_review(monkeypatch)
     assert ap.ensure_pool(TOPIC, tmp_path)
-    target = int(seen[0][seen[0].index("--target-images") + 1])
-    assert target == image_review.MAX_PHOTOS                          # 20 + 2 per missing photo, capped at 24
+    assert "--target-images" not in seen[0]   # rc95: 3 of its 20 count, so the usual refill (it was 24 in all)
 
 
 def test_a_skipped_topic_is_reported_with_its_count(monkeypatch, tmp_path):

@@ -19,8 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR, TOPICS_DIR
-from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, retired_licence,
-                      save_credits)
+from .credits import (PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits)
 
 log = logging.getLogger(__name__)
 
@@ -665,7 +664,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     so the run-start cost is at most one bounded refill per refresh period. A pool still short after a search within
     the period gets one search per call, not PHOTO_POOL_FETCH_PASSES, and none within PHOTO_POOL_RETRY_HOURS of a
     search that added nothing (searched_empty_recently). A human decision is never refetched, except by the nightly
-    pass where only the share-alike rule left the set you approved short (`yours` below).
+    pass where only the share-alike rule left the set you approved short (`yours` below). A short set an older rule of
+    the review judged is first judged once more (rc95, image_review.rating_due).
 
     doc-adaptive: the nightly refresh of the night's documentary candidate (`documentary`, documentary_refresh_pick:
     one a night) also aims at the usable photos its documentary needs at DOC_TARGET_MINUTES
@@ -679,11 +679,13 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     from . import config
     from .image_review import (
         MAX_PHOTOS,
+        rating_due,
         readiness,
         required_photos,
         review_pool,
         screen_unchecked,
         short_by_rule,
+        taking_place,
         usable_photos,
     )
     from .topic_intake import SEARCH_COMPLETE, last_complete_search
@@ -723,6 +725,12 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             return True
         return pool_ready(tid, assets_dir) and not refresh_due(credits) and fetched_recently(credits)
 
+    # rc95: a short set judged by an older rule, or a ready one whose look was not whole, is judged once more before it
+    # is used or anything is downloaded, whenever it was last searched; a run that is choosing its topic does so only
+    # within its listing time.
+    if rating_due(credits, folder, topic) and ((left := _listing_left()) is None or left >= LISTING_LEAST):
+        log.info("Photo pool for %s, rated again: %s.", tid, review_pool(topic, folder, again=True)["status"])
+        credits = _load_pool(folder)
     if settled():
         return True
     if readiness(credits.get("images", []), bool(credits.get("reviewed")), need=need)["pending"]:
@@ -755,8 +763,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         gap = max(0, r["need"] - r["usable"] - r["unchecked_usable"])  # missing even if every unchecked photo passes
         before = {image.get("source_sha256") or image.get("file") for image in images}
         added: set = set()
-        # as the fetcher counts them (rc92): a share-alike photo takes no place
-        held = sum(1 for image in images if not retired_licence(image))
+        held = len(taking_place(images))   # as the fetcher counts them: a share-alike photo takes no place
         target = min(MAX_PHOTOS, max(TARGET_POOL, need, held + 2 * gap + 2 * attempt))
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all

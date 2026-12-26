@@ -66,7 +66,7 @@ def test_restore_puts_the_photo_back_as_kept_and_a_review_does_not_drop_it(pictu
     assert [r["file"] for r in record["rejected_by_review"]] == ["tile-9.png", "tile-11.png", "gone.png"]
     assert image_review.readiness(credits.load_credits(directory)["images"])["usable"] == before + 1
 
-    def reject_all(topic, topic_dir, images, cross_batch=True):
+    def reject_all(topic, topic_dir, images, cross_batch=True, subjects=None):
         return {i: image_review.PhotoVerdict(index=i, shows_topic="no", usable=True, quality=3, depiction="original",
                                              safe=True, reason="not it") for i in range(1, len(images) + 1)}
 

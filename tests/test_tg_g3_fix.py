@@ -121,7 +121,7 @@ def test_background_screening_during_a_telegram_drop_keeps_the_drop_and_its_undo
     image = dropped.read_bytes()
     receipts = []
 
-    def verdicts(topic, topic_dir, images, cross_batch=True):
+    def verdicts(topic, topic_dir, images, cross_batch=True, subjects=None):
         receipts.append(chat.type(handler, command))   # the operator drops tile 2 while the model is asked
         return {i: _verdict(i) for i in range(1, len(images) + 1)}
 
@@ -148,7 +148,7 @@ def test_review_pool_is_not_applied_over_a_drop_made_while_the_model_looked(pict
     chat = Chat(db, monkeypatch)
     command = _copied(pictures) + "3"
 
-    def verdicts(topic, topic_dir, images, cross_batch=True):
+    def verdicts(topic, topic_dir, images, cross_batch=True, subjects=None):
         chat.type(handler, command)
         return {i: _verdict(i) for i in range(1, len(images) + 1)}
 

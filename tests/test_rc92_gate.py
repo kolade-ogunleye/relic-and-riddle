@@ -406,7 +406,7 @@ def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_o
     _night(world, monkeypatch)
     looked = []
 
-    def verdicts(topic, folder, images, cross_batch=True):
+    def verdicts(topic, folder, images, cross_batch=True, subjects=None):
         looked.extend(im["title"] for im in images)
         return {i: PhotoVerdict(index=i, shows_topic="yes" if accepted else "no", usable=True, safe=True, reason="x",
                                 quality=4, depiction="original")

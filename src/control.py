@@ -1229,7 +1229,13 @@ def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
     seen = topic_intake.pictures(t["id"], assets_dir)
     _SEEN[key] = (stamp, seen)
     try:
-        _STEPS[key] = topic_intake.next_step(seen, topic_intake._record(t["id"], assets_dir))
+        record = topic_intake._record(t["id"], assets_dir)
+        step, at = topic_intake.next_step(seen, record)
+        if at is not None and at > datetime.now(UTC) + timedelta(days=1):
+            from .image_review import rating_due   # its search rests, but the night rates its pictures once more (rc95)
+            if rating_due(record, Path(assets_dir or ASSETS_DIR) / t["id"], t):
+                step, at = topic_intake.LOOK, None
+        _STEPS[key] = (step, at)
     except Exception as e:  # noqa: BLE001 - a damaged record waits for you (topic_intake.pictures logged it)
         log.debug("The next step of %s is not known: %s", t["id"], e)
         _STEPS[key] = (topic_intake.YOU, None)

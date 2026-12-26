@@ -343,6 +343,11 @@ def test_a_night_is_never_promised_where_there_is_none_or_nothing_is_due(db, mon
     control._READY_CACHE.clear()
     states = control.intakes(db, topics, assets_dir=tmp_path)
     assert "None of them is due tonight" in queue_page.summary(db, topics, states, {}, tmp_path)[1]
+    # rc95: a set whose search rests, but which the night rates once more, is worked on
+    monkeypatch.setattr("src.image_review.rating_due", lambda credits, folder, topic: topic["id"] == topics[2]["id"])
+    control._READY_CACHE.clear()
+    states = control.intakes(db, topics, assets_dir=tmp_path)
+    assert "on one of them" in queue_page.summary(db, topics, states, {}, tmp_path)[1]
 
 
 def test_next_step_agrees_with_the_night_s_own_choice(monkeypatch):

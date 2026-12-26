@@ -130,6 +130,22 @@ def test_a_short_set_that_holds_forty_takes_no_more(net, capsys):
     assert "40 is the most" in capsys.readouterr().out
 
 
+def test_a_surplus_picture_is_fetched_again_only_for_other_subjects(net):
+    from src import main_subjects as ms
+    now = {"of": ms._digest(TOPIC, ms._page(TOPIC)), "by": "model",
+           "subjects": [{"name": "Nemi ships", "kind": "thing", "likeness": False}]}
+    gone = [{"title": f"File:Nemi ship {n}.jpg", "file": f"{n:02d}_commons.jpg", "surplus": True,
+             "vision_review": {"shows_topic": "partly", "about": mark}}
+            for n, mark in ((1, "others"), (2, ms.about(now)))]
+    (net.tmp / "t").mkdir()
+    (net.tmp / "t" / "credits.json").write_text(json.dumps(
+        {"reviewed": False, "images": [], "rejected_by_review": gone, ms.KEY: now}), encoding="utf-8")
+    net.files["Nemi ships"] = [_file(1), _file(2), _file(3)]
+    with pytest.raises(requests.RequestException):
+        net.fetch()
+    assert sorted(net.downloads) == [1, 3]
+
+
 def test_a_word_the_topic_names_is_no_junk():
     old_map = {"title": "File:Map of California as an island.jpg", "categories": ["Maps of California"]}
     assert commons.listing_junk(old_map, "The Great Pyramid")

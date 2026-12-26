@@ -400,7 +400,8 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     Returns the ids of the topics worked on."""
     from . import asset_pipeline as ap
     from . import config
-    from .image_review import rating_due, review_pool
+    from .image_review import rating_due, remove_surplus, review_pool
+    from .credits import pool_lock
     folder = Path(assets_dir or ap.ASSETS_DIR)
     review_seconds = ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO
     search_seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + review_seconds)
@@ -416,6 +417,12 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
         except Exception as e:  # noqa: BLE001 - its record changed since it was judged; the next night reads it again
             log.warning("The picture record of %s cannot be read: %s", t["id"], e)
             continue
+        if any(row.get("surplus") for row in credits.get("rejected_by_review") or []):
+            try:   # those that an unfinished episode kept here
+                with pool_lock(folder / t["id"], wait=0):
+                    remove_surplus(t["id"], folder / t["id"])
+            except (OSError, ValueError, RuntimeError) as e:
+                log.info("The surplus pictures of %s stay for now: %s", t["id"], e)
         if seen.kind == APPROVE and credits.get("reviewed_by") != "operator":
             (judged if seen.have >= seen.need else unchecked).append(t)
         elif rating_due(credits, folder / t["id"], t):   # never a set you decided on

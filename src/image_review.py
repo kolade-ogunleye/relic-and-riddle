@@ -463,8 +463,63 @@ def _surplus(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def full(images: list[dict[str, Any]]) -> bool:
-    """Whether a set still short holds as many pictures as it may (HELD_MAX): a fetch then downloads nothing more."""
-    return len(images) >= HELD_MAX and len(usable_photos(images)) < MIN_SCENE_IMAGES
+    """Whether a set still short holds as many pictures as it may (HELD_MAX): a fetch then downloads nothing more. Those
+    held back for their rights are not counted: they never leave (_surplus), no fetch brings one, and sixteen of them
+    shut a set one picture short for good (review, 26 December 2026)."""
+    from .credits import rights_gap
+    return (sum(1 for im in images if not rights_gap(im)) >= HELD_MAX
+            and len(usable_photos(images)) < MIN_SCENE_IMAGES)
+
+
+def not_again(credits: dict[str, Any], topic: dict[str, Any]) -> set[str]:
+    """The titles a review took out of the set, which no fetch brings back; but a surplus one judged against other main
+    subjects than the topic has now may be fetched and judged once more."""
+    about = main_subjects.kept_about(topic, credits)
+    return {str(row.get("title") or "") for row in credits.get("rejected_by_review") or []
+            if not (about and row.get("surplus") is True and not row.get("operator_drop")
+                    and (row.get("vision_review") or {}).get("about") != about)}
+
+
+def _episode_in_hand(topic_id: str) -> bool:
+    """Whether an episode of the topic is not finished: being made, waiting for its review, booked, or one that can
+    still be sent (retention's own rule). True when that cannot be told."""
+    from . import db as database
+    from .asset_pipeline import _hold_database
+    from .retention import protected_runs, still_postable
+    try:
+        if not Path(database.DB_PATH).is_file():
+            return False   # no episode was ever made on this host
+        db = _hold_database()
+        with db._conn() as conn:
+            runs = {row[0] for row in conn.execute("SELECT run_id FROM runs WHERE topic_id = ?", (topic_id,))}
+        return bool(runs) and bool(runs & (protected_runs(db) | still_postable(db)))
+    except Exception as e:  # noqa: BLE001 - unsure: the files stay for a later pass
+        log.warning("Whether an episode of %s still needs its pictures is not known (%s).", topic_id, e)
+        return True
+
+
+def remove_surplus(topic_id: str, topic_dir: Path) -> int:
+    """Deletes the files of the pictures that left the set as surplus, with the bytes they had, and says how many. None
+    while an episode of the topic is not finished: a later pass (the next review, or the night) takes them. Called with
+    the pool's lock held."""
+    from .credits import sha256_file
+    credits = load_credits(topic_dir, include_missing=True)
+    held = {row.get("file") for key in ("images", "diversity_reserve") for row in credits.get(key) or []}
+    waiting = [row for row in credits.get("rejected_by_review") or []
+               if row.get("surplus") is True and row.get("source_sha256") and row.get("file") not in held
+               and sha256_file(Path(topic_dir) / str(row["file"])) == row["source_sha256"]]
+    if not waiting:
+        return 0
+    if _episode_in_hand(topic_id):
+        log.info("%d surplus picture(s) of %s stay for now: an episode of it is not finished.", len(waiting), topic_id)
+        return 0
+    for row in waiting:
+        try:
+            for path in _photo_files(topic_dir, row["file"]):
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError) as e:
+            log.warning("The surplus picture %s of %s was not removed: %s", row["file"], topic_id, e)
+    return len(waiting)
 
 
 def rights_held_back(images: list[dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> dict[str, int]:
@@ -789,6 +844,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     fresh = list(images) if force else [im for im in images if not _judged(im) or any(im is o for o in own)]
     reviewed_set = photo_identity(topic_dir, images)
     if returned:
+        for row in returned:
+            row.pop("surplus", None)   # its file is still here, and it is judged as the others are
         photo_pool.refresh(topic_dir, returned)
         images, fresh = images + returned, fresh + returned
     if not fresh and images and (credits.get("reviewed") is True
@@ -903,11 +960,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                            + dropped + [{**row, "surplus": True} for row in surplus])
             main_subjects.keep(current, subjects)
             save_credits(topic_dir, current)
-            for path in [path for row in surplus for path in _photo_files(topic_dir, row["file"])]:
-                try:
-                    path.unlink(missing_ok=True)   # after the record: the title is remembered whatever happens here
-                except OSError as e:
-                    log.warning("The surplus picture %s of %s was not removed: %s", path.name, topic["id"], e)
+            remove_surplus(topic["id"], topic_dir)   # after the record: the titles are remembered whatever happens here
             return True
 
     try:

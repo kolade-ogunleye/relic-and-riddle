@@ -204,7 +204,7 @@ def _fetch_pass(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
 
 def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: Path,
                        checkpoint, downloads: dict | None, cuts: list, keep_approval: bool = False) -> int:
-    from src.image_review import HELD_MAX, full, portraits_full, says_portrait, taking_place
+    from src.image_review import HELD_MAX, full, not_again, portraits_full, says_portrait, taking_place
     credits = load_credits(topic_dir)
     images = credits["images"]
 
@@ -282,7 +282,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     place = ({"lat": loc["latitude"], "lon": loc["longitude"]}
              if loc.get("latitude") and loc.get("longitude") else None)  # 0,0 means unknown
     # Photos a review already rejected are never fetched again.
-    have = {c["title"] for c in images} | {c.get("title") for c in credits.get("rejected_by_review", [])}
+    have = {c["title"] for c in images} | not_again(credits, topic)
     have |= {c.get("title") for c in credits.get("diversity_reserve", [])}
     # Nor is one you dropped, under another title either (rc92): its file is gone, so its stored hashes are compared.
     dropped = [c for c in credits.get("rejected_by_review", []) if c.get("operator_drop")]
@@ -588,7 +588,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         admit(ranked_lists)
 
     if full(images):
-        print(f"  {topic['id']}: the set holds {len(images)} pictures and is still short: {HELD_MAX} is the most")
+        print(f"  {topic['id']}: the set holds {len(images)} pictures and is still short: {HELD_MAX} is the most, "
+              "those held back for rights aside")
     if stopped := ceiling():
         cuts.append(stopped)
     if not keep_approval:

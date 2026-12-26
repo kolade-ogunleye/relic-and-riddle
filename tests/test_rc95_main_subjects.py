@@ -571,7 +571,7 @@ def test_what_you_kept_and_what_only_waits_for_its_rights_never_leaves_as_surplu
     names = {im["file"] for im in ir._surplus(many)}
     assert len(names) == 30 - 3 - 2 - ir.SURPLUS_MAX and not names & {im["file"] for im in many[:3]}
     assert ir._surplus(many + [_judged(tmp_path, n, False) for n in range(40, 50)]) == []   # a ready set gives none up
-    assert not ir.full(many) and ir.full(many + [_row(tmp_path, n, "partly") for n in range(60, 70)])
+    assert not ir.full(many) and ir.full(many + [_row(tmp_path, n, "partly") for n in range(60, 71)])
 
 
 @pytest.mark.parametrize("name, kind, title, page, hook, facts, keywords, stands", [
@@ -605,3 +605,74 @@ def test_a_ruler_of_another_number_is_another_person(monkeypatch):
     monkeypatch.setattr(ms, "_spec", lambda topic: {})
     for title, named in (("Ramesses II", True), ("Ramesses", True), ("Ramesses III", False)):
         assert ms.person_named({}, "Ramesses II", {"title": f"File:{title}.jpg"}) is named
+
+
+def _surplus_set(folder, monkeypatch):
+    _set(folder, [_row(folder, n, None) for n in range(1, 36)])
+    _model(monkeypatch, _shows("partly", None))
+    ir.review_pool(QUEEN, folder)
+    return [r for r in load_credits(folder)["rejected_by_review"] if r.get("surplus")]
+
+
+def test_pictures_held_for_their_rights_do_not_shut_a_short_set(tmp_path):
+    held = [{**_row(tmp_path, n, "partly"), "license": "CC BY-SA 4.0"} for n in range(1, 17)]
+    six = [_judged(tmp_path, n, False) for n in range(20, 26)]
+    rows = held + six + [_row(tmp_path, n, "partly") for n in range(30, 60)]
+    gone = {im["file"] for im in ir._surplus(rows)}
+    left = [im for im in rows if im["file"] not in gone]
+    assert (len(ir.usable_photos(left)), len(left), len(gone)) == (8, 40, 12)
+    assert not ir.full(left) and not gone & {im["file"] for im in held}
+
+
+def test_a_surplus_title_comes_back_only_for_other_subjects(monkeypatch, tmp_path):
+    gone = _surplus_set(tmp_path, monkeypatch)
+    titles = {r["title"] for r in gone}
+    assert len(gone) == 17 and titles <= ir.not_again(load_credits(tmp_path), QUEEN)
+    asked = {**QUEEN, "hook": "Did Queen Ada write?"}
+    assert titles <= ir.not_again(load_credits(tmp_path), asked)       # not decided yet for the changed record
+    _model(monkeypatch, _shows("partly", None), ms.TopicSubjects(subjects=SUBJECTS.subjects[:1]))
+    ir.review_pool(asked, tmp_path, again=True)
+    credits = load_credits(tmp_path)
+    assert not titles & ir.not_again(credits, asked)
+    credits["rejected_by_review"][0].update(surplus=True, operator_drop="x")   # what you dropped never does
+    assert credits["rejected_by_review"][0]["title"] in ir.not_again(credits, asked)
+
+
+@pytest.mark.parametrize("status", ["producing", "pending_approval", "published", "booked", "unknown"])
+def test_surplus_files_wait_for_an_unfinished_episode(monkeypatch, host, db, status):
+    from src import db as database
+    folder = host / "queen"
+    with db._conn() as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        for run, topic, state in (("r1", "queen", "published" if status == "booked" else status),
+                                  ("r2", "another", "producing")):
+            conn.execute("INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                         (run, topic, state, "2026-12-26", "2026-12-26"))
+    if status == "booked":
+        db.add_scheduled_post("r1", "carousel", "2026-12-30T12:00:00+00:00", [])
+    monkeypatch.setattr(database, "DB_PATH", db.db_path)
+    if status == "unknown":                                            # it cannot be asked: nothing is deleted
+        monkeypatch.setattr(ap, "_hold_database", lambda: (_ for _ in ()).throw(OSError("locked")))
+    gone = _surplus_set(folder, monkeypatch)
+    there = [r["file"] for r in gone if (folder / r["file"]).is_file()]
+    assert len(gone) == 17 and len(there) == (0 if status == "published" else 17)
+    if status != "producing":
+        return
+    ti.look_for_pictures([QUEEN], host)
+    assert all((folder / r["file"]).is_file() for r in gone)
+    (folder / gone[0]["file"]).write_bytes(b"another picture")         # never one whose bytes are not the ones judged
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET status = 'published' WHERE run_id = 'r1'")
+    monkeypatch.setattr(ti, "due_for_search", lambda *a, **k: [])
+    ti.look_for_pictures([QUEEN], host)                                # finished: the next night takes them
+    assert [r["file"] for r in gone if (folder / r["file"]).is_file()] == [gone[0]["file"]]
+    assert len(load_credits(folder)["images"]) == 18
+
+
+def test_a_surplus_file_still_here_is_judged_again_and_then_stays(monkeypatch, tmp_path):
+    monkeypatch.setattr(ir, "_episode_in_hand", lambda topic_id: True)
+    _surplus_set(tmp_path, monkeypatch)
+    calls = _model(monkeypatch, _shows(), ms.TopicSubjects(subjects=SUBJECTS.subjects[:1]))
+    ir.review_pool({**QUEEN, "hook": "Did Queen Ada write?"}, tmp_path, again=True)
+    credits = load_credits(tmp_path)
+    assert len(calls["sent"]) == 35 == len(credits["images"]) and not any("surplus" in im for im in credits["images"])

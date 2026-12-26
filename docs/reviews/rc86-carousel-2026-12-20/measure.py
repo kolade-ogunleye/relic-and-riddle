@@ -276,6 +276,13 @@ class Bench:
         """The carousel slots a line of text names (as the operator reads them)."""
         return [s for s in self.slots_ahead(now) if self.ps.fmt(s) in text]
 
+    def posting_line(self, db, post, out):
+        """What Posting says of a carousel that waits (rc93: src/posting_page.py): its slot, or that it waits for one."""
+        from src import posting_page
+        ahead = posting_page.upcoming(db, self.control._episode_bookings(db), out)
+        at = next(slot for slot, _, p in ahead if p["id"] == post["id"])
+        return self.ps.fmt(at) if at else f"waiting: {posting_page._brief(db, at, post, out)}"
+
     def on_slots(self, db, label, now):
         """The carousel slots the Slots screen (three weeks of it) shows this episode's carousel in."""
         found = []
@@ -314,8 +321,8 @@ class Bench:
             label = html.escape(db.run_label(one["run_id"]))
             episode = pv.posting_episode(db, one["run_id"])[0]
             block = episode[episode.index("🖼 <b>Carousel</b>"):]
-            slot_line = next((x for x in block.splitlines() if x.startswith(("  Slot:", "  Waiting"))), "")
-            line = pv._post_line(db, post, out["plan"], out)
+            slot_line = next((x for x in block.splitlines() if x.startswith(("  Goes out:", "  Waiting"))), "")
+            line = self.posting_line(db, post, out)
             says = {
                 "Posting line": line,
                 "Episode screen": slot_line,
@@ -323,7 +330,7 @@ class Bench:
             }
             # a wait names its deadline and the slot it lost, never a slot of its own
             names = {k: [] if "aiting" in v else self.named(v, now) for k, v in says.items()}
-            names["Slots"] = self.on_slots(db, label, now)
+            names["Slots"] = self.on_slots(db, html.escape(db.run_name_within(one["run_id"], 26)), now)
             rows[name] = {"plan": plan[name], "says": says, "names": names,
                           "agree": all(v == ([plan[name]] if plan[name] else []) for v in names.values())}
         return rows
@@ -601,7 +608,8 @@ def part_screens(bench):
 
     db, ids = bench.build("screens", TODAY, TODAY_NOW)
     coord = bench.coordinator(db)
-    show("Posting (fixture)", *pv.posting_panel(db))
+    from src.posting_page import panel
+    show("Posting (fixture)", *panel(db))
     for name, one in ids.items():
         show(f"Episode screen: {name} (fixture)", *pv.posting_episode(db, one["run_id"]))
     for week in (0, 1):
@@ -636,7 +644,7 @@ def part_screens(bench):
     plan, out = bench.plan(db, ids, TODAY_NOW)
     left = [n for n, s in plan.items() if s is None]
     show("Plan (fixture + two episodes)", json.dumps({n: abt(s) for n, s in plan.items()}, indent=1))
-    show("Posting (fixture + two episodes)", *pv.posting_panel(db))
+    show("Posting (fixture + two episodes)", *panel(db))
     show("Slots, week 1 (fixture + two episodes)", *pv.slots_screen(db, 1, TODAY_NOW))
     for name in left:
         show(f"Approval receipt, carousel line: {name} (fixture + two episodes)",
@@ -662,7 +670,7 @@ def part_screens(bench):
         db3, ids3, coord3 = more("screens-expire", posted_at)
         show(f"Let it expire reply: {name}", coord3.expire_spaced_carousel(ids3[name]["car"]))
         post = bench.carousel(db3, ids3[name])
-        show(f"Posting line after Let it expire: {name}", pv._post_line(db3, post, {}, None))
+        show(f"Posting line after Let it expire: {name}", pv.status_words(db3, post))
         show(f"Stored reason after Let it expire: {name}", post["detail"].get("reason"))
     said = len(coord.said)
     bench.daemon(coord, ids, MORE, TODAY_NOW + timedelta(minutes=1), at("2027-01-09 23:00"), every=120)
@@ -671,12 +679,12 @@ def part_screens(bench):
     for name, one in ids.items():
         post = bench.carousel(db, one)
         if post["status"] == "expired":
-            show(f"Posting line once expired: {name}", pv._post_line(db, post, {}, None))
+            show(f"Posting line once expired: {name}", pv.status_words(db, post))
             show(f"Stored reason: {name}", post["detail"].get("reason"))
 
     # four carousels, three slots: the load line
     db, ids = bench.build("screens-dec18", DEC18, DEC18_NOW)
-    show("Posting (18 Dec state: four carousels, three slots)", *pv.posting_panel(db))
+    show("Posting (18 Dec state: four carousels, three slots)", *panel(db))
     show("Slots, week 0 (18 Dec state)", *pv.slots_screen(db, 0, DEC18_NOW))
     (bench.work / "screens.txt").write_bytes("\n".join(lines).encode("utf-8"))
     return {"written": "screens.txt", "sections": sum(1 for x in lines if x.startswith("=" * 8))}

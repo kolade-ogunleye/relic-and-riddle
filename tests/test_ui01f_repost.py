@@ -401,7 +401,8 @@ def test_a_renderer_whose_media_re_post_fails_keeps_the_dashboard_where_it_is(db
 def _refusing(chat, real):
     def api(method, timeout=30, **kw):
         data = dict(kw.get("data") or {})
-        if method == "sendMessage" and data.get("disable_notification") == "true" and "RELIC" in data.get("text", ""):
+        if method == "sendMessage" and data.get("disable_notification") == "true" and (
+                "Relic &amp; Riddle" in data.get("text", "")):
             raise RuntimeError("Telegram sendMessage failed: HTTP 400 Bad Request: BUTTON_DATA_INVALID")
         return real(method, timeout, **kw)
     return api
@@ -455,7 +456,7 @@ def test_a_rate_limited_re_post_waits_for_telegrams_retry_after_even_at_start(db
     real = bot._api
 
     def api(method, timeout=30, **kw):
-        if method == "sendMessage" and "RELIC" in dict(kw.get("data") or {}).get("text", ""):
+        if method == "sendMessage" and "Relic &amp; Riddle" in dict(kw.get("data") or {}).get("text", ""):
             raise telegram_bot.TelegramRateLimited(method, 600, "Too Many Requests: retry after 600")
         return real(method, timeout, **kw)
     monkeypatch.setattr(bot, "_api", api)

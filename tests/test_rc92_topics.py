@@ -264,7 +264,6 @@ def test_a_one_tap_render_of_a_kept_topic_names_its_day_first(monkeypatch):
     kept, plain = _topic("a", season=_season()), _topic("b")
     assert control.offer_button(kept, 47, "⚡ Render")["text"] == "⚡ Render #47 · for 22 Feb"
     assert control.offer_button(plain, 47, "⚡ Render")["text"] == "⚡ Render #47 now"
-    assert "planned for 22 Feb: Render now makes it early" in control.offer_line(kept, 47)
     monkeypatch.setattr(control, "render_offer", lambda db: (kept, False))
     db = type("Db", (), {"list_all_topics": lambda self: [plain, kept]})()
     assert control.make_now_buttons(db)[0]["text"] == "🎬 Make #2 · for 22 Feb"

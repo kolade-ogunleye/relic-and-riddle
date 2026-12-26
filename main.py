@@ -10322,7 +10322,7 @@ def _other_holders(db, run_id: str) -> list[str]:
 
 def _fresh_start_words(db, run_id: str) -> str:
     """The fresh start that works for the topic of `run_id` as it stands, as Queue shows it (rc86 fix round 3, O2:
-    every topic not set aside was told to render again from the queue): still queued, under "Can be restored"
+    every topic not set aside was told to render again from the queue): still queued, under "Set aside"
     (set aside, published, archived, or marked in production with its last run over: control.stale_topics), or held
     by a run of it, with what it waits for, or by this approved or booked video itself when no other run of it holds
     it (fix rounds 4-5: then it waits for nothing else, and nothing is promised)."""
@@ -10333,9 +10333,9 @@ def _fresh_start_words(db, run_id: str) -> str:
     if status == "queued":
         return "Render the topic again from the queue for a fresh start."
     if status in SET_ASIDE_STATUSES:
-        return "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
+        return "Its topic is set aside: restore it from the queue's “Set aside” list for a fresh start."
     if status in RESTORABLE_STATUSES or (status == "in_production" and topic.get("id") in stale_topics(db)):
-        return "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."
+        return "Its topic is in the queue's “Set aside” list: restore it from there for a fresh start."
     if status in _TOPIC_WAITS_FOR:
         waits = _TOPIC_WAITS_FOR[status]
         if status in _HELD_BY_A_FINISHED_RUN:

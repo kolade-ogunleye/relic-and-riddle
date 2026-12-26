@@ -64,36 +64,37 @@ HOLDS = {"timed-out review": (_timed_out, "Held: its review closed undecided"),
          "sensitive spacing": (_spacing, "Held: sensitive topics need a clear audience-calendar day between them")}
 
 
-def _queue_label(text, title):
-    """The readiness label under the topic's own line in the Queue (never the offer line naming it)."""
-    lines = text.split("\n")
-    at = next(i for i, line in enumerate(lines) if line.strip().endswith(f". {title}") or f"</b> 2. {title}" in line)
-    return lines[at + 1].strip().removeprefix("<i>").removeprefix("<b>")
+SHORT = {"timed-out review": "review closed undecided", "undecided review": "its review waits",
+         "outage": "its run stopped",
+         "editorial hold": "on hold", "sensitive spacing": "on hold"}
+
+
+def _page(db, assets, topic_id=HELD):
+    """The topic's own page, with its words (rc93: the queue's line is short, the page says the hold whole)."""
+    handler = control.make_command_handler(db, lambda: None, lambda **kw: "", assets_dir=assets)
+    text, rows = handler("v2.topic", topic_id)
+    return html.unescape(text), [b["callback_data"].partition(":")[0] for row in rows for b in row]
 
 
 @pytest.mark.parametrize("kind", sorted(HOLDS))
-def test_a_held_topic_shows_its_hold_never_ready_to_render_and_the_offer_line_agrees(db, assets, kind):
+def test_a_held_topic_shows_its_hold_never_ready_and_home_agrees(db, assets, kind):
     hold, words = HOLDS[kind]
-    fixes_b._photo_set(assets / HELD, 12)                     # a ready set: "🟢 Ready to render" by its photos alone
+    fixes_b._photo_set(assets / HELD, 12)                     # a ready set, by its photos alone
     hold(db)
     assert HELD not in [t["id"] for t in db.ranked_topics()]  # production will not pick it
 
     q_text, q_buttons = fixes_b._queue(db, assets)
-    label = _queue_label(q_text, "Topic 2")
-    assert label.startswith(f"⏸ {words}") and "Ready to render" not in label
-    assert not fixes_b._render_buttons(q_buttons)
-    # the offer line never says "no topic has its photos ready" bare while one has, held: it says why there is none
-    assert "No topic has its photos ready to render" not in q_text
-    assert "1 with photos ready is held (Queue says why)" in q_text
+    assert f"2. Topic 2 · {SHORT[kind]}" in q_text and "🟢" not in q_text and not fixes_b._render_buttons(q_buttons)
+    page, codes = _page(db, assets)
+    assert f"⏸ {words}" in page and "Ready" not in page and "v2.make" not in codes
 
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     assert not fixes_b._render_buttons(buttons)
-    assert "No topic has its photos ready to render" not in text and "1 with photos ready is held" in text
-    assert "1 ready · 2 waiting (1 held: Queue says why)" in text
+    assert "<b>No topic is ready</b>, 1 on hold" in text
 
     pictures = control.picture_list(db, assets, "all")[0]
     assert "<b>2</b>. Topic 2 · ✅ 12 in use" in pictures and words in html.unescape(pictures)
-    assert db.topic_holds()[HELD].startswith(words)           # the one reading the three screens share
+    assert db.topic_holds()[HELD].startswith(words)           # the one reading the screens share
 
 
 @pytest.mark.parametrize("kind", ["sensitive spacing", "timed-out review"])
@@ -122,17 +123,15 @@ def test_no_label_says_ready_to_render_beside_an_offer_line_that_none_is(db, ass
 def test_an_unheld_ready_topic_keeps_its_label_and_its_offer(db, assets):
     fixes_b._photo_set(assets / HELD, 12)
     q_text, q_buttons = fixes_b._queue(db, assets)
-    assert _queue_label(q_text, "Topic 2") .startswith("🟢 Ready to render") and fixes_b._render_buttons(q_buttons)
+    assert ("2. Topic 2 · 🟢 ready" in q_text and "v2.make" in _page(db, assets)[1]
+            and fixes_b._render_buttons(q_buttons))
     assert "Held" not in control.picture_list(db, assets, "all")[0]
 
 
-def test_a_held_topic_without_a_ready_set_says_both(db, assets):
+def test_a_held_topic_without_a_ready_set_says_its_hold(db, assets):
     _timed_out(db)
-    q_text, _ = fixes_b._queue(db, assets)
-    label = _queue_label(q_text, "Topic 2")
-    assert label.startswith("⏸ Held: its review closed undecided")
-    assert label.endswith("⏳ Pictures not looked for yet</i>")
-    assert "No topic has its photos ready to render" in q_text   # nothing is ready, held or not
+    assert "2. Topic 2 · review closed undecided" in fixes_b._queue(db, assets)[0]
+    assert "Held: its review closed undecided" in _page(db, assets)[0]
 
 
 def test_the_ranking_and_the_holds_are_one_reading(db):

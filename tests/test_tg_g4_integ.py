@@ -114,18 +114,19 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
     _tap_now(bot, handle, wire, next(c for c in page if c.startswith("v2.use:")))
     assert load_credits(folder)["reviewed"] is True        # the set shown, never another row
 
-    with db._conn() as conn:                               # the queue's Render, Bump and Drop name it
+    with db._conn() as conn:                               # the queue's Make and its number name it
         conn.execute("UPDATE topics SET status=CASE WHEN id=? THEN 'queued' ELSE 'archived' END", (topic_id,))
     queue = _tap_now(bot, handle, wire, "qrefresh:")
     from src.db import QueueEmpty
     try:
         upcoming = db.get_next_topic()
-    except QueueEmpty:   # a topic on an editorial hold is never next; its Drop is on the picker below
+    except QueueEmpty:   # a topic on an editorial hold is never next
         upcoming = None
     if (upcoming or {}).get("id") == topic_id:   # a topic the scheduler would pick next
-        assert f"qrender:{ref}" in queue and f"qdrop:{ref}" in queue
-    assert f"qdrop:{ref}" in _tap_now(bot, handle, wire, "pickdrop:0")   # the paged Drop picker
-    _tap_now(bot, handle, wire, f"qdrop:{ref}")
+        assert f"qrender:{ref}" in queue
+    assert f"v2.topic:{ref}" in queue
+    assert f"v2.out:{ref}" in _tap_now(bot, handle, wire, f"v2.topic:{ref}")
+    assert f"v2.back:{ref}" in [c.removesuffix(":1") for c in _tap_now(bot, handle, wire, f"v2.out:{ref}")]
     assert db.get_topic_by_id(topic_id)["status"] != "queued"
 
     from src.notifications import failure_actions
@@ -171,7 +172,7 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
 
     assert seen and all(1 <= len(c.encode()) <= LIMIT for c in seen), [c for c in seen if len(c.encode()) > LIMIT]
     mine = [c for c in seen if _ref(c) == ref]
-    assert {c.split(":")[0] for c in mine} >= {"v2.pics", "v2.pic", "v2.use", "qdrop", "requeue", "filmundo",
+    assert {c.split(":")[0] for c in mine} >= {"v2.pics", "v2.pic", "v2.use", "v2.out", "requeue", "filmundo",
                                                "footundo"}
     assert all(_resolves(db, c, topic_id) for c in mine)
 

@@ -80,7 +80,7 @@ say it.
 | Posting: a button with each name | numbers; names only for what needs you | twelve booked episodes took two screens |
 | Posting: Move later and Cancel on the first page | on the episode's page | "Change time" of `claude/rc93-owntime` takes that place there |
 | Storage: Free 2.0 GB | no button | the plan of 24 December keeps the clean-up for later |
-| Cancel it? "The work is lost" | "Yes, cancel this run" | the work is kept |
+| Cancel it? "The work is lost", Yes on top | "Keep it running" on top, then "Yes, cancel this run" | the work is kept; a double tap on Cancel would have cancelled |
 
 ## An upgrade and a step back
 

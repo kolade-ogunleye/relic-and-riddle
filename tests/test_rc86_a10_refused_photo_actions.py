@@ -56,7 +56,7 @@ def test_keep_and_drop_are_typed_and_no_button_runs_them(db, tmp_path, monkeypat
     bot, wire, _handle, panel, has_set, _none = _rig(db, monkeypatch, tmp_path)
     for data in (f"keep:{has_set} @deadbeef 1", f"drop:{has_set} @deadbeef 1"):
         _tap(bot, lambda *a: pytest.fail("handed on as a command"), panel, data)
-        assert "RELIC" in wire.messages[panel]["text"]
+        assert "Relic &amp; Riddle" in wire.messages[panel]["text"]
 
 
 def test_a_refused_screen_button_is_answered_there_with_no_back_to_itself(db, tmp_path, monkeypatch):

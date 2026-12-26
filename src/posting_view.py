@@ -179,7 +179,7 @@ def _clock(when: datetime) -> str:
     return f"{strftime(mine, '%H:%M %Z')} ({strftime(audience, '%H:%M %Z')})"
 
 
-def _skipped(db, run_id: str) -> Optional[str]:
+def skipped(db, run_id: str) -> Optional[str]:
     """Why the daemon skips the run's bookings (main._may_post), or None: a process that posts only promoted runs
     skips every run not promoted, dry or live (verification, 2026-10-25)."""
     if db.get_setting(PROMOTED_PREFIX + run_id):
@@ -192,13 +192,13 @@ def _skipped(db, run_id: str) -> Optional[str]:
 
 
 def wont_post(db, run_id: str, outlook: dict[str, Any] | None = None) -> Optional[str]:
-    """Why a booked post will not go out though its countdown runs, or None: the daemon skips the run (_skipped),
+    """Why a booked post will not go out though its countdown runs, or None: the daemon skips the run (skipped),
     or (QF-73) the carousel plan gives its waiting carousel no slot before its deadline, for sensitive-topic spacing
     or because other carousels take every slot of its window (carousel_outlook: one answer for every screen, the
     Needs-you alert and its expiry; told as the alert is: no_slot_told)."""
-    skipped = _skipped(db, run_id)
-    if skipped:
-        return skipped
+    unposted = skipped(db, run_id)
+    if unposted:
+        return unposted
     for post in db.list_scheduled_posts(("waiting",), run_id=run_id):
         wait = spacing_wait(db, post, outlook=outlook)
         if not wait or not no_slot_told(wait) or wait["unconfirmed"]:
@@ -320,7 +320,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     carousel whose Reel is still to post (booked, late or held) cannot take a slot sooner than 48 h from now, so a
     slot whose posting window is open takes only a carousel whose Reel has posted (QF-73b: the slot loop posts the
     plan's pick). `may_post` is the daemon's own run filter (its
-    _may_post); the screens use the settings it keeps (_skipped). A day that holds a Facebook text post or photo
+    _may_post); the screens use the settings it keeps (skipped). A day that holds a Facebook text post or photo
     card (fb_text_post.feed_days) takes no carousel, one non-Reel Facebook feed post a day (cand14 review S5), unless
     you chose Post anyway for it or the day's carousel goes to Instagram only (post_schedule.carousel_platforms);
     `feed_rule=False` asks where they would go without that rule (the daemon's notice).
@@ -339,7 +339,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     from .topic_policy import TOO_CLOSE, UNCONFIRMED, _day
     now = now or datetime.now(UTC)
     overrides, ahead = set(overrides), set(ahead)
-    allowed = may_post or (lambda run_id: not _skipped(db, run_id))
+    allowed = may_post or (lambda run_id: not skipped(db, run_id))
     waiting = [p for p in db.list_scheduled_posts(("waiting",)) if allowed(p["run_id"])]  # as the daemon skips
     reels = {p["id"]: post_schedule.carousel_reel(db, p) for p in waiting}
     waiting = [p for p in waiting if reels[p["id"]][0] in ("posted", "booked")]   # a Reel that won't post: no slot yet

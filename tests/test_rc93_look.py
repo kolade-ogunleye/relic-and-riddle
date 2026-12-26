@@ -32,7 +32,6 @@ GIB = 1024**3
 @pytest.fixture(autouse=True)
 def clean_chat(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
-    monkeypatch.setattr(storage, "_measured", lambda: (200.0, 1000.0))
 
 
 @pytest.fixture

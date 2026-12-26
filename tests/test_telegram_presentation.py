@@ -40,7 +40,7 @@ def test_clear_then_start_leaves_one_clean_dashboard_even_after_restart(db, monk
     bot.drain()
     sends = [d for method, d in calls if method == 'sendMessage']
     assert len(sends) == 1 and 'CHAT CLEARED' not in sends[0]['text']
-    assert 'RELIC' in sends[0]['text']
+    assert 'Relic &amp; Riddle' in sends[0]['text']
     # After a restart, Telegram's /start still leaves exactly one panel: a new one at the bottom (the old
     # one may be gone from the operator's view after "Clear history"), with the persisted one removed.
     fresh = TelegramApprovalBot(db=db, bot_token='123:abc', chat_id='555', approver_ids={'555'})

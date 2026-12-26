@@ -100,12 +100,11 @@ def test_not_a_checkout(tmp_path):
     assert release_info.release_label(tmp_path) is None
 
 
-def test_the_dashboard_names_the_release(db, monkeypatch):
-    from src import config, control
+def test_status_names_the_release(db, monkeypatch):
+    from src import config, status_page
     monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "8837268021:test")
     monkeypatch.setattr("src.release_info.release_label", lambda root=None: "v1.0.0-rc11")
-    text, _ = control.startup_dashboard_card(db, mode="daemon", time_str="07:00", timezone_str="UTC")
-    assert text.splitlines()[0].endswith(" · v1.0.0-rc11")   # rc92: LIVE or TEST is the card's own first line
+    assert status_page.text(db).endswith("<i>LIVE bot · version v1.0.0-rc11</i>")
 
 
 def test_the_dashboard_survives_an_unreadable_release(db, monkeypatch):

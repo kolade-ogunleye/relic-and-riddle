@@ -1619,7 +1619,7 @@ class TelegramApprovalBot:
         left alone. The renderer's tick runs it every few seconds (telegram_layout.REVIEWS_SECONDS), holding no lock; a
         note above Home (▶️ Resumed…) is kept. Automatic: a failed edit is never answered with a fresh Home or a
         re-post (_AUTOMATIC); a passing error is drawn again after REVIEWS_REDRAW_SECONDS."""
-        from .control import DASHBOARD_HEADING
+        from .control import COUNTING_POOLS, DASHBOARD_HEADING
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
             return False
@@ -1629,6 +1629,8 @@ class TelegramApprovalBot:
             revision = self._panel_revisions.get(panel, 0)
         if not content or DASHBOARD_HEADING not in content[0] or panel in getattr(self, "_missing_messages", ()):
             return False   # not home, or its message is gone: the operator's next screen replaces it (QF-206)
+        if COUNTING_POOLS in content[0]:
+            return False   # the count's end draws it (draw_counted_dashboard, QF-115)
         now = time.time() if now is None else now
         facts = (panel, self._home_facts())
         last = getattr(self, "_home_compared", None)   # (facts, when, whether what was shown agreed with them)
@@ -1639,6 +1641,9 @@ class TelegramApprovalBot:
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text
+        if COUNTING_POOLS in text and last and last[0] == facts:
+            self._home_compared = (facts, now, True)   # a picture set changed: compared again when it is counted
+            return False
         same = text == content[0] and [[b.get("callback_data") for b in row] for row in buttons] == [
             [b.get("callback_data") for b in row] for row in content[1] or []]
         drawn = not same and bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
@@ -2779,7 +2784,7 @@ class TelegramApprovalBot:
         if age > undo_minutes() * 60:
             return f"Too late to undo: {undo_minutes():g} minutes have passed."
         if decision == "rejected":
-            return "Too late to undo: the rejection was acted on. Restore the topic from the queue's “Can be restored” list."
+            return "Too late to undo: the rejection was acted on. Restore the topic from the queue's “Set aside” list."
         return "Too late to undo: publishing or booking has started. Posting shows what happens next."
 
     def _strip_buttons(self, message_id: int) -> None:
@@ -3968,8 +3973,9 @@ class TelegramApprovalBot:
             return [[{"text": "🔄 Refresh", "callback_data": f"cprog:{key}"},
                      {"text": "⏹ Cancel run", "callback_data": f"runstop:{key}"}], [DONE_BUTTON]]
         if self._stop_question(run_id):
-            return [[{"text": "⏹ Yes, cancel this run", "style": "danger", "callback_data": f"pstopok:{key}"}],
-                    [{"text": "← Keep it running", "callback_data": f"pkeep:{key}"}]]
+            # Keep stands where the question was asked from: a double tap keeps the run
+            return [[{"text": "← Keep it running", "callback_data": f"pkeep:{key}"}],
+                    [{"text": "⏹ Yes, cancel this run", "style": "danger", "callback_data": f"pstopok:{key}"}]]
         return [[{"text": "⏹ Cancel this run", "callback_data": f"pstop:{key}"}]]
 
     def _progress_tap(self, cq: dict[str, Any]) -> None:

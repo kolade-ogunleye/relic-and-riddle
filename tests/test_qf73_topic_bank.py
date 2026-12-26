@@ -490,6 +490,13 @@ def carousel_week(sensitive_db, tmp_path, monkeypatch, request):
     return coord
 
 
+def _line_of(db, post, plan):
+    """What the pages say of a waiting carousel: why it waits (posting_view.spacing_words), else its slot."""
+    from src import post_schedule, posting_view
+    wait, slot = posting_view.spacing_wait(db, post), plan.get(post["id"])
+    return posting_view.spacing_words(wait, slot) if wait else post_schedule.fmt(slot)
+
+
 def _carousel(db, run_id):
     return next(p for p in db.list_scheduled_posts(("waiting", "published", "expired", "failed", "cancelled"),
                                                    run_id=run_id) if p["kind"] == "carousel")
@@ -624,7 +631,7 @@ def test_a_spacing_wait_is_said_once_with_both_actions_and_expires_with_its_reas
     assert all(len(label) <= 28 for label in _buttons(buttons))
     # While it waits, every screen says why and promises no slot
     plan = posting_view.carousel_plan(db, monday)
-    line = posting_view._post_line(db, car, plan)
+    line = _line_of(db, car, plan)
     assert "waiting: sensitive-topic spacing, no spaced slot before its deadline" in line
     assert "after its Reel" not in line
     episode, episode_buttons = posting_view.posting_episode(db, "r0")
@@ -722,7 +729,7 @@ def test_a_wait_with_a_spaced_slot_left_names_it_and_raises_no_alert(carousel_we
     carousel_week.alerts = []
     carousel_week._alert = lambda text, buttons=None, group=None: carousel_week.alerts.append((text, buttons, group))
     car = _carousel(db, "r0")
-    line = posting_view._post_line(db, car, posting_view.carousel_plan(db, saturday))
+    line = _line_of(db, car, posting_view.carousel_plan(db, saturday))
     assert "waiting: sensitive-topic spacing, earliest Thu" in line
     assert posting_view.wont_post(db, "r0") is None
     carousel_week.week(7)
@@ -817,7 +824,7 @@ def test_a_spaced_slot_lost_to_earlier_deadlines_is_said_once_and_expires_for_sp
     text, buttons, _group = _needs(carousel_week)[0]
     assert "Subject 0" in text and "sensitive-topic spacing" in text and "spaced slot" in text
     assert set(_buttons(buttons)) == {"▶️ Post anyway", "⏹ Let it expire"}
-    line = posting_view._post_line(db, car, posting_view.carousel_plan(db))
+    line = _line_of(db, car, posting_view.carousel_plan(db))
     assert "waiting: sensitive-topic spacing, no spaced slot before its deadline" in line and not _wrong_reason(line)
     assert "sensitive-topic spacing" in posting_view.wont_post(db, "r0")
     episode, episode_buttons = posting_view.posting_episode(db, "r0")
@@ -861,8 +868,8 @@ def test_two_post_anyway_taps_never_lose_a_carousel_silently(carousel_week, froz
     assert not _carousel(db, "r4")["detail"].get("spacing_override")
     plan = posting_view.carousel_plan(db)
     assert plan[a["id"]].strftime("%a") == "Thu" and d["id"] not in plan
-    assert "Thu 09 May" in posting_view._post_line(db, _carousel(db, "r0"), plan)
-    d_line = posting_view._post_line(db, _carousel(db, "r4"), plan)
+    assert "Thu 09 May" in _line_of(db, _carousel(db, "r0"), plan)
+    d_line = _line_of(db, _carousel(db, "r4"), plan)
     assert "no spaced slot before its deadline" in d_line and not _wrong_reason(d_line)
     _episode, d_buttons = posting_view.posting_episode(db, "r4")
     assert "▶️ Post anyway" not in _buttons(d_buttons)   # only what can still happen
@@ -894,8 +901,8 @@ def test_two_carousels_posted_anyway_for_one_slot_raise_one_alert_for_the_one_le
     assert plan[d["id"]].strftime("%a") == "Thu" and a["id"] not in plan
     said = [text for text, _b, _g in _needs(carousel_week) if _named(db, "r0", text)]
     assert len(said) == 1 and "also chose to post anyway" in said[0]
-    assert "Thu 09 May" in posting_view._post_line(db, d, plan)
-    a_line = posting_view._post_line(db, a, plan)
+    assert "Thu 09 May" in _line_of(db, d, plan)
+    a_line = _line_of(db, a, plan)
     assert "no carousel slot before its deadline" in a_line and not _wrong_reason(a_line)
     _passes(carousel_week, frozen, monday + timedelta(hours=2), 9 * 24)
     assert ("r4", "Thu") in carousel_week.posted
@@ -922,8 +929,8 @@ def test_a_plain_carousel_post_anyway_displaces_is_shown_and_said_truthfully(car
     assert "Thu 09 May" in reply and _named(db, "r3", reply)
     plan = posting_view.carousel_plan(db)
     assert plan[a["id"]].strftime("%a") == "Thu" and r3["id"] not in plan
-    assert "Thu 09 May" in posting_view._post_line(db, _carousel(db, "r0"), plan)
-    r3_line = posting_view._post_line(db, r3, plan)
+    assert "Thu 09 May" in _line_of(db, _carousel(db, "r0"), plan)
+    r3_line = _line_of(db, r3, plan)
     assert "no carousel slot before its deadline" in r3_line and "Thu 09 May" not in r3_line
     assert "chose to post anyway" in posting_view.wont_post(db, "r3")
     _passes(carousel_week, frozen, monday + timedelta(hours=2), 9 * 24)
@@ -961,7 +968,7 @@ def test_an_unconfirmed_sensitive_publication_raises_no_spacing_alert(carousel_w
     _passes(carousel_week, frozen, monday, 6)
     assert _needs(carousel_week) == []
     assert posting_view.wont_post(db, "r0") is None   # not "won't post": it is not known yet
-    assert "until another sensitive topic" in posting_view._post_line(
+    assert "until another sensitive topic" in _line_of(
         db, _carousel(db, "r0"), posting_view.carousel_plan(db))
     db.update_run("r1", "approved")
     _passes(carousel_week, frozen, monday + timedelta(hours=6), 9 * 24)

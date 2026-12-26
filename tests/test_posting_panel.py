@@ -184,7 +184,8 @@ def test_captions_can_be_added_to_a_posted_facebook_reel(db, tmp_path, monkeypat
     db.record_publication(db.get_run(run_id)["topic_id"], run_id, "upload-post", "published",
                           {"post_urls": {"facebook": "https://www.facebook.com/reel/1419040693748996"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert "Facebook has no captions" in text and any(b["callback_data"] == f"fbcaptions:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert ("Facebook has no captions" in text
+            and any(b["callback_data"] == f"fbcaptions:{db.run_key(run_id)}" for row in buttons for b in row))
     sent = []
 
     class FakeResp:
@@ -263,7 +264,8 @@ def test_a_cover_can_be_set_on_a_posted_facebook_reel(db, tmp_path, monkeypatch)
     db.record_publication(db.get_run(run_id)["topic_id"], run_id, "upload-post", "published",
                           {"post_urls": {"facebook": "https://www.facebook.com/reel/1419040693748996"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert "no cover yet" in text and any(b["callback_data"] == f"fbcover:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert ("no cover yet" in text
+            and any(b["callback_data"] == f"fbcover:{db.run_key(run_id)}" for row in buttons for b in row))
     sent = []
 
     class FakeResp:

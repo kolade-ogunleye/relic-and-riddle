@@ -61,20 +61,19 @@ def test_3_render_offers_the_first_topic_whose_photos_are_ready_not_the_next_by_
     assert asset_pipeline.pool_ready(ready["id"]) and not asset_pipeline.pool_ready(nxt["id"])
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     (render,) = _render_buttons(buttons)
-    assert render["text"] == f"⚡ Render #{serial} now"
+    assert render["text"] == f"🎬 Make #{serial} now"
     assert render["callback_data"] == f"qrender:{topic_ref(ready['id'])}"
-    assert f"{serial}. {ready['title']}" in text and nxt["title"] not in text   # rc92: it is the next one now
     q_text, q_buttons = _queue(db, assets)
     (q_render,) = _render_buttons(q_buttons)
-    assert q_render == render                                   # the queue offers the same topic, by the same number
-    assert f"🎯 <b>Next:</b> {serial}. {ready['title']}" in q_text   # and names it, as the dashboard
+    # the queue offers the same topic, by the same number
+    assert q_render["text"] == render["text"] and q_render["callback_data"] == render["callback_data"]
 
 
 def test_3_no_ready_set_offers_no_render_and_says_so(db, assets):
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
-    assert not _render_buttons(buttons) and "No topic has its photos ready to render" in text
+    assert not _render_buttons(buttons) and "No topic is ready" in text
     q_text, q_buttons = _queue(db, assets)
-    assert not _render_buttons(q_buttons) and "No topic has its photos ready to render" in q_text
+    assert not _render_buttons(q_buttons) and "No topic is ready" in q_text
 
 
 def test_3_a_tap_on_the_offered_topic_starts_exactly_it(db, assets):
@@ -108,9 +107,9 @@ def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_
     assert not r["ready"] and r["pending"]
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     (render,) = _render_buttons(buttons)
-    assert render["callback_data"] == f"qrender:{topic_ref(nxt['id'])}" and "No topic has" not in text
+    assert render["callback_data"] == f"qrender:{topic_ref(nxt['id'])}" and "1 topic is ready" in text
     q_text, q_buttons = _queue(db, assets)
-    assert _render_buttons(q_buttons) == [render] and "🟢 Ready to render · 9 photos get their check first" in q_text
+    assert _render_buttons(q_buttons)[0]["callback_data"] == render["callback_data"] and "🟢 ready" in q_text
 
 
 def test_n2_an_operator_approved_set_with_unchecked_photos_ahead_of_a_ready_one_starts_when_tapped(db, assets):

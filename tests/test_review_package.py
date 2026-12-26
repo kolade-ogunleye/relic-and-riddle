@@ -59,7 +59,7 @@ def test_dashboard_leads_with_what_needs_you(db):
                                                  "schema_version": accounts.SCHEMA_VERSION, "configuration": accounts.configuration_fingerprint(),
                                                  "upload_post": {"configured": True, "connected": []}}))
     text, buttons = dashboard_text_and_buttons(db)
-    assert text.index("Needs you") < text.index("Schedule")
+    assert text.index("Needs you") < text.index("Next post" if "Next post" in text else "Nothing is posted")
     assert "1 review waiting" in text and "no instagram or facebook account" in text
     assert buttons[0][0]["callback_data"].startswith("rvshow:")
     assert "COCKPIT" not in text and "Zero-Trust" not in text

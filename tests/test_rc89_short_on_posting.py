@@ -46,14 +46,11 @@ def episode(db, tmp_path, monkeypatch):
             db.record_publication(self.topic, run_id, "youtube-shorts", status, payload)
 
         def line(self):
-            """Posting's line for the Short, "" when it has none."""
-            text = html.unescape(control.posting_panel(db)[0])
-            lines = [x.strip() for x in text.splitlines()]
-            found = [x for x in lines if x.startswith("▶️ YouTube Short")]
-            assert len(found) <= 1
-            if found:   # beside its Reel, before the rest
-                assert lines[lines.index(found[0]) - 1].startswith("🎬 Reel"), text
-            return found[0] if found else ""
+            """What the pages say of the Short beside its Reel (posting_view.short_state), "" for nothing."""
+            found = posting_view.short_state(db, run_id, next(
+                p for p in db.list_scheduled_posts(("pending", "published")) if p["id"] == reel))
+            control.posting_panel(db)   # and Posting is drawn with it
+            return f"▶️ YouTube Short {found[0]} {found[1]}" if found else ""
 
         def card(self):
             text, rows = control.posting_episode(db, run_id)
@@ -67,8 +64,8 @@ def episode(db, tmp_path, monkeypatch):
 def test_it_goes_with_a_booked_reel_and_is_not_counted_as_a_post_of_its_own(episode, db):
     assert episode.line() == "▶️ YouTube Short 🗓 goes with the Reel"
     assert "YouTube Short: goes with the Reel" in episode.card()[0]
-    head = control.posting_panel(db)[0].splitlines()[1]
-    assert "still to post: 1 Reel" in head and "Short" not in head
+    text = html.unescape(control.posting_panel(db)[0])
+    assert "1 episode still to go out" in text and "Reel and Short" in text and text.count("Short") == 1
 
 
 def test_no_line_where_no_short_goes(episode, db, monkeypatch):
@@ -195,7 +192,7 @@ def test_a_full_page_of_long_reasons_fits_one_telegram_message(db, monkeypatch):
             db.update_scheduled_post(post if isinstance(post, int) else post["id"], "published", detail={})
         db.record_publication(tid, run, "youtube-shorts", "failed", {"said": "youtube: " + "refused as it is " * 20})
     text = control.posting_panel(db)[0]
-    assert text.count("YouTube Short ❌") == control.LIST_PAGE
+    assert text.count("❌ YouTube Short") == control.LIST_PAGE
     assert len(re.sub(r"<[^>]+>", "", text).encode("utf-16-le")) // 2 < 4096
 
 

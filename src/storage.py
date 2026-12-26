@@ -23,7 +23,7 @@ LOW_GB = 10.0  # said from here down, and until OVER_GB are free again
 OVER_GB = 12.0
 LOW_DAYS = 14  # or when the room ends within so many days
 OVER_DAYS = 18
-CONDITION = "cond:disk"
+CONDITION = "cond:disk"  # notice_conditions gives it
 
 
 class Room(NamedTuple):
@@ -123,14 +123,13 @@ def condition(db) -> list[dict[str, Any]]:
     note(db)
     r = room(db)
     if r is None:
-        return [{"key": CONDITION, "keep": True}]
+        return [{"keep": True}]
     if not is_low(db, r):
         return []
     stopped = r.free < STOP_GB
     lasts = _lasts(r)
     return [
         {
-            "key": CONDITION,
             "section": "needs",
             "emoji": "💽",
             "title": "The disk is full" if stopped else "The disk is filling up",

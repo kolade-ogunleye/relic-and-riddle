@@ -69,12 +69,12 @@ def test_the_main_screens_keep_their_buttons_whole_and_end_with_a_way_home(db, t
         rows = with_nav(buttons, parent_of(action))
         assert long_labels(rows) == [], (action, long_labels(rows))
         assert rows[-1][-1] == HOME, action
-        assert "<b><u>" not in text or "RELIC" in text, action                   # one masthead, no shouting titles
+        # one masthead, no shouting titles
+        assert "<b><u>" not in text or "Relic &amp; Riddle" in text, action
     text, buttons = control.dashboard_text_and_buttons(db, "Mon 13 Oct 07:00", assets_dir=tmp_path)
     assert long_labels(buttons) == []
-    assert "<b>Production</b>" in text and "<b>This month</b>" in text and "<b>Last 7 days</b>" in text
     flat = [b["text"] for row in buttons for b in row]
-    assert any(t.startswith("🎬 Reviews") for t in flat) and "🖼 Pictures" in flat and "📊 Status" in flat
+    assert "📋 Queue" in flat and "🖼 Pictures" in flat and "📊 Status" in flat
     assert not any(t in ("🎨 Covers", "💡 Topic ideas", "🔄 Check accounts", "🧰 Jobs") for t in flat)   # moved into their hubs
 
 
@@ -82,7 +82,9 @@ def test_the_status_hub_opens_its_records_and_the_pictures_hub_its_sets(db, tmp_
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     _, rows = h("cstat", "")
     callbacks = {b["callback_data"] for row in rows for b in row}
-    assert {"canalytics:", "caccounts:", "calerts:", "caudit:", "cimprove:", "cdigest:", "jobs:"} <= callbacks
+    assert {"canalytics:", "caccounts:", "calerts:", "cimprove:", "jobs:", "chistory:", "cmusic:",
+            "v2.storage:"} <= callbacks
+    assert {"caudit:", "cdigest:"} <= {b["callback_data"] for row in h("v2.figures", "")[1] for b in row}
     text, rows = h("cimages", "")
     assert text.startswith("🖼 <b>Pictures</b>") and {"cimages:all", "ccov:", "cfootage:"} <= {b["callback_data"] for row in rows for b in row}
     text, _ = h("calerts", "")

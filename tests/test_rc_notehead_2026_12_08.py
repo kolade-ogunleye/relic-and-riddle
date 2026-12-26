@@ -225,7 +225,7 @@ def test_every_kinds_heading(db, monkeypatch, kind, said, expected):
 CONDITIONS = [
     # (kind, the state that raises it, its key, expected heading)
     ("reviews waiting (two)", lambda db: (pending(db, "run_nazca_53"), pending(db, "run_richat_49")),
-     "cond:reviews", "🎬 Reviews for you · 2"),
+     "cond:reviews", "🎬 2 reviews for you"),
     ("did it post? (an upload of unknown outcome)", lambda db: db.update_run("run_nazca_52", "publish_unknown"),
      "cond:unconfirmed:run_nazca_52", "⚠️ Did it post? · Nazca Lines · run {run_nazca_52}"),
 ]

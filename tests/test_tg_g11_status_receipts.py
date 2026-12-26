@@ -399,7 +399,7 @@ def test_qf221_status_renders_the_schedules_actual_state(db, monkeypatch, state)
     when = "Mon 07 Dec 09:00 EST"
     if state == "paused":
         db.set_setting(control.PAUSED_KEY, "true")
-    shown = _screen(db, monkeypatch, "cstat:", control.ON_DEMAND if state == "on-demand" else when)
+    shown = _screen(db, monkeypatch, "v2.figures:", control.ON_DEMAND if state == "on-demand" else when)
     if state == "on-demand":
         assert "On demand" in shown and "Schedule active" not in shown and when not in shown
     elif state == "paused":
@@ -410,7 +410,7 @@ def test_qf221_status_renders_the_schedules_actual_state(db, monkeypatch, state)
 
 def test_qf221_a_bot_only_startup_card_claims_no_schedule(db, tmp_path):
     text, _ = control.startup_dashboard_card(db, mode="bot", assets_dir=tmp_path)
-    assert "no scheduled runs" in text and "Schedule active" not in text and "On demand" in text
+    assert "only when you ask" in text and "daily" not in text
 
 
 @pytest.mark.parametrize("hours, expected", [(20, "💓 Last heartbeat"), (30, "⚠️ Last heartbeat")])
@@ -418,11 +418,13 @@ def test_qf221_a_heartbeat_says_when_it_beat_never_that_the_daemon_runs(db, tmp_
     """A 20-hour-old heartbeat said "daemon running"; an older one vanished."""
     from datetime import UTC, datetime, timedelta
     db.set_setting(control.HEARTBEAT_KEY, (datetime.now(UTC) - timedelta(hours=hours)).isoformat())
-    text, _ = control.dashboard_text_and_buttons(db, "Mon 07 Dec 09:00 EST", assets_dir=tmp_path)
+    text = control.status_text(db, "Mon 07 Dec 09:00 EST")
     assert expected in text and "daemon running" not in text
     if hours > 26:
         assert "overdue" in text
-        quiet, _ = control.dashboard_text_and_buttons(db, control.ON_DEMAND, assets_dir=tmp_path)
+        quiet = control.status_text(db, control.ON_DEMAND)
+        db.set_setting("daemon_schedule", json.dumps({"time": "09:00", "timezone": "America/New_York"}))
+        assert any("overdue" in x for x in control.wrong_lines(db))   # rc93: it stands first on Status
         assert "heartbeat" not in quiet.lower()   # no schedule in this process: nothing is overdue
 
 
@@ -565,10 +567,9 @@ def test_qf194_r2_a_fact_starved_topic_is_counted_and_listed_where_it_can_be_res
     with pytest.raises(QueueEmpty) as refused:
         db.ranked_topics()
     assert "Nothing is queued; 1 set aside" in str(refused.value)
-    reply = control.make_command_handler(db, lambda: None, lambda: "")("queue", "")
+    reply = control.make_command_handler(db, lambda: None, lambda: "")("v2.aside", "")
     text = reply[0] if isinstance(reply, tuple) else reply
-    restore = text.split("Can be restored")[1]
-    assert "Can be restored</b> · " in text and starved["title"] in restore   # the screen it names lists it
+    assert "Set aside" in text and starved["title"] in text   # the screen it names lists it
 
 
 @pytest.mark.parametrize("status, words, button", [

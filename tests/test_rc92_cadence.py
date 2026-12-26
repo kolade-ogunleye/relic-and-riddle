@@ -401,10 +401,10 @@ def test_two_waiting_reviews_name_their_own_slots(sim):
 
 def test_slots_shows_both_reel_times_and_both_carousels_of_a_day(sim):
     text, _ = sim.pv.slots_screen(sim.db, now=at(6))
-    assert "7 free Reel slot(s)" in text and text.count("🎬 Reel") == 7 and text.count("🖼 Carousel") == 7
+    assert "7 free Reel times" in text and text.count("🎬 Reel") == 7 and text.count("🖼 Carousel") == 7
     _two(sim)
     text, _ = sim.pv.slots_screen(sim.db, now=at(6))
-    assert "14 free Reel slot(s)" in text and text.count("🖼 Carousel") == 14
+    assert "14 free Reel times" in text and text.count("🖼 Carousel") == 14
 
 
 # ------------------------------------------------------------------------------------------------ the second episode

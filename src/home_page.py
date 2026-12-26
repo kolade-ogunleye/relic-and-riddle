@@ -31,9 +31,9 @@ def moment(when: datetime) -> str:
 def next_out(db, outlook: dict[str, Any] | None = None) -> tuple[datetime | None, dict[str, Any]] | None:
     """(its time, its booking) of the post that goes out next: one going out now, else the soonest booked or planned."""
     from .post_schedule import booking_time
-    from .posting_view import carousel_outlook
+    from .posting_view import carousel_outlook, skipped
 
-    posts = db.list_scheduled_posts(("pending", "waiting", "posting"))
+    posts = [p for p in db.list_scheduled_posts(("pending", "waiting", "posting")) if not skipped(db, p["run_id"])]
     if now := next((p for p in posts if p["status"] == "posting"), None):
         return None, now
     plan = (outlook or carousel_outlook(db))["plan"] if any(p["status"] == "waiting" for p in posts) else {}
@@ -52,9 +52,12 @@ def days_without_reel(db, now: datetime | None = None) -> tuple[list[datetime], 
     """(the slot of each of the next REEL_DAYS days, from tomorrow on, that no Reel is booked for; whether no Reel is
     booked at all). A day is the audience's, as the slots are."""
     from . import post_schedule
+    from .posting_view import skipped
 
     now = now or datetime.now(UTC)
-    held = post_schedule.booked_reel_days(db.list_scheduled_posts(("pending", "posting")))
+    held = post_schedule.booked_reel_days(
+        p for p in db.list_scheduled_posts(("pending", "posting")) if not skipped(db, p["run_id"])
+    )
     first = now.astimezone(post_schedule.tz()).date()
     days = [first + timedelta(days=n) for n in range(1, REEL_DAYS + 1)]
     return [post_schedule.reel_time(d) for d in days if d not in held], not any(d >= first for d in held)

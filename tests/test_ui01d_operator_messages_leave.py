@@ -266,7 +266,7 @@ def test_the_main_operator_paths_leave_only_the_layout_in_the_chat(db, monkeypat
     # until the next run's panel replaces it
     # (rc92: the clip and the text it could not use stay above the dashboard, which came down under them)
     outcome = telegram_layout.slot_message(db, "progress:sm1")
-    assert outcome and fake.messages[outcome]["text"].startswith("❌ <b>Smoke</b> stopped at step 1/5: boom")
+    assert outcome and fake.messages[outcome]["text"].startswith("❌ <b>Smoke stopped at step 1 of 5</b>\nBoom")
     layout = {panel, dashboard, outcome}
     assert alive - layout <= waiting_alerts, [fake.messages[m]["text"][:60] for m in alive - layout]
     assert panel < outcome < dashboard and bot.words_left() == [702, 703]

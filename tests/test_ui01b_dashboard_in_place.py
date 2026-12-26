@@ -106,9 +106,9 @@ def test_the_dashboard_keeps_production_and_drops_needs_you(db, tmp_path):
     from src.control import dashboard_text_and_buttons
     run = a_pending_review(db, tmp_path)
     text, buttons = dashboard_text_and_buttons(db, "Thu 09:00", assets_dir=tmp_path)
-    assert "Needs you" not in text and "Nothing needs you" not in text and "Last review" not in text
-    assert "<b>Production</b>" in text and "<b>This month</b>" in text and "<b>Last 7 days</b>" in text
-    assert buttons[0] == [{"text": "🎬 Open the review (1)", "callback_data": f"rvshow:{db.run_key(run)}"}]
+    assert "<b>Needs you</b>" not in text and "<b>1 review needs you</b>" in text and "Last review" not in text
+    assert buttons[0] == [{"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key(run)}",
+                           "style": "primary"}]
     flat = [b["text"] for row in buttons for b in row]
     assert not any(t.startswith(("🧭 Proposals", "🚀 Post for real", "🔁 ", "📰 Weekly")) for t in flat)
 
@@ -154,7 +154,7 @@ def test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again(db, 
     a_pending_review(db, tmp_path, "rv2", expires=1_900_000_100.0)
     conditions().sync(db)
     [item] = open_by_key(db, "cond:reviews")
-    assert item["title"] == "Reviews for you" and item["subject"] == "2"
+    assert item["title"] == "2 reviews for you" and item["cond_count"] == 2
     assert [i["id"] for i in notes().pending_pushes(db)] == [item["id"]]   # the count rose: it rings
 
 
@@ -246,7 +246,7 @@ def test_the_dashboard_goes_home_after_fifteen_idle_minutes(db, monkeypatch):
     bot._dashboard_touched = 1000.0
     assert not bot.dashboard_idle_tick(1000.0 + 14 * 60)
     assert bot.dashboard_idle_tick(1000.0 + 15 * 60)
-    assert bot._panel_screen[dash] == "cdash:" and "RELIC" in fake.messages[dash]["text"]
+    assert bot._panel_screen[dash] == "cdash:" and "Relic &amp; Riddle" in fake.messages[dash]["text"]
     bot._panel_screen[dash] = "upload:x"                     # a wizard mid-step waits 30 minutes
     bot._dashboard_touched = 5000.0
     assert not bot.dashboard_idle_tick(5000.0 + 20 * 60) and bot.dashboard_idle_tick(5000.0 + 30 * 60)

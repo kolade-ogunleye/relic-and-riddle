@@ -85,8 +85,7 @@ def test_phone_render_of_the_production_panel_fits_one_screen(db):
     assert phone_height(text, rows) <= 30, (phone_height(text, rows), text)
     assert all(n.tg_len(ln) <= n.LIST_LINE for ln in also_waiting(text))
     plain = n.plain(text)
-    assert "Also waiting" in plain and "ℹ️ 10 info" in plain
-    assert plain.index("ℹ️ 10 info") > plain.index("Also waiting")   # folded under the list, never between
+    assert "Also waiting" in plain and any(b["text"] == "🕘 Can wait (10)" for b in rows[-1])   # folded into one button
     for _, _, _, _, body in INFO:
         assert body not in plain
     assert all(len(b["text"]) <= 28 and len(b["callback_data"].encode()) <= 64 for row in rows for b in row)
@@ -216,15 +215,12 @@ def test_p4_a_recheck_or_the_same_text_again_never_reorders(db):
     assert also_waiting(text) == also_waiting(first) == ["2. Ancient Skull · rejected"]
 
 
-def test_p4_a_brand_new_condition_item_never_says_still_true(db):
+def test_p4_a_condition_says_no_time_while_it_holds_and_when_its_check_stopped(db):
     n = notes()
     n.post(db, n.NEEDS, "cond:providers", "A provider is unavailable", "Kling: out of credit.", now=T0)
-    n.checked(db, ["cond:providers"], now=T0)                       # the scan that raised it checks it too
-    text, _ = render(db, T0 + 5)
-    assert "still true" not in n.plain(text)
-    n.checked(db, ["cond:providers"], now=T0 + 20)                  # the next scan: still true since
-    text, _ = render(db, T0 + 25)
-    assert "still true · checked" in n.plain(text)
+    n.checked(db, ["cond:providers"], now=T0 + 20)
+    assert "tg-time" not in render(db, T0 + 25)[0]                  # rc93: it holds, or it would not stand here
+    assert "not checked since" in n.plain(render(db, T0 + 20 + n.CHECK_FRESH_SECONDS)[0])
 
 
 # ------------------------------------------------------------------ 5. act-and-advance, Undo
@@ -314,7 +310,7 @@ def test_p6_later_parks_out_of_the_count_lists_and_restores(db, monkeypatch):
     tap(bot, f"n:{kling}:lc")
     text, rows = render(db, time.time())
     assert lines_of(text)[1] == "🔔 5 need you"
-    assert "⏸ 1 later" in n.plain(text) and "Parked A provider is unavailable · Undo" in n.plain(text)
+    assert "Parked A provider is unavailable · Undo" in n.plain(text)
     assert "⏸ Later (1)" in labels(rows)
     assert n.pending_pushes(db) == [] or all(i["id"] != kling for i in n.pending_pushes(db))
     tap(bot, "np:l1")
@@ -339,7 +335,7 @@ def test_p6_a_parked_item_comes_back_on_a_real_change_only(db):
 
 def test_p6_a_dated_later_comes_back_by_itself(db):
     n = notes()
-    item = n.post(db, n.NEEDS, "backups", "Backups need attention", "Deferred.", now=T0)
+    item = n.post(db, n.NEEDS, "preflight", "Backups need attention", "Deferred.", now=T0)
     n.park(db, item["id"], 86400, now=T0)
     assert n.needs_count(db, T0 + 10) == 0
     assert n.needs_count(db, T0 + 86401) == 1
@@ -448,18 +444,18 @@ def test_p8_info_folds_to_one_line_and_dismiss_all_moves_to_the_info_page(db, mo
     n = notes()
     post_all(db)
     text, rows = render(db)
-    assert "ℹ️ 10 info" in n.plain(text) and "Dismiss all info" not in labels(rows)
-    assert "ℹ️ Info (10)" in labels(rows)
+    assert "Clear them all" not in labels(rows)
+    assert "🕘 Can wait (10)" in labels(rows)
     bot, _ = make_bot(db, monkeypatch)
     tap(bot, "np:i1")
     text, rows = render(db, time.time())
-    assert n.plain(text).startswith("ℹ️ 10 info")
+    assert n.plain(text).startswith("🕘 Can wait · 10")
     assert all(n.tg_len(ln) <= 32 for ln in lines_of(text)[2:12])
-    dismiss = next(b for row in rows for b in row if b["text"] == "Dismiss all info")
+    dismiss = next(b for row in rows for b in row if b["text"] == "Clear them all")
     tap(bot, dismiss["callback_data"])
     assert n.panel_items(db, time.time())["info"] == []
     text, rows = render(db, time.time())
-    assert "Dismissed 10 info · Undo" in n.plain(text) and "↩️ Undo info" in labels(rows)
+    assert "10 cleared · Undo" in n.plain(text) and "↩️ Undo" in labels(rows)
 
 
 # ------------------------------------------------------------------ 9. the pin strip
@@ -643,7 +639,7 @@ def test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews(db, 
                  due_at=DEADLINE, actions=[{"text": "⏹ Let it expire", "callback_data": "carexpire:7"}])
     slot = n.post(db, n.NEEDS, "fail:run_slot", "Run failed", "x", subject="Beta", run="run_slot", now=T0 + 1)
     rev = n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", subject="Gamma", now=T0 + 2, due_at=DEADLINE)
-    free = n.post(db, n.NEEDS, "backups", "Backups need attention", "Deferred.", now=T0 + 3)
+    free = n.post(db, n.NEEDS, "preflight", "Backups need attention", "Deferred.", now=T0 + 3)
     bot, fake = make_bot(db, monkeypatch)
     booked = n.upcoming_slots(db)["run_slot"]
     for item, why in ((due, "It has a deadline"),
@@ -937,7 +933,7 @@ def test_r3_a_member_opened_alone_fits_one_phone_screen_on_the_dev_shapes(db, mo
     assert [b["text"] for b in own] == ["Resend for review", "Details", "Dismiss", "Later"]
     assert all(len(row) <= 4 and max(n.tg_len(b["text"]) for b in row) <= n.ROW_ROOM[len(row)]
                for row in rows if not all(b["text"].isdigit() for b in row))
-    assert ["← Group", "▶", "ℹ️ Info (1)"] == labels(rows[-1:])
+    assert ["← Group", "▶", "🕘 Can wait (1)"] == labels(rows[-1:])
 
 
 def test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leaves(db):
@@ -1133,7 +1129,7 @@ def test_rr_a_replaced_item_does_not_ring_while_replaced_and_rings_when_it_comes
                       ("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
     old = n.post(db, n.NEEDS, "fail:run_a", "Review timed out", TIMED_OUT, emoji="⏰", subject="X", run="run_a",
                  now=now)
-    other = n.post(db, n.NEEDS, "backups", "Backups need attention", "x", now=now + 1)
+    other = n.post(db, n.NEEDS, "preflight", "Backups need attention", "x", now=now + 1)
     assert n.get(db, old["id"])["push_pending"]
     waiting = n.pending_pushes(db)
     assert [p["id"] for p in waiting] == [other["id"]]
@@ -1161,7 +1157,7 @@ def test_rr_an_item_with_no_run_or_an_unknown_run_is_never_replaced(db):
     n = notes()
     [topic] = _topics(db, 1)
     _runs(db, topic, [("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
-    a = n.post(db, n.NEEDS, "backups", "Backups need attention", "x")
+    a = n.post(db, n.NEEDS, "preflight", "Backups need attention", "x")
     b = n.post(db, n.NEEDS, "fail:gone", "Run failed", "x", subject="X", run="run_not_in_runs")
     assert {i["id"] for i in n.panel_items(db, time.time())["needs"]} == {a["id"], b["id"]}
     assert _agree(db, time.time()) == 2

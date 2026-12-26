@@ -47,7 +47,8 @@ def test_qf181_dashboard_keeps_the_good_run_beside_unreadable_timings(db, tmp_pa
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     _timings(db, tmp_path, "timed", json.dumps(_stages(12)).encode())
     _timings(db, tmp_path, "damaged", bad)
-    text, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    _, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    text = control.status_text(db, None)
     assert "median 12 min" in text and "Timing data unreadable in 1 run" in text
     assert "cstat:" in _callbacks(buttons, home=False)
 
@@ -59,7 +60,8 @@ def test_qf181_dashboard_retains_valid_stages_in_a_partly_readable_run(db, tmp_p
              {**start, "seconds": -1}, {"stage": {}}, end]
     _timings(db, tmp_path, "partly_timed", json.dumps(mixed).encode())
     _timings(db, tmp_path, "fully_timed", json.dumps(_stages(12)).encode())
-    text, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    _, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    text = control.status_text(db, None)
     assert "median 21 min" in text and "Timing data unreadable in 1 run" in text
     assert "cimages:" in _callbacks(buttons, home=False)
 
@@ -67,7 +69,8 @@ def test_qf181_dashboard_retains_valid_stages_in_a_partly_readable_run(db, tmp_p
 @pytest.mark.parametrize("at", ["2026-12-03T04:30:00", "unreadable time", "9999-12-31T00:00:00Z"])
 def test_qf181_dashboard_identifies_the_heartbeat_without_losing_navigation(db, tmp_path, at):
     db.set_setting(control.HEARTBEAT_KEY, at)
-    text, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    _, buttons = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    text = control.status_text(db, None)
     assert "Heartbeat time unreadable" in text and "daemon running" not in text
     assert "cstat:" in _callbacks(buttons, home=False)
 
@@ -210,12 +213,13 @@ def test_qf183_slots_keeps_every_dated_booking_and_names_the_damaged_one(db, tmp
     handle = _handler(db, tmp_path)
     text, buttons = handle("cslots", "")
     for run in ("first", "last"):
-        assert any("🎬 Reel" in line and html.escape(db.run_label(run)) in line for line in text.splitlines())
+        assert any("🎬 Reel" in line and html.escape(db.run_name_within(run, 26)) in line for line in text.splitlines())
     damaged_label = html.escape(db.run_label("damaged"))
     assert any(control.POST_NAME[kind] in line and damaged_label in line and "Booking time unreadable" in line
                for line in text.splitlines())
     if kind == "reel":
-        assert any("🎵 TikTok" in line and damaged_label in line for line in text.splitlines())
+        name = html.escape(db.run_name_within("damaged", 26))
+        assert any("🎵 TikTok" in line and name in line for line in text.splitlines())
         assert "Free Reel count unavailable" in text
     nav = _callbacks(buttons)
     assert "cposts:" in nav and "cslots:1" in nav
@@ -228,7 +232,7 @@ def test_qf183_past_damage_keeps_future_free_times(db, tmp_path):
     db.create_run("past", topic["id"])
     db.add_scheduled_post("past", "reel", "unreadable", [], status="published")
     text, rows = _handler(db, tmp_path)("cslots", "")
-    assert "Booking time unreadable" in text and "free Reel slot" in text and "<b>free</b>" in text
+    assert "Booking time unreadable" in text and "free Reel time" in text and "<b>free</b>" in text
     assert "cposts:" in _callbacks(rows)
 
 
@@ -276,7 +280,8 @@ def test_qf183_sensitive_carousel_forecast_survives_unplaceable_neighbour(db, tm
     text, rows = _handler(db, tmp_path)("cslots", "")
     assert db.topic_problem(first["id"], due, run_id=first["id"], spacing_only=True) == UNCONFIRMED
     assert "Booking time unreadable" in text
-    assert any("Carousel" in line and html.escape(db.run_label(plain["id"])) in line for line in text.splitlines())
+    name = html.escape(db.run_name_within(plain["id"], 26))
+    assert any("Carousel" in line and name in line for line in text.splitlines())
     assert "cposts:" in _callbacks(rows)
 
 

@@ -340,9 +340,9 @@ def test_d03_status_and_the_dashboard_count_the_same_reviews(db, tmp_path, monke
     assert db.mark_review_stale("run_lapsed")                              # its window passed: timed out
     dash = bot.show_dashboard()                                             # the real dashboard
     reviews = [b["text"] for row in rows(fake, dash) for b in row if b["callback_data"].startswith("rvshow:")]
-    assert reviews == ["🎬 Open the review (1)"]
+    assert reviews == ["🎬 Open the review"]
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
-    press(bot, "cstat:", dash, handler, 40)
+    press(bot, "v2.figures:", dash, handler, 40)
     status = fake.messages[bot._current_panel(dash)]["text"]
     assert "• Waiting for your review: 1" in status
     named = {run: html.escape(db.run_label(run)) for run in ("run_waits", "run_lapsed")}
@@ -399,7 +399,7 @@ def test_d07_progress_opened_from_a_queue_page_has_one_way_to_the_queue(db, monk
     shown = [b["text"] for row in rows(fake, panel) for b in row]
     queue = [t for t in shown if "Queue" in t]
     assert queue == ["← Queue"]                                           # never "📋 Queue" beside it
-    assert "📊 Full status" in shown and shown.count("🏠 Home") == 1
+    assert "📊 Status" in shown and shown.count("🏠 Home") == 1
     press(bot, "cdash:", panel, handler, 63)                              # from the Dashboard, 📋 Queue stays
     press(bot, "cprog:", bot._current_panel(dash), handler, 64)
     shown = [b["text"] for row in rows(fake, bot._current_panel(dash)) for b in row]

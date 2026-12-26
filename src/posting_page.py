@@ -21,9 +21,11 @@ from .posting_view import (
     reel_failed_platforms,
     reel_targets,
     short_state,
+    skipped,
     spacing_wait,
     status_words,
 )
+from .local_time import zone_label
 from .telegram_ui import label
 
 LATER = 14  # posts listed after the next one
@@ -36,6 +38,10 @@ def _name(db, run_id: str, room: int = 26) -> str:
     return db.run_name_within(run_id, room)
 
 
+def _kind(p: dict[str, Any]) -> str:
+    return str(POST_NAME.get(p["kind"]) or p["kind"])
+
+
 def _fresh(p: dict[str, Any]) -> bool:
     at = post_schedule._parse(p.get("updated_at"))
     return at is not None and datetime.now(UTC) - at < FRESH
@@ -44,9 +50,11 @@ def _fresh(p: dict[str, Any]) -> bool:
 def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any]) -> list[str]:
     """What of this episode needs you, a line each (HTML): it may be out, it did not go out, or it has no free time."""
     out = []
+    if not _is_over(posts) and (why := skipped(db, run_id)):
+        out.append(f"⚠️ It is booked, but {html.escape(why)}")
     run = db.get_run(run_id) or {}
     for p in posts:
-        what = POST_NAME.get(p["kind"], p["kind"])
+        what = _kind(p)
         partly = (p.get("detail") or {}).get("failed")
         if (
             p["kind"] == "reel"
@@ -83,7 +91,7 @@ def _short(text: str) -> str:
 
 def _what(p: dict[str, Any], slot: datetime | None, short: bool) -> str:
     """The post and where it goes: "Reel and Short on Facebook, Instagram, YouTube"."""
-    name = POST_NAME.get(p["kind"], p["kind"])
+    name = _kind(p)
     if p["kind"] == "reel":
         targets = [PLATFORM_WORDS.get(t, t) for t in reel_targets()] + (["YouTube"] if short else [])
         name = "Reel and Short" if short else "Reel"
@@ -99,6 +107,8 @@ def upcoming(db, episodes, outlook) -> list[tuple[datetime | None, str, dict[str
     with no time yet comes last."""
     rows = []
     for run_id, posts in episodes:
+        if skipped(db, run_id):
+            continue  # it stands under Needs you: it does not go out
         for p in posts:
             if p["status"] not in ("pending", "waiting", "posting"):
                 continue
@@ -117,14 +127,23 @@ def upcoming(db, episodes, outlook) -> list[tuple[datetime | None, str, dict[str
     )
 
 
-def _brief(at: datetime | None, p: dict[str, Any]) -> str:
+def _brief(db, at: datetime | None, p: dict[str, Any], outlook: dict[str, Any]) -> str:
     from .local_time import local
 
     if p["status"] == "posting":
         return "now"
     if at:
         return f"{local(at):%a %d %b %H:%M}"
-    return "after its Reel" if p["status"] == "waiting" else "time unreadable"
+    if p["status"] != "waiting":
+        return "time unreadable"
+    wait = spacing_wait(db, p, outlook=outlook)
+    return "no free time yet" if wait and no_slot_told(wait) else "after its Reel"
+
+
+def _line(db, at: datetime | None, run_id: str, p: dict[str, Any], outlook: dict[str, Any]) -> str:
+    """One post that is still to go out: when, whose and what."""
+    only = " · Instagram only" if p["kind"] == "carousel" and carousel_reach(p, at) else ""
+    return f"{_brief(db, at, p, outlook)} · {html.escape(_name(db, run_id, 20))} · {_kind(p)}{only}"
 
 
 def _next_out(db, at, run_id, p) -> list[str]:
@@ -156,7 +175,7 @@ def _went(db, run_id: str, posts: list[dict[str, Any]]) -> str:
     out = [p for p in posts if p["status"] == "published"]
     if out:
         last = max(str((p.get("detail") or {}).get("posted_at") or p.get("updated_at") or "") for p in out)
-        kinds = " and ".join(dict.fromkeys(POST_NAME.get(p["kind"], p["kind"]) for p in out))
+        kinds = " and ".join(dict.fromkeys(_kind(p) for p in out))
         return f"✅ {show(last, '%a %d %b')} · {html.escape(_name(db, run_id))} · {kinds}"
     p = posts[0]
     mark = {"cancelled": "⏹", "expired": "⌛", "failed": "❌"}.get(p["status"], "•")
@@ -233,11 +252,8 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
             f"Next free time: <b>{html.escape(home_page.moment(at))}</b>. A video you approve takes it by itself.",
         ]
     if rest := ahead[1:]:
-        lines += ["", "<b>After that</b>"]
-        lines += [
-            f"{number[r]}. {_brief(at, p)} · {html.escape(_name(db, r, 20))} · {POST_NAME.get(p['kind'], p['kind'])}"
-            for at, r, p in rest[:LATER]
-        ]
+        lines += ["", f"<b>After that</b> ({zone_label()})"]
+        lines += [f"{number[r]}. {_line(db, at, r, p, outlook)}" for at, r, p in rest[:LATER]]
         if len(rest) > LATER:
             lines.append(f"and {len(rest) - LATER} more: The week")
     notes = [x for x in (load_line(outlook), "" if dry or not ahead else home_page._reels(db)) if x]

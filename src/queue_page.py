@@ -229,7 +229,8 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     lines = ([said, ""] if said else []) + [f"<b>{serial}. {html.escape(t['title'])}</b>"]
     pictures = {"text": "🖼 Its pictures", "callback_data": f"v2.pics:{token}"}
     if t.get("status") != "queued":
-        where = STATUS_WORDS.get(t.get("status", ""), t.get("status", ""))
+        status = str(t.get("status") or "")
+        where = STATUS_WORDS.get(status) or status
         lines += [
             "",
             "⏳ It is being made now." if t["id"] == busy else f"It is not in the queue: {html.escape(where)}.",

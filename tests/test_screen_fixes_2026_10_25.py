@@ -39,16 +39,6 @@ def test_help_topics_opens_topics(db):
     assert text.startswith("❓ <b>Help</b> · Topics")
 
 
-def test_the_bump_picker_leaves_out_the_topic_already_next(db):
-    text, rows = _h(db)("pickbump", "0")
-    nxt = db.get_next_topic()
-    assert all(nxt["id"] not in b["callback_data"] for row in rows for b in row)
-
-
-# Sun 25 Oct 2026 17:00 EDT, the day of the review. A carousel goes out 48 h to 7 days after its Reel, on a Tue-Thu
-# slot whose hour alternates by date (src/post_schedule.py), so from some days and hours a Reel put an hour ahead
-# (not in a Reel slot, as _book does) leaves its carousel no slot before it expires (a Reel at Tue 3 Nov 13:00 EST:
-# Thu's 12:00 is 1 h too soon, the next Tue's 19:00 6 h too late). From here it has Tue 27 Oct 19:00.
 FROZEN_NOW = datetime(2026, 10, 25, 21, 0, tzinfo=timezone.utc)
 
 
@@ -83,18 +73,18 @@ def _book(db, tmp_path):
 def test_posting_is_a_numbered_list_with_a_post_a_line_and_slots(db, tmp_path):
     _book(db, tmp_path)
     text, buttons = _h(db)("cposts", "")
-    assert "\n1. <b>" in text and "🎬 Reel" in text and "Stories" not in text and "🖼 Carousel" in text
-    assert not too_packed(text) and "· still to post: 1 Reel, 1 carousel, from 1 episode" in text
+    assert "\n1. " in text and "Reel" in text and "Stories" not in text and " · Carousel" in text
+    assert not too_packed(text) and "1 episode still to go out" in text
     flat = [b for row in buttons for b in row]
     assert flat[0] == {"text": "1", "callback_data": f"cpost:{db.run_key('run_p')}"}
-    assert {"text": "🗓 Slots", "callback_data": "cslots:"} in flat
+    assert {"text": "🗓 The week", "callback_data": "cslots:"} in flat
 
 
 def test_slots_show_the_week_booked_and_free(db, tmp_path):
     _book(db, tmp_path)
     text, buttons = _h(db)("cslots", "")
-    assert text.startswith("🗓 <b>Slots</b>") and "free Reel slot(s) this week" in text
-    assert "<b>free</b>" in text and db.run_label("run_p").split(" ·")[0].replace('"', "&quot;") in text
+    assert text.startswith("🗓 <b>The week</b>") and "free Reel times" in text
+    assert "<b>free</b>" in text and db.run_name_within("run_p", 26) in text
     assert long_labels(with_nav(buttons, parent_of("cslots"))) == []
 
 
@@ -186,20 +176,6 @@ def test_a_live_run_not_promoted_takes_no_slot_where_only_promoted_runs_post(db,
     assert carousel_plan(db) and wont_post(db, "run_p") is None
 
 
-def test_the_next_free_slot_is_not_read_as_booked(db, tmp_path):
-    """Operator, 2026-10-27: "Next Reel slot Wed 28 Oct ... 3 episode(s) booked" read as three episodes booked
-    into a slot that Slots showed free. The slot is named free; what waits is counted by kind, apart from it."""
-    from src.control import next_slot_line, still_to_post
-    _book(db, tmp_path)
-    booked = db.list_scheduled_posts(("pending", "waiting"))
-    line = next_slot_line(db, booked)
-    assert line.startswith("next free Reel slot ") and "episode(s) booked" not in line
-    assert line.endswith("· still to post: 1 Reel, 1 carousel, from 1 episode")
-    carousels = [{"kind": "carousel", "run_id": r} for r in ("a", "b", "c")]
-    assert still_to_post(carousels) == "still to post: 3 carousels, from 3 episodes"
-    assert still_to_post([]) == "nothing waiting to post"
-
-
 def test_a_topic_left_in_production_after_its_run_ended_can_be_restored(db):
     """Antikythera, production 2026-10-27: sent back to Regenerate on 25 Oct, its new version never started; the
     topic stayed "in production", /queue requeue refused it, and the dashboard's Re-render had expired."""
@@ -211,7 +187,7 @@ def test_a_topic_left_in_production_after_its_run_ended_can_be_restored(db):
         with db._conn() as conn:
             conn.execute("UPDATE topics SET status = 'in_production' WHERE id = ?", (tid,))
     assert stale_topics(db) == {stuck: "regenerate"}                               # one waiting for review is not stale
-    text = _h(db)("queue", "")
+    text = _h(db)("v2.aside", "")
     text = text[0] if isinstance(text, tuple) else text
     assert "sent back to Regenerate; its new version never started" in text
     serial = [t["id"] for t in db.list_all_topics()].index(stuck) + 1

@@ -245,12 +245,13 @@ def test_the_load_line_shows_on_both_screens_when_one_waiting_carousel_has_no_sl
     out = bench.pv.carousel_outlook(db, now)
     assert out["load"] == (6, 5) == (len(ids), len(out["plan"]))
     line = "🖼 6 carousels waiting, 5 with a slot; 1 has none before its deadline"
-    screens = [bench.pv.posting_panel(db, 0)[0], bench.pv.slots_screen(db, 0, now)[0]]
+    from src import posting_page
+    screens = [posting_page.panel(db)[0], bench.pv.slots_screen(db, 0, now)[0]]
     assert [text.splitlines().count(line) for text in screens] == [1, 1]
     db.update_scheduled_post(ids["ep6"]["car"], "cancelled")          # five wait, five have a slot
     out = bench.pv.carousel_outlook(db, now)
     assert out["load"] == (5, 5) and bench.pv.load_line(out) == ""
-    assert "waiting," not in bench.pv.posting_panel(db, 0)[0] + bench.pv.slots_screen(db, 0, now)[0]
+    assert "waiting," not in posting_page.panel(db)[0] + bench.pv.slots_screen(db, 0, now)[0]
 
 
 def test_the_load_line_counts_one_and_several(bench):

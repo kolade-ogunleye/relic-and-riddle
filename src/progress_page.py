@@ -91,5 +91,6 @@ def outcome(title: str, step: int | None, cancelled: bool = False, cause: str = 
     at = f" at step {step} of {len(STEPS)}" if step else ""
     if cancelled:
         return f"⏹ <b>{html.escape(title)}</b> was cancelled{at}"
-    because = f"\n{html.escape(cause.rstrip('.'))}." if cause else ""
+    cause = cause.rstrip(".")
+    because = f"\n{html.escape(cause[:1].upper() + cause[1:])}." if cause else ""
     return f"❌ <b>{html.escape(title)} stopped{at}</b>{because}\nThe pinned card says what you can do."

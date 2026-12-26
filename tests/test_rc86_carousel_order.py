@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import test_qf73_topic_bank as qf73
 
+from src import posting_page
+
 sensitive_db = qf73.sensitive_db     # QF-73's fixtures, for the clean chat's item (its fake Bot API)
 carousel_week = qf73.carousel_week
 frozen = qf73.frozen
@@ -210,12 +212,13 @@ def test_the_screens_say_it_as_the_notice_does(six):
     and the load line counts it (fix round 1: six carousels, five with a slot)."""
     bench, db, ids, coord = six
     pv = bench.pv
-    panel = pv.posting_panel(db, 0)[0] + pv.posting_panel(db, 1)[0]
-    assert "Won't post: its carousel has no carousel slot before its deadline" in panel
-    assert "this is the plan as booked, and it changes if the bookings do" in panel
-    assert "whose deadline is earlier" in panel
+    panel = posting_page.panel(db)[0]
+    assert "no free time yet · " in panel
     assert "🖼 6 carousels waiting, 5 with a slot; 1 has none before its deadline" in panel.splitlines()
     text, buttons = pv.posting_episode(db, ids["ep6"]["run_id"])
+    assert "Won't post: its carousel has no carousel slot before its deadline" in text
+    assert ("this is the plan as booked, and it changes if the bookings do" in text
+            and "whose deadline is earlier" in text)
     assert "Waiting: no carousel slot before its deadline" in text
     assert "Post anyway and Let it expire are offered once it has posted." in text
     assert not {"\u25b6\ufe0f Post anyway", "\u23f9 Let it expire"} & {b["text"] for row in buttons for b in row}
@@ -412,8 +415,8 @@ def test_a_carousel_whose_reel_never_posted_expires_with_one_notice_saying_so(be
 def test_posting_and_slots_show_the_load_only_when_a_waiting_carousel_has_no_slot(bench):
     line = "🖼 4 carousels waiting, 3 with a slot; 1 has none before its deadline"
     db, ids = bench.build("dec18", M.DEC18, M.DEC18_NOW)
-    assert line in bench.pv.posting_panel(db)[0].splitlines()
+    assert line in posting_page.panel(db)[0].splitlines()
     assert line in bench.pv.slots_screen(db, 0, M.DEC18_NOW)[0].splitlines()
     db, ids = bench.build("today", M.TODAY, M.TODAY_NOW)
-    assert "carousels waiting" not in bench.pv.posting_panel(db)[0] + bench.pv.slots_screen(db, 0, M.TODAY_NOW)[0]
+    assert "carousels waiting" not in posting_page.panel(db)[0] + bench.pv.slots_screen(db, 0, M.TODAY_NOW)[0]
     assert bench.pv.carousel_outlook(db, M.TODAY_NOW)["load"] == (4, 4)   # four wait, the plan places four

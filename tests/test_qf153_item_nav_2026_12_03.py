@@ -4,7 +4,7 @@ its own page from the info list).
 
 A. No position line ("Info · N of M") on an info item's page: it read as a second count, and nothing on the page acted
    on it. The page is the item's heading, a blank line, then its body.
-B. ◀ / ▶ in the "← Info" row: the info list's order (newest first), only the arrows that lead somewhere, no ⏮/⏭.
+B. ◀ / ▶ in the "← Can wait" row: the info list's order (newest first), only the arrows that lead somewhere, no ⏮/⏭.
    A step is the list's own "n:<item>" tap, so a neighbour that closed before the tap gets the closed-item page.
 
 Nothing here calls Telegram."""
@@ -17,7 +17,7 @@ from tests.test_ui01a_notifications_panel import make_bot, notes, tap
 
 T0 = 1_000_000.0
 NOW = T0 + 600
-BACK = "← Info"
+BACK = "← Can wait"
 
 
 def post(db, needs=0, info=0, t0=T0):

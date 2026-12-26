@@ -149,13 +149,15 @@ def test_music_keys_do_not_collide_on_old_suffix():
     assert track_key({"file": "first/track_12345678.mp3"}) != track_key({"file": "second/other_12345678.mp3"})
 
 
-def test_dry_run_progress_is_explicit(db, monkeypatch):
-    bot, _ = offline_bot(db, monkeypatch)
+def test_a_run_that_does_not_follow_its_bot_says_how_it_runs(db):
+    from src import control, progress_page
+    db.set_setting(control.RUNS_DRY_KEY, "false")
     db.set_setting("run_mode:test", "dry_run")
-    assert "publishing/scheduling skipped" in bot.progress_mode("test")
-    assert "API costs" in bot.progress_mode("test")
+    assert "it is not posted" in progress_page.mode_line(db, "test")
     db.set_setting("run_mode:test", "live")
-    assert "Live production" in bot.progress_mode("test")
+    assert progress_page.mode_line(db, "test") == ""   # the card's first line says it
+    db.set_setting(control.RUNS_DRY_KEY, "true")
+    assert "it is posted" in progress_page.mode_line(db, "test")
 
 
 def test_failed_job_keeps_a_masked_reason_and_history_is_bounded(db):
@@ -339,9 +341,9 @@ def test_the_reason_tap_keeps_what_was_decided(db):
 
 
 def test_a_regeneration_says_so_on_its_progress_and_review_cards(db, monkeypatch):
-    bot, _ = offline_bot(db, monkeypatch)
+    from src import progress_page
     db.set_setting("regenerating:run_n", "Music / sound: quieter bed")
-    assert "Regeneration · your feedback: <b>Music / sound: quieter bed</b>" in bot.progress_mode("run_n")
+    assert "Your words: “Music / sound: quieter bed”" in progress_page.words(db, "run_n")
     text = card_text({"title": "T", "_regeneration_note": "Music / sound"}, "run_n")
     assert "You asked for: Music / sound" in text
 

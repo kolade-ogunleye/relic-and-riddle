@@ -54,7 +54,7 @@ def test_a_note_past_the_page_is_shortened_at_a_sentence_end_with_a_marker(db, m
     assert bot.send_progress_card("run_long", "Topic")
     text = sent[-1][1]["data"]["text"]
     assert shown_len(text) <= PAGE_ABOVE
-    assert "Olmecs. …</b>" in text   # at a sentence end, marked
+    assert "Olmecs. …”" in text   # at a sentence end, marked
     assert shown_len(text) > PAGE_ABOVE - 200   # shortened only by what the page needed
 
 

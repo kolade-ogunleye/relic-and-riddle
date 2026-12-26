@@ -92,7 +92,7 @@ def _reviews(db) -> list[dict[str, Any]]:
                 body += f"\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}."
         else:
             body = "\n".join(f"• {e(db.run_name_within(w.run_id, 26))}"
-                             + (f" · by {show(w.closes, '%a %H:%M')}" if w.closes else "")
+                             + (f" · by {show(w.closes, '%a %H:%M %Z')}" if w.closes else "")
                              + (f" · {MADE_BEFORE_NOTE}" if made_before_release(db, w.run_id) else "") for w in waiting[:3])
             body += f"\nand {len(waiting) - 3} more" if len(waiting) > 3 else ""
             if soonest and soonest.number > 3:   # not among the ones named
@@ -243,7 +243,7 @@ def _queued(db) -> list[dict[str, Any]]:
 
 def _disk(db) -> list[dict[str, Any]]:
     from . import storage
-    return storage.condition(db)
+    return [{**c, "key": PREFIX + "disk"} for c in storage.condition(db)]
 
 
 def _candidate(db) -> list[dict[str, Any]]:

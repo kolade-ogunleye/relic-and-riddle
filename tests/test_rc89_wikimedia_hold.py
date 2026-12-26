@@ -253,10 +253,9 @@ def _hold_items(db):
             "SELECT * FROM notifications WHERE dedupe_key = 'cond:photo-hold' ORDER BY id")]
 
 
-def test_a_hold_of_more_than_an_hour_is_one_needs_you_item_until_it_ends(net):
+def test_a_hold_of_more_than_an_hour_is_one_quiet_item_until_it_ends(net):
     from src import notice_conditions
     db = PipelineDatabase()   # the one every process reads
-    from src.layout_repost import NEEDS_MARKS
     net.ap._store_hold(datetime.now(UTC) + timedelta(seconds=3500))
     notice_conditions.sync(db)
     assert _hold_items(db) == []                       # an hour or less: said by the screens alone
@@ -264,8 +263,9 @@ def test_a_hold_of_more_than_an_hour_is_one_needs_you_item_until_it_ends(net):
     for _ in range(3):
         notice_conditions.sync(db)
     (item,) = _hold_items(db)
-    assert item["state"] == "open" and item["section"] == "needs" and item["count"] == 1 and item["push_pending"]
-    assert "Wikimedia asked us to slow down" in item["body"] and item["emoji"] in NEEDS_MARKS
+    # it ends by itself (rc93)
+    assert item["state"] == "open" and item["section"] == "info" and item["count"] == 1 and not item["push_pending"]
+    assert "Wikimedia asked us to slow down" in item["body"]
     net.ap._held_until = None
     db.set_setting(net.ap.RATE_LIMIT_SETTING, (datetime.now(UTC) - timedelta(seconds=1)).isoformat())
     notice_conditions.sync(db)

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import card_ledger, config, improve, notifications
-from src.control import dashboard_text_and_buttons, make_command_handler
+from src.control import make_command_handler
 
 BLOCKED = {"status": "fail", "dry_run": True, "checks": [
     {"name": "visual_checks", "status": "fail", "detail": [{"issue": "Beat 2: caption clipped"}]}]}
@@ -100,7 +100,7 @@ def test_a_second_attempt_that_finds_the_same_problem_says_one_finding(db, tmp_p
     page = html.unescape(make_command_handler(db, lambda: None, lambda: "")("chist", key)[0])
     assert "card checks: 1 finding" in page and "A placeholder where a name should be: A decision card says" in page
     assert "0 findings" not in page
-    _, buttons = dashboard_text_and_buttons(db, None, assets_dir=tmp_path)
+    _, buttons = make_command_handler(db, lambda: None, lambda: "")("v2.figures", "")
     assert f"chist:{key}" in _callbacks(buttons)
 
 
@@ -112,7 +112,7 @@ def test_the_dashboard_opens_a_stored_attempts_finding_and_a_legacy_finding_show
     _run(db, tmp_path, "run_legacy", "simulated")             # filed later, before attempts were stored
     improve.record(db, "ui.estimate", "The first progress card promised ~79 min; the run took 20 min", "self_audit",
                    run_id="run_legacy")
-    _, buttons = dashboard_text_and_buttons(db, None, assets_dir=tmp_path)
+    _, buttons = make_command_handler(db, lambda: None, lambda: "")("v2.figures", "")
     focus = [b for row in buttons for b in row if b["callback_data"].startswith("chist:")]
     key = db.run_key("run_new")
     assert focus == [{"text": f"🔎 Card checks #{key}", "callback_data": f"chist:{key}"}]

@@ -108,7 +108,7 @@ def test_media_panel_returns_to_dashboard_without_retaining_attachment(db, monke
     if bot._workers is not None:
         bot._workers.shutdown(wait=True)
         bot._workers = None
-    assert any(method == "sendMessage" and "RELIC" in data["text"] for method, data in calls)
+    assert any(method == "sendMessage" and "Relic &amp; Riddle" in data["text"] for method, data in calls)
     assert any(method == "deleteMessage" and data["message_id"] == 42 for method, data in calls)
     assert bot._current_panel(42) == 43
 
@@ -120,7 +120,7 @@ def test_progress_does_not_claim_a_dead_reused_or_unverifiable_worker(db, monkey
     monkeypatch.setattr(process_state, "identity", lambda _: observed)
     assert db.get_active_progress()["worker_state"] == state
     h = control.make_command_handler(db, lambda: None, lambda: "started")
-    assert "not confirmation of an active run" in h("progress", "")[0]
+    assert "nobody answers for this run" in h("progress", "")[0]
     assert db.get_run("r1")["status"] == "producing"  # No invented recovery/failed state.
 
 

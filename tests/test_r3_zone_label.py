@@ -50,7 +50,7 @@ def test_review_and_undo_clock_times_carry_the_label():
                           ("src/review_panel.py", r"Review closes \{show\(closes, '%H:%M %Z'\)\}"),
                           ("src/layout_repost.py", r"Bot stopped \{show\(now, '%H:%M %Z'\)\}"),
                           ("src/control.py", r"Last heartbeat \{html.escape\(show\(at, '%a %H:%M %Z'\)\)\}"),
-                          ("src/telegram_bot.py", r"started \{show_time\(None, '%H:%M %Z'\)\}"),
+                          ("src/progress_page.py", r"Started \{show\(record.get\('start_time'\) or .*, '%H:%M %Z'\)\}"),
                           ("src/control.py", r'show_time\(a.get\("created_at"\), "%d %b %H:%M %Z"\)')):   # Alerts, L-e
         assert re.search(pattern, (root / path).read_text(encoding="utf-8")), (path, pattern)
 
@@ -75,11 +75,12 @@ def test_every_operator_time_string_takes_the_label(alberta):
 
 def test_the_start_up_card_names_the_daily_time_with_the_label(alberta, monkeypatch):
     from src import control
-    monkeypatch.setattr(control, "dashboard_text_and_buttons", lambda db, next_run, assets_dir=None: ("H\n\nB", []))
+    monkeypatch.setattr(control, "dashboard_text_and_buttons", lambda db, assets_dir=None: ("H\n\nB", []))
     card, _ = control.startup_dashboard_card(None, mode="daemon", time_str="08:00", timezone_str="America/Edmonton")
-    assert "daily run at 08:00 ABT" in card
+    assert "a video is made daily at 08:00 ABT" in card
     card, _ = control.startup_dashboard_card(None, mode="daemon", time_str="08:00", timezone_str="Europe/London")
-    assert "daily run at 08:00 Europe/London" in card          # another zone than the operator's: said by name
+    # another zone than the operator's: said by name
+    assert "a video is made daily at 08:00 Europe/London" in card
 
 
 def test_no_source_formats_an_operator_time_with_a_bare_zone_abbreviation():

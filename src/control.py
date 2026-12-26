@@ -1525,6 +1525,8 @@ def wrong_lines(db: PipelineDatabase, now: float | None = None) -> list[str]:
     out = [today.not_in_order(db, now)]
     out += ["⚠️ " + html.escape(p) for p in accounts.cached(db).get("problems") or []]
     out += provider_status.dashboard_lines() + voice_gate_lines(db)
+    beat = heartbeat_line(db, on_demand=today.due_time(db, now or clock.time()) is None) or ""
+    out.append(beat if beat.startswith("⚠️") else "")
     said = ("cond:accounts", "accounts", "cond:providers", "voice-gate-off", "cond:disk")
     if config.TELEGRAM_CLEAN_CHAT:
         for item in notes.shown_items(db):
@@ -1680,7 +1682,7 @@ def failed_heading(db, run_id: str) -> str:
 def topic_disposition(db, run_id: str) -> str:
     """Where a run's topic stands now, read from its committed row (QF-194: a cancelled or failed run said "the
     topic is back in the queue" while its topic was set aside); "" when the topic cannot be read. "Restore it from
-    Queue" only for a status Queue lists under Can be restored (db.SET_ASIDE_STATUSES)."""
+    Queue" only for a status Queue lists under Set aside (db.SET_ASIDE_STATUSES)."""
     from .db import SET_ASIDE_STATUSES
     run = db.get_run(run_id) or {}
     try:
@@ -2965,7 +2967,7 @@ def heartbeat_line(db: PipelineDatabase, on_demand: bool = False) -> Optional[st
             return (f"💓 Last heartbeat {html.escape(show(at, '%a %d %b %H:%M %Z'))} · daemon up since "
                     f"{html.escape(show(up, '%a %H:%M %Z'))}, next beat {html.escape(nxt)}")
         return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M %Z'))}: overdue, "
-                                       "the daemon may not be running")
+                                       "the daily runs may not start")
     return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M %Z'))}"
 
 
@@ -3754,7 +3756,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 from .notifications import Outcome
                 return Outcome(said, done=bool(started)), q_buttons
             return said, q_buttons
-        if command in ("qbump", "qdrop", "pickbump", "pickdrop"):   # rc92's, for a topic it picked itself: nothing is done
+        # rc92's, for a topic it picked itself: nothing is done
+        if command in ("qbump", "qdrop", "pickbump", "pickdrop"):
             from . import queue_page
             old = "That button is old. Nothing was changed."
             if command in ("qbump", "qdrop"):

@@ -404,7 +404,6 @@ def test_the_dashboard_shows_openais_spend_against_its_cap_apart_from_claudes(mo
     lines = control.spend_lines(db)
     assert "OpenAI this month: $1.75 of $20.00" in lines
     assert "Claude this month: $3.00 of $50.00" in lines
-    assert "OpenAI $1.75/$20.00" in control.spend_summary(db)
 
 
 def test_the_dashboard_says_nothing_of_openai_while_it_is_off_and_unspent(monkeypatch):

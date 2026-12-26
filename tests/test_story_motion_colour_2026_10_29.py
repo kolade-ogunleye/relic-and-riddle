@@ -229,8 +229,11 @@ def test_kling_out_of_credit_is_on_the_dashboard_and_the_card(monkeypatch, tmp_p
     except TypeError:
         pytest.skip("animate_kling needs credentials in this build")
     assert "kling" in provider_status.capped()
-    lines = " ".join(provider_status.dashboard_lines())
-    assert "Kling is unavailable" in lines and "parallax" in lines
+    from src import config   # rc93: an extra is one quiet line on Status, and only while clips are on
+    monkeypatch.setattr(config, "KLING_API_KEY", "a-key")
+    monkeypatch.setattr(config, "MOTION_MAX_CLIPS", 1)
+    monkeypatch.setattr(config, "MEDIA_MONTHLY_BUDGET_USD", 5.0)
+    assert provider_status.dashboard_lines() == [] and "Kling is out of credit" in provider_status.quiet_lines()[0]
     assert motion.fallback_note([], tried_paid=True) == "🎞 Opening motion: parallax (Kling out of credit)"
     assert motion.fallback_note(["kling-3.0"], tried_paid=True) == "" and motion.fallback_note([], tried_paid=False) == ""
     provider_status.clear("kling")

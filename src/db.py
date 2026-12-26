@@ -56,10 +56,10 @@ REVIEW_STALE_PREFIX = "review-stale:"
 log = logging.getLogger(__name__)
 
 
-# A topic an earlier run set aside, never published: Queue lists it under "Can be restored" (with RESTORABLE_STATUSES)
+# A topic an earlier run set aside, never published: Queue lists it under "Set aside" (with RESTORABLE_STATUSES)
 # and the empty-queue reason counts it (QF-194 round 2: a booked topic was counted as "set aside")
 SET_ASIDE_STATUSES = ("rejected", "failed", "cancelled", "fact_starved")
-RESTORABLE_STATUSES = SET_ASIDE_STATUSES + ("published", "archived")   # Queue's "Can be restored"
+RESTORABLE_STATUSES = SET_ASIDE_STATUSES + ("published", "archived")   # Queue's "Set aside"
 
 
 class QueueEmpty(Refusal):
@@ -538,7 +538,7 @@ class PipelineDatabase:
         stale_before = (datetime.now(timezone.utc) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
         with self._conn() as conn:
             # A failed topic waits for you (Back to the queue, /requeue): it was picked again on its own while the
-            # queue listed it under "Can be restored", and the failure card said it was set aside (2026-10-25).
+            # queue listed it under "Set aside", and the failure card said it was set aside (2026-10-25).
             rows = conn.execute("""
             SELECT * FROM topics
             WHERE status = 'queued'
@@ -565,7 +565,7 @@ class PipelineDatabase:
                 held_out.extend((self._topic_from_row(r), reasons[r["id"]]) for r in rows if r["id"] in reasons)
             # QF-194: topics a failed or cancelled run set aside wait for you; "no unpublished topics left" was said
             # with three of them and zero publications
-            marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Can be restored" lists
+            marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Set aside" lists
             set_aside = conn.execute(f"SELECT COUNT(*) FROM topics WHERE status IN ({marks}) "
                                      "AND COALESCE(times_published, 0) = 0", SET_ASIDE_STATUSES).fetchone()[0]
         rows = [r for r in rows if r["id"] not in holds]

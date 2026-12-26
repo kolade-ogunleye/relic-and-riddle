@@ -36,7 +36,7 @@ ACTS = {
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
     "upd", "v2.reelset",
     # the queue and the run slot
-    "qbump", "qdrop", "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume",
+    "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume",
     # jobs: Yes, cancel and Keep running answer Cancel job's question
     "jobok", "jobkeep",
     # photos, film, music, covers: a decision on the set or a search that stores what it finds
@@ -52,7 +52,7 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "pickbump", "pickdrop", "postreal", "runstop", "shfind", "upload"]
+           "postreal", "runstop", "shfind", "upload"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"

@@ -24,6 +24,7 @@ import requests
 import test_rc86_carousel_order as order
 
 from src import config, control, fb_photo_card, fb_text_post as ft, post_schedule, posting_view as pv, publisher
+from src import posting_page
 from src.telegram_ui import long_labels
 
 M = order.M
@@ -272,7 +273,7 @@ def four(bench, monkeypatch):
     db, ids = bench.build("four", M.TODAY, M.TODAY_NOW)
     coord = _live(bench, db, ids, monkeypatch)
     before = {"rows": _rows(db), "plan": bench.plan(db, ids, M.TODAY_NOW)[0],
-              "posting": pv.posting_panel(db)[0], "receipts": {
+              "posting": posting_page.panel(db)[0], "receipts": {
                   n: bench.receipt(coord, db, one, M.TODAY_NOW) for n, one in ids.items()}}
     _days(monkeypatch, WEEK, MIDWEEK)
     return bench, db, ids, coord, before
@@ -294,17 +295,17 @@ def test_before_its_slot_every_screen_says_instagram_only_for_the_two_and_not_fo
     """R7 and R8: Posting, the episode's page, Slots, Status and the booking receipt, read before the slot, give the
     answer the slot loop reads at it. No screen offers a retry, and every label fits a phone."""
     bench, db, ids, coord, _ = four
-    posting, rows = pv.posting_panel(db)
+    posting, rows = posting_page.panel(db)
     slots = "\n".join(pv.slots_screen(db, week, M.TODAY_NOW)[0] for week in (0, 1))
     buttons = list(rows)
     for name, one in ids.items():
-        label = db.run_label(one["run_id"])
-        block = next(b for b in posting.split("\n\n") if label in b or pv.html.escape(label) in b)
-        carousel = next(line for line in block.splitlines() if "🖼" in line)
+        short = pv.html.escape(db.run_name_within(one["run_id"], 20))
+        carousel = next(line for line in posting.splitlines() if f" · {short} · Carousel" in line)
         episode, more = pv.posting_episode(db, one["run_id"])
         buttons += more
         receipt = bench.receipt(coord, db, one, M.TODAY_NOW)
-        slot_row = next(line for line in slots.splitlines() if "🖼 Carousel" in line and pv.html.escape(label) in line)
+        name_ = pv.html.escape(db.run_name_within(one["run_id"], 26))
+        slot_row = next(line for line in slots.splitlines() if "🖼 Carousel" in line and name_ in line)
         only = name in ("gol_gumbaz", "colossi")
         said = [carousel, episode, receipt, slot_row]
         assert [ONLY in text for text in said] == [only] * 4, (name, said)
@@ -362,7 +363,6 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
         assert "🖼 <b>Carousel</b> · posted" in episode and "Retry" not in episode + json.dumps(buttons)
         assert (f"  {ONLY}: its slot was not on a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
                 "sent to Facebook, and nothing is owed there.") in episode.splitlines()
-        assert pv._post_line(db, booking, {}).endswith("posted · " + ONLY)
     assert len(coord.sent) == 6                               # the refused retries sent nothing
     # the episode is all posted either way: the same statuses for a both-platform episode and an Instagram-only one
     states = {n: sorted((p["kind"], p["status"]) for p in db.list_scheduled_posts(M.EVERY, run_id=one["run_id"]))

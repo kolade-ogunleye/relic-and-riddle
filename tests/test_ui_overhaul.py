@@ -107,9 +107,9 @@ def test_queue_readiness_badges_and_render_button(tmp_path, proven_facts):
                              assets_dir=assets_dir)
 
     q_res = h("queue", "")
-    assert "🟢 Ready to render" in q_res
-    assert "⏳ Has 6, needs at least 9 usable pictures" in q_res
-    assert "⏳ Pictures not looked for yet" in q_res
+    assert "1. Ready Topic · 🟢 ready" in q_res
+    assert "2. Review Topic · pictures 6 of 9" in q_res
+    assert "3. Script Topic · no pictures yet" in q_res
 
     # One-tap render #1 button triggers render
     qrender_res, q_buttons = h("qrender", "01_ready")   # the queue comes back with its buttons
@@ -191,8 +191,7 @@ def test_progress_card_rate_limiter_and_formatting(tmp_path, monkeypatch):
     assert ok is True
     assert len(api_calls) == 1
     prog_text = api_calls[-1][1]["data"]["text"]
-    assert "Step 2/5" in prog_text
-    assert "▰" in prog_text  # Smooth unicode progress bar
+    assert "Step 2 of 5" in prog_text
 
     # Rapid update on SAME step within 1.2s debounced by token bucket
     api_calls.clear()
@@ -235,12 +234,12 @@ def test_startup_dashboard_card_and_cockpit(tmp_path, monkeypatch):
 
     # 1. Startup dashboard card in bot-only mode
     card_txt, card_btns = startup_dashboard_card(db, mode="bot")
-    assert "Bot started" in card_txt and "RELIC &amp; RIDDLE" in card_txt
+    assert "🟢 Started at" in card_txt and "Relic &amp; Riddle" in card_txt
     assert len(card_btns) >= 2
 
     # 2. Startup dashboard card in daemon mode
     daemon_txt, _ = startup_dashboard_card(db, mode="daemon", time_str="09:00", timezone_str="America/Edmonton")
-    assert "Daemon started" in daemon_txt
+    assert "a video is made daily" in daemon_txt
     assert "09:00 America/Edmonton" in daemon_txt
 
     # 3. Touch-first Executive Cockpit (/dashboard)
@@ -252,19 +251,17 @@ def test_startup_dashboard_card_and_cockpit(tmp_path, monkeypatch):
     assert dash_reply == ""
     assert len(sent_msgs) == 1
     d_txt, d_btns = sent_msgs[-1]
-    assert "RELIC &amp; RIDDLE" in d_txt
-    assert "Kailasa Monolith" in d_txt
+    assert "Relic &amp; Riddle" in d_txt
     assert any("qrefresh:" in b["callback_data"] for row in d_btns for b in row)
     assert any("cimages:" in b["callback_data"] for row in d_btns for b in row)  # Covers live under Pictures (2026-10-25)
 
     # 4. Cockpit pause and resume toggle
     pause_reply, _ = h("cpause", "")
-    assert "Paused</b>" in pause_reply
-    assert "paused" in pause_reply
+    assert "<b>Paused.</b>" in pause_reply
 
     resume_reply, _ = h("cresume", "")
     assert "Resumed</b>" in resume_reply
-    assert "active" in resume_reply
+    assert "Paused" not in resume_reply
 
     # 5. /help includes cockpit pointer
     help_reply, _ = h("help", "")

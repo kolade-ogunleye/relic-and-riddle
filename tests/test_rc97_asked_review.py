@@ -216,3 +216,40 @@ def test_an_idea_is_set_aside_for_what_its_pictures_do_not_show(world, monkeypat
     with pytest.raises(idea_pool.TooFewPictures) as said:
         idea_pool._pictures(world.db, {"spec": True, "record": {"slug": A}, "idea": {}})
     assert "it needs" not in str(said.value)
+
+
+def _screened(world, monkeypatch, showing, **fields):
+    from src.image_review import PhotoVerdict
+    world.pictures("t", 12, reviewed=False, unchecked=12)
+    gate_tests._edit(world, "t", **fields)
+    monkeypatch.setattr(image_review, "_verdicts", lambda topic, folder, images, **k: {
+        i: PhotoVerdict(index=i, shows_topic="yes", usable=True, safe=True, quality=4, depiction="original", reason="x",
+                        shows_asked=i <= showing) for i in range(1, len(images) + 1)})
+    for name, value in (("of", {}), ("about", ""), ("keep", None)):
+        monkeypatch.setattr(image_review.main_subjects, name, lambda *a, _v=value, **k: _v)
+    assert image_review.screen_unchecked(TOWER, world.assets / "t") == 12
+    return load_credits(world.assets / "t")
+
+
+def test_a_look_by_hand_records_it_too_and_decides_nothing(world, monkeypatch):
+    credits = _screened(world, monkeypatch, 0)
+    assert credits["asked_shown"] == 0 and credits["asked_note"] == "no picture shows the two tones yet"
+    assert credits["reviewed"] is False and asked_pictures.holding(credits)
+    credits = _screened(world, monkeypatch, 2)
+    assert credits["asked_shown"] == 2 and credits["reviewed"] is False and not asked_pictures.holding(credits)
+    credits = _screened(world, monkeypatch, 0, reviewed=True, reviewed_by="vision", asked_missed="")
+    assert credits["reviewed"] is True and not credits["asked_missed"] and ti.pictures("t").kind == ti.IN
+    since = datetime.now(UTC).isoformat()
+    credits = _screened(world, monkeypatch, 2, reviewed=True, reviewed_by="vision", asked_missed=since)
+    assert credits["asked_missed"] == ""                            # a find by hand brings it back
+
+
+def test_a_weak_picture_of_it_counts_for_nothing():
+    """Judged to show the weapons, and too dark to use: the set still waits for two that do."""
+    look = {"shows_topic": "yes", "usable": True, "safe": True, "shows_asked": True}
+    good = {"file": "1.jpg", "vision_review": look}
+    weak = {"file": "2.jpg", "vision_review": {**look, "usable": False}}
+    record = asked_pictures.Asked(TOWER).record([good, weak])
+    assert record["asked_files"] == ["1.jpg"] and record["asked_note"].startswith("only 1 picture shows")
+    unseen = {"file": "3.jpg", "title": "File:Tower colour.jpg"}   # not looked at yet: its record is believed
+    assert asked_pictures.Asked(TOWER).record([good, unseen])["asked_shown"] == 2

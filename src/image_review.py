@@ -733,6 +733,23 @@ def screen_unchecked(topic: Dict[str, Any], topic_dir: Path) -> int:
         return 0
 
 
+def _note_asked(topic: dict[str, Any], credits: dict[str, Any], topic_dir: Path) -> None:
+    """A look that decides nothing about the set records what it saw of what the topic asks, as the review does, so
+    the next fetch goes on looking (rc97: a fetch by hand only screens, and the next one took the set for full). It
+    never approves, never un-approves and never sets a topic aside; a find ends its being set aside."""
+    wanted = asked_of(topic)
+    here = [im for im in credits["images"] if tier(im) in ("topic", "kept", "context")
+            and (topic_dir / im["file"]).is_file()]
+    if not (asked := wanted.record(here)):
+        return
+    unseen = asked[asked_pictures.NOTE]
+    waits = unseen and wanted.holds and credits.get("reviewed") is not True and not asked_pictures.hold_over(credits)
+    credits.update(asked, **{asked_pictures.SINCE: credits.get(asked_pictures.SINCE)
+                             or datetime.now(UTC).isoformat() if waits else ""})
+    if not unseen:
+        credits[asked_pictures.MISSED] = ""
+
+
 def _apply_screening(topic, topic_dir, pending, seen, by_index, subjects) -> int:
     with pool_lock(topic_dir, wait=60):
         current = load_credits(topic_dir, include_missing=True)   # offline rows are written back as they are
@@ -751,6 +768,7 @@ def _apply_screening(topic, topic_dir, pending, seen, by_index, subjects) -> int
         if not screened:
             return 0
         main_subjects.keep(current, subjects)
+        _note_asked(topic, current, topic_dir)
         save_credits(topic_dir, current)
         try:  # the sheet's numbers follow the tiers: redrawn, so /photos drop and keep N mean the photo shown as N
             from .credits import write_contact_sheet

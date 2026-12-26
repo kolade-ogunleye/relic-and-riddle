@@ -133,14 +133,15 @@ def test_a_set_held_for_it_takes_it_although_its_places_are_full(shop, monkeypat
         row["vision_review"] = {"shows_topic": "yes", "usable": True, "safe": True, "shows_asked": False}
     shop.files["Nemi Tower"] += [_file(n, "Nemi tower colour") for n in range(60, 63)]
     from src.credits import save_credits
-    save_credits(folder, record)
+    save_credits(folder, {**record, "reviewed": True})
     shop.fetch(20, TOWER, SPEC)
-    assert shop.kept() == before                                    # full, and no review held it: as before
+    assert shop.kept() == before                                    # full and approved: as before
     save_credits(folder, {**record, asked_pictures.NOTE: "no picture shows the two tones yet",
                           asked_pictures.SINCE: datetime.now(UTC).isoformat()})
     shop.asked.clear()
     shop.fetch(20, TOWER, SPEC)
-    assert len(shop.kept()) == 23 and set(before) < set(shop.kept())
+    assert len(shop.kept()) == 27 and set(before) < set(shop.kept())
+    assert sum("colour" in title for title in shop.kept()) == 3     # and four more photographs that may show it
 
 
 # ------------------------------------------------------------------------------------------------ what can go wrong
@@ -225,3 +226,122 @@ def test_the_shipped_topics_that_can_be_held():
     assert {tid for tid, a in asks.items() if a.whole} == whole
     assert {tid for tid, a in asks.items() if a.holds} == whole | {
         "kailasa_temple_monolith", "richat_structure_sahara_eye", "forbidden_city_ice_road", "skellig_michael_monks"}
+
+
+# ---- the first live test, 26 December 2026: no name says "colour change", and pages of an 1879 article filled the set
+def _shot(n, name, licence="CC BY 4.0", year=None, description="", **k):
+    page = _file(n, name, licence=licence, **k)
+    meta = page["imageinfo"][0]["extmetadata"]
+    meta["ImageDescription"] = {"value": description or "The tower"}
+    if year:
+        meta["DateTimeOriginal"] = {"value": str(year)}
+    return page
+
+
+@pytest.fixture
+def answering(shop, monkeypatch):
+    """`shop`, whose search answers with `shop.hits`; `shop.queries` are the searches made."""
+    shop.hits, shop.queries = [], []
+    inner = commons.requests.get
+
+    def get(url, params=None, **k):
+        if commons._searches(params) and shop.fails is None:
+            shop.queries.append(params["gsrsearch"])
+            return Answer({"query": {"pages": {str(p["pageid"]): p for p in shop.hits}}})
+        return inner(url, params, **k)
+    monkeypatch.setattr(commons.requests, "get", get)
+    return shop
+
+
+PLAN = {**SPEC, "queries": ["Nemi Tower", "Nemi Tower marble colour change"]}
+
+
+def test_names_that_say_nothing_of_it_ask_the_search_once(answering):
+    answering.files["Nemi Tower"] = [_shot(n, "Nemi tower", year=2015) for n in range(1, 60)]
+    answering.hits = [_shot(n, "Nemi tower in June", year=2019) for n in range(900, 903)]
+    assert answering.fetch(20, TOWER, PLAN) == 20
+    assert answering.queries == ["Nemi Tower marble colour change filetype:bitmap"]     # the plan's own
+    assert {900, 901, 902} <= set(answering.downloads[:3])                              # before the categories fill it
+
+
+def test_too_few_names_that_say_it_ask_the_search_too(answering):
+    """The second live test: one dim picture of the weapons was all that twenty pictures held."""
+    answering.files["Nemi Tower"] = [_shot(1, "Nemi tower colour", year=2015)] + [
+        _shot(n, "Nemi tower", year=2015) for n in range(2, 60)]
+    answering.hits = [_shot(n, "Nemi tower in June", year=2019) for n in range(900, 903)]
+    answering.fetch(20, TOWER, PLAN)
+    assert len(answering.queries) == 1 and answering.downloads[0] == 1
+    assert set(answering.downloads[1:4]) == {900, 901, 902}
+
+
+def test_a_plan_without_such_a_query_asks_for_the_subject_and_the_word(answering):
+    answering.files["Nemi Tower"] = [_shot(n, "Nemi tower", year=2015) for n in range(1, 60)]
+    answering.fetch(20, TOWER, SPEC)
+    assert answering.queries == ["Nemi Tower tones filetype:bitmap"]
+
+
+def test_names_that_say_it_need_no_search(answering):
+    answering.files["Nemi Tower"] = [_shot(n, "Nemi tower colour", year=2015) for n in range(1, 60)]
+    answering.fetch(20, TOWER, PLAN)
+    assert answering.queries == []
+
+
+@pytest.mark.parametrize("rests", [True, False])
+def test_a_search_that_rests_or_is_busy_changes_nothing(shop, rests):
+    shop.files["Nemi Tower"] = [_shot(n, "Nemi tower", year=2015) for n in range(1, 60)]
+    if rests:
+        commons.rest_search(600)
+    assert shop.fetch(20, TOWER, PLAN) == 20                        # `shop`'s search is too busy
+    assert bool(shop.searches()) is not rests
+
+
+ARTICLE = [_shot(n, f"Completion of the Nemi Tower, c. 1879, page {n}", artist="H. Searle") for n in range(1, 9)]
+OLD = [*ARTICLE, *(_shot(n, "Nemi tower", year=1885) for n in range(10, 20)),
+       _shot(20, "Proposed Nemi tower"), _shot(21, "Nemi tower", description="A lithograph of the tower")]
+
+
+def test_what_only_a_photograph_shows_gets_photographs(answering):
+    answering.files["Nemi Tower"] = OLD + [_shot(n, "Nemi tower visitors", year=2010) for n in range(30, 40)] + [
+        _shot(n, "Nemi tower", year=2012) for n in range(40, 80)]
+    answering.fetch(20, TOWER, PLAN)
+    assert min(answering.downloads) >= 40                           # none of the old ones, nor its visitors first
+    answering.files["Nemi Tower"] = OLD + [_shot(n, "Nemi tower", year=2012) for n in range(40, 45)]
+    (answering.tmp / "t" / "credits.json").unlink()
+    answering.fetch(20, TOWER, PLAN)
+    names = answering.kept()
+    assert len(asked_pictures.prints(answering.credits()["images"])) == 6 and len(names) == 11   # a third at most
+
+
+def test_a_topic_about_a_printed_thing_takes_prints():
+    assert Asked(TOWER, SPEC).photographs
+    assert not Asked(TOWER, {**SPEC, "queries": ["Great Seal first design"]}).photographs
+    assert not Asked({**TOWER, "title": "The Nemi Tower: The Flag", "hook": "Whose flag?"}, SPEC).photographs
+
+
+@pytest.mark.parametrize("record, is_print", [
+    ({"title": "File:Tower.jpg", "year": 1899}, True), ({"title": "File:Tower.jpg", "year": 2001}, False),
+    ({"title": "File:Tower, c. 1879.jpg"}, True),
+    ({"title": "File:Tower (1884) from the west.jpg", "year": 2015}, False),
+    ({"title": "File:Tower.jpg", "description": "Engraving after a proposal"}, True),
+    ({"title": "File:Tower.jpg", "description": "Designed by R. Mills"}, False),
+    ({"title": "File:Tower.jpg", "categories": ["Drawings of the tower"]}, True)])
+def test_what_a_print_is(record, is_print):
+    assert bool(asked_pictures.prints([record])) is is_print
+
+
+def test_the_other_pages_of_an_article_are_pages_too():
+    pages = [{"title": f"File:Searle {n}.jpg", "artist": "H. Searle"} for n in range(3)]
+    pages[0]["description"] = "Drawing"
+    assert len(asked_pictures.prints([*pages, {"title": "File:Searle 9.jpg", "artist": "Ann"}])) == 3
+
+
+def test_a_second_fetch_by_hand_goes_on_looking(answering):
+    from src.credits import save_credits
+    answering.files["Nemi Tower"] = [_shot(n, "Nemi tower", year=2015) for n in range(1, 90)]
+    answering.fetch(20, TOWER, PLAN)
+    before, record = answering.kept(), answering.credits()
+    for row in record["images"]:
+        row["vision_review"] = {"shows_topic": "yes", "usable": True, "safe": True, "shows_asked": False}
+    save_credits(answering.tmp / "t", record)
+    answering.fetch(20, TOWER, PLAN)
+    assert len(answering.kept()) == 27 and set(before) < set(answering.kept())

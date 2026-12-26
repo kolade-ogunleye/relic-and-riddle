@@ -231,7 +231,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 credits["reviewed"] = False
                 save_credits(topic_dir, credits)
     from src import photo_pool
-    from src.asked_pictures import Asked, holding, missed, poor
+    from src.asked_pictures import NOTE as ASKED_NOTE, Asked, missed, poor, prints
     from src.photo_queries import with_categories
     asked = Asked(topic, with_categories(spec, topic))
 
@@ -240,7 +240,12 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         waits for them or was let go without them, and only such a one, takes them although its places are full."""
         return max(0, (share or -(-target_images // 3)) - sum(asked.shows(im) for im in taking_place(images))) \
             if asked else 0
-    held_for_asked = bool(holding(credits) or missed(credits)) and asked_short() > 0
+    # it goes on although its places are full: no two of its pictures show it (by the review, or by every look), and it
+    # is not approved, or approved without them
+    held_for_asked = bool(
+        images and asked and asked.holds and asked_short() and (credits.get("reviewed") is not True or missed(credits))
+        and asked.record(images)[ASKED_NOTE] and (credits.get(ASKED_NOTE) or all(
+            isinstance((im.get("vision_review") or {}).get("shows_asked"), bool) for im in images)))
     photo_pool.refresh(topic_dir, images)
     if credits.get("reviewed_by") != "operator":
         old_reserve = credits.get("diversity_reserve", [])
@@ -388,12 +393,19 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 pages.append(p)
         return pages
 
+    attempted: set[str] = set()   # the files this fetch tried to download
+
     def admit(ranked_lists: list, goal: int = target_images, listed: bool = False) -> None:
         """Downloads the candidates, best of each search first, until the set has its target (or `goal`). `listed`: a
         category's, hundreds of files: one that a full quota would set aside anyway is not downloaded."""
         nonlocal added
         ordered = interleave(ranked_lists)
-        ordered.sort(key=lambda cand: (cand["title"] not in essential_titles, listed and poor(cand, own_text)))
+        printed = prints([*images, *ordered]) if asked.photographs else set()
+
+        def last(cand: dict) -> tuple:   # what only a photograph can show: of the whole thing and its details first
+            return (cand["title"] not in essential_titles, listed and poor(cand, own_text), cand["title"] in printed,
+                    asked.photographs and photo_pool.provisional_shot_class(cand) in ("interior", "people-scale"))
+        ordered.sort(key=last)
         for cand in ordered:
             checkpoint()
             if capped():
@@ -404,12 +416,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 continue
             if cand["title"] in have:
                 continue
+            if cand["title"] in printed and cand["title"] not in essential_titles and sum(
+                    im.get("title") in printed for im in images) >= target_images // 3:
+                continue   # prints, drawings and pages take a third of such a set at most
             if listed and not photo_pool.protected(cand) and quota_full(cand, photo_pool.provisional_shot_class(cand)):
                 continue
             n = 1
             while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
                 n += 1
             dest = topic_dir / f"{n:02d}_commons.png"
+            attempted.add(cand["title"])
             try:
                 dest = fetch_picture(cand, dest)
                 if not diverse_candidate(cand, dest):
@@ -481,6 +497,25 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     if cand["relevance"] > 0 and cand["title"] not in have | tried and not namesake(cand)
                     and not commons.listing_junk(cand, text, told)]
 
+        leftover: list = []
+
+        def search_asked() -> None:
+            """Its categories name too few pictures of what is asked: Commons' search is asked once, for that, and
+            what it finds comes before the categories fill the set. One that rests or is too busy changes nothing."""
+            if commons.search_rest_seconds() or not (short := asked_short()):
+                return
+            query = next((q for q in curated_queries(spec) if asked.named(q)), f"{names[0]} {asked.words_asked()}")
+            try:
+                hits = ranked(search(query), keywords)
+            except (commons.RateLimited, commons.ServerLag):
+                raise
+            except requests.RequestException as e:
+                print(f"    the search for what the topic asks to see was not answered: {e}")
+                return
+            print(f"    searched for what the topic asks to see: {query}: {len(hits)} candidates")
+            admit([commons_varied(hits)], counted() + short, listed=True)
+            leftover.extend(hits)
+
         def look_for_asked() -> None:
             """What the topic asks to see, before anything else and by at most half of the requests: the categories
             that name it ("Weapons of X") are read, then the files that name it among all the names of the others. A
@@ -525,9 +560,11 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     if name in own:
                         spare.extend(ranked([p for p in pages if not asked.named(p.get("title") or "")], keywords))
             admit_asked(cands + spare, listed=True)
-            tried.update(c["title"] for c in cands if c["title"] not in have)
-            if spare:
-                found[""] = commons.varied([c for c in spare if c["title"] not in have])
+            search_asked()
+            tried.update(attempted)
+            if rest := [c for c in {c["title"]: c for c in [*cands, *leftover, *spare]}.values()
+                        if c["title"] not in have | tried]:   # they may take the other places
+                found[""] = commons.varied(rest)
 
         def steps(group: list, floor: int):
             """The group's requests, a yield after each round: a first page of every category, more of them, their
@@ -585,7 +622,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 cuts.append("what the topic asks to see was not looked for")
                 found.clear()
                 readers.update({name: commons.category_files(name) for name in names})
-        fill(own, target_images, 2 if context else 0)
+        # a full set held for what only a photograph shows reads on for more of them: no record says which one does
+        more = asked_short() if held_for_asked and asked.photographs else 0
+        fill(own, max(target_images, counted() + more) if more else target_images, 2 if context else 0)
         if context and counted() < target_images:
             here = {normalize(name) for name in context}
             placed = sum(bool(here & {normalize(c) for c in image.get("categories") or []}) for image in images)

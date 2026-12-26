@@ -14,10 +14,13 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from .credits import normalize
 
+# the release's own list, wherever the topics are kept
+WORDS_FILE = Path(__file__).resolve().parents[1] / "data" / "topics" / "asked_words.json"
 LEAST = 2   # pictures of a set that must show what the topic asks
 # in a set's credits.json, written by the review: how many show it, which files, and in plain words what is missing
 SHOWN, FILES, NOTE = "asked_shown", "asked_files", "asked_note"
@@ -30,8 +33,7 @@ HOLD_FOR = timedelta(hours=44)   # two nights: held in one, searched in the next
 
 @lru_cache(maxsize=1)
 def _words() -> dict[str, Any]:
-    from .config import TOPICS_DIR
-    return json.loads((TOPICS_DIR / "asked_words.json").read_text(encoding="utf-8"))
+    return json.loads(WORDS_FILE.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=4096)

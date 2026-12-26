@@ -3595,8 +3595,8 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
             row = {"beat": k + 1, "line": str(beats[k].get("text") or ""), "picture": scenes[k].name,
                    "reason": "its photo was already shown"}
         done = False
-        for step in ("stand_in", "crop", "join", "other"):
-            if step == "join":
+        for step in ("stand_in", "crop", "beside", "other"):
+            if step == "beside":
                 way = next(((w, g) for w in _join_beats(k, beats, scenes, durations, words, usable)
                             if (g := better(w[1], w[2])) is not None), None)
                 if way is None:

@@ -17,6 +17,8 @@ import logging
 import re
 import threading
 import time
+import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import List, Optional, Tuple
@@ -176,6 +178,37 @@ STOPWORDS = {"the", "and", "with", "from", "that", "this", "into", "over", "were
 
 def _topic_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 3 and w not in STOPWORDS}
+
+
+def _asked(topic: dict, terms: list[str]) -> set[str]:
+    """What the topic asks: the words, names and years of its title, opening question and points to check, without the
+    subject's own (every sentence of its article says those). The points may be wrong: they only say where to look."""
+    said = " ".join(str(x) for x in (topic.get("title"), topic.get("hook"), *(topic.get("key_facts") or [])) if x)
+    own = {w for t in terms for w in _asked_words(t)}
+    return _asked_words(said) - own
+
+
+def _asked_words(text: str) -> set[str]:
+    folded = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().casefold()
+    return {w[:6] for w in re.findall(r"[a-z]{4,}|\b\d{3,4}\b", folded) if w not in STOPWORDS}
+
+
+def choose(said: list[str], usual: Callable[[str], bool], asked: set[str], limit: int) -> list[str]:
+    """At most `limit` sentences of a page, in its own order: up to half of them are those that say most of what the
+    topic asks, the rest its first `usual` ones. Read from the top only, the article on the Great Sphinx was used up
+    before its section on the nose, and an episode on who broke the nose never met the two best known witnesses
+    (production, 2026-12-26). A word most of the page says counts little, one it says once counts most."""
+    words = [_asked_words(s) & asked for s in said]
+    often = Counter(w for found in words for w in found)
+    worth = [sum(1 / often[w] ** 0.5 for w in found) if len(found) > 1 else 0.0 for found in words]
+    first = sorted((i for i, w in enumerate(worth) if w), key=lambda i: (-worth[i], i))[:limit // 2]
+    kept = set(first)
+    for i, sentence in enumerate(said):
+        if len(kept) >= limit:
+            break
+        if usual(sentence):
+            kept.add(i)
+    return [said[i] for i in sorted(kept)]
 
 
 OPENALEX_WORKS = "https://api.openalex.org/works"
@@ -347,6 +380,7 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
     (_subject_articles, fact_sheet._unesco_evidence). One page at a time through page_text and its address guard."""
     from .topic_subject import naming_test, wikipedia_title
     names = naming_test(topic)
+    asked = _asked(topic, terms)
     picked: list[dict] = []
     sources: list[dict] = []
     for source in topic.get("sources") or []:
@@ -370,7 +404,8 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
                      "no sentence of it names the subject" if body else "it could not be read as a page")
             continue
         title = str(source.get("title") or host)
-        picked += [{"url": url, "title": title, "quote": s, "fetch": FETCH_DECLARED} for s in said[:per_page]]
+        picked += [{"url": url, "title": title, "quote": s, "fetch": FETCH_DECLARED}
+                   for s in choose(said, lambda _s: True, asked, per_page)]
         sources.append({"title": title, "url": url})
     return picked, sources
 
@@ -394,6 +429,7 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     if not titles:
         return declared[:max_quotes], declared_sources
     from .topic_subject import distinctive_terms, mentioned
+    asked = _asked(topic, terms)
     own = distinctive_terms(topic)   # what the place's page must say: never the "Roman" of "Gallo-Roman Museum"
 
     def says_subject(sentence: str, place_page: bool = False) -> bool:
@@ -403,16 +439,10 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     links: List[str] = []
 
     def take(src_url: str, src_title: str, body: str, limit: int) -> int:
-        n = 0
-        for s in sentences(body):
-            if re.search(r"\d", s) or says_subject(s):
-                # reached through the article's links: tier 3 whatever its host, never a second site
-                picked.append({"url": src_url, "title": src_title, "quote": s, "tier": 3,
-                               "fetch": FETCH_WIKIPEDIA_CITED})
-                n += 1
-                if n >= limit:
-                    break
-        return n
+        chosen = choose(sentences(body), lambda s: bool(re.search(r"\d", s)) or says_subject(s), asked, limit)
+        for s in chosen:   # reached through the article's links: tier 3 whatever its host, never a second site
+            picked.append({"url": src_url, "title": src_title, "quote": s, "tier": 3, "fetch": FETCH_WIKIPEDIA_CITED})
+        return len(chosen)
 
     # Ingest peer-reviewed scholarly evidence from OpenAlex
     from .topic_subject import subject_query
@@ -424,14 +454,12 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     for idx, title in enumerate(titles):
         url, text, refs = article(title)
         subject = idx < subject_count   # the place's article: only its sentences that say a subject word
-        n = 0
-        for s in sentences(text):
-            if says_subject(s, place_page=not subject) or (subject and re.search(r"\d", s)):
-                picked.append({"url": url, "title": f"Wikipedia: {title}", "quote": s, "fetch": FETCH_WIKIPEDIA})
-                n += 1
-                if n >= per_article:
-                    break
-        if n or subject:
+        if subject:
+            chosen = choose(sentences(text), lambda s: says_subject(s) or bool(re.search(r"\d", s)), asked, per_article)
+        else:
+            chosen = [s for s in sentences(text) if says_subject(s, place_page=True)][:per_article]
+        picked += [{"url": url, "title": f"Wikipedia: {title}", "quote": s, "fetch": FETCH_WIKIPEDIA} for s in chosen]
+        if chosen or subject:
             sources.append({"title": f"Wikipedia: {title}", "url": url})
         if subject:
             links += refs

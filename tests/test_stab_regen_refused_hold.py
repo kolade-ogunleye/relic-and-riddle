@@ -161,12 +161,11 @@ def test_a_fruitless_search_leaves_a_look_for_every_later_photo_beat(tmp_path, m
 
 
 def test_a_photo_that_shows_the_line_wins_over_a_matched_pick_judged_wrong(tmp_path, monkeypatch):
-    """The search runs before QF-58b's "kept" step: a pick the planner matched to the line, but the look judged
-    wrong, gives way to an unused photo the look judged right (the ruling keeps a matched pick only instead of a
-    hold)."""
+    """A pick the planner matched to the line, but the look judged wrong, gives way to an unused photo the look judged
+    right."""
     pool = photos(tmp_path / "topic", 13)
     looks(monkeypatch, {pool[12].name})
     out, report = scene_planner.fit_to_lines(beats_for(9, 6), list(pool[:9]), pool, "halls", work_dir=tmp_path / "run",
                                              line_beat={pool[6]: 7})
-    assert out[6] == pool[12] and not report.get("kept")
+    assert out[6] == pool[12]
     assert report["swapped"][-1]["wider"] is True

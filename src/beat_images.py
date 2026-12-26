@@ -492,11 +492,13 @@ def plan_gap_queries(beats: List[Dict[str, Any]], gap_beats: List[int], topic: D
 
 def source_gaps(beats: List[Dict[str, Any]], gap_beats: List[int], topic: Dict[str, Any], work_dir: Path,
                 seen: set, notes: str = "", prefix: str = "gap",
-                deadline: Optional[float] = None) -> Tuple[List[Path], List[Dict[str, Any]]]:
+                deadline: Optional[float] = None, searched: set[int] | None = None
+                ) -> tuple[list[Path], list[dict[str, Any]]]:
     """Pictures for the beats the video check found mismatched, when the first pictures did not cover them:
     a search for what each of those sentences says, from Wikimedia Commons, through the same licence,
     title-keyword, relevance and visual filters as the first search. `prefix` names the files (the check before
-    the voice searches for narration sentences: "line"). Never raises."""
+    the voice searches for narration sentences: "line"); `searched`, when given, receives the beats whose search ran
+    to its end (not one Commons could not be asked for). Never raises."""
     if not gap_beats or not config.BEAT_IMAGES_ENABLED:
         return [], []
     from . import free_llm
@@ -510,9 +512,51 @@ def source_gaps(beats: List[Dict[str, Any]], gap_beats: List[int], topic: Dict[s
     wanted = set(gap_beats)
     # A repair comes at the end of a long run: its downloads may wait out a rate limit (90 s, not 30).
     paths, credits = _download([i for i in plan.items if i.beat in wanted], topic, work_dir, seen, prefix, wait=90,
+                               **({"searched": searched} if searched is not None else {}),
                                **({"deadline": deadline} if deadline is not None else {}))
     log.info("Gap pictures: %d candidates for beats %s.", len(paths), ", ".join(map(str, sorted(wanted))))
     return paths, credits
+
+
+GATE_SEARCH_FILE = "gate_search.json"   # beside the found photos: {line: {"at": epoch seconds, "found": [records]}}
+GATE_SEARCH_SECONDS = 24 * 3600
+
+
+def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: dict[str, Any], work_dir: Path,
+                     seen: set, notes: str = "") -> tuple[list[Path], list[dict[str, Any]]]:
+    """source_gaps for the lines a refused plan has no picture for (rc93), each line searched at most once a day: a
+    resumed or re-rendered run gets what the earlier search found for it (the photos still there, not in `seen`)
+    without asking again. A search that could not run is not remembered. Never raises."""
+    import json
+    import time
+
+    from .atomic_files import write_json
+    record_file, now = Path(work_dir) / GATE_SEARCH_FILE, time.time()
+    try:
+        record = json.loads(record_file.read_text(encoding="utf-8"))
+        record = {k: v for k, v in record.items() if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
+                  and 0 <= now - v["at"] < GATE_SEARCH_SECONDS}
+    except (OSError, ValueError, AttributeError):
+        record = {}
+    line_of = {b: " ".join(str(beats[b - 1].get("text") or "").split()) for b in gap_beats if 0 < b <= len(beats)}
+    known = [{**c, "beat": b} for b, line in line_of.items() for c in (record.get(line) or {}).get("found") or []
+             if isinstance(c, dict) and c.get("title") not in seen and Path(str(c.get("file") or "")).is_file()]
+    asked = [b for b, line in line_of.items() if line not in record]
+    if len(asked) < len(line_of):
+        log.info("Gap pictures: beat(s) %s searched within the last day; %d photo(s) found then.",
+                 ", ".join(str(b) for b in line_of if b not in asked), len(known))
+    searched: set[int] = set()
+    paths, found = source_gaps(beats, asked, topic, work_dir, seen | {c.get("title") for c in known}, notes,
+                               searched=searched)
+    if searched or found:
+        for b in searched | {c["beat"] for c in found}:
+            record[line_of[b]] = {"at": now, "found": [dict(c) for c in found if c["beat"] == b]}
+        try:
+            Path(work_dir).mkdir(parents=True, exist_ok=True)
+            write_json(record_file, record)
+        except (OSError, ValueError, TypeError) as e:
+            log.warning("The search for new pictures is not remembered (%s).", e)
+    return [Path(c["file"]) for c in known] + list(paths), known + list(found)
 
 
 def _pool_records(topic: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -584,11 +628,45 @@ def _held(topic: dict[str, Any]) -> tuple[set[str], list[dict]]:
 SET_ASIDE_IN_A_ROW = 4
 
 
+def _folder_records(folder: Path) -> list[dict[str, Any]]:
+    """The records of the photos earlier searches kept in `folder` (its credits.json)."""
+    import json
+    try:
+        rows = json.loads((folder / "credits.json").read_text(encoding="utf-8")).get("images")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _stored_name(record: dict[str, Any]) -> str:
+    """The name a kept photo's own file has in its folder (a cropped copy's original)."""
+    return Path(str(record.get("cropped_from") or record.get("file") or "")).name
+
+
+def _free_name(folder: Path, stem: str, cand: dict[str, Any], kept: list[dict[str, Any]]) -> Path:
+    """Where a photo found for a beat is downloaded: "<stem>_<n>.png" with the first n no kept photo (`kept`) and no
+    picture in the folder has; the file it had when an earlier search kept this very photo (same title and source)."""
+    own = next((_stored_name(r) for r in kept if r.get("title") == cand.get("title")
+                and r.get("source_url") == cand.get("source_url")), "")
+    if own.startswith(stem + "_"):
+        return folder / Path(own).with_suffix(".png")
+    taken = {Path(_stored_name(r)).stem for r in kept} | {p.stem for p in folder.glob(f"{stem}_*")
+                                                         if p.suffix.lower() in (".png", ".jpg", ".jpeg")}
+    n = 1
+    while f"{stem}_{n}" in taken:
+        n += 1
+    return folder / f"{stem}_{n}.png"
+
+
 def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: str,
-              wait: int = 30, deadline: Optional[float] = None) -> Tuple[List[Path], List[Dict[str, Any]]]:
+              wait: int = 30, deadline: Optional[float] = None, searched: set[int] | None = None
+              ) -> tuple[list[Path], list[dict[str, Any]]]:
     """Downloads the best openly licensed, on-subject Commons results for each planned search; records them
     in the folder's credits.json (added to, so a later search keeps the earlier records). `deadline`
-    (time.monotonic()): no further search or look once it has passed; what was found by then is kept."""
+    (time.monotonic()): no further search or look once it has passed; what was found by then is kept. `searched`:
+    source_gaps. No photo an earlier search kept is ever written over (rc93: a second search for a beat replaced the
+    first find's file, and withdrawing the one withdrew the other): each find takes the beat's next free number; only
+    the very same file, fetched again by a resumed run, keeps its own name."""
     import time as _time
     late = lambda: deadline is not None and _time.monotonic() > deadline  # noqa: E731
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -596,10 +674,12 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
     place = ({"lat": loc["latitude"], "lon": loc["longitude"]}
              if loc.get("latitude") and loc.get("longitude") else None)
     paths, credits = [], []
+    earlier = _folder_records(work_dir)   # what earlier searches kept there
     names = _topic_names(topic)
     held_names, held = _held(topic)
     from .credits import is_share_alike, share_alike_kept
     share_alike = share_alike_kept()
+    unasked: set[int] = set()   # beats Commons could not be asked about
     for item in items:
         if late():
             log.info("Picture search stopped at its time budget; %d photo(s) found by then.", len(paths))
@@ -627,6 +707,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
             except requests.RequestException as e:   # held (rc89), too busy (rc92): the museums below are still asked
                 log.info("Beat %d: Commons not searched (%s).", item.beat, e)
                 results, tried = [], []
+                unasked.add(item.beat)
             broad = (getattr(item, "broad", None) or "").strip()
             if getattr(item, "outside_topic", False) and broad and len(results) < commons.WIDEN_BELOW:
                 # A line about something outside the topic: its subject is not in the topic's category, so every
@@ -681,7 +762,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                     if not verify_visual_relevance(cand["title"], item.query):
                         continue
                     verified += 1
-                    dest = work_dir / f"{prefix}{item.beat:02d}_{found + 1}.png"
+                    dest = _free_name(work_dir, f"{prefix}{item.beat:02d}", cand, earlier + credits)
                     try:
                         hosts = {"provider": cand["provider"]} if cand.get("provider") else {}  # its provider's hosts
                         commons.download_jpeg(cand["download_url"], dest, max_wait=wait, **hosts)
@@ -751,21 +832,19 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                       "%d set aside by the look, %d kept.",
                       item.beat, item.query[:80], len(results), searches, len(ranked),
                       "allowed" if share_alike else f"left out: {left_out}", relevant, verified, looked_away, found)
+            if searched is not None and item.beat not in unasked:
+                searched.add(item.beat)
             if museum:
                 log.debug("Beat %d: %d museum and archive candidate(s) after Commons kept none.", item.beat, len(museum))
         except (requests.RequestException, OSError, Image.DecompressionBombError) as e:
             log.warning("Beat %d image search failed (%s); continuing.", item.beat, e)
     if credits:  # the same record a topic folder keeps, so the scene planner can caption these too
         import json
-        record = work_dir / "credits.json"
-        try:
-            earlier = json.loads(record.read_text(encoding="utf-8")).get("images", []) if record.exists() else []
-        except (OSError, ValueError):
-            earlier = []
-        record.write_text(json.dumps(
-            # a cropped copy's record names its original, which sits beside this file (QF-13: the copy is .png)
-            {"reviewed": False, "images": earlier + [{**c, "file": Path(c.get("cropped_from") or c["file"]).name}
-                                                     for c in credits]},
+        # a cropped copy's record names its original, which sits beside this file (QF-13: the copy is .png)
+        new = [{**c, "file": _stored_name(c)} for c in credits]
+        again = {c["file"] for c in new}   # the same photo fetched again: one record of it
+        (work_dir / "credits.json").write_text(json.dumps(
+            {"reviewed": False, "images": [c for c in _folder_records(work_dir) if c.get("file") not in again] + new},
             indent=2, ensure_ascii=False), encoding="utf-8")
         from .scene_planner import _folder_credits
         _folder_credits.cache_clear()  # the planner reads captions through a cache: show it the new ones

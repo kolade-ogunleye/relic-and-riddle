@@ -32,23 +32,6 @@ def test_pager_shows_only_buttons_that_move(page, pages, icons):
     assert format_responsive_keyboard(rows) == rows  # a pager row is never split on small screens
 
 
-def test_waiting_ideas_page_and_keep_place_after_add(db, monkeypatch):
-    from src import topic_proposer
-    monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)  # never the real bank (or its lock, held by a live bot)
-    from tests.test_topic_proposer import _proposal
-    waiting = {s: _proposal(s, title=f"Idea {s}").model_dump() for s in ("a", "b", "c", "d")}
-    monkeypatch.setattr(topic_proposer, "pending", lambda db: dict(waiting))
-    monkeypatch.setattr(topic_proposer, "proposal_text", lambda p: p.title)
-    monkeypatch.setattr(topic_proposer, "add", lambda db, slug: waiting.pop(slug))
-    h = make_command_handler(db, lambda: None, lambda: "")
-    text, buttons = h("cprop", "2")
-    assert "Waiting idea 3 of 4" in text and "Idea c" in text
-    assert [b["text"] for b in buttons[1]] == ["⏮", "◀", "▶"]
-    text, _ = h("ptadd", "2:c")                     # the next idea moves into the same place
-    assert "Waiting idea 3 of 3" in text and "Idea d" in text
-    assert "Idea a" in h("ptskip", "b")[0]          # buttons from the earlier release still work
-
-
 def test_image_topics_list_full_titles_and_number_buttons(db, monkeypatch):
     long_title = "The Extraordinarily Long Title of a Monument That Never Fits a Button"
     topics = [{"id": f"t{i}", "title": long_title if i == 0 else f"Topic {i}"} for i in range(10)]
@@ -269,15 +252,15 @@ def test_start_after_cleared_history_gives_one_visible_panel(db):
 def test_research_tap_while_research_runs_is_explained_not_failed(db, monkeypatch):
     import os
     started = []
-    h = make_command_handler(db, lambda: None, lambda: "", propose_topics=lambda: started.append(1) or "")
+    h = make_command_handler(db, lambda: None, lambda: "", propose_topics=lambda **k: started.append(1) or "")
     db.set_setting("operator_job:x", json.dumps({"resource": "topic-research", "state": "running", "owner_pid": os.getpid(),
                                                  "updated_at": "2026-10-23T01:17:59+00:00", "title": "Researching topic ideas"}))
     text, buttons = h("cpropose", "")
-    assert "already running" in text and not started                       # no duplicate research, no failure
-    text, buttons = h("cideas", "")
-    assert "Research is running" in text and buttons[0][0]["callback_data"] == "jobs:"
+    assert "one look-up runs at a time" in text and not started                       # no duplicate research, no failure
+    text, _ = h("cideas", "")
+    assert "Ideas are being checked since" in text
     db.set_setting("operator_job:x", json.dumps({"resource": "topic-research", "state": "running", "owner_pid": -1}))
-    assert h("cideas", "")[1][0][0]["callback_data"] == "cpropose:"        # a stopped process's record is not running
+    assert "Ideas are being checked since" not in h("cideas", "")[0]       # a stopped process's record is not running
     h("cpropose", "")
     assert started == [1]
 
@@ -369,7 +352,7 @@ def test_typed_propose_shows_the_research_not_an_empty_completed(db):
     calls, ids, release = [], iter(range(800, 850)), threading.Event()
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     bot._api = lambda method, **kw: calls.append((method, kw.get("data") or {})) or {"message_id": next(ids)}
-    def propose():
+    def propose(**_k):
         bot.start_operator_job("Researching topic ideas", lambda: release.wait(60) and ("💡 Research complete: 3 new idea(s).", [[{"text": "Waiting ideas", "callback_data": "cprop:"}]]),
                                resource="topic-research", late=True)
         return ""

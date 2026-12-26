@@ -99,21 +99,6 @@ def test_vps_calculation():
     assert score >= 90.0  # numbers (+15) + tension (+15) + keywords (+10) + 5 facts (+10) + baseline (50) = 100.0
 
 
-@needs_unesco
-def test_discover_engineering_wonders():
-    engine = UNESCOEngine()
-    wonders = engine.discover_engineering_wonders(limit=4, sub_theme="hydraulic")
-    assert len(wonders) >= 1
-    for w in wonders:
-        assert "(i)" in w["criteria"] or "(iv)" in w["criteria"]
-        assert any(k in ["aqueduct", "canal", "hydraulic", "qanat", "cistern", "dam", "reservoir", "water"] for k in w["matched_keywords"])
-
-    # Test exclusion
-    first_title = wonders[0]["title"]
-    filtered = engine.discover_engineering_wonders(limit=4, sub_theme="hydraulic", exclude_titles=[first_title])
-    assert not any(f["title"] == first_title for f in filtered)
-
-
 def test_compute_focal_point(tmp_path):
     from PIL import Image, ImageDraw
     from src.video_composer import VideoComposer
@@ -142,65 +127,3 @@ def test_compute_focal_point(tmp_path):
     im_r.save(right_p)
     cx_r, _ = VideoComposer.compute_focal_point(right_p)
     assert cx_r > 0.65
-
-
-def _discover_handler(db, monkeypatch, tmp_path):
-    import json
-    from src.control import make_command_handler
-    from src import topic_proposer as tp
-    bank_file = tmp_path / "topic_bank.json"
-    bank_file.write_text(json.dumps({"total": 0, "topics": []}), encoding="utf-8")
-    queries_file = tmp_path / "image_queries.json"
-    queries_file.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(tp, "BANK", bank_file)
-    monkeypatch.setattr(tp, "QUERIES", queries_file)
-    return make_command_handler(db, lambda: None, lambda: "")
-
-
-def _adds(buttons):
-    return [b["callback_data"] for row in buttons for b in row if b["callback_data"].startswith("uadd:")]
-
-
-@needs_unesco
-def test_control_discover_command(db, monkeypatch, tmp_path):
-    # One marvel per page (like Waiting ideas): Add/Skip, paging, then back to ideas and the dashboard.
-    h = _discover_handler(db, monkeypatch, tmp_path)
-    text, buttons = h("discover", "hydraulic")
-    assert "UNESCO marvel 1 of" in text and len(_adds(buttons)) == 1
-    assert buttons[0][0]["text"] == "➕ Add" and buttons[-1][0]["callback_data"] == "cdash:"
-    assert "Added" in h("uadd", _adds(buttons)[0].split(":")[1])
-
-
-@needs_unesco
-def test_discover_pagination_with_offset():
-    engine = UNESCOEngine()
-    batch1 = engine.discover_engineering_wonders(limit=3, offset=0, sub_theme="subterranean")
-    batch2 = engine.discover_engineering_wonders(limit=3, offset=3, sub_theme="subterranean")
-    assert len(batch1) == 3
-    assert len(batch2) >= 1
-    # Items in batch 2 should be different from batch 1
-    ids1 = {w["id_number"] for w in batch1}
-    ids2 = {w["id_number"] for w in batch2}
-    assert ids1.isdisjoint(ids2)
-
-
-@needs_unesco
-def test_control_discover_umore_and_duplicate_uadd(db, monkeypatch, tmp_path):
-    h = _discover_handler(db, monkeypatch, tmp_path)
-    text, buttons = h("discover", "subterranean")
-    assert len(_adds(buttons)) == 1
-    nxt = [b["callback_data"] for row in buttons for b in row if b["text"] == "▶"]  # ▶ next marvel
-    assert nxt == ["cdisc:subterranean:1"]
-    second_text, more = h("cdisc", "subterranean:1")              # the next marvel replaces this one
-    assert set(_adds(more)).isdisjoint(_adds(buttons)) and "marvel 2 of" in second_text
-    added_text, after = h("uadd", _adds(more)[0].split(":", 1)[1])  # Add from the panel keeps the place
-    assert "Added UNESCO Marvel" in added_text and "marvel 2 of" in added_text
-    assert set(_adds(after)).isdisjoint(_adds(more))
-    first_id = _adds(buttons)[0].split(":")[1]
-    assert "Added UNESCO Marvel" in h("uadd", first_id)
-    assert "already queued" in h("uadd", first_id)                # a repeated tap never duplicates
-
-
-def test_added_accented_marvel_is_excluded():
-    from src.unesco import _clean_title
-    assert _clean_title("Pyrénées - Mont Perdu") == _clean_title("pyrenees mont perdu") == "pyrenees mont perdu"

@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.db import DB_PATH, PipelineDatabase  # noqa: E402
 
-KEEP_SETTINGS = ("topic_proposals_pending",)
+KEEP_SETTINGS = ("topic_proposals_pending", "ideas_decided", "ideas_proving")
 USAGE_TABLES = ("media_usage", "llm_usage")
 
 

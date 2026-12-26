@@ -147,7 +147,7 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
     ev["recent warnings/errors (last 2 hours)"] = [line[24:] for line in _recent_log()]
     ev["scheduler paused"] = db.get_setting("scheduler_paused", "false") == "true"
     try:  # the studio's inventory, so "how many ..." questions are answered from counts, not guessed
-        from . import music, topic_proposer
+        from . import idea_pool, music
         from collections import Counter
 
         from .control import intakes
@@ -167,7 +167,8 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
                 sum(s.ready for s in intake.values()),
             "topics waiting, by reason": dict(Counter(s.why for s in intake.values() if not s.ready)),
             "topics total": len(topics),
-            "topic ideas waiting for a decision": len(topic_proposer.pending(db)),
+            "topic ideas that passed every check": len(idea_pool.ready(db)),
+            "topic ideas waiting for a decision": len(idea_pool.undecided(db)),
             "reviews waiting for a decision": len(db.list_pending_approvals()),
         }
     except Exception as e:
@@ -311,7 +312,8 @@ def _deterministic(ev: Dict[str, Any]) -> str:
 _COUNTS = [  # (words in a "how many" question, inventory keys answered, plain label)
     (r"music|tracks?|songs?", ("music tracks approved", "music tracks waiting for review", "music tracks in rotation"),
      "Music"),
-    (r"ideas?|proposals?", ("topic ideas waiting for a decision",), "Topic ideas"),
+    (r"ideas?|proposals?", ("topic ideas that passed every check", "topic ideas waiting for a decision"),
+     "Ideas"),
     (r"images?|photos?|pictures?|pools?", ("queued topics with an approved image set", "topics queued"), "Images"),
     (r"topics?|queue", ("topics queued", "topics total"), "Topics"),
     (r"review cards?|reviews? (waiting|pending)|pending reviews?|videos? (waiting|to review)", ("reviews waiting for a decision",), "Reviews"),

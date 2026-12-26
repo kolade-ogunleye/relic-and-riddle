@@ -64,7 +64,7 @@ def test_waiting_ideas_edits_original_panel_without_sending_cards(db, monkeypatc
         bot._workers.shutdown(wait=True)
         bot._workers = None
     edit = [data for method, data in calls if method == "editMessageText"][-1]
-    assert edit["message_id"] == 42 and "No topic proposals" in edit["text"]
+    assert edit["message_id"] == 42 and "Nothing waits for your word" in edit["text"]
     assert not any(method == "sendMessage" for method, _ in calls)
 
 
@@ -234,10 +234,12 @@ def test_research_completes_on_originating_panel(db, monkeypatch):
     def start(title, work, **kwargs):
         updates.append((title, work(), kwargs))
     bot = SimpleNamespace(start_operator_job=start)
-    monkeypatch.setattr(topic_proposer, "propose", lambda _: [object()])
+    monkeypatch.setattr(topic_proposer, "propose", lambda _db, **_asked: [object()])
+    monkeypatch.setattr("src.config.PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)   # a search asks the limits first (rc93)
+    monkeypatch.setattr("src.idea_pool.before_the_run", lambda seconds, now=None: True)
     trigger = main._proposal_trigger(db, bot)
     assert trigger() == ""
-    assert len(updates) == 1 and "Research complete" in updates[0][1][0]
+    assert len(updates) == 1 and "1 new idea found" in updates[0][1][0]
 
 
 def test_background_completion_does_not_overwrite_a_newer_screen(db, monkeypatch):

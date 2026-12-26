@@ -1016,7 +1016,8 @@ def proposal_bank(db, monkeypatch, tmp_path):
 
 def test_a_source_free_proposal_is_refused_and_stays_waiting(db, proposal_bank):
     from src import topic_proposer as tp
-    db.set_setting(tp.PENDING_KEY, json.dumps({"new_subject": _proposal(sources=[]).model_dump(mode="json")}))
+    db.set_setting(tp.PENDING_KEY, json.dumps({
+        "new_subject": _proposal(sources=[]).model_dump(mode="json") | {"stage": "ready"}}))
     before = db.topic_bank_file.read_bytes(), proposal_bank.read_bytes()
     with pytest.raises(ValueError, match="source"):
         tp.add(db, "new_subject")
@@ -1024,9 +1025,11 @@ def test_a_source_free_proposal_is_refused_and_stays_waiting(db, proposal_bank):
     assert "new_subject" in tp.pending(db)
 
 
-def test_an_added_proposal_keeps_its_assessment_and_drops_a_failing_hook(db, proposal_bank):
+def test_an_added_proposal_keeps_its_assessment_and_drops_a_failing_hook(db, proposal_bank, monkeypatch):
     from src import topic_proposer as tp
-    db.set_setting(tp.PENDING_KEY, json.dumps({"new_subject": _proposal(hook="A hook.").model_dump(mode="json")}))
+    db.set_setting(tp.PENDING_KEY, json.dumps({
+        "new_subject": _proposal(hook="A hook.").model_dump(mode="json") | {"stage": "ready"}}))
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")   # what is proven: test_rc93_ideas
     tp.add(db, "new_subject")
     added = next(t for t in json.loads(db.topic_bank_file.read_text(encoding="utf-8"))["topics"]
                  if t["id"] == "new_subject")
@@ -1041,8 +1044,9 @@ def test_research_drops_the_viral_tag_and_a_source_free_proposal(db, proposal_ba
     monkeypatch.setattr(tp, "claude_available", lambda: True)   # the Claude path, every call mocked: no model call
     monkeypatch.setattr("src.free_llm.claude_engine", lambda: True)
     monkeypatch.setattr(tp, "research", lambda *a, **k: ("notes", [Source(title="s", url="https://source.example/a")]))
+    six = {"key_facts": ["It took 40 years.", "b", "c", "d", "e", "f"], "answer": "By hand."}   # rc93
     monkeypatch.setattr(tp, "structured_call", lambda *a, **k: TopicProposals(topics=[
-        _proposal(), _proposal(slug="other_subject", title="Other subject", sources=[])]))
+        _proposal(**six), _proposal(slug="other_subject", title="Other subject", sources=[], **six)]))
     fresh = tp.propose(db)
     assert [p.slug for p in fresh] == ["new_subject"] and "#ReelsViral" not in fresh[0].hashtags
 

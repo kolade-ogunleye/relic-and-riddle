@@ -565,6 +565,7 @@ def test_stage_map_and_single_summary_function(tmp_path):
         "media": pytest.approx(0.14),
         "motion": pytest.approx(0.11),
         "preview": 0.0,   # D-08: the review-time carousel preview's own stage
+        "ideas": 0.0,     # rc93: the checking of ideas is no run's cost
     }
     assert summary["total_usd"] == pytest.approx(0.56)
     assert summary["tts_characters"] == 1000

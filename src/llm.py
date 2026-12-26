@@ -29,7 +29,7 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Callable, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar, Union
 
 import anthropic
 from pydantic import BaseModel
@@ -122,10 +122,8 @@ def independent_models(candidates, payload: dict | None) -> list[str]:
     """`candidates` (in order, once each) without the Claude models that wrote this draft (L-2): the second check
     never runs on the model that wrote what it checks. Only Claude models are compared: the Gemini writer and checker
     are different models by configuration."""
-    def base(model: str) -> str:   # a dated snapshot id ("claude-sonnet-5-5-20261001") is the model it names
-        return re.sub(r"-\d{8}$", "", str(model).strip())
-    wrote = {base(m) for m in writer_models(payload) if m.startswith("claude")}
-    return [m for m in dict.fromkeys(c for c in candidates if c) if base(m) not in wrote]
+    wrote = {base_model(m) for m in writer_models(payload) if m.startswith("claude")}
+    return [m for m in dict.fromkeys(c for c in candidates if c) if base_model(m) not in wrote]
 
 
 def second_check_pool(first, payload: dict | None) -> list[str]:
@@ -174,6 +172,7 @@ def task(name: str):
 # The model that actually answered each call made inside watch_served() (the photo callouts' audit records it: a
 # budget swap, a refusal fallback or the free engine's Claude last resort serves another model than configured).
 _served: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_served", default=None)
+_searched: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_searched", default=None)
 
 
 @contextmanager
@@ -185,6 +184,31 @@ def watch_served():
         yield got
     finally:
         _served.reset(token)
+
+
+@contextmanager
+def watch_answered():
+    """Collects every model that answered inside the block, the web searches' too (rc93: an idea's writer and its
+    second checker are compared by these, never by the configured names)."""
+    got: list[str] = []
+    served, searched = _served.set(got), _searched.set(got)
+    try:
+        yield got
+    finally:
+        _served.reset(served)
+        _searched.reset(searched)
+
+
+def note_searched(model: Any) -> None:
+    """Records the model that answered a web search (only inside watch_answered)."""
+    got = _searched.get()
+    if got is not None and isinstance(model, str) and model:
+        got.append(model)
+
+
+def base_model(model: str) -> str:
+    """The model a dated snapshot id ("claude-sonnet-5-5-20261001") names."""
+    return re.sub(r"-\d{8}$", "", str(model).strip())
 
 
 def note_served(model: str | None) -> None:
@@ -437,6 +461,7 @@ def research(system: str, prompt: str, *, web_search_uses: int, effort: str = "h
                 response = _send_again(send, model)
                 continue
             _check_stop(response)
+            note_searched(getattr(response, "model", None) or model)
 
             text = "".join(b.text for b in response.content if b.type == "text").strip()
             if not text:
@@ -502,6 +527,7 @@ def research_with_evidence(system: str, prompt: str, *, web_search_uses: int, ef
                 response = _send_again(send, model)
                 continue
             _check_stop(response)
+            note_searched(getattr(response, "model", None) or model)
             text = "".join(b.text for b in response.content if b.type == "text").strip()
             if not text:
                 raise LLMError("Research returned no text.")

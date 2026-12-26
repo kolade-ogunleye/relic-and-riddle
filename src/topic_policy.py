@@ -28,7 +28,10 @@ from typing import Any
 from . import config, url_guard
 
 # anniversaries: the anniversary calendar (src/anniversaries.py)
-EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries", "season")
+# commons_categories: the topic's own Commons categories, for a topic whose photo plan names none (photo_queries);
+# free_photos: how many large, freely licensed files the fullest of them held when measured (the night's order)
+EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries", "season", "commons_categories",
+                  "free_photos")
 UNASSESSED = "Editorial sensitivity assessment pending"   # a topic nobody has assessed is treated as sensitive
 UNCLASSIFIED = "unclassified"
 VIRAL_TAG = "#reelsviral"
@@ -131,6 +134,15 @@ def intake_problems(topic: dict[str, Any]) -> list[str]:
     return [] if sources_valid(topic.get("sources")) else ["at least one public HTTPS source is required"]
 
 
+def picture_problems(entry: dict[str, Any]) -> list[str]:
+    """What is wrong with an entry's optional commons_categories and free_photos."""
+    names, free = entry.get("commons_categories", []), entry.get("free_photos", 0)
+    return (["commons_categories must be a list of names without \"Category:\""] if not isinstance(names, list) or any(
+        not isinstance(n, str) or not n.strip() or n.startswith("Category:") or set(n) & set("|#[]{}<>")
+        for n in names) else []) + (
+        ["free_photos must be a count"] if type(free) is not int or free < 0 else [])
+
+
 def lint_bank(bank: dict[str, Any]) -> list[str]:
     """Every problem of the committed bank (scripts/lint_topic_bank.py, CI): a topic without a source, a hook that
     fails QF-14's rule or drops a hedge its key facts keep, no concrete fact, no region group or sensitivity
@@ -171,6 +183,7 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
             from .anniversaries import record_problems
             problems += [f"{tid}: anniversary {i + 1}: {p}" for i, record in enumerate(dates)
                          for p in record_problems(record)]
+        problems += [f"{tid}: {p}" for p in picture_problems(topic)]
         if "season" in topic:
             from .anniversaries import season_problems
             problems += [f"{tid}: {p}" for p in season_problems(topic["season"])]
@@ -184,9 +197,29 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
         if not (isinstance(by, dict) and str(by.get("region_group") or "").strip() and str(by.get("why") or "").strip()
                 and isinstance(by.get("sensitivity"), list) and UNASSESSED not in by["sensitivity"]):
             problems.append(f"{tid}: an assessment names a region, the reasons for care ([] for none) and why")
+        problems += [f"{tid}: {p}" for p in picture_problems(by if isinstance(by, dict) else {})]
     if not topics or bank.get("total") != len(topics):
         problems.append("topic total is missing or inconsistent")
     return problems
+
+
+# Words a story about deaths or remains is told with (rc93): an idea that uses one is sensitive whatever a model said.
+# Bones and mummies of animals and a skull in a painting are not meant, so these count only as human ones.
+_CARE = {
+    "deaths": re.compile(
+        r"\b(?:massacre\w*|mass (?:killing|murder|grave)s?|slaughter\w*|genocid\w*|severed|behead\w*|decapitat\w*|"
+        r"lynch\w*|murder\w*|rape[ds]?|raping|human sacrifices?|(?:was|were|been|be) (?:executed|hanged|killed)|"
+        r"execution of|killed (?:about |over |nearly |more than |hundreds|thousands|\d))", re.IGNORECASE),
+    "human remains": re.compile(
+        r"\b(?:severed heads?|corpses?|human (?:remains|bones?|skulls?|skeletons?|heads?|mumm\w+)|"
+        r"mass graves?)\b", re.IGNORECASE),
+}
+
+
+def care_words(*texts: str) -> list[str]:
+    """The reasons for care these texts give by their words."""
+    said = " ".join(str(t or "") for t in texts)
+    return [reason for reason, words in _CARE.items() if words.search(said)]
 
 
 def sensitivity_note(topic: dict[str, Any]) -> str:

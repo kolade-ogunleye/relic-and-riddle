@@ -35,6 +35,7 @@ RECORD_DAYS, RECORD_EPISODES = 30, 3   # what an episode costs: these last days,
 
 # What is left must hold this many episodes for each day still to come, and two more: the second one and a dear one
 A_DAY, MORE = 1.2, 2
+NOT_KNOWN = f"what an episode costs is known from {RECORD_EPISODES} episodes on"
 COMPARE_DAYS, COMPARE_FROM = 14, 3   # days at two a day before its reach is compared, and Reels measured on each side
 
 STATE = "reels_per_day"            # {"allowed": 1 (as installed) or 2; "two", "since", "one_since", "ready",
@@ -86,16 +87,22 @@ def set_allowed(db: Any, most: str) -> None:
         _change(db, allowed=2)
 
 
+def ready_topics(db: Any) -> tuple[int, int]:
+    """(the topics ready to be made, those whose record could not be read): what two a day and Keep the queue full
+    (idea_pool.fill) both count."""
+    from .topic_intake import UNREADABLE, state as intake
+    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
+    return sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
+
+
 def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
     """The nightly count of ready topics: two a day from TWO_FROM, one a day under ONE_UNDER, said when it changes."""
     from .notifications import say
-    from .topic_intake import UNREADABLE, state as intake
     state, now = _setting(db, STATE), now or datetime.now(UTC)
     day = post_schedule.day_slots(now.astimezone(post_schedule.tz()).date())
     if state.get("allowed") != 2 or len(day) < 2:
         return
-    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
-    ready, unread = sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
+    ready, unread = ready_topics(db)
     if _setting(db, STATE).get("allowed") != 2:   # tapped while the topics were counted
         return
     before = state.get("two") is True
@@ -329,9 +336,10 @@ def _topic(db: Any, others: list[dict[str, Any]], slot: datetime) -> dict[str, A
 
 
 # ------------------------------------------------------------------ money
-def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
+def _too_dear(db: Any, quota: Callable[[], Any], now: datetime, a_day: float = A_DAY) -> str | None:
     """Why a second episode would leave too little for the first ones of the coming days ("" when it would not), from
-    what the last RECORD_DAYS days cost for each episode reviewed, everything around them included. None: not known."""
+    what the last RECORD_DAYS days cost for each episode reviewed, everything around them included but the checking of
+    ideas, which is no episode's cost (rc93). None: not known. `a_day`: the episodes a day money is kept for."""
     from .free_llm import PRICE_RISE
     from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
     rise = PRICE_RISE.isoformat()   # Gemini's price doubles: what it cost before counts double after
@@ -355,14 +363,15 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
     since = (now - timedelta(days=RECORD_DAYS)).isoformat()
     episodes = _query(db, "SELECT COUNT(DISTINCT topic_id) FROM approvals WHERE created_at >= ?", (since,))[0][0]
     if (caps or voice) and episodes < RECORD_EPISODES:
-        return f"what an episode costs is known from {RECORD_EPISODES} episodes on"
+        return NOT_KNOWN
     month = now.astimezone(UTC).strftime("%Y-%m")
     left = calendar.monthrange(now.astimezone(UTC).year, now.astimezone(UTC).month)[1] - now.astimezone(UTC).day
     for name, cap, table, cost, where, args in caps:
         total = f"SELECT COALESCE({cost}, 0) FROM {table} WHERE {where} AND "
-        each = _query(db, total + "created_at >= ?", (*args, since))[0][0] / episodes
+        episode = "COALESCE(stage, '') <> 'ideas' AND created_at >= ?"
+        each = _query(db, total + episode, (*args, since))[0][0] / episodes
         spent = _query(db, total + "substr(created_at, 1, 7) = ?", (*args, month))[0][0]
-        need = each * (A_DAY * left + MORE)
+        need = each * (a_day * left + MORE)
         if each and spent + need > cap:
             return (f"{name}: ${spent:.2f} of ${cap:.2f} is spent this month, and ${need:.2f} is kept for "
                     + _kept(left, "left"))
@@ -372,7 +381,7 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime) -> str | None:
         resets = float(voice.get("resets") or now.timestamp() + 31 * 86400)   # not said: as far off as it can be
         days = max(0, math.ceil((resets - now.timestamp()) / 86400))
         free = int(voice.get("limit") or 0) - int(voice.get("used") or 0)
-        need = each * (A_DAY * days + MORE)
+        need = each * (a_day * days + MORE)
         if each and free < need:
             return (f"the voice plan: {max(0, free):,} credits are left, and {need:,.0f} are kept for "
                     + _kept(days, "until it resets"))

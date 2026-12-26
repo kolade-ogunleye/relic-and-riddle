@@ -63,7 +63,7 @@
   },
   "scripts/fetch_commons_images.py": {
    "E402": 4,
-   "E501": 2,
+   "E501": 1,
    "UP045": 2
   },
   "scripts/fetch_geodata.py": {
@@ -328,12 +328,12 @@
    "B007": 1,
    "B905": 1,
    "E402": 5,
-   "E501": 135,
+   "E501": 121,
    "E731": 3,
    "E741": 1,
    "F401": 1,
    "UP006": 97,
-   "UP017": 14,
+   "UP017": 13,
    "UP035": 4,
    "UP045": 40
   },
@@ -818,7 +818,7 @@
    "B905": 1,
    "E401": 1,
    "E402": 3,
-   "E501": 104,
+   "E501": 103,
    "E731": 1,
    "F401": 1,
    "UP006": 42,
@@ -862,7 +862,7 @@
    "UP045": 3
   },
   "src/topic_proposer.py": {
-   "E501": 3,
+   "E501": 1,
    "UP017": 1,
    "UP045": 1
   },
@@ -881,10 +881,10 @@
   },
   "src/unesco.py": {
    "B023": 1,
-   "E501": 3,
-   "UP006": 14,
+   "E501": 2,
+   "UP006": 9,
    "UP035": 2,
-   "UP045": 17
+   "UP045": 15
   },
   "src/upscale.py": {
    "UP006": 6,
@@ -1149,7 +1149,7 @@
    "E731": 1
   },
   "tests/test_control.py": {
-   "E501": 27,
+   "E501": 23,
    "UP017": 1
   },
   "tests/test_copy_edit_2026_10_29.py": {
@@ -2181,7 +2181,7 @@
    "E501": 7
   },
   "tests/test_telegram_release_safety.py": {
-   "E501": 9,
+   "E501": 8,
    "UP017": 1
   },
   "tests/test_telegram_ux.py": {
@@ -2229,7 +2229,7 @@
    "F401": 1
   },
   "tests/test_topic_proposer.py": {
-   "E501": 6
+   "E501": 4
   },
   "tests/test_trace_false_positives_2026_10_29.py": {
    "E501": 2
@@ -2274,7 +2274,7 @@
    "E501": 2
   },
   "tests/test_unesco_and_upgrades.py": {
-   "E501": 4,
+   "E501": 3,
    "W293": 1
   },
   "tests/test_verdicts_and_rights.py": {

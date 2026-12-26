@@ -10,7 +10,7 @@ def _proposal(slug, url="https://real.org/a", title=None):
     return TopicProposal(
         slug=slug, title=title or slug.replace("_", " ").title(), sub_theme="Ancient Engineering",
         hook="A true hook.", location=ProposedLocation(name="Site", city="C", region="R", country="X"),
-        key_facts=["f1", "f2", "f3", "f4", "f5"], hashtags=["#a"] * 7, image_queries=["site"],
+        key_facts=["f1", "f2", "f3", "f4", "f5", "f6"], answer="By hand.", hashtags=["#a"] * 7, image_queries=["site"],
         image_keywords=["Site"], why_it_works="Strong visuals.", sources=[Source(title="s", url=url)])
 
 
@@ -45,6 +45,9 @@ def test_add_appends_to_bank_queries_and_db(wired, monkeypatch):
     proposal = _proposal("roman_dodecahedron").model_copy(update={"image_queries": ["Roman dodecahedron", "site"]})
     monkeypatch.setattr(tp, "structured_call", lambda *a, **k: TopicProposals(topics=[proposal]))
     tp.propose(db)
+    with pytest.raises(ValueError, match="not checked yet"):   # rc93: a search's find is proven first (idea_pool)
+        tp.add(db, "roman_dodecahedron")
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")                    # what is proven: test_rc93_ideas
     topic_id = tp.add(db, "roman_dodecahedron")
     assert topic_id == "roman_dodecahedron"
     assert db.get_topic_by_id(topic_id)["status"] == "queued"
@@ -93,21 +96,6 @@ def test_propose_rejects_near_duplicate_of_bank(wired, monkeypatch):
     monkeypatch.setattr(tp, "structured_call", lambda *a, **k: TopicProposals(topics=[
         _proposal("hidden_derinkuyu", title="The Hidden City of Derinkuyu"), _proposal("eupalinos", title="Tunnel of Eupalinos")]))
     assert [p.slug for p in tp.propose(db)] == ["eupalinos"]
-
-
-def test_proposals_command_resends_pending(wired, monkeypatch):
-    from src.control import make_command_handler
-    db, _ = wired
-    monkeypatch.setattr(tp, "structured_call", lambda *a, **k: TopicProposals(topics=[_proposal("eupalinos", title="Tunnel of Eupalinos")]))
-    tp.propose(db)
-    sent = []
-    h = make_command_handler(db, lambda: None, lambda: "", send_message=lambda text, buttons: sent.append(buttons) or True)
-    text, buttons = h("proposals", "")
-    assert "Tunnel of Eupalinos" in text and not sent
-    assert any(b["callback_data"] == "ptadd:0:eupalinos" for row in buttons for b in row)
-    tp.skip(db, "eupalinos")
-    text, buttons = h("proposals", "")
-    assert "No topic proposals waiting" in text
 
 
 def test_free_engine_research_never_calls_claude(wired, monkeypatch):

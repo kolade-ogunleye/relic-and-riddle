@@ -19,7 +19,7 @@ GROUPS = {
     "Topics": [
         ("queue", "The topic queue · all · bump 4 · drop 4 · requeue 4 · undo · next"),
         ("add", "Add a topic by title · The Lost Labyrinth"),
-        ("ideas", "Topic ideas · research · waiting · unesco"),
+        ("ideas", "Ideas that passed every check · research · waiting"),
     ],
     "Pictures and media": [
         ("photos", "A topic's pictures · 4 · 4 fetch · 4 upload · 4 drop 8 9 · 4 keep 8 9 · 4 subject Page title · "
@@ -134,8 +134,8 @@ def normalise_command(command, args):
                     else words[0])
         return "image", words[0]
     elif command == "ideas":
-        if first in ("research", "waiting", "unesco"):
-            return {"research": "propose", "waiting": "proposals", "unesco": "discover"}[first], rest
+        if first in ("research", "waiting"):
+            return {"research": "propose", "waiting": "proposals"}[first], rest
     elif command == "music" and first in ("find", "library"):
         return "music", ("fetch " + rest).strip() if first == "find" else "approved"
     elif command == "activity":

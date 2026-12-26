@@ -1,7 +1,8 @@
 """
 Fetch licensed scene images for topics from Wikimedia Commons.
 
-For each topic short of images, runs the curated searches in data/topics/image_queries.json,
+For each topic short of images, lists its own Commons categories, then, while it is still short, runs
+the curated searches in data/topics/image_queries.json,
 keeps only files whose title contains a topic keyword, whose licence is acceptable and whose
 resolution is sufficient, decodes them to lossless PNG in assets/<topic_id>/, records
 author/licence/source in credits.json, and writes contact_sheet.jpg for review.
@@ -17,6 +18,7 @@ Usage:
 
 import argparse
 from typing import Optional
+import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +53,10 @@ from src.db import PipelineDatabase  # noqa: E402
 # A ranked pool, not a fixed handful: the scene planner picks per beat from all of them, using
 # each image's caption (title, description, date) and the picture itself.
 TARGET_IMAGES = 20
+# No fetch downloads more than this (or twice its target, when that is more), nor with less free disk than a run needs:
+# a normal set takes 20 to 40. It stops what no other rule foresaw.
+MOST_DOWNLOADS = 80
+LEAST_FREE_GB = 5
 
 
 def interleave(ranked_lists: list) -> list:
@@ -136,12 +142,14 @@ def fetch_topic(topic: dict, spec: dict, target_images: int = TARGET_IMAGES,
     """Openly licensed images (public domain, CC0, CC BY; no CC BY-SA: credits.retired_licence). Returns how many the
     topic has.
 
-    The order: Commons, then The Met (CC0) for what it leaves short of `target_images`. A Commons request that
+    The order: the topic's own Commons categories by listing (rc94: no search engine is asked), Commons' search for
+    what they leave short of `target_images`, then The Met (CC0) for what that leaves short. A Commons request that
     fails does not cost the set The Met's pictures either: they are asked for and saved, and then the error is raised.
 
     Whether the search was whole: `cuts` (below) says in words how it was cut short: a picture no answer came
     for, or the
-    download cap reached. Empty, and no error raised: every search was made, The Met's
+    download cap reached, or the search left out because the categories filled the set. Empty, and no error raised:
+    every search was made, The Met's
     included when Commons left the set short. A cut search is said in the output.
 
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
@@ -240,7 +248,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         print(f"  {topic['id']}: already has {counted()} images")
         return counted()
 
-    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity
+    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity, with_categories
+    spec = with_categories(spec, topic)
     queries, keyword_names, subject_anchor = query_plan(spec)
     try:
         require_identity(spec, subject_anchor)
@@ -274,10 +283,22 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     added = 0
     candidate_options = {"essential_titles": essential_titles} if essential_titles else {}
 
-    def capped() -> bool:   # rc88: the documentary's nightly download cap is used
-        return downloads is not None and downloads["made"] >= downloads["left"]
+    made = 0
+
+    def ceiling() -> str:
+        """Why this fetch downloads nothing more, whatever is missing, or ""."""
+        if made >= max(MOST_DOWNLOADS, 2 * target_images):
+            return f"{made} pictures were downloaded, the most a fetch takes"
+        if shutil.disk_usage(topic_dir).free < LEAST_FREE_GB * 1024 ** 3:
+            return f"less than {LEAST_FREE_GB} GB of disk is free"
+        return ""
+
+    def capped() -> bool:   # rc88: the documentary's nightly download cap is used; or the ceiling of any fetch
+        return (downloads is not None and downloads["made"] >= downloads["left"]) or bool(ceiling())
 
     def fetch_picture(cand, dest):
+        nonlocal made
+        made += 1
         if downloads is not None:
             downloads["made"] += 1
         # An undersized legacy/unknown record consumes the quota until refreshed.
@@ -302,6 +323,18 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         cand.update(width=w, height=h, vertical_crop_width=vertical_crop_width(w, h))
         return stored(dest)   # the kept source JPEG, or the decoded PNG (QF-13)
 
+    def quota_full(cand: dict, kind: str) -> str:
+        """Which quota of the set a picture by this author, of this shot class, would exceed, or ""."""
+        placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
+        author = photo_pool.known_author(cand)
+        if photo_pool.author_quota_applies(target_images) and author and sum(
+                photo_pool.known_author(c) == author for c in placed) >= max(1, int(target_images * 0.35)):
+            return "author quota"
+        if kind != "unknown" and sum(photo_pool.shot_class(c) == kind for c in placed) >= max(
+                1, (target_images + 1) // 2):
+            return "shot class quota"
+        return ""
+
     def diverse_candidate(cand, dest):
         try:
             cand.update(photo_pool.signature(dest))
@@ -314,16 +347,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 {**cand, "file": dest.name, "reserve_reason": "near duplicate"})   # a reason never offered back
             have.add(cand["title"])
             return False
-        placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
-        duplicate = photo_pool.duplicate_of(cand, placed)
-        cand_author = photo_pool.known_author(cand)
-        author_count = sum(photo_pool.known_author(c) == cand_author for c in placed) if cand_author else 0
-        class_count = sum(photo_pool.shot_class(c) == cand["shot_class"] for c in placed)
-        reason = ("near duplicate" if duplicate else
-                  "author quota" if photo_pool.author_quota_applies(target_images) and cand_author
-                  and author_count >= max(1, int(target_images * 0.35)) else
-                  "shot class quota" if cand["shot_class"] != "unknown" and class_count >= max(1, (target_images + 1) // 2)
-                  else "")
+        duplicate = photo_pool.duplicate_of(cand, [c for c in images if not retired_licence(c)])
+        reason = "near duplicate" if duplicate else quota_full(cand, cand["shot_class"])
         if reason and not photo_pool.protected(cand):
             credits.setdefault("diversity_reserve", []).append({**cand, "file": dest.name, "reserve_reason": reason})
             have.add(cand["title"])
@@ -341,8 +366,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 pages.append(p)
         return pages
 
-    def admit(ranked_lists: list) -> None:
-        """Downloads the candidates, best of each search first, until the set has its target."""
+    def admit(ranked_lists: list, goal: int = target_images, listed: bool = False) -> None:
+        """Downloads the candidates, best of each search first, until the set has its target (or `goal`). `listed`: a
+        category's, hundreds of files: one that a full quota would set aside anyway is not downloaded."""
         nonlocal added
         ordered = interleave(ranked_lists)
         ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
@@ -352,9 +378,11 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 break
             if cand["relevance"] <= 0 or namesake(cand):
                 continue  # metadata says off-subject, nowhere near the site, or a namesake
-            if counted() >= target_images and cand["title"] not in missing_essential:
+            if counted() >= goal and cand["title"] not in missing_essential:
                 continue
             if cand["title"] in have:
+                continue
+            if listed and not photo_pool.protected(cand) and quota_full(cand, photo_pool.provisional_shot_class(cand)):
                 continue
             n = 1
             while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
@@ -376,9 +404,117 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             have.add(cand["title"])
             added += 1
 
+    def list_categories(names: list, subject: str) -> bool:
+        """The topic's own Commons categories, read by listing, at most LIST_REQUESTS requests. Those of its subject
+        (the first, its Wikidata item's, one that names it whole) may fill the set: their files, then those of their
+        subcategories one level down, read on while pictures are missing. A context category (its museum, its library)
+        adds only what is then still missing, at most a quarter of the set. True when nothing was left unread, or what
+        is unread would be left unread again: this fetch added nothing."""
+        from src import commons
+        text = " | ".join([topic.get("title") or "", *spec["keywords"], *curated_queries(spec), *names])
+        told = " | ".join([text, topic.get("hook") or "", *(topic.get("key_facts") or [])])
+        whole = [normalize(name) for name in dict.fromkeys([names[0], subject]) if name]
+        own = [name for name in names if any(w in normalize(name) for w in whole)]
+        context = [name for name in names if name not in own]
+        readers = {name: commons.category_files(name) for name in names}   # those with files not read yet
+        found: dict[str, list] = {}
+        tried: set[str] = set()
+        left, unread = commons.LIST_REQUESTS, False
+
+        def ask(call):
+            """call(), one request; None when it failed: the others are asked all the same. Asked to wait: raised."""
+            nonlocal left
+            left -= 1
+            try:
+                return call()
+            except (commons.RateLimited, commons.ServerLag):
+                raise
+            except requests.RequestException as e:
+                print(f"    a category was not listed: {e}")
+                cuts.append("a category was not listed")
+                return None
+
+        def read(name: str) -> None:
+            checkpoint()
+            answer = ask(lambda: next(readers[name]))
+            if answer is None or not answer[1]:
+                del readers[name]
+            if answer is not None:
+                found[name] = commons.varied([
+                    cand for cand in best_first(list(candidates(answer[0], keywords, **candidate_options)), keywords,
+                                                place)
+                    if cand["relevance"] > 0 and cand["title"] not in have | tried and not namesake(cand)
+                    and not commons.listing_junk(cand, text, told)])
+
+        def steps(group: list, floor: int):
+            """The group's requests, a yield after each round: a first page of every category, more of them, their
+            subcategories, then whatever is left."""
+            for name in group:
+                if left > floor:
+                    read(name)
+            yield
+            for name in group:
+                for _ in range(commons.LIST_PAGES - 1):
+                    if name in readers:
+                        read(name)
+                        yield
+            for name in list(group) if group is own else []:
+                inner = [sub for sub in ask(lambda name=name: commons.subcategories(name)) or []
+                         if sub not in names and not commons.listing_junk({"categories": [sub]}, text, told)]
+                yield
+                for sub in inner[:commons.LIST_SUBCATS]:
+                    if sub not in group:
+                        group.append(sub)
+                        readers[sub] = commons.category_files(sub)
+                        read(sub)
+                        yield
+            while rest := [name for name in group if name in readers]:
+                for name in rest:
+                    read(name)
+                    yield
+
+        def fill(group: list, goal: int, floor: int = 0) -> None:
+            """Reads until there are two candidates a missing picture, downloads, and reads on while short of `goal`."""
+            nonlocal unread
+            todo, more = steps(group, floor), True
+            while more and counted() < goal and not capped() and not commons.wikimedia_held():
+                while len({c["title"] for cands in found.values() for c in cands}) < 2 * (goal - counted()):
+                    if left <= floor:
+                        more, unread = False, True
+                        break
+                    if next(todo, todo) is todo:
+                        more = False
+                        break
+                tried.update(c["title"] for cands in found.values() for c in cands)
+                admit(list(found.values()), goal, listed=True)
+                found.clear()
+
+        before = added
+        fill(own, target_images, 2 if context else 0)
+        if context and counted() < target_images:
+            here = {normalize(name) for name in context}
+            placed = sum(bool(here & {normalize(c) for c in image.get("categories") or []}) for image in images)
+            fill(context, min(target_images, counted() + max(1, target_images // 4) - placed))
+        print(f"  {commons.LISTED_LINE}{topic['id']}: {len(tried)} candidates by "
+              f"{commons.LIST_REQUESTS - left} requests")
+        return added == before or not unread
+
     searches = [*sorted(missing_essential), *queries]
     commons_error = None
     try:
+        # 0. The topic's own categories, which need no search engine; the searches then look for what is missing.
+        from src.asset_pipeline import LISTED_AT
+        own = [c.removeprefix("Category:").strip() for c in [*(spec.get("commons_categories") or []),
+                                                             subject_anchor.get("category") or ""]]
+        names = [name for name in dict.fromkeys(own) if name]
+        read_out = list_categories(names, own[-1]) if names else True
+        silent = not subject_anchor and spec.get("shot_queries") and (spec.get("qid") or spec.get("wikidata_title"))
+        if counted() < target_images:
+            if read_out and not cuts and not capped() and not silent:   # all of it was read, and it is not enough:
+                credits[LISTED_AT] = datetime.now(UTC).isoformat()   # not listed again soon while the search rests
+        elif not missing_essential - {record.get("title") for record in images}:
+            searches = []
+            cuts.append("its categories filled the set, so the search was not asked")
         ranked_lists = []
         for q in searches:
             checkpoint()
@@ -442,6 +578,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
         admit(ranked_lists)
 
+    if stopped := ceiling():
+        cuts.append(stopped)
     if not keep_approval:
         if added:
             credits["reviewed"] = False  # new images always need a fresh look
@@ -482,6 +620,8 @@ def main() -> int:
                         help="At most this many pictures downloaded (the documentary's nightly cap)")
     parser.add_argument("--keep-approval", action="store_true",
                         help="Only add pictures: the set's approval and its pictures stay as they are")
+    parser.add_argument("--search-rests", type=int, default=0,
+                        help="Commons' search is too busy for this many seconds: only list the topic's categories")
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Write here instead of assets/ (e.g. a fresh set to compare before swapping in)")
     args = parser.parse_args()
@@ -489,18 +629,24 @@ def main() -> int:
     from src.topic_store import read_queries
     specs = read_queries(TOPICS_DIR / "image_queries.json")   # with this host's own topics' searches (QF-111)
     db = PipelineDatabase()
-    topics = [db.get_topic_by_id(args.topic_id)] if args.topic_id else db.list_all_topics()
+    from src.idea_pool import topic_being_proven   # an idea's pictures are looked for before it is a topic (rc93)
+    topics = ([db.get_topic_by_id(args.topic_id) or topic_being_proven(db, args.topic_id)] if args.topic_id else
+              db.list_all_topics())
     if not topics or topics[0] is None:
         print("Unknown topic")
         return 1
 
     from src import commons
+    from src.photo_queries import can_list
+    if args.search_rests > 0:
+        commons.rest_search(args.search_rests)
     short, busy = [], []
     for t in topics:
-        if commons.wikimedia_held() or commons.search_rest_seconds():   # rc88: after Wikimedia's 429 (here or shared),
-            # or while its search is too busy (rc92), no further topic is searched
+        if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is looked for
             break
         spec = specs.get(t["id"])
+        if commons.search_rest_seconds() and not can_list(t, spec):   # rc92: nor searched while the search is too busy
+            continue
         if not spec:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")
             continue

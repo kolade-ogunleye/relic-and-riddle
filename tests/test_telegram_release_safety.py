@@ -249,7 +249,7 @@ def test_credits_already_in_the_new_caption_are_not_doubled():
 
 
 @pytest.mark.parametrize("resource, parent", [("topic-research", "cideas:"), ("fetchimages:amber_room_heist", "cimages:"),
-                                              ("mfetch:", "cmusic:"), ("uadd:123::0", "cdisc:"), ("jobs-unknown", None)])
+                                              ("mfetch:", "cmusic:"), ("jobs-unknown", None)])
 def test_a_job_card_offers_the_screen_it_came_from(db, monkeypatch, resource, parent):
     # "Researching topic ideas" offered Cancel, Jobs and Dashboard, but no way back to Topic ideas.
     import threading
@@ -262,7 +262,7 @@ def test_a_job_card_offers_the_screen_it_came_from(db, monkeypatch, resource, pa
     assert done.wait(60)
     for buttons in cards:  # the running card, then the failed one
         flat = [b.get("callback_data") for row in buttons for b in row]
-        assert (parent in flat) if parent else not any(c in flat for c in ("cideas:", "cimages:", "cmusic:", "cdisc:"))
+        assert (parent in flat) if parent else not any(c in flat for c in ("cideas:", "cimages:", "cmusic:"))
         assert flat[-1] == "cdash:"   # the parent sits just above the dashboard
 
 
@@ -270,19 +270,19 @@ def test_a_job_returns_to_the_exact_screen_its_button_was_on(db, monkeypatch):
     # The general rule: whatever screen the tapped button was on is where the job card leads back to.
     import threading
     bot, _ = offline_bot(db, monkeypatch)
-    bot._panel_origin[700] = "cdisc:subterranean:5"       # UNESCO marvel 6 of a theme, the page the user was on
+    bot._panel_origin[700] = "v2.idea:art:5"       # an idea of a field, the page the user was on
     cards, done = [], threading.Event()
     monkeypatch.setattr(bot, "update_navigation_target", lambda target, text, buttons: cards.append(buttons) or done.set() or True)
-    bot.start_operator_job("Adding a marvel", lambda: (_ for _ in ()).throw(RuntimeError("stop")),
-                           resource="uadd:123::5", navigation=(700, False, 1))
+    bot.start_operator_job("Checking an idea", lambda: (_ for _ in ()).throw(RuntimeError("stop")),
+                           resource="topic-research", navigation=(700, False, 1))
     assert done.wait(60)
-    back = [b for row in cards[0] for b in row if b.get("callback_data", "").startswith("cdisc:")]
-    assert back == [{"text": "← UNESCO marvels", "callback_data": "cdisc:subterranean:5"}]
+    back = [b for row in cards[0] for b in row if b.get("callback_data", "").startswith("v2.idea:")]
+    assert back == [{"text": "← One by one", "callback_data": "v2.idea:art:5"}]
 
 
 @pytest.mark.parametrize("callback, expected", [
     ("cideas:", "← Ideas"), ("cimages:all", "← Pictures"), ("cdash:", None),
-    ("uadd:123::0", None), ("cpropose:", None), (None, None),   # actions are never replayed as "back"
+    ("v2.ideaadd:art:5", None), ("cpropose:", None), (None, None),   # actions are never replayed as "back"
 ])
 def test_back_buttons_only_reopen_read_only_screens(callback, expected):
     from src.telegram_bot import screen_button

@@ -25,12 +25,6 @@ from pydantic import BaseModel
 from . import config
 
 
-def _clean_title(title: str) -> str:
-    """Accent-free, punctuation-free, single-spaced lowercase, for matching site names."""
-    import unicodedata
-    folded = "".join(ch for ch in unicodedata.normalize("NFKD", title or "") if not unicodedata.combining(ch))
-    return " ".join(re.sub(r"[^a-z0-9 ]", " ", folded.lower()).split())
-
 log = logging.getLogger(__name__)
 
 UNESCO_XML_URL = "https://whc.unesco.org/en/list/xml/"
@@ -58,15 +52,6 @@ def has_dataset(path: Optional[Path] = None) -> bool:
         return path.is_file() and _rows(path.read_bytes()) > 0
     except OSError:
         return False
-# The engineering themes the Ideas panel offers (Ideas → UNESCO marvels), each with the words that place a site in it.
-THEME_KEYWORDS = {
-    "subterranean": ["subterranean", "underground", "cave", "hypogeum", "catacomb", "salt", "mine", "tunnel", "quarry"],
-    "hydraulic": ["aqueduct", "canal", "hydraulic", "qanat", "cistern", "dam", "reservoir", "water"],
-    "megalithic": ["megalith", "monolith", "obelisk", "pyramid", "temple", "acropolis", "basalt", "stone"],
-    "metallurgy": ["kiln", "metallurgy", "iron", "bronze", "copper", "forge", "smelt"],
-}
-
-
 # Topic country names as UNESCO's registry spells them (it uses official UN names).
 COUNTRY_ALIASES = {
     "turkey": "turkiye", "usa": "united states of america", "us": "united states of america",
@@ -289,60 +274,3 @@ class UNESCOEngine:
                 "quote": f"Inscribed on the UNESCO World Heritage List in {site.date_inscribed} under criteria {site.criteria_txt}.",
             })
         return quotes
-
-    def discover_engineering_wonders(
-        self,
-        limit: int = 5,
-        offset: int = 0,
-        sub_theme: Optional[str] = None,
-        exclude_titles: Optional[List[str]] = None,
-    ) -> List[Dict[str, Any]]:
-        """
-        Autonomously discovers unqueued ancient engineering wonders from official
-        UNESCO Criterion (i) and (iv) inscriptions.
-        """
-        sites = self.load_sites().values()
-        candidates: List[Dict[str, Any]] = []
-        # Both sides normalised the same way: an accented or hyphenated name ("Pyrénées - Mont Perdu")
-        # never matched its own exclusion, so an added or skipped marvel kept coming back.
-        exclude = {c for c in (_clean_title(t) for t in (exclude_titles or [])) if c}
-
-        target_keywords = THEME_KEYWORDS.get(sub_theme.lower()) if sub_theme and sub_theme.lower() in THEME_KEYWORDS else [
-            kw for kws in THEME_KEYWORDS.values() for kw in kws
-        ]
-
-        matched_index = 0
-        for s in sites:
-            crit = s.criteria_txt or ""
-            if "(i)" not in crit and "(iv)" not in crit:
-                continue
-
-            clean_title = _clean_title(s.site)
-            if any(ex in clean_title or clean_title in ex for ex in exclude):
-                continue
-
-            text = (s.site + " " + s.short_description + " " + s.justification).lower()
-            matched = [k for k in target_keywords if k in text]
-            if not matched:
-                continue
-
-            if matched_index < offset:
-                matched_index += 1
-                continue
-
-            matched_index += 1
-            candidates.append({
-                "id_number": s.id_number,
-                "title": s.site,
-                "country": s.states,
-                "latitude": s.latitude,
-                "longitude": s.longitude,
-                "criteria": s.criteria_txt,
-                "short_description": s.short_description,
-                "matched_keywords": matched,
-                "url": s.url or f"https://whc.unesco.org/en/list/{s.id_number}",
-            })
-            if len(candidates) >= limit:
-                break
-
-        return candidates

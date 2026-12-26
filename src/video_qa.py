@@ -102,42 +102,14 @@ def _clip(text: str, limit: int = 110) -> str:
 
 
 def own_object(asset: Any, about: str) -> str:
-    """What a beat's picture is when it is an object with lettering of its own that the narration (`about`) speaks of
-    (own_lettering.own); "" otherwise."""
+    """What a beat's picture is when it is an object with lettering of its own that the topic or the beat's line
+    (`about`) speaks of (own_lettering.own); "" otherwise."""
     from . import own_lettering
     from .typography import is_video
     if not asset or not about or Path(str(asset)).stem.startswith(("graphic_", "gap_gen_", "footage_")):
         return ""
     original = _lineage_chain(Path(str(asset)))[1]
     return "" if is_video(original) else own_lettering.own(_photo_record(original), about)
-
-
-def drop_own_lettering_findings(report: QAReport | None, assets: list[Any] | None, about: str) -> QAReport | None:
-    """The report without the findings that only say an object's own lettering is in the picture (own_object): a map's
-    place names. One that names a stamp, a watermark or anything else added, an overlap, or another fault stays."""
-    from . import own_lettering
-    if report is None or not assets or not report.issues:
-        return report
-
-    def only(issue: Any) -> bool:
-        return (0 < issue.beat <= len(assets) and bool(_TEXT_FINDING.search(issue.issue))
-                and own_lettering.only_own(issue.issue) and not _OWN_LETTERING_FAULT.search(issue.issue)
-                and bool(own_object(assets[issue.beat - 1], about)))
-    kept = [i for i in report.issues if not only(i)]
-    if len(kept) == len(report.issues):
-        return report
-    log.info("Video check: %d finding(s) about an object's own lettering left out.", len(report.issues) - len(kept))
-    return report.model_copy(update={"issues": kept})
-
-
-# A finding that text is in the picture, and what makes it more than that.
-_TEXT_FINDING = re.compile(r"\b(printed|burned[- ]in|visible|embedded|contains?|has|have|shows?|with)\b[^.;]{0,60}?"
-                           r"\b(texts?|labels?|lettering|writing|names?|cartouches?|titles?|scale ?bars?)\b", re.I)
-_OWN_LETTERING_FAULT = re.compile(
-    r"(overlap|cut off|truncat|clipped|illegib|unreadable|hard to read|competes?|clash|contradict|wrong|incorrect|does "
-    r"not match|doesn't match|mismatch|instead of|rather than|unrelated|upside|mirrored|glitch|stretch|blurr|black|"
-    r"blank)",
-    re.I)
 
 
 def beat_tag(asset: Any, about: str = "") -> str:
@@ -621,8 +593,8 @@ STAND_IN_TAG = (" [a declared stand-in: a general view of the documentary's own 
 def beat_prompt(i: int, beat: Dict[str, Any], assets: Optional[List[Any]] = None,
                 stand_ins: set[int] | None = None, about: str = "") -> str:
     """The words that go with beat i's frame: how its picture was made (a declared stand-in said as one; an object
-    with lettering of its own that `about`, the narration, speaks of), and the narration spoken."""
-    tag = beat_tag(assets[i - 1], about) if assets and i <= len(assets) else ""
+    with lettering of its own that the topic, `about`, or this line speaks of), and the narration spoken."""
+    tag = beat_tag(assets[i - 1], f"{about} {beat.get('text') or ''}") if assets and i <= len(assets) else ""
     if stand_ins and i in stand_ins:
         tag += STAND_IN_TAG
     return f"Beat {i}{tag} narration: \"{beat['text']}\""
@@ -630,9 +602,11 @@ def beat_prompt(i: int, beat: Dict[str, Any], assets: Optional[List[Any]] = None
 
 @llm_task("video_qa")
 def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_dir: Path,
-                  assets: Optional[List[Any]] = None, stand_ins: set[int] | None = None) -> Optional[QAReport]:
+                  assets: list[Any] | None = None, stand_ins: set[int] | None = None,
+                  about: str = "") -> QAReport | None:
     """Returns the QA report, or None if Claude is unavailable or the check fails. `stand_ins`: the 1-based beats the
-    plan filled with a declared stand-in (scene_planner._stand_in), said as such beside their frames."""
+    plan filled with a declared stand-in (scene_planner._stand_in), said as such beside their frames. `about`
+    (own_lettering.about): what the topic is about; a map of a topic about maps is said to have its own lettering."""
     if not (free_llm.available() if free_llm.enabled() else claude_available()):
         return None
     try:
@@ -642,7 +616,6 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         times = [sample_time(b["start"], b["end"]) for b in beats]
         frames = extract_frames(video, times, work_dir / "qa_frames")
         content: List[dict] = []
-        about = " ".join(str(b.get("text") or "") for b in beats)   # the narration says what the documentary is about
         for i, (frame, beat) in enumerate(zip(frames, beats), 1):
             said = beat_prompt(i, beat, assets, stand_ins, about)
             content += [{"type": "text", "text": said}, image_block(frame, 768)]
@@ -666,7 +639,7 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         report = (free_llm.call(SYSTEM, content, QAReport, role="checker", effort="low", max_tokens=4000)
                   if free_llm.enabled() else structured_call(SYSTEM, content, QAReport, effort="low", max_tokens=4000))
         report = drop_designed_backdrops(drop_reconstruction_aesthetic_findings(report, assets), assets)
-        return drop_own_lettering_findings(drop_source_label_findings(report), assets, about)
+        return drop_source_label_findings(report)
     except (LLMError, subprocess.SubprocessError, OSError, ValueError) as e:
         log.warning("Video QA could not run: %s", e)
         return None

@@ -20,7 +20,9 @@ RULE = 1   # of the verdicts kept with it: one made without is asked again, for 
 KINDS: dict[str, tuple[str, re.Pattern[str]]] = {
     "map": ("an old map, chart or globe", re.compile(
         r"\b(maps?|map-?mak(?:er|ers|ing)|cartograph\w*|(?:sea|nautical|marine|star|celestial|portolan) "
-        r"charts?|portolans?|atlas(?:es)?|globes?|planispheres?|mapp(?:a|ae) mundi|mappemondes?|mapa(?:s|mundi)?|"
+        r"charts?|portolans?|atlas(?:es)?|"
+        r"(?<!across the )(?<!around the )(?<!round the )(?<!over the )globes?|planispheres?|"
+        r"mapp(?:a|ae) mundi|mappemondes?|mapa(?:s|mundi)?|"
         r"cartes? (?:de|du|nautique|marine)|(?:land|see|welt)karten?|(?:land|zee|wereld)kaart(?:en)?)\b",
         re.IGNORECASE)),
     "page": ("a manuscript, book page or document", re.compile(
@@ -39,7 +41,10 @@ _ADDED = re.compile(
     r"copyright\w*|credits?|url|web ?site|www\S*|colou?r (?:charts?|targets?|bars?|swatch\w*|checkers?|controls?)|"
     r"gr[ae]y ?scales?|calibration|rulers?|scanner\w*|digiti[sz]\w*|caption strips?|museum labels?|placards?|stickers?|"
     r"pencil(?:led)?|date stamps?|timestamps?|modern|librar(?:y|ies)|archive (?:mark|number)s?|collection marks?|"
-    r"publication|plate numbers?)\b", re.IGNORECASE)
+    r"publication|plate numbers?|alamy|shutterstock|getty\w*|istock\w*|dreamstime|depositphotos|google|openstreetmap|"
+    r"map data|interface|buttons?|you are here|signatures?|signed|exhibit\w*|subtitles?|overla(?:y|id|ys|ying)|"
+    r"(?:below|beneath|under|above|beside|outside|next to) the (?:maps?|charts?|globes?|pages?|coins?|plans?|"
+    r"documents?|sheets?|frames?))\b", re.IGNORECASE)
 _OWN = re.compile(
     r"\b(place ?-?names?|toponyms?|names? of|labels?|cartouches?|legends?|scale ?bars?|scales?|titles?|inscriptions?|"
     r"letter(?:ing|s)|compass|writing|written|handwrit\w*|script|text|words?|captions?|dedications?|coordinates|"

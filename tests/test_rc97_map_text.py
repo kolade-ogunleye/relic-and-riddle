@@ -174,9 +174,12 @@ def test_a_maps_title_along_its_edge_is_no_providers_caption_strip(tmp_path, mon
 def test_a_picture_searched_for_as_a_map_is_asked_about_as_one(tmp_path, monkeypatch):
     photo = saved(tmp_path / "t")
     seen = screen(monkeypatch, False, "")
+    found, hall = {"title": "File:Map of the northern island.jpg"}, {"title": "File:Town hall.jpg"}
+    beat_images.screened_picture(photo, "engraved map of the northern island 1652", found)
+    beat_images.screened_picture(photo, "engraved map of the northern island 1652", hall)
     beat_images.screened_picture(photo, "engraved map of the northern island 1652")
-    beat_images.screened_picture(photo, "winter palace gate")
-    assert [own for _name, own in seen] == ["an old map, chart or globe", ""]
+    beat_images.screened_picture(photo, "winter palace gate", found)
+    assert [own for _name, own in seen] == ["an old map, chart or globe", "", "", ""]
 
 
 def test_the_run_tells_the_screen_what_the_topic_is_about():
@@ -255,21 +258,40 @@ def report(*issues):
 ABOUT = "Old maps drew it as an island. Mapmakers copied each other."
 
 
-def test_the_check_is_told_and_its_finding_about_the_maps_own_names_is_left_out(tmp_path):
+def test_the_check_is_told_whose_lettering_it_is(tmp_path):
     photo = saved(tmp_path / "t")
-    assert "its own lettering belongs to it" in video_qa.beat_prompt(1, {"text": "a"}, [photo], None, ABOUT)
-    assert "its own lettering" not in video_qa.beat_tag(photo, "The palace burned.") + video_qa.beat_tag(photo)
+    plain = {"text": "Nobody knew why."}
+    assert "its own lettering belongs to it" in video_qa.beat_prompt(1, plain, [photo], None, own_lettering.about(MAPS))
+    assert "its own lettering belongs to it" in video_qa.beat_prompt(1, {"text": "The old map says so."}, [photo])
+    assert "its own lettering" not in video_qa.beat_prompt(1, plain, [photo]) + video_qa.beat_prompt(
+        1, {"text": "The blast was heard around the globe."}, [photo])
     assert "cartouche" in video_qa.SYSTEM and "library stamp" in video_qa.SYSTEM
-    own = "The image contains printed text: place names and a cartouche."
-    others = ["The image has a library stamp and place names.", "A watermark is visible over the map labels.",
-              "The map's labels overlap the caption text and are hard to read.",
-              "The map shows place names of another country instead of the island.", "The picture is upside down."]
-    left = video_qa.drop_own_lettering_findings(report(own, *others), [photo], ABOUT)
-    assert [i.issue for i in left.issues] == others
-    same = report(own)
-    assert video_qa.drop_own_lettering_findings(same, [photo], "The palace burned.") is same
     clip = tmp_path / "graphic_map.mp4"
     assert video_qa.own_object(clip, ABOUT) == "" == video_qa.own_object(None, ABOUT)
+
+
+def test_no_finding_about_a_map_is_ever_dropped(tmp_path, monkeypatch):
+    """The release gate hears everything the judge says: "a map of a different region" is worded like "its names"."""
+    photo, said = saved(tmp_path / "t"), ["The map shows names of a different region.",
+                                          "The image contains printed text: place names and a cartouche.",
+                                          "The map contains labels generated with garbled letters."]
+    monkeypatch.setattr(video_qa.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(video_qa, "claude_available", lambda: True)
+    monkeypatch.setattr(video_qa, "extract_frames", lambda *a: [photo])
+    monkeypatch.setattr(video_qa, "structured_call", lambda *a, **k: report(*said))
+    monkeypatch.setattr(video_qa, "image_block", lambda *a, **k: {"type": "image"})
+    got = video_qa.review_render(tmp_path / "m.mp4", [{"start": 0, "end": 3, "text": "The old map."}], photo, tmp_path,
+                                 [photo], None, own_lettering.about(MAPS))
+    assert got is not None and [i.issue for i in got.issues] == said
+
+
+@pytest.mark.parametrize("said", [
+    "Alamy overlay across the map", "Repeated 'shutterstock' over the place names",
+    "Google Maps labels and interface buttons", "Map data attribution and place names", "A 'You are here' label",
+    "A source caption below the map", "The photographer's signature beside the title", "An exhibition number label",
+    "Subtitles over the map's title"])
+def test_what_was_laid_over_a_map_is_not_its_own(said):
+    assert not own_lettering.only_own(said)
 
 
 def test_a_record_that_names_nothing_is_no_such_object():

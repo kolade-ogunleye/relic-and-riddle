@@ -1332,6 +1332,23 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             entry["macro_drift"] = True
             report.setdefault("macro_drifts", []).append(k)
             report["unshown"].append(entry)
+        if not report["stopped"]:
+
+            def spare_look(photo: Path, said: str, known_only: bool = False) -> dict[str, Any] | None:
+                """A verdict from what the run's looks have left; never the one that would stop the checks."""
+                if (known_only or report["judged"] >= max_calls) and (
+                        beat_images.fit_key(_digest(photo), said) not in cache):
+                    return None
+                return verdict(photo, said)
+
+            def general_view(j: int, plan: list[Path], left: list[Path]) -> Path | None:
+                said = str(beats[j].get("text") or "").strip()
+                return _stand_in(j, said, plan, left, None, ABSTRACT, cache, subject, places,
+                                 never=failed_at.get(line_key(said)) or (),
+                                 doubtful=failed | refused_sources(work_dir))
+            _spread_photos(beats, out, durations, [p for p in [*pool, *(reserve or [])] if picture_id(p) not in failed],
+                           visual_of, set(held_kept), failed_at, _cited_photos(work_dir, ictx["verdicts"]), subject,
+                           fits_at, report, spare_look, general_view, passed)
     finally:
         report["fits"] = sorted(k + 1 for k, ok in fits_at.items() if ok)   # beats whose picture was judged right
         if report.get("crop_check") is not None or work_dir is not None and any(
@@ -1394,6 +1411,148 @@ def _search_unused(line: str, pool: list[Path], reserve: list[Path] | None, in_u
         if v["fits"]:
             return cand
     return None
+
+
+# ---- rc96: the photos are assigned over all beats once each beat has had its turn. A dev run (2026-12-26) ended after
+# 35 minutes: beat 9 ("tools detached the nose") had no unused photo that shows it and held the shot before for 9.8 s,
+# while the photos of the damaged face stood on other beats and three unused views of the monument from behind could
+# have stood under a line that names nothing to see.
+SPREAD_LOOKS = 10   # new looks one beat may spend on the photos of other beats, of what the run's budget has left
+SPREAD_DEPTH = 3    # other beats a chain of moves may touch
+SPREAD_FILLS = ("held", "kept", "stand_in", "related", "detail_crop")   # what a photo that shows the line replaces
+
+
+def _cited_photos(work_dir: Path | None, verdicts: list[dict[str, Any] | None]) -> list[str]:
+    """Per beat, the file name of the photo the check before the voice said shows its sentence, "" when none."""
+    from .prevoice_lines import RECORD_FILE
+    try:
+        photos = json.loads((Path(work_dir) / RECORD_FILE).read_text(encoding="utf-8"))["photos"] if work_dir else []
+        names = [str(p.get("file") or "") for p in photos]
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        names = []
+    numbers = [(v or {}).get("photo") for v in verdicts]
+    return [names[n - 1] if isinstance(n, int) and 0 < n <= len(names) else "" for n in numbers]
+
+
+def _says_of_photo(line: str, photo: Path, subject: str) -> int:
+    """How much a line says that its own photo's record says too, beyond the topic's name: the words both have
+    (_words) and the numbers in the line ("drawings from 1737" over the 1737 drawing). 0: any photo of the topic would
+    do as well."""
+    own = _words(subject)
+    said = {w for w in _words(line) if not any(_same_word(w, o) for o in own)}
+    record = _words(_known_text(photo))
+    return sum(any(_same_word(w, x) for x in record) for w in said) + len(re.findall(r"\d+", line))
+
+
+def _spread_photos(beats: list[dict[str, Any]], out: list[Path], durations: list[float], pool: list[Path],
+                   visual_of: list[str | None], kept: set[int], failed_at: dict[str, set], cited: list[str],
+                   subject: str, fits_at: dict[int, bool], report: dict[str, Any], look, general_view,
+                   passed: Any = ()) -> None:
+    """Gives each beat no photo shows (SPREAD_FILLS; those whose hold the Reel gate refuses first) a photo that does,
+    in `out`, fits_at and the report, when one can be had from another beat:
+
+    - a photo free by now, or one of another beat (`donors`: judged right for its own line, shown nowhere else, not the
+      hook's nor kept from the last round), when that beat gets another photo judged to show its line, over at most
+      SPREAD_DEPTH beats: no beat loses a photo that shows its line for one that does not (`look`: a verdict, known or
+      from the looks the run has left; at most SPREAD_LOOKS new ones a beat);
+    - else, for a line that names something to see: the photo of an abstract line that says nothing of it
+      (_says_of_photo), which takes a declared general view instead (`general_view`: _stand_in), as good as any topic
+      photo there.
+
+    A photo the video check passed in an earlier round (`passed`, picture_ids) moves only for a hold the gate refuses.
+    The photo the check before the voice cited for the line (`cited`) is asked about first, then those of the lines
+    that say least of their own photo. The shortest chain is taken; nothing changes when none is found."""
+    from . import picture_coverage as pc
+    lines = [str(b.get("text") or "").strip() for b in beats]
+    rows = {u["beat"] - 1: u for u in report["unshown"] if u.get("fallback") in SPREAD_FILLS}
+
+    def free() -> list[Path]:
+        seen, left = {picture_id(p) for p in out}, []
+        for cand in map(Path, pool):
+            source = picture_id(cand)
+            if source not in seen and _shot_kind(cand) == "photo" and cand.is_file():
+                seen.add(source)
+                left.append(cand)
+        return left
+
+    def place(b: int, photo: Path, tier: str, reason: str = "") -> None:
+        """Beat b's rows as it now is; nothing of what it showed before."""
+        for key in ("swapped", "held", "related", "unshown", "tiers", "stand_in"):
+            if report.get(key):
+                report[key] = [r for r in report[key] if r.get("beat") != b + 1]
+        report["macro_drifts"] = [i for i in report.get("macro_drifts") or [] if i != b]
+        report["tiers"].append({"beat": b + 1, "tier": tier, "to": photo.name, "cascade": tier != pc.EXACT})
+        move = {"beat": b + 1, "from": out[b].name, "to": photo.name}
+        if tier == pc.EXACT:
+            fits_at[b] = True
+            report["swapped"].append({**move, "moved": True})
+        else:
+            fits_at.pop(b, None)
+            report.setdefault("stand_in", []).append({**move, "instead_of": out[b].name,
+                                                      "names": line_names(lines[b], subject)})
+            report["unshown"].append({"beat": b + 1, "line": lines[b], "picture": out[b].name, "reason": reason,
+                                      "fallback": tier, "filled_by": photo.name})
+        out[b] = photo
+
+    for k in sorted(rows, key=lambda b: (not rows[b].get("hold_refused"), b)):
+        if k in kept or k >= len(out) or not lines[k]:
+            continue
+        before, never = report["judged"], failed_at.get(pc.line_key(lines[k])) or set()
+        shown = [picture_id(p) for i, p in enumerate(out) if i != k]
+        donors = [j for j in range(1, min(len(out), len(beats))) if j != k and j not in kept and fits_at.get(j)
+                  and _shot_kind(out[j]) == "photo" and shown.count(picture_id(out[j])) == 1
+                  and (rows[k].get("hold_refused") or picture_id(out[j]) not in passed)]
+        says = {j: _says_of_photo(lines[j], out[j], subject) for j in donors}
+        donors.sort(key=lambda j: (not cited[k] or cited[k] not in photo_names(out[j]), says[j],
+                                   visual_of[j] != pc.ABSTRACT))
+        # k's own filler is free again once k has another photo
+        spare = [p for p in [*free(), *([out[k]] if _shot_kind(out[k]) == "photo" else [])]
+                 if picture_id(p) not in shown]
+
+        def shows(photo: Path, b: int, k: int = k, before: int = before, never: Any = never) -> bool:
+            if report["stopped"] or (b == k and picture_id(photo) in never):
+                return False
+            v = look(photo, lines[b], known_only=report["judged"] - before >= SPREAD_LOOKS)
+            return bool(v and v["fits"])
+
+        def chain(b: int, depth: int, used: tuple[int, ...], spare: list[Path] = spare, donors: list[int] = donors,
+                  shows=shows) -> list[tuple[int, Path]] | None:
+            """The moves that give beat b a photo it shows, ending on a free one; the last is b's own."""
+            photo = next((p for p in spare if shows(p, b)), None)
+            if photo is not None:
+                return [(b, photo)]
+            for j in donors if depth else []:
+                if j not in used and shows(out[j], b) and (rest := chain(j, depth - 1, (*used, j))) is not None:
+                    return [*rest, (b, out[j])]
+            return None
+
+        def apart(moves: list[tuple[int, Path]]) -> bool:
+            """No photo moved beside its own crop stays on screen past the hold limit."""
+            trial = list(out)
+            for b, photo in moves:
+                trial[b] = photo
+            return all(_crop_hold_ok(trial, durations, b, photo) for b, photo in moves)
+        moves = next((m for depth in range(SPREAD_DEPTH + 1) if (m := chain(k, depth, (k,))) and apart(m)), None)
+        if moves:
+            for b, photo in moves:
+                place(b, photo, pc.EXACT)
+            log.info("Beat %d: %s shows its line%s.", k + 1, out[k].name, "" if len(moves) == 1 else
+                     "; beat(s) " + ", ".join(str(b + 1) for b, _ in moves[:-1]) + " took another that shows theirs")
+            continue
+        if visual_of[k] == pc.ABSTRACT:
+            continue
+        for j in donors:
+            if visual_of[j] != pc.ABSTRACT or says[j] or not shows(out[j], k):
+                continue
+            trial, mine = list(out), out[j]
+            trial[k] = mine
+            view = general_view(j, trial, spare)
+            if view is not None and apart([(j, Path(view)), (k, mine)]):
+                place(j, Path(view), pc.STAND_IN, f"its photo shows beat {k + 1}'s line")
+                place(k, mine, pc.EXACT)
+                log.info("Beat %d: %s shows its line; beat %d, an abstract line, takes the general view %s.", k + 1,
+                         mine.name, j + 1, Path(view).name)
+                break
 
 
 # What a photo's own record says it shows, for a stand-in (_stand_in_view). Production records carry no shot class
@@ -1476,12 +1635,14 @@ def _outside(text: str) -> bool:
 def _stand_in_view(entry: dict[str, Any]) -> str:
     """"detail", "plan", "exterior", "interior" or "unknown": the view a photo's own record says it is. A close-up,
     detail or display word anywhere in it (its archive title and description, what the photo review saw) makes it a
-    detail; where the photo review saw a view of a space (_SPACE_VIEW: "Wide shot of the corner of the reconstructed
-    Amber Room with mosaic panels"), only a close-up or detail word does, not a thing in it. Then its recorded shot
-    class (photo_pool.shot_class: the photo review's, or one stored at fetch): a wide view is exterior unless
-    described as inside. Otherwise what the photo review saw (it read the pixels), else the
-    archive title (an archive's long description says what the object is, not how it was photographed): open country
-    (a landscape, a satellite view), then a view described from outside (_outside) and not inside (_inside), then a
+    detail, but a display word ("statues", "carved relief") only in what was seen or the title: an archive's long
+    description says what the object is (rc96: "one of the largest statues in the world" made every photo of the
+    Great Sphinx a detail); where the photo review saw a view of a space (_SPACE_VIEW: "Wide shot of the corner of
+    the reconstructed Amber Room with mosaic panels"), only a close-up or detail word does, not a thing in it. Then
+    its recorded shot class (photo_pool.shot_class: the photo review's, or one stored at fetch): a wide view is
+    exterior unless described as inside. Otherwise what the photo review saw (it read the pixels), else the archive
+    title (an archive's long description says what the object is, not how it was photographed): open country (a
+    landscape, a satellite view), then a view described from outside (_outside) and not inside (_inside), then a
     plan or scale model, then one described inside. Nothing: unknown."""
     from .photo_pool import shot_class
     v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
@@ -1489,8 +1650,8 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
     title = str(entry.get("title") or "")
     described = " ".join((seen, title, str(entry.get("description") or "")))
     reviewed = str(v.get("reason") or "")
-    if shot_class(entry) == "detail" or (_CLOSE_VIEW.search(described) if _SPACE_VIEW.search(reviewed)
-                                         else _DETAIL_VIEW.search(described)):
+    if shot_class(entry) == "detail" or _CLOSE_VIEW.search(described) or (
+            not _SPACE_VIEW.search(reviewed) and _DETAIL_VIEW.search(f"{seen} {title}")):
         return "detail"
     recorded = shot_class(entry)
     for text in (seen, title):
@@ -1658,14 +1819,14 @@ def _other_front(entry: dict[str, Any], line: str, subject: str) -> bool:
     return bool(_FRONT_WORDS & set(line_names(line, subject)) and _FRONT_WORDS & _words(_record_text(entry)))
 
 
-def _names_a_feature(entry: dict[str, Any], line: str, subject: str) -> bool:
+def _names_a_feature(entry: dict[str, Any], line: str, subject: str, places: str = "") -> bool:
     """Whether a photo's own record names something of the site that a named-subject line could take it for (B1,
     2026-12-18 review: "the Monkey" over the Hummingbird, "the Baths of Caracalla" over the Pantheon, "the facade of
     the Holy of Holies" over the modern entrance facade): (a) its title or what the photo review saw shares a word
-    with what the line names beyond the topic's own name (line_names), or names the front of a building when the line
-    does (_FRONT_WORDS), (b) its archive title still names something (_title_names), or (c) it is an exterior view
-    only by its recorded shot class, with no word in what was seen (else its title) for a view of the whole from
-    outside."""
+    with what the line names beyond the topic's own name (line_names), or names the front of a building when the
+    line does (_FRONT_WORDS), (b) its archive title still names something (_title_names) beyond the topic and its
+    `places`, or (c) it is an exterior view only by its recorded shot class, with no word in what was seen (else its
+    title) for a view of the whole from outside."""
     v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
     title = str(entry.get("title") or "")
     recorded = _words(_record_text(entry))
@@ -1677,7 +1838,7 @@ def _names_a_feature(entry: dict[str, Any], line: str, subject: str) -> bool:
     seen = str(v.get("reason") or entry.get("looked") or "")
     if _stand_in_view(entry) == "exterior" and not (_outside(seen or title) or _OPEN_COUNTRY.search(seen or title)):
         return True   # (c) a recorded wide class alone: "frontal view of the southern Colossus" is one of two
-    return bool(_title_names(entry, subject))
+    return bool(_title_names(entry, f"{subject} {places}"))
 
 
 # Parts of a site or object a line can name (rc88 review R5), lightly singular as subject_words reads them: an inside
@@ -2040,7 +2201,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             refused(entry, "names")   # a palace front under "shipped to the castle" would pass for that castle
             continue
         if (_names_another(entry, line, subject, places) or _other_front(entry, line, subject)) if kind \
-                else _names_a_feature(entry, line, subject):
+                else _names_a_feature(entry, line, subject, places):
             refused(entry, "names")
             continue
         if kind:

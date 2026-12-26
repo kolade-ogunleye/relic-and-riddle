@@ -191,6 +191,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/ops.py` | Operations & maintenance suite for the Autonomous Meta Content Pipeline. |
 | `src/parallax.py` | Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend. |
 | `src/photo_fitness.py` | Is a photograph fit for the window it is put in? One measure, used by every picker and cropper (design-freeze cycle 5, PHOTO stream). |
+| `src/photo_focus.py` | What counts in a photograph (heads, faces, named parts) and the 9:16 window that keeps it whole. |
 | `src/photo_grade.py` | The photo grade for photo layers drawn inside graphics (QF-86). |
 | `src/photo_hygiene.py` | Deterministic photo hygiene: caption strips printed along a photograph's edge. |
 | `src/photo_orientation.py` | Photos stored turned over are put upright before a run uses them. |

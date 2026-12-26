@@ -9,16 +9,17 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from tests import test_rc92_gate as gate_tests
+from tests import test_rc92_busy as busy_tests, test_rc92_gate as gate_tests
 from tests.test_rc92_busy import BUSY, Answer
 
 from scripts import fetch_commons_images as fetch
 from src import asset_pipeline as ap, commons, topic_intake as ti, topic_policy
 from src.credits import load_credits
-from src.db import PipelineDatabase
+from src.db import PipelineDatabase, QueueEmpty
 
 ROOT = Path(__file__).resolve().parents[1]
 world = gate_tests.world   # its fixture: three queued topics on this test's own folders
+busy_run = busy_tests.busy_run   # its fixture: a real run over fetches that meet a too busy search
 TOPIC = {"id": "t", "title": "The Nemi Ships", "commons_categories": ["Nemi ships"]}
 SPEC = {"queries": ["Nemi ships"], "keywords": ["nemi"], "exclude": ["replica"], "museums": False}
 
@@ -246,6 +247,38 @@ def test_a_context_category_only_adds_what_is_missing_and_at_most_a_quarter(net,
     assert sum("museum" in row["title"] for row in net.credits()["images"]) == context
 
 
+@pytest.mark.parametrize("series, most", [({"artist": "Ann"}, 7), ({"name": "Nemi ship interior"}, 10)])
+def test_a_full_quota_is_seen_before_the_download(net, series, most):
+    """The delta review: 899 free files of one uploader were 550 downloads for 7 pictures."""
+    net.files["Nemi ships"] = [_file(n, **series) for n in range(1, 900)]
+    with pytest.raises(requests.RequestException):
+        net.fetch(20)
+    assert len(net.credits()["images"]) == len(net.downloads) == most
+
+
+def test_no_fetch_downloads_without_end(net, monkeypatch, capsys):
+    net.files["Nemi ships"] = [_file(n) for n in range(1, 900)]
+    taken = []
+
+    def unreadable(url, dest, **k):
+        taken.append(url)
+        raise ValueError("not an image")
+    monkeypatch.setattr(fetch, "download_jpeg", unreadable)
+    assert not _listed_once(net) and len(taken) == fetch.MOST_DOWNLOADS
+    commons._search_rests_until.clear()
+    taken.clear()
+    monkeypatch.setattr(fetch.shutil, "disk_usage", lambda path: SimpleNamespace(free=4.9 * 1024 ** 3))
+    assert not _listed_once(net) and taken == []
+
+
+def test_two_requests_are_kept_for_the_context_category(net):
+    net.files = {"Nemi ships": [_file(n, licence="CC BY-SA 4.0") for n in range(1, 900)],
+                 "Nemi museum": [_file(n, "Nemi museum") for n in range(1000, 1003)]}
+    with pytest.raises(requests.RequestException):
+        net.fetch(topic={**TOPIC, "commons_categories": ["Nemi ships", "Nemi museum"]})
+    assert len(net.credits()["images"]) == 2                                            # a quarter of nine
+
+
 def test_papers_are_no_junk_for_a_topic_about_one():
     paper = {"title": "File:X.jpg", "categories": ["Documents of the American Revolution"]}
     old_map = {"title": "File:Map of the colonies.jpg", "categories": []}
@@ -379,6 +412,38 @@ def test_a_run_that_chooses_lists_for_fifteen_minutes_in_all(world, monkeypatch)
         assert ap.first_ready(topics, world.assets) is None                             # the choice after a wait
     assert len(commands) == 4 and limits[-1] <= 180 and clock["passed"] <= ap.LISTING_LIMIT
     assert ap.listing_due(topics[40], {})                                               # the night has no such end
+
+
+def test_no_listing_begins_in_the_last_two_minutes(world, monkeypatch):
+    topics, _ = _night(world, monkeypatch)
+    for seconds, due in ((30, True), (-1, False)):
+        token = ap._choosing.set(datetime.now(UTC) + ap.LISTING_LEAST + timedelta(seconds=seconds))
+        try:
+            assert ap.listing_due(topics[0], {}) is due
+        finally:
+            ap._choosing.reset(token)
+
+
+def test_a_listing_cut_by_the_clock_is_no_empty_search(world, monkeypatch):
+    def slow(cmd, timeout, **k):
+        raise ap.subprocess.TimeoutExpired(cmd, timeout)
+    monkeypatch.setattr(ap.subprocess, "run", slow)
+    assert world.fetch("t0", world.assets) and not ap._fetch_rate_limited               # a whole search: as before
+    monkeypatch.setattr(ap, "_search_rests_until", datetime.now(UTC) + timedelta(seconds=590))
+    assert world.fetch("t0", world.assets, listing=True) and ap._fetch_rate_limited
+
+
+def test_the_wait_for_the_search_counts_from_the_start_of_the_first_choice(busy_run, monkeypatch):
+    coordinator, made, asked, clock = busy_run(99)
+    script = ap.subprocess.run
+
+    def slow(cmd, **k):
+        clock["passed"] += timedelta(minutes=30)
+        return script(cmd, **k)
+    monkeypatch.setattr(ap.subprocess, "run", slow)
+    with pytest.raises(QueueEmpty):
+        coordinator.run_cycle(None, dry_run=True)
+    assert len(asked) == 1 and clock["passed"] == timedelta(minutes=30)                 # 30 and 10 are past the 35
 
 
 # ------------------------------------------------------------------------------------------------ the bank

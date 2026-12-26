@@ -18,6 +18,7 @@ Usage:
 
 import argparse
 from typing import Optional
+import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,6 +53,10 @@ from src.db import PipelineDatabase  # noqa: E402
 # A ranked pool, not a fixed handful: the scene planner picks per beat from all of them, using
 # each image's caption (title, description, date) and the picture itself.
 TARGET_IMAGES = 20
+# No fetch downloads more than this (or twice its target, when that is more), nor with less free disk than a run needs:
+# a normal set takes 20 to 40. It stops what no other rule foresaw.
+MOST_DOWNLOADS = 80
+LEAST_FREE_GB = 5
 
 
 def interleave(ranked_lists: list) -> list:
@@ -278,10 +283,22 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
     added = 0
     candidate_options = {"essential_titles": essential_titles} if essential_titles else {}
 
-    def capped() -> bool:   # rc88: the documentary's nightly download cap is used
-        return downloads is not None and downloads["made"] >= downloads["left"]
+    made = 0
+
+    def ceiling() -> str:
+        """Why this fetch downloads nothing more, whatever is missing, or ""."""
+        if made >= max(MOST_DOWNLOADS, 2 * target_images):
+            return f"{made} pictures were downloaded, the most a fetch takes"
+        if shutil.disk_usage(topic_dir).free < LEAST_FREE_GB * 1024 ** 3:
+            return f"less than {LEAST_FREE_GB} GB of disk is free"
+        return ""
+
+    def capped() -> bool:   # rc88: the documentary's nightly download cap is used; or the ceiling of any fetch
+        return (downloads is not None and downloads["made"] >= downloads["left"]) or bool(ceiling())
 
     def fetch_picture(cand, dest):
+        nonlocal made
+        made += 1
         if downloads is not None:
             downloads["made"] += 1
         # An undersized legacy/unknown record consumes the quota until refreshed.
@@ -306,6 +323,18 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
         cand.update(width=w, height=h, vertical_crop_width=vertical_crop_width(w, h))
         return stored(dest)   # the kept source JPEG, or the decoded PNG (QF-13)
 
+    def quota_full(cand: dict, kind: str) -> str:
+        """Which quota of the set a picture by this author, of this shot class, would exceed, or ""."""
+        placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
+        author = photo_pool.known_author(cand)
+        if photo_pool.author_quota_applies(target_images) and author and sum(
+                photo_pool.known_author(c) == author for c in placed) >= max(1, int(target_images * 0.35)):
+            return "author quota"
+        if kind != "unknown" and sum(photo_pool.shot_class(c) == kind for c in placed) >= max(
+                1, (target_images + 1) // 2):
+            return "shot class quota"
+        return ""
+
     def diverse_candidate(cand, dest):
         try:
             cand.update(photo_pool.signature(dest))
@@ -318,16 +347,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 {**cand, "file": dest.name, "reserve_reason": "near duplicate"})   # a reason never offered back
             have.add(cand["title"])
             return False
-        placed = [c for c in images if not retired_licence(c)]   # as counted(): those take no place in a quota either
-        duplicate = photo_pool.duplicate_of(cand, placed)
-        cand_author = photo_pool.known_author(cand)
-        author_count = sum(photo_pool.known_author(c) == cand_author for c in placed) if cand_author else 0
-        class_count = sum(photo_pool.shot_class(c) == cand["shot_class"] for c in placed)
-        reason = ("near duplicate" if duplicate else
-                  "author quota" if photo_pool.author_quota_applies(target_images) and cand_author
-                  and author_count >= max(1, int(target_images * 0.35)) else
-                  "shot class quota" if cand["shot_class"] != "unknown" and class_count >= max(1, (target_images + 1) // 2)
-                  else "")
+        duplicate = photo_pool.duplicate_of(cand, [c for c in images if not retired_licence(c)])
+        reason = "near duplicate" if duplicate else quota_full(cand, cand["shot_class"])
         if reason and not photo_pool.protected(cand):
             credits.setdefault("diversity_reserve", []).append({**cand, "file": dest.name, "reserve_reason": reason})
             have.add(cand["title"])
@@ -345,8 +366,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                 pages.append(p)
         return pages
 
-    def admit(ranked_lists: list, goal: int = target_images) -> None:
-        """Downloads the candidates, best of each search first, until the set has its target (or `goal`)."""
+    def admit(ranked_lists: list, goal: int = target_images, listed: bool = False) -> None:
+        """Downloads the candidates, best of each search first, until the set has its target (or `goal`). `listed`: a
+        category's, hundreds of files: one that a full quota would set aside anyway is not downloaded."""
         nonlocal added
         ordered = interleave(ranked_lists)
         ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
@@ -359,6 +381,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
             if counted() >= goal and cand["title"] not in missing_essential:
                 continue
             if cand["title"] in have:
+                continue
+            if listed and not photo_pool.protected(cand) and quota_full(cand, photo_pool.provisional_shot_class(cand)):
                 continue
             n = 1
             while any((topic_dir / f"{n:02d}_commons{suffix}").exists() for suffix in (".jpg", ".png")):
@@ -462,7 +486,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                         more = False
                         break
                 tried.update(c["title"] for cands in found.values() for c in cands)
-                admit(list(found.values()), goal)
+                admit(list(found.values()), goal, listed=True)
                 found.clear()
 
         before = added
@@ -554,6 +578,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, target_images: int, topic_dir: P
                     ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
         admit(ranked_lists)
 
+    if stopped := ceiling():
+        cuts.append(stopped)
     if not keep_approval:
         if added:
             credits["reviewed"] = False  # new images always need a fresh look

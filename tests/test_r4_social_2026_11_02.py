@@ -411,6 +411,61 @@ def test_the_map_slides_labels_clear_the_stack_and_none_is_half_under_the_foot(t
     assert np.abs(right - np.array(brand.INK)).max() < 24
 
 
+@pytest.mark.parametrize("label_y", [560, 600, 640])
+def test_the_map_sinks_when_its_place_label_would_stand_under_the_masthead(tmp_path, label_y) -> None:
+    """2026-12-25: a place label on a plate, high over its pin, was cut by the masthead at the resting cut, and the
+    only other cuts tried rose further under it. The map sinks instead, and the whole label shows below the band."""
+    folder = tmp_path / "graphics"
+    folder.mkdir()
+    im = Image.new("RGB", (1080, 1920), (52, 56, 62))
+    d = ImageDraw.Draw(im)
+    d.text((540, label_y), "COLOSSI", font=get_font("Montserrat", 60, weight=800), fill=brand.BONE, anchor="ms")
+    d.text((540, label_y + 52), "UPPER EGYPT", font=get_font("Montserrat", 40, weight=700), fill=brand.BONE,
+           anchor="ms")
+    poster = folder / "graphic_map.jpg"
+    im.save(poster)
+    card = {"heading": "SACRED GUARDIANS", "body": "They have stood since 1350 BC, guarding the temple of a king."}
+    _, lay = M()._render_carousel_slide("diagram", poster, poster, card, 1, 7, {}, "", False, subject="THE COLOSSI")
+    meta = lay.meta["diagram"]
+    assert meta["labels_clear"]
+    places = [lb for lb in meta["labels"] if lb["place"]]
+    px = M._px(CW)
+    assert places and all(lb["shown"] and lb["box"][1] >= px(M.HEADER_Y) + px(80) for lb in places)
+
+
+def _recorded_map(folder: Path, name_y: int, pin_y: int) -> Path:
+    """A locator poster whose record says where its name plate and its pin are drawn (graphics.render_map)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    im = Image.new("RGB", (1080, 1920), (52, 56, 62))
+    d = ImageDraw.Draw(im)
+    d.rectangle((221, name_y, 857, name_y + 112), fill=brand.INK)
+    d.text((540, name_y + 70), "COLOSSI", font=get_font("Montserrat", 60, weight=800), fill=brand.BONE, anchor="ms")
+    d.ellipse((512, pin_y, 568, pin_y + 85), fill=brand.INK)
+    poster = folder / "graphic_map.jpg"
+    im.save(poster)
+    record = {"elements": [{"name": "place", "text": "COLOSSI", "box": [259, name_y + 21, 819, name_y + 72],
+                            "panel": [221, name_y, 857, name_y + 112]}],
+              "nontext": [{"name": "marker", "box": [512, pin_y, 568, pin_y + 85]}]}
+    Path(str(poster.with_suffix(".mp4")) + ".contrast.json").write_text(json.dumps(record), encoding="utf-8")
+    return poster
+
+
+@pytest.mark.parametrize("name_y, pin_y", [(582, 702), (420, 540), (900, 1020), (760, 640), (1000, 880)])
+@pytest.mark.parametrize("facebook", [False, True])
+def test_the_pin_and_its_name_stand_whole_between_the_masthead_and_the_text(tmp_path, name_y, pin_y, facebook) -> None:
+    """2026-12-25: the slide was cut about the poster's centre, but a map is framed on its country and its pin stands
+    where the site is: the name went under the masthead. The record's own boxes are used, above or below the pin."""
+    poster = _recorded_map(tmp_path / "graphics", name_y, pin_y)
+    card = {"heading": "THE LONG LOST CITY OF STONE",
+            "body": "Built over three centuries, the site was abandoned and forgotten until surveys measured it again."}
+    _, lay = M()._render_carousel_slide("diagram", poster, poster, card, 1, 7, {}, "", facebook, subject="S")
+    meta, px, k = lay.meta["diagram"], M._px(CW), CW / 1080
+    top = min(name_y, pin_y) * k - meta["top_px"]
+    bottom = max(name_y + 112, pin_y + 85) * k - meta["top_px"]
+    assert meta["labels_clear"]
+    assert top >= px(M.HEADER_Y) + px(80) and bottom <= meta["foot"][0]
+
+
 def test_a_map_label_from_the_clips_record_is_measured_too(tmp_path) -> None:
     poster = _map_poster(tmp_path / "graphics")                      # no bone ink: only the record names the bar
     side = Path(str(poster.with_suffix(".mp4")) + ".contrast.json")

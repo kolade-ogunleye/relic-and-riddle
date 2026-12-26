@@ -62,14 +62,24 @@ COUNT_UNITS = ("people", "persons", "levels", "level", "storeys", "storey", "sto
                "ounce", "acre", "hectare", "volts", "watts", "nanometres", "nanometers",
                # batch 12-09 (L5, dev run #60: "an estimated 8 to 13 micrometres" was read as a bare '8–13' and paired
                # with a credit's date): the micrometre in every spelling, the micro sign (U+00B5) and the Greek mu
-               "micrometres", "micrometre", "micrometers", "micrometer", "microns", "micron", "µm", "μm")
+               "micrometres", "micrometre", "micrometers", "micrometer", "microns", "micron", "µm", "μm",
+               # volumes (2026-12-25: "more than 18,000 cubic meters of stored water" was drawn as a bare "18,000" over
+               # the heading "DHAKA WATER PITS", which reads as 18,000 pits): the unit is the figure's, whole
+               "cubic metres", "cubic metre", "cubic meters", "cubic meter", "cubic kilometres", "cubic kilometre",
+               "cubic kilometers", "cubic kilometer", "cubic centimetres", "cubic centimetre", "cubic centimeters",
+               "cubic centimeter", "cubic feet", "cubic foot", "cubic yards", "cubic yard", "cubic miles", "cubic mile",
+               "cubic inches", "cubic inch", "bushels", "bushel")
 # A unit written with a symbol the drawn capitals would misread: "µm" in capitals is "ΜM" (a Greek capital mu that
 # reads as MM, millimetres). Drawn spelled; a spelled unit is drawn as written.
 UNIT_SPELLED = {"µm": "MICROMETRES", "μm": "MICROMETRES"}
 # One quantity's unit whatever its spelling, for the critic (_canon): a signed "8–13 µm" is the narration's "8 to 13
 # micrometres", and "microns" is the same unit.
 UNIT_SAME = {"MICROMETRE": "MICROMETRES", "MICROMETER": "MICROMETRES", "MICROMETERS": "MICROMETRES",
-             "MICRON": "MICROMETRES", "MICRONS": "MICROMETRES"}
+             "MICRON": "MICROMETRES", "MICRONS": "MICROMETRES",
+             **{f"CUBIC {pre}{w}": f"CUBIC {pre}METERS" for pre in ("", "KILO", "CENTI")
+                for w in ("METRES", "METRE", "METER")},
+             "CUBIC FOOT": "CUBIC FEET", "CUBIC YARD": "CUBIC YARDS", "CUBIC MILE": "CUBIC MILES",
+             "CUBIC INCH": "CUBIC INCHES", "BUSHEL": "BUSHELS"}
 # Units that are also everyday words or letters: read as a figure's unit only as a measurement, never before a number
 # ("66 in 1969"; freeze cycle 7 round 3, review F3). Every unit of two letters or fewer is one too.
 UNIT_ABBREVIATIONS = frozenset(("in", "ft", "mi", "yd", "am", "pm", "lb", "lbs", "oz", "km", "cm", "mm", "kg", "mph",
@@ -686,6 +696,39 @@ def stat_figure(body: str, lead: str | None = None) -> Figure | None:
                          start=fig.start, end=fig.end, gold=fig.gold, lead_hedge=fig.lead_hedge, measured=True)
         return fig
     return None
+
+
+_PHRASE_OPENERS = frozenset(("of", "in", "on", "at", "to", "from", "for", "by", "with", "under", "over", "across",
+                             "into", "along", "around", "through", "between", "during", "before", "after", "and",
+                             "or", "that", "which", "who", "were", "was", "are", "is", "had", "have", "has", "as",
+                             "than", "a", "an", "the", "its", "their", "his", "her"))
+
+
+def misread_count(fig: Figure, body: str, heading: str) -> str:
+    """Why a figure without a unit would misread over `heading`, or "". Such a figure stands on the slide directly over
+    the heading and is read as a count of what the heading names, so the heading must name what the body counts
+    ("2.5 million blocks" over "THE BLOCKS"), else nothing is drawn: a unit this module does not know, or another thing
+    counted, would state a false number ("18,000" from "18,000 cubic meters of stored water" over "WATER PITS",
+    2026-12-25). A year or an era is a date, never a count."""
+    if fig.unit or fig.tail or fig.era or fig.era_hi or (not fig.scale and re.fullmatch(r"[1-9]\d{3}", fig.lo)):
+        return ""
+    after = re.split(r"[.;:!?,(]", body[fig.end:], maxsplit=1)[0]
+    counted = []   # the noun the number counts, with its adjectives: up to the first word that opens another phrase
+    for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", after)[:4]:
+        if w.lower() in _PHRASE_OPENERS:
+            break
+        counted.append(w.lower())
+    if not counted:
+        return ""
+    named = {_stem(w) for w in re.findall(r"[A-Za-z][A-Za-z'’-]+", heading.lower())}
+    if any(_stem(w) in named for w in counted):
+        return ""
+    return f"{fig.lo!r} counts {' '.join(counted)!r}, which the heading {heading!r} does not name"
+
+
+def _stem(word: str) -> str:
+    w = word.lower()
+    return w[:-3] + "y" if w.endswith("ies") and len(w) > 4 else w[:-1] if w.endswith("s") and len(w) > 3 else w
 
 
 def _system(unit: str) -> str | None:

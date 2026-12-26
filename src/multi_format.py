@@ -2786,6 +2786,8 @@ class MultiFormatGenerator:
         faults = figures.truth_faults(stat, [body]) if stat else []
         if fig is not None and fig.era_hi:
             faults = faults + [f"{stat!r}: an era-crossing span has no stat layout"]
+        if fig is not None and stat and (misread := figures.misread_count(fig, body, heading)):
+            faults = faults + [misread]
         if faults:   # never drawn: a figure the body does not state whole (the critic's own check, fail closed)
             log.warning("Stat slide figure withheld (%s).", "; ".join(faults))
             stat = ""
@@ -2978,14 +2980,16 @@ class MultiFormatGenerator:
 
     def _render_map_slide(self, poster: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                           lay=None, tight: bool = False) -> Image.Image:
-        """The locator map's resting frame full bleed (round 4): scaled to the slide's width and cut so the poster's
-        centre (the pin) sits at MAP_FOCUS of the slide, never cropped to a drawn box (diagram_crop: a map has no
-        flat ground); the card's stack over an ink foot (MAP_FOOT_INK), as on a full-bleed photo slide.
+        """The locator map's resting frame full bleed (round 4): scaled to the slide's width and cut so the pin and
+        its name (where the map recorded them: map_place_box) stand in the middle of the band between the masthead and
+        the text; without that record the poster's centre sits at MAP_FOCUS of the slide. Never cropped to a drawn box
+        (diagram_crop: a map has no flat ground); the card's stack over an ink foot (MAP_FOOT_INK), as on a full-bleed
+        photo slide.
         Round 4 review (2026-11-02): the map's own labels are measured (map_label_bands) against the stack. The
         place label and pin must show whole above the foot; every other label (a neighbour's or a sea's name)
         shows whole above the foot or lies wholly under its ink, never half under it or behind the text. When the
-        pin's resting place leaves no such cut, the map rises (up to MAP_LIFT_MAX design px), then the fade
-        shortens (MAP_FADE down to MAP_FADE_MIN). What it chose is in lay.meta["diagram"]; a map it could not
+        pin's resting place leaves no such cut, the map rises, then sinks (each up to MAP_LIFT_MAX design px), then
+        the fade shortens (MAP_FADE down to MAP_FADE_MIN). What it chose is in lay.meta["diagram"]; a map it could not
         clear says so there ("labels_clear": False) and in the log."""
         import numpy as np
 
@@ -3006,26 +3010,39 @@ class MultiFormatGenerator:
         stack(Image.new("RGB", (cw, chh), brand.INK), probe)
         texts = [e["box"] for e in probe.elements]
         stack_top = min(b[1] for b in texts) if texts else chh
+        head_room = px(self.HEADER_Y) + px(80)         # the place label stays under the masthead, as a drawing does
         if g.height * k < chh:                     # a wide poster: the usual centre crop
             full = cover_crop(poster, (cw, chh)).convert("RGB")
             tops, base_top, record = [0], 0, None   # its crop is not the record's frame: measured by pixels only
+            drawn_place = None
         else:
             full = g.resize((cw, round(g.height * k)), Image.Resampling.LANCZOS)
             h = full.height
-            base_top = int(min(max(0, MAP_FOCUS[0] * h - MAP_FOCUS[1] * chh), h - chh))
+            drawn_place = map_place_box(poster, k, px)
+            rest = MAP_FOCUS[0] * h - MAP_FOCUS[1] * chh
+            if drawn_place:   # the pin and its name in the middle of the free band between the masthead and the text
+                rest = sum(drawn_place) / 2 - (head_room + stack_top - px(MAP_CLEAR) - px(MAP_FADE_GOOD)) / 2
+            base_top = int(min(max(0, rest), h - chh))
             lift_max = min(h - chh, base_top + px(MAP_LIFT_MAX))
             tops, record = list(range(base_top, lift_max + 1, max(1, px(8)))) or [base_top], poster
             if tops[-1] != lift_max:
                 tops.append(lift_max)
+            # After the lifts, the map sinks: a place label high over its pin (its name on a plate over a named region)
+            # stood under the masthead at the resting cut, and rising only took it further (2026-12-25)
+            tops += range(base_top - px(8), max(0, base_top - px(MAP_LIFT_MAX)) - 1, -max(1, px(8)))
         bands = map_label_bands(record, full, k, px)
         pin_y = full.height / 2
         primary, secondary = [], []
-        for b in bands:   # the place label stands over the pin; the pin itself is MAP_PIN design px about its centre
-            (primary if b[3] > pin_y - px(MAP_LABEL_REACH) and b[1] < pin_y + px(MAP_PIN) else secondary).append(b)
-        primary_bottom = max([pin_y + px(MAP_PIN)] + [b[3] for b in primary])
-        primary_top = min([pin_y - px(MAP_PIN)] + [b[1] for b in primary])
+        if drawn_place:   # the pin and its name where the map's own record drew them (its plate included)
+            primary_top, primary_bottom = drawn_place
+            for b in bands:
+                (primary if b[3] > primary_top and b[1] < primary_bottom else secondary).append(b)
+        else:
+            for b in bands:   # the place label stands over the pin; the pin is MAP_PIN design px about its centre
+                (primary if b[3] > pin_y - px(MAP_LABEL_REACH) and b[1] < pin_y + px(MAP_PIN) else secondary).append(b)
+            primary_bottom = max([pin_y + px(MAP_PIN)] + [b[3] for b in primary])
+            primary_top = min([pin_y - px(MAP_PIN)] + [b[1] for b in primary])
         foot_low = stack_top - px(MAP_CLEAR)          # the foot's full ink starts here at the latest
-        head_room = px(self.HEADER_Y) + px(80)         # the place label stays under the masthead, as a drawing does
 
         def cut(top, fade):
             """(top, fade, y1) when this cut shows the place whole and no label half under the foot, else None."""
@@ -3761,8 +3778,27 @@ MAP_FADE, MAP_FADE_GOOD, MAP_FADE_MIN = 160, 110, 56   # design px over which th
 MAP_GAP = 12          # design px from the place label and pin to where the foot starts
 MAP_PIN = 30          # design px about the poster's centre the pin (22 px, its ink outline) takes
 MAP_LABEL_REACH = 380  # design px above the pin the place label can stand (graphics.render_map: 72 px plus it)
-MAP_LIFT_MAX = 160    # design px the map may rise above MAP_FOCUS to clear its labels
+MAP_LIFT_MAX = 160    # design px the map may rise above MAP_FOCUS, or sink below it, to clear its labels
 MAP_LABEL_INK = 200   # a pixel at least this bright in every channel is label ink (bone type)
+
+
+def map_place_box(poster, k: float, px) -> tuple[float, float] | None:
+    """(top, bottom) of the locator map's pin and its name together, plate included, in the pixels of the poster scaled
+    by `k`, as graphics.render_map recorded them beside its clip; None without a record of both. The pin is not at the
+    poster's centre: a map is framed on its country, and rc92's Egypt map drew it 220 px higher, so a slide cut about
+    the centre put the name under the masthead (2026-12-25)."""
+    side = Path(str(Path(poster).with_suffix(".mp4")) + ".contrast.json")
+    try:
+        record = json.loads(side.read_text(encoding="utf-8"))
+        marks = [e["box"] for e in record.get("nontext") or [] if e.get("name") == "marker" and len(e["box"]) == 4]
+        names = [b for e in record.get("elements") or [] if e.get("name") in ("place", "region")
+                 for b in (e.get("box"), e.get("panel")) if b and len(b) == 4]
+        if not marks or not names:
+            return None
+        boxes = [*marks, *names]
+        return min(float(b[1]) for b in boxes) * k - px(6), max(float(b[3]) for b in boxes) * k + px(6)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def map_label_bands(poster, full: Image.Image, k: float, px) -> list[tuple[float, float, float, float]]:

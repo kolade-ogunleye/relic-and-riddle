@@ -41,6 +41,7 @@ import logging
 import os
 import threading
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from . import config
@@ -609,7 +610,8 @@ class Layout:
             return None
         standing = [i for i in self._ring_items(snap, now) if i["id"] not in {w["id"] for w in waiting}]
         old = self._ring()
-        mid = self._send_ring(alert_text(waiting, len(standing)), [i["id"] for i in standing + waiting], now)
+        mid = self._send_ring(alert_text(waiting, len(standing)), [i["id"] for i in standing + waiting], now,
+                              rang=[i["id"] for i in waiting])
         if mid is None:
             return None
         notes.clear_pushes(self.db, [i["id"] for i in waiting])
@@ -649,7 +651,8 @@ class Layout:
             value = {}
         return value if isinstance(value, dict) else {}
 
-    def _send_ring(self, line: str, items: list[int], now: float, silent: bool = False) -> int | None:
+    def _send_ring(self, line: str, items: list[int], now: float, silent: bool = False,
+                   rang: list[int] | None = None) -> int | None:
         text = f"{self._tag()} · {line}" if self._tag() else line   # the lock screen says which bot rings
         data = {"chat_id": self.bot.chat_id, "text": text, "disable_web_page_preview": "true"}
         if button := self._ring_button(items):
@@ -662,7 +665,7 @@ class Layout:
         mid = result.get("message_id") if isinstance(result, dict) else None
         if not mid:
             return None
-        self.db.set_setting(RING_KEY, json.dumps({"id": int(mid), "at": now, "items": items}))
+        self.db.set_setting(RING_KEY, json.dumps({"id": int(mid), "at": now, "items": items, "rang": rang or []}))
         # kept from the gap sweep; and a release before this one deletes it then, after a step back
         with self._lock:
             due = self._due_alerts() + [{"id": int(mid), "until": now + RING_RENEW_SECONDS + 3600, "ring": True}]
@@ -721,13 +724,20 @@ class Layout:
             return
         live = self._ring_items(snap, now)
         ids = [i["id"] for i in live]
-        if not live:
+        rang, opened = ring.get("rang", ids), self._opened()
+        # rc97: what this line rang for was opened: it goes, and no older matter takes it over. One matter rings once: a
+        # failure of 07:20 stood again under the time of each review that rang after it. It waits on the pinned card
+        seen = not set(ids) & set(rang) and any(str(i) in opened for i in rang)
+        if not live or seen:
             self.db.set_setting(RING_KEY, "")
             self._drop_line(ring["id"], now)
             return
         newest = max(live, key=lambda i: (float(i["pushed_at"] or 0), i["id"]))
-        line = alert_text([newest], len(live) - 1)
-        if now - float(ring.get("at") or now) >= RING_RENEW_SECONDS:
+        # what it rang for ended by itself, unseen: the older one is named with the time it rang
+        renew = now - float(ring.get("at") or now) >= RING_RENEW_SECONDS
+        older = renew or newest["id"] not in rang
+        line = alert_text([newest], len(live) - 1, float(newest["pushed_at"] or 0) if older else None)
+        if renew:
             if self._send_ring(line, ids, now, silent=True):
                 self._drop_line(ring["id"], now)
             else:
@@ -739,7 +749,8 @@ class Layout:
                     "chat_id": self.bot.chat_id, "message_id": int(ring["id"]), "disable_web_page_preview": "true",
                     "text": f"{self._tag()} · {line}" if self._tag() else line,
                     **({"reply_markup": self._markup(button)} if button else {})})
-                self.db.set_setting(RING_KEY, json.dumps({"id": ring["id"], "at": ring.get("at"), "items": ids}))
+                self.db.set_setting(RING_KEY, json.dumps(
+                    {"id": ring["id"], "at": ring.get("at"), "items": ids, "rang": rang}))
             except Exception as e:  # noqa: BLE001 - it still names one too many; the next try corrects it
                 log.debug("The ring line was not corrected: %s", e)
                 self.db.set_setting(RING_KEY, json.dumps({**ring, "retry": now + RING_RETRY_SECONDS}))
@@ -814,12 +825,20 @@ class Layout:
         return len(due)
 
 
-def alert_text(waiting: list[dict[str, Any]], more: int = 0) -> str:
+def alert_text(waiting: list[dict[str, Any]], more: int = 0, rang: float | None = None) -> str:
     """One line of at most 40 characters: '🔔 Render failed · Göbekli Tepe'. For several, the newest and how many others
-    wait: '🔔 Review waiting · Aswan, and 1 more' (`more`: those that already stood in the chat's line)."""
+    wait: '🔔 Review waiting · Aswan, and 1 more' (`more`: those that already stood in the chat's line). `rang`: when it
+    rang, for a line that is newer: '🔔 07:20 · Production failed · Petra' (on another day, that day: 'Fri')."""
     newest = max(waiting, key=lambda i: (float(i["updated_at"]), i["id"]))
     more += len(waiting) - 1
     line = newest.get("alert") or newest["title"] + (f" · {newest['subject']}" if newest.get("subject") else "")
+    if rang and not line.startswith("⏰ "):   # a reminder names its own time
+        from .local_time import local, show
+        at = datetime.fromtimestamp(rang, UTC)
+        when = show(at, "%H:%M" if local(at).date() == local().date() else "%a")
+        line = f"{when} · {line}"
+        if more and " · " in line.removeprefix(f"{when} · "):   # no room for its name too: the pinned card has it
+            line = line.rpartition(" · ")[0]
     lead = "" if line.startswith("⏰ ") else "🔔 "   # the review reminder: "⏰ Review closes 16:40 · <title>"
     tail = f", and {more} more" if more else ""
     head, dot, name = line.rpartition(" · ")

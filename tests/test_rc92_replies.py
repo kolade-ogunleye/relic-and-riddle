@@ -90,7 +90,7 @@ def test_a_refused_command_stays_to_be_sent_again(rig):
 
 @pytest.mark.parametrize("typed", [
     "/ask what is wrong with run 999?", "/queue bump 999", "/queue requeue 999", "/queue drop 999", "/queue undo",
-    "/render 999", "/produce 99", "/ideas research", "/covers 999", "/posts 999", "/photos 1 keep 99",
+    "/render 999", "/ideas research", "/covers 999", "/posts 999", "/photos 1 keep 99",
     "/photos subject 999 Something I typed", "/footage 999 | source: https://example.org/a | licence: CC BY 4.0"])
 def test_a_command_refused_in_words_stays_too(rig, typed):
     """Review M2: only a refusal that was raised kept what was typed; most are an answer like any other."""
@@ -246,7 +246,7 @@ def test_full_caption_is_one_text_to_copy(rig):
 
 def test_a_kept_message_that_is_changed_is_answered_and_not_acted_on(rig):
     """Review L2: Edit is the natural next step on a refused text, and nothing happened."""
-    number = rig.say("/photos 999")
+    number = rig.say("the map label covers the pin")
     ran = len(rig.ran)
 
     def edit(message_id, user=7):

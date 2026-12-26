@@ -38,7 +38,7 @@ from .config import (
     is_configured,
 )
 from .db import PipelineDatabase
-from .operator_jobs import failure_words, final_refusal, refusal_of
+from .operator_jobs import NotNow, failure_words, final_refusal, refusal_of
 from .operator_jobs import said as job_said
 from .ops import SecretMasker
 from .story_retired import about_story
@@ -78,6 +78,8 @@ _ITEM_ACTION = ContextVar("notifications_item_action", default=None)
 _AUTOMATIC = ContextVar("automatic_dashboard_redraw", default=False)
 # rc93: what the operator tapped or typed is being answered: only that takes an open review out of the navigator
 _OPERATOR = ContextVar("operator_asked", default=False)
+# rc97: (its message, command, arguments) while a typed command starts its job, which says what became of it
+_TYPED = ContextVar("typed_command", default=None)
 # The edits that carry a message's keyboard: without reply_markup Telegram removes it (rc-dashfix's guard).
 _KEYBOARD_EDITS = frozenset({"editMessageText", "editMessageCaption", "editMessageReplyMarkup"})
 # Toasts that only say a tap arrived: an item action's own toast says what was done instead.
@@ -1318,13 +1320,78 @@ class TelegramApprovalBot:
     WORDS_KEPT = 50   # of the operator's texts the bot could not use, how many are remembered as staying in the chat
     LEAD_SECONDS = 120.0
 
-    def words_left(self) -> list[int]:
-        """The operator's messages the bot left in the chat because it could not use them; /clear tidies them."""
+    WORDS, REFUSED, ASKED = "words-left", "command-refused", "commands-asked"
+    # rc97: commands that carry a text of yours: refused or failed, they stay as any text of yours does
+    TEXT_COMMANDS = frozenset({"ask", "issue", "edittext", "whytext", "fbtextset", "shlive"})
+    # ... and those that carry a name you typed: not lost with a failure, it stays until the next command or tap
+    NAME_COMMANDS = frozenset({"add", "photosubject"})
+    _PASSES = re.compile(r"\b(busy|already (queued|running|being made|in progress)|is (running|producing|being made)|works? "
+                         r"while|on hold|paused|in a moment|in a while|later)\b", re.IGNORECASE)
+
+    def _ids(self, key: str) -> list[int]:
         try:
-            value = json.loads(self.db.get_setting("words-left") or "[]")
+            value = json.loads(self.db.get_setting(key) or "[]")
         except (AttributeError, TypeError, ValueError):
             return []
         return [int(m) for m in value if isinstance(m, int)] if isinstance(value, list) else []
+
+    def words_left(self) -> list[int]:
+        """The operator's messages that stand in the chat: texts the bot could not use (/clear tidies them), the last
+        refused command, and commands whose job still runs."""
+        return list(dict.fromkeys(m for key in (self.WORDS, self.REFUSED, self.ASKED) for m in self._ids(key)))
+
+    def _put_ids(self, key: str, ids: list[int]) -> None:
+        if ids != self._ids(key):
+            self.db.set_setting(key, json.dumps(ids) if ids else "")
+
+    @classmethod
+    def _own_text(cls, command: str, args: str, known: bool = True) -> bool:
+        """Whether a command carries a text of yours: a report, a question, a source, a link; one the bot does not know,
+        more than a few words."""
+        return command in cls.TEXT_COMMANDS or "|" in args or "://" in args or (not known and len(args.split()) > 3)
+
+    def _settle_command(self, message_id: Any, command: str, args: str, outcome: str, known: bool = True) -> None:
+        """rc97: what becomes of a typed command. "done": it leaves. "passing" (busy, already running, a hold, a job
+        that failed): typing it again mends nothing, so it leaves too; its answer says what happened. "refused": it
+        stays to be put right, until the next command or tap (command_answered), never more than one."""
+        if type(message_id) is not int or message_id in self._ids(self.WORDS):
+            return
+        if outcome != "done" and self._own_text(command, args, known):
+            self.keep_words(message_id)
+            return
+        stays = outcome == "refused" or (outcome == "passing" and command in self.NAME_COMMANDS)
+        with self._panel_lock:
+            gone = [m for m in self._ids(self.REFUSED) if m != message_id] if stays else []
+            self._put_ids(self.ASKED, [m for m in self._ids(self.ASKED) if m != message_id])
+            if self._typed_id == message_id:   # not while another message is read: a job settles its command too
+                self._typed_kept = message_id
+            if stays:
+                self._put_ids(self.REFUSED, [message_id])
+        for mid in gone if stays else [message_id]:
+            self._delete_soon(mid)
+
+    def command_answered(self) -> None:
+        """The operator went on (a command, a tap): the command that was refused before it leaves the chat."""
+        with self._panel_lock:
+            gone = self._ids(self.REFUSED)
+            self._put_ids(self.REFUSED, [])
+        for mid in gone:
+            self._delete_soon(mid)
+
+    def _drop_unfinished_commands(self) -> None:
+        """Once a process: commands whose job an earlier process never finished."""
+        with self._panel_lock:
+            gone = self._ids(self.ASKED)
+            self._put_ids(self.ASKED, [])
+        for mid in gone:
+            self._delete_soon(mid)
+
+    def _outcome_of(self, command: str, args: str, said: Any) -> str:
+        """What an answer in words means for the typed command (_settle_command)."""
+        if not self._refuses(command, args, said):
+            return "done"
+        from .notifications import plain
+        return "passing" if self._PASSES.search(plain(str(said or "")).strip().split("\n\n")[0]) else "refused"
 
     def keep_words(self, message_id: Any = None) -> int | None:
         """rc92: nothing typed is lost. The message in hand (or `message_id`) stays in the chat: not deleted once read,
@@ -1334,8 +1401,8 @@ class TelegramApprovalBot:
             return None
         self._typed_kept = mid
         with self._panel_lock:
-            left = [m for m in self.words_left() if m != mid] + [mid]
-            self.db.set_setting("words-left", json.dumps(left[-self.WORDS_KEPT:]))
+            self._put_ids(self.WORDS, ([m for m in self._ids(self.WORDS) if m != mid] + [mid])[-self.WORDS_KEPT:])
+            self._put_ids(self.ASKED, [m for m in self._ids(self.ASKED) if m != mid])
         return mid
 
     def drop_words(self, message_id: int | None) -> None:
@@ -1343,7 +1410,7 @@ class TelegramApprovalBot:
         if message_id is None:
             return
         with self._panel_lock:
-            self.db.set_setting("words-left", json.dumps([m for m in self.words_left() if m != message_id]))
+            self._put_ids(self.WORDS, [m for m in self._ids(self.WORDS) if m != message_id])
         self._delete_soon(message_id)
 
     def _settling_words(self, handler, message_id: int | None, text: bool):
@@ -1953,7 +2020,8 @@ class TelegramApprovalBot:
         left = self.words_left()
         if left:
             self.delete_messages(left)
-            self.db.set_setting("words-left", "")
+            self._put_ids(self.WORDS, [])
+            self._put_ids(self.REFUSED, [])
 
     def clear_chat(self, below: Optional[int] = None, depth: int = 500) -> int:
         """Removes the bot's messages (and, given a message id, the `depth` messages below it), keeping
@@ -1987,7 +2055,8 @@ class TelegramApprovalBot:
         return self.notify(text, buttons=buttons, record_alert=False, group="studio")
 
     def start_operator_job(self, title, work, resource="", navigation=None, late=False):
-        from .telegram_ui import SCREENS, TYPED_SCREENS, with_nav
+        from .telegram_ui import SCREENS, TYPED_SCREENS, typed_callback, with_nav
+        typed = _TYPED.get()
         destination = [navigation if navigation is not None else self.navigation_target()]
         # Back to the screen whose button started the job; for a typed command (no panel), by what it is.
         origin = self._panel_origin.get(self._current_panel(destination[0][0])) if destination[0] else None
@@ -2020,6 +2089,10 @@ class TelegramApprovalBot:
                     self._record_kind(mid, media=False)
                     destination[0] = (mid, False, self._panel_revisions.get(mid, 0))
         def complete(job, result):
+            if typed:
+                said = result[0] if isinstance(result, tuple) else result
+                self._settle_command(*typed, self._outcome_of(*typed[1:], said) if job["state"] == "completed" else
+                                     "refused" if job.get("refused") else "passing")
             if job["state"] == "completed":
                 if result is None:
                     return None  # the work drew its own screen (a photo or audio panel): shown, not lost
@@ -2036,8 +2109,11 @@ class TelegramApprovalBot:
             else:
                 text = f"{'⏹' if job['state'] == 'cancelled' else '⚠️'} <b>{html.escape(title)}</b>: {job['state']}.\nExisting approved assets and usage records are preserved."
                 buttons = [[{"text": "Jobs", "callback_data": "jobs:"}], *up, [DONE_BUTTON]]
-                if job["state"] == "failed" and navigation and resource.partition(":")[0] in PANEL_ACTIONS:
+                if job["state"] == "failed" and navigation and resource.partition(":")[0] in (
+                        PANEL_ACTIONS | {"fetchimages", "filmfind"}):   # rc97: these said "again", with no button
                     buttons.insert(0, [{"text": "Try again", "callback_data": resource}])
+                elif job["state"] == "failed" and typed and (again := typed_callback(*typed[1:])):
+                    buttons.insert(0, [{"text": "Try again", "callback_data": again}])   # rc97: a typed page's own
                 if job_said(job):   # rc86 A9: what went wrong in plain words; the exception's text stays in the log
                     text += "\n" + html.escape(job_said(job))
             delivered = self.update_navigation_target(destination[0], text, buttons)
@@ -5028,7 +5104,8 @@ class TelegramApprovalBot:
         if cq is not None:
             self._say_refusal(cq, self.BUSY_TAP)
         elif msg and self._authorized((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
-            self.keep_words(msg.get("message_id"))
+            command, _, args = str(msg.get("text") or "").strip().lstrip("/").partition(" ")
+            self._settle_command(msg.get("message_id"), command.lower(), args, "passing")
             self.answer_typed(html.escape(self.BUSY_COMMAND))
 
     def _dispatch_tap(self, cq, settled, work) -> bool:
@@ -5212,6 +5289,7 @@ class TelegramApprovalBot:
             log.debug('Could not record callback audit: %s', ea)
         if ok and not ignored:
             self._ring_opened(cq.get('data', ''))
+            self.command_answered()
         return ok
 
     def _ring_opened(self, data: str) -> None:
@@ -5406,6 +5484,7 @@ class TelegramApprovalBot:
         bot_id = self.bot_token.split(":")[0]
         if not getattr(self, "_inbox_checked", False):   # once a process: taps an earlier process never finished
             self._inbox_checked = True
+            self._drop_unfinished_commands()
             self._say_interrupted_taps()
             self._say_cut_off_shorts()
         # Taps queued while the bot was down: decisions and screens only. One outage's backlog can take several
@@ -6293,10 +6372,11 @@ class TelegramApprovalBot:
         except Exception as ea:
             log.debug('Could not record command audit: %s', ea)
         if text.startswith('/'):
+            self.command_answered()
             from .telegram_commands import ALIASES, menu, normalise_command
             public = {entry["command"] for entry in menu()} | set(ALIASES)
             if command not in public:
-                self.keep_words()
+                self._settle_command(self._typed_id, command, args, "refused", known=False)
                 self.answer_typed(f"🤔 I don't know <code>/{html.escape(command[:40])}</code>. Nothing was done. Help "
                                   "lists every command.",
                                   [[{"text": "❓ Help", "callback_data": "chelp:Everyday"}], [DONE_BUTTON]])
@@ -6364,21 +6444,29 @@ class TelegramApprovalBot:
             command, args = ('mfetch', args.partition(' ')[2])
         refused = None if command in NUDGE_REPLIES else self._reference_refusal(command_handler, command, args)
         if refused:   # rc86 A9: a mistyped topic or set number is answered at once; no job is started for it
-            self.keep_words()   # rc92: to be sent again, put right
+            self._settle_command(self._typed_id, command, args, "refused")   # rc92: to be sent again, put right
             self.answer_typed(f"🤔 {html.escape(refused)}\nNothing was done.")
             return
         own = not text.startswith('/') and command in ('edittext', 'fbtextset', 'shlive')
-        if own or command in SLOW_COMMANDS:   # answered later, by a job: it leaves then, unless it was refused (rc92)
+        mine = own or self._own_text(command, args)
+        if mine and (own or command in SLOW_COMMANDS or command in NUDGE_REPLIES):
+            # a text of yours: it leaves once its answer says that it was taken (rc92)
             command_handler = self._settling_words(command_handler, self.keep_words(), own)
-        elif command in NUDGE_REPLIES:   # the same, at once
-            command_handler = self._settling_words(command_handler, self.keep_words(), False)
+        elif command in SLOW_COMMANDS and type(self._typed_id) is int:   # answered by its job (start_operator_job)
+            with self._panel_lock:
+                self._put_ids(self.ASKED, self._ids(self.ASKED) + [self._typed_id])
         if command in NUDGE_REPLIES:
+            outcome = "passing"
             # Details for a reason card: acknowledged by a nudge; a rejected run's card has done its job.
             try:
                 reply = command_handler(command, args.strip())
+                outcome = self._outcome_of(command, args, reply[0] if isinstance(reply, tuple) else reply)
             except Exception as e:
                 log.warning("Command /%s failed: %s", command, _MASKER.mask(str(e)))
+                outcome = "refused" if final_refusal(e) else "passing"
                 reply = refusal_screen(e)[0]
+            if not mine:
+                self._settle_command(self._typed_id, command, args, outcome)
             if isinstance(reply, tuple):  # a refusal with buttons (an unrequeueable topic) still says why
                 reply = reply[0]
             if isinstance(reply, str) and reply and clean_chat():
@@ -6390,10 +6478,22 @@ class TelegramApprovalBot:
         target = self._typed_panel(typed_callback(command, args))
         if command in SLOW_COMMANDS:
             self.send_chat_action('typing')
-            if target:
-                self._run_panel_command(command_handler, command, args.strip(), target[0], False, target[2], late=True)
-            else:
-                self.start_operator_job(JOB_TITLES.get(command, command.replace('_',' ').capitalize()), lambda: command_handler(command, args.strip()), resource=f'{command}:{args.strip()}')
+            token = _TYPED.set(None if mine else (self._typed_id, command, args))
+            try:
+                if target:
+                    self._run_panel_command(command_handler, command, args.strip(), target[0], False, target[2],
+                                            late=True)
+                else:
+                    self.start_operator_job(JOB_TITLES.get(command, command.replace('_', ' ').capitalize()),
+                                            lambda: command_handler(command, args.strip()),
+                                            resource=f'{command}:{args.strip()}')
+            except NotNow as e:   # rc97: the same job runs already, or too many wait: it was only logged
+                if not mine:
+                    self._settle_command(self._typed_id, command, args, "passing")
+                self.answer_typed(f"⏳ {html.escape(str(e))}.\nNothing new was started.",
+                                  [[{"text": "Jobs", "callback_data": "jobs:"}], [DONE_BUTTON]])
+            finally:
+                _TYPED.reset(token)
         else:
             self._run_command(command_handler, command, args.strip(), target)
             if msg.get('message_id') and self._typed_kept != msg['message_id']:
@@ -6482,7 +6582,11 @@ class TelegramApprovalBot:
             return
         if not self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
             return
-        if msg.get("text") or (msg.get("caption") and hint):
+        text = str(msg.get("text") or "").strip()
+        if text.startswith("/") and stale:   # a command: the pinned card says which one was not done
+            command, _, args = text[1:].partition(" ")
+            self._settle_command(msg["message_id"], command.partition("@")[0].lower(), args, "refused")
+        elif msg.get("text") or (msg.get("caption") and hint):
             self.keep_words(msg["message_id"])
         else:
             self._delete_soon(msg['message_id'])
@@ -6561,6 +6665,7 @@ class TelegramApprovalBot:
             return
         panel = [self, target[0], target[1], False, target[2]] if target else None
         token = _PANEL.set(panel) if panel else None
+        outcome = None
         try:
             reply = command_handler(command, args)
         except Exception as e:
@@ -6574,11 +6679,16 @@ class TelegramApprovalBot:
                 if token is not None:
                     _PANEL.reset(token)
                     token = None
-                self.keep_words()
+                self._settle_command(self._typed_id, command, args, "refused")
                 from .telegram_ui import SCREENS, parent_of
                 self.answer_typed(f"{reply}\nNothing was done.", navigation_buttons(
                     [[DONE_BUTTON]], parent_of(command) if command in SCREENS else None))
                 return
+            if target and not retry and not final_refusal(e) and self._typed_id is not None and clean_chat():
+                from .telegram_ui import typed_callback
+                outcome = "passing"
+                if again := typed_callback(command, args):   # rc97: the command leaves, so its page is tried from here
+                    reply = reply, [[{"text": "Try again", "callback_data": again}], [DONE_BUTTON]]
             if target and retry and not final_refusal(e):
                 why = refusal_of(e)
                 reply = (f"⚠️ Could not open {html.escape(retry[0])}. "
@@ -6592,8 +6702,9 @@ class TelegramApprovalBot:
         if reply is None:
             return  # a job the command started owns the panel now
         text, buttons = reply if isinstance(reply, tuple) else (reply, [[DONE_BUTTON]])
-        if not retry and clean_chat() and self._typed_id is not None and self._refuses(command, args, text):
-            self.keep_words()   # rc92: refused in words: it stays too, its answer under it
+        if not retry and clean_chat() and self._typed_id is not None and (
+                (outcome := outcome or self._outcome_of(command, args, text)) != "done"):
+            self._settle_command(self._typed_id, command, args, outcome)   # refused in words: its answer under it
         from .telegram_ui import SCREENS, parent_of
         parent = parent_of(command) if command in SCREENS and command not in ("dashboard", "cdash") else None
         if command == "analytics" and args.strip():  # a typed sub-screen goes back to the overview, not Status

@@ -204,9 +204,10 @@ def test_a_crop_with_words_in_the_photo_itself_does_not_pass(tmp_path, monkeypat
     assert [v["fits"] for v in cache.values()] == [False]
 
 
-def test_with_no_crop_passing_or_no_look_today_s_crop_stands(tmp_path, monkeypatch):
-    """A run that finishes today never stops for this lane: when every crop is refused, the model cannot look, the
-    checks stopped or the run's cap is spent, the first crop by detail (today's) is planned, as before."""
+def test_with_no_look_today_s_crop_stands_and_a_refused_one_never_does(tmp_path, monkeypatch):
+    """A run that finishes today never stops for want of a look: when the model cannot look, the checks stopped or the
+    run's cap is spent, the first crop by detail (today's) is planned, as before. rc93: a crop that WAS looked at and
+    refused is never planned; with every crop refused this tier fills nothing (a dev run showed the refused one)."""
     calls: list = []
     _looks(monkeypatch, calls, crop={})
     pool, plan = _plan(tmp_path)
@@ -217,7 +218,8 @@ def test_with_no_crop_passing_or_no_look_today_s_crop_stands(tmp_path, monkeypat
                                            only=(pc.DETAIL_CROP,), look=look)
     def refused(c):
         return {"fits": False, "reason": "bare ground", "cached": False}
-    for i, (stopped, look) in enumerate([("", refused), ("", None), ("stopped", refused), ("", lambda c: None),
+    assert fill(tmp_path / "refused", "", refused) is None and _crops(tmp_path / "refused") == []
+    for i, (stopped, look) in enumerate([("", None), ("stopped", lambda c: None), ("", lambda c: None),
                                          ("", lambda c: {"failed": True})]):
         got = fill(tmp_path / f"run{i}", stopped, look)
         assert got is not None and got[0] == pc.DETAIL_CROP and _source(got[1]) == "12_commons.jpg"

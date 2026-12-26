@@ -229,3 +229,120 @@ def test_what_cannot_be_compared_is_one_warning_and_the_search_as_it_was(world, 
     assert [p.name for p in paths] == ["line03_1.jpg", "line03_2.jpg"]
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and "compared" in warnings[0]
+
+
+# ------------------------------------------------------------------ rc93: a later search never writes over a find
+def _records(world):
+    rows = json.loads((world.work / "credits.json").read_text(encoding="utf-8"))["images"]
+    return [(r["title"], r["file"]) for r in rows]
+
+
+def test_a_second_search_for_a_beat_keeps_the_first_finds_file(world):
+    """Before: both searches named their find line03_1, so the second replaced the first's file, two records named it,
+    and withdrawing the one (the video check flagged it) took the other with it."""
+    jar, urn = _new(world, "Jar", "Urn")
+    world.found = [jar]
+    first, _ = world.search()
+    world.found = [urn]
+    second, _ = world.search(seen={"File:Jar.jpg"})
+    assert [p.name for p in first + second] == ["line03_1.jpg", "line03_2.jpg"]
+    assert first[0].read_bytes() == world.bytes["https://up/Jar.jpg"]
+    assert second[0].read_bytes() == world.bytes["https://up/Urn.jpg"]
+    assert _records(world) == [("File:Jar.jpg", "line03_1.jpg"), ("File:Urn.jpg", "line03_2.jpg")]
+    from src.scene_planner import withdrawals
+    offered = [*first, *second, *(world.folder / f"{n:02d}_commons.jpg" for n in (1, 2))]
+    assert withdrawals([first[0]], [1], offered, floor=2) == {first[0]}
+
+
+def test_a_resumed_search_that_finds_the_same_photo_keeps_its_name_and_one_record(world):
+    jar, urn, cup = _new(world, "Jar", "Urn", "Cup")
+    world.found = [jar, urn]
+    world.search()
+    world.found = [cup, urn]                                                    # a fresh process: nothing is `seen`
+    paths, _ = world.search()
+    assert [p.name for p in paths] == ["line03_3.jpg", "line03_2.jpg"]
+    assert sorted(_records(world)) == [("File:Cup.jpg", "line03_3.jpg"), ("File:Jar.jpg", "line03_1.jpg"),
+                                       ("File:Urn.jpg", "line03_2.jpg")]
+
+
+def test_a_name_a_record_or_a_file_holds_is_never_taken(world):
+    world.work.mkdir(parents=True)
+    (world.work / "line03_1.png").write_bytes(b"a picture with no record")
+    (world.work / "credits.json").write_text(json.dumps({"images": [
+        {"title": "File:Gone.jpg", "file": "line03_2.jpg"}, "broken"]}), encoding="utf-8")
+    world.found = _new(world, "Jar")
+    paths, _ = world.search()
+    assert [p.name for p in paths] == ["line03_3.jpg"]
+    assert (world.work / "line03_1.png").read_bytes() == b"a picture with no record"
+
+
+# ------------------------------------------------------------------ rc93: a refused plan's search, once a day per line
+BEATS = [{"text": "The opening."}, {"text": "They stored grain in jars."}, {"text": "They  stored grain in jars."},
+         {"text": "It lasted."}]
+
+
+@pytest.fixture()
+def once(world, monkeypatch):
+    """source_gaps_once on the offline world; `asked` are the beats each planned search was for."""
+    from types import SimpleNamespace
+
+    from src import free_llm
+    asked: list = []
+
+    def plan(beats, gaps, topic, notes=""):
+        asked.append(list(gaps))
+        return SimpleNamespace(items=[SimpleNamespace(**{**vars(ITEM), "beat": b}) for b in gaps])
+    monkeypatch.setattr(beat_images, "plan_gap_queries", plan)
+    monkeypatch.setattr(free_llm, "ready", lambda *a, **k: True)
+    monkeypatch.setattr(beat_images.config, "BEAT_IMAGES_ENABLED", True)
+    world.asked = asked
+    world.once = lambda gaps, seen=(), beats=BEATS: beat_images.source_gaps_once(beats, list(gaps), TOPIC, world.work,
+                                                                                 set(seen))
+    return world
+
+
+def test_a_resumed_run_gets_what_the_search_found_without_asking_again(once):
+    once.found = _new(once, "Jar")
+    paths, credits = once.once([2])
+    assert once.asked == [[2]] and [c["title"] for c in credits] == ["File:Jar.jpg"]
+    once.found = _new(once, "Urn", start=20)
+    again, credits = once.once([3])                                              # the same words on another beat
+    assert once.asked == [[2]] and again == paths
+    assert [(c["title"], c["beat"]) for c in credits] == [("File:Jar.jpg", 3)]
+    assert once.once([2], seen={"File:Jar.jpg"}) == ([], [])                      # the run has it already
+    paths[0].unlink()
+    assert once.once([2]) == ([], []) and once.asked == [[2]]                     # gone: not offered, not asked again
+
+
+def test_a_search_that_found_nothing_is_not_repeated_within_a_day_only_for_that_line(once, monkeypatch):
+    import time
+    once.found = []
+    assert once.once([2]) == ([], []) and once.once([2, 4]) == ([], [])
+    assert once.asked == [[2], [4]]
+    later = time.time() + beat_images.GATE_SEARCH_SECONDS + 1
+    monkeypatch.setattr(time, "time", lambda: later)
+    once.once([2])
+    assert once.asked == [[2], [4], [2]]
+
+
+def test_a_search_that_could_not_run_is_not_remembered(once, monkeypatch):
+    from src import free_llm
+    once.found = []
+    monkeypatch.setattr(free_llm, "ready", lambda *a, **k: False)
+    once.once([2])
+    monkeypatch.setattr(free_llm, "ready", lambda *a, **k: True)
+
+    def busy(*a, **k):
+        raise beat_images.requests.ConnectionError("held")
+    monkeypatch.setattr(beat_images.commons, "search_widened", busy)
+    once.once([2])
+    once.once([2])
+    assert once.asked == [[2], [2]] and not (once.work / beat_images.GATE_SEARCH_FILE).exists()
+
+
+@pytest.mark.parametrize("bad", ["{", "[]", '{"They stored grain in jars.": 3}', '{"They stored grain in jars.": {}}'])
+def test_a_broken_search_record_is_read_as_none(once, bad):
+    once.work.mkdir(parents=True)
+    (once.work / beat_images.GATE_SEARCH_FILE).write_text(bad, encoding="utf-8")
+    once.found = []
+    assert once.once([2]) == ([], []) and once.asked == [[2]]

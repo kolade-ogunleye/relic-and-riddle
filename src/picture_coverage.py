@@ -286,19 +286,58 @@ def located_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
 # its repair rounds and re-plans (a cached look is free). One light picture-line call each (~1,560 tokens in, ~110 out).
 CROP_LOOKS_PER_RUN = 6
 CROP_LOOKS_FILE = "looks.json"   # under the run's DETAIL_DIR
+# rc93: looks beyond the cap, only for a beat whose repeated picture would otherwise end the run
+# (scene_planner.settle_repeats): two light calls against a whole run lost.
+LAST_CROP_LOOKS = 2
+
+
+def _crop_record(run_dir: Path) -> dict[str, Any]:
+    try:
+        data = json.loads((Path(run_dir) / DETAIL_DIR / CROP_LOOKS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_crop_record(run_dir: Path, record: dict[str, Any]) -> None:
+    from .atomic_files import write_json
+    (Path(run_dir) / DETAIL_DIR).mkdir(parents=True, exist_ok=True)
+    write_json(Path(run_dir) / DETAIL_DIR / CROP_LOOKS_FILE, record)
 
 
 def _crop_looks(run_dir: Path) -> int:
-    try:
-        n = json.loads((Path(run_dir) / DETAIL_DIR / CROP_LOOKS_FILE).read_text(encoding="utf-8")).get("looks")
-    except (OSError, ValueError, AttributeError):
-        return 0
+    n = _crop_record(run_dir).get("looks")
     return n if isinstance(n, int) and n >= 0 else 0
 
 
-def crop_looks_left(run_dir: Path, need: int = 1) -> bool:
-    """Whether the run may still make `need` new looks at crops (CROP_LOOKS_PER_RUN)."""
-    return _crop_looks(run_dir) + need <= CROP_LOOKS_PER_RUN
+def crop_looks_left(run_dir: Path, need: int = 1, extra: int = 0) -> bool:
+    """Whether the run may still make `need` new looks at crops (CROP_LOOKS_PER_RUN, and `extra` beyond it)."""
+    return _crop_looks(run_dir) + need <= CROP_LOOKS_PER_RUN + extra
+
+
+def crop_sources(run_dir: Path | None, answer: str) -> set[str]:
+    """The photographs (scene_planner.picture_id) a crop of which got `answer` ("passed" or "refused") from its look
+    in this run, over all its rounds (rc93: one refused is not tried again for another beat)."""
+    found = _crop_record(run_dir).get(answer) if run_dir is not None else None
+    return {str(x) for x in found} if isinstance(found, list) else set()
+
+
+def refused_sources(run_dir: Path | None) -> set[str]:
+    """The photographs every looked-at crop of which was refused as off topic in this run: never cut again in it. One
+    that passed once stays (another region of it may be asked about)."""
+    return crop_sources(run_dir, "refused") - crop_sources(run_dir, "passed")
+
+
+def note_crop_answer(run_dir: Path, source: str, fits: bool) -> None:
+    """Records a crop look's answer for the photograph it was cut from (crop_sources). Never raises."""
+    record, key = _crop_record(run_dir), "passed" if fits else "refused"
+    known = [str(x) for x in record.get(key) or []] if isinstance(record.get(key), list) else []
+    if source in known:
+        return
+    try:
+        _write_crop_record(run_dir, {**record, key: [*known, source]})
+    except (OSError, ValueError, TypeError) as e:
+        log.warning("Detail-crop answer not recorded (%s).", e)
 
 
 # What the detail-crop tier claims (rc92 review 1): a recognisable part of the topic, not that it shows the line (the
@@ -314,10 +353,12 @@ def crop_question(subject: str) -> str:
             "fence, vehicle) or a blur. Judge the picture itself.")
 
 
-def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path) -> dict[str, Any] | None:
+def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, extra: int = 0,
+              known_only: bool = False) -> dict[str, Any] | None:
     """{"fits", "reason", "cached"} for a detail crop against crop_question, from `cache` when known (free, whatever
-    the cap); else one light look counted against the run's cap: None when the cap is spent, {"failed": True} when the
-    model could not look (never cached; the caller skips the crop, the check goes on)."""
+    the cap); else one light look counted against the run's cap (and `extra` beyond it): None when the cap is spent
+    or only a known answer is asked for (`known_only`: the checks stopped), {"failed": True} when the model could not
+    look (never cached; the caller skips the crop, the check goes on)."""
     from . import beat_images
     from .credits import sha256_file
     digest = sha256_file(Path(crop))
@@ -327,7 +368,7 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path) ->
     hit = cache.get(key)
     if isinstance(hit, dict) and "fits" in hit:
         return {"fits": bool(hit["fits"]), "reason": str(hit.get("reason") or ""), "cached": True}
-    if not crop_looks_left(run_dir):
+    if known_only or not crop_looks_left(run_dir, extra=extra):
         return None
     count_crop_look(run_dir)
     try:
@@ -347,10 +388,8 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path) ->
 def count_crop_look(run_dir: Path) -> None:
     """Counts one new look at a detail crop against the run's cap. A count that cannot be written is logged; the
     cap then holds within this plan only (DETAIL_LOOKS a beat)."""
-    from .atomic_files import write_json
     try:
-        (Path(run_dir) / DETAIL_DIR).mkdir(parents=True, exist_ok=True)
-        write_json(Path(run_dir) / DETAIL_DIR / CROP_LOOKS_FILE, {"looks": _crop_looks(run_dir) + 1})
+        _write_crop_record(run_dir, {**_crop_record(run_dir), "looks": _crop_looks(run_dir) + 1})
     except (OSError, ValueError, TypeError) as e:
         log.warning("Detail-crop look not counted (%s).", e)
 
@@ -646,6 +685,22 @@ def demotions(rounds: Sequence[list[dict[str, Any]]]) -> dict[str, set[str]]:
             if r["flagged"] and (r["line"], r["tier"]) in failed:
                 out.setdefault(r["line"], set()).add(r["tier"])
     return out
+
+
+def judged_pictures(rounds: Sequence[list[dict[str, Any]]]) -> dict[str, Any]:
+    """What the video checks of the rounds so far said of the pictures themselves (scene_planner.picture_id; a crop is
+    its photograph), for the choice of a filler (rc93): {"failed": {line: ids flagged under it}, "passed": ids shown
+    and never flagged}."""
+    from .scene_planner import picture_id
+    failed: dict[str, set[str]] = {}
+    shown: set[str] = set()
+    for r in (r for rows in rounds for r in rows):
+        source = picture_id(Path(r["picture"]))
+        if r["flagged"]:
+            failed.setdefault(r["line"], set()).add(source)
+        else:
+            shown.add(source)
+    return {"failed": failed, "passed": shown - set().union(*failed.values())}
 
 
 def flagged_unchanged(rounds: Sequence[list[dict[str, Any]]]) -> list[dict[str, Any]]:

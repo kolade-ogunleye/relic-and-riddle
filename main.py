@@ -5173,12 +5173,13 @@ class PipelineCoordinator:
         return still, final_verdicts, pool_out, report
 
     def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True,
-                      kept=None, demoted=None):
+                      kept=None, demoted=None, judged=None, last=False):
         """Each photo beat's picture against its line before the render (src/scene_planner.fit_to_lines): a picture
         that does not show it is swapped for one that does, else our matching graphic, else the previous shot is
         held; a line nothing shows is filed (video.picture_relevance, unless `file_findings` is off: the caller
         files them after the hold) and said on the card. Never raises, except a cancel: the plan stays as it was when
-        the check fails. `kept` / `demoted`: the last repair rounds' passed fallbacks and failed rungs
+        the check fails. `kept` / `demoted`: the last repair rounds' passed fallbacks and failed rungs;
+        `judged` / `last`: what the video checks said of the pictures, and whether this is the last repair round
         (fit_to_lines)."""
         from src import improve
         title = topic.get("title", run_id)
@@ -5192,6 +5193,7 @@ class PipelineCoordinator:
             fitted, report = fit_to_lines(beats, scenes, candidates, title, durations=durations, line_beat=line_beat,
                                           cancel=lambda: self._check_cancel(run_id),
                                           topic=topic, work_dir=run_dir, kept=kept, demoted=demoted,
+                                          judged=judged, last=last,
                                           **({"reserve": reserve} if reserve else {}))
         except JobCancelled:
             raise
@@ -5435,14 +5437,62 @@ class PipelineCoordinator:
             log.warning("A still over the hold limit could not be repaired (%s); the plan is kept.", e)
             return (*same, [{"beat": None, "seconds": None, "reason": f"the repair itself failed ({e})"}])
 
-    def _hold_short_pool(self, run_id, topic, beats, scenes, durations, fit_report, available, storyboard=False):
+    def _gap_pictures(self, beats, gaps, topic, run_dir, beat_credits, where, origin, notes, once=False):
+        """(credits, the re-plan's feedback) of the photos a search finds for the beats `gaps` (the video's numbers):
+        prepared stills, each filed under the first of the narration's beats its own carried. ([], "") when none.
+        `once`: each line is searched at most once a day (beat_images.source_gaps_once)."""
+        from src.scene_planner import original_beats
+        search = beat_images.source_gaps_once if once else beat_images.source_gaps
+        paths, found = search(beats, gaps, topic, run_dir / "beat_images",
+                                               seen={c.get("title") for c in beat_credits}, notes=notes)
+        lines_of = original_beats([c["beat"] for c in found], where, origin)
+        for cred, path in zip(found, paths, strict=False):
+            cred["upscaled"] = str(prepared_still(path))
+            cred["beat"] = (lines_of.get(cred["beat"]) or [cred["beat"]])[0]
+        if not found:
+            return [], ""
+        return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
+                       + ": use them where they show what is said.")
+
+    def _settle_repeats(self, run_id, topic, beats, scenes, durations, fit_report, held, where, pool, judged=None,
+                        line_beat=None):
+        """_hold_short_pool's result after scene_planner.settle_repeats: a Reel photo still shown twice, which the plan
+        gate would end the run on, gets its last fallbacks (rc93). Never raises, except a cancel: the plan stays as it
+        was on a failure."""
+        same = (beats, scenes, durations, fit_report, held, where)
+        try:
+            from src.config import OUTPUT_DIR
+            from src.scene_planner import picture_id, reel_photo_coverage, settle_repeats
+            from src.typography import is_video
+            found = {p: where[b - 1] + 1 for p, b in (line_beat or {}).items()
+                     if isinstance(b, int) and 0 < b <= len(where)}
+            reserve = [Path(p) for p in getattr(self, "_fit_reserve", None) or []]
+            shown, fit = settle_repeats(
+                beats, scenes, durations, fit_report, pool, reserve, topic.get("title", run_id), topic=topic,
+                work_dir=OUTPUT_DIR / run_id, judged=judged, line_beat=found,
+                cancel=lambda: self._check_cancel(run_id))
+            if fit is fit_report:
+                return same
+            again = reel_photo_coverage(shown, durations)["repeats"]   # as the gate counts: a crop repeats nothing
+            held = {**held, "distinct": len({picture_id(p) for p in shown if not is_video(Path(p))}),
+                    "repeats": [{**r, "picture": Path(shown[r["beat"] - 1]).name} for r in again]}
+            return beats, shown, durations, fit, held, where
+        except JobCancelled:
+            raise
+        except Exception as e:  # a repair, never a new way for a run to fail
+            log.warning("A photo shown twice could not be settled (%s); the plan is kept.", e)
+            return same
+
+    def _hold_short_pool(self, run_id, topic, beats, scenes, durations, fit_report, available, storyboard=False,
+                         settle=None):
         """A picture held over two lines instead of cut back in later (scene_planner.hold_for_short_pool): a line
         takes a neighbour's different picture only when the light model judges that picture right for it (the fit
         check's cached verdicts first; at most HELD_CHECK_CALLS new looks a run, none once a look fails or the fit
         check found the model down). An approved storyboard is not changed (its repeats are said). The fit check's
-        findings are filed here, for the lines still unshown after the hold. Returns (beats, scenes, durations,
-        fit_report, hold_report, where) for the video from here on, the fit report in its numbering. Never raises,
-        except a cancel: the plan stays as it was on a failure."""
+        findings are filed here, for the lines still unshown after the hold. `settle` (pool, judged, line_beat:
+        _settle_repeats' own): a photo the plan would still show twice gets its last fallbacks.
+        Returns (beats, scenes, durations, fit_report, hold_report, where) for the video from here on, the fit report in
+        its numbering. Never raises, except a cancel: the plan stays as it was on a failure."""
         from src import improve
         from src.scene_planner import hold_for_short_pool, remap_beats
         same = (list(beats), list(scenes), list(durations), fit_report,
@@ -5466,6 +5516,8 @@ class PipelineCoordinator:
         except Exception as e:  # the hold is a saving, never a new way for a run to fail
             log.warning("Held shots could not be planned (%s); the plan is kept.", e)
             result = same
+        if settle is not None and not storyboard:
+            result = self._settle_repeats(run_id, topic, *result, **settle)
         # freeze c6 opfb (F6a): an earlier plan's picture findings are closed (the ledger describes the shipped
         # attempt's pictures); this plan files its own, a defect it still has included
         improve.supersede("picture_fit", "the pictures were planned again (a later attempt or re-plan replaced them)")
@@ -5677,6 +5729,7 @@ class PipelineCoordinator:
         planned: List[Path] = []   # the plan the repair pass judges
         durations: List[float] = []
         pinned_beats: Dict[int, Path] = {}
+        gate_searched = False   # the one search for new photos before the plan gate refuses a run (rc93)
         # rc92: each rendered round's beats (picture, tier, flagged), so the next keeps a lower-tier picture the check
         # passed and leaves a rung a line failed on twice (picture_coverage.repair_round)
         repair_rounds: list[list[dict[str, Any]]] = []
@@ -5692,6 +5745,11 @@ class PipelineCoordinator:
             # is one of our graphics, the graphic is withdrawn for this run and the beat is planned again with its own
             # picture; that plan is this pass's render (never an extra pass). No real picture there: the plan before
             # it stands, and the stop below when it changes no flagged span (rc89: also beside a finding it answers).
+            judged = picture_coverage.judged_pictures(repair_rounds)   # rc93: what the video checks said so far
+
+            def settle(pool, credits, judged=judged):
+                return {"pool": pool, "judged": judged,
+                        "line_beat": {Path(c["upscaled"]): c.get("beat") for c in credits if c.get("upscaled")}}
             withdrawn: list[Any] = []
             pending: list[dict[str, Any]] = []   # its record rows, written once the plan reaches the render
             while True:
@@ -5715,11 +5773,12 @@ class PipelineCoordinator:
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates,
                                                         beat_credits, file_findings=False,
                                                         kept=picture_coverage.kept_fallbacks(repair_rounds),
-                                                        demoted=picture_coverage.demotions(repair_rounds))
+                                                        demoted=picture_coverage.demotions(repair_rounds),
+                                                        judged=judged, last=attempt == 3)
                 from src.scene_planner import STORYBOARD_NOTES
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available,
-                    storyboard=plan_notes == STORYBOARD_NOTES)
+                    storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, beat_credits))
                 same = graphic_repair.unchanged(repair_spans, scenes, durations) if repair_spans else []
                 if withdrawn or not same:
                     break
@@ -5766,9 +5825,10 @@ class PipelineCoordinator:
                 from src.scene_planner import last_footage_trace
                 plan_trace = last_footage_trace()
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, [],
-                                                        file_findings=False)
+                                                        file_findings=False, judged=judged, last=attempt == 3)
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
-                    run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
+                    run_id, topic, beats, scenes, durations, fit_report, available,
+                    storyboard=plan_notes == STORYBOARD_NOTES, settle=settle(candidates, []))
                 planned = list(scenes)  # the plan the repair pass judges (the overflow re-plan replaced the first)
             # FX-MOTION F01: a graphic too short to read even with its build played faster gets a later cut
             from src.scene_planner import fit_graphic_beats
@@ -5830,10 +5890,35 @@ class PipelineCoordinator:
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}
+                refused_beats = sorted({r["beat"] for r in coverage_gate.get("repeats") or []}
+                                       | {u["beat"] for u in fit_report.get("unshown") or [] if u.get("hold_refused")})
+                if (not coverage_gate["ok"] and refused_beats and attempt < 3 and not pending and not gate_searched
+                        and plan_notes != STORYBOARD_NOTES):
+                    # rc93: the search the video check would have sent these lines to, once a run and once a day per
+                    # line (a resume or a Re-render gets its finds again), before the plan is refused: what it finds
+                    # goes into the next pass's plan. This pass renders nothing, so no render is added; nothing found:
+                    # refused as before.
+                    gate_searched = True
+                    gap_credits, said = self._gap_pictures(
+                        beats, refused_beats, topic, run_dir, beat_credits, where, origin,
+                        "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
+                        once=True)
+                    if gap_credits:
+                        beat_credits += gap_credits
+                        candidates += [Path(c["upscaled"]) for c in gap_credits]
+                        feedback = "\n".join(f for f in (feedback, said) if f)
+                        payload["graphic_beats"] = [r for r in payload["graphic_beats"] if r.get("attempt") != attempt]
+                        payload.setdefault("self_healing_actions", []).append(
+                            {"attempt": attempt, "not_rendered": coverage_gate["problems"],
+                             "new_pictures": [c.get("title") for c in gap_credits]})
+                        log.info("The plan would be refused (%s); planning again with %d new picture(s), nothing "
+                                 "rendered.", "; ".join(coverage_gate["problems"]), len(gap_credits))
+                        continue
                 if not coverage_gate["ok"]:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     from src.scene_planner import coverage_refusal
-                    raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held))
+                    raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held,
+                                                              storyboard=plan_notes == STORYBOARD_NOTES))
             if holds_repaired:   # beside the other repairs (no card section lists them)
                 payload.setdefault("self_healing_actions", []).append({"attempt": attempt,
                                                                        "holds_repaired": holds_repaired})
@@ -6116,23 +6201,15 @@ class PipelineCoordinator:
             gaps = beat_images.mismatched_beats(fix_qa)
             # The re-plan works on the narration's own beats: the findings' beat numbers (the video's) are said in
             # those, and the photos found for a beat are filed under the first line it carried.
-            from src.scene_planner import original_beats, renumber_feedback, withdrawals
+            from src.scene_planner import renumber_feedback, withdrawals
             feedback = renumber_feedback(feedback, where, origin)
             if gaps:
-                gap_paths, gap_credits = beat_images.source_gaps(
-                    beats, gaps, topic, run_dir / "beat_images", seen={c.get("title") for c in beat_credits},
-                    notes=beat_images.picture_issues(fix_qa))
-                for cred, path in zip(gap_credits, gap_paths):
-                    cred["upscaled"] = str(prepared_still(path))
-                lines_of = original_beats([c["beat"] for c in gap_credits], where, origin)
-                for cred in gap_credits:
-                    cred["beat"] = (lines_of.get(cred["beat"]) or [cred["beat"]])[0]
+                gap_credits, said = self._gap_pictures(beats, gaps, topic, run_dir, beat_credits, where, origin,
+                                                       beat_images.picture_issues(fix_qa))
                 if gap_credits:
                     beat_credits += gap_credits
                     candidates += [Path(c["upscaled"]) for c in gap_credits]
-                    found_for = sorted({c["beat"] for c in gap_credits})
-                    feedback += ("\nNew pictures were found for beat(s) " + ", ".join(map(str, found_for))
-                                 + ": use them where they show what is said.")
+                    feedback += "\n" + said
                     payload["self_healing_actions"][-1]["new_pictures"] = [c.get("title") for c in gap_credits]
             # A picture the check found wrong for its line is not offered again: told only "beat 5 shows a
             # car", the re-plan moved the car to beat 6 (Nazca, 2026-10-25). Never for a finding that a picture
@@ -6156,8 +6233,10 @@ class PipelineCoordinator:
                 log.info("Video check flagged %d beat(s) it passed unchanged in the last round: %s", len(again),
                          ", ".join(f"beat {r['beat']} ({r['picture']})" for r in again))
             if planned:
+                from src.scene_planner import planned_on
+                said_by = planned_on(where, origin)
                 pinned_beats = {
-                    origin[k]: planned[k]   # a split hold pins its kept part, on the beat the plan has
+                    said_by[k]: planned[k]   # a split hold pins its kept part, on the beat the plan has
                     for k in range(len(planned))
                     if (k + 1) not in disqualified_beats
                     and planned[k] in candidates

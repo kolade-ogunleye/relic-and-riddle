@@ -148,20 +148,16 @@ def plan_with_unshown_beat(plan, k, seconds=4.5):
     return [{"start": seconds * i, "end": seconds * (i + 1), "text": t} for i, t in enumerate(lines)]
 
 
-def test_with_no_illustration_a_refused_hold_gives_way_to_the_beats_matched_photo(tmp_path, monkeypatch):
+def test_the_beats_matched_photo_a_look_refused_is_never_kept(tmp_path, monkeypatch):
+    """Changed by rc93: where the hold would be refused, the photo found for the line stayed although its look refused
+    it. Now the shot is held for the gate's own last fallbacks to answer, whatever beat the photo was found for."""
     unshown_look(monkeypatch)
     plan, pool = graphic_plan(tmp_path, 8)     # 9 beats, 8 photos + a graphic; no crop, film, map or illustration
-    beats = plan_with_unshown_beat(plan, 5)
-    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "temple", work_dir=tmp_path / "run",
-                                             line_beat={plan[5]: 6})   # the planner found this photo for beat 6
-    assert out[5] == plan[5] and report["kept"] == [{"beat": 6, "picture": plan[5].name, "instead_of": plan[4].name}]
-    assert report["held"] == [] and not any(pc.is_detail_crop(Path(p)) for p in out)
-    ids = [scene_planner.picture_id(Path(p)) for p in out if scene_planner._shot_kind(Path(p)) == "photo"]
-    assert len(ids) == len(set(ids))            # keeping the pick repeats nothing
-    fits = {b - 1: True for b in report["fits"]}
-    _, scenes, durations, _, _ = scene_planner.hold_for_short_pool(beats, out, [4.5] * 9, fits=fits,
-                                                                   check=lambda p, line: line != UNSHOWN, available=8)
-    assert scene_planner.reel_photo_coverage(scenes, durations)["ok"]
+    out, report = scene_planner.fit_to_lines(plan_with_unshown_beat(plan, 5), list(plan), pool, "temple",
+                                             work_dir=tmp_path / "run", line_beat={plan[5]: 6})
+    assert out[5] == plan[4] and "kept" not in report and report["held"][-1]["beat"] == 6
+    [row] = [u for u in report["unshown"] if u["beat"] == 6]
+    assert row["fallback"] == "held" and row["hold_refused"]
 
 
 def test_a_photo_not_matched_to_its_line_is_held_as_the_2026_10_29_rule_says(tmp_path, monkeypatch):
@@ -169,16 +165,7 @@ def test_a_photo_not_matched_to_its_line_is_held_as_the_2026_10_29_rule_says(tmp
     plan, pool = graphic_plan(tmp_path, 8)
     out, report = scene_planner.fit_to_lines(plan_with_unshown_beat(plan, 5), list(plan), pool, "temple",
                                              work_dir=tmp_path / "run", line_beat={plan[5]: 2})   # found for beat 2
-    assert not report.get("kept") and out[5] == plan[4] and report["held"][-1]["beat"] == 6
-
-
-def test_a_pick_shown_on_another_beat_is_not_kept(tmp_path, monkeypatch):
-    unshown_look(monkeypatch)
-    plan, pool = graphic_plan(tmp_path, 8)
-    plan[5] = plan[1]                           # the pick repeats beat 2: keeping it is no better than a hold
-    _, report = scene_planner.fit_to_lines(plan_with_unshown_beat(plan, 5), list(plan), pool, "temple",
-                                           work_dir=tmp_path / "run", line_beat={plan[5]: 6})
-    assert not report.get("kept") and report["held"][-1]["beat"] == 6
+    assert out[5] == plan[4] and report["held"][-1]["beat"] == 6
 
 
 def test_holds_the_gate_would_refuse(tmp_path):

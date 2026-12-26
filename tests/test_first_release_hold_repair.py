@@ -493,7 +493,9 @@ def test_the_render_loop_refuses_as_before_when_no_picture_is_left(db, monkeypat
     with pytest.raises(MissingAssetsError) as refusal:
         run()
     assert str(refusal.value) == ("Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. "
-                                  "Add distinct photos or revise the storyboard before rendering.")
+                                  "What to do: shorten the line said over that photo with Regenerate (Re-render "
+                                  "keeps the script as it is), or add a photo in /photos that shows the end of the "
+                                  "line. Then make the video again.")
     assert renders == [] and payload["photo_coverage_gate"]["holds_repaired"] == []
     assert payload["photo_coverage_gate"]["long_holds"] == [{"beats": [4], "seconds": 6.08}]
     # round 2: why it was left, in the gate's record and in the log
@@ -519,7 +521,9 @@ def test_the_render_loop_places_nothing_nobody_judged(db, monkeypatch, tmp_path,
     with pytest.raises(MissingAssetsError) as refusal:
         run()
     assert str(refusal.value) == ("Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. "
-                                  "Add distinct photos or revise the storyboard before rendering.")
+                                  "What to do: shorten the line said over that photo with Regenerate (Re-render "
+                                  "keeps the script as it is), or add a photo in /photos that shows the end of the "
+                                  "line. Then make the video again.")
     assert renders == [] and payload["photo_coverage_gate"]["holds_repaired"] == []
     assert not (tmp_path / "run" / pc.DETAIL_DIR).exists() and "self_healing_actions" not in payload
 

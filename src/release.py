@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import hold_advice, story_retired
-from .credits import (SHARE_ALIKE_NOTICE, SHARE_ALIKE_NOTICES, asset_attribution, credit_line_problems,
+from .credits import (SHARE_ALIKE_NOTICE, SHARE_ALIKE_NOTICES, asset_attribution, cover_rights_problem,
+                      credit_line_problems,
                       credit_present, credit_reach_problems,
                       is_share_alike, required_credits, sha256_file)
 from .fact_evidence import fact_review_problem, fact_review_shown, human_review_shown, human_review_text
@@ -124,6 +125,8 @@ def write_release_report(run, dry_run=False):
     if integrity:
         data = json.loads(ledger.read_text(encoding="utf-8"))
         unresolved = [a["path"] for a in data["assets"] if a.get("rights_status") != "verified"]
+        if cover := cover_rights_problem(data):   # rc97: the short captions credit what the record holds
+            unresolved.append(cover)
         add("asset_rights", not unresolved, unresolved, review=True)
         # A line written before QF-42 that rewrites to the asset's line counts (credit_present): a run waiting for
         # approval at deploy keeps Approve; credit_lines below still fails one with a link, address or handle.

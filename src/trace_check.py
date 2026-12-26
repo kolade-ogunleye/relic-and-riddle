@@ -613,12 +613,13 @@ def _answers(sentence: str, fact: dict[str, Any], other: dict[str, Any], settled
             if not who <= _meanings(_content_words(" ".join(settled))):
                 return True
             continue
-        praised = False
+        opens = False
         for noun, of in _nouns(sentence[at:]):
-            if of and (not praised or noun in _MAKERS):
+            if of and (not opens or noun in _MAKERS):
                 break   # "a town of a ...", "the work of a lost civilization": not what the thing is
             praised = noun in _PRAISE
             present = m[0][:3].lower() in ("is ", "are")
+            opens = praised or (present and noun in _TODAY)   # "a marvel of a fortress", "the ruin of a nunnery"
             plain = (noun in _EVERYDAY and noun not in disputed) or (
                 (praised or (present and noun in _TODAY)) and noun not in said_to_be)
             if noun not in known and not plain:

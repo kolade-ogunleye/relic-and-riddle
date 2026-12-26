@@ -1201,7 +1201,9 @@ def write_companion(output_dir: Path, script_payload: dict[str, Any]) -> None:
     from .platform_copy import FACEBOOK, platform_captions
     ig_caption = units(strip_bait(script_payload.get("caption", ""))[0])
     fb_caption = platform_captions(ig_caption, title)[FACEBOOK]
-    yt_desc = f"{title}\n\n{script_payload.get('narration_script', '')}\n\n{first_comment}\n\n{hashtags_str}"
+    from .credits import split_attribution
+    yt_desc = "\n\n".join([title, script_payload.get("narration_script", ""), first_comment, hashtags_str,
+                            *split_attribution(ig_caption)[1]])   # posted by hand, it needs its credits as well
     yt_tags = [h.lstrip("#").lower() for h in hashtags_list] + ["archaeology", "ancient history", "documentary", "history mysteries"]
 
     companion_manifest = {

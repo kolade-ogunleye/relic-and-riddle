@@ -112,6 +112,9 @@ def test_what_the_undisputed_facts_say_the_thing_is_answers_no_dispute():
     "Tarn Hallow is a mystery in stone.",
     "Tarn Hallow is a landmark, drawing visitors all year.",
     "Tarn Hallow is the work of a lost civilization.",
+    "Tarn Hallow is the ruin of a lost civilization.",
+    "Tarn Hallow is a monument to a lost battle.",
+    "Tarn Hallow is a monument to the masons.",
     "Tarn Hallow was a feat of engineering.",
     "Tarn Hallow was the work of local masons.",
     "Tarn Hallow was a well-kept secret for centuries.",
@@ -137,6 +140,9 @@ def test_praise_and_what_a_site_is_today_answer_no_dispute(sentence):
     "Tarn Hallow is a ruin, a former nunnery.",
     "Tarn Hallow is a wonder that was once a fortress.",
     "Tarn Hallow is a ruin that served as a nunnery.",
+    "Tarn Hallow is the ruin of a nunnery.",
+    "Tarn Hallow is the remains of a fortress.",
+    "Tarn Hallow are the ruins of an old fortress.",
 ])
 def test_an_answer_in_the_present_tense_or_beside_praise_is_refused(sentence):
     assert refused(sentence)

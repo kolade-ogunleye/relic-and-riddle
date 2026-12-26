@@ -102,6 +102,48 @@ def followed(before: str, after: str, edits: dict[int, str], fields: dict[str, A
     return out
 
 
+# A rejected claim is a quote followed by its reason in brackets; quotes inside the reason (the required hedge, the
+# source's wording) are what the draft should say, not claims.
+_CLAIM = re.compile(r"['\"`]([^'\"`]{20,})['\"`]\s*\(")
+# Where a rejection's own findings end and earlier drafts' begin (main.with_earlier_rejections, repair_blocked).
+_EARLIER = re.compile(r"Rejected in earlier drafts of this script|NOT EDITS: claims rejected in earlier drafts")
+_NOT_COPY = ("sentence_trace", "sources")   # the writer's records about the copy: nobody reads them on a surface
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def _copy_sentences(draft: dict[str, Any]) -> set[str]:
+    """Every sentence of the draft's texts, in plain words."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            found.update(_plain(s) for line in value.splitlines() for s in sentences(line))
+        elif isinstance(value, dict):
+            for v in value.values():
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+    walk({k: v for k, v in draft.items() if k not in _NOT_COPY})
+    return found - {""}
+
+
+def kept_claims(before: dict[str, Any], after: dict[str, Any], findings: str) -> list[str]:
+    """The rejected claims of `findings` that a revision left where they were: a sentence that holds one and was not
+    changed. A changed sentence is the fix, also when it says the claim again inside its hedge ("By one estimate,
+    <claim>"), and the fact checks read it; a claim of an earlier draft counts only when a sentence says it and nothing
+    more. The writer's trace of its sentences is no text of the draft: it held the old sentence after every edit of the
+    narration alone, and a sound revision was thrown away for it."""
+    now, was = _copy_sentences(after), _copy_sentences(before)
+    split = _EARLIER.search(findings)
+    current, earlier = (findings[:split.start()], findings[split.start():]) if split else (findings, "")
+    out = [c for c in _CLAIM.findall(current) if any(_plain(c) in s for s in now & was) or _plain(c) in now]
+    return out + [c for c in _CLAIM.findall(earlier) if _plain(c) in now]
+
+
 def closed(narration: str, closing: str) -> str:
     """The narration with its last sentence closed by code, or as it was when its words are not plainly complete. Two
     cases: the writer gave the same words as closing_sentence, so only the mark is missing; or closing_sentence, itself

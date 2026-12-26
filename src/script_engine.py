@@ -4082,6 +4082,9 @@ class ScriptEngine:
                 narration = draft.get(target) or ""
                 if find_str and narration.count(find_str) == 1:
                     draft[target] = narration.replace(find_str, replace_str, 1)
+                    at = script_edits.place_of(narration, find_str)
+                    if at is not None:   # a whole sentence: the hook, payoff and closing fields follow theirs
+                        draft.update(script_edits.followed(narration, draft[target], {at: replace_str}, draft))
                 elif " ".join(find_str.split()) in made | gone:
                     continue
                 else:   # quoted loosely, or said twice: the sentence it is, by position (production 2026-12-26)
@@ -4188,15 +4191,10 @@ class ScriptEngine:
                         return None
         # A revision must remove what was rejected: a quoted claim still in the draft (another field kept it, or
         # the edit missed) would be resubmitted and rejected again, as happened twice in a row on Damascus steel.
-        def plain(value: str) -> str:
-            return " ".join(re.sub(r"[^\w\s]", " ", value.lower()).split())
-        revised = plain(text)
-        # A rejected claim is a quote followed by its reason in brackets; quotes inside the reason (the required
-        # hedge, the source's wording) are what the draft should say, not claims (Richat kept its hedge, 2026-10-23).
-        for claim in re.findall(r"['\"`]([^'\"`]{20,})['\"`]\s*\(", findings):
-            if plain(claim) in revised:
-                log.warning("Surgical revision kept a rejected claim (%r); rewriting instead.", claim[:60])
-                return None
+        kept = script_edits.kept_claims(previous, json.loads(text), findings)
+        if kept:
+            log.warning("Surgical revision kept a rejected claim (%r); rewriting instead.", kept[0][:60])
+            return None
         try:
             pkg = ScriptPackage.model_validate(json.loads(text))
         except (ValueError, ValidationError) as e:

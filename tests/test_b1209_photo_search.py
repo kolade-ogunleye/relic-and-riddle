@@ -274,6 +274,7 @@ def test_an_approved_proposal_writes_the_subject_spec(db, tmp_path, monkeypatch,
     queries.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(tp, "BANK", db.topic_bank_file)
     monkeypatch.setattr(tp, "QUERIES", queries)
+    monkeypatch.setattr("src.idea_pool.gate", lambda *a, **k: "")   # proven and allowed (tests/test_rc93_ideas.py)
     proposal = TopicProposal(
         slug="first_emperor_tomb", title="The Unopened Tomb of the First Emperor", sub_theme="Ancient Engineering",
         hook="Why has no one opened it?", location=ProposedLocation(

@@ -149,6 +149,8 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/home_page.py` | 🏛️ Home: the one number, today, the next post, the queue in two lines, the next useful button |
 | `src/host_state.py` | This host's own copies of tracked files the runtime changes, under `data/host/`: read first, written instead of the shipped file (QF-111). |
 | `src/hook_learning.py` | Which kind of opening a Reel's narration is written with, learned from how its first three seconds did (2026-11-01). |
+| `src/idea_pool.py` | Proves topic ideas before they are offered (pictures, facts, repeats) and adds the proven ones in one go (rc93). |
+| `src/ideas.py` | The Ideas pages: add every idea that passed in one tap, the list, Keep the queue full, and one by one (rc93). |
 | `src/illustration_elements.py` | What a checked fact's prose may and may not give an illustration (QF-61, operator decision 2026-11-12: structured counts only). |
 | `src/image_gen.py` | The illustration tier: a labelled, topic-specific illustration for a narrated line no authoritative photo shows (2026-11-02, panel of archival producer,...) |
 | `src/image_presentation.py` | Explicit essential-photo exceptions, bound to bytes and inherited by derivatives. |

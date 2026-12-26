@@ -38,8 +38,8 @@ def test_a_run_held_before_booking_is_told_its_topic_s_fresh_start(held):
     assert c.db.get_run("held")["status"] == "simulated" and c.db.get_setting("decision_reason:held") is None
     c.db.record_topic_status("01_topic", "rejected", "held")      # its topic set aside: the other fresh start
     aside = c.prepare_new_version("held")
-    assert aside == SAID + ("Nothing was changed. Its topic is set aside: restore it from the queue's “Can be "
-                            "restored” list for a fresh start.")
+    assert aside == SAID + ("Nothing was changed. Its topic is set aside: restore it from the queue's “Set "
+                            "aside” list for a fresh start.")
     assert aside.endswith(main_module._fresh_start_words(c.db, "held"))
     # the two other forms, byte for byte: a blocked booking, and Make again on a rejected run
     assert main_module.regeneration_limit_refusal(c.db, "held", booked=True) == BLOCKED

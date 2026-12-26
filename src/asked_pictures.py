@@ -94,9 +94,16 @@ class Asked:
         self.whole = self.holds and bool(_groups(title) & _groups(hook) & self.things)
         said = title.split(":", 1)[-1].strip() if ":" in title else ""
         names = [w for w in re.findall(r"[^\W\d_]+", title) if _groups(w) & self.things]
+        self.asks_with = next((w.lower() for w in re.findall(r"[^\W\d_]+", f"{title} {hook}")
+                               if _groups(w) & self.things), "")
         text = " ".join([hook, *(str(fact) for fact in topic.get("key_facts") or [])])
         self.phrase = re.sub(r"[^\W\d_]+", lambda w: w[0] if re.search(rf"[a-z,] {w[0]}\b", text) else w[0].lower(),
                              said) if _groups(said) & self.things else f"the {names[0].lower()}" if names else ""
+
+        # what is asked can only be seen in a photograph, unless the topic is itself about a printed or drawn thing
+        about = normalize(" | ".join([title, *(spec.get("keywords") or []), *(spec.get("queries") or [])]))
+        self.photographs = bool(self.things & set(_words()["photograph"])) and not _says(
+            about, [*_words()["print"], "seal", "bill", "banknote", "map", "manuscript"])
 
     def __bool__(self) -> bool:
         return bool(self.things)
@@ -104,6 +111,10 @@ class Asked:
     def kinds(self) -> str:
         """The words of the list that count as showing it, for the look: one rule for the search and the look."""
         return ", ".join(word for name in sorted(self.things) for word in _words()["groups"][name])
+
+    def words_asked(self) -> str:
+        """One word for what is asked, for a search: the title's own, else the opening question's."""
+        return self.asks_with
 
     def named(self, text: str) -> bool:
         """Whether `text` (a file's or a category's name, a search) names what is asked."""
@@ -118,7 +129,10 @@ class Asked:
 
     def shows(self, picture: dict[str, Any]) -> bool:
         """Whether a picture of a set shows it: what the look said, else (not looked at, or before it was asked for)
-        its record."""
+        its record. A weak one, too dark or unclear for a video, shows it to nobody."""
+        from .image_review import tier
+        if tier(picture) == "weak":
+            return False
         seen = (picture.get("vision_review") or {}).get("shows_asked")
         return seen if isinstance(seen, bool) else self.told(picture)
 
@@ -145,6 +159,38 @@ class Asked:
             f"no picture shows {self.phrase} yet" if not files
             else f"only {len(files)} picture shows {self.phrase}, {LEAST} are needed")
         return {SHOWN: len(files), FILES: files, NOTE: note}
+
+
+def _series(picture: dict[str, Any]) -> tuple[str, str]:
+    """A file's name without its numbers, and its author: the pages of one article share both."""
+    name = re.sub(r"\.\w+$", "", normalize(picture.get("title") or ""))
+    return re.sub(r"[\W\d_]+", " ", name).strip(), str(picture.get("artist") or "")
+
+
+_CIRCA = re.compile(r"\b(?:c|ca|circa)\.? ?1[0-8]\d\d\b")
+FIRST_PHOTOGRAPHS = 1900   # an older picture of a place is a print, or too faint a photograph to show such a thing
+
+
+def _is_print(picture: dict[str, Any]) -> bool:
+    title, said = normalize(picture.get("title") or ""), normalize(picture.get("description") or "")
+    year = picture.get("year")
+    if isinstance(year, int):
+        if year < FIRST_PHOTOGRAPHS:
+            return True
+    elif _CIRCA.search(f"{title} | {said}") or re.search(r"\b1[0-8]\d\d\b", title):
+        return True
+    words = _words()
+    return _says(title, [*words["print"], *words["text_page"]]) or any(
+        _says(normalize(str(text)), words["print"]) for text in (said, *(picture.get("categories") or [])))
+
+
+def prints(pictures: Iterable[dict[str, Any]]) -> set[str]:
+    """The titles of those of `pictures` that are no photograph of today's thing: a print, a drawing, a page, by their
+    date or their record, and the other files of such a one's series."""
+    pictures = list(pictures)
+    found = [p for p in pictures if _is_print(p)]
+    series = {_series(p) for p in found}
+    return {str(p.get("title")) for p in pictures if _series(p) in series}
 
 
 def poor(picture: dict[str, Any], topic_text: str = "") -> bool:

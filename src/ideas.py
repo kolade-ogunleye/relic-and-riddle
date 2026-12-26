@@ -252,9 +252,13 @@ def home(db: Any, said: str = "") -> Screen:
     if short:
         facts.append(f"⏱ {_count(short, 'waits', 'wait')} for the short Reel: 4 or 5 proven facts")
     have, want = cadence.ready_topics(db)[0], idea_pool.wanted_ready(db)
-    facts.append(f"📋 {_count(have, 'topic is', 'topics are')} ready in the queue")
+    apart = cadence.spaced_topics(db)   # Home and Queue count what can be made now; the stock has these too
+    facts.append(f"📋 {_count(have - apart, 'topic is', 'topics are')} ready in the queue"
+                 + (f", {_count(apart, 'more waits', 'more wait')} for a clear day between sensitive ones"
+                    if apart else ""))
     if on:
-        facts.append(f"🔁 Under {want}, the best ideas join by themselves, at most {idea_pool.AUTO_A_DAY} a day")
+        facts.append(f"🔁 Under {want}{' with those' if apart else ''}, the best ideas join by themselves, at most "
+                     f"{idea_pool.AUTO_A_DAY} a day")
     if started:
         facts.append(f"⏳ Ideas are being checked since {html.escape(started)}: Jobs can stop it")
     some = not started and not switched_off() and stock + again + begun > 0

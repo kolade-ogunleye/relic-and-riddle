@@ -492,19 +492,24 @@ class PipelineDatabase:
                     reasons[r["id"]] = why
         return holds
 
-    def topic_holds(self) -> dict[str, str]:
+    def topic_holds(self, lasting: bool = False) -> dict[str, str]:
         """{topic id: why production will not pick it now} for the queued (or stale in-production) topics that
-        ranked_topics leaves out, in words a screen shows after "⏸ " (Queue, the Dashboard, Pictures). Empty when
-        none is held."""
+        ranked_topics leaves out, in words a screen shows after "⏸ " (Queue, the Dashboard, Pictures). Empty when none
+        is held. `lasting`: without those that only keep their distance to another sensitive topic: one booked Reel
+        holds every other sensitive topic for its day, and the stock has them all the same (cadence.ready_topics)."""
         stale_before = (datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
         with self._conn() as conn:
             rows = conn.execute("SELECT * FROM topics WHERE status = 'queued' "
                                 "OR (status = 'in_production' AND updated_at < ?)", (stale_before,)).fetchall()
             reasons: dict[str, str] = {}
             holds = self._topic_holds(conn, rows, reasons=reasons)
+            spaced = {r["id"] for r in rows if holds.get(r["id"]) == HOLD_EDITORIAL
+                      and not self._topic_from_row(r).get("hold")}
             words = {}
             for topic_id, kind in holds.items():
                 if topic_id not in {r["id"] for r in rows}:
+                    continue
+                if lasting and topic_id in spaced:
                     continue
                 if kind == HOLD_EDITORIAL:
                     problem = reasons.get(topic_id) or "On hold"

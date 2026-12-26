@@ -26,7 +26,7 @@ def desk(db, monkeypatch, tmp_path):
     lines = {topic_intake.IN: (0, "✅ 12 in use"), topic_intake.APPROVE: (1, "look through 17")}
     monkeypatch.setattr(control, "picture_line", lambda folder, t, hold="": lines.get(kinds[t["id"]], (2, "none yet")))
     held = {db.list_all_topics()[7]["id"]: "its review waits"}
-    monkeypatch.setattr(type(db), "topic_holds", lambda self: held)
+    monkeypatch.setattr(type(db), "topic_holds", lambda self, lasting=False: held)
 
     def page(command, args=""):
         handler = control.make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=tmp_path)
@@ -91,7 +91,7 @@ def test_one_count_of_the_ready_topics_everywhere(db, desk, monkeypatch):
 
     everyone = {t["id"]: "on hold" for t in db.list_all_topics()[:8]}
     for held, count in (({db.list_all_topics()[7]["id"]: "x"}, 1), (everyone, 0)):
-        monkeypatch.setattr(type(db), "topic_holds", lambda self, held=held: held)
+        monkeypatch.setattr(type(db), "topic_holds", lambda self, lasting=False, held=held: held)
         words = "1 topic is ready" if count else "No topic is ready"
         assert words in re.sub(r"</?b>", "", desk.home()[0]) and words in desk("qrefresh")[0]
         assert cadence.ready_topics(db)[0] == count
@@ -173,6 +173,7 @@ def test_status_never_waits_long_for_the_voice_services(db, monkeypatch):
     began = time.monotonic()
     text = handler("cstat", "")[0]
     assert time.monotonic() - began < 10 and "⏳ Voice: being asked" in text and "no fault known" not in text
+    assert "⏳ No fault known so far" in text and "All in order" not in text
     gate.set()
     status_page._asking[fetch].join(20)
     assert "🚨 no voice" in handler("cstat", "")[0] and "🚨 no voice" in handler("cstat", "")[0] and len(asked) == 1
@@ -221,3 +222,68 @@ def test_the_same_fault_of_the_same_thing_is_one_line_with_its_count(db, monkeyp
     notes.post(db, notes.NEEDS, "fail:other", "Production failed", "x", subject="A tower")
     lines = [x for x in control.wrong_lines(db) if "Production failed" in x]
     assert sorted(x.endswith("×3") for x in lines) == [False, True] and "A bridge ×3" in "".join(lines)
+
+
+@pytest.fixture
+def one_sensitive_reel(db, monkeypatch):
+    """Twelve ready topics, ten of them sensitive; a sensitive one has the next Reel, so the other nine wait for a clear
+    day. Topic 11 waits for its review and 12 is on an editorial hold: these two are held for good."""
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from src import post_schedule
+
+    monkeypatch.setattr(config, "POST_SCHEDULING", True)
+    sets(monkeypatch, db, ready=range(12))
+    topics = db.list_all_topics()
+    with db._conn() as conn:
+        for n, t in enumerate(topics):
+            editorial = {
+                "sensitivity": ["war"] if n < 10 else [],
+                **({"hold": "a source is missing"} if n == 11 else {}),
+            }
+            conn.execute("UPDATE topics SET editorial_json = ? WHERE id = ?", (json.dumps(editorial), t["id"]))
+    db.create_run("run_s", topics[0]["id"])
+    db.update_run("run_s", "scheduled")
+    db.record_topic_status(topics[0]["id"], "scheduled", run_id="run_s")
+    day = datetime.now(post_schedule.tz()).date() + timedelta(days=1)
+    db.add_scheduled_post("run_s", "reel", post_schedule.reel_time(day).astimezone(UTC).isoformat(), [])
+    db.create_run("run_r", topics[10]["id"])
+    db.update_run("run_r", "pending_approval")
+    db.record_approval("run_r", topics[10]["id"], 1)
+    held = db.topic_holds()
+    assert len(held) == 11 and set(db.topic_holds(lasting=True)) == {topics[10]["id"], topics[11]["id"]}
+    return db
+
+
+def test_one_booked_sensitive_reel_does_not_end_two_a_day(one_sensitive_reel, monkeypatch):
+    import json
+
+    from src import cadence
+
+    db, said = one_sensitive_reel, []
+    monkeypatch.setattr(cadence, "ONE_UNDER", 9)
+    db.set_setting(cadence.STATE, json.dumps({"allowed": 2, "two": True, "since": "2026-12-01T00:00:00+00:00"}))
+    assert cadence.ready_topics(db)[0] == cadence.spaced_topics(db) == 9
+    cadence.check(db, lambda text, **k: said.append(text) or True)
+    assert cadence.two(db) and not said
+    assert "wait for a clear day" in cadence.screen(db)[0]
+    monkeypatch.setattr(cadence, "ONE_UNDER", 10)  # a real shortage still ends it, and says how many of them wait
+    cadence.check(db, lambda text, **k: said.append(text) or True)
+    assert not cadence.two(db) and "9 topics are ready (9 of them wait for a clear day)" in said[0]
+
+
+def test_one_booked_sensitive_reel_buys_no_ideas_and_ideas_says_why(one_sensitive_reel, monkeypatch):
+    from src import cadence, idea_pool
+
+    db, taken = one_sensitive_reel, []
+    monkeypatch.setattr(idea_pool, "wanted_ready", lambda db: 9)
+    monkeypatch.setattr(idea_pool, "ready", lambda db, **k: taken.append(1) or [])
+    monkeypatch.setattr(idea_pool, "auto", lambda db: True)
+    assert idea_pool.wanted_ready(db) - cadence.ready_topics(db)[0] == 0  # what fill() adds
+    assert idea_pool.fill(db, lambda *a, **k: True) == []
+    page = ideas.home(db)[0]
+    assert "0 topics are ready in the queue, 9 more wait for a clear day between sensitive ones" in page
+    assert "Under 9 with those, the best ideas join" in page
+    home = re.sub(r"</?b>", "", control.dashboard_text_and_buttons(db)[0])
+    assert "No topic is ready, 11 on hold" in home  # what can be made now

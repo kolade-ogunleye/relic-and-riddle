@@ -150,7 +150,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
             [f"<i>and {more} more on the pinned card</i>"] if more > 0 else []
         )
     else:
-        lines += ["✅ All in order"]
+        lines += ["⏳ No fault known so far" if voice is None else "✅ All in order"]
     fine = [
         today.line(db) if not today.not_in_order(db) else "",
         _accounts(db),

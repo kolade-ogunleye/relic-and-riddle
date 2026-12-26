@@ -89,11 +89,20 @@ def set_allowed(db: Any, most: str) -> None:
 
 def ready_topics(db: Any) -> tuple[int, int]:
     """(the topics ready to be made, those whose record could not be read): what two a day and Keep the queue full
-    (idea_pool.fill) both count, and Ideas says. As Home and Queue count them: one on hold cannot be made now."""
+    (idea_pool.fill) both count. The stock: a topic that only waits for a clear day between two sensitive ones is in it
+    (spaced_topics), one whose review, stopped run or editorial hold keeps it is not. Home and Queue count
+    what can be made now."""
     from .topic_intake import UNREADABLE, state as intake
-    holds = db.topic_holds()
+    holds = db.topic_holds(lasting=True)
     kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and t["id"] not in holds]
     return sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
+
+
+def spaced_topics(db: Any) -> int:
+    """How many of ready_topics only wait for a clear day, so that the pages say why their number is smaller."""
+    from .topic_intake import state as intake
+    waits = set(db.topic_holds()) - set(db.topic_holds(lasting=True))
+    return sum(intake(t).ready for t in db.list_all_topics() if t["id"] in waits and t.get("status") == "queued")
 
 
 def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
@@ -115,10 +124,12 @@ def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> N
             _compare(db, notify, now)
         return
     _change(db, **({"since": now.isoformat()} if after else {"since": "", "one_since": now.isoformat()}))
-    text = (f"🎬 <b>Two Reels a day from today</b>: {ready} topics are ready. It goes back to one a day under "
-            f"{ONE_UNDER}." if after else
-            f"🎬 <b>One Reel a day again</b>: {ready} topic{' is' if ready == 1 else 's are'} ready. Two a day come "
-            f"back at {TWO_FROM}. Booked Reels keep their times.") + moved(db)
+    rest = spaced_topics(db)
+    apart = f" ({rest} of them wait{'s' if rest == 1 else ''} for a clear day)" if rest else ""
+    text = (f"🎬 <b>Two Reels a day from today</b>: {ready} topics are ready{apart}. It goes back to "
+            f"one a day under {ONE_UNDER}." if after else
+            f"🎬 <b>One Reel a day again</b>: {ready} topic{' is' if ready == 1 else 's are'} ready{apart}. Two a day "
+            f"come back at {TWO_FROM}. Booked Reels keep their times.") + moved(db)
     say(notify, text, group="info", key="reels-per-day", replace=True,
         actions=[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}])
 
@@ -404,7 +415,8 @@ def screen(db: Any) -> tuple[str, list[list[dict[str, str]]]]:
              + ("one." if most == 1 else "up to two.")]
     if most == 2:
         lines += ["", f"Two a day start by themselves when {TWO_FROM} topics are ready, and one a day comes back under "
-                      f"{ONE_UNDER}. The ready topics are counted each night."]
+                      f"{ONE_UNDER}. The ready topics are counted each night, with the sensitive ones that "
+                      "only wait for a clear day."]
         if state.get("at"):
             lines.append(f"Last count: {state.get('ready')} ready ({show(state['at'], '%a %d %b %H:%M %Z')}).")
         if second.get("day") == _today(datetime.now(UTC)).isoformat() and second.get("why"):

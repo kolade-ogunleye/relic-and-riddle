@@ -172,6 +172,7 @@ def task(name: str):
 # The model that actually answered each call made inside watch_served() (the photo callouts' audit records it: a
 # budget swap, a refusal fallback or the free engine's Claude last resort serves another model than configured).
 _served: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_served", default=None)
+_named: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_named", default=None)
 _searched: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("llm_searched", default=None)
 
 
@@ -211,11 +212,29 @@ def base_model(model: str) -> str:
     return re.sub(r"-\d{8}$", "", str(model).strip())
 
 
-def note_served(model: str | None) -> None:
-    """Records `model` as the one that answered (only inside watch_served)."""
+def note_served(model: str | None, key: str = "") -> None:
+    """Records `model` as the one that answered (only inside watch_served), and for watch_named the Gemini `key` it
+    answered on ("free", "spare", "billed"; "" for a model with one way of being paid)."""
     got = _served.get()
     if got is not None and model:
         got.append(str(model))
+    named = _named.get()
+    if named is not None and model:
+        named.append(f"{model} ({'billed' if key == 'billed' else 'free tier'})" if key else str(model))
+
+
+@contextmanager
+def watch_named():
+    """Collects, in order, every model that answered inside the block as a person should read it: with the key that
+    paid for it ("gemini-3.8-flash (billed)"). A watch around this one sees them too."""
+    outer, got = _named.get(), []
+    token = _named.set(got)
+    try:
+        yield got
+    finally:
+        _named.reset(token)
+        if outer is not None:
+            outer += got
 
 
 def served_count() -> int:

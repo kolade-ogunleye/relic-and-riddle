@@ -198,6 +198,24 @@ def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]
     return ask, config.FREE_WRITER_MODEL
 
 
+def writer_name() -> str:
+    """The configured writer as a message names it: its model, "(billed)" where heavy work never uses the free tier."""
+    if not free_llm.enabled():
+        return config.CLAUDE_MODEL
+    return config.FREE_WRITER_MODEL + ("" if config.FREE_TIER_HEAVY else " (billed)")
+
+
+def asked_note(drafts: list[tuple[str, str]]) -> str:
+    """Who was asked for a draft and what each failed at, [(model, why)] in order: "gemini-3.8-flash (billed) twice
+    (hook opens on a label; too long when spoken), claude-opus-5-5 once (too short when spoken)"."""
+    said = []
+    for name in dict.fromkeys(name for name, _ in drafts):
+        why = [w for n, w in drafts if n == name]
+        times = {1: "once", 2: "twice"}.get(len(why), f"{len(why)} times")
+        said.append(f"{name} {times} ({'; '.join(dict.fromkeys(w for w in why if w)) or 'no reason recorded'})")
+    return ", ".join(said)
+
+
 def _record_writer(payload: dict[str, Any], served: list[str], earlier: list[str]) -> None:
     """The run's record of the models that wrote this draft (payload["llm_models"]["writer"], L-2): every model that
     answered a call of generate_script (a Claude stand-in included), and for a revision those that wrote the draft it
@@ -207,6 +225,21 @@ def _record_writer(payload: dict[str, Any], served: list[str], earlier: list[str
     models = list(dict.fromkeys(str(m) for m in [*earlier, *served] if m))
     if models:
         payload["llm_models"] = {"writer": models}   # a new draft: its check is recorded when it runs
+
+
+def _record_named(payload: dict[str, Any], named: list[str], other: str, previous: dict[str, Any] | None) -> None:
+    """Beside _record_writer's plain names: "writer_named", the same models with the key that paid for each, and
+    "asked_for_draft", the other provider's model when the ladder asked it for this script's draft (it stood in for
+    nobody). A revision keeps what its draft had."""
+    models = payload.get("llm_models")
+    if payload.get("origin") not in AI_ORIGINS or not models:
+        return
+    before = (previous or {}).get("llm_models") or {}
+    names = list(dict.fromkeys([*(before.get("writer_named") or []), *named]))
+    if names != models.get("writer"):   # they say more than the plain names: a key
+        models["writer_named"] = names
+    if asked := other or before.get("asked_for_draft"):
+        models["asked_for_draft"] = asked
 
 
 def models_note(models: dict[str, Any]) -> str:
@@ -227,6 +260,8 @@ def models_note(models: dict[str, Any]) -> str:
     said = "written by " + named(writer) if writer else ""
     if checker:
         said += ("; " if said else "") + "second check by " + named(checker)
+    if (models or {}).get("asked_for_draft"):   # the ladder's third step: asked, not standing in
+        return f"🧠 Models: {said} (asked for a draft when the first writer's did not pass)"
     return f"🧠 Models: {said} ({' and '.join(stood_in)} stood in while Gemini was unavailable)"
 
 
@@ -3608,7 +3643,9 @@ class ScriptEngine:
         try:
             from .llm import watch_served, writer_models
             from .llm import note_served
-            with watch_served() as wrote:   # every model that answered a writer call of this draft (L-2)
+            self._other_wrote = ""   # the other provider's model once the ladder asked it for this draft
+            # every model that answered a writer call of this draft (L-2)
+            with llm.watch_named() as named, watch_served() as wrote:
                 written = (self._repaired(topic, revision_notes, previous) if repair_only
                            else self._generate_script(topic, max_attempts, revision_notes, previous))
                 if written is None:
@@ -3617,6 +3654,7 @@ class ScriptEngine:
             for model in wrote:
                 note_served(model)   # an outer watch still sees them
             _record_writer(payload, wrote, writer_models(previous) if previous is not None else [])
+            _record_named(payload, named, self._other_wrote, previous)
             if isinstance(payload.get("caption_lint"), dict):   # QF-150: _finalize's record, with this call's edit
                 payload["caption_lint"]["edit"] = self.last_caption_edit
             if self.last_caption_fit is not None:   # FX-TYPE2 S1: the fit edit's record, flagged counts before / after
@@ -3744,6 +3782,8 @@ class ScriptEngine:
             self.last_drafts, self.last_draft_problems = 0, []
             self._candidates: list[tuple[ScriptPackage, list[str]]] = []   # refused drafts, for _best and _ship_minor
             drafts_by: list[str] = []   # the models that wrote them
+            self._drafts_asked: list[tuple[str, str]] = []   # (model as named, why its draft was refused): asked_note
+            self._not_asked = ""   # why the other provider was not, for the run's failure
             # The ladder (rc97; production 2026-12-26 lost an episode to three drafts of one model, each refused for
             # its form): a draft and the short edits of its named faults; one new draft by the same writer; then the
             # other provider, given the best draft and its faults; then the best draft, when code can settle what is
@@ -3767,18 +3807,17 @@ class ScriptEngine:
                 if pkg is None:
                     self._report(f"Writing draft {attempt} of {max_attempts}")
                     try:
-                        with llm.watch_served() as wrote:
+                        with llm.watch_named() as wrote:
                             pkg = self._generate_with_claude(topic, feedback)
                     except LLMError as e:
                         log.error("Script generation failed: %s", e)
+                        self._drafts_asked.append((writer_name(), "no answer"))
                         writer_error, writer_exc = str(e), e
                         if self._candidates and attempt < 3 and max_attempts >= 3:
                             attempt, other_next = attempt - 1, True   # a draft is in hand: the other provider next
                             continue
                         break
-                    for model in wrote:
-                        llm.note_served(model)   # the run's own watch still sees them
-                    drafts_by += wrote[:1]
+                    drafts_by.append(wrote[0] if wrote else writer_name())
                 else:
                     writer_error, writer_exc, other_next = "", None, False
                 pkg = prune_graphics(pkg)  # an invalid graphic is dropped, not allowed to sink the script
@@ -3796,7 +3835,8 @@ class ScriptEngine:
                     _note_kept_hook(problems)
                     return self._finalize(pkg, topic, origin=writer_origin(), fact_sheet_used=self._sheet(topic) is not None)
                 log.warning("Attempt %d failed structural checks: %s", attempt, problems)
-                self.last_draft_problems.append(f"draft {attempt}: {_short_reason(problems)}")
+                self.last_draft_problems.append(f"draft {attempt} by {drafts_by[-1]}: {_short_reason(blocking)}")
+                self._drafts_asked.append((drafts_by[-1], _short_reason(blocking)))
                 last_problems = problems
                 improve.note_problems(problems, "structure")
                 self._candidates.append((pkg, problems))
@@ -3834,7 +3874,7 @@ class ScriptEngine:
             shipped = self._ship_minor(topic)
             if shipped is not None:
                 return shipped
-            log.warning("The script writer (%s) did not produce a usable script; trying a curated script.", writer_origin())
+            log.warning("No usable script: %s; trying a curated script.", asked_note(self._drafts_asked) or "no draft")
 
         curated = self._load_curated(topic["id"])
         if curated:
@@ -3847,22 +3887,25 @@ class ScriptEngine:
                 payload["human_review"] = review
             if last_problems or writer_error:  # why the writer's drafts were not used, for the run's record
                 payload["writer_failure"] = (
-                    f"The script writer ({writer_origin()}) could not be reached: {writer_error[:300]}" if writer_error
-                    else f"The script writer ({writer_origin()}) made {self.last_drafts} attempt(s) and each failed its "
-                         f"checks (last: {' '.join(last_problems)[:400]})")
+                    f"The script writer ({writer_name()}) could not be reached: {writer_error[:300]}" if writer_error
+                    else f"The script writer made {self.last_drafts} attempt(s) and each failed its checks: "
+                         f"{asked_note(self._drafts_asked)} (last: {' '.join(last_problems)[:400]})")
             return payload
         if topic["id"] in self._starved:  # too few verified facts and no curated script: skip the topic
             raise self._starved[topic["id"]]
 
         if writer_error:  # the writer is configured but its request failed (production 2026-10-23: a timeout)
             raise ScriptUnavailableError(
-                f"The script writer ({writer_origin()}) could not be reached for '{topic['id']}': {writer_error[:300]}. "
-                "No video was made; run it again later."
+                f"The script writer ({writer_name()}) could not be reached for '{topic['id']}': {writer_error[:300]}. "
+                + (f"Asked for a draft: {asked_note(self._drafts_asked)}. " if last_problems else "")
+                + "No video was made; run it again later."
             ) from writer_exc
         if last_problems:  # the writer ran; say what stopped it rather than blaming configuration
             raise ScriptUnavailableError(
-                f"The script writer ({writer_origin()}) made {max_attempts} attempts for '{topic['id']}' and each failed "
-                f"its checks (last: {' '.join(last_problems)}). Run it again, or add a curated script at "
+                f"The script writer made {self.last_drafts} attempts for '{topic['id']}' and each failed its checks: "
+                f"{asked_note(self._drafts_asked)}."
+                + (f" Not asked: {self._not_asked}." if self._not_asked else "")
+                + f" (last: {' '.join(last_problems)}). Run it again, or add a curated script at "
                 f"data/scripts/{topic['id']}.json."
             )
         raise ScriptUnavailableError(
@@ -3896,6 +3939,7 @@ class ScriptEngine:
             ask, name = None, f"{name} was already asked {OTHER_WRITER_ASKS} times in this run"
         if ask is None or best is None:
             log.info("The other writer is not asked: %s.", name)
+            self._not_asked = name
             self.last_draft_problems.append(f"other writer not asked: {name}")
             return None
         self._other_asks = self.__dict__.get("_other_asks", 0) + 1
@@ -3905,18 +3949,20 @@ class ScriptEngine:
                     + "\n</best_draft>\nAnother writer's draft, refused only for the problems below. Return the whole "
                     "package with these fixed and everything that is sound kept as it is; add no fact the verified "
                     "facts do not state.\n<problems>\n" + "\n".join(f"- {p}" for p in problems) + "\n</problems>")
-        self._report(f"Writing draft {attempt} of {of}")
+        self._report(f"Writing draft {attempt} of {of} by {name}")
         log.info("Draft %d of %d is asked of the other writer (%s).", attempt, of, name)
         try:
-            with llm.watch_served() as wrote:
+            with llm.watch_named() as wrote:
                 other = self._generate_with_claude(topic, feedback, ask=ask)
         except LLMError as e:
             log.warning("The other writer (%s) failed: %s", name, e)
             self.last_draft_problems.append(f"other writer {name} failed: {str(e)[:120]}")
+            self._drafts_asked.append((name, "no answer"))
             return None
-        for model in wrote:
-            llm.note_served(model)
-        drafts_by += wrote[:1]
+        drafts_by.append(wrote[0] if wrote else name)
+        self._other_wrote = drafts_by[-1]
+        improve.note("script.other_writer", f"{drafts_by[-1]} was asked for a draft after "
+                     f"{asked_note(self._drafts_asked)}"[:300], "repair")
         return other
 
     def _ship_minor(self, topic: dict[str, Any]) -> dict[str, Any] | None:
@@ -3944,7 +3990,13 @@ class ScriptEngine:
             if blocking_problems(draft_problems(settled)):
                 continue
             _note_kept_hook(draft_problems(settled))
-            return self._finalize(settled, topic, origin=writer_origin(), fact_sheet_used=True)
+            payload = self._finalize(settled, topic, origin=writer_origin(), fact_sheet_used=True)
+            gone = [s for s in script_edits.sentences(pkg.narration_script) if s not in settled.narration_script]
+            payload["length_note"] = (
+                f"✂️ No writer's draft passed every check: {asked_note(self._drafts_asked)}. The best one was kept "
+                + (f"without this sentence, to fit the length: “{' '.join(gone)}”" if gone else
+                   "as it was: its spoken length is a little outside the plan, inside the format's limits."))
+            return payload
         return None
 
     @staticmethod

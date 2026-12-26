@@ -481,7 +481,8 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     try:
         result = _structured_on(model, system, prompt, schema, role, attempts, task_class, timeout, thinking)
         if served_count() == noted:   # a Gemini key answered (free, spare or billed: all on `model`)
-            note_served(model)
+            answered = next((a["key"] for a in reversed(tried) if a["status"] == "ok"), "")
+            note_served(model, answered)
     except Exception as e:
         record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
                         attempts=tried)

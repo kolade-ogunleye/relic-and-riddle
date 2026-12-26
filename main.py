@@ -4635,7 +4635,7 @@ class PipelineCoordinator:
         def show(text: str) -> None:  # step 1 is long; the card names the sub-step it is on (batch 2026-12-09)
             # The engine counts its own attempts at each draft ("Writing draft 2 of 3" is attempt 2 of draft 1):
             # they are shown as attempts of the draft the fact checks number, the claims count kept beside them
-            attempt = re.match(r"(?:Writing draft|Draft) (\d+ of \d+)( rejected .*)?$", text)
+            attempt = re.match(r"(?:Writing draft|Draft) (\d+ of \d+)( rejected .*| by .*)?$", text)
             self._script_progress(topic, run_id, f"{stage()} · attempt {attempt[1]}{attempt[2] or ''}"
                                   if attempt else text)
         self.script_engine.progress = show

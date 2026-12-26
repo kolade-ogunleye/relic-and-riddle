@@ -2937,8 +2937,9 @@ def stale_words(db: PipelineDatabase, topic_id: str, status: str) -> str:
 def next_free_reel(db: PipelineDatabase) -> datetime | None:
     """The first Reel time nothing is booked for, or None when it cannot be told (an unreadable booking, a setting)."""
     from . import cadence, post_schedule
+    from .publishable import promised
     try:
-        booked = db.list_scheduled_posts(("pending", "waiting", "posting"))
+        booked = db.list_scheduled_posts(("pending", "waiting", "posting")) + promised(db)
         return post_schedule.next_reel_slot(datetime.now(UTC), cadence.taken(db, booked))
     except Exception as e:  # noqa: BLE001 - the page is drawn without it
         log.warning("The next free Reel time is not known: %s", e)

@@ -343,5 +343,5 @@ def test_a_repost_racing_the_runs_ending_never_leaves_a_live_panel(db, monkeypat
     assert repost.rebuild("progress:race", urgent=True)
     mid, text, keys = _panel(db, fake, "race")
     assert mid != first
-    assert text == ("❌ <b>Petra stopped at step 1 of 5</b>\nVideo check failed.\n"
+    assert text == ("❌ <b>Petra stopped at step\u00a01\u00a0of\u00a05</b>\nVideo check failed.\n"
                     "The pinned card says what you can do.") and keys == []

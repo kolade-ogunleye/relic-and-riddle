@@ -683,18 +683,22 @@ class PipelineDatabase:
         """Another run of the same topic that this one must not go out beside, or None: one made after it that is being
         made, waits, is booked or went out (one that ended with nothing does not count), one that is booked now, or one
         that went out since this one was made. A remake of an episode posted before it was made is no such case.
+        One that closed undecided and can no longer be opened (TIMEOUT_HOLD_DAYS) does not count either.
         `posting`: a booking at its slot, which only one booked later or posted since may stop: a newer version that
         still waits for you is refused by its own approval, never the other way round."""
         out = "'scheduled', 'publishing', 'published', 'publish_unknown'"
         alive = out if posting else out + ", 'producing', 'pending_approval', 'approved', 'simulated'"
         older = "'publishing', 'publish_unknown'" + ("" if posting else ", 'scheduled'")
+        gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || n.run_id "
+                "AND s.value < ?))")
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "
-                f"WHERE o.run_id = ? AND ((n.rowid > o.rowid AND n.status IN ({alive})) OR n.status IN ({older}) OR "
+                f"WHERE o.run_id = ? AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
+                f"OR n.status IN ({older}) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
-                (run_id,)).fetchone()
+                (run_id, *_timed_out_params()[:2])).fetchone()
         return row["run_id"] if row else None
 
     def bump_topic(self, topic_id: str) -> bool:

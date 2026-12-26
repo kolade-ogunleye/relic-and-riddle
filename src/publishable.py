@@ -24,6 +24,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -429,18 +430,20 @@ PROMISE_HOURS = 2.0
 
 def promised(db: Any, run_id: str = "") -> list[dict[str, Any]]:
     """The slots named to you by approvals whose Undo time still runs, as bookings to be (not `run_id`'s own): the
-    next review shows, and its approval books, another one."""
+    next review shows, and its approval books, another one. Every place that asks whether a Reel slot is free adds them
+    to the bookings. `db`: the store, or a connection to it."""
     from .telegram_state import get
     try:
-        with db._conn() as conn:
+        with nullcontext(db) if isinstance(db, sqlite3.Connection) else db._conn() as conn:
             rows = conn.execute(
                 "SELECT a.run_id FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE a.decision = 'approved' "
                 "AND r.status IN ('pending_approval', 'approved') AND a.run_id <> ? AND a.decision_timestamp >= ?",
                 (run_id, (datetime.now(UTC) - timedelta(hours=PROMISE_HOURS)).isoformat())).fetchall()
-        plans = [get(db, PROMISED, row[0]) for row in rows]
+            plans = [(row[0], get(db, PROMISED, row[0], conn=conn)) for row in rows]
     except (AttributeError, TypeError, ValueError, sqlite3.Error):   # nothing is on record: nothing is promised
         return []
-    return [{"kind": "reel", "due_at": plan["slot"]} for plan in plans if isinstance(plan, dict) and plan.get("slot")]
+    return [{"kind": "reel", "due_at": plan["slot"], "run_id": run, "status": "approved"}
+            for run, plan in plans if isinstance(plan, dict) and plan.get("slot")]
 
 
 def as_planned(db: Any, run_id: str, record: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:

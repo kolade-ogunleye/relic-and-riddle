@@ -1,6 +1,7 @@
 """Step F of the bot remodel (rc93): one number for what needs you, a dismissed message stays dismissed, what is over
 leaves by itself, only services that matter ring, and the pages Home, Queue, Status, Storage, Posting and Progress."""
 
+import html
 import json
 import re
 import time
@@ -614,9 +615,33 @@ def test_the_week_says_a_carousel_that_is_out_in_part_as_posting_does(db):
 
     part = {"id": 1, "run_id": "r", "kind": "carousel", "status": "unknown"}
     assert posting_view.status_words(db, {**part, "detail": {"failed": ["facebook"]}}) == "went out in part"
-    run = db.create_run("r", db.list_all_topics()[0]["id"]) or "r"
+    db.create_run("r", db.list_all_topics()[0]["id"])
     due = datetime.now(UTC) + timedelta(hours=2)
-    booking = db.schedule_post(run, "carousel", due)
+    booking = db.add_scheduled_post("r", "carousel", due.isoformat(), [])
     db.update_scheduled_post(booking, "unknown", detail={"failed": ["facebook"]})
     week = posting_view.slots_screen(db, 0)[0]
     assert "went out in part" in week and "not sure it posted" not in week
+
+
+def test_a_slot_an_approval_just_named_is_said_and_free_nowhere(db, monkeypatch):
+    """From Approve to the end of its Undo there is no booking yet: no page calls its slot free or the plan empty."""
+    from src import posting_page, posting_view, publishable
+
+    monkeypatch.setattr(control, "runs_are_dry", lambda db: False)
+    monkeypatch.setattr(posting_page, "runs_are_dry", lambda db: False)
+    db.create_run("r", db.list_all_topics()[0]["id"])
+    slot = control.next_free_reel(db)
+    plan = {"kind": "reel", "due_at": slot.isoformat(), "run_id": "r", "status": "approved"}
+    monkeypatch.setattr(publishable, "promised", lambda db, run_id="": [plan])
+    said = html.escape(home_page.moment(slot))
+    home, posting = "\n".join(home_page.posts(db)), posting_page.panel(db)[0]
+    assert (
+        f"Next post: <b>{said}</b>" in home and "booked after its Undo time" in home and "No Reel is booked" not in home
+    )
+    assert "Booked after the Undo time" in posting and said in posting and f"free time: <b>{said}" not in posting
+    assert control.next_free_reel(db) > slot
+    assert not [
+        ln
+        for ln in posting_view.slots_screen(db, 0)[0].splitlines()
+        if f"{slot:%H:%M}" in ln and "free" in ln and f"{slot:%d %b}" in ln
+    ]

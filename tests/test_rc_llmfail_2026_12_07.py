@@ -346,7 +346,7 @@ def test_a_failed_run_leaves_its_outcome_line_until_the_next_runs_panel(db, monk
     notifications.note_outage(db, "pr1", "Gemini and Claude were unavailable")
     assert bot.finish_progress_card(first, "The Nazca Lines", "pr1", success=False,
                                     error="Gemini overloaded (HTTP 503)")
-    line = ("❌ <b>The Nazca Lines stopped at step 1 of 5</b>\nGemini and Claude unavailable.\n"
+    line = ("❌ <b>The Nazca Lines stopped at step\u00a01\u00a0of\u00a05</b>\nGemini and Claude unavailable.\n"
             "The pinned card says what you can do.")
     assert fake.messages[first]["text"] == line                      # edited in place, never deleted first
     mid, text, keys = _panel(db, fake, "pr1")                        # and so it shows, in the layout's order
@@ -377,5 +377,5 @@ def test_a_cancelled_run_leaves_its_outcome_line(db, monkeypatch):
     db.update_run("pc1", "cancelled")
     bot.finish_progress_card(first, "Petra", "pc1", success=False, error="Cancelled by operator")
     mid, text, keys = _panel(db, fake, "pc1")
-    assert text == "⏹ <b>Petra</b> was cancelled at step 3 of 5" and keys == []
+    assert text == "⏹ <b>Petra</b> was cancelled at step\u00a03\u00a0of\u00a05" and keys == []
     assert (slot(db, "progress:pc1") or {})["payload"]["outcome"] == text

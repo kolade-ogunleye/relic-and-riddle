@@ -332,11 +332,12 @@ def _slots(db: Any, day: date) -> list[datetime]:
 
 
 def _taken(db: Any, target: dict[str, Any]) -> set[Any]:
-    """What the other booked Reels leave no room for (cadence.taken)."""
+    """What the other Reels leave no room for (cadence.taken): those booked, and those an approval has just named."""
     from . import cadence
+    from .publishable import promised
     own = (target["post"] or {}).get("id")
-    return cadence.taken(db, [p for p in db.list_scheduled_posts(("pending",)) if p["id"] != own],
-                         target["run"]["topic_id"])
+    return cadence.taken(db, [p for p in db.list_scheduled_posts(("pending",)) if p["id"] != own]
+                         + promised(db, target["run"]["run_id"]), target["run"]["topic_id"])
 
 
 def slot_taken(db: Any, kind: str, at: datetime, taken: set[Any]) -> bool:

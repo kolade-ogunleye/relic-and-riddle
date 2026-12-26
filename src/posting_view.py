@@ -2023,7 +2023,8 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
     bookings = {}
     unreadable = []
     undated_kinds = set()
-    for p in db.list_scheduled_posts(("pending", "posting", "published", "unknown", "failed")):
+    from .publishable import promised   # a slot an approval named, whose booking comes when its Undo time is over
+    for p in db.list_scheduled_posts(("pending", "posting", "published", "unknown", "failed")) + promised(db):
         kind = p["kind"]
         if kind not in POST_NAME:
             continue

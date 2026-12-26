@@ -14,7 +14,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import config, notifications, queue_page, today
+from . import config, notifications, progress_page, queue_page, today
 
 log = logging.getLogger(__name__)
 HEADING = "🏛️ <b>Relic &amp; Riddle</b>"  # the first line of Home (a note may stand above it)
@@ -48,16 +48,24 @@ def next_out(db, outlook: dict[str, Any] | None = None) -> tuple[datetime | None
     return min(times)[::2] if times else None
 
 
+def named(db) -> list[tuple[datetime, str]]:
+    """(time, run) of each slot an approval has just named: its booking follows when the Undo time is over."""
+    from .post_schedule import booking_time
+    from .publishable import promised
+
+    return sorted((at, p["run_id"]) for p in promised(db) if (at := booking_time(p["due_at"])))
+
+
 def days_without_reel(db, now: datetime | None = None) -> tuple[list[datetime], bool]:
     """(the slot of each of the next REEL_DAYS days, from tomorrow on, that no Reel is booked for; whether no Reel is
     booked at all). A day is the audience's, as the slots are."""
     from . import post_schedule
     from .posting_view import _skipped
+    from .publishable import promised
 
     now = now or datetime.now(UTC)
-    held = post_schedule.booked_reel_days(
-        p for p in db.list_scheduled_posts(("pending", "posting")) if not _skipped(db, p["run_id"])
-    )
+    booked = [p for p in db.list_scheduled_posts(("pending", "posting")) if not _skipped(db, p["run_id"])]
+    held = post_schedule.booked_reel_days(booked + promised(db))
     first = now.astimezone(post_schedule.tz()).date()
     days = [first + timedelta(days=n) for n in range(1, REEL_DAYS + 1)]
     return [post_schedule.reel_time(d) for d in days if d not in held], not any(d >= first for d in held)
@@ -69,7 +77,7 @@ def _reels(db) -> str:
 
     free, none = days_without_reel(db)
     if none:
-        return "⚠️ <b>No Reel is booked.</b> One you approve takes the next free time by itself"
+        return "⚠️ <b>No Reel is booked</b>"
     names = [f"{local(at):%a}" for at in free]
     if not names:
         return ""
@@ -82,10 +90,14 @@ def posts(db) -> list[str]:
 
     try:
         found = next_out(db)
-        if not found and runs_are_dry(db):
+        if not found and runs_are_dry(db) and not named(db):
             return ["🗓 Nothing is posted from here: runs are tests"]
         lines = []
-        if found:
+        soon = named(db)[:1]
+        if soon and not (found and (found[0] is None or found[0] <= soon[0][0])):
+            who = html.escape(db.run_name_within(soon[0][1], 30))
+            lines.append(f"🗓 Next post: <b>{html.escape(moment(soon[0][0]))}</b>\n{who} · booked after its Undo time")
+        elif found:
             at, post = found
             who = html.escape(db.run_name_within(post["run_id"], 30))
             lines.append(
@@ -107,7 +119,7 @@ def making(db, active: dict[str, Any] | None, paused: bool) -> str:
     if active:
         who = html.escape(db.run_name_within(active["run_id"], 28))
         said = (
-            f"⏳ Making <b>{who}</b> · step {active.get('step', 1)} of {active.get('total_steps', 5)}"
+            f"⏳ Making <b>{who}</b> · {progress_page.place(active.get('step', 1), active.get('total_steps', 5))}"
             if active.get("worker_state") == "running"
             else f"⚠️ <b>{who}</b> was being made, but nobody answers for it now"
         )

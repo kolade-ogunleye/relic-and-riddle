@@ -231,7 +231,11 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
     dry, episodes = runs_are_dry(db), len({r for _, r, _ in ahead})
     lines = [
         "🗓 <b>Posting</b>",
-        f"{episodes} episode{'' if episodes == 1 else 's'} still to go out" if ahead else "Nothing is booked",
+        f"{episodes} episode{'' if episodes == 1 else 's'} still to go out"
+        if ahead
+        else "Nothing is booked yet"
+        if home_page.named(db)
+        else "Nothing is booked",
     ]
     if is_paused(db):
         lines.append("⏸ <b>Paused</b>: nothing goes out until you resume")
@@ -241,6 +245,9 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
         for run_id, _, said in needs:
             lines += [f"{number[run_id]}. <b>{html.escape(_name(db, run_id, 34))}</b>", *said]
             buttons.append([_open(db, run_id, f"❗ {_name(db, run_id, 24)}")])
+    if soon := home_page.named(db):
+        lines += ["", "<b>Booked after the Undo time</b>"]
+        lines += [f"{html.escape(home_page.moment(at))}\n{html.escape(_name(db, run_id, 34))}" for at, run_id in soon]
     if ahead:
         when, who, what = _next_out(db, *ahead[0])
         lines += ["", "<b>Next out</b>", when, f"{number[ahead[0][1]]}. {who}", what]
@@ -249,7 +256,7 @@ def panel(db, page: int = 0) -> tuple[str, list[list[dict[str, str]]]]:
     elif at := next_free_reel(db):
         lines += [
             "",
-            f"Next free time: <b>{html.escape(home_page.moment(at))}</b>. A video you approve takes it by itself.",
+            f"Next free time: <b>{html.escape(home_page.moment(at))}</b>. Approve a video and it gets it.",
         ]
     if rest := ahead[1:]:
         lines += ["", f"<b>After that</b> ({zone_label()})"]

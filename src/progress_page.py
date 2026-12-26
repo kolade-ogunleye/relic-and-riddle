@@ -86,9 +86,14 @@ def text(db, run_id: str, title: str, record: dict[str, Any], step: int, total: 
     return card(past) if past > 0 else whole
 
 
+def place(step: Any, total: Any) -> str:
+    """ "step 3 of 5", kept together at the end of a line."""
+    return f"step {step} of {total}".replace(" ", "\u00a0")
+
+
 def outcome(title: str, step: int | None, cancelled: bool = False, cause: str = "") -> str:
     """A finished card in two lines: where it stopped and why, and where to go on."""
-    at = f" at step {step} of {len(STEPS)}" if step else ""
+    at = f" at {place(step, len(STEPS))}" if step else ""
     if cancelled:
         return f"⏹ <b>{html.escape(title)}</b> was cancelled{at}"
     cause = cause.rstrip(".")

@@ -156,7 +156,7 @@ def _home(fake, bot, dash):
 
 def test_dashboard_follows_a_step_change_and_the_run_ending_without_posting_or_a_storm(db, tmp_path, monkeypatch):
     bot, fake, dash, run = _home_while_making(db, tmp_path, monkeypatch)
-    assert "⏳ Making " in _home(fake, bot, dash) and "· step 1 of 5" in _home(fake, bot, dash)
+    assert "⏳ Making " in _home(fake, bot, dash) and "· step\u00a01\u00a0of\u00a05" in _home(fake, bot, dash)
     fake.calls.clear()
     t = time.time() + 10
     for second in range(0, 30):                       # nothing changed: home is not drawn again
@@ -165,12 +165,12 @@ def test_dashboard_follows_a_step_change_and_the_run_ending_without_posting_or_a
     db.set_active_progress(run, "Title making", 3, 5)   # the worker reached step 3
     for second in range(30, 60):
         bot.layout.draw_reviews(t + second)
-    assert "· step 3 of 5" in _home(fake, bot, dash)
+    assert "· step\u00a03\u00a0of\u00a05" in _home(fake, bot, dash)
     assert len(_edits(fake)) == 1                     # one redraw for the step change, not one a check
     db.update_run(run, "pending_approval")              # production ended: the line goes
     for second in range(60, 90):
         bot.layout.draw_reviews(t + second)
-    assert "⏳ Making" not in _home(fake, bot, dash) and "step 3 of 5" not in _home(fake, bot, dash)
+    assert "⏳ Making" not in _home(fake, bot, dash) and "step\u00a03\u00a0of\u00a05" not in _home(fake, bot, dash)
     assert len(_edits(fake)) == 2
     assert not [c for c in fake.calls if c[0].startswith("send")]
 
@@ -193,7 +193,7 @@ def test_dashboard_a_lasting_passing_error_is_retried_once_per_30_seconds_and_ne
     flaky.fail = 0
     for second in range(300, 340):
         bot.layout.draw_reviews(t + second)
-    assert "· step 2 of 5" in _home(fake, bot, dash)
+    assert "· step\u00a02\u00a0of\u00a05" in _home(fake, bot, dash)
 
 
 def test_dashboard_control_a_screen_the_operator_opened_is_left_alone(db, tmp_path, monkeypatch):
@@ -224,7 +224,8 @@ def test_dashboard_a_home_that_still_disagrees_is_drawn_at_most_once_per_30_seco
     """Storm guard: if a drawn home still did not match the record (its builder and the check disagreeing), each
     successful edit is a new revision; the step's redraw is still asked at most once per REVIEWS_REDRAW_SECONDS."""
     bot, fake, dash, run = _home_while_making(db, tmp_path, monkeypatch)
-    drawn = _home(fake, bot, dash).replace("step 1 of 5", "step 2 of 6")   # never what the record says
+    # never what the record says
+    drawn = _home(fake, bot, dash).replace("step\u00a01\u00a0of\u00a05", "step\u00a02\u00a0of\u00a06")
     monkeypatch.setattr(bot, "_home_again", lambda shown: (drawn, bot._content[bot._current_panel(dash)][1]))
     db.set_active_progress(run, "Title making", 3, 5)
     fake.calls.clear()

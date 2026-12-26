@@ -300,13 +300,14 @@ def regions_beside(conn: Any, now: datetime | None = None) -> set[str]:
     classified is no region."""
     from . import cadence
     from .post_schedule import _parse, next_reel_slot
+    from .publishable import promised
     now = now or datetime.now(UTC)
     rows = [dict(r) for r in conn.execute(
         "SELECT p.kind, p.due_at, p.status, t.editorial_json FROM scheduled_posts p JOIN runs r ON r.run_id = p.run_id "
         "JOIN topics t ON t.id = r.topic_id WHERE p.kind = 'reel' AND p.status IN ('pending', 'published')").fetchall()]
     timed = sorted(((at, r["editorial_json"]) for r in rows if (at := _parse(r["due_at"]))), key=lambda x: x[0])
     if timed:
-        slot = next_reel_slot(now, cadence.taken(conn, [r for r in rows if r["status"] == "pending"]))
+        slot = next_reel_slot(now, cadence.taken(conn, [r for r in rows if r["status"] == "pending"] + promised(conn)))
         beside = [e for at, e in timed if at < slot][-1:] + [e for at, e in timed if at > slot][:1]
     else:
         beside = [r[0] for r in conn.execute(
@@ -329,9 +330,10 @@ def selection_problem(conn: Any, topic: dict[str, Any], now: datetime | None = N
         return topic_problem(conn, topic["id"], now)
     from . import cadence
     from .post_schedule import next_reel_slot
+    from .publishable import promised
     booked = conn.execute("SELECT kind, due_at, detail_json FROM scheduled_posts WHERE status = 'pending'").fetchall()
-    taken = cadence.taken(conn, [{"kind": r[0], "due_at": r[1], "detail": json.loads(r[2] or "{}")} for r in booked],
-                          topic["id"])
+    taken = cadence.taken(conn, [{"kind": r[0], "due_at": r[1], "detail": json.loads(r[2] or "{}")} for r in booked]
+                          + promised(conn), topic["id"])
     first = anniversary_slot(topic, now, taken)
     if first is not None and not topic_problem(conn, topic["id"], first):
         return ""

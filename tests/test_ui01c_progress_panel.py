@@ -130,7 +130,8 @@ def test_a_failure_ends_the_panel_in_its_outcome_and_becomes_a_needs_you_item(db
     db.update_run(run, "failed", error="RuntimeError: the music library had no track long enough")
     assert bot.finish_progress_card(mid, "Petra", run, success=False, error="RuntimeError: no track long enough")
     assert mid not in fake.deleted   # L-4: the panel stays, edited into its one-line outcome
-    assert fake.messages[mid]["text"].startswith("❌ <b>Petra stopped at step 1 of 5</b>\nNo track long enough")
+    assert fake.messages[mid]["text"].startswith(
+        "❌ <b>Petra stopped at step\u00a01\u00a0of\u00a05</b>\nNo track long enough")
     [item] = items(db, "fail:")
     assert item["section"] == "needs" and item["emoji"] == "❌" and item["subject"] == db.run_name(run)   # rc-notehead
     assert [a["text"] for a in item["actions"]] == ["Re-render", "Details"]
@@ -163,7 +164,7 @@ def test_a_cancel_ends_the_panel_in_its_outcome_and_is_an_info_item(db, monkeypa
     db.update_run(run, "cancelled")
     bot.finish_progress_card(mid, "Petra", run, success=False)
     assert (mid not in fake.deleted
-            and fake.messages[mid]["text"].startswith("⏹ <b>Petra</b> was cancelled at step 1 of 5"))
+            and fake.messages[mid]["text"].startswith("⏹ <b>Petra</b> was cancelled at step\u00a01\u00a0of\u00a05"))
     assert items(db, "cancel:") == []   # rc92: you did it, and the panel shows it: a line in What happened
     [item] = [i for i in _conditions.notes.recent(db) if i["dedupe_key"].startswith("cancel:")]
     assert item["section"] == "info" and item["title"] == "You cancelled this run" and item["emoji"] == "⏹️"

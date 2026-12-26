@@ -10841,8 +10841,9 @@ def _wait_for_search(owner, rests: datetime) -> None:
 
 def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0, but: Sequence[str] = ()) -> list:
     """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
-    (none of `but`) whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so
-    nothing would ever research these), those whose day is near first. A topic kept for its planned day is not among the n."""
+    (none of `but`) whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first,
+    so nothing would ever research these), those whose day is near first. A topic kept for its planned day is not among
+    the n."""
     from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
     out, ve = [], VisualEngine()

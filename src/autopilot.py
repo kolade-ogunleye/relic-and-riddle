@@ -154,7 +154,8 @@ def finished_at(db: Any) -> datetime | None:
     with db._conn() as conn:
         row = conn.execute(
             "SELECT MAX(CASE WHEN COALESCE(a.revision, 0) = 0 THEN a.created_at ELSE r.created_at END) "
-            "FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep-dive'").fetchone()
+            "FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep-dive'"
+        ).fetchone()
     return recovery._at(row[0])
 
 

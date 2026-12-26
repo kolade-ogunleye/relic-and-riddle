@@ -370,7 +370,7 @@ def test_post_for_real_says_why_the_fact_re_check_waits(promoting, db, state, wo
     name leaves promote_run as before, and nothing of the run, its bookings or its publications is touched."""
     c = promoting
     if state is None:
-        db.create_run("run_live", "01_topic")
+        db.create_run("run_live", "02_topic")   # one of its own topic stops the post for good (db.made_again, rc93)
         db.update_run("run_live", "producing")
         db.set_setting("active_progress", json.dumps({"run_id": "run_live"}))
     else:
@@ -382,6 +382,15 @@ def test_post_for_real_says_why_the_fact_re_check_waits(promoting, db, state, wo
     assert isinstance(error, RuntimeError) and not isinstance(error, ValueError)
     assert main._error_words(error) == words   # a held booking's notice: its sentence, no class name (fix round 3, O1)
     assert _held(db) == before and before[0] == "simulated"
+
+
+def test_post_for_real_says_that_its_own_topic_is_being_made_again(promoting, db):
+    """rc93: before the re-check, whose wait would then promise a post that never comes."""
+    db.create_run("run_live", "01_topic")
+    db.update_run("run_live", "producing")
+    before = _held(db)
+    said = promoting.promote_run("run_x")
+    assert said.startswith("🚀 Not posted: Its topic was made again since (") and _held(db) == before
 
 
 # ------------------------------------------------------------------ 4. approving an improvement (impok)

@@ -131,6 +131,7 @@ JOB_TAPS = {"jobcancel", "jobok", "jobkeep"}
 # A review whose delivery failed (the "Review not delivered" Needs-you item with Resend is open): no wait follows a card
 # that is not in the chat, so there is no reminder and no "timed out" for it (QF-191/192 round 2, lander F4)
 UNDELIVERED = "undelivered"
+STALE_AFTER_HOURS = 2   # a review this long past its time has no wait of its own left
 REMIND_AT_LEAST = 5 * 60   # a reminder this close to the end would come too late to use
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
@@ -4726,9 +4727,10 @@ class TelegramApprovalBot:
             return bool(mark(run_id, revision) if revision is not None else mark(run_id))
         return self.db.update_approval_decision(run_id, "timeout", decided_by="system")
 
-    def cleanup_stale_approvals(self, max_age_hours: int = 29) -> int:  # past the longest review window (27.5 h)
-        """Sweeps any pending approvals older than max_age_hours: each is marked stale (still pending, QF-70), its
-        buttons are stripped and the timeout notice offers Resend."""
+    def cleanup_stale_approvals(self, max_age_hours: int = 29) -> int:
+        """Closes every review nobody waits for any more: its time is over for STALE_AFTER_HOURS (its own wait closes it
+        on time; that wait's process may have ended), or it is older than any review may be open (27.5 h, one slot a
+        day). Each is marked stale (still pending, QF-70), its buttons go and it stands under Older reviews."""
         if not hasattr(self.db, "list_pending_approvals"):
             return 0
         cleaned = 0
@@ -4743,7 +4745,11 @@ class TelegramApprovalBot:
                 if created.tzinfo is None:
                     created = created.replace(tzinfo=timezone.utc)
                 age_hours = (now - created).total_seconds() / 3600.0
-                if age_hours >= max_age_hours:
+                try:
+                    over = (now.timestamp() - float(item["expires_at"])) / 3600.0
+                except (KeyError, TypeError, ValueError):
+                    over = age_hours - 24   # delivered without a time of its own: a day
+                if over >= STALE_AFTER_HOURS or age_hours >= max_age_hours:
                     r_id = item["run_id"]
                     if self._went_stale(r_id, item.get("revision")):
                         self.dismiss_approval_buttons(r_id)

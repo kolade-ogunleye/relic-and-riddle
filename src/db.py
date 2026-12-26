@@ -1758,7 +1758,7 @@ class PipelineDatabase:
     def list_pending_approvals(self) -> List[Dict[str, Any]]:
         with self._conn() as conn:
             rows = conn.execute("SELECT a.run_id, a.topic_id, a.created_at, a.telegram_message_id, a.revision, "
-                                f"r.script_payload_json {_PENDING_REVIEWS} ORDER BY a.rowid DESC",
+                                f"a.expires_at, r.script_payload_json {_PENDING_REVIEWS} ORDER BY a.rowid DESC",
                                 (REVIEW_STALE_PREFIX,)).fetchall()
         return [
             {
@@ -1766,7 +1766,8 @@ class PipelineDatabase:
                 "topic_id": r["topic_id"],
                 "created_at": r["created_at"],
                 "telegram_message_id": r["telegram_message_id"],
-                "revision": r["revision"],   # the delivery the 26 h sweep may mark stale, and only it (QF-191)
+                "revision": r["revision"],   # the delivery the sweep may mark stale, and only it (QF-191)
+                "expires_at": r["expires_at"],
                 "script_payload": json.loads(r["script_payload_json"] or "{}"),
             }
             for r in rows

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time as real_time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ ABT = ZoneInfo("Etc/GMT+6")
 START = datetime(2027, 1, 4, 0, 0, tzinfo=ABT)   # a Monday
 BUG = "RuntimeError: Script rejected by guardrail: 'graphic: {n}' is not in the fact sheet"
 TICK = timedelta(minutes=10)
+RINGS = ("standstill", "autopilot-stopped", "queue-empty", "no-video", "fail")
 
 
 class _Any(type):
@@ -61,12 +63,14 @@ class Scheduler:
 
 class Week:
     """`outcome(topic, day, sim)`: "" for a finished video, or the exception a run ends with. `ready`: how many topics
-    can be made; each day at 11:00 a Reel you approved the week before goes out; `at`: {hours since Monday 0:00: what happens then (a call with the week)}; `minutes`: a run's length."""
+    can be made; each day at 11:00 a Reel you approved the week before goes out; at 20:00 you approve what waits, but not
+    on the days you are `away`, each takes the next free day at 11:00 and goes out then; `at`: {hours since Monday 0:00: what happens then (a call with the week)}; `minutes`: a run's length."""
 
     def __init__(self, work, put, outcome=lambda topic, day, sim: "", ready=12, at=None, minutes=40, late=False,
-                 days=7, off=(), failure_usd=1.0):
+                 days=7, off=(), failure_usd=1.0, away=()):
         import main
-        from src import autopilot, cadence, config, control, db as dbs, notifications, recovery, today, topic_intake
+        from src import autopilot, cadence, config, control, db as dbs, notifications, recovery, standstill, today
+        from src import topic_intake
         self.main, self.autopilot, self.recovery, self.put = main, autopilot, recovery, put
         for name, value in {"POST_SCHEDULING": True, "TIMEZONE": "Etc/GMT+6", "POST_TIMEZONE": "America/New_York",
                             "REEL_POST_TIMES": ["12:00", "19:00"], "DAILY_RUN_TIME": "07:00", "ANTHROPIC_API_KEY": "",
@@ -79,7 +83,7 @@ class Week:
         put(main, "TIMEZONE", "Etc/GMT+6")
         from src import post_schedule, topic_policy
         for module in (main, autopilot, cadence, control, dbs, notifications, recovery, topic_policy, post_schedule,
-                       today):
+                       today, standstill):
             if hasattr(module, "datetime"):
                 put(module, "datetime", Clock)
         for module in (main, today, notifications, dbs):
@@ -90,7 +94,7 @@ class Week:
                                                      if not k.startswith("__")}, "Thread": lambda *a, **k: still}))
         Clock.at = START
         self.outcome, self.at, self.minutes, self.late, self.days = outcome, dict(at or {}), minutes, late, days
-        self.off, self.failure_usd = tuple(off), failure_usd
+        self.off, self.failure_usd, self.away, self.out = tuple(off), failure_usd, set(away), []
         self.label = "v98"
         put(__import__("src.release_info", fromlist=["x"]), "release_label", lambda *a: self.label)
         bank = [{"id": f"t{i:02d}", "title": f"Topic {i:02d}", "hook": "Why?", "location": {}, "sources": [],
@@ -148,6 +152,7 @@ class Week:
         self.faults: list[str] = []
         put(main, "run_in_worker", worker)
         put(main, "ping_healthcheck", lambda *a: None)
+        put(main, "_report_interrupted", lambda *a: None)
         put(__import__("src.env_sync", fromlist=["x"]), "sync_on_start", lambda *a: "")   # it writes a .env
         put(control, "startup_dashboard_card", lambda *a, **k: ("", []))
         put(__import__("src.resume_points", fromlist=["x"]), "worth_resuming", lambda *a: self.late)
@@ -159,7 +164,7 @@ class Week:
         self.main.main(["daemon", "--time", "07:00"])
         s = Scheduler.last
         named = {f.__name__: f for f, _, _ in s.jobs}
-        self.daily, self.own = named["production_run"], named["own_start"]
+        self.daily, self.own, self.reconcile = (named[n] for n in ("production_run", "own_start", "reconcile_runs"))
         self.scheduler = s
 
     def _say(self, text, *a, **k):
@@ -210,6 +215,9 @@ class Week:
             return {"status": "crashed", "exit_code": 1}
         self.db.update_run(run_id, "failed", error=f"{type(failure).__name__}: {failure}")
         self.coord._topic_after_failure(run_id, tid, failure)
+        from src import notifications   # the failure's own message, as the bot writes it
+        if notifications.post(self.db, "needs", f"fail:{run_id}", "Run failed", "why", run=run_id)["push"]:
+            self.said.append((Clock.at, "fail", "Run failed"))
         return {"status": "failed", "error": str(failure)}
 
     def step(self):
@@ -227,6 +235,7 @@ class Week:
                 if h <= hours and h not in fired:
                     fired.add(h)
                     self.at[h](self)
+            self.you(t)
             for d in range(int(hours // 24) + 1):
                 if hours >= d * 24 + 11 and (self.db.get_run(f"run_old_{d}") or {}).get("status") == "scheduled":
                     self.db.update_run(f"run_old_{d}", "published")
@@ -237,11 +246,32 @@ class Week:
                 elif t.minute % 10 == 0:
                     self.own()
                 self.step()
+                self.reconcile()
+                self.step()
             while t <= Clock.at - TICK or t < START:
                 t += TICK
             t += TICK
         assert not self.faults, self.faults
         return self
+
+    def you(self, t):
+        if (t.hour, t.minute) == (20, 0) and (t - START).days not in self.away:
+            for run, _ in self.db.waiting_reviews():
+                free = max([t.replace(hour=11), *(datetime.fromisoformat(p["due_at"]) for p in
+                                                self.db.list_scheduled_posts(("pending",)))]) + timedelta(days=1)
+                self.db.update_run(run, "scheduled")
+                self.db.record_topic_status(self.db.get_run(run)["topic_id"], "scheduled", run_id=run)
+                with self.db._conn() as conn:
+                    conn.execute("UPDATE approvals SET decision = 'approved' WHERE run_id = ?", (run,))
+                self.db.add_scheduled_post(run, "reel", free.isoformat(), [])
+                self.before += 2   # your decision and its booking
+        for post in self.db.list_scheduled_posts(("pending",)):
+            if datetime.fromisoformat(post["due_at"]) <= Clock.at:
+                run = post["run_id"]
+                self.db.update_scheduled_post(post["id"], "published")
+                self.db.update_run(run, "published")
+                self.db.record_topic_status(self.db.get_run(run)["topic_id"], "published", run_id=run)
+                self.out.append((t - START).days)
 
     # what the week came to
     def release(self, label):
@@ -256,7 +286,11 @@ class Week:
         return [sum(1 for at, *_ in self.runs if (at - START).days == d) for d in range(self.days)]
 
     def rings(self):
-        return [k for _, k, t in self.said if k in ("autopilot-stopped", "queue-empty", "no-video")]
+        return [k for _, k, t in self.said if k in RINGS]
+
+    def first_ring(self):
+        at = next((at for at, k, _ in self.said if k in RINGS), None)
+        return f"{at:%a}, day {(at - START).days + 1}" if at else "never"
 
     def cost(self):
         rows = self.conn.execute("SELECT created_at, cost_usd FROM media_usage").fetchall()
@@ -329,10 +363,19 @@ def scenarios():
         "no topic is ready until Wednesday 14:00": {"ready": 0, "at": {62: fill}},
         "the voice service cannot be reached on Monday 07:00 to 09:00": {"outcome": no_line(7, 9)},
         "three topics have too few facts": {"outcome": starved},
+        "a service is out for 21 days": {"outcome": outage(0, 24 * 21), "days": 21},
         "the bot is restarted after every failure": {
             "outcome": lambda t, d, s: BUG.format(n=1) if t in ("t00", "t01") and s.scheduler.once.append(
                 (s.boot, None, {})) is None and s.label == "v98" else ""},
     }
+
+
+def short(values):
+    """'1 1 1 0' for a week; a longer time as '3 ×4, 1 ×17'."""
+    from itertools import groupby
+    if len(values) <= 7:
+        return " ".join(map(str, values))
+    return ", ".join(f"{v} ×{len(list(g))}" for v, g in groupby(values))
 
 
 def main_():
@@ -343,16 +386,18 @@ def main_():
     def put(module, name, value):
         saved.append((module, name, getattr(module, name)))
         setattr(module, name, value)
-    print("| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | Rang | Topics given back by "
-          "themselves | Decided, booked or posted |\n|---|---|---|---|---|---|---|")
+    print("| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | First ring | Rings | Topics given back "
+          "by themselves | Decided, booked or posted by the bot |\n|---|---|---|---|---|---|---|---|")
     for name, kw in scenarios().items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
             sim = Week(work, put, **kw).run()
             failed = {t for _, t, how, _ in sim.runs if how == "failed"}
             back = [t for t in failed if (sim.db.get_topic_by_id(t) or {})["status"] not in ("failed", "fact_starved")]
-            print(f"| {name} | {' '.join(map(str, sim.days_with()))} | {' '.join(map(str, sim.starts()))} | "
-                  f"{' '.join(f'{x:.2f}' for x in sim.cost())} | "
-                  f"{', '.join(sim.rings()) or 'nothing'} | {len(back)} of {len(failed)} | {sim.decided()} |", flush=True)
+            rings = Counter(sim.rings())
+            print(f"| {name} | {short(sim.days_with())} | {short(sim.starts())} | "
+                  f"{short([f'{x:.2f}' for x in sim.cost()])} | {sim.first_ring()} | "
+                  f"{', '.join(f'{k} ×{n}' for k, n in rings.items()) or 'none'} | {len(back)} of {len(failed)} | "
+                  f"{sim.decided()} |", flush=True)
             sim.conn.close()
         while saved:
             module, name_, value = saved.pop()

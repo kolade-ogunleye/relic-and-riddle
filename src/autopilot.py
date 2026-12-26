@@ -3,8 +3,8 @@
 After a run that failed the next one starts at once (recovery says what becomes of its topic), at most
 AUTOPILOT_STARTS_PER_DAY runs a day with the daily one. Everything is asked of the records each time (`next_start`), so
 a restart in the middle changes nothing. Nothing starts while the switch is off, everything is paused, a cap or the
-day's money is used up, a paid key has no cap, or `stopped` says that the fault is not the topic's: the same failure on
-STOP_TOPICS topics, STOP_CRASHES crashes or STOP_FAILURES failures of any words, with no finished video between them.
+day's money is used up, a paid key has no cap, or `stopped` says that the fault is not the topic's: STOP_CRASHES
+crashes or STOP_FAILURES failures of our own checks in a row, with no finished video between them.
 The daily run goes on, one probe a day; a finished video, a new version or your tap ends the stop.
 
 A finished video needs your approval as before: nothing here, and nothing it calls, decides a review, books or posts
@@ -28,7 +28,7 @@ LOG = "autopilot-day"         # {"day", "starts": [{"at", "what", "run"}], "unti
 CLEARED = "autopilot-cleared"   # when you let the runs start again after a stop
 STOP_KEY = "autopilot-stopped"
 DIED = "autopilot-died"         # [when a worker died before it had a run on record], the last few
-STOP_TOPICS, STOP_CRASHES, STOP_FAILURES = 3, 2, 5
+STOP_CRASHES, STOP_FAILURES = 2, 5
 EPISODE_USD = 2.0             # a start leaves room for one episode under the day's limit
 AFTER_DUE = timedelta(minutes=10)   # the daily run has the first turn
 AGAIN_IN = timedelta(hours=1)       # a check that refused the start is asked again
@@ -181,12 +181,6 @@ def stopped(db: Any, now: datetime | None = None) -> dict[str, str] | None:
     crashes = [f[1] for f in ours[:STOP_CRASHES]]
     if crashes == [recovery.CRASH] * STOP_CRASHES:
         return {"why": f"The last {STOP_CRASHES} runs crashed or ran out of time.", "matter": "crash", "run": run}
-    topics: dict[str, set[str]] = {}
-    for _, cause, failed in ours:
-        if cause == recovery.SCRIPT:
-            topics.setdefault(recovery.signature(db, failed), set()).add(str(failed.get("topic_id")))
-    if any(len(t) >= STOP_TOPICS for t in topics.values()):
-        return {"why": f"{STOP_TOPICS} topics stopped at the same check.", "matter": "same", "run": run}
     if len(ours) >= STOP_FAILURES:
         return {"why": f"The last {STOP_FAILURES} runs did not pass the bot's own checks.", "matter": "row",
                 "run": run}

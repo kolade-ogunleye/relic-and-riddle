@@ -129,7 +129,7 @@ def release_at(db: Any) -> datetime | None:
 _UNREACHED = re.compile(
     r"\b(ConnectionError|ConnectTimeout|ReadTimeout|Timeout|TimeoutError|ConnectionResetError|ChunkedEncodingError|"
     r"SSLError|ProxyError|gaierror)\b|HTTPS?ConnectionPool|Max retries exceeded|getaddrinfo failed|Read timed out|"
-    r"\b5\d\d (Server Error|Internal|Bad Gateway|Service|Gateway)|(HTTP|status|code|failed)\W{0,3}5\d\d\b|"
+    r"\b5\d\d Server Error|\b(HTTP|status( code)?)\W{0,3}5\d\d\b|"
     r"credits are used up", re.IGNORECASE)
 
 
@@ -346,6 +346,10 @@ def words(db: Any, topic_id: str, row: dict[str, Any] | None = None) -> str:
     from .local_time import show
     row = row or record(db, topic_id)
     state, due = row.get("state"), _at(row.get("due"))
+    if row.get("version") or db.outage_hold(topic_id) == row.get("run", ""):   # only a start by itself goes on with it
+        from .autopilot import uncapped
+        if uncapped():
+            return ""
     if state == PARKED:
         return ("The bot tries it again when its pictures have changed, or after the next version."
                 if row.get("set") else "The bot tries it again after the next version.")

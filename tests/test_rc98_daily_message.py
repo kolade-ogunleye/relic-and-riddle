@@ -58,12 +58,12 @@ def test_a_quiet_day(world):
 
 def test_a_paused_day_and_a_stop_are_said(world):
     from src.control import PAUSED_KEY
-    for n, tid in enumerate(("01_topic", "02_topic", "03_topic")):
+    for n, tid in enumerate(("01_topic", "02_topic", "03_topic", "01_topic", "02_topic")):
         run(world, tid, "failed", SCRIPT, NOW - timedelta(hours=2, minutes=n), "failed")
     world.set_setting(PAUSED_KEY, "true")
     said = plain(daily_message.text(world, NOW))
     assert "Everything is paused." in said
-    assert "Only the daily run starts. 3 topics stopped at the same check." in said
+    assert "Only the daily run starts. The last 5 runs did not pass the bot's own checks." in said
     assert "graphic" not in said and "RuntimeError" not in said
 
 

@@ -10,7 +10,8 @@ import main
 from src import autopilot, config
 
 ROOT = Path(__file__).parents[1]
-MODULES = [p for p in ("autopilot", "recovery", "day_worker", "daily_message") if (ROOT / "src" / f"{p}.py").exists()]
+NAMES = ("autopilot", "recovery", "day_worker", "daily_message", "standstill")
+MODULES = [p for p in NAMES if (ROOT / "src" / f"{p}.py").exists()]
 # every way to a decision on a review, a booking, or an upload
 FORBIDDEN = {
     "update_approval_decision", "decide_telegram_review", "record_approval", "reopen_approval", "reset_approval",

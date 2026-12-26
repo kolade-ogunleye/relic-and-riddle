@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "docs" / "reviews" / "rc98-autopilot-2026-12"))
 import week
 
-ORDER, OUT, KEPT, BUG_ALL, BUG_WORDS, BUG_TWO, EMPTY, NO_LINE, STARVED, RESTART = week.scenarios()
+ORDER, OUT, KEPT, BUG_ALL, BUG_WORDS, BUG_TWO, EMPTY, NO_LINE, STARVED, LONG_OUT, RESTART = week.scenarios()
 
 
 @pytest.fixture
@@ -27,17 +27,25 @@ def play(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name, made, rings", [
     (ORDER, [1] * 7, []),
-    (OUT, [1, 0, 1, 1, 1, 1, 1], []),
-    (BUG_ALL, [0, 0, 0, 1, 1, 1, 1], ["autopilot-stopped"]),
-    (BUG_WORDS, [0, 0, 0, 1, 1, 1, 1], ["autopilot-stopped"]),   # 44 real failures had 38 wordings
+    (OUT, [1, 0, 1, 1, 1, 1, 1], ["standstill"] * 2),
+    (BUG_ALL, [0, 0, 0, 1, 1, 1, 1], ["standstill", "autopilot-stopped", *["standstill"] * 3]),
+    (BUG_WORDS, [0, 0, 0, 1, 1, 1, 1], ["standstill", "autopilot-stopped", *["standstill"] * 3]),   # 38 wordings in 44
     (BUG_TWO, [1] * 7, []),
-    (NO_LINE, [1] * 7, []),   # a line that is down is no fault of the pipeline
-    (STARVED, [0, 1, 1, 1, 1, 1, 1], []),   # nor are three topics with too few facts
+    (NO_LINE, [1] * 7, ["standstill"]),   # a line that is down is no fault of the pipeline
+    (STARVED, [0, 1, 1, 1, 1, 1, 1], ["standstill"]),   # nor are three topics with too few facts
     (RESTART, [1] * 7, []),
 ])
 def test_a_week(play, name, made, rings):
     sim = play(name)
     assert sim.days_with() == made and sim.rings() == rings
+
+
+def test_a_service_that_is_out_for_weeks_rings_from_the_first_day_on(play):
+    sim = play(LONG_OUT, days=9)   # review A1: every run was handled, so the first ring came on day 11
+    at = [at for at, k, _ in sim.said if k == "standstill"]
+    assert [(t - week.START).days for t in at] == list(range(9)) and all(8 <= t.hour < 20 for t in at)
+    text = next(t for _, k, t in sim.said if k == "standstill")
+    assert "No Reel for Mon 04 Jan" in text and "A service that the videos need does not answer" in text
 
 
 def test_the_next_topic_starts_as_soon_as_a_run_has_failed(play):
@@ -77,20 +85,20 @@ def test_a_stop_leaves_the_daily_run_as_one_probe_a_day_until_you_or_a_release_e
         sim.autopilot.go_on(sim.db)
         sim.outcome = lambda *a: ""
     sim = play(BUG_ALL, at={56: tap})   # Wednesday 08:00
-    assert tapped["before"] == 5   # Monday's three, then Tuesday's and Wednesday's daily run
+    assert tapped["before"] == 6   # Monday's three, two on Tuesday (the fifth in a row), Wednesday's daily run
     assert sim.days_with() == [0, 0, 1, 1, 1, 1, 1]
 
 
 def test_an_older_reel_that_goes_out_never_ends_a_stop(play):
     sim = play(BUG_ALL, days=3)   # one goes out each day at 11:00
-    assert sim.starts() == [3, 1, 1] and sim.rings() == ["autopilot-stopped"]
+    assert sim.starts() == [3, 2, 1] and sim.rings().count("autopilot-stopped") == 1
     assert sim.db.get_run("run_old_0")["status"] == "published"
     assert sim.autopilot.stopped(sim.db)
 
 
 def test_a_finished_video_ends_the_stop(play):
-    sim = play(BUG_ALL, outcome=lambda t, d, s: week.BUG.format(n=1) if d == 0 else "", at={}, days=3)
-    assert sim.starts() == [3, 1, 1] and sim.days_with() == [0, 1, 1]
+    sim = play(BUG_ALL, outcome=lambda t, d, s: week.BUG.format(n=1) if len(s.runs) < 5 else "", at={}, days=4)
+    assert sim.starts() == [3, 2, 1, 1] and sim.days_with() == [0, 0, 1, 1]
     assert sim.autopilot.stopped(sim.db) is None
 
 
@@ -108,12 +116,13 @@ def test_a_worker_that_dies_before_its_run_is_on_record_is_seen(play):
 
 def test_two_crashes_end_the_extra_runs(play):
     sim = play(ORDER, outcome=lambda t, d, s: SystemError("gone") if d < 2 else "", days=3)
-    assert sim.starts() == [2, 1, 1] and sim.rings() == ["autopilot-stopped"] and sim.days_with() == [0, 0, 1]
+    assert sim.starts() == [2, 1, 1] and sim.days_with() == [0, 0, 1]
+    assert sim.rings()[0] == "autopilot-stopped"
 
 
 def test_switched_off_or_paused_it_is_as_before(play):
     off = play(BUG_ALL, at={0: lambda s: s.autopilot.switch(s.db, False)}, days=3)
-    assert off.starts() == [1, 1, 1] and off.rings() == []   # the daily run alone, as before
+    assert off.starts() == [1, 1, 1] and off.rings() == ["fail"] * 3   # the daily run alone, and each failure rings
 
 
 def test_paused_nothing_starts(play):

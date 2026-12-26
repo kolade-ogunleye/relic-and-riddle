@@ -78,7 +78,8 @@ def stuck(db: Any, now: datetime) -> list[str]:
         (own if said else yours).append(line + (said or "Set aside after several tries: yours, on Queue."))
     out = yours + own
     if stop := autopilot.stopped(db, now):
-        out.insert(0, f"Only the daily run starts. {html.escape(stop['why'])} A finished video, the next version or "
+        why = html.escape(stop["why"], quote=False)
+        out.insert(0, f"Only the daily run starts. {why} A finished video, the next version or "
                       "your tap ends this.")
     elif why := autopilot.uncapped():
         out.insert(0, f"Only the daily run starts by itself: {html.escape(why)}.")

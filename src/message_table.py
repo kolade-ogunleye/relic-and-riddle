@@ -74,6 +74,7 @@ TABLE = (
     Kind("not-ready:", WAITS, 16, "The topic you named has too few pictures (its answer stands where you asked)",
          "Pictures", 3),
     Kind("cond:empty-queue", RINGS, 9, "No topic is ready"),
+    Kind("standstill", RINGS, 9, "No Reel is booked for the next slot and none is coming, or videos wait for you"),
     Kind("autopilot-stopped", RINGS, 9, "No run starts by itself: the same failure again and again"),
     Kind("queue-empty", RINGS, 9, "No video today: no topic is ready"),
     Kind("run-skipped", RINGS, 9, "No video today: every topic waits for a review"),

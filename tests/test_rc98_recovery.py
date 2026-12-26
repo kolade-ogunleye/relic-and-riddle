@@ -118,12 +118,14 @@ def test_facts_are_looked_up_again_after_a_week_twice(db, world):
 @pytest.mark.parametrize("error", [
     "ConnectionError: HTTPSConnectionPool(host='x', port=443): Max retries exceeded", "ReadTimeout: Read timed out.",
     "HTTPError: 503 Server Error: Service Unavailable for url: https://x", "gaierror: [Errno 11001] getaddrinfo failed",
-    "RuntimeError: Kling clip failed: 500", "RuntimeError: ElevenLabs credits are used up"])
+    "RuntimeError: upload failed: HTTP 502 Bad Gateway", "RuntimeError: status 503",
+    "RuntimeError: ElevenLabs credits are used up"])
 def test_a_line_that_is_down_is_a_service_out(db, world, error):
     assert recovery.cause_of(db, {"run_id": "r", "status": "failed", "error": error}) == recovery.PROVIDER
 
 
 @pytest.mark.parametrize("error", [SCRIPT, "KeyError: 'title'", "ValueError: Release blocked: beat 503 is black",
+                                   "RuntimeError: Azure Speech failed: 512 frames expected",
                                    "RuntimeError: Script rejected by guardrail: it says 'status 500'"])
 def test_our_own_faults_are_no_service_out(db, world, error):
     assert recovery.cause_of(db, {"run_id": "r", "status": "failed", "error": error}) == recovery.SCRIPT
@@ -242,6 +244,18 @@ def test_the_words_of_a_failure_say_what_the_bot_does(db, world):
 def _item(db, run):
     from src import notifications
     return notifications.post(db, "needs", f"fail:{run}", "Run failed", "why", run=run, replace=True)["push"]
+
+
+def test_nothing_is_promised_that_only_a_start_by_itself_could_do(db, world, monkeypatch):
+    run = fail(db, SCRIPT)
+    db.set_setting("version-of:" + run, "run_before")
+    recovery.note(db, run, NOW)
+    recovery.note(db, fail(db, SCRIPT, "02_topic"), NOW)
+    assert "tries it again" in autopilot.words(db, "01_topic")
+    monkeypatch.setattr("src.config.ANTHROPIC_API_KEY", "sk-ant-made-up-key-for-this-test")
+    monkeypatch.setattr("src.config.CLAUDE_MONTHLY_BUDGET_USD", 0)
+    assert autopilot.words(db, "01_topic") == "" and _item(db, run) is True   # so it rings
+    assert "tries it again" in autopilot.words(db, "02_topic")   # the daily run takes this one
 
 
 def test_a_failed_run_rings_only_when_the_bot_does_not_go_on_with_it(db, world):

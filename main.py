@@ -12193,6 +12193,14 @@ def main(argv=None) -> int:
 
         scheduler.add_job(report_release, "interval", minutes=5, max_instances=1, coalesce=True)
 
+        def watch_the_outcome():
+            """rc98: one ring a day when no Reel is booked and none is coming (src/standstill.py)."""
+            from src import standstill
+            try:
+                standstill.tend(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("Whether the channel stands still was not looked up: %s", e)
+
         def reconcile_runs():
             # A run whose process ended mid-way (killed, crashed) is said and cleared now, not at the next daemon
             # start: a stopped development test sat "producing" behind a card that said "no longer current. Run
@@ -12201,6 +12209,8 @@ def main(argv=None) -> int:
                 return  # this daemon's own run: its worker is checked by its own supervision
             _report_interrupted(coordinator, bot)
             drain_manual_queue()   # a queue held by a pause, an install or the daily run starts once that ends
+            if by_itself and not run_lock.locked():
+                watch_the_outcome()
 
         scheduler.add_job(reconcile_runs, "interval", minutes=10, max_instances=1, coalesce=True)
 

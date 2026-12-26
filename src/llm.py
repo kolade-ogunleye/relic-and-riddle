@@ -261,12 +261,16 @@ def _record(response) -> None:
         log.warning("Could not record Claude usage: %s", e)
 
 
+def month_spent() -> float:
+    """What Claude cost this month (UTC), as the monthly cap counts it."""
+    return _month_spend(datetime.now(timezone.utc).strftime("%Y-%m")) if _month_spend is not None else 0.0
+
+
 def model_chain(models: Optional[List[str]] = None) -> List[str]:
     """Models to try, best first (or `models` if given), honouring the monthly budget."""
     chain = list(models) if models else [CLAUDE_MODEL] + [m for m in CLAUDE_FALLBACK_MODELS if m != CLAUDE_MODEL]
     if CLAUDE_MONTHLY_BUDGET_USD > 0 and _month_spend is not None:
-        month = datetime.now(timezone.utc).strftime("%Y-%m")
-        spent = _month_spend(month)
+        spent = month_spent()
         if spent >= CLAUDE_MONTHLY_BUDGET_USD:
             if not CLAUDE_BUDGET_MODEL:
                 raise BudgetExceeded(f"Monthly Claude budget reached (${spent:.2f} of ${CLAUDE_MONTHLY_BUDGET_USD:.2f}).")

@@ -162,7 +162,8 @@ def photo_load_memo_bytes() -> int:
     except ValueError:
         return 0
 # On the free engine, Claude stands in when both free and billed Gemini fail (off by default; needs
-# ANTHROPIC_API_KEY and CLAUDE_MONTHLY_BUDGET_USD above zero, which caps it).
+# ANTHROPIC_API_KEY and CLAUDE_MONTHLY_BUDGET_USD above zero, which caps it). The same switch and cap let it write one
+# draft of a script when two of Gemini's were refused for their form (script_engine._other_writer).
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
 CLAUDE_BUDGET_MODEL = (os.getenv("CLAUDE_BUDGET_MODEL") or "").strip()
 # OpenAI, the last model tier (rc-openai, operator 2026-12-08; src/openai_llm.py): it takes a structured call when

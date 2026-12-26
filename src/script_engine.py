@@ -32,7 +32,7 @@ from . import audio_engine, config
 from .fact_checker import ClaimFactChecker
 from . import free_llm
 from .llm import LLMError, claude_available, format_sources, research, structured_call, task as llm_task
-from . import fact_sheet, improve, prompt_fence, trace_check, unit_trace
+from . import fact_sheet, improve, llm, prompt_fence, script_edits, trace_check, unit_trace
 from .models import (ActDraft, ActPlan, CarouselSlide, DeepDivePackage, DocumentaryAct, DocumentaryOutline,
                      DocumentaryRetitle, GraphicsPlan, Poll, ScriptCore, ScriptPackage, SentenceTrace, Source,
                      ThumbnailCopy)
@@ -165,6 +165,39 @@ def _structured(system, prompt, schema, **claude_kwargs):
     return structured_call(system, prompt, schema, **claude_kwargs)
 
 
+OTHER_WRITER_ASKS = 2   # a run asks the other provider for a draft at most this often
+
+
+def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]:
+    """(the call that asks the provider which has not written yet, its name), or (None, why it is not asked): the
+    ladder's third step (rc97). `drafts_by`: the models that wrote this script's drafts. On the free engine it is
+    Claude, only with CLAUDE_FALLBACK on and a monthly cap above zero and not spent (0 means "no cap" to Claude's own
+    calls, so here it means never); on the Claude engine it is Gemini, on the free tier where heavy work may use it or
+    on the billed key under its cap."""
+    if free_llm.enabled():
+        if any(m.startswith("claude") for m in drafts_by):
+            return None, "Claude already wrote a draft (Gemini was unavailable)"
+        if not config.CLAUDE_FALLBACK:
+            return None, "Claude is switched off here (CLAUDE_FALLBACK)"
+        if config.CLAUDE_MONTHLY_BUDGET_USD <= 0:
+            return None, "Claude has no monthly cap set"
+        if not free_llm.claude_fallback_ready():
+            return None, "Claude is not configured"
+        if llm.month_spent() >= config.CLAUDE_MONTHLY_BUDGET_USD:
+            return None, f"Claude's ${config.CLAUDE_MONTHLY_BUDGET_USD:.2f} monthly cap is spent"
+        return structured_call, config.CLAUDE_MODEL
+    if any(m.startswith("gemini") for m in drafts_by):
+        return None, "Gemini already wrote a draft"
+    free = free_llm.available() and config.FREE_TIER_HEAVY
+    if not free and not free_llm._billed_can_take("heavy"):
+        return None, ("Gemini's monthly cap for writing is spent" if free_llm._billed_ready("heavy")
+                      else "Gemini is not configured for writing")
+
+    def ask(system, prompt, schema, effort: str = "high", **_kwargs):
+        return free_llm.structured(system, prompt, schema, role="writer", task_class="heavy", thinking=effort)
+    return ask, config.FREE_WRITER_MODEL
+
+
 def _record_writer(payload: dict[str, Any], served: list[str], earlier: list[str]) -> None:
     """The run's record of the models that wrote this draft (payload["llm_models"]["writer"], L-2): every model that
     answered a call of generate_script (a Claude stand-in included), and for a revision those that wrote the draft it
@@ -236,29 +269,38 @@ When replacing or fixing an untraced claim, you must ONLY use vocabulary, dates,
 DO NOT introduce outside parametric memory or unlisted adjectives (e.g. do not introduce terms like 'alkaline', 'volcanic', or unlisted builder names unless they appear in <verified_facts>).
 If a claim cannot be substantiated by an existing fact ID, delete it cleanly or replace it with a verified fact from <verified_facts>.
 Titles and on-screen covers are intrigue headlines and must NEVER be hedged with 'Estimated'.
-Return exact find/replace edits: "find" must be copied character-for-character from the draft
+THE NARRATION IS EDITED BY SENTENCE NUMBER, one edit a sentence: <narration_sentences> lists its sentences. To change
+one, "target" = "narration_script", "sentence" = its number, "find" = "", "replace" = its whole new text ("" removes
+it). To add before it, "replace" = the new sentences followed by that same sentence. Change only the sentences the
+findings need; every other one stays word for word. hook_sentence, payoff_sentence and closing_sentence follow their
+sentence on their own.
+Everything else is edited by exact find/replace: "find" must be copied character-for-character from the draft
 (a whole sentence or phrase), "replace" is its new text ("" to delete). Fix every place the claim appears
 (narration, caption, title, on-screen text, slides, graphics). Never add facts that are not verified.
 If you change the narration's last sentence, apply the same edit to closing_sentence. payoff_sentence is the
 narration's penultimate sentence word for word: an edit of that sentence changes payoff_sentence with it.
 A LENGTH finding names a word window for the narration. Too short: add one or two sentences made only of
-verified facts, placed before the payoff ("target" = "narration_script", "find" = the payoff sentence, "replace" =
+verified facts, placed before the payoff ("sentence" = the payoff's number, "replace" =
 the new sentences followed by that same payoff sentence; payoff_sentence stays as it is). Too long: remove or
 condense sentences until the narration is inside the window; a lesser measure's metric figure goes before any fact, a
 US figure never. Keep the payoff, the closing sentence and every other
 field as they are.
-A REPEAT finding names a phrase the narration says twice: reword the later sentence ("find" = that whole sentence) so
+A REPEAT finding names a phrase the narration says twice: reword the later sentence (by its number) so
 the phrase is said once, keeping its facts and its hedge (one hedge can cover two related figures). Never let an edit
 say again a phrase the narration already says (the REPEATS list), and keep every disputed figure's hedge wherever the
 figure is stated (MANDATORY HEDGES).
 An OFF SHEET finding names words (a place, a person, a thing) that no verified fact states: take those words out of
 the sentence, or replace the sentence with a verified fact, wherever they appear; never keep or respell them.
+An ENDING finding is about the narration's last sentence alone: finish it as one whole sentence that closes on its own
+words and a full stop or a question mark, saying nothing new.
+A PHRASE finding names wording the narration may not use: reword only the sentences that hold it, their facts and
+hedges kept, wherever it appears.
 EVERY EDITED SENTENCE is correct spoken English read aloud on its own: keep the "or" between a measure's two units and
 each where, which or who with its clause, and leave no figure, word or clause without what joined it.
 A CAPTION finding names a sentence whose on-screen captions must break right after a word that cannot end a caption
 line ("of", "in", "the", "whether", "upon") because the words around it leave no natural break. Rephrase only that
-clause of that sentence ("find" = the whole sentence) so the word stays beside what it introduces, for example by
-reordering the clause or splitting a long run of names and phrases with a comma; where the finding names a phrase too
+clause of that sentence (by its number, the whole sentence in "replace") so the word stays beside what it introduces,
+for example by reordering the clause or splitting a long run of names and phrases with a comma; where the finding names a phrase too
 wide for a caption, use shorter common words in that phrase (never a shorter name); keep every fact, figure, name, date
 and hedge, and exactly the same number of words. Never add or remove a sentence or a word. If the sentence is the
 first, the penultimate or the last, apply the same edit to hook_sentence, payoff_sentence or closing_sentence.
@@ -268,8 +310,8 @@ each with verified facts only and every hedge kept. Never add a sentence for it:
 sentence ("Beneath a house in <place>, <country>, ..."), and let the discovery replace a measurement sentence. If the
 first sentence changes, apply the same edit to hook_sentence.
 A PAYOFF finding is about the narration's penultimate sentence: it answers the opening (its question or its tension)
-with verified facts and names again one of the first sentence's nouns, the same word. Edit that sentence ("find" = the
-whole sentence), keeping it the penultimate one; never add a sentence for it. When the penultimate sentence already
+with verified facts and names again one of the first sentence's nouns, the same word. Edit that sentence (by
+its number), keeping it the penultimate one; never add a sentence for it. When the penultimate sentence already
 does this and only payoff_sentence is missing or wrong, set it: "target" = "payoff_sentence", "find" = "", "replace" =
 that sentence word for word.
 WORD BUDGET (every edit keeps it): the hook at most 12 words, the stake and 2-3 reveals, the payoff, the closing loop
@@ -288,6 +330,8 @@ class Edit(BaseModel):
     # a graphic field or entry by its <graphics> path ("stat_cards[2].value"); "narration_script" for a sentence
     # inserted before the payoff; "payoff_sentence" to mark the payoff
     target: Optional[str] = None
+    # the narration's sentence this replaces, by its number in <narration_sentences> (with target "narration_script")
+    sentence: int | None = None
 
 
 class Edits(BaseModel):
@@ -635,6 +679,17 @@ def keep_near_miss(pkg: ScriptPackage, seconds: float) -> None:
         _near_misses_kept.pop(next(iter(_near_misses_kept)))
 
 
+SHIP_MISS_SECONDS = 2.0   # rc97: the most a draft's length may miss by when code settles it (_ship_minor)
+
+
+def _short_but_likely(seconds: float, fast: float, slow: float) -> bool:
+    """Whether a narration under the planned floor at the narrator's fastest take (`seconds`, as measured) still makes
+    a take inside the format's limits: its middle take reaches the floor, and the fastest is at most SHIP_MISS_SECONDS
+    under the minimum (a take that does come out short is extended by the voice stage, as any short one)."""
+    return (seconds * (fast + slow) / 2 >= SHORTEST_PLANNED - 1e-9
+            and seconds * fast >= TARGET_DURATION_MIN - SHIP_MISS_SECONDS - 1e-9)
+
+
 def spoken_length_problems(pkg: ScriptPackage) -> List[str]:
     """Measures how long the narration will run when spoken (the narrator voice is deterministic) and
     says how to fix it if the voiceover would be too long or short. Empty when fine, when a slightly faster
@@ -690,6 +745,9 @@ def spoken_length_problems(pkg: ScriptPackage) -> List[str]:
         return [f"Narration runs {_secs(seconds, longest)}s when spoken (limit {longest:g}s). This draft is {words} "
                 f"words; rewrite the narration in {low}-{target} words{note} (names and numbers such as dates take "
                 f"longer to say), keeping the closing sentence."]
+    if (measured * fast < SHORTEST_PLANNED - 1e-9 and _narration_key(pkg.narration_script) in _near_misses_kept
+            and _short_but_likely(measured, fast, slow)):
+        return []   # shipped as the best draft of a spent ladder (_ship_minor)
     if measured * fast < SHORTEST_PLANNED - 1e-9:
         # The minimum plus its margin, for the narrator's fastest take (production 2026-10-25: 93 words read 41.1 s).
         # A window, as for a long draft: "add about 9 words" to a fresh rewrite meant nothing, and three
@@ -783,6 +841,9 @@ def repeated_phrases(text: str, n: int = 3) -> List[str]:
     return found
 
 
+ENDING_PROBLEMS = ("Narration ends on trailing word ", "Narration does not end with terminal punctuation")
+PHRASE_PROBLEMS = ("Contains pseudo-archaeology trope ", "Uses machine-sounding phrasing ")
+_WORD_BOUNDS_PROBLEM = re.compile(r"Narration is \d+ words; must be ")
 REPEAT_PROBLEM = "The narration repeats the phrase "   # validate_structure's wording; the editors recognise it
 REPEAT_RULE = ("No phrase twice in the narration: no two sentences open with the same three words, and no run of three "
                "ordinary words (not a name or a number) is said twice. One hedge can cover two related figures (\"by one "
@@ -2842,9 +2903,9 @@ def validate_structure(pkg: ScriptPackage) -> List[str]:
     if words:
         last = words[-1].strip(".,!?:;\"'”’").lower()
         if last in BANNED_ENDINGS:
-            problems.append(f"Narration ends on trailing word '{last}'.")
-        if not pkg.narration_script.rstrip().endswith((".", "!", "?")):
-            problems.append("Narration does not end with terminal punctuation.")
+            problems.append(f"{ENDING_PROBLEMS[0]}'{last}'.")
+        if not script_edits.ended(pkg.narration_script):
+            problems.append(f"{ENDING_PROBLEMS[1]}.")
     if not pkg.narration_script.strip().endswith(pkg.closing_sentence.strip()):
         problems.append("closing_sentence is not the final sentence of the narration.")
     if len(EMOJI_RE.findall(pkg.title)) > 1:
@@ -3252,6 +3313,12 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
         log.info("Share line dropped as engagement bait (%s): %r", "; ".join(engagement_bait(pkg.share_line)), pkg.share_line)
         improve.note("script.share_bait", f"engagement bait in the share line: {pkg.share_line[:80]}", "repair")
         update["share_line"] = None
+    whole = script_edits.closed(pkg.narration_script, pkg.closing_sentence)
+    if whole != pkg.narration_script:   # rc97: the mark alone was missing, and it cost a whole draft
+        log.info("Narration's last sentence closed: %r", whole[-80:])
+        improve.note("script.ending_closed", f"closed as \"{script_edits.sentences(whole)[-1][:200]}\"", "repair")
+        update["narration_script"] = whole
+        pkg = pkg.model_copy(update={"narration_script": whole})
     sentences = [s for s in _SENTENCE_END.split(pkg.narration_script.strip()) if s.strip()]
     if sentences and not pkg.narration_script.strip().endswith(pkg.closing_sentence.strip()):
         update["closing_sentence"] = sentences[-1].strip()
@@ -3270,7 +3337,7 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
     caption = neutral_cues(pkg.caption)
     if caption != pkg.caption:
         update["caption"] = caption
-    cued = [k for k in update if k != "closing_sentence"]
+    cued = [k for k in update if k not in ("closing_sentence", "narration_script")]
     if cued:
         log.info("Direction cues (pointing hands, arrows, swipe right, below/above) removed from: %s.", ", ".join(cued))
     # Release bait check (2026-12-05): an ask to comment, set reply or clickbait sentence is removed where that is
@@ -3458,14 +3525,26 @@ def opening_edit_findings(faults: list[str]) -> str:
     return opening
 
 
+def _is_length(problem: str) -> bool:
+    """The narration's length: as spoken, or its word count outside the sanity bounds."""
+    return "when spoken" in problem or _WORD_BOUNDS_PROBLEM.match(problem) is not None
+
+
+def _sentence_fault(problem: str, pkg: ScriptPackage) -> bool:
+    """A fault of a sentence or two of the narration that one short edit fixes (_fix_by_edit): a repeated phrase, a name
+    off the sheet, the last sentence left open, or wording the narration may not use."""
+    return (problem.startswith((REPEAT_PROBLEM, OFF_SHEET_PROBLEM, *ENDING_PROBLEMS))
+            or problem.startswith(PHRASE_PROBLEMS) and copy_problem_fields(problem, pkg) is None)
+
+
 def _length_edit_fixes(problem: str) -> bool:
     """A fault the length edit path fixes without a rewrite: the spoken length, a repeated phrase (the same edit
     rewords it), the hook or the payoff (the opening edit after it, _fit_length_by_editing). Before QF-14 the hook was
     advisory here; counted as blocking without this, a long draft with a long first sentence cost a full rewrite, and
     so would a long draft with a payoff fault (QF-15). A name off the verified sheet (L2) gets its own short edit
     after the length edit, on the fitted words (_fit_length_by_editing -> _narrow_edits): never a rewrite."""
-    return "when spoken" in problem or problem.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
-                                                           OFF_SHEET_PROBLEM))
+    return _is_length(problem) or problem.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
+                                                      OFF_SHEET_PROBLEM, *ENDING_PROBLEMS, *PHRASE_PROBLEMS))
 
 
 def _note_kept_hook(problems: List[str]) -> None:
@@ -3508,6 +3587,7 @@ class ScriptEngine:
         key = (topic.get("id"), getattr(self, "length_run", None))
         if previous is None or _length_history["key"] != key:
             begin_length_history(key)
+            self._other_asks = 0   # the other provider's drafts asked in this run (OTHER_WRITER_ASKS)
             # a new run or process: _undamaged's one refusal, and what `previous` says an earlier one kept (the card)
             self._damage_spent = False
             self._damage_kept = list((previous or {}).get("edit_damage") or [])
@@ -3591,7 +3671,7 @@ class ScriptEngine:
         pkg = prune_graphics(pkg)
         pkg, problems = self._narrow_edits(pkg, draft_problems(pkg), sheet)
         problems = blocking_problems(problems)
-        if problems and any("when spoken" in p for p in problems) and all(map(_length_edit_fixes, problems)):
+        if problems and any(map(_is_length, problems)) and all(map(_length_edit_fixes, problems)):
             fitted = self._fit_length_by_editing(pkg, problems, topic, "")
             if fitted is not None:
                 return self._finalize(fitted, topic, origin=writer_origin(), fact_sheet_used=True)
@@ -3662,16 +3742,45 @@ class ScriptEngine:
             # What this call cost in drafts, for the run's record (the record said "1 round" for a run whose
             # log showed two drafts rejected here: Memnon, 2026-10-25).
             self.last_drafts, self.last_draft_problems = 0, []
-            for attempt in range(1, max_attempts + 1):
+            self._candidates: list[tuple[ScriptPackage, list[str]]] = []   # refused drafts, for _best and _ship_minor
+            drafts_by: list[str] = []   # the models that wrote them
+            # The ladder (rc97; production 2026-12-26 lost an episode to three drafts of one model, each refused for
+            # its form): a draft and the short edits of its named faults; one new draft by the same writer; then the
+            # other provider, given the best draft and its faults; then the best draft, when code can settle what is
+            # left (_ship_minor). The same writer is asked a third time only where the other one cannot be.
+            attempt, other_next = 0, False
+            while attempt < max_attempts:
+                attempt += 1
                 self.last_drafts = attempt
                 self._damage_may_refuse = attempt < max_attempts   # a refusal always has a rewrite left (_undamaged)
-                self._report(f"Writing draft {attempt} of {max_attempts}")
-                try:
-                    pkg = self._generate_with_claude(topic, feedback)
-                except LLMError as e:
-                    log.error("Script generation failed: %s", e)
-                    writer_error, writer_exc = str(e), e
-                    break
+                pkg = None
+                if attempt >= 3 or other_next:
+                    pkg = self._draft_by_other(topic, base_feedback, attempt, max_attempts, drafts_by)
+                    if pkg is None:
+                        shipped = self._ship_minor(topic)
+                        if shipped is not None:
+                            self.last_drafts = attempt - 1
+                            return shipped
+                        if other_next:   # the writer was out too: nothing is left to ask
+                            self.last_drafts = attempt - 1
+                            break
+                if pkg is None:
+                    self._report(f"Writing draft {attempt} of {max_attempts}")
+                    try:
+                        with llm.watch_served() as wrote:
+                            pkg = self._generate_with_claude(topic, feedback)
+                    except LLMError as e:
+                        log.error("Script generation failed: %s", e)
+                        writer_error, writer_exc = str(e), e
+                        if self._candidates and attempt < 3 and max_attempts >= 3:
+                            attempt, other_next = attempt - 1, True   # a draft is in hand: the other provider next
+                            continue
+                        break
+                    for model in wrote:
+                        llm.note_served(model)   # the run's own watch still sees them
+                    drafts_by += wrote[:1]
+                else:
+                    writer_error, writer_exc, other_next = "", None, False
                 pkg = prune_graphics(pkg)  # an invalid graphic is dropped, not allowed to sink the script
                 # Structure, length and the opening together: one rewrite fixes all of them.
                 problems = draft_problems(pkg)
@@ -3690,10 +3799,11 @@ class ScriptEngine:
                 self.last_draft_problems.append(f"draft {attempt}: {_short_reason(problems)}")
                 last_problems = problems
                 improve.note_problems(problems, "structure")
-                if any("when spoken" in p for p in blocking) and all(map(_length_edit_fixes, blocking)):
-                    # Only the length is off (with, at most, a repeated phrase the same edit rewords): the draft is edited to the window (one short call), not written
-                    # again from scratch (a rewrite took 2 min 46 s and came out at the writer's usual length
-                    # again; production, 2026-10-24).
+                self._candidates.append((pkg, problems))
+                if any(map(_is_length, blocking)) and all(map(_length_edit_fixes, blocking)):
+                    # Only the length is off (with, at most, a repeated phrase the same edit rewords): the draft is
+                    # edited to the window (one short call), not written again from scratch (a rewrite took
+                    # 2 min 46 s and came out at the writer's usual length again; production, 2026-10-24).
                     fitted = self._fit_length_by_editing(pkg, blocking, topic, feedback)
                     if fitted is not None:
                         return self._finalize(fitted, topic, origin=writer_origin(), fact_sheet_used=True)
@@ -3704,7 +3814,7 @@ class ScriptEngine:
                         "time limit when spoken." if window and not found else "")
                 # A length problem is fixed on this draft, not by starting over: each fresh rewrite came out at
                 # the writer's usual length again (2026-10-23). The facts it has were already checked.
-                length_only = all("when spoken" in p for p in blocking)
+                length_only = all(map(_is_length, blocking))
                 carry = (f"\n\n<previous_narration>\n{pkg.narration_script}\n</previous_narration>\nAdjust this "
                          "narration to the length above, adding or removing sentences using only facts in the "
                          "research notes; keep the rest of it, and the other fields, as they are."
@@ -3721,6 +3831,9 @@ class ScriptEngine:
                 delivered = self._refused_edit(refused, topic, sheet)
                 if delivered is not None:
                     return delivered
+            shipped = self._ship_minor(topic)
+            if shipped is not None:
+                return shipped
             log.warning("The script writer (%s) did not produce a usable script; trying a curated script.", writer_origin())
 
         curated = self._load_curated(topic["id"])
@@ -3757,6 +3870,119 @@ class ScriptEngine:
             f"or add a curated script at data/scripts/{topic['id']}.json."
         )
 
+    def _best(self) -> tuple[ScriptPackage, list[str]] | None:
+        """The refused draft nearest to passing: the fewest faults beside its length, then the smallest length miss,
+        then the latest."""
+        def rank(item: tuple[int, tuple[ScriptPackage, list[str]]]) -> tuple[int, int, int]:
+            at, (_, problems) = item
+            blocking = blocking_problems(problems)
+            length = [p for p in blocking if _is_length(p)]
+            miss = length_miss_words([p for p in length if "when spoken" in p])
+            return len(blocking) - len(length), miss if miss is not None else 99 * bool(length), -at
+        ranked = sorted(enumerate(self.__dict__.get("_candidates") or []), key=rank)
+        return ranked[0][1] if ranked else None
+
+    def _draft_by_other(self, topic: dict[str, Any], base_feedback: str, attempt: int, of: int, drafts_by: list[str]
+                        ) -> ScriptPackage | None:
+        """The third step: the other provider (_other_writer) is given the verified facts, the best draft so far and
+        what it was refused for. None when it is not asked, or failed: said in the log and the run's record."""
+        best, sheet = self._best(), self._sheet(topic)
+        ask, name = _other_writer(drafts_by)
+        if ask is not None and best is None:
+            ask, name = None, "no draft to hand over"
+        if ask is not None and sheet is None:
+            ask, name = None, "no verified fact sheet to write from"
+        if ask is not None and self.__dict__.get("_other_asks", 0) >= OTHER_WRITER_ASKS:
+            ask, name = None, f"{name} was already asked {OTHER_WRITER_ASKS} times in this run"
+        if ask is None or best is None:
+            log.info("The other writer is not asked: %s.", name)
+            self.last_draft_problems.append(f"other writer not asked: {name}")
+            return None
+        self._other_asks = self.__dict__.get("_other_asks", 0) + 1
+        pkg, problems = best
+        core = {k: v for k, v in pkg.model_dump().items() if k in ScriptCore.model_fields}
+        feedback = (base_feedback + "\n\n<best_draft>\n" + json.dumps(core, ensure_ascii=False, indent=1)
+                    + "\n</best_draft>\nAnother writer's draft, refused only for the problems below. Return the whole "
+                    "package with these fixed and everything that is sound kept as it is; add no fact the verified "
+                    "facts do not state.\n<problems>\n" + "\n".join(f"- {p}" for p in problems) + "\n</problems>")
+        self._report(f"Writing draft {attempt} of {of}")
+        log.info("Draft %d of %d is asked of the other writer (%s).", attempt, of, name)
+        try:
+            with llm.watch_served() as wrote:
+                other = self._generate_with_claude(topic, feedback, ask=ask)
+        except LLMError as e:
+            log.warning("The other writer (%s) failed: %s", name, e)
+            self.last_draft_problems.append(f"other writer {name} failed: {str(e)[:120]}")
+            return None
+        for model in wrote:
+            llm.note_served(model)
+        drafts_by += wrote[:1]
+        return other
+
+    def _ship_minor(self, topic: dict[str, Any]) -> dict[str, Any] | None:
+        """The last step: the refused draft nearest to passing whose only blocking fault is its length, settled by code
+        without another call: kept as it is when a take of it still lands inside the format's limits, else without one
+        whole sentence that nothing else leans on (script_edits.spare_sentences). Both only within SHIP_MISS_SECONDS;
+        never a cut inside a sentence. The fact checks read it like any draft. None when no draft qualifies."""
+        sheet = self._sheet(topic)
+        drafts = [(p, b) for p, found in self.__dict__.get("_candidates") or []
+                  for b in [blocking_problems(found)] if b and all("when spoken" in x for x in b)]
+        if sheet is None or not drafts:
+            return None
+        drafts.sort(key=lambda d: length_miss_words(d[1]) or 0)
+        for pkg, blocking in drafts:
+            settled = self._kept_near_miss(pkg, blocking) or self._kept_short(pkg) or self._without_spare(pkg, blocking)
+            if settled is None:
+                continue
+            log.warning("The writers' drafts are spent; the best one ships, its length settled by code: %s",
+                        " ".join(blocking)[:200])
+            improve.note("script.shipped_minor", " ".join(blocking)[:300], "repair")
+            if all(getattr(settled, k) is None for k in GRAPHICS_FIELDS):
+                notes, retrieved = self._sheet_context(sheet)
+                settled = prune_graphics(self._with_graphics(settled, notes, retrieved,
+                                                             mandatory_hedges_note(sheet) + unit_trace.us_note(sheet)))
+            if blocking_problems(draft_problems(settled)):
+                continue
+            _note_kept_hook(draft_problems(settled))
+            return self._finalize(settled, topic, origin=writer_origin(), fact_sheet_used=True)
+        return None
+
+    @staticmethod
+    def _kept_short(pkg: ScriptPackage) -> ScriptPackage | None:
+        """A draft just under the planned floor whose usual take still reaches it (_short_but_likely), kept."""
+        measured = audio_engine.measure_spoken_seconds(pkg.narration_script)
+        if measured is None:
+            return None
+        fast, slow = _pace_window()
+        if measured * fast >= SHORTEST_PLANNED or not _short_but_likely(measured, fast, slow):
+            return None
+        keep_near_miss(pkg, measured * fast)
+        return pkg
+
+    @staticmethod
+    def _without_spare(pkg: ScriptPackage, blocking: list[str]) -> ScriptPackage | None:
+        """A draft at most SHIP_MISS_SECONDS past the ceiling without the shortest spare sentence that brings it inside
+        the length window and leaves no new finding of any kind; None when there is none."""
+        runs = [float(m.group(1)) for p in blocking
+                for m in [re.match(r"Narration runs (\d+(?:\.\d+)?)s when spoken \(limit ", p)] if m]
+        if not runs or max(runs) > HARD_DURATION_CEILING - _MEASURE_MARGIN_SEC + SHIP_MISS_SECONDS:
+            return None
+        first_line = next((ln for ln in (pkg.caption or "").splitlines() if ln.strip()), "")
+        shown = " ".join([pkg.title, first_line, json.dumps(pkg.thumbnail.model_dump() if pkg.thumbnail else ""),
+                          json.dumps({k: v for k, v in pkg.model_dump().items() if k in GRAPHICS_FIELDS and v},
+                                     ensure_ascii=False), pkg.poll.question])
+        parts = script_edits.sentences(pkg.narration_script)
+        was = draft_problems(pkg)
+        for i in sorted(script_edits.spare_sentences(pkg.narration_script, shown), key=lambda i: len(parts[i].split())):
+            said = script_edits.replaced_at(pkg.narration_script, {i: ""})
+            cut = pkg.model_copy(update={"narration_script": said, "sentence_trace": trace_following(
+                pkg.sentence_trace, pkg.narration_script, said)})
+            after = draft_problems(cut)
+            if not blocking_problems(after) and not [p for p in after if p not in was]:
+                log.info("Sentence dropped to fit the length: %r", parts[i])
+                return cut
+        return None
+
     def _sheet(self, topic: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The topic's verified fact sheet (cached on disk; built if missing), or None if it can't be built."""
         if topic["id"] not in self._sheets:
@@ -3781,13 +4007,20 @@ class ScriptEngine:
             REVISE_SYSTEM,
             f"<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>\n\n"
             f"<draft>\n{json.dumps(draft, ensure_ascii=False, indent=1)}\n</draft>\n\n"
+            + "<narration_sentences>\n" + script_edits.numbered(draft.get("narration_script") or "")
+            + "\n</narration_sentences>\n\n"
             + (f"<graphics>\n" + "\n".join(graphic_paths(draft)) + "\n</graphics>\n\n" if graphic_paths(draft) else "")
             + f"<findings>\n{findings}\n</findings>"
             + mandatory_hedges_note(sheet) + unit_trace.us_note(sheet)
             + repeat_rules(draft.get("narration_script") or ""),
             Edits, effort="medium", max_tokens=6000)
+        placed = self._edited_by_number(draft, result.edits, findings)
+        if placed is None:
+            return None
+        gone, edits = placed
         text = json.dumps(draft, ensure_ascii=False)
-        for e in result.edits:
+        made: set[str] = set()   # what the edits so far quoted: one asked again for the narration is already made
+        for e in edits:
             find_str = e.find.strip()
             replace_str = e.replace.strip()
             target = (getattr(e, "target", None) or "").strip()
@@ -3795,14 +4028,23 @@ class ScriptEngine:
                 # QF-15: a sentence inserted before the payoff (a LENGTH edit), in the narration alone: a search of the
                 # whole draft would also rewrite payoff_sentence, which holds the same words.
                 narration = draft.get(target) or ""
-                if not find_str or narration.count(find_str) != 1:
-                    log.warning("Narration edit has no unique match in the narration; rewriting instead.")
-                    return None
-                draft[target] = narration.replace(find_str, replace_str, 1)
+                if find_str and narration.count(find_str) == 1:
+                    draft[target] = narration.replace(find_str, replace_str, 1)
+                elif " ".join(find_str.split()) in made | gone:
+                    continue
+                else:   # quoted loosely, or said twice: the sentence it is, by position (production 2026-12-26)
+                    at = script_edits.place_of(narration, find_str)
+                    if at is None:
+                        log.warning("Narration edit has no unique match in the narration; rewriting instead.")
+                        return None
+                    self._set_sentences(draft, {at: replace_str}, findings)
+                made.add(" ".join(find_str.split()))
                 text = json.dumps(draft, ensure_ascii=False)
                 continue
             if target == "payoff_sentence":
                 # QF-15: the payoff marked as the sentence it is, its words unchanged (payoff_problems checks them)
+                if " ".join(find_str.split()) in gone:
+                    continue   # its sentence was edited by number, and the field followed it
                 if find_str and find_str != (draft.get(target) or "").strip():
                     log.warning("Payoff edit does not match payoff_sentence; rewriting instead.")
                     return None
@@ -3820,6 +4062,7 @@ class ScriptEngine:
                     return None
             if not find_str:
                 continue
+            made.add(" ".join(find_str.split()))
             old = json.dumps(find_str, ensure_ascii=False)[1:-1]
             new = json.dumps(replace_str, ensure_ascii=False)[1:-1]
             if old in text or find_str in text:
@@ -3847,6 +4090,8 @@ class ScriptEngine:
                                         found = True
                 if found:
                     text = json.dumps(draft, ensure_ascii=False)
+                elif " ".join(find_str.split()) in gone:
+                    continue   # the sentence this quotes was edited by its number, and its fields followed it
                 else:
                     # Resilient fallback: locate sentence by normalized core (ignoring quotation, whitespace & punctuation diffs)
                     core = " ".join(re.sub(r"[^\w\s]", " ", find_str).lower().split())
@@ -3910,6 +4155,42 @@ class ScriptEngine:
         return pkg.model_copy(update={"sentence_trace": trace_following(
             previous.get("sentence_trace"), previous.get("narration_script") or "", pkg.narration_script)})
 
+    @staticmethod
+    def _set_sentences(draft: dict[str, Any], edits: dict[int, str], findings: str) -> None:
+        """`edits` (sentence index -> new text) made in the draft's narration by position, with the hook, payoff and
+        closing fields following their sentences."""
+        before = draft.get("narration_script") or ""
+        adding = "extend the narration to" in findings
+        draft["narration_script"] = script_edits.replaced_at(before, edits, adding=adding)
+        draft.update(script_edits.followed(before, draft["narration_script"], edits, draft))
+
+    def _edited_by_number(self, draft: dict[str, Any], edits: list[Any], findings: str
+                          ) -> tuple[set[str], list[Any]] | None:
+        """The narration edits that name a sentence number, made first and together (each number is the draft's as it
+        was listed). Returns (the sentences they replaced, the edits left), or None when a number names no sentence, or
+        another sentence than the one it quotes."""
+        before = script_edits.sentences(draft.get("narration_script") or "")
+        by_number: dict[int, str] = {}
+        left = []
+        for e in edits:
+            number = getattr(e, "sentence", None)
+            if number is None or (e.target or "narration_script").strip() != "narration_script":
+                left.append(e)
+                continue
+            quoted = script_edits.place_of(draft.get("narration_script") or "", e.find) if e.find.strip() else None
+            at = number - 1 if quoted is None else quoted   # the quoted words say which one when the number is off
+            if not 1 <= number <= len(before) or at in by_number or (e.find.strip() and quoted is None
+                                                                     and e.find.strip() not in before[at]):
+                log.warning("Narration edit names sentence %s, which is not one to edit; rewriting instead.", number)
+                return None
+            if e.find.strip() and quoted is None:   # a phrase of the sentence, not the whole of it
+                by_number[at] = before[at].replace(e.find.strip(), e.replace.strip(), 1)
+            else:
+                by_number[at] = e.replace.strip()
+        if by_number:
+            self._set_sentences(draft, by_number, findings)
+        return {" ".join(before[i].split()) for i in by_number}, left
+
     _SMALL_LENGTH_MISS = 3  # words: a length edit this close gets one more edit, not a rewrite
 
     def _undamaged(self, before: ScriptPackage, edited: ScriptPackage | None, what: str) -> ScriptPackage | None:
@@ -3961,9 +4242,7 @@ class ScriptEngine:
         try:
             # the hook and the payoff are left to the opening edit below, on the fitted words (_narrow_edits), and so
             # is a name off the verified sheet (L2: its own short edit, never a reason to rewrite)
-            length = [p for p in problems
-                      if not p.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
-                                           OFF_SHEET_PROBLEM))]
+            length = [p for p in problems if _is_length(p)]
             repeats = [p for p in problems if p.startswith(REPEAT_PROBLEM)]
             fitted = self._revise_surgically(pkg.model_dump(), "LENGTH: " + " ".join(length)
                                              + (" REPEAT: " + " ".join(repeats) if repeats else ""), sheet)
@@ -3994,6 +4273,7 @@ class ScriptEngine:
             still = []   # trimmed once and just past the plan's ceiling: kept (NEAR_MISS_CEILING)
         if still:
             log.warning("Length edit still misses (%s); rewriting the draft.", still)
+            self.__dict__.setdefault("_candidates", []).append((fitted, still))   # perhaps nearer than the draft
             return self._kept_near_miss(pkg, problems)
         _note_kept_hook(draft_problems(fitted))
         log.info("Length fixed by editing the draft: %d -> %d words.",
@@ -4026,14 +4306,19 @@ class ScriptEngine:
         in full by the caller, both fact checks included."""
         repeats = [p for p in problems if p.startswith(REPEAT_PROBLEM)]
         off_sheet = [p for p in problems if p.startswith(OFF_SHEET_PROBLEM)]
-        if not repeats and not off_sheet:
+        ending = [p for p in problems if p.startswith(ENDING_PROBLEMS)]
+        phrases = [p for p in problems if p.startswith(PHRASE_PROBLEMS)]
+        if not (repeats or off_sheet or ending or phrases):
             return None
         findings = "\n".join(([f"REPEAT: {' '.join(repeats)}"] if repeats else [])
-                             + [f"OFF SHEET: {p[len(OFF_SHEET_PROBLEM):]}" for p in off_sheet])
+                             + [f"OFF SHEET: {p[len(OFF_SHEET_PROBLEM):]}" for p in off_sheet]
+                             + ([f"ENDING: {' '.join(ending)}"] if ending else [])
+                             + ([f"PHRASE: {' '.join(phrases)}"] if phrases else []))
         try:
             fixed = self._revise_surgically(pkg.model_dump(), findings, sheet)
         except LLMError as e:
-            log.warning("Short edit of %s failed (%s); rewriting the draft.", "a repeat" if repeats else "names", e)
+            log.warning("Short edit of %s failed (%s); rewriting the draft.",
+                        "a repeat" if repeats else "names" if off_sheet else "a sentence", e)
             return None
         fixed = self._undamaged(pkg, fixed, "Short edit")
         if fixed is None:
@@ -4107,12 +4392,11 @@ class ScriptEngine:
             return blocking_problems(problems)
 
         def narrow(p: str) -> bool:
-            return ("when spoken" in p or p.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
-                                                        OFF_SHEET_PROBLEM))
+            return (_length_edit_fixes(p) and not p.startswith(PHRASE_PROBLEMS) or _sentence_fault(p, pkg)
                     or copy_problem_fields(p, pkg) is not None)
 
         if (sheet is not None and _opening_faults(problems) and all(narrow(p) for p in blocking())
-                and not any("when spoken" in p for p in blocking())):   # after a length edit, on its words
+                and not any(map(_is_length, blocking()))):   # after a length edit, on its words
             # The site unplaced, a story the narration does not tell, a hook over its length, a payoff that does not
             # name the opening's noun (QF-15): one short edit of the opening and the payoff (production Derinkuyu
             # 2026-10-29: these were only warned about), not a rewrite.
@@ -4138,10 +4422,12 @@ class ScriptEngine:
             edited = self._edit_copy(pkg, copy, sheet)
             if edited is not None:
                 pkg, problems = edited, draft_problems(edited)
-        if (blocking() and all(p.startswith((REPEAT_PROBLEM, OFF_SHEET_PROBLEM)) for p in blocking())
-                and sheet is not None):
+        if blocking() and all(_sentence_fault(p, pkg) for p in blocking()) and sheet is not None:
             self._report("Taking names the verified facts do not state out of the draft"
-                         if any(p.startswith(OFF_SHEET_PROBLEM) for p in blocking()) else "Rewording a repeated phrase")
+                         if any(p.startswith(OFF_SHEET_PROBLEM) for p in blocking()) else
+                         "Closing the last sentence" if any(p.startswith(ENDING_PROBLEMS) for p in blocking()) else
+                         "Rewording a repeated phrase" if any(p.startswith(REPEAT_PROBLEM) for p in blocking()) else
+                         "Rewording a sentence")
             fixed = self._fix_by_edit(pkg, blocking(), sheet)
             if fixed is not None:
                 pkg, problems = fixed, draft_problems(fixed)
@@ -4348,7 +4634,9 @@ class ScriptEngine:
         pkg.sources = [s for s in pkg.sources if s.url in retrieved_urls] or retrieved
         return pkg
 
-    def _generate_with_claude(self, topic: Dict[str, Any], feedback: str) -> ScriptPackage:
+    def _generate_with_claude(self, topic: Dict[str, Any], feedback: str,
+                              ask: Callable[..., Any] | None = None) -> ScriptPackage:
+        """One draft by the configured writer, or by `ask` (_other_writer's call) with the same prompt and facts."""
         loc = topic.get("location", {})
         fields = dict(
             title=topic.get("title", ""),
@@ -4408,7 +4696,7 @@ class ScriptEngine:
         from .engagement_learning import steer_note as engagement_steer
         from .hook_learning import steer_note
         steers = steer_note(topic.get("hook_form")) + engagement_steer(topic.get("engagement_forms"))
-        core = _structured(SYSTEM_PROMPT, prompt + steers + length_target_note(), ScriptCore, effort="high")
+        core = (ask or _structured)(SYSTEM_PROMPT, prompt + steers + length_target_note(), ScriptCore, effort="high")
         if sheet is not None:
             prompt_fence.check_reply(core, mark)
         if spoken_length_problems(ScriptPackage(**core.model_dump())):

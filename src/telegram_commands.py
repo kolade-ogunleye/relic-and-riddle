@@ -50,7 +50,8 @@ GROUPS = {
 # carry now (2026-12-26: /posting was unknown although the page is called Posting): a test types each page's own name.
 ALIASES = {"start": "dashboard", "home": "dashboard", "pictures": "photos", "posting": "posts", "week": "posts slots",
            "history": "reviews history", "audience": "analytics", "improvements": "improve", "storage": "v2.storage",
-           "figures": "v2.figures", "happened": "alerts", "aside": "v2.aside"}
+           "figures": "v2.figures", "happened": "alerts", "aside": "v2.aside",
+           "autopilot": "v2.self"}
 PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep",
                "upload": "upload", "restore": "restore", "subject": "photosubject"}
 

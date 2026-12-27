@@ -12753,7 +12753,10 @@ def main(argv=None) -> int:
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
-                look_for_a_line(coordinator.db)
+                try:   # rc98: a step of its own: its failure never costs the night its search for the waiting topics
+                    look_for_a_line(coordinator.db)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("The nightly look for a line's picture failed: %s", e)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
                 ready = sum(s.ready for s in intake.values())

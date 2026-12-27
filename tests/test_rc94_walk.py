@@ -148,7 +148,7 @@ def test_every_page_answers_to_the_name_it_carries(bench):
         "figures",
         "week",
     } <= set(pages.values())
-    names = {"overview": "audience", "accounts": "accounts"}
+    names = {"overview": "audience", "accounts": "accounts", "itself": "autopilot"}
     unknown = [w for w in pages.values() if names.get(w, w) not in public]
     assert not unknown
     handler = control.make_command_handler(bench.db, lambda: None, lambda *a, **k: "")

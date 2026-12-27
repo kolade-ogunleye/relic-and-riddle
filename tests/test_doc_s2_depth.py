@@ -108,10 +108,10 @@ def test_a_deep_sheet_applies_the_same_evidence_rules(monkeypatch):
     assert {"F1", "F4", "F11"} <= kept
 
 
-# The Reel's fact-sheet request, byte for byte as it is on v1.0.0-rc87 (40d9081c, the rc88 port's base; measured
-# there with this test's stubs): its research call takes no new argument, its system prompt and its prompt are the
-# same bytes, and it saves to <topic>.json without a depth.
-REEL_REQUEST_SHA256 = "36a59348ea97ed6ee16bde48eb130b10a84f4d50fd02a98e325386e6fa2313af"
+# The Reel's fact-sheet request, byte for byte (first pinned on v1.0.0-rc87, 40d9081c; changed on purpose by rc98: the
+# topic's key facts are numbered, each with the quotes to look at, and the brief asks for them): its research call takes
+# no new argument, its system prompt and its prompt are the same bytes, and it saves to <topic>.json without a depth.
+REEL_REQUEST_SHA256 = "5c2e861770e597f45580b0f06034505fad3e4ef52615a39e2332c335688f82a8"
 
 
 def test_the_reels_fact_sheet_request_is_byte_for_byte_unchanged(monkeypatch):

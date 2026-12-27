@@ -101,6 +101,7 @@ class DraftFact(BaseModel):
     description: str = ""     # QF-61b: for a fact that states a number, one number-free sentence of what its quotes
     #                           say the thing looks like (form, material, setting); "" when they describe nothing
     conflicts_with: list[str] = []   # rc87: ids of this draft's facts giving another reading of the same thing
+    key_fact: int = 0         # rc98: the number of the topic's key fact this one states, 0 for none
 
 
 CARD_TEXT_MAX = 84   # characters: a card-ready statement or a myth's correction

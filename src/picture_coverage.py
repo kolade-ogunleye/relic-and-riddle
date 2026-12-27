@@ -450,16 +450,18 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
         return {"failed": True}
     if not look.get("checked"):
         return {"failed": True}
+    words = str(look.get("line", "fits") or "").strip().lower()   # anything but the three words says nothing for it
+    words = words if words in ("fits", "against") else "neutral"
     wrong = [said for bad, said in (
         (not look["shows"], "no part of the topic"), (look.get("burned_in_text"), "text in the photo"),
-        (not look.get("something_to_see", True), "nothing clear to see"),
-        (look.get("line") == "against", "it goes against its line"), (look.get("cut_off"), "cut off")) if bad]
+        (look.get("something_to_see") is False, "nothing clear to see"),
+        (words == "against", "it goes against its line"), (look.get("cut_off"), "cut off")) if bad]
     grade = (DULL if wrong == ["nothing clear to see"] else "") if wrong else (
-        ALLOWED if look.get("line") == "neutral" else GOOD)
+        ALLOWED if words == "neutral" else GOOD)
     answer = {"fits": not wrong, "grade": grade, "topic": bool(look["shows"] and not look.get("burned_in_text")),
               "reason": "; ".join([*wrong, str(look.get("reason") or "")]),
-              "look": {k: look.get(k) for k in ("shows", "burned_in_text", "text_reason", "reason", "something_to_see",
-                                                "line", "cut_off")}}
+              "look": {k: "missing" if look.get(k) is None else look[k] for k in (
+                  "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off")}}
     if not look.get("invalid"):
         cache[key] = {**answer, "file": Path(crop).name, "line": "crop tier", "v": beat_images.FIT_VERSION}
     return {**answer, "cached": False}

@@ -221,7 +221,9 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     return {"checked": True, "shows": bool(verdict.shows_subject), "burned_in_text": bool(verdict.burned_in_text),
             # whole (the card folds it), less a model's stray working notes (verdict_reason)
             "reason": verdict_reason(verdict.reason), **_text_fields(verdict),
-            **{k: getattr(verdict, k) for k in schema.model_fields if k not in PictureVerdict.model_fields},
+            # one the model left out is None, never its default: it was not answered
+            **{k: getattr(verdict, k) if k in verdict.model_fields_set else None for k in schema.model_fields
+               if k not in PictureVerdict.model_fields},
             **({"invalid": problem} if problem else {}), **({"own_text": mine} if mine else {})}
 
 

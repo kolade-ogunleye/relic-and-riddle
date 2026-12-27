@@ -191,3 +191,21 @@ def test_a_refused_plan_keeps_the_answers_too(db, monkeypatch, tmp_path):
     with pytest.raises(MissingAssetsError):
         run()
     assert payload["refused_crop_check"] == rows
+
+
+@pytest.mark.parametrize("given, fits, grade, recorded", [
+    ({}, True, pc.ALLOWED, ("missing", "missing", "missing")),             # not answered is no yes
+    ({"something_to_see": True, "line": "Against", "cut_off": False}, False, "", (True, "Against", False)),
+    ({"something_to_see": True, "line": " FITS ", "cut_off": False}, True, pc.GOOD, (True, " FITS ", False)),
+    ({"something_to_see": True, "line": "perhaps", "cut_off": False}, True, pc.ALLOWED, (True, "perhaps", False))])
+def test_what_the_model_left_out_or_said_in_other_words(tmp_path, monkeypatch, given, fits, grade, recorded):
+    from src import free_llm
+    crop = tmp_path / "crop.png"
+    Image.new("RGB", (60, 80), "red").save(crop)
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    monkeypatch.setattr(free_llm, "structured", lambda system, content, schema, **k: schema(
+        shows_subject=True, reason="A wall of stone.", **given))
+    got = pc.crop_look(crop, "The mortar", {}, tmp_path, line=LINE)
+    assert (got["fits"], got["grade"]) == (fits, grade)
+    assert tuple(got["look"][k] for k in ("something_to_see", "line", "cut_off")) == recorded

@@ -23,7 +23,7 @@ import pytest
 from omission_ledger import omission_ledger
 from PIL import Image, ImageDraw
 
-from src import brand, graphic_timing, graphics
+from src import brand, graphic_timing, graphics, number_card
 from src.moving_text import Mask, Move
 from src.typography import get_font, plan_text
 from tests import surface_registry as registry
@@ -178,6 +178,8 @@ def _alone(monkeypatch, tmp_path, cards, speed: float, keep: int) -> list[tuple[
     whole = _numbers(monkeypatch, tmp_path, cards, TALL, speed, 1)
     pieces = [q for _n, p in whole.plates for q in getattr(p, "plates", None) or [p]]
     real, out = graphics.draw_set, []
+    # a piece drawn alone is not the card the gate reads: its ground stays the one of the whole card (rc99)
+    monkeypatch.setattr(number_card, "held_on_the_graded_frame", lambda depth, darker: depth)
     for piece in pieces:
         def only(im, rows, piece=piece):
             return real(im, [r for r in rows if (r[0].text, r[0].box) == (piece.text, piece.box)])

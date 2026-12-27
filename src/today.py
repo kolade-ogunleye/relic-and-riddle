@@ -76,7 +76,8 @@ def _started_at(db, due: datetime) -> float:
 
 
 def same_day(a: datetime, b: datetime) -> bool:
-    return a.astimezone(b.tzinfo).date() == b.date()
+    from .local_time import local   # the operator's days, in whatever zone a time was written
+    return local(a).date() == local(b).date()
 
 
 def job_title(due: datetime, now: float) -> str:

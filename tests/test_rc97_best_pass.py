@@ -218,6 +218,15 @@ def test_a_disk_that_fills_in_the_repairs_render_leaves_the_pass_before_it(stage
     assert "No space left" in _said(stage, "why")[-1]
 
 
+def test_a_pass_whose_keeping_fails_goes_on(stage, monkeypatch):
+    """rc98 review: any error, not only the disk's: the pass is finished."""
+    def broken(*a, **k):
+        raise RuntimeError("a record that cannot be read")
+    monkeypatch.setattr(best_pass.shutil, "disk_usage", broken)
+    stage([_report((2, "major")), _report()])
+    assert len(stage.passes) == 1 and stage.stands(1) and "cannot be read" in _said(stage, "why")[0]
+
+
 def test_an_error_in_the_first_pass_still_fails_the_run(stage):
     def broken(n):
         raise OSError(28, "No space left on device")
@@ -349,6 +358,23 @@ def test_a_stop_while_putting_back_is_finished_by_the_next_making(tmp_path, monk
     monkeypatch.setattr(best_pass.os, "replace", real)
     best_pass.resume(run)
     assert {p.relative_to(run).as_posix(): p.read_bytes() for p in run.rglob("*") if p.is_file()} == files
+
+
+def test_a_file_that_cannot_be_moved_now_keeps_the_pass_for_the_next_making(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / f"{STEM}.mp4").write_bytes(b"one")
+    keeper = best_pass.Keeper(run, STEM)
+    assert keeper.offer(1, (0,)) and keeper.save({}) == ""
+
+    def locked(*a, **k):
+        raise PermissionError(13, "in use")
+    monkeypatch.setattr(best_pass, "_move", locked)
+    with pytest.raises(PermissionError):
+        best_pass.resume(run)
+    monkeypatch.undo()
+    best_pass.resume(run)
+    assert (run / f"{STEM}.mp4").read_bytes() == b"one"
 
 
 def test_a_kept_pass_that_was_changed_is_never_mixed_with_another(tmp_path):

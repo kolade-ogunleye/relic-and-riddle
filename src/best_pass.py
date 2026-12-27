@@ -122,11 +122,13 @@ def put_back(run_dir: Path | str) -> bool:
 
 def resume(run_dir: Path | str) -> None:
     """Before any stage of a making: a pass an earlier making of this run left in FOLDER stands again, so what it made
-    is reused. One that is not whole is dropped, and everything is made again where its inputs ask for it."""
+    is reused. One that is not whole is dropped, and everything is made again where its inputs ask for it. A file that
+    cannot be moved now (another program has it open, a disk error) keeps the folder: the error goes on, and the next
+    making tries again."""
     try:
         if put_back(run_dir):
             log.info("The run was stopped during a repair: its best pass so far stands again.")
-    except (OSError, PassLost, KeyError, TypeError) as e:
+    except (PassLost, KeyError, TypeError) as e:
         log.warning("The pass kept before the run was stopped is not whole (%s); it is dropped.", e)
         _remove(Path(run_dir))
 
@@ -155,10 +157,11 @@ class Keeper:
 
     def save(self, payload: dict[str, Any], notes: Any = None, **state: Any) -> str:
         """Keeps the pass that stands in the run's folder. "" when kept, else why not; then nothing was changed."""
-        folder, files = self.run_dir / FOLDER, _files(self.run_dir, self.stem)
+        folder = self.run_dir / FOLDER
         _remove(self.run_dir)
         master = self.run_dir / f"{self.stem}.mp4"
         try:
+            held, files = copy.deepcopy(payload), _files(self.run_dir, self.stem)
             size = {p: p.stat().st_size for p in files}
             again = sum(n for p, n in size.items() if p == master or p.parent.name == LINKED)
             need = sum(size.values()) - again + 2 * again + ROOM
@@ -185,11 +188,10 @@ class Keeper:
             partial.write_text(json.dumps({"stem": self.stem, "attempt": self.attempt, "files": kept}, indent=1),
                                encoding="utf-8", newline="\n")
             os.replace(partial, folder / MANIFEST)
-        except OSError as e:
+        except Exception as e:  # noqa: BLE001 - whatever kept it from being kept, it is finished and goes on
             put_back(self.run_dir)   # no manifest: the moved master returns, the copies go
             return f"it could not be kept ({e})"
-        self._state = {"payload": copy.deepcopy(payload), "notes": notes, **state}
-        self.saved = True
+        self._state, self.saved = {"payload": held, "notes": notes, **state}, True
         return ""
 
     def restore(self, payload: dict[str, Any]) -> dict[str, Any]:

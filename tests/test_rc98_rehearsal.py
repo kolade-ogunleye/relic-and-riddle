@@ -364,6 +364,9 @@ def test_a_deck_drawn_afresh_may_pass(night, monkeypatch):
     night.c.audit = {"issues": []}
     night.work(days=1)
     assert len(night.c.drawn) == 4 and closed == [night.c.notices[0][1]["key"]]
+    (text, item), = night.c.notices[1:]                                  # other slides than were seen: told, quietly
+    assert "its carousel was drawn again and now passes" in text and item["section"] == "info"
+    assert item["buttons"][0][0]["callback_data"].startswith("ccar:")
     _slot(night.c, TUE)
     assert len(night.c.drawn) == 4                                       # its slot posts the one that passed
 
@@ -379,6 +382,73 @@ def test_a_preview_draws_a_held_deck_anew_and_answers_the_message(night, monkeyp
     night.c.audit = {"issues": []}
     assert night.c.preview_carousel("r1")["held"] == "" and len(night.c.drawn) == 4
     assert closed == [f"rehearsal:{post['id']}"] and rehearsal.would_not_post(night.c.db, post["id"]) == ""
+
+
+def _two(night):
+    night.c.make("r1", TUE - timedelta(days=3))
+    night.c.make("r2", TUE - timedelta(days=4))
+
+
+def test_a_round_that_did_not_run_says_so(night):
+    """rc98 review: yesterday's "all would post" stood on while nothing of the new round was rehearsed."""
+    _two(night)
+    night.work()
+    assert "2 booked posts rehearsed" in rehearsal.line(night.c.db, night.now)
+    assert "all would post" in rehearsal.line(night.c.db, night.now)
+    night.free = "everything is paused"
+    night.work(days=1)
+    assert rehearsal.line(night.c.db, night.now) == "🎭 2 booked posts not rehearsed yet"
+    late = rehearsal.line(night.c.db, night.now + timedelta(hours=3))    # all night, and one goes out within a day
+    assert "1 of them goes out within a day; what kept the check from running: everything is paused (since " in late
+    night.free = True
+    night.work(minutes=10)
+    assert "all would post" in rehearsal.line(night.c.db, night.now + timedelta(hours=3))
+    assert len(night.c.notices) == 0                                     # never a ring
+
+
+def test_a_round_that_stopped_half_way_says_how_many_are_left(night):
+    _two(night)
+    turns = iter([True, False])
+
+    @contextmanager
+    def idle():
+        yield next(turns)
+    night.idle = idle
+    assert night.work() == 1
+    said = rehearsal.line(night.c.db, night.now)
+    assert "1 booked post rehearsed" in said and "1 not rehearsed yet" in said and "all would post" not in said
+
+
+def test_a_drawing_that_failed_on_the_way_is_drawn_anew_each_night(night, monkeypatch):
+    """rc98 review: a disk that was full three nights left the deck held for good, though it had room again."""
+    night.now = SLOT - timedelta(days=5)
+    night.c.make("r1", TUE - timedelta(days=3))
+    real, tries = night.c.multiformat_gen.generate_carousel_sequence, []
+
+    def full(*a, **k):
+        tries.append(1)
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(night.c.multiformat_gen, "generate_carousel_sequence", full)
+    for _ in range(3):
+        night.work()
+        night.now += timedelta(days=1)
+    assert len(tries) == 3 and "drawn again tonight" in night.c.notices[-1][0]
+    monkeypatch.setattr(night.c.multiformat_gen, "generate_carousel_sequence", real)
+    night.work()
+    assert rehearsal.would_not_post(night.c.db, _waiting(night.c)["id"]) == ""
+
+
+def test_a_booking_cancelled_during_its_rehearsal_never_rings(night, monkeypatch):
+    real = rehearsal.rehearse
+
+    def cancelled(c, post, at, **k):
+        found = real(c, post, at, **k)
+        c.db.update_scheduled_post(post["id"], "cancelled")
+        return found
+    monkeypatch.setattr(rehearsal, "rehearse", cancelled)
+    night.c.make("r1", TUE - timedelta(days=3))
+    night.c.audit = {"issues": [{"type": "look", "severity": "major", "issue": "Slide 2: text cut off"}]}
+    assert night.work() == 1 and night.c.notices == [] and rehearsal.line(night.c.db, night.now) is None
 
 
 def test_a_booking_held_past_its_time_does_not_stop_the_others(night):
@@ -560,7 +630,7 @@ def daemon(db, monkeypatch, daemon_env):
     assert main.main(["daemon", "--time", "07:00"]) == 0
     jobs = FakeScheduler.instances[-1].jobs
     job = next(f for f, _t, _k in jobs if getattr(f, "__name__", "") == "rehearse_posts")
-    return SimpleNamespace(job=job, render=handlers[-1][2], jobs=jobs, db=db, main=main)
+    return SimpleNamespace(job=job, render=handlers[-1][2], jobs=jobs, db=db, main=main, said=[])
 
 
 def _free(daemon, monkeypatch, inside=lambda: None):
@@ -570,7 +640,8 @@ def _free(daemon, monkeypatch, inside=lambda: None):
     def work(coordinator, idle, now=None):
         with idle() as free:
             seen.append(free)
-            if free:
+            daemon.said.append(free)
+            if free is True:
                 inside()
         return 0
     monkeypatch.setattr(rehearsal, "work", work)
@@ -589,11 +660,12 @@ def test_a_rehearsal_makes_way_for_a_pause_an_install_and_the_daily_run(daemon, 
     assert not _free(daemon, monkeypatch)
     monkeypatch.setattr("src.control.release_waits", lambda: False)
     assert _free(daemon, monkeypatch)
+    assert daemon.said == [True, "everything is paused", "a new version waits to be installed", True]
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     waits = source[source.index("        def nothing_waits()"):]
     assert "daily_due_soon()" in waits[:waits.index("        def own_start()")]
     idle = source[source.index("            def idle():"):]
-    assert "nothing_waits()" in idle[:idle.index("yield False")]
+    assert "nothing_waits()" in idle[:idle.index("yield goes_first()")]
 
 
 def test_a_video_asked_for_during_a_rehearsal_is_told_what_runs_and_starts_after_it(daemon, monkeypatch):

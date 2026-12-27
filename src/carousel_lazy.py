@@ -356,9 +356,10 @@ def ready(run_dir: Path | str, payload: dict[str, Any]) -> bool:
 
 def held_as_drawn(run_dir: Path | str, payload: dict[str, Any]) -> bool:
     """Whether the deck was drawn from what it would be drawn from now, and held for how it came out (what its audit
-    found, a text that cannot be set whole)."""
+    found, a text that cannot be set whole). A drawing that failed on the way (a full disk, a crash) is none: it is drawn
+    again as if it had never been."""
     kept = load(run_dir)
-    return bool(kept and kept.get("held") and not kept.get("transient")
+    return bool(kept and kept.get("held") and (kept.get("cacheable") or kept.get("layout_hold"))
                 and kept.get("digest") == digest(run_dir, payload))
 
 
@@ -471,7 +472,8 @@ def draw_for_review(run_dir: Path | str, payload: dict[str, Any], generator: Any
     """A run's carousel, drawn for the operator's review at the end of production: `draw` (the path a slot and a
     preview take, no second implementation: both copies, Facebook's selection of at most FACEBOOK_PHOTOS and its
     collage report, the audit; `in_use` as `draw`'s) into STAGE, its record marked as drawn for review.
-    Nothing is installed into carousel/ (where the publisher posts from), booked, queued or scheduled. None when the run has no carousel plan."""
+    Nothing is installed into carousel/ (where the publisher posts from), booked, queued or scheduled. None when the
+    run has no carousel plan."""
     run_dir = Path(run_dir)
     if not planned(run_dir):
         return None

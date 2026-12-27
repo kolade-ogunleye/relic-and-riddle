@@ -47,6 +47,8 @@ QUIET = timedelta(minutes=20)   # none is started this close to a due post, whic
 DECK_CALLS = 20              # model calls a deck's drawing may take: not started with fewer left today
 STATE = "rehearsal"          # setting: {"round", "left": [booking ids], "day", "calls", "done_at", "seen", "bad"}
 FOUND = "rehearsal:"         # setting per booking: {"problem", "final", "at", "said", "redrawn"}
+BEGUN = timedelta(hours=2)   # a round that is not done this long after it began was kept from running all night
+SOON = timedelta(hours=24)   # and a post that goes out this soon is then named with what kept it
 REDRAWS = 2                  # how often a deck its look holds is drawn afresh by the rounds, in all
 KEY = "rehearsal:"           # the Needs-you item of a booking that would not post
 _SIDE: ContextVar[Path | None] = ContextVar("rehearsal_side", default=None)
@@ -282,7 +284,7 @@ def _asked(twin: Any, post: dict[str, Any], at: datetime) -> Result:
     if twin.refused:
         return next((r for r in twin.refused if r.sure), twin.refused[0])
     if sent:
-        return Result(note=twin.note)
+        return Result(note=twin.note, redrawn=twin.redrawn)
     if twin.said:
         return Result(twin.said[-1])
     return Result("it was not posted, and nothing said why", sure=False)
@@ -434,18 +436,26 @@ def _keep(db: Any, post_id: Any, found: dict[str, Any]) -> None:
     db.set_setting(f"{FOUND}{post_id}", json.dumps(found) if any(found.values()) else "")
 
 
-def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) -> None:
-    """One item per booking, said when it is new or says something else; closed when nothing is wrong any more."""
+def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) -> bool:
+    """One item per booking, said when it is new or says something else; closed when nothing is wrong any more. False,
+    and nothing is said, when the booking was cancelled or went out while it was rehearsed."""
     from . import notifications
     from .local_time import show
     from .posting_view import new_version_button
+    from main import _notice
     db, before = coordinator.db, _found(coordinator.db, post["id"])
-    redrawn = int(before.get("redrawn") or 0) + result.redrawn
+    if not db.booking_open(post["id"]):
+        return False
+    redrawn, key = int(before.get("redrawn") or 0) + result.redrawn, db.run_key(post["run_id"])
     if not result.problem:
         _keep(db, post["id"], {"redrawn": redrawn})
         if before.get("said"):
             notifications.close_key(db, f"{KEY}{post['id']}")
-        return
+        if result.redrawn:   # other slides than were seen: said once, quietly
+            _notice(coordinator, f"🖼 <b>{html.escape(db.run_name(post['run_id']))}</b>: its carousel was drawn again "
+                    "and now passes.", section="info", key=f"rehearsal-redrawn:{post['id']}", run=post["run_id"],
+                    replace=True, buttons=[[{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]])
+        return True
     if result.look and redrawn < REDRAWS:
         tail = "It is drawn again tonight."
     elif result.look:
@@ -459,17 +469,16 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
             f"booked. {tail}")
     said = before.get("said") == text
     if not said:
-        key = db.run_key(post["run_id"])
         rows = [[new_version_button(db, post["run_id"])]] if post["kind"] == "reel" else []
         if post["kind"] == "carousel" and not post["files"]:
             rows = [[{"text": "🔁 Redraw" if result.look else "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]]
-        from main import _notice
         said = _notice(coordinator, f"🎭 <b>{html.escape(db.run_name(post['run_id']))}: its {_name(post['kind'])} "
                        f"({html.escape(show(at, '%a %d %b %H:%M'))}) would not post</b>\n\n{text}", section="needs",
                        key=f"rehearsal:{post['id']}", run=post["run_id"], replace=True,
                        buttons=[*rows, [{"text": "📋 Episode", "callback_data": f"cpost:{key}"}]])
     _keep(db, post["id"], {"problem": result.problem, "final": result.final, "at": at.isoformat(),
                            "said": text if said else "", "redrawn": redrawn})
+    return True
 
 
 def _round(db: Any, state: dict[str, Any], now: datetime) -> str:
@@ -486,20 +495,22 @@ def _round(db: Any, state: dict[str, Any], now: datetime) -> str:
 
 def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] | None = None) -> int:
     """The daemon's pass: starts the round that is due and rehearses what is left of it, one post at a time, while
-    nothing else is being made and no post is close. `idle()` is a context manager that says whether the bot is idle and
-    keeps it so. Returns how many were rehearsed."""
+    nothing else is being made and no post is close. `idle()` is a context manager that keeps the bot idle and gives
+    True, or gives what it is busy with (words, or False). Returns how many were rehearsed."""
     from .llm import watch_served
     clock = now or (lambda: datetime.now(UTC))
     db, state, done = coordinator.db, _state(coordinator.db), 0
     if _round(db, state, clock()):
-        state.update(left=[p["id"] for p, _at in booked(coordinator, clock())], seen=0, bad=0, unsure=0,
-                     aside=0)
+        week = booked(coordinator, clock())
+        state.update(left=[p["id"] for p, _at in week], due={str(p["id"]): at.isoformat() for p, at in week},
+                     begun=clock().isoformat(), seen=0, bad=0, unsure=0, aside=0)
         _forget(coordinator)
         db.set_setting(STATE, json.dumps(state))
     while state.get("left"):
         at_now = clock()
         posts = booked(coordinator, at_now)
         if any(at - at_now < QUIET for _p, at in posts):
+            _kept(db, state, "a post was about to go out", at_now)
             break
         found = next(((p, at) for p, at in posts if p["id"] in state["left"]), None)
         if found is None:   # the rest posted, was cancelled or moved out of the week
@@ -510,7 +521,8 @@ def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] 
                 state.update(day=day, calls=0)
             left = config.REHEARSAL_CALLS_PER_DAY - int(state.get("calls") or 0)
             with idle() as free:
-                if not free:
+                if free is not True:
+                    _kept(db, state, free or "a video was being made", at_now)
                     break
                 with watch_served() as served:
                     try:
@@ -519,20 +531,29 @@ def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] 
                     except Exception as e:  # noqa: BLE001 - a rehearsal that breaks is no finding about the post
                         log.exception("The rehearsal of booking %s broke.", found[0]["id"])
                         result = Result(f"{type(e).__name__}: {e}", sure=False)
+                state.pop("kept", None)
+                counts = True
                 if result.sure:
-                    _file(coordinator, *found, result)
+                    counts = _file(coordinator, *found, result)
                 else:
                     log.info("Rehearsal of booking %s not judged: %s", found[0]["id"], result.problem)
             state["calls"] = int(state.get("calls") or 0) + len(served)
             state["left"] = [i for i in state["left"] if i != found[0]["id"]]
             tally = "unsure" if not result.sure else "bad" if result.problem else "aside" if result.note else ""
-            state["seen"] = int(state.get("seen") or 0) + 1
-            if tally:
+            state["seen"] = int(state.get("seen") or 0) + counts
+            if tally and counts:
                 state[tally] = int(state.get(tally) or 0) + 1
             done += 1
         state["done_at"] = clock().isoformat()
         db.set_setting(STATE, json.dumps(state))
     return done
+
+
+def _kept(db: Any, state: dict[str, Any], why: str, now: datetime) -> None:
+    """What keeps the round from going on, and since when: said when it stays so all night (`line`)."""
+    if (state.get("kept") or {}).get("why") != why:
+        state["kept"] = {"why": why, "since": now.isoformat()}
+        db.set_setting(STATE, json.dumps(state))
 
 
 def _forget(coordinator: Any) -> None:
@@ -549,14 +570,27 @@ def _forget(coordinator: Any) -> None:
             db.set_setting(key, "")
 
 
-def line(db: Any) -> str | None:
-    """The day's one line: how many of the week's posts were rehearsed and what came of it. None before the first."""
+def line(db: Any, now: datetime | None = None) -> str | None:
+    """The day's one line: how many of the week's posts were rehearsed, what came of it and how many are still to be. A
+    post that goes out within a day and was kept from its rehearsal all night is named with what kept it. None before
+    the first round, and when nothing is booked."""
     from .local_time import show
-    state = _state(db)
+    state, now = _state(db), now or datetime.now(UTC)
     seen, bad, unsure, aside = (int(state.get(k) or 0) for k in ("seen", "bad", "unsure", "aside"))
-    if not state.get("done_at") or not seen:
-        return None
-    what = f"{bad} would not post (see Needs you)" if bad else "all would post" if not unsure else "none would be held"
-    return (f"🎭 {seen} booked post{'s' if seen != 1 else ''} rehearsed {show(state['done_at'], '%a %H:%M')}: {what}"
-            + (f", {aside} without Facebook (no AI label for photos there)" if aside else "")
-            + (f", {unsure} not judged yet" if unsure else ""))
+    left = [i for i in state.get("left") or [] if db.booking_open(i)]
+    if not seen:
+        said = f"🎭 {len(left)} booked post{'s' if len(left) != 1 else ''} not rehearsed yet" if left else ""
+    else:
+        what = (f"{bad} would not post (see Needs you)" if bad else
+                "all would post" if not unsure and not left else "none would be held")
+        said = (f"🎭 {seen} booked post{'s' if seen != 1 else ''} rehearsed "
+                f"{show(state['done_at'], '%a %H:%M')}: {what}"
+                + (f", {aside} without Facebook (no AI label for photos there)" if aside else "")
+                + (f", {unsure} not judged yet" if unsure else "")
+                + (f", {len(left)} not rehearsed yet" if left else ""))
+    due, kept = state.get("due") or {}, state.get("kept") or {}
+    soon = sum(1 for i in left if due.get(str(i)) and datetime.fromisoformat(due[str(i)]) - now <= SOON)
+    if soon and kept and now - datetime.fromisoformat(state["begun"]) >= BEGUN:
+        said += (f". {soon} of them go{'es' if soon == 1 else ''} out within a day; what kept the check from "
+                 f"running: {kept['why']} (since {show(kept['since'], '%a %H:%M')})")
+    return said or None

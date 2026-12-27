@@ -12372,6 +12372,21 @@ def main(argv=None) -> int:
                         or json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
                         or (int(db.get_setting("produce_remaining") or 0) and batch_live(db)))
 
+        def goes_first() -> str:
+            """What a rehearsal makes way for now, in words for the day's message."""
+            from src import today
+            from src.control import release_waits
+            db = coordinator.db
+            if is_paused(db):
+                return "everything is paused"
+            if release_waits() or queue_wait_reason(db):
+                return "a new version waits to be installed"
+            if run_lock.locked() or db.get_active_progress() is not None:
+                return "a video is being made"
+            if today.waiting(db):
+                return "the daily run waits for its turn"
+            return "the daily run is about to start" if daily_due_soon() else "a run waits for its turn"
+
         def own_start():
             """rc98: the records brought up to date, then the next run by itself, when one is wanted (autopilot)."""
             db = coordinator.db
@@ -12796,7 +12811,7 @@ def main(argv=None) -> int:
                 # asked before each post: a run made, waiting or due soon, an install and a pause go first
                 if not nothing_waits() or coordinator.db.get_active_progress() is not None or not run_lock.acquire(
                         blocking=False):
-                    yield False
+                    yield goes_first()
                     return
                 rehearsing.set()
                 try:

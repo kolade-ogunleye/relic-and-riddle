@@ -144,7 +144,9 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     assert open_by_key(db, "cond:reviews") == [] and notes().get(db, item["id"])["state"] == "resolved"
 
 
-def test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again(db, tmp_path):
+def test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again(db, tmp_path, monkeypatch):
+    from src import stock
+    monkeypatch.setattr(stock, "counts", lambda db_, run_id: (True, ""))   # of one topic here: both can be approved
     assert counted_now(db) == 0   # no count finishes between the syncs and changes the panel (QF-137)
     a_pending_review(db, tmp_path, "rv1", expires=1_900_000_000.0)
     conditions().sync(db)

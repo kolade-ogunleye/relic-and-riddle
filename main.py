@@ -951,7 +951,7 @@ class PipelineCoordinator:
             if again:   # the item holds while its topic is as it is now (notifications.version_waits)
                 now = self.topic_engine.get_topic_by_id((topic or {}).get("id") or "") or {}
                 self.db.set_setting(notifications.VERSION_WAIT_TOPIC + again, str(now.get("status") or ""))
-            _notice(self, f"⏳ <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
+            _notice(self, f"🔁 <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
                     key=notifications.VERSION_WAIT + again if again else RESEARCH_WAIT,
                     matter=when if again or topic else _day_matter([when]),   # rc92: another day without a video rings
                     **({"run": again} if again else {}),
@@ -8060,7 +8060,7 @@ class PipelineCoordinator:
             deadline = html.escape(post_schedule.fmt(wait["deadline"]))
             if not acts:
                 self._say_no_slot(post, detail, flag, offer, now, wait, (
-                    f"⏳ <b>Carousel without a slot</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before "
+                    f"🖼 <b>Carousel without a slot</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before "
                     f"its deadline, {deadline}: {html.escape(why_words(wait['why']))}. Its Reel has not "
                     "posted yet: this is the plan as booked, and it changes if the bookings do.\n\nPost "
                     "anyway and Let it expire are offered here once its Reel has posted."),
@@ -8068,12 +8068,12 @@ class PipelineCoordinator:
                 continue
             if wait["kind"] == "spacing" and not wait["lost"]:
                 why = str(wait["reason"] or "it is too close to another sensitive topic's post")
-                head = (f"⏳ <b>Carousel waiting: {SPACING}</b>\n\n<b>{label}</b>\n\nIts carousel would post too close "
+                head = (f"🖼 <b>Carousel waiting: {SPACING}</b>\n\n<b>{label}</b>\n\nIts carousel would post too close "
                         f"to another sensitive topic ({html.escape(why[:1].lower() + why[1:])}), and no spaced "
                         f"carousel slot comes before its deadline, {deadline}.\n\n")
             else:
                 title = f"Carousel waiting: {SPACING}" if wait["kind"] == "spacing" else "Carousel without a slot"
-                head = (f"⏳ <b>{title}</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before its deadline, "
+                head = (f"🖼 <b>{title}</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before its deadline, "
                         f"{deadline}: {html.escape(why_words(wait['why']))}.\n\n")
             if outcome["slot"] and wait["kind"] == "slot":   # rc86: what the button does, to which carousel, and
                 # when that one expires
@@ -12262,7 +12262,7 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - it waits all the same
                     log.warning("How long the daily run can wait is not known: %s", e)
                     until = "its slot"
-                notifications.say(bot.notify, "⏳ <b>Today's video waits</b>\n\nAnother run is still going"
+                notifications.say(bot.notify, "⏰ <b>Today's video waits</b>\n\nAnother run is still going"
                                   f"{_run_under_way(coordinator.db)}. The daily run starts when that one ends, if that "
                                   f"is before {until}. If not, a message rings.",
                                   group="info", key="daily-skipped", replace=True)

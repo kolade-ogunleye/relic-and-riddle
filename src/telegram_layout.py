@@ -845,4 +845,7 @@ def alert_text(waiting: list[dict[str, Any]], more: int = 0, rang: float | None 
     room = ALERT_LIMIT - len(lead) - len(tail)
     if dot and len(line) > room > len(head) + 11:   # rc93: the name is what tells it apart: shortened, never cut away
         line = head + dot + name_within(name, room - len(head) - 3)
+    elif dot and len(line) > room and newest.get("subject") and not rang:   # its short kind, so that the name stays
+        kind = notes.kind_word(newest)
+        line = f"{kind[:1].upper()}{kind[1:]} · {name_within(name, max(8, room - len(kind) - 3))}"
     return lead + notes.clip(line, ALERT_LIMIT - len(lead) - len(tail)) + tail

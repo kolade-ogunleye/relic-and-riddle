@@ -2929,7 +2929,7 @@ class TelegramApprovalBot:
             self._review_undelivered(run_id, e, revision=delivery_revision)
             return None
         if done and not clean_chat():   # the earlier chat has no pinned card: one line says it, with the button
-            self.notify(f"⏳ <b>Review ready</b> · {html.escape(self.db.run_label(run_id))}",
+            self.notify(f"⏰ <b>Review ready</b> · {html.escape(self.db.run_label(run_id))}",
                         buttons=[{"text": "🎬 Open the review", "callback_data": f"rvshow:{self.db.run_key(run_id)}"}],
                         group="needs", record_alert=False)
         return done or None
@@ -4055,7 +4055,7 @@ class TelegramApprovalBot:
             self.db.clear_active_progress(run_id)
         if not self.is_configured() or not message_id:
             return
-        line = f"⏳ {html.escape(title)} waits: {html.escape(why)}"
+        line = f"🗓 {html.escape(title)} waits: {html.escape(why)}"
         if clean_chat():
             self._show_outcome(message_id, run_id, line)
             self.layout.kick()

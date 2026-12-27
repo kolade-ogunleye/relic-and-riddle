@@ -422,7 +422,7 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
 
 
 # What an added topic is told (rc92): it is not queued yet, and what makes it so
-JOINS = (f"⏳ It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
+JOINS = (f"🟡 It joins the queue with at least {MIN_SCENE_IMAGES} usable pictures and {topic_intake.FACTS_NEEDED}; a "
          "nightly check looks for them.")
 
 
@@ -1487,7 +1487,7 @@ def next_made(db: PipelineDatabase,
 def intake_note(db: PipelineDatabase, topic_id: str, assets_dir: Path | None = None) -> str:
     """What a topic just added or put back waits for, in one sentence, or "" when it is in the queue."""
     s = topic_intake.state(db.get_topic_by_id(topic_id) or {"id": topic_id}, assets_dir)
-    return "" if s.ready else f"⏳ It waits: {html.escape(s.why[:1].lower() + s.why[1:])}. It joins the queue by itself."
+    return "" if s.ready else f"🟡 It waits: {html.escape(s.why[:1].lower() + s.why[1:])}. It joins the queue by itself."
 
 
 def render_offer(db: PipelineDatabase, assets_dir: Path | None = None) -> tuple[dict[str, Any] | None, bool]:
@@ -1713,7 +1713,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     icons = {"failed": "❌", "simulated": "🧪", "published": "✅", "pending_approval": "🎬", "producing": "⏳",
              "rejected": "✖", "approved": "👍", "scheduled": "🗓", "cancelled": "⏹", "regenerate": "🔄",
              # every status an icon (Regenerated had a bare bullet)
-             "timeout": "⌛", "publish_unknown": "⚠️", "timed_out": "⏱", WAITED: "⏳"}
+             "timeout": "⌛", "publish_unknown": "⚠️", "timed_out": "⏱", WAITED: "🗓"}
     recent = db.list_recent_runs(5)
     lines += ["", "<b>Recent runs</b>"]
     for r in recent:
@@ -2584,7 +2584,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     return "\n".join(lines), [[HOME]]
 
 
-POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
+POST_ICON = {"pending": "🗓", "waiting": "🕒", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
 # ("story": the Story pictures posted until 2026-12-24, src/story_retired.py, in an episode's history only)
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
@@ -4264,7 +4264,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return (f"ℹ️ This progress card is no longer current: {html.escape(db.run_label(run['run_id']) if run else 'the run')} "
                         f"{html.escape(said)}.{note}", [[HOME]])
             if not active_prog:
-                return ("⏳ <b>Nothing is being made right now</b>",
+                return ("💤 <b>Nothing is being made right now</b>",
                         [[{"text": "📋 Queue", "callback_data": "qrefresh:"}, {"text": "📊 Status", "callback_data": "cstat:"}], [HOME]])
             step = active_prog.get("step", 1)
             total_steps = active_prog.get("total_steps", 5)
@@ -4372,9 +4372,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append("")
             for w in shown:
                 run_id = w.run_id
+                from . import stock
+                from .notice_conditions import not_approvable
                 from .review_evidence import MADE_BEFORE_NOTE, made_before_release
                 stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, run_id) else ""   # r5: as its card says
-                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{stale}")
+                passes, why = stock.counts(db, run_id)
+                blocked = "" if passes else f" · {not_approvable(why)}"
+                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{blocked or stale}")
             buttons = number_buttons([f"rvshow:{db.run_key(w.run_id)}" for w in shown], page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons

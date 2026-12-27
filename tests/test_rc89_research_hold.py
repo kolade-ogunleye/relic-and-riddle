@@ -191,7 +191,7 @@ def test_the_dashboard_status_and_history_say_it_waited(waited, db):
     assert "Last run failed" not in dashboard and "Re-render" not in dashboard
     status = control.make_command_handler(db, lambda: None, lambda: "")("v2.figures", "")
     status = status[0] if isinstance(status, tuple) else status
-    assert "⏳ Waited for Wikimedia, not made" in status
+    assert "🗓 Waited for Wikimedia, not made" in status
     text, _ = control.history_details(db, db.run_key(waited["run_id"]))
     assert "It waited, it did not fail" in text and "Why it was blocked" not in text and "How it did" not in text
 

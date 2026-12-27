@@ -89,8 +89,9 @@ def pending(db, run_id):
 
 
 # ------------------------------------------------------------------------------------------ the screenshot's items
-def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
+def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db, monkeypatch):
     """① 🎬 Review waiting · "The ancient desert lines etched… -> its place and run, whole."""
+    monkeypatch.setattr("src.stock.counts", lambda db_, run_id: (True, ""))   # a review that can be approved
     pending(db, "run_nazca_53")
     notice_conditions.sync(db)
     shown = headings(db)
@@ -231,7 +232,8 @@ CONDITIONS = [
 
 
 @pytest.mark.parametrize("kind, state, key, expected", CONDITIONS, ids=[c[0] for c in CONDITIONS])
-def test_every_conditions_heading(db, kind, state, key, expected):
+def test_every_conditions_heading(db, monkeypatch, kind, state, key, expected):
+    monkeypatch.setattr("src.stock.counts", lambda db_, run_id: (True, ""))   # reviews that can be approved
     state(db)
     notice_conditions.sync(db)
     heading = heading_of(db, key)

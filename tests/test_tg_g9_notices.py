@@ -61,6 +61,8 @@ def open_by_key(db, prefix):
 @pytest.mark.parametrize("deadline", [1_900_000_000.0, None], ids=["tied", "absent"])
 def test_qf188_two_reviews_with_the_same_or_no_deadline_are_both_listed_on_a_fresh_pin(db, tmp_path, monkeypatch,
                                                                                        deadline):
+    from src import stock
+    monkeypatch.setattr(stock, "counts", lambda db_, run_id: (True, ""))   # of one topic here: both can be approved
     a_pending_review(db, tmp_path, "rvA", expires=deadline)
     a_pending_review(db, tmp_path, "rvB", expires=deadline)
     if deadline is None:   # review: record_approval writes a deadline; [absent] means none at all

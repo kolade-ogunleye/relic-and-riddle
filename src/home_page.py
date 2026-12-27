@@ -187,7 +187,7 @@ def _today(db, active, paused: bool) -> tuple[str, bool]:
     except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError):
         return "", False
     waits = config.TELEGRAM_CLEAN_CHAT and "waits for you" in said.line and db.count_reviews_waiting()
-    if (paused and not said.ok) or (active and said.icon == "⏳") or waits:
+    if (paused and not said.ok) or (active and (said.icon == "⏳" or "waits for the run" in said.line)) or waits:
         return "", False
     return f"{said.icon} {said.line}", not said.ok
 

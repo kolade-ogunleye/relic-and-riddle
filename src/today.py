@@ -230,7 +230,7 @@ def video(db, now: float | None = None) -> Today:
     if (n := _enough(db, now)) and not is_paused(db):
         return Today(True, f"Today's run rests: {n} finished videos are ahead", "📦")
     if waiting(db) and not is_paused(db):
-        return Today(True, "Today's video waits for the run that is still going", "⏳")
+        return Today(True, "Today's video waits for the run that is still going", "🗓")
     if is_paused(db):
         return Today(False, "<b>No video today.</b> Everything is paused.", "⏸", "Everything is paused.")
     stopped = next((r for r in runs if r["status"] in STOPPED), None)

@@ -440,10 +440,10 @@ def _needs_kept(conn) -> int:
     show in Info, and leave no less room for info items)."""
     items = [_row(r) for r in conn.execute("SELECT * FROM notifications WHERE state = 'open' AND section = 'needs'")]
     runs = [i.get("run_id") for i in items if i.get("run_id")]
-    gone = _replaced(conn, runs) if runs else {}
-    if not gone:
+    snap = {"gone": _replaced(conn, runs), "again": _replaced(conn, runs, made=True)} if runs else {}
+    if not any(snap.values()):
         return len(items)
-    snap = {"gone": gone, "slots": _slots(conn)}
+    snap["slots"] = _slots(conn)
     return sum(1 for i in items if not replaced_by(i, snap))
 
 
@@ -952,16 +952,28 @@ def usable_run_states() -> tuple[str, ...]:
     return USABLE_RUNS + (() if config.RELIC_ENVIRONMENT == "production" else ("simulated",))
 
 
-def replaced_runs(db, run_ids) -> dict[str, str]:
+FAILURE_KEYS = (FAIL_PREFIX, LATE_PREFIX, "gate:", "fact-starved:", "regen-limit:", "rerender-refused")
+# what went wrong with one run of a topic that is over (_replaced, `made`: never one whose review still waits)
+
+
+def ended_short() -> tuple[str, ...]:
+    """The statuses of a run that brought its topic no further: a failure before it still stands."""
+    from .control import STOPPED, WAITED
+    return (*STOPPED, WAITED, "cancelled", "interrupted")
+
+
+def replaced_runs(db, run_ids, made: bool = False) -> dict[str, str]:
     """{run_id: the newest newer run of the same topic in a usable state} for each of `run_ids` some newer run
     replaced (operator rule, 2026-12-19). Read live from the runs table at each draw, as the slots are, so nothing is
     stored: once that newer run fails, is rejected or cancelled, the older run is not replaced any more and its item
-    is back in Needs you. Empty for no run ids, or when the runs cannot be read."""
+    is back in Needs you. Empty for no run ids, or when the runs cannot be read. `made`: also a newer run that is being
+    made now or got as far as your review, whatever you decided: what a failure (FAILURE_KEYS) is overtaken by
+    (operator, 27 December: a run that failed at night still "needed" them while its topic was made again)."""
     if not any(run_ids):
         return {}
     try:
         with db._conn() as conn:
-            return _replaced(conn, run_ids)
+            return _replaced(conn, run_ids, made)
     except sqlite3.Error:
         return {}
 
@@ -973,21 +985,24 @@ POSTING_RUNS = ("approved", "scheduled", "publishing", "published", "publish_unk
 # unknown outcome), never about its render, so no newer run replaces them
 
 
-def _replaced(conn, run_ids) -> dict[str, str]:
+def _replaced(conn, run_ids, made: bool = False) -> dict[str, str]:
     """replaced_runs on an open connection (_retain's, within its write). A run in a posting state (POSTING_RUNS)
     is never replaced (N1)."""
     ids = sorted({str(r) for r in run_ids if r})
-    states = usable_run_states()
+    states = ended_short() if made else usable_run_states()
     out: dict[str, str] = {}
     try:
         for k in range(0, len(ids), 500):
             chunk = ids[k:k + 500]
             rows = conn.execute(
                 "SELECT o.run_id, o.status, (SELECT n.run_id FROM runs n WHERE n.topic_id = o.topic_id AND "
-                f"n.created_at > o.created_at AND n.status IN ({','.join('?' * len(states))}) ORDER BY "
+                f"n.created_at > o.created_at AND n.status {'NOT ' if made else ''}IN "
+                f"({','.join('?' * len(states))}) ORDER BY "
                 f"n.created_at DESC, n.run_id DESC LIMIT 1) FROM runs o WHERE o.run_id IN "
                 f"({','.join('?' * len(chunk))})", (*states, *chunk)).fetchall()
-            out.update({str(a): str(b) for a, own, b in rows if b and own not in POSTING_RUNS})
+            over = (*ended_short(), "regenerate", "rejected") if made else ()
+            out.update({str(a): str(b) for a, own, b in rows if b and own not in POSTING_RUNS
+                        and (not made or own in over)})
     except sqlite3.Error:
         return {}
     return out
@@ -1003,11 +1018,14 @@ def replaced_by(item: dict[str, Any], snap: dict[str, Any]) -> str | None:
     """The run that replaced the item's run (operator rule, 2026-12-19), from the draw's snapshot, or None. The rule
     moves only a Needs-you item about a render: never one with a deadline or a booked slot it holds up (timed, as
     H2 keeps them out of Later), never a publication outcome (OUTCOME_KEYS), never the reviews waiting (M1), never
-    one whose own run is posting, posted or of unknown outcome (POSTING_RUNS, N1: absent from the snapshot)."""
-    newer = (snap.get("gone") or {}).get(str(item.get("run_id") or "")) if item.get("section") == NEEDS else None
+    one whose own run is posting, posted or of unknown outcome (POSTING_RUNS, N1: absent from the snapshot). A failure
+    is overtaken as soon as its topic is made again (replaced_runs, `made`), and is back if that run fails too."""
+    key, run = str(item.get("dedupe_key") or ""), str(item.get("run_id") or "")
+    newer = (snap.get("gone") or {}).get(run) if item.get("section") == NEEDS else None
+    if not newer and item.get("section") == NEEDS and key.startswith(FAILURE_KEYS):
+        newer = (snap.get("again") or {}).get(run)
     if not newer:
         return None
-    key = str(item.get("dedupe_key") or "")
     if key == REVIEWS_KEY or key.startswith(OUTCOME_KEYS) or timed(item, snap.get("slots") or {}):
         return None
     return newer
@@ -1026,7 +1044,8 @@ def snapshot(db, items: Sequence[dict[str, Any]] | None = None) -> dict[str, Any
     else:
         runs = [i.get("run_id") for i in items if i["section"] == NEEDS]
         needs = any(i["section"] == NEEDS for i in items)
-    return {"slots": upcoming_slots(db) if needs else {}, "gone": replaced_runs(db, runs)}
+    return {"slots": upcoming_slots(db) if needs else {}, "gone": replaced_runs(db, runs),
+            "again": replaced_runs(db, runs, made=True)}
 
 
 def _run_number(db, run_id: str) -> str:
@@ -1509,7 +1528,37 @@ def due_text(due: float, now: float, short: bool = False, zone: bool = False, da
     return at if short else f"{'closes' if float(due) > now else 'closed'} {at}"
 
 
-DUE_MARK = "⏳"   # a deadline's mark on a list line (R1): no item's own emoji (⏰ is "Review timed out")
+WORKING = "⏳"   # work in progress, and nothing else (the operator read it on a deadline as loading, 27 December)
+
+
+def mark(item: dict[str, Any]) -> str:
+    """The item's own mark. One stored with the hourglass before it meant only work in progress: a waiting carousel's is
+    its picture, any other that waits is a day on the calendar."""
+    own = str(item.get("emoji") or "")
+    if own != WORKING:
+        return own
+    return "🖼" if "carousel" in str(item.get("title") or "").casefold() else "🗓"
+
+
+def short_name(item: dict[str, Any], room: int, whole: bool = False) -> str:
+    """The item's subject in `room` units: as it is; else the short name its pages use ("Whispering Gallery of Gol
+    Gumbaz": "Gol Gumbaz"); else, unless `whole`, cut at a word; else cut with an ellipsis. "" only for an item without
+    a subject: a line never loses what it is about."""
+    from .db import name_within
+    subject = " ".join(str(item.get("subject") or "").split())
+    if not subject or tg_len(subject) <= room:
+        return subject
+    if room < 3:
+        return ""
+    name = name_within(subject, room, str(item.get("place") or ""))
+    if not name.endswith("…"):
+        return name
+    if whole:
+        return ""
+    cut = words_within(subject, lambda t: tg_len(t) <= room)
+    while cut and cut.split()[-1].casefold() in SMALL_WORDS:
+        cut = cut.rpartition(" ")[0]
+    return cut if cut and (" " in cut or cut.casefold() not in SMALL_WORDS) else name
 
 
 KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review ready": "review",
@@ -1573,7 +1622,7 @@ def _heading(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> st
     `room` visible units (rc-notehead; QF-216: an uncapped subject pushed a list page past the transport's cut): the
     first that fits of subject and run, subject, subject cut at words (two content words at least), the run's place
     whole (shown_items sets it), then the event alone. Never an ellipsis, never a word cut."""
-    lead = (item["emoji"] + " ") if item.get("emoji") else ""
+    lead = f"{mark(item)} " if mark(item) else ""
     tail = _heading_tail(item, run_key, room)[0]
     return (html.escape(lead) + f"<b>{html.escape(item['title'])}</b>"
             + "".join(f" · {html.escape(t)}" for t in tail if t))
@@ -1582,12 +1631,14 @@ def _heading(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> st
 def _heading_tail(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> tuple[list[str], bool]:
     """What follows the event in an item's heading within `room` (_heading's order), and whether that names the
     item's subject, whole or cut at words: not when it is the place, or nothing."""
-    lead = (item["emoji"] + " ") if item.get("emoji") else ""
+    lead = f"{mark(item)} " if mark(item) else ""
     title, subject, place = item["title"], str(item.get("subject") or ""), str(item.get("place") or "")
     run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
     def fits(*tail):
         return tg_len(" · ".join([lead + title, *[t for t in tail if t]])) <= room
-    options = ([subject, run], [subject], [words_within(subject, fits, least=2)], [place])
+    left = room - tg_len(lead + title) - 3
+    options = ([subject, run], [subject], [words_within(subject, fits, least=2)], [place],
+               [short_name(item, left, whole=True)])
     at = next((k for k, t in enumerate(options) if any(t) and fits(*t)), None)
     return ([] if at is None else options[at]), at is not None and at < 3 and bool(subject.strip())
 
@@ -1646,39 +1697,48 @@ SMALL_WORDS = {"of", "the", "and", "in", "at", "to", "for", "on", "a", "de", "la
 def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None) -> str:
     """One list line (Also waiting, Info, Later), its number included, within LIST_LINE visible units so it never
     wraps on a phone (grill 5). The entry's first item (a group's most urgent member) speaks for it: its subject and
-    kind ("Colossi of Memnon · failed", L4) and, when it has a deadline, ⏳ and "closes <time>" (design point 3, R1:
-    never dropped, never a bare time; the count goes first, then the kind and the subject's tail words). A group says
+    kind ("Colossi of Memnon · failed", L4) and, when it has a deadline, "closes <time>" (R1: never dropped, never a
+    bare time; "by <time>" where that keeps the name whole). The count goes first, then the kind; the name is shortened
+    (short_name) and never dropped (operator, 27 December: "carousel · closes Tue 11:00" named no topic). A group says
     how many it holds: "(3)"."""
     now = time.time() if now is None else now
     first = entry[0]
     if first.get("replaced_by"):
         return replaced_line(n, first)
     due = first.get("due_at")
-    icon = DUE_MARK if due else first.get("emoji") or ""
+    icon = mark(first)
     lead = f"{n}. " + (f"{icon} " if icon else "")
     tail = f" ({len(entry)})" if len(entry) > 1 else ""
     room = LIST_LINE - tg_len(lead) - tg_len(tail)
     subject, title = " ".join(str(first.get("subject") or "").split()), " ".join(str(first["title"]).split())
     kind = kind_word(first)
-    if due:   # "closes <time>" is never dropped nor left without its verb: the count goes first, then the kind and
-        # the subject's tail words (R1); with no word of the subject left, the kind says what closes
+    if due:
         closes, width = due_text(due, now), LIST_LINE - tg_len(lead)
-        for rest, end in ((f" · {kind} · {closes}", tail), (f" · {kind} · {closes}", ""), (f" · {closes}", "")):
-            if subject and tg_len(subject + rest + end) <= width:
-                return html.escape(lead + subject + rest + end)
-            cut = words_within(subject, lambda t, rest=rest, end=end: tg_len(t + rest + end) <= width) if (
-                subject and rest.count(" · ") == 1) else ""
-            if cut:
-                return html.escape(lead + cut + rest + end)
-        text = _fit(LIST_LINE - tg_len(lead), [f"{kind} · {closes}", closes], [closes])
-        return html.escape(lead + text)
+        by = " · " + (f"by {due_text(due, now, short=True)}" if float(due) > now else closes)
+        forms = (f" · {kind} · {closes}{tail}", f" · {kind} · {closes}", f" · {closes}", by)
+        for end in forms:
+            if name := short_name(first, width - tg_len(end), whole=True):
+                return html.escape(lead + name + end)
+        for end in forms[2:]:   # at a word, not within one
+            name = short_name(first, width - tg_len(end))
+            if name and not name.endswith("…"):
+                return html.escape(lead + name + end)
+        if name := short_name(first, width - tg_len(by)):
+            return html.escape(lead + name + by)
+        return html.escape(lead + _fit(width, [f"{kind} · {closes}", closes], [closes]))
     if subject:
-        # every line says its kind: a long name gives way first, never to less than two words nor ending in "of"
+        # every line says its kind: a long name gives way first, to its place or two words at least; then the kind
+        # goes; and the name only shortens, never goes
+        left = room - tg_len(f" · {kind}")
         cut = words_within(subject, lambda t: tg_len(f"{t} · {kind}") <= room, least=2)
         while cut and cut.split()[-1].casefold() in SMALL_WORDS:
             cut = cut.rpartition(" ")[0]
-        short = [f"{cut} · {kind}"] if " " in cut else []
-        text = _fit(room, [f"{subject} · {kind}", *short, subject], [subject, title])
+        place = str(first.get("place") or "")
+        place = place if place and place.casefold() in subject.casefold() else ""
+        two = words_within(subject, lambda t: tg_len(t) <= room, least=2)
+        said = [f"{name} · {kind}" for name in (subject, place, cut if " " in cut else "") if name] + [subject, two] + [
+            f"{name} · {kind}" for name in (short_name(first, left, whole=True), short_name(first, left)) if name]
+        text = next((t for t in said if t and tg_len(t) <= room), "") or short_name(first, room)
     else:
         text = _fit(room, [title], [title])
     return html.escape(lead + text + tail)
@@ -1745,10 +1805,12 @@ def replaced_line(n: Any, item: dict[str, Any]) -> str:
     "<subject> · 68 → 73" where that keeps more of the subject; the subject whole or cut at whole words to a name no
     other open topic shares (distinct_name); the title where it has none; within LIST_LINE units. Two replaced items
     of one topic never read the same: their own runs differ."""
-    lead = f"{n}. " + (f"{item['emoji']} " if item.get("emoji") else "")
+    lead = f"{n}. " + (f"{mark(item)} " if mark(item) else "")
     width = LIST_LINE - tg_len(lead)
     forms = [f" · {replaced_runs_said(item)}", f" · {replaced_runs_said(item, short=True)}"]
     name, form = replaced_name(item, forms, width)
+    if not name and (name := short_name(item, width - tg_len(forms[-1]))):
+        form = forms[-1]
     if not name:   # no subject: the title, cut at words
         title = " ".join(str(item["title"]).split())
         for form in forms:
@@ -1866,11 +1928,25 @@ def weight(items: Sequence[dict[str, Any]]) -> int:
     return sum(max(1, int(i.get("cond_count") or 1)) if i.get("dedupe_key") == REVIEWS_KEY else 1 for i in items)
 
 
+BLOCKED_REVIEWS = "reviews-blocked"   # setting: the waiting reviews that cannot be approved, as last looked at
+
+
+def reviews_to_decide(db) -> int:
+    """How many waiting reviews could be approved: those the release's checks block are none of them (they stand on a
+    line of their own, notice_conditions._blocked). Read without opening one, so the renderer can ask every second."""
+    try:
+        blocked = set(json.loads(db.get_setting(BLOCKED_REVIEWS) or "[]"))
+    except (AttributeError, TypeError, ValueError):
+        blocked = set()
+    waiting = int(db.count_reviews_waiting())
+    return waiting - sum(run in blocked for run, _ in db.waiting_reviews()) if blocked and waiting else waiting
+
+
 def need_you(db, now: float | None = None) -> tuple[int, int]:
     """(how many things need you, how many of them are reviews), the one number of the pinned card, Home and every
     button. The reviews are counted as they stand now; the card follows within seconds (Layout.tick)."""
     now = time.time() if now is None else now
-    waiting, item = int(db.count_reviews_waiting()), open_item(db, REVIEWS_KEY)
+    waiting, item = reviews_to_decide(db), open_item(db, REVIEWS_KEY)
     said = weight([item]) if item else 0
     if item and is_parked(item, now, snapshot(db, [item])["slots"]):   # put to Later: only one that came since counts
         return needs_count(db, now) + max(0, waiting - said), max(0, waiting - said)
@@ -1885,7 +1961,7 @@ def _reviews_said(db) -> int:
 
 def reviews_moved(db) -> bool:
     """Whether a review came or left since the card's item was written."""
-    return hasattr(db, "count_reviews_waiting") and _reviews_said(db) != int(db.count_reviews_waiting())
+    return hasattr(db, "count_reviews_waiting") and _reviews_said(db) != reviews_to_decide(db)
 
 
 def needs_count(db, now: float | None = None, snap: dict[str, Any] | None = None) -> int:
@@ -2028,13 +2104,17 @@ def _footer(db, st: dict[str, Any], now: float) -> tuple[list[str], list[dict[st
 
 def _wait_line(item: dict[str, Any]) -> str:
     """One thing that can wait, on the pinned card: what happened and its name, within a phone's line."""
-    lead = f"{item['emoji']} " if item.get("emoji") else ""
+    lead = f"{mark(item)} " if mark(item) else ""
     if item.get("replaced_by"):
         return html.escape(lead) + replaced_line(0, {**item, "emoji": ""}).removeprefix("0. ")
     subject, title = " ".join(str(item.get("subject") or "").split()), " ".join(str(item["title"]).split())
     room = LIST_LINE - tg_len(lead)
-    return html.escape(lead + (_fit(room, [f"{title}: {subject}", f"{subject} · {kind_word(item)}"], [title])
-                               if subject else _fit(room, [title], [title])))
+    if not subject:
+        return html.escape(lead + _fit(room, [title], [title]))
+    kind = f" · {kind_word(item)}"
+    name = short_name(item, room - tg_len(kind), whole=True)
+    return html.escape(lead + (_fit(room, [f"{title}: {subject}", *([name + kind] if name else [])], [])
+                               or short_name(item, room - tg_len(kind)) + kind))
 
 
 def _last_line(db, now: float) -> tuple[str, dict[str, str] | None]:
@@ -2154,7 +2234,7 @@ def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> st
     # ("Carousel without a slot · closes Tue 00:40 (+1)") where the compact form below keeps a word and the count
     if named and tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
         return full + html.escape(tail) + extra
-    lead = (item["emoji"] + " ") if item.get("emoji") else ""
+    lead = f"{mark(item)} " if mark(item) else ""
     run = f" · run {run_key(item['run_id']) if run_key else item['run_id']}" if (
         item.get("run_id") and "· run " in plain(full)) else ""   # the run, where the heading names it (F3)
     kind = f" · {kind_word(item)}"
@@ -2177,6 +2257,8 @@ def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> st
                     subject, lambda t, end=end: fits(t, end), least=least)
                 if name:
                     return compact(name, end)
+        if name := short_name(item, HEADING_ROOM - tg_len(lead + tail)):
+            return compact(name, tail)
     return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tail + extra)
 
 
@@ -2234,7 +2316,7 @@ def member_line(k: int, item: dict[str, Any], now: float, run_key=None) -> str:
     """A group member's line on its group's page (members share the subject, so the line says the rest): its number,
     icon, event and run, or kind and deadline, within LIST_LINE units."""
     due = item.get("due_at")
-    lead = f"{circled(k)} " + (f"{DUE_MARK} " if due else f"{item['emoji']} " if item.get("emoji") else "")
+    lead = f"{circled(k)} " + (f"{mark(item)} " if mark(item) else "")
     room = LIST_LINE - tg_len(lead)
     title, kind = " ".join(str(item["title"]).split()), kind_word(item)
     run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
@@ -2358,7 +2440,7 @@ def _info_item(db, item, st, state, now, run_key):
     heading = _heading(item, run_key, NOTE_LIMIT)
     if item.get("replaced_by"):   # its own buttons stay; it is back in Needs you if the newer run does not go on
         # M3, rc-notehead F3: the heading names the item's own run, "· timed out · run 68 → 73"
-        lead = (item["emoji"] + " ") if item.get("emoji") else ""
+        lead = f"{mark(item)} " if mark(item) else ""
         kind, runs = f" · {kind_word(item)}", replaced_runs_said(item)
         short = replaced_runs_said(item, short=True)
         name, form = replaced_name(item, [f"{kind} · {runs}", f"{kind} · {short}", f" · {runs}", f" · {short}"],

@@ -30,6 +30,9 @@ def test_the_second_unit_of_a_hedged_figure_has_its_hedge(tmp_path, drawn, narra
     (["It covered 380 square miles", "or 1,000 square kilometers"], "380 SQ MI"),          # the hedge itself is gone
     (["It covered at least 380 square miles", "or 1,500 square kilometers"], "1,500 SQ KM"),   # no conversion
     (["It covered at least 380 square miles", "and 1,000 square kilometers"], "1,000 SQ KM"),  # another figure
+    (["It covered at least 380 square miles", "or 984 square kilometers"], "984"),         # true, and never signed
+    (["It covered at least 380 square miles", "or 1,010 square kilometers"], "1,010"),
+    (["It covered at least 386 square miles", "or 1,000 square kilometers"], "386"),
     (["1,000 square kilometers"], "1,000 SQ KM"),                                          # alone it has none
     (["It covered at least 380 square miles", "or 900 temples"], "900")])
 def test_any_other_figure_without_its_hedge_stays_refused(tmp_path, drawn, refused):

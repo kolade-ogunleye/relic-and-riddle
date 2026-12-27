@@ -4365,7 +4365,7 @@ def slides_that_do_not_fit(payload: dict[str, Any]) -> dict[int, str]:
     gen, kinds = MultiFormatGenerator(), MultiFormatGenerator.sequence_archetypes(said)
     with tempfile.TemporaryDirectory(prefix="slide-fit-") as folder:
         ground = Path(folder) / "ground.jpg"
-        Image.new("RGB", (1440, 1800), (96, 92, 88)).save(ground)
+        Image.new("RGB", (1440, 1800), brand.INK).save(ground)
         for i in long:
             for facebook in (False, True):
                 try:

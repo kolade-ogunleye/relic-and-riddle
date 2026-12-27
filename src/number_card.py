@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -49,6 +49,7 @@ HEDGE_AIR, ROW_AIR, LINE_AIR = 28, 26, 40      # px clear under the hedge, betwe
 COMMA, COMMA_AIR = 0.17, 12 # of the digits' height: how far a comma hangs into the row under it; px clear under it
 BLOCK = (332, 980)         # px of 1920: the block keeps between these: inside the safe box, well clear of the captions
 BLOCK_STEP = 44            # px between two heights tried
+HOLDS = brand.TEXT_CONTRAST + 0.1   # read on the graded frame before the clip is encoded (held_on_the_graded_frame)
 PLACE = 4.8                # the contrast the words are planned for (the gate's 4.5 is read on the encoded frame)
 HALO_MOST = 0.16           # the letters' own shadow (the system's cap): the ground is darkened before a glow is drawn
 SHADE_STEP, SHADE_MOST = 0.04, 0.90
@@ -298,13 +299,37 @@ def darkened(photo: Any, shade: Any, depth: float) -> Image.Image:
     return Image.fromarray((photo * np.clip(1 - shade * depth, 0.0, 1.0) + 0.5).astype(np.uint8))
 
 
+def read_at(end: Any, shade: Any, plates: Sequence[Any], depth: float, halo: float) -> tuple[Image.Image, float]:
+    """(the photograph with its light taken down by `depth`, the words' least contrast on it), the plates solved
+    there."""
+    ground = darkened(end, shade, depth)
+    return ground, min(float(p.solve(ground, PLACE, max_halo=halo).contrast or 0.0) for p in plates)
+
+
+def held_on_the_graded_frame(depth: float, darker: Callable[[float], float]) -> float:
+    """How far the light is taken down for every word to hold the release gate's contrast on the graded frame, where the
+    gate reads it: `darker(depth)` draws the resting picture at that depth and reads it. What was planned is taken a
+    step down while it reads under the gate (production, 27 December 2026: a figure planned at 4.8:1 read 4.41:1, and
+    the finished Reel was held for it). The gate is never lowered: a card the darkest ground does not carry fails it."""
+    low = darker(depth)
+    while low < HOLDS and depth < SHADE_MOST:
+        depth = min(SHADE_MOST, depth + SHADE_STEP)
+        low = darker(depth)
+    return depth
+
+
+def least_as_graded(out: Path, rest: Image.Image, plates: Sequence[tuple[str, Any]]) -> float:
+    """The least contrast of the words on the resting picture as the master grades it (g.record_contrast's reading)."""
+    rest = g.graded_frame(rest, Path(out).parent / "stage_cache" / "contrast") or rest
+    return min((float(v) for _k, p in plates if (v := p.measure(rest)) is not None), default=HOLDS)
+
+
 def light_for(end: Any, shade: Any, plates: Sequence[Any]) -> tuple[float, Image.Image, float]:
     """(how far the photograph's light is taken down, the ground so darkened, the words' least contrast on it): the
     least at which every word reads with a slight shadow of its own, none where the photograph is dark; the plates are
     left solved on that ground."""
     def read_on(depth: float, halo: float) -> tuple[Image.Image, float]:
-        ground = darkened(end, shade, depth)
-        return ground, min(float(p.solve(ground, PLACE, max_halo=halo).contrast or 0.0) for p in plates)
+        return read_at(end, shade, plates, depth, halo)
     depth = 0.0
     ground, low = read_on(0.0, HALO_MOST)
     if low < PLACE:
@@ -382,6 +407,18 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
             im = darkened(np.asarray(im, np.float32), shade, depth * come["figure"])
         return g.draw_set(im, [(pl, come[k], Move(dy=rise * (1 - come[k]))) for k, pl in moving if come[k] > 0])
 
+    def joined() -> list[tuple[str, Any]]:      # as the gate reads them (record_contrast)
+        return [("figure", g._JoinedPlate([pl for _k, pl in words], ground, st.text)), *(("label", p) for p in under)]
+
+    def darker(to: float) -> float:
+        nonlocal depth, ground
+        if to != depth:
+            depth, ground = to, read_at(end, shade, [pl for _k, pl in words] + under, to, HALO_MOST)[0]
+        return least_as_graded(out, draw(n - 1), joined())
+    planned = depth
+    if held_on_the_graded_frame(depth, darker) != planned:
+        log.info("Number: darkened from %.2f to %.2f, so its words hold on the graded frame.", planned, depth)
+
     def frames():
         for i in g.frame_numbers(n):
             im = draw(i)
@@ -390,12 +427,12 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
             yield im
     made = g._encode(frames(), out, n, width=width, height=height)
     if made and last:
-        joined = [("figure", g._JoinedPlate([pl for _k, pl in words], ground, st.text)), *(("label", p) for p in under)]
-        g.record_contrast(out, last[0], joined)
+        read = joined()
+        g.record_contrast(out, last[0], read)
         g.record_layout(out, {"kind": "number", "digits_px": cap, "line_px": f_line.size if lines else None,
                               "top": y0, "foot": round(y0 + total), "unrest": unrest, "shade": round(depth, 2),
                               "statement": st.text, "line": st.line, "rows": [[p.text for p in r] for r in rows]})
         whole = (spans["figure"][0], spans["unit" if st.unit else "figure"][1])
         graphic_timing.write(out, "numbers", [
-            graphic_timing.item(nm, p.text, *(spans["label"] if nm == "label" else whole)) for nm, p in joined])
+            graphic_timing.item(nm, p.text, *(spans["label"] if nm == "label" else whole)) for nm, p in read])
     return cast("Path | None", made)

@@ -118,23 +118,19 @@ def render(events: Sequence[Mapping[str, Any]], out: Path, photo: Path | None, w
                     d.ellipse([bar_x - r * on, y_ - r * on, bar_x + r * on, y_ + r * on], fill=(*colour, 255))
     last: list[Image.Image] = []
 
-    def frames():
-        for i in g.frame_numbers(n):
-            t = i / VIDEO_FPS
-            im = g._card_ground(bare, push_in(t, seconds))
-            a = [g._ease((t - b) / (e - b)) for b, e in (first, second, second)]
-            if a[0] > 0:
-                im = nc.darkened(np.asarray(im, np.float32), shade, depth * a[0])
-                bar(im, t)
-                im = g.draw_set(im, [(p, a[k], Move(dy=nc.RISE * (1 - a[k]))) for k, p in plates])
-            if i == n - 1:
-                last.append(im.copy())
-            yield im
-    made = g._encode(frames(), out, n, width=width, height=height)
-    if made and last:
-        said = [("year0", 0, 0), ("year1", 1, 1)]
+    def draw(i: int) -> Image.Image:
+        t = i / VIDEO_FPS
+        im = g._card_ground(bare, push_in(t, seconds))
+        a = [g._ease((t - b) / (e - b)) for b, e in (first, second, second)]
+        if a[0] > 0:
+            im = nc.darkened(np.asarray(im, np.float32), shade, depth * a[0])
+            bar(im, t)
+            im = g.draw_set(im, [(p, a[k], Move(dy=nc.RISE * (1 - a[k]))) for k, p in plates])
+        return im
+
+    def joined() -> list[tuple[str, Any]]:      # as the gate reads them (record_contrast)
         rows_out: list[tuple[str, Any]] = []
-        for name, k, _e in said:
+        for name, k in (("year0", 0), ("year1", 1)):
             own = [p for j, p in plates if j == k]
             head = 2 if circa[k] else 1
             rows_out.append((name, g._JoinedPlate(own[:head], ground, " ".join(p.text for p in own[:head]))))
@@ -142,6 +138,24 @@ def render(events: Sequence[Mapping[str, Any]], out: Path, photo: Path | None, w
         if words:
             total_plate = g._JoinedPlate([p for j, p in plates if j == 2], ground, gap)
             rows_out.append(("gap1", g.derive_gap(total_plate, dict(events[0]), dict(events[1]))))
+        return rows_out
+
+    def darker(to: float) -> float:
+        nonlocal depth, ground
+        if to != depth:
+            depth, ground = to, nc.read_at(end, shade, [p for _k, p in plates], to, nc.HALO_MOST)[0]
+        return nc.least_as_graded(out, draw(n - 1), joined())
+    nc.held_on_the_graded_frame(depth, darker)
+
+    def frames():
+        for i in g.frame_numbers(n):
+            im = draw(i)
+            if i == n - 1:
+                last.append(im.copy())
+            yield im
+    made = g._encode(frames(), out, n, width=width, height=height)
+    if made and last:
+        rows_out = joined()
         g.record_contrast(out, last[0], rows_out)
         g.record_layout(out, {"kind": "span", "shade": round(depth, 2), "place": ("middle", "top", "foot")[at],
                               "date_px": f_date.size, "label_px": [f.size for _l, f in labels], "interval": gap})

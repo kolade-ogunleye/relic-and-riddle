@@ -110,13 +110,13 @@ def test_a_flat_pale_picture_dims_as_a_whole_where_a_local_shade_would_be_seen()
     assert local == pytest.approx(number_card.SHADE_REST, abs=0.08) and sky > 0.55
 
 
-def draw(tmp_path, monkeypatch, tone, cards, seconds=3.0, start=1.0):
+def draw(tmp_path, monkeypatch, tone, cards, seconds=3.0, start=1.0, grade=lambda *a, **k: None):
     photo = tmp_path / "p.png"
     rng = np.random.default_rng(3)
     Image.fromarray((np.array(tone) + rng.integers(-6, 7, (480, 270, 3))).clip(0, 255).astype(np.uint8)).save(photo)
     frames: list[Image.Image] = []
     monkeypatch.setattr(graphics, "_encode", lambda it, out, n, **k: (frames.extend(it), out)[1])
-    monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    monkeypatch.setattr(graphics, "graded_frame", grade)
     monkeypatch.setattr(graphics, "VIDEO_FPS", 10)
     monkeypatch.setattr(number_card, "VIDEO_FPS", 10)
     with bc.drawing(bc.Plan(bc.Beat(seconds), (0,), (start,))):
@@ -170,3 +170,32 @@ def test_an_outer_measure_has_no_place_on_a_line_that_does_not_say_so():
         return bc.said_at(card[0]["value"], bc.Beat.cut(words, 0.0, 6.0), card[0]["label"])
     assert cue("Can a whisper cross an estimated 144-foot masonry dome") is None
     assert cue("Its external diameter is 144 feet across the dome") is not None
+
+
+# rc99 (production, 27 December 2026): "At least 380 SQUARE MILES", planned at 4.8:1, read 4.41:1 on the graded frame,
+# where the release gate reads it, and a finished Reel was held for it. The same card on the same photograph is one step
+# darker now and reads 4.93:1; nine other photographs of that set keep their light.
+def test_a_figure_the_grade_takes_under_the_gate_is_drawn_on_a_darker_ground(tmp_path, monkeypatch):
+    card = [{"value": "At least 380 square miles", "label": "Mapped by laser"}]
+    _frames, planned = draw(tmp_path, monkeypatch, (214, 206, 190), card)
+
+    def grade(frame, work, vignette=False):
+        """A master whose conversion lifts the ground a little (never the words)."""
+        return Image.fromarray(np.clip(np.asarray(frame.convert("RGB"), np.int16) + 26, 0, 255).astype(np.uint8))
+    _frames, held = draw(tmp_path, monkeypatch, (214, 206, 190), card, grade=grade)
+    assert min(e["graded"] for e in held["elements"]) >= brand.TEXT_CONTRAST
+    assert held["layout"]["shade"] > planned["layout"]["shade"]
+    monkeypatch.setattr(number_card, "held_on_the_graded_frame", lambda depth, darker: depth)
+    _frames, before = draw(tmp_path, monkeypatch, (214, 206, 190), card, grade=grade)
+    assert min(e["graded"] for e in before["elements"]) < brand.TEXT_CONTRAST            # without it: refused
+
+
+def test_the_ground_is_taken_down_only_as_far_as_the_gate_asks_and_never_the_gate():
+    asked = []
+    least = {0.5: 4.4, 0.54: 4.5, 0.58: 4.7}
+    got = number_card.held_on_the_graded_frame(0.5, lambda d: asked.append(round(d, 2)) or least[round(d, 2)])
+    assert round(got, 2) == 0.58 and asked == [0.5, 0.54, 0.58]
+    assert number_card.held_on_the_graded_frame(0.3, lambda d: 4.8) == 0.3               # it holds: nothing is changed
+    asked.clear()
+    assert number_card.held_on_the_graded_frame(0.8, lambda d: asked.append(d) or 2.0) == number_card.SHADE_MOST
+    assert len(asked) == 4            # it ends, and the gate says no

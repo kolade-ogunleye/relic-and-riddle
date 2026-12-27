@@ -217,6 +217,10 @@ class KeyFact(NamedTuple):
     subject: frozenset[str]   # the words of the topic's title
 
 
+# What a key fact says that names nothing: the end of "20,000", and "century", which any page on the past says.
+_NO_KEY_WORDS = frozenset({"000", "centur"})
+
+
 def key_facts(topic: dict) -> list[KeyFact]:
     """The topic's key facts, the reason it is told, as words to look for (rc98). The record's own text is never
     evidence: it only says where to look, and a key fact no source states stays out of the sheet."""
@@ -224,7 +228,7 @@ def key_facts(topic: dict) -> list[KeyFact]:
     subject = frozenset(w for t in title_terms(topic) for w in _asked_words(t))
     out = []
     for fact in topic.get("key_facts") or []:
-        said = _asked_words(str(fact)) - subject
+        said = _asked_words(str(fact)) - subject - _NO_KEY_WORDS
         named = " ".join([w for w in str(fact).split()[1:] if any(c.isupper() for c in w)]
                          + re.findall(r"\b\d{3,4}\b", str(fact)))
         out.append(KeyFact(frozenset(said), frozenset(_asked_words(named) & said), subject))
@@ -239,6 +243,15 @@ def bears_on(sentence: str, fact: KeyFact) -> set[str]:
     found = said & fact.words
     n = len(found) + bool(said & fact.subject)
     return found if found and n >= 2 and (found & fact.names or n >= 3) else set()
+
+
+def states(statement: str, quotes: Sequence[str], fact: KeyFact) -> bool:
+    """Whether a statement may be named as this key fact: it bears on it, a quote it cites does too, and every word it
+    shares with it is in those quotes. The record's own sentence, copied beside a quote about something else, is not it
+    (review: such a copy became one of the story's best facts)."""
+    shared = _asked_words(statement) & fact.words
+    return (bool(bears_on(statement, fact)) and any(bears_on(q, fact) for q in quotes)
+            and shared <= {w for q in quotes for w in _asked_words(q)})
 
 
 KEY_FACT_QUOTES = 4   # quotes kept for one key fact when the evidence is cut, and named to the sheet's writer

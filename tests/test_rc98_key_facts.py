@@ -129,14 +129,28 @@ def test_the_sheets_writer_is_told_where_to_look_and_the_list_proves_nothing(mon
         "F3": "no valid evidence quote", "F4": "numbers not in its evidence: [1748.0]"}
 
 
-def test_a_fact_is_marked_only_when_it_bears_on_the_key_fact():
-    quotes = [{"url": "https://a.edu/x", "quote": FILLER[0]}, {"url": "https://a.edu/x", "quote": DECREE}]
-    facts = [_fact("F1", "Norland has many farms.", [1], key=1), _fact("F2", "The map was wrong by order.", [2], key=1),
-             _fact("F3", "Norland was ruled no island.", [2], key=9),
-             _fact("F4", "Norland was no island.", [2], key=-1)]
-    kept, dropped = fact_sheet._apply_rules(facts, quotes, key_facts=fe.key_facts(TOPIC))
-    assert [f.get("key_fact") for f in kept] == [None, 1, None, None] and not dropped
-    assert all("key_fact" not in f for f in fact_sheet._apply_rules(facts, quotes)[0])
+MINT = "In 1747 the king of Osmark opened a mint beside Norland."
+
+
+@pytest.mark.parametrize("statement, quote, key, marked", [
+    ("In 1747 the king of Osmark signed a decree: Norland is no island.", DECREE, 1, 1),
+    # the bank's sentence beside a quote about farms, then beside one with its year, king and land, and no decree
+    ("The king of Osmark decreed that Norland is not an island.", FILLER[0], 1, None),
+    (TOPIC["key_facts"][0], MINT, 1, None),
+    ("A mint was opened there.", MINT, 1, None),          # another fact, whose quote says the key fact's names
+    ("Norland was ruled no island.", DECREE, 9, None),
+    ("In 1747 the king of Osmark signed a decree.", DECREE, -1, None)])
+def test_a_fact_is_marked_only_when_its_quotes_say_the_key_fact(statement, quote, key, marked):
+    quotes = [{"url": "https://a.edu/x", "quote": quote}]
+    [fact], dropped = fact_sheet._apply_rules([_fact("F1", statement, [1], key=key)], quotes,
+                                              key_facts=fe.key_facts(TOPIC))
+    assert fact.get("key_fact") == marked and not dropped   # for the mark alone: no fact is dropped for it
+
+
+def test_the_end_of_a_big_number_and_a_century_are_no_words_of_a_key_fact():
+    [fact] = fe.key_facts({"title": "X", "key_facts": ["It sheltered 20,000 people of Osmark in the 8th century."]})
+    assert fact.words == {"shelte", "osmark"} and fact.names == {"osmark"}
+    assert not fe.bears_on("Osmark had 7,000 mills in that century.", fact)
 
 
 def test_the_script_writer_is_told_the_storys_best_facts():

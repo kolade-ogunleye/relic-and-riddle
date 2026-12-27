@@ -509,8 +509,8 @@ def best_facts_note(sheet: dict[str, Any]) -> str:
 
 def _apply_rules(draft_facts, quotes: List[dict], auto_hedge: bool = False, key_facts: list[Any] | None = None):
     """The deterministic evidence rules. Returns (kept facts, [(id, reason dropped)]). A fact given as one of the
-    topic's `key_facts` is marked so only when it, or a quote it cites, bears on that one."""
-    from .free_evidence import bears_on
+    topic's `key_facts` is marked so only when its cited quotes say so (free_evidence.states)."""
+    from .free_evidence import states
     facts, dropped = [], []
     for f in draft_facts:
         cited = [quotes[i - 1] for i in f.quote_ids if 1 <= i <= len(quotes)]
@@ -557,8 +557,8 @@ def _apply_rules(draft_facts, quotes: List[dict], auto_hedge: bool = False, key_
         if described:
             fact["description"] = described
         number = getattr(f, "key_fact", 0)
-        if key_facts and 1 <= number <= len(key_facts) and any(
-                bears_on(s, key_facts[number - 1]) for s in (f.statement, *(q["quote"] for q in cited))):
+        if key_facts and 1 <= number <= len(key_facts) and states(
+                f.statement, [q["quote"] for q in cited], key_facts[number - 1]):
             fact["key_fact"] = number
         facts.append(fact)
     return facts, dropped

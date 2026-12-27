@@ -14,7 +14,7 @@ def _served(monkeypatch, engine, name, key):
     """The writer's draft answered by `name` on `key`, as free_llm records it."""
     write = engine._generate_with_claude
 
-    def noted(topic, feedback, ask=None):
+    def noted(topic, feedback, ask=None, **_k):
         if ask is None:
             llm.note_served(name, key)
         return write(topic, feedback, ask) if ask else write(topic, feedback)

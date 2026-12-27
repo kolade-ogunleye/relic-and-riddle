@@ -51,7 +51,7 @@ def _judge(monkeypatch, wrong=lambda name, line: "modern infrastructure" in line
     modern-infrastructure line (rc96: the photos of the other beats are asked about too)."""
     looks = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         looks.append((Path(path).name, query))
         assert ask and query in ask  # asked about the line itself, not a search
         bad = wrong(Path(path).name, query)
@@ -163,7 +163,7 @@ def test_graphics_footage_and_the_hook_are_not_judged(tmp_path, monkeypatch):
 def test_a_check_that_cannot_run_keeps_the_plan_and_stops_asking(tmp_path, monkeypatch):
     looks = []
 
-    def down(path, query, size=512, ask=None):
+    def down(path, query, size=512, ask=None, **_k):
         looks.append(Path(path).name)
         return {"checked": False, "shows": False, "burned_in_text": False, "reason": beat_images.UNAVAILABLE}
     monkeypatch.setattr(beat_images, "picture_look", down)
@@ -196,7 +196,7 @@ def test_the_check_switched_off_makes_no_call(tmp_path, monkeypatch):
 def test_line_fit_asks_about_the_line_and_keeps_the_photo_hash(tmp_path, monkeypatch):
     asked = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         asked.append(ask)
         return {"checked": True, "shows": False, "burned_in_text": False, "reason": "a Roman temple"}
     monkeypatch.setattr(beat_images, "picture_look", look)

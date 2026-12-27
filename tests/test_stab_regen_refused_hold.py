@@ -51,7 +51,7 @@ def looks(monkeypatch, shown_by: set[str]):
     """The light model's look: every photo shows its own line; the UNSHOWN line only by a photo in `shown_by`."""
     asked = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         asked.append(Path(path).name)
         ok = UNSHOWN not in str(query) or Path(path).name in shown_by
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
@@ -144,7 +144,7 @@ def test_a_fruitless_search_leaves_a_look_for_every_later_photo_beat(tmp_path, m
     plan = pool[:9]
     wrong = "Wexmor plandish trevolk quaster."
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         if UNSHOWN in str(query):
             ok = False
         elif wrong in str(query):

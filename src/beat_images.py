@@ -80,6 +80,13 @@ class PictureVerdict(BaseModel):
                                     f"{REASON_WORDS} words.")
 
 
+class DetailVerdict(PictureVerdict):
+    """What the look at a detail crop answers beside the usual (rc98, picture_coverage.crop_question)."""
+    something_to_see: bool = True
+    line: str = Field("fits", json_schema_extra={"enum": ["fits", "neutral", "against"]})
+    cut_off: bool = False
+
+
 PICTURE_SYSTEM = ("You judge whether a photograph shows the subject a documentary beat was looking for. Judge the picture "
                   "itself, not its title. A reconstruction, model, diagram, excavation or museum display of the subject "
                   "counts; an unrelated place or building, a modern street, people posing, signage or a souvenir does not. "
@@ -146,7 +153,8 @@ def _text_fields(verdict: "PictureVerdict") -> Dict[str, Any]:
 
 
 @llm_task("picture_check")   # the run's call log and timings name these calls (they were "other")
-def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None, own: str = "") -> dict[str, Any]:
+def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None, own: str = "",
+                 schema: type[PictureVerdict] = PictureVerdict) -> dict[str, Any]:
     """One look at the pixels: {"checked", "shows", "burned_in_text", "reason", "text_reason", "text_edge",
     "text_box", "edge_object", "object_edge", "object_box"}, the picture sent at `size` px on its long side. A
     check that fails is asked once more (not when the billed key has already been tried twice: the same wait
@@ -157,7 +165,8 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     saying why, and is never cached (without_burned_in_text, line_fit). `ask` replaces the question put with the
     picture (the line check before the render asks about a narration line, not a search). `own`
     (own_lettering.own): the picture is of an object that is itself the subject and has lettering of its own; the
-    question says so, and an answer that names nothing but that lettering finds no text ("own_text" keeps it)."""
+    question says so, and an answer that names nothing but that lettering finds no text ("own_text" keeps it).
+    `schema`: a PictureVerdict with more fields to answer in the same look; they are returned under their names."""
     from . import own_lettering
     if not config.PICTURE_VISION_CHECK:
         return {"checked": False, "shows": True, "burned_in_text": False, "reason": "not checked"}
@@ -171,18 +180,18 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     for attempt in (1, 2):
         try:
             if free_llm.claude_engine():
-                answer = structured_call(PICTURE_SYSTEM, content, PictureVerdict, effort="low", max_tokens=400,
+                answer = structured_call(PICTURE_SYSTEM, content, schema, effort="low", max_tokens=400,
                                          models=config.LIGHT_TASK_MODELS)
             else:
                 try:
                     with free_llm.claude_behind():   # Claude takes the look below when Gemini fails
-                        answer = free_llm.structured(PICTURE_SYSTEM, content, PictureVerdict, role="checker",
+                        answer = free_llm.structured(PICTURE_SYSTEM, content, schema, role="checker",
                                                      task_class="light", thinking="low",
                                                      request_timeout=PICTURE_LOOK_TIMEOUT)
                 except free_llm.LLMError as err:
                     if free_llm.claude_fallback_ready():
                         log.warning("Gemini picture check failed (%s); using Claude fallback.", err)
-                        answer = structured_call(PICTURE_SYSTEM, content, PictureVerdict, effort="low", max_tokens=400,
+                        answer = structured_call(PICTURE_SYSTEM, content, schema, effort="low", max_tokens=400,
                                                  models=config.LIGHT_TASK_MODELS)
                     else:
                         raise
@@ -212,6 +221,9 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     return {"checked": True, "shows": bool(verdict.shows_subject), "burned_in_text": bool(verdict.burned_in_text),
             # whole (the card folds it), less a model's stray working notes (verdict_reason)
             "reason": verdict_reason(verdict.reason), **_text_fields(verdict),
+            # one the model left out is None, never its default: it was not answered
+            **{k: getattr(verdict, k) if k in verdict.model_fields_set else None for k in schema.model_fields
+               if k not in PictureVerdict.model_fields},
             **({"invalid": problem} if problem else {}), **({"own_text": mine} if mine else {})}
 
 

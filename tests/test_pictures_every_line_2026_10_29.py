@@ -293,7 +293,7 @@ def fit(tmp_path, monkeypatch):
     scene_planner._folder_credits.cache_clear()
     looks = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         name = Path(path).name
         looks.append((name, query))
         shows = (name == "shaft.jpg" and "shafts" in query)

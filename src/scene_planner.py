@@ -2973,7 +2973,7 @@ def no_picture_issues(fit: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
                "graphic": "one of our graphics is shown", "related": "a related photo of what it names is shown",
                "detail_crop": "a detail of one of the topic's photos is shown", "archive_film": "a film clip is shown",
                "map": "the locator map is shown", "generated_art": "a labelled reconstruction is shown",
-               "stand_in": STAND_IN_NOTE}.get(
+               "stand_in": STAND_IN_NOTE, "shared": "the shots before and after it are held over it"}.get(
             u.get("fallback"), "its planned photo stayed")
         rows.append({"type": "picture_line", "card": "Pictures", "severity": "info", "beat": u.get("beat"),
                      "line": line, "issue": f"{NO_PICTURE_ISSUE}{line} (beat {u.get('beat', '?')}: {how})"})
@@ -2997,6 +2997,7 @@ def fit_note(report: Dict[str, Any]) -> str:
                         f"({u.get('filled_by', 'a photo')})")
             continue
         how = {"held": "the previous shot is repeated, reframed", "held_over": "the previous shot is held over it",
+               "shared": "the shots before and after it are held over it",
                "graphic": "one of our graphics is shown instead",
                "related": f"a related photo of what it names is shown instead ({u.get('related', 'a photo')})",
                "detail_crop": f"a detail of one of the topic's photos is shown instead ({u.get('filled_by', 'a crop')})",
@@ -3015,6 +3016,8 @@ def fit_findings(report: Dict[str, Any]) -> List[str]:
     def how(u):
         if u.get("fallback") in ("held", "held_over"):
             return "previous shot held"
+        if u.get("fallback") == "shared":
+            return "the shots beside it held"
         if u.get("fallback") == "related":
             return f"related photo {u.get('related', '')} shown"
         if u.get("fallback") == "generated_art":
@@ -3750,7 +3753,8 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
 def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], fit: dict[str, Any],
                    pool: list[Path], reserve: list[Path] | None, subject: str, topic: dict[str, Any] | None = None,
                    work_dir: Path | None = None, judged: dict[str, Any] | None = None,
-                   line_beat: dict[Path, int] | None = None, cancel=None) -> tuple[list[Path], dict[str, Any]]:
+                   line_beat: dict[Path, int] | None = None, cancel=None, crops: bool = True
+                   ) -> tuple[list[Path], dict[str, Any]]:
     """A Reel's last fallbacks for a photo the plan shows twice (rc93): the plan gate (reel_photo_coverage) ends the
     run on one ("a photo shown again: beat 3 repeats beat 1", production) although the topic has unused photos. For
     each beat the gate names, where its own line has no picture judged right (else the beat it repeats), never the
@@ -3765,6 +3769,7 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
     2. another region of an approved photo, only when its look passes it (_cascade_fill, `proven`; LAST_CROP_LOOKS
        looks beyond the run's cap: a lost run costs more); for a named subject only of a general view (_stand_in's
        own rules decide which photos are one), never of a detail or a named feature, and declared as a stand-in.
+       Not with `crops` off (rc98: first the photos beside it are asked for the time, src/fewer_shots.py).
 
     Every filler here passed a look: a topic photo its photo review, a region its crop look. A film clip, map or
     graphic is never added: fit_to_lines has tried those, by its own rules for the round (rc93 review: one the
@@ -3887,6 +3892,8 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         alike = any(r["beat"] == k + 1 for r in gate.get("crop_repeats") or [])
         for step in (("recut",) if fit.get("stopped") == "off" else ("recut", "stand_in", "crop") if alike
                      else ("stand_in", "crop")):
+            if step == "crop" and not crops:
+                continue
             got = filled(step, k, visual)
             if got is None:
                 continue

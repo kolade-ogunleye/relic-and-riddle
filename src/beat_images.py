@@ -543,6 +543,26 @@ GATE_SEARCH_FILE = "gate_search.json"   # beside the found photos: {line: {"at":
 GATE_SEARCH_SECONDS = 24 * 3600
 
 
+def _gate_searches(work_dir: Path) -> dict[str, dict[str, Any]]:
+    """The lines a refused plan was searched for within the day (GATE_SEARCH_FILE)."""
+    import json
+    import time
+    now = time.time()
+    try:
+        record = json.loads((Path(work_dir) / GATE_SEARCH_FILE).read_text(encoding="utf-8"))
+        return {k: v for k, v in record.items() if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
+                and 0 <= now - v["at"] < GATE_SEARCH_SECONDS}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def gate_search_due(beats: list[dict[str, Any]], gap_beats: list[int], work_dir: Path) -> bool:
+    """Whether source_gaps_once would ask for any of these beats' lines."""
+    known = _gate_searches(work_dir)
+    return any(" ".join(str(beats[b - 1].get("text") or "").split()) not in known for b in gap_beats
+               if 0 < b <= len(beats))
+
+
 def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: dict[str, Any], work_dir: Path,
                      seen: set, notes: str = "") -> tuple[list[Path], list[dict[str, Any]]]:
     """source_gaps for the lines a refused plan has no picture for (rc93), each line searched at most once a day: a
@@ -550,17 +570,10 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
     without asking again, less those the topic has as its own since (_held, as a fresh find is compared). Beats saying
     the same words are one line: its finds are filed under the first of them. A search that found nothing because it
     could not run to its end is not remembered. Never raises."""
-    import json
     import time
 
     from .atomic_files import write_json
-    record_file, now = Path(work_dir) / GATE_SEARCH_FILE, time.time()
-    try:
-        record = json.loads(record_file.read_text(encoding="utf-8"))
-        record = {k: v for k, v in record.items() if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
-                  and 0 <= now - v["at"] < GATE_SEARCH_SECONDS}
-    except (OSError, ValueError, AttributeError):
-        record = {}
+    record_file, now, record = Path(work_dir) / GATE_SEARCH_FILE, time.time(), _gate_searches(work_dir)
     first_of: dict[str, int] = {}
     for b in gap_beats:
         if 0 < b <= len(beats):

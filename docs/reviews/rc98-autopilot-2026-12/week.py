@@ -67,7 +67,7 @@ class Week:
     on the days you are `away`, each takes the next free day at 11:00 and goes out then; `at`: {hours since Monday 0:00: what happens then (a call with the week)}; `minutes`: a run's length."""
 
     def __init__(self, work, put, outcome=lambda topic, day, sim: "", ready=12, at=None, minutes=40, late=False,
-                 days=7, off=(), failure_usd=1.0, away=(), stock=0):
+                 days=7, off=(), failure_usd=1.0, away=(), stock=0, voiced=False):
         import main
         from src import autopilot, cadence, config, control, db as dbs, notifications, recovery, standstill, today
         from src import topic_intake
@@ -96,6 +96,7 @@ class Week:
         Clock.at = START
         self.outcome, self.at, self.minutes, self.late, self.days = outcome, dict(at or {}), minutes, late, days
         self.off, self.failure_usd, self.away, self.out = tuple(off), failure_usd, set(away), []
+        self.voiced, self.voices = voiced, []   # a run that failed had its voice; the runs a voice was bought for
         self.label = "v98"
         put(__import__("src.release_info", fromlist=["x"]), "release_label", lambda *a: self.label)
         bank = [{"id": f"t{i:02d}", "title": f"Topic {i:02d}", "hook": "Why?", "location": {}, "sources": [],
@@ -164,6 +165,8 @@ class Week:
         put(__import__("src.env_sync", fromlist=["x"]), "sync_on_start", lambda *a: "")   # it writes a .env
         put(control, "startup_dashboard_card", lambda *a, **k: ("", []))
         put(__import__("src.resume_points", fromlist=["x"]), "worth_resuming", lambda *a: self.late)
+        put(autopilot, "_disk_short", lambda: False)   # not this computer's
+        put(recovery, "_voiced", lambda *a: self.voiced)
         put(__import__("apscheduler.schedulers.blocking", fromlist=["x"]), "BlockingScheduler", Scheduler)
         self.boot()
 
@@ -203,13 +206,16 @@ class Week:
             run_id = f"run_{tid}_{int(now.timestamp())}"
             self.db.create_run(run_id, tid)
         self.db.record_topic_status(tid, "in_production", run_id=run_id)
+        self.db.set_setting("run_started:" + run_id, now.isoformat())   # as main.claim_run
         day = (now - START).days
         failure = self.outcome(tid, day, self)
         Clock.at = now + timedelta(minutes=20 if failure else self.minutes)
         self.runs.append((now, tid, "failed" if failure else "made", "resume" if resume else "version" if
                           "--regenerate-from" in extra else "new"))
-        self.db.record_media_usage("elevenlabs", "a voice", self.failure_usd if failure else 1.65, run_id=run_id,
-                                   units=2215)
+        if not (resume and self.voiced):   # else it goes on with the voice it has
+            self.voices.append(run_id)
+            self.db.record_media_usage("elevenlabs", "a voice", self.failure_usd if failure else 1.65, run_id=run_id,
+                                       units=2215)
         if not failure:
             self.db.update_run(run_id, "pending_approval", error="")
             self.db.record_approval(run_id, tid)
@@ -360,6 +366,13 @@ def one_in_three(topic, day, sim):
     return f"Script rejected by guardrail: {FAULTS[int(topic[1:]) % 12]}" if len(sim.runs) % 3 == 1 else ""
 
 
+def no_picture(topic, day, sim):
+    """One topic's line has no picture after its voice was made, until its set has changed."""
+    from src.visual_engine import MissingAssetsError
+    return MissingAssetsError("Reel photo coverage: a photo shown again: beat 10 repeats beat 9") if (
+        topic == "t00" and topic not in sim.sets) else ""
+
+
 def scenarios():
     def fill(sim):
         sim.pool = {"t03", "t04", "t05", "t06"}
@@ -376,6 +389,8 @@ def scenarios():
         "no topic is ready until Wednesday 14:00": {"ready": 0, "at": {62: fill}},
         "the voice service cannot be reached on Monday 07:00 to 09:00": {"outcome": no_line(7, 9)},
         "three topics have too few facts": {"outcome": starved},
+        "pictures missing after the voice; more arrive on Wednesday 12:00": {
+            "outcome": no_picture, "voiced": True, "at": {60: lambda s: s.sets.update(t00="more")}},
         "a service is out for 21 days": {"outcome": outage(0, 24 * 21), "days": 21},
         "a stock of 3, one run in three fails": {"outcome": one_in_three, "stock": 3},
         "a stock of 3, and for 14 days nobody decides": {"stock": 3, "days": 14, "away": range(14)},

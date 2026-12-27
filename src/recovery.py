@@ -2,7 +2,7 @@
 
   provider   out, over its quota, or Wikimedia: again after 1 h, 6 h, then once a day; a run that kept its work goes on
   pictures   too few: back in the queue, where the gate holds it until it has more; enough, but not for its story: when
-             the set has changed, or after a release
+             the set has changed, or after a release. A run that has its voice goes on itself, with its script and voice
   facts      looked up again after a week, twice at most
   crash      once more the next day, then after a release
   script     a script or a gate that refused, or anything unknown: once more the next day; the same failure again, or a
@@ -21,6 +21,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+SHORT_FOR_A_LINE = "short-for-a-line:"   # + topic id: a line no picture could be had for; more are looked for at night
+LINE_AGAIN = timedelta(days=7)           # the next search of a set that left its run waiting
 
 PREFIX = "retry:"   # + topic id: {"run", "at", "cause", "sig", "n", "total", "state", "due", "tried", "set", "version"}
 RELEASE = "release-since"   # {"label", "at"}: the version that runs, and since when this database has known it
@@ -187,6 +190,9 @@ def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | 
                            "tried": list(before.get("tried") or [])}
     if source := db.get_setting("version-of:" + run_id):   # main.VERSION_OF_PREFIX: you asked for this new version
         row["version"] = source
+    if cause == PICTURES and _voiced(run_id, run):
+        row["resume"] = True
+        db.set_setting(SHORT_FOR_A_LINE + tid, str(run.get("error"))[:200])   # more are looked for from tonight on
     since, failed = release_at(db), _at(run.get("updated_at"))
     old = bool(since and failed and failed < since)   # it failed before the version that runs now
     if cause == PROVIDER:
@@ -197,7 +203,7 @@ def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | 
         row["due"] = (now + FACTS_AGAIN).isoformat()
         if n > FACTS_MOST:
             row["state"] = OVER
-    elif cause == PICTURES and n <= PICTURES_MOST and not _ready(tid):
+    elif cause == PICTURES and n <= PICTURES_MOST and not row.get("resume") and not _ready(tid):
         row.update(state=BACK, due=tomorrow(now).isoformat())
         _put_back(db, tid, run_id)
     elif not old and (cause == CRASH and n == 1 or cause == SCRIPT and (
@@ -213,6 +219,13 @@ def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | 
     _keep(db, tid, row)
     log.info("Topic %s after %s: %s, %s %s.", tid, run_id, cause, row["state"], row["due"])
     return row
+
+
+def _voiced(run_id: str, run: dict[str, Any]) -> bool:
+    """Whether the run has its script and its voice: only its pictures are missing."""
+    from . import config
+    from .resume_points import reached
+    return {"script", "voiceover"} <= set(reached(config.OUTPUT_DIR / run_id, run))
 
 
 def _ready(topic_id: str) -> bool:
@@ -269,7 +282,7 @@ def due_again(db: Any, now: datetime | None = None) -> list[str]:
     now, out = now or datetime.now(UTC), []
     day = tomorrow(now).date().isoformat()
     for tid, row in sorted(records(db).items(), key=lambda x: str(x[1].get("at"))):
-        if row.get("version") or db.outage_hold(tid) == row["run"]:
+        if row.get("version") or row.get("resume") or db.outage_hold(tid) == row["run"]:
             continue
         due, parked = is_due(db, tid, row, now), row["state"] == PARKED
         if not due or (parked and db.get_setting(RELEASE_DAY) == day):
@@ -291,7 +304,7 @@ def is_due(db: Any, topic_id: str, row: dict[str, Any], now: datetime) -> bool:
     if row["state"] != PARKED:
         return False
     label = release_seen(db, now)
-    if label and label not in row["tried"]:
+    if label and label not in row["tried"] and (not row.get("resume") or _ready(topic_id)):
         return True
     return bool(row.get("set")) and _set_of(topic_id) not in ("", row["set"]) and _ready(topic_id)
 
@@ -301,8 +314,10 @@ def direct(db: Any, now: datetime) -> dict[str, Any] | None:
     again. {"topic", "resume"} or {"topic", "version"}. Only while that run stands as it failed, and nothing of its
     topic is in your hands: never one you cancelled, nor beside an open review."""
     for tid, row in sorted(records(db).items(), key=lambda x: str(x[1].get("at"))):
-        held = db.outage_hold(tid) == row["run"]
+        held = bool(row.get("resume")) or db.outage_hold(tid) == row["run"]
         if not (held or row.get("version")) or not is_due(db, tid, row, now) or not _stands(db, tid, row["run"]):
+            continue
+        if (db.get_topic_by_id(tid) or {}).get("hold"):   # an editorial hold: nothing of the topic goes on by itself
             continue
         return {"topic": tid, **({"resume": row["run"]} if held else {"version": row["version"]})}
     return None
@@ -346,7 +361,8 @@ def words(db: Any, topic_id: str, row: dict[str, Any] | None = None) -> str:
     from .local_time import show
     row = row or record(db, topic_id)
     state, due = row.get("state"), _at(row.get("due"))
-    if row.get("version") or db.outage_hold(topic_id) == row.get("run", ""):   # only a start by itself goes on with it
+    # only a start by itself goes on with these
+    if row.get("version") or row.get("resume") or db.outage_hold(topic_id) == row.get("run", ""):
         from .autopilot import uncapped
         if uncapped():
             return ""

@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "docs" / "reviews" / "rc98-autopilot-2026-12"))
 import week
 
-ORDER, OUT, KEPT, BUG_ALL, BUG_WORDS, BUG_TWO, EMPTY, NO_LINE, STARVED, LONG_OUT, STOCK, IDLE, RESTART = (
+ORDER, OUT, KEPT, BUG_ALL, BUG_WORDS, BUG_TWO, EMPTY, NO_LINE, STARVED, NO_PICTURE, LONG_OUT, STOCK, IDLE, RESTART = (
     week.scenarios())
 
 
@@ -71,6 +71,15 @@ def test_a_run_that_kept_its_script_goes_on_instead_of_being_made_twice(play):
     assert "resume" in hows
     news = [t for _, t, _, how in sim.runs if how == "new"]
     assert len(news) == len(set(news))   # no topic was begun a second time
+
+
+def test_a_run_whose_pictures_were_missing_goes_on_when_they_arrive_with_the_same_voice(play):
+    sim = play(NO_PICTURE)
+    mine = [(f"{at:%a}", how, made) for at, t, made, how in sim.runs if t == "t00"]
+    assert mine == [("Mon", "new", "failed"), (mine[1][0], "resume", "made")] and mine[1][0] in ("Wed", "Thu")
+    assert len({t for _, t, _, how in sim.runs if how == "new"}) == sum(how == "new" for *_, how in sim.runs)
+    assert len(sim.voices) == len(set(sim.voices)) == len(sim.runs) - 1    # none for the one that goes on
+    assert sim.days_with()[:2] == [1, 1] and sim.rings() == []
 
 
 def test_a_topic_that_becomes_ready_by_day_is_made_that_day(play):

@@ -19,10 +19,11 @@ SCRIPT = ("RuntimeError: Script rejected by guardrail: REJECTED by fact checker:
 @pytest.fixture
 def world(db, monkeypatch):
     db.set_setting(autopilot.LIVE, "1")
-    state = {"label": "v98", "set": "one", "ready": True}
+    state = {"label": "v98", "set": "one", "ready": True, "voiced": False}
     monkeypatch.setattr("src.release_info.release_label", lambda *a: state["label"])
     monkeypatch.setattr(recovery, "_set_of", lambda tid: state["set"])
     monkeypatch.setattr(recovery, "_ready", lambda tid: state["ready"])
+    monkeypatch.setattr(recovery, "_voiced", lambda run_id, run: state["voiced"])
     recovery.release_seen(db, NOW - timedelta(days=60))
     return state
 
@@ -305,3 +306,99 @@ def test_the_page_and_its_switch(db, world):
     assert {"v2.self", "v2.selfset", "v2.selfgo"} <= set(SCREENS)
     assert any(b["callback_data"] == "v2.self:" for row in handler("cstat", "")[1] for b in row)
     assert "Works by itself: 0 of 3 runs today" in handler("cstat", "")[0]
+
+
+# ------------------------------------------------------------------ pictures missing after the voice
+@pytest.mark.parametrize("error, ready", [(COVERAGE, True), (SHORT, False)])
+def test_a_run_with_its_voice_goes_on_itself_when_its_pictures_have_changed(db, world, error, ready):
+    """The run is not made a second time: neither the script nor the voice is paid for again."""
+    world.update(voiced=True, ready=ready)
+    run = fail(db, error)
+    row = recovery.note(db, run, NOW)
+    assert row["state"] == recovery.PARKED and status(db) == "failed"      # not in the queue: nothing makes it anew
+    assert recovery.direct(db, NOW) is None and recovery.due_again(db, NOW + timedelta(days=9)) == []
+    world.update(set="two", ready=False)
+    assert recovery.direct(db, NOW) is None                                # changed, but still too few
+    world["ready"] = True
+    assert recovery.due_again(db, NOW) == [] and recovery.direct(db, NOW) == {"topic": "01_topic", "resume": run}
+    db.update_run(run, "producing")
+    assert recovery.direct(db, NOW) is None                                # it goes on
+    db.update_run(run, "pending_approval")
+    recovery.sweep(db, NOW)
+    assert recovery.record(db, "01_topic") == {}
+
+
+def test_after_a_release_it_goes_on_too_and_after_three_failures_it_is_yours(db, world):
+    world["voiced"] = True
+    run = fail(db, COVERAGE)
+    for n, label in enumerate(("v98", "v99", "v100")):
+        world["label"] = label
+        at = NOW + timedelta(days=n)
+        if n:
+            assert recovery.direct(db, at) == {"topic": "01_topic", "resume": run}
+        fail(db, COVERAGE, at=at, run=run)
+        recovery.note(db, run, at)
+    world.update(label="v101", set="three")
+    assert recovery.record(db, "01_topic")["state"] == recovery.OVER and recovery.direct(db, NOW) is None
+
+
+def test_it_waits_on_after_a_release_while_its_pictures_are_too_few(db, world):
+    world.update(voiced=True, ready=False)
+    recovery.note(db, fail(db, SHORT), NOW)
+    world["label"] = "v99"
+    assert recovery.direct(db, NOW) is None
+
+
+def test_its_pictures_are_looked_for_tonight_and_again_after_a_week(db, world, monkeypatch):
+    import main
+    from src import asset_pipeline as ap
+    asked = []
+    monkeypatch.setattr(ap, "want_more", lambda tid, *a: True)
+    monkeypatch.setattr(ap, "ensure_pool", lambda t, **k: asked.append(t["id"]))
+    world["voiced"] = True
+    recovery.note(db, fail(db, COVERAGE), NOW)
+    assert [main.look_for_a_line(db) for _ in range(2)] == ["01_topic", ""]
+    key = recovery.SHORT_FOR_A_LINE + "01_topic"
+    assert timedelta(days=6) < recovery._at(db.get_setting(key)) - datetime.now(UTC) <= timedelta(days=7)
+    db.set_setting(key, (datetime.now(UTC) - timedelta(hours=1)).isoformat())
+    assert main.look_for_a_line(db) == "01_topic" and len(asked) == 2
+    db.set_setting(recovery.PREFIX + "01_topic", "")                       # it went on: no third search
+    db.set_setting(key, (datetime.now(UTC) - timedelta(hours=1)).isoformat())
+    assert main.look_for_a_line(db) == "01_topic" and db.get_setting(key) == ""
+    recovery._keep(db, "01_topic", {"run": "r", "resume": True, "state": recovery.OVER, "cause": recovery.PICTURES})
+    db.set_setting(key, "a line")
+    assert main.look_for_a_line(db) == "" and db.get_setting(key) == "" and len(asked) == 3   # set aside: no more
+
+
+def test_an_editorial_hold_stops_a_run_that_would_go_on(db, world, monkeypatch):
+    world["voiced"] = True
+    run = fail(db, COVERAGE)
+    recovery.note(db, run, NOW)
+    world["set"] = "two"
+    assert recovery.direct(db, NOW) == {"topic": "01_topic", "resume": run}
+    real = db.get_topic_by_id
+    monkeypatch.setattr(db, "get_topic_by_id", lambda tid: {**real(tid), "hold": "the sources are in doubt"})
+    assert recovery.direct(db, NOW) is None
+
+
+def test_a_run_goes_on_only_with_room_on_the_disk(db, world, monkeypatch):
+    monkeypatch.setattr(recovery, "direct", lambda *a: {"topic": "01_topic", "resume": "r1"})
+    monkeypatch.setattr("src.today.due_time", lambda *a: NOW - timedelta(hours=5))
+    monkeypatch.setattr(autopilot, "money", lambda *a: "")
+    monkeypatch.setattr(autopilot, "_disk_short", lambda: True)
+    assert autopilot.next_start(db, NOW, lambda: None) == (None, "the disk is nearly full")
+    monkeypatch.setattr(autopilot, "_disk_short", lambda: False)
+    assert autopilot.next_start(db, NOW, lambda: None)[0] == {"what": "resume", "topic": "01_topic", "resume": "r1"}
+
+
+def test_voiced_is_what_the_run_s_own_records_say(tmp_path, monkeypatch):
+    from src import config
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    run = tmp_path / "r1"
+    run.mkdir()
+    assert not recovery._voiced("r1", {})
+    (run / "checkpoints.json").write_text('{"script": {}, "voice": {}}', encoding="utf-8")
+    (run / "verified_script.json").write_text("{}", encoding="utf-8")
+    assert not recovery._voiced("r1", {})
+    (run / "voiceover.wav").write_bytes(b"x")
+    assert recovery._voiced("r1", {})

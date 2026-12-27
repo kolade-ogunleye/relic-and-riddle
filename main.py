@@ -481,6 +481,38 @@ def _distinct_photos(media):
     return {picture_id(path) for path in media if not is_video(Path(path))}
 
 
+def look_for_a_line(db) -> str:
+    """The nightly pass, one topic a night (rc98): more pictures for one whose last video had a line without a picture
+    of its own (fewer_shots), or whose run waits for one with its voice (recovery): by the same search, limits and
+    review as any thin set. A run that still waits has its set looked for again after a week. Not while a video of it is
+    made or in your hands: its set stays as you see it. Returns the topic looked for, or ""."""
+    from src.asset_pipeline import ensure_pool, want_more
+    with db._conn() as conn:
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ? AND value <> '' ORDER BY rowid",
+                            (recovery.SHORT_FOR_A_LINE + "%",)).fetchall()
+    now = datetime.now(UTC)
+    for key, value in rows:
+        topic = db.get_topic_by_id(key[len(recovery.SHORT_FOR_A_LINE):])
+        if (later := recovery._at(value)) and later > now:
+            continue
+        if topic and topic["status"] not in ("queued", "failed", "published"):
+            continue
+        row = recovery.record(db, topic["id"]) if topic else {}
+        if row.get("state") == recovery.OVER:   # three failures: set aside, and yours
+            db.set_setting(key, "")
+            continue
+        waits = row.get("resume")
+        db.set_setting(key, (now + recovery.LINE_AGAIN).isoformat() if waits else "")
+        try:
+            if topic and want_more(topic["id"]):
+                log.info("More pictures are looked for: %s had a line without its own.", topic["id"])
+                ensure_pool(topic, refresh=True)
+                return topic["id"]
+        except Exception as e:  # noqa: BLE001 - one topic's failure never ends the nightly pass
+            log.warning("More pictures of %s could not be looked for: %s", topic["id"], e)
+    return ""
+
+
 def _reel_beats(payload, words, vo_dur, scene_media):
     """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept in
     one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
@@ -4174,12 +4206,20 @@ class PipelineCoordinator:
             best_pass.resume(run_dir)
             checkpoints = Checkpoints(run_dir)
             timer, t0 = StageTimer(run_dir), time.perf_counter()
-            script_inputs = {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
-                             "fact_sheet": file_inputs([fact_sheet_path(topic["id"])])}
+
+            def script_inputs(sheet: Path | None = None) -> dict[str, Any]:
+                """What the script is made from, as it is now: the writer builds a missing fact sheet, so a record made
+                from the state before it named no sheet, and every resume of a topic's first run wrote and voiced
+                its script again (rc98; dev, 26 December 2026)."""
+                return {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
+                        "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
             saved_script = run_dir / "verified_script.json"
             saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
-            too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
-                            and self._spoken_length_now(saved))
+            keeps = bool(saved.get("guardrail_passed")) and self._keeps_script(checkpoints, script_inputs, saved,
+                                                                               topic["id"])
+            # a take already made of it says how long it runs: no measurement does better
+            too_long_now = keeps and not self._take_fits(checkpoints, run_dir, saved, dry_run) and \
+                self._spoken_length_now(saved)
             kept_words = False  # a script carried over word for word: its voiceover carries over too
             from src import operator_copy
             operator_copy.carry(self.db, self._feedback().get("from_run") or getattr(self, "reuse_from", None), run_id)
@@ -4190,13 +4230,13 @@ class PipelineCoordinator:
                 payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                        initial_payload=saved, initial_notes=too_long_now)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
-            elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
+                checkpoints.complete("script", script_inputs(), [saved_script])
+            elif keeps:
                 payload = self._with_operator_copy(topic, run_id, saved)
                 log.info("Resuming with verified script inputs and intact metadata.")
                 if payload is not saved:
                     saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                    checkpoints.complete("script", script_inputs, [saved_script])
+                    checkpoints.complete("script", script_inputs(), [saved_script])
             else:
                 fb = self._feedback()
                 if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
@@ -4221,7 +4261,7 @@ class PipelineCoordinator:
                     else:
                         payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
+                checkpoints.complete("script", script_inputs(), [saved_script])
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
                 return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
@@ -4414,7 +4454,7 @@ class PipelineCoordinator:
                 payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                        initial_payload=payload, initial_notes=str(exc))
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
+            checkpoints.complete("script", script_inputs(), [saved_script])
 
         # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
         # concrete line no photo shows goes back to the writer once, while it is still only words.
@@ -4439,7 +4479,7 @@ class PipelineCoordinator:
         if checked is not payload:
             payload = checked
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
+            checkpoints.complete("script", script_inputs(), [saved_script])
         return payload
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
@@ -4514,6 +4554,35 @@ class PipelineCoordinator:
         self._photo_pool_gate(topic, run_id, extended)   # its added sentences add photo beats: checked before paying
         log.info("Script extended from %d to %d words after a %.1fs take; voicing it once more.", before, after, seconds)
         return extended, {"seconds": round(seconds, 2), "words_before": before, "words_after": after}
+
+    @staticmethod
+    def _keeps_script(checkpoints, script_inputs, saved: dict[str, Any], topic_id: str) -> bool:
+        """Whether a resumed run goes on with its script: its record holds; or, for a run from before rc98 whose own
+        script stage built the topic's first fact sheet, the record names none and the script's signed fact review is
+        current. Where a sheet was shipped the record alone decides: the review reads the sheet it names, not the one
+        this host uses today."""
+        if checkpoints.reusable("script", script_inputs()):
+            return True
+        from src.fact_evidence import current_fact_review
+        shipped = config.DATA_DIR / "fact_sheets" / f"{topic_id}.json"
+        return not shipped.is_file() and checkpoints.reusable("script", script_inputs(shipped)) and \
+            current_fact_review(saved)
+
+    def _take_fits(self, checkpoints, run_dir: Path, saved: dict[str, Any], dry_run: bool) -> bool:
+        """Whether this run has a take of exactly this script that it may use and that fits the length limits."""
+        from src.audio_engine import voiceover_file
+        from src.script_engine import duration_problem
+        take = voiceover_file(run_dir)
+        if not take.is_file():
+            return False
+        try:
+            voice = json.loads((run_dir / "voice.json").read_text(encoding="utf-8"))
+            made_for = self.voice_inputs(saved.get("narration_script") or "", dry_run)
+            return self.voice_reusable(checkpoints, made_for, voice, dry_run) and not duration_problem(
+                self.audio_engine.get_duration(take))
+        except Exception as e:  # noqa: BLE001 - a take that cannot be judged keeps nothing: it is measured as before
+            log.debug("The saved take was not judged: %s", e)
+            return False
 
     def _spoken_length_now(self, saved: Dict[str, Any]) -> str:
         """Why a saved script would run too long or short when spoken at the voice's current measured pace,
@@ -5473,6 +5542,28 @@ class PipelineCoordinator:
             log.warning("A still over the hold limit could not be repaired (%s); the plan is kept.", e)
             return (*same, [{"beat": None, "seconds": None, "reason": f"the repair itself failed ({e})"}])
 
+    COMMONS_REST_MOST = 12 * 60     # s a run waits for Commons' search before it is refused for pictures
+    ROOM_TO_RENDER = 45 * 60        # s before its deadline a run must have left after that wait
+
+    def _wait_out_commons(self, run_id: str, title: str) -> bool:
+        """Waits until Commons' search may be asked again (rc98: a run with its voice was refused for a picture 28 s
+        before the rest ended). Only for the short rest of a search that was too busy (commons.search_rest_seconds):
+        never while a host that answered 429 is held, nor where the rest or the run's deadline leaves no room. A
+        cancel and the deadline are met within seconds. Returns whether it waited."""
+        from src import commons
+        rest = commons.search_rest_seconds()
+        left = config.RUN_DEADLINE_MINUTES * 60 - (worker_deadline.production_seconds(run_id) or 0)
+        if not 0 < rest <= self.COMMONS_REST_MOST or commons.wikimedia_held() or left < rest + self.ROOM_TO_RENDER:
+            return False
+        log.info("Commons' search rests for another %d s; waiting before this run is refused for a picture.", rest)
+        self._progress_note(run_id, title, 3, f"Waiting {rest // 60 + 1} min for the picture search")
+        ends = time.monotonic() + rest
+        while (more := ends - time.monotonic()) > 0:
+            self._check_cancel(run_id)
+            time.sleep(min(5.0, more))
+        self._check_cancel(run_id)
+        return True
+
     def _gap_pictures(self, beats, gaps, topic, run_dir, beat_credits, where, origin, notes, once=False):
         """(credits, the re-plan's feedback) of the photos a search finds for the beats `gaps` (the video's numbers):
         prepared stills, each filed under the first of the narration's beats its own carried. ([], "") when none.
@@ -5490,8 +5581,39 @@ class PipelineCoordinator:
         return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
                        + ": use them where they show what is said.")
 
+    def _fewer_shots(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words):
+        """The plan after fewer_shots.recut (rc98): a Reel line whose photo is still shown twice, or held past the
+        limit, when every fallback is spent gives its words to the photos beside it, so the plan gate does not end a
+        run whose script and voice are paid for. Unchanged where that is not possible. Never raises, except a cancel."""
+        same = (beats, scenes, durations, fit_report, held, where)
+        try:
+            from src import fewer_shots
+            from src.config import OUTPUT_DIR
+            from src.scene_planner import crop_repeats, reel_photo_coverage
+            title, folder = topic.get("title", run_id), OUTPUT_DIR / run_id
+            check, keep_looks = self._line_check(run_id, topic, fit_report)
+            try:
+                made = fewer_shots.recut(
+                    beats, scenes, durations, words, {b - 1 for b in fit_report.get("fits") or []},
+                    lambda b, s, d: reel_photo_coverage(s, d, crop_repeats(b, s, title, folder)), check)
+            finally:
+                keep_looks()
+            if made is None:
+                return same
+            beats, scenes, durations, went, rows = made
+            fit_report = fewer_shots.shared_report(fit_report, went, beats, scenes, rows)
+            held = {**held, "merged": sorted({went[b - 1] + 1 for b in held.get("merged") or [] if 0 < b <= len(went)}),
+                    "repeats": [], "shared": rows}
+            self.db.set_setting(recovery.SHORT_FOR_A_LINE + topic["id"], str(rows[0]["line"])[:200])
+            return beats, scenes, durations, fit_report, held, [went[w] for w in where]
+        except JobCancelled:
+            raise
+        except Exception as e:  # a repair, never a new way for a run to fail
+            log.warning("A line could not be given to the shots beside it (%s); the plan is kept.", e)
+            return same
+
     def _settle_repeats(self, run_id, topic, beats, scenes, durations, fit_report, held, where, pool, judged=None,
-                        line_beat=None):
+                        line_beat=None, words=None):
         """_hold_short_pool's result after scene_planner.settle_repeats: a Reel photo still shown twice, which the plan
         gate would end the run on, gets its last fallbacks (rc93). Never raises, except a cancel: the plan stays as it
         was on a failure."""
@@ -5503,16 +5625,27 @@ class PipelineCoordinator:
             found = {p: where[b - 1] + 1 for p, b in (line_beat or {}).items()
                      if isinstance(b, int) and 0 < b <= len(where)}
             reserve = [Path(p) for p in getattr(self, "_fit_reserve", None) or []]
-            shown, fit = settle_repeats(
-                beats, scenes, durations, fit_report, pool, reserve, topic.get("title", run_id), topic=topic,
-                work_dir=OUTPUT_DIR / run_id, judged=judged, line_beat=found,
-                cancel=lambda: self._check_cancel(run_id))
-            if fit is fit_report:
-                return same
-            again = reel_photo_coverage(shown, durations)["repeats"]   # as the gate counts: a crop repeats nothing
-            held = {**held, "distinct": len({picture_id(p) for p in shown if not is_video(Path(p))}),
-                    "repeats": [{**r, "picture": Path(shown[r["beat"] - 1]).name} for r in again]}
-            return beats, shown, durations, fit, held, where
+            known = {"topic": topic, "work_dir": OUTPUT_DIR / run_id, "judged": judged,
+                     "cancel": lambda: self._check_cancel(run_id)}
+            title, least = topic.get("title", run_id), len(beats)
+            if words:   # rc98: before a detail nobody chose for the line, the photos beside it may have the time
+                shown, fit = settle_repeats(beats, scenes, durations, fit_report, pool, reserve, title,
+                                            line_beat=found, crops=False, **known)
+                made = self._fewer_shots(run_id, topic, beats, shown, durations, fit, held, where, words)
+                if len(made[0]) < least:
+                    beats, scenes, durations, fit_report, held, where = same = made
+            if len(beats) == least:
+                shown, fit = settle_repeats(beats, scenes, durations, fit_report, pool, reserve, title,
+                                            line_beat=found, **known)
+                if fit is fit_report:
+                    return same
+                scenes, fit_report = shown, fit
+            again = reel_photo_coverage(scenes, durations)["repeats"]   # as the gate counts: a crop repeats nothing
+            held = {**held, "distinct": len({picture_id(p) for p in scenes if not is_video(Path(p))}),
+                    "repeats": [{**r, "picture": Path(scenes[r["beat"] - 1]).name} for r in again]}
+            settled = (beats, scenes, durations, fit_report, held, where)
+            # a detail may have settled one of two beats: the other may now go to the photos beside it
+            return self._fewer_shots(run_id, topic, *settled, words) if words and len(beats) == least else settled
         except JobCancelled:
             raise
         except Exception as e:  # a repair, never a new way for a run to fail
@@ -5809,7 +5942,7 @@ class PipelineCoordinator:
             judged = picture_coverage.judged_pictures(repair_rounds)   # rc93: what the video checks said so far
 
             def settle(pool, credits, judged=judged):
-                return {"pool": pool, "judged": judged,
+                return {"pool": pool, "judged": judged, "words": words,
                         "line_beat": {Path(c["upscaled"]): c.get("beat") for c in credits if c.get("upscaled")}}
             withdrawn: list[Any] = []
             pending: list[dict[str, Any]] = []   # its record rows, written once the plan reaches the render
@@ -5970,10 +6103,18 @@ class PipelineCoordinator:
                     # goes into the next pass's plan. This pass renders nothing, so no render is added; nothing found:
                     # refused as before.
                     gate_searched = True
-                    gap_credits, said = self._gap_pictures(
-                        beats, refused_beats, topic, run_dir, beat_credits, where, origin,
-                        "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
-                        once=True)
+                    named = topic.get("title", run_id)
+                    # no wait where a finished video of an earlier pass goes on instead, or nothing would be asked
+                    waited = keeper.saved or not beat_images.gate_search_due(
+                        beats, refused_beats, run_dir / "beat_images") or self._wait_out_commons(run_id, named)
+                    while True:
+                        gap_credits, said = self._gap_pictures(
+                            beats, refused_beats, topic, run_dir, beat_credits, where, origin,
+                            "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
+                            once=True)
+                        # Commons may turn out too busy only now: waited for once in all, then the run is refused
+                        if gap_credits or waited or not (waited := self._wait_out_commons(run_id, named)):
+                            break
                     if gap_credits:
                         beat_credits += gap_credits
                         candidates += [Path(c["upscaled"]) for c in gap_credits]
@@ -12522,6 +12663,7 @@ def main(argv=None) -> int:
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
+                look_for_a_line(coordinator.db)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
                 ready = sum(s.ready for s in intake.values())

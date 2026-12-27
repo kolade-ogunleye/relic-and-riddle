@@ -104,3 +104,24 @@ def test_the_render_stage_asks_before_the_deck_is_drawn():
     source = inspect.getsource(main.PipelineCoordinator._render_approve_publish)
     assert source.index("self._fit_slides(") < source.index("self._verify_final_copy(payload, topic)") < source.index(
         "self._draw_carousel_for_review(")
+
+
+def test_a_span_too_wide_for_its_figure_line_is_left_to_the_body(tmp_path):
+    """Production, 27 December 2026: "750,000–1,000,000 PEOPLE" held a finished deck. A figure no size sets is not
+    drawn large; the body under it states the span whole. One that fits is still drawn."""
+    from PIL import Image
+
+    from src.multi_format import MultiFormatGenerator
+    from src.still_layout import Layout
+    ground = tmp_path / "ground.jpg"
+    Image.new("RGB", (1440, 1800), (96, 92, 88)).save(ground)
+    gen = MultiFormatGenerator()
+
+    def stat(body):
+        lay = Layout("carousel", (1440, 1800), (0, 0, 1440, 1800))
+        gen._render_colossal_stat(ground, {"heading": "POPULATION SCALE", "body": body}, 4, 1440, 1800, lay=lay)
+        return lay.meta
+    wide = stat("While debated, researchers estimate between 750,000 and 1,000,000 people lived here.")
+    assert "stat" not in wide and "does not fit" in wide["stat_figure"]["withheld"] and not wide["stat_figure"]["drawn"]
+    kept = stat("Between 7,000 and 10,000 people lived here.")
+    assert kept["stat"] and "withheld" not in kept["stat_figure"]

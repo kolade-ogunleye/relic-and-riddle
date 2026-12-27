@@ -2831,7 +2831,20 @@ class MultiFormatGenerator:
             return self._slide_text(im, lay_, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
                                     b_lines=3, h_spec=(84, 52), referent=referent,
                                     figure_floor=floor)   # its figure leads
-        return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
+        try:
+            return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
+        except TextFitError as e:
+            # rc99 (production, 27 December 2026: "750,000\u20131,000,000 PEOPLE" held a finished deck): a figure no
+            # permitted size sets on its line is not drawn large; the body under it states it whole. The stack is
+            # measured before anything is drawn, so the slide starts afresh
+            if not stat or e.text != stat:
+                raise
+            log.warning("Stat slide figure withheld: %s.", e)
+            if lay is not None:
+                lay.meta.pop("stat", None)
+                lay.meta["stat_figure"].update(drawn="", withheld=str(e))
+            stat = referent = ""
+            return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,
                        share: str = "", lay=None, tight: bool = False) -> Image.Image:

@@ -4533,8 +4533,8 @@ class ScriptEngine:
             return None
         size = {n: len(cards[n - 1]["body"]) for n in reasons}
         problems = [(f"{SLIDE_FIT_PROBLEM}slide {n}, body ({size[n]} characters): it does not fit its slide. Say it in "
-                     f"at most {min(SLIDE_FIT_BODY, size[n] * 2 // 3)} characters, one whole sentence, its main fact and that fact's hedge kept, the lesser ones left out. Keep its "
-                     "heading, and every other slide word for word.") for n in reasons]
+                     f"at most {min(SLIDE_FIT_BODY, size[n] * 2 // 3)} characters, one whole sentence, its main fact and "
+                     "that fact's hedge kept, the lesser ones left out. Keep its heading, and every other slide word for word.") for n in reasons]
         try:
             pkg = ScriptPackage.model_validate({k: payload.get(k) for k in ScriptPackage.model_fields})
         except ValidationError:

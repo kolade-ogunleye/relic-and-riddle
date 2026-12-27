@@ -147,6 +147,34 @@ def test_a_fact_is_marked_only_when_its_quotes_say_the_key_fact(statement, quote
     assert fact.get("key_fact") == marked and not dropped   # for the mark alone: no fact is dropped for it
 
 
+ORDER = {"title": "The Norland Crown", "key_facts": ["In 1747 the king of Osmark decreed a tax.",
+                                                     "Norland is not a land of Osmark."]}
+
+
+@pytest.mark.parametrize("statement, quote, key, marked", [
+    ("The king of Osmark decreed a tax.", "The king of Osmark decreed a tax in spring.", 1, True),
+    ("The king of Osmark decreed a tax.", "The king of Osmark never decreed a tax.", 1, False),
+    ("The king of Osmark decreed a tax.", "The king of Osmark didn\u2019t say he decreed a tax.", 1, False),
+    ("The king of Osmark never decreed a tax.", "The king of Osmark decreed a tax in spring.", 1, False),
+    ("The king of Osmark never decreed a tax.", "Nobody saw the king of Osmark when a tax was decreed.", 1, True),
+    ("Norland is not a land of Osmark.", "Norland is a land of Osmark.", 2, False),
+    ("Norland is a land of Osmark.", "Norland is not a land of Osmark.", 2, False),
+    ("Norland is not a land of Osmark.", "Norland is no land of Osmark.", 2, True),
+    ("It is not so that the king of Osmark never decreed a tax.", "The king of Osmark decreed a tax.", 1, False),
+    ("It is not so that the king of Osmark never decreed a tax.", "The king of Osmark never decreed a tax.", 1, False),
+    ("The king of Osmark decreed a tax.", "It is not so that the king of Osmark never decreed a tax.", 1, False),
+    ("The king of Osmark decreed a tax.", "The king of Osmark decreed not only a tax but a toll.", 1, True)])
+def test_a_denial_is_no_proof_of_what_it_denies(statement, quote, key, marked):
+    assert fe.states(statement, [quote], fe.key_facts(ORDER)[key - 1]) is marked
+
+
+def test_one_quote_that_says_the_same_is_enough_and_one_about_something_else_is_not():
+    fact, _ = fe.key_facts(ORDER)
+    says, denies = "The king of Osmark decreed a tax.", "The king of Osmark never decreed a tax."
+    assert fe.states(says, [denies, says], fact) and fe.states(denies, [says, denies], fact)
+    assert not fe.states(denies, [says, "The road was not paved."], fact)
+
+
 def test_the_end_of_a_big_number_and_a_century_are_no_words_of_a_key_fact():
     [fact] = fe.key_facts({"title": "X", "key_facts": ["It sheltered 20,000 people of Osmark in the 8th century."]})
     assert fact.words == {"shelte", "osmark"} and fact.names == {"osmark"}

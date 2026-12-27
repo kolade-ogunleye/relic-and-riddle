@@ -245,12 +245,24 @@ def bears_on(sentence: str, fact: KeyFact) -> set[str]:
     return found if found and n >= 2 and (found & fact.names or n >= 3) else set()
 
 
+_DENIES = re.compile(r"\b(?:not(?!\s+only\b)|never|no|nobody|neither|nor|none|without|cannot)\b|n['\u2019]t\b",
+                     re.IGNORECASE)
+
+
+def _denials(sentence: str) -> int:
+    """0 when the sentence denies nothing, 1 when it denies, 2 when it does so more than once (not read)."""
+    return min(2, len(_DENIES.findall(sentence)))
+
+
 def states(statement: str, quotes: Sequence[str], fact: KeyFact) -> bool:
     """Whether a statement may be named as this key fact: it bears on it, a quote it cites does too, and every word it
     shares with it is in those quotes. The record's own sentence, copied beside a quote about something else, is not it
-    (review: such a copy became one of the story's best facts)."""
+    (review: such a copy became one of the story's best facts). Words alone take "the king never decreed it" for "the
+    king decreed it": one of those quotes must deny when the statement does and only then; a double denial is not it."""
     shared = _asked_words(statement) & fact.words
-    return (bool(bears_on(statement, fact)) and any(bears_on(q, fact) for q in quotes)
+    denials = _denials(statement)
+    return (bool(bears_on(statement, fact)) and denials < 2
+            and any(bears_on(q, fact) and _denials(q) == denials for q in quotes)
             and shared <= {w for q in quotes for w in _asked_words(q)})
 
 

@@ -133,6 +133,6 @@ def test_a_map_no_plan_can_mend_costs_no_render_of_its_own(db, monkeypatch, tmp_
     monkeypatch.setattr(scene_planner, "withdrawals", lambda *a: [])
     db.create_run("r_sphinx", "01_topic")
     start(payload, tmp_path / "run", "r_sphinx")
-    assert len(renders) == (2 if photo_mended else 3)
+    assert len(renders) == 2   # rc98: a second pass that is no better, flagged where the first was, ends the repairs
     assert all(shown[1] == "graphic_map.beat2.mp4" for shown in looks)
     assert ("Repair stopped: beat 2 (graphic_map.mp4)" in (payload.get("scene_plan_note") or "")) is photo_mended

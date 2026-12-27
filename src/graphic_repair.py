@@ -196,6 +196,15 @@ def withdrawable(same: Sequence[Flag], candidates: Sequence[Path]) -> list[Flag]
             and fl.digest and about_graphic(fl)]
 
 
+def beyond_repair(found: Sequence[Flag], beats: set[int]) -> bool:
+    """True when every finding (`beats`: the beats with one) is a small one on our own drawing, or on a design card:
+    the narration keeps that drawing on its beat and it is never withdrawn for this, so another pass would show it
+    again (rc97)."""
+    from .card_composition import is_card
+    return bool(found) and beats == {fl.beat for fl in found} and all(
+        is_own_graphic(fl.source) and (fl.severity not in MAJOR or is_card(fl.source)) for fl in found)
+
+
 def without(media: Sequence[Path], gone: Iterable[Flag | dict[str, Any]]) -> list[Path]:
     """`media` without the withdrawn graphics (each Flag, or a row of the run's record): the clips with those bytes.
     A drawing made again with other bytes stays."""

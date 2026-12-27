@@ -2,6 +2,7 @@
 review, production's too; the slot posts that drawing. One that cannot be drawn never holds the review: its card says
 so."""
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -126,3 +127,20 @@ def test_a_run_stopped_while_drawing_draws_afresh_when_it_goes_on(make, db):
         conn.execute("DELETE FROM runs WHERE run_id = 'fu1'")
     run, payload, gen = make()
     assert len(gen.calls) == 2 and not carousel_lazy.load(run)["held"] and "carousel_review_note" not in payload
+
+
+def test_a_later_preview_answers_the_note(make, monkeypatch):
+    """rc98: the card went on saying "could not be drawn yet" beside the slides a Preview had drawn since. The payload
+    keeps the note (the review is bound to it); the card leaves it out."""
+    from src import review_card
+    real = carousel_lazy.draw
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(carousel_lazy, "draw", full)
+    run, payload, gen = make()
+    monkeypatch.setattr(carousel_lazy, "draw", real)
+    review = SimpleNamespace(payload=payload, run_dir=run, record={}, posted={})
+    assert any("could not be drawn yet" in n for n in review_card.notes(review))
+    assert not carousel_lazy.draw(run, payload, gen, _Look())["held"]
+    assert not any("could not be drawn yet" in n for n in review_card.notes(review))

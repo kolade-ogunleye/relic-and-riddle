@@ -576,7 +576,12 @@ def notes(r: Review) -> list[str]:
 
     p, flag = r.payload, voice_flag(r)
     out = [flag, plain_text(voice_change_line(p.get("voice_provider_review")))]
-    kept = [plain_text(p[k]) for k in NOTE_KEYS if p.get(k) and not (flag and k == "voice_note")]
+    from .carousel_lazy import load as slides
+
+    drawn = (slides(r.run_dir) if r.run_dir is not None else None) or {}
+    done = bool(drawn.get("slides")) and not drawn.get("held")   # a later Preview drew it: that note is answered
+    kept = [plain_text(p[k]) for k in NOTE_KEYS
+            if p.get(k) and not (flag and k == "voice_note") and not (done and k == "carousel_review_note")]
     out += [n for n in kept if SENSITIVE_CHIP in n] + [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])
     out += [

@@ -172,43 +172,55 @@ def test_the_render_loop_gives_the_voice_s_words():
         encoding="utf-8")
 
 
-# ------------------------------------------------------------------ a closer part of the photo that shows the line
-def closer_case(tmp_path, monkeypatch, shows: bool, named: str = ""):
-    """Borobudur's plan: the line needs the whole temple, whose photo opens the video; no neighbour has time left."""
-    beats, scenes, durations, words = plan(tmp_path, "borobudur", [0, None, 0, 1, 2, None, 3, 4, 5, 6])
-    run = tmp_path / "run"
-    run.mkdir()
-    line = beats[2]["text"]
-    (run / "picture_lines.json").write_text(json.dumps({"verdicts": [
-        {"sentence": line, "visual": pc.NAMED_SUBJECT, "photo": 1}], "photos": [{"file": named or scenes[0].name}]}),
-        encoding="utf-8")
-    asked = []
-
-    def look(path, query, size=512, ask=None):
-        asked.append((Path(path).parent.parent.name == pc.DETAIL_DIR, str(query)))
-        return {"checked": True, "shows": shows, "burned_in_text": False, "reason": "stub"}
-    monkeypatch.setattr(beat_images, "picture_look", look)
-    fit = {"fits": [], "stopped": "", "unshown": [{"beat": 3, "line": line, "picture": scenes[0].name, "reason": "r",
-                                                   "fallback": "held", "hold_refused": "no_stand_in"}]}
-    shown, report = scene_planner.settle_repeats(beats, scenes, durations, fit, sorted({p for p in scenes if
-                                                 p.suffix == ".jpg"}), None, "Borobudur", work_dir=run)
-    return line, scenes, durations, shown, report, asked, run
-
-
-def test_a_closer_part_of_the_photo_named_for_the_line_takes_the_beat(tmp_path, monkeypatch):
-    line, scenes, durations, shown, report, asked, run = closer_case(tmp_path, monkeypatch, True)
-    assert pc.is_detail_crop(shown[2]) and scene_planner.picture_id(shown[2]) == scene_planner.picture_id(scenes[0])
-    assert scene_planner.reel_photo_coverage(shown, durations)["ok"]
-    assert asked[-1] == (True, line)                       # the part itself is asked whether it shows the line
-    assert report["unshown"][0]["fallback"] == pc.DETAIL_CROP and pc.refused_sources(run) == set()
+def test_the_photos_beside_it_come_before_a_detail_and_a_detail_where_they_have_no_time(tmp_path, monkeypatch, db):
+    """First Emperor: a detail of another photo (a block of earth) took the beat although the photos beside it had the
+    time. Borobudur's had none: its detail, where the look passes one, stays the way out."""
+    from main import PipelineCoordinator
+    monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None: {
+        "checked": True, "shows": True, "burned_in_text": False, "reason": "stub"})
+    for topic, shown, gone in (("toxic_rivers_first_emperor", RIVERS, 5),
+                               ("borobudur", [0, None, 0, 1, 2, None, 3, 4, 5, 6], 3)):
+        beats, scenes, durations, words = plan(tmp_path / topic, topic, shown)
+        beats[gone - 1]["visual"] = pc.ABSTRACT
+        pool = sorted((tmp_path / topic / "topic").glob("*.jpg"))
+        fit = {"fits": [b for b in range(2, len(beats) + 1) if b != gone and shown[b - 1] is not None], "stopped": "",
+               "unshown": []}
+        after, now, seconds, report, held, _where = PipelineCoordinator(db)._hold_short_pool(
+            "r" + topic, {"id": "t", "title": "The place"}, beats, scenes, durations, fit, 9,
+            settle={"pool": pool, "judged": None, "line_beat": {}, "words": words})
+        assert judge(after, now, seconds)["ok"] and held["repeats"] == []
+        details = [p for p in now if pc.is_detail_crop(p)]
+        assert (len(after), len(details)) == ((10, 0) if topic != "borobudur" else (10, 1)), topic
+        assert bool(report.get("shared")) == (topic != "borobudur")
 
 
-def test_no_part_that_does_not_show_the_line_and_none_of_a_photo_nobody_named(tmp_path, monkeypatch):
-    _line, scenes, _d, shown, report, _asked, run = closer_case(tmp_path, monkeypatch, False)
-    assert shown == scenes and not list(run.rglob("*.png")) and report["unshown"][0]["fallback"] == "held"
-    assert pc.refused_sources(run) == set()                # a no for one line says nothing of the topic
+def test_the_real_render_loop_renders_the_plan_it_would_have_refused(tmp_path, monkeypatch, db):
+    """The whole loop offline: the planner holds beat 3's photo on beat 4; one render, four shots, the gate content."""
+    import main
+    from tests.test_d16_graphic_repair import _setup
+    from tests.test_rc93_filler import photos, timed
+    monkeypatch.setattr(scene_planner, "_stand_in", lambda *a, **k: None)
+    monkeypatch.setattr(config, "DETAIL_CROP_MIN_WIDTH", 99999)
+    monkeypatch.setattr(beat_images, "source_gaps", lambda *a, **k: pytest.fail("a search nobody needed"))
+    pool = photos(tmp_path / "assets", 3, "Shows the mortar.")
+    lines = ["The opening is here.", "It heals very well.", "A bare line here", "that goes on. And it",
+             "holds quite fast."]
+    beats, words = timed(lines, [4.0, 5.0, 3.5, 3.5, 4.0])
 
-
-def test_a_photo_not_named_for_the_line_is_not_cut_for_it(tmp_path, monkeypatch):
-    _line, scenes, _d, shown, _report, asked, _run = closer_case(tmp_path, monkeypatch, True, named="other.jpg")
-    assert shown == scenes and asked == []
+    def plan_of(media, _feedback):
+        graphic = next(Path(m) for m in media if Path(m).name == "graphic_map.mp4")
+        return [pool[0], graphic, pool[1], pool[1], pool[2]]
+    coord, renders, _start = _setup(db, monkeypatch, tmp_path, pool, plan_of, [], real_gate=True)
+    monkeypatch.setattr(main, "segment_beats", lambda *a, **k: [dict(b) for b in beats])
+    monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
+        plan_of(media, feedback), [b["end"] - b["start"] for b in beats_], "n"))
+    payload = {"title": "T", "caption": "Story.", "narration": " ".join(lines)}
+    db.create_run("r_cut", "01_topic")
+    coord._render_approve_publish({"id": "01_topic", "title": "The site"}, "r_cut", tmp_path / "run", payload,
+                                  list(pool), pool[0], tmp_path / "v.mp3", tmp_path / "bed.wav", words,
+                                  beats[-1]["end"], True, True, None)
+    assert len(renders) == 1 and [n for n, _sha in renders[0]] == [
+        pool[0].name, "graphic_map.mp4", pool[1].name, pool[2].name]
+    assert payload["photo_coverage_gate"]["ok"] and payload["picture_hold"]["shared"][0]["beat"] == 4
+    assert " ".join(b["line"] for b in pc.load(tmp_path / "run")["beats"]) == " ".join(lines)

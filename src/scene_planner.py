@@ -2740,7 +2740,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                   only: tuple[str, ...] | None = None, subject: str = "", look=None,
                   skip: set | None = None, beat: dict[str, Any] | None = None,
                   marked: bool = False, allowed=None, failed: Any = (),
-                  proven: bool = False, taken=None, title: str = "", note: bool = True) -> tuple[str, Path] | None:
+                  proven: bool = False, taken=None, title: str = "") -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
     first; in a Reel never past the hold limit beside its own photograph, _crop_hold_ok), archive film whose record
@@ -2761,8 +2761,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     the photographs whose crop passed before (a known answer costs nothing) first. At most DETAIL_LOOKS new looks a
     beat; a crop not used is removed. `failed`: photographs the video check flagged, never cut again. `allowed(p)`:
     whether a film clip or the map may fill a beat (fit_to_lines). `taken(p)`: what the photograph shows itself on
-    another beat (_shown_of), which its crop must not look like; `title`: the topic's. `note`: whether the look's
-    answer counts for its photograph in the whole run (not where it was asked about one line).
+    another beat (_shown_of), which its crop must not look like; `title`: the topic's.
     (tier, asset) or None; no model call but the crops' looks."""
     from . import picture_coverage as pc
     from .footage import clip_record, placement_problem
@@ -2830,8 +2829,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                     break
                 continue
             new_looks += not seen.get("cached")
-            if note:
-                pc.note_crop_answer(Path(work_dir), pid, bool(seen.get("fits")))
+            pc.note_crop_answer(Path(work_dir), pid, bool(seen.get("fits")))
             if seen.get("fits"):
                 chosen = (pid, got)
                 break
@@ -3755,7 +3753,8 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
 def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], fit: dict[str, Any],
                    pool: list[Path], reserve: list[Path] | None, subject: str, topic: dict[str, Any] | None = None,
                    work_dir: Path | None = None, judged: dict[str, Any] | None = None,
-                   line_beat: dict[Path, int] | None = None, cancel=None) -> tuple[list[Path], dict[str, Any]]:
+                   line_beat: dict[Path, int] | None = None, cancel=None, crops: bool = True
+                   ) -> tuple[list[Path], dict[str, Any]]:
     """A Reel's last fallbacks for a photo the plan shows twice (rc93): the plan gate (reel_photo_coverage) ends the
     run on one ("a photo shown again: beat 3 repeats beat 1", production) although the topic has unused photos. For
     each beat the gate names, where its own line has no picture judged right (else the beat it repeats), never the
@@ -3769,10 +3768,8 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
     1. a declared general view of the topic (_stand_in), for a repeat no stand-in was looked for;
     2. another region of an approved photo, only when its look passes it (_cascade_fill, `proven`; LAST_CROP_LOOKS
        looks beyond the run's cap: a lost run costs more); for a named subject only of a general view (_stand_in's
-       own rules decide which photos are one), never of a detail or a named feature, and declared as a stand-in;
-    3. (rc98) a closer part of a photo that shows the line but stands on another beat (the hook's, often): the one the
-       check before the voice named for the line, or one a look found right for it. Only when a look at the part itself
-       says it shows the line, and it is not what the photo shows there.
+       own rules decide which photos are one), never of a detail or a named feature, and declared as a stand-in.
+       Not with `crops` off (rc98: first the photos beside it are asked for the time, src/fewer_shots.py).
 
     Every filler here passed a look: a topic photo its photo review, a region its crop look. A film clip, map or
     graphic is never added: fit_to_lines has tried those, by its own rules for the round (rc93 review: one the
@@ -3835,8 +3832,6 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         never = failed_at.get(pc.line_key(line)) or ()
         kept_for = {p for p, b in (line_beat or {}).items() if b != k + 1}
         refused = pc.refused_sources(work_dir)
-        if step == "closer":
-            return closer(k, line, never)
         if step == "stand_in":
             view = _stand_in(k, line, scenes, pool, reserve, visual, cache, subject, places, kept_for=kept_for,
                              never=never, doubtful=failed | refused)
@@ -3868,41 +3863,6 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         # under a named line it is a closer general view, declared and graded as one (video_qa.stand_in_gap)
         return (pc.STAND_IN, got[1]) if got is not None and visual == pc.NAMED_SUBJECT else got
 
-    def closer(k: int, line: str, never: Any) -> tuple[str, Path] | None:
-        """Step 3 for beat k (from 0)."""
-        named, seen = _cited_photos(work_dir, pc.beat_verdicts(work_dir, beats, subject))[k], set()
-        sources = []
-        for p in map(Path, [*pool, *(reserve or []), *scenes]):
-            source = picture_id(p)
-            if source in seen or source in never or source in failed or _shot_kind(p) != "photo" or not p.is_file():
-                continue
-            seen.add(source)
-            known = cache.get(beat_images.fit_key(_digest(p), line))
-            if known["fits"] if isinstance(known, dict) and "fits" in known else named and named in photo_names(p):
-                sources.append(p)
-
-        def shows(crop: Path) -> dict[str, Any] | None:
-            if cancel is not None:
-                cancel()
-            if beat_images.fit_key(_digest(crop), line) not in cache:
-                if down or not pc.crop_looks_left(Path(work_dir), extra=pc.LAST_CROP_LOOKS):
-                    return None
-                pc.count_crop_look(Path(work_dir))
-                fit["crop_looks"] = fit.get("crop_looks", 0) + 1
-            v = beat_images.line_fit(crop, line, subject, cache)
-            fit.setdefault("crop_check", []).append(
-                {"beat": k + 1, "crop": crop.name, "answer": "no answer" if v is None else "yes" if v["fits"] else "no",
-                 "cached": bool(v and v["cached"]), "reason": str((v or {}).get("reason") or "")})
-            return v or {"failed": True}
-        regions: dict[str, list] = {}
-        for j, p in enumerate(scenes):
-            if j != k and (box := _crop_box(p)) is not None:
-                regions.setdefault(picture_id(p), []).append(box)
-        return _cascade_fill(k, line, scenes, sources, durations, regions, work_dir, "", only=(pc.DETAIL_CROP,),
-                             look=shows, proven=True, title=subject, note=False,
-                             taken=lambda p: _shown_of(p, k, scenes, beats, subject, work_dir,
-                                                       fit.get("macro_drifts") or ())) if sources else None
-
     def settled(row: dict[str, Any], fallback: str, **said: Any) -> None:
         """The report's rows for the beat of `row` as it now is: nothing of what it showed before."""
         beat = row["beat"]
@@ -3930,8 +3890,10 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
                    "reason": "its photo was already shown"}
         done = False
         alike = any(r["beat"] == k + 1 for r in gate.get("crop_repeats") or [])
-        for step in (("recut",) if fit.get("stopped") == "off" else ("recut", "stand_in", "crop", "closer") if alike
-                     else ("stand_in", "crop", "closer")):
+        for step in (("recut",) if fit.get("stopped") == "off" else ("recut", "stand_in", "crop") if alike
+                     else ("stand_in", "crop")):
+            if step == "crop" and not crops:
+                continue
             got = filled(step, k, visual)
             if got is None:
                 continue

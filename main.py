@@ -5514,17 +5514,27 @@ class PipelineCoordinator:
             found = {p: where[b - 1] + 1 for p, b in (line_beat or {}).items()
                      if isinstance(b, int) and 0 < b <= len(where)}
             reserve = [Path(p) for p in getattr(self, "_fit_reserve", None) or []]
-            shown, fit = settle_repeats(
-                beats, scenes, durations, fit_report, pool, reserve, topic.get("title", run_id), topic=topic,
-                work_dir=OUTPUT_DIR / run_id, judged=judged, line_beat=found,
-                cancel=lambda: self._check_cancel(run_id))
-            if fit is fit_report:
-                return self._fewer_shots(run_id, topic, *same, words) if words else same
-            again = reel_photo_coverage(shown, durations)["repeats"]   # as the gate counts: a crop repeats nothing
-            held = {**held, "distinct": len({picture_id(p) for p in shown if not is_video(Path(p))}),
-                    "repeats": [{**r, "picture": Path(shown[r["beat"] - 1]).name} for r in again]}
-            settled = (beats, shown, durations, fit, held, where)
-            return self._fewer_shots(run_id, topic, *settled, words) if words else settled
+            known = {"topic": topic, "work_dir": OUTPUT_DIR / run_id, "judged": judged,
+                     "cancel": lambda: self._check_cancel(run_id)}
+            title, least = topic.get("title", run_id), len(beats)
+            if words:   # rc98: before a detail nobody chose for the line, the photos beside it may have the time
+                shown, fit = settle_repeats(beats, scenes, durations, fit_report, pool, reserve, title,
+                                            line_beat=found, crops=False, **known)
+                made = self._fewer_shots(run_id, topic, beats, shown, durations, fit, held, where, words)
+                if len(made[0]) < least:
+                    beats, scenes, durations, fit_report, held, where = same = made
+            if len(beats) == least:
+                shown, fit = settle_repeats(beats, scenes, durations, fit_report, pool, reserve, title,
+                                            line_beat=found, **known)
+                if fit is fit_report:
+                    return same
+                scenes, fit_report = shown, fit
+            again = reel_photo_coverage(scenes, durations)["repeats"]   # as the gate counts: a crop repeats nothing
+            held = {**held, "distinct": len({picture_id(p) for p in scenes if not is_video(Path(p))}),
+                    "repeats": [{**r, "picture": Path(scenes[r["beat"] - 1]).name} for r in again]}
+            settled = (beats, scenes, durations, fit_report, held, where)
+            # a detail may have settled one of two beats: the other may now go to the photos beside it
+            return self._fewer_shots(run_id, topic, *settled, words) if words and len(beats) == least else settled
         except JobCancelled:
             raise
         except Exception as e:  # a repair, never a new way for a run to fail

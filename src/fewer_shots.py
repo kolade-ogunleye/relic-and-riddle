@@ -152,8 +152,9 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
         found = [_spoken(words, float(b["start"]), float(b["end"])) for b in beats]
         spans = [(f[0], f[-1] + 1) if f else None for f in found]
         plan = (beats, words, spans, [_shot_kind(p) is not None for p in scenes], fits)
+        again = {row[0] for row in _named(gate) if row}   # the later gives way where neither line loses more
         options = sorted((c for b in {b for row in _named(gate) for b in row} for c in _cuts(b, plan, limit)),
-                         key=lambda c: c.cost)
+                         key=lambda c: (c.cost[0], c.gone not in again, *c.cost[1:]))
         done, tried = None, 0
         for cut in options:
             if any(s.ask for s in cut.shots):

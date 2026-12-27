@@ -737,6 +737,18 @@ def recorded_photos(record: Any) -> list[Path]:
             if p and Path(str(p)).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") and Path(str(p)).is_file()]
 
 
+def _drawn_from_free_sources(asset: dict[str, Any]) -> bool:
+    """Whether a ledger asset without a licence of its own is our drawing from sources that ask for no credit: its
+    rights are verified and every source it embeds is recorded as public domain or CC0 with no attribution asked. A
+    map is recorded so (its coast lines and relief are Natural Earth's); its carousel slide was held as a photo of
+    nobody (production, 2026-12-26)."""
+    sources = asset.get("embedded_source_credits")
+    return (asset.get("rights_status") == "verified" and not asset.get("license") and isinstance(sources, list)
+            and bool(sources) and all(
+                isinstance(s, dict) and s.get("attribution_required") is False
+                and _PUBLIC_DOMAIN.match(str(s.get("license") or "").strip()) for s in sources))
+
+
 def ledger_photo_credits(data: dict, photo: Path) -> list[dict[str, Any]] | None:
     """The credit records a run's provenance ledger (`data`) asks for one photo, found by the photo's recorded path
     or checksum, through its lineage: the ledger asset that is the photo, that the photo was made from, or that was
@@ -768,7 +780,7 @@ def ledger_photo_credits(data: dict, photo: Path) -> list[dict[str, Any]] | None
             out.append(asset)
         elif asset.get("illustration") or asset.get("origin") in ("archaeological_reconstruction", "original_drawing"):
             out += [r for r in _reference_records({"assets": [asset]}) if needs_attribution(r)]
-        elif not _PUBLIC_DOMAIN.match(str(asset.get("license") or "").strip()):
+        elif not _PUBLIC_DOMAIN.match(str(asset.get("license") or "").strip()) and not _drawn_from_free_sources(asset):
             return None   # in the ledger, but its licence is not recorded: nothing says no credit is asked
     return out if found else None
 

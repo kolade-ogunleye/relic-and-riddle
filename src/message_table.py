@@ -32,7 +32,7 @@ class Kind(NamedTuple):
 TABLE = (
     # ---- reviews
     Kind("cond:reviews", RINGS, 1, "A review waits (and, once, that it closes soon: rule 2)"),
-    Kind("fail:", RINGS, 8, "A run stopped: failed, held for its voice, past its deadline, interrupted"),
+    Kind("fail:", RINGS, 8, "A run stopped, and the bot does not try it again by itself (else it waits)"),
     Kind("review-closed:", NOTED, 0, "A review closed undecided", "Older reviews"),
     Kind("undelivered:", AS_TODAY, 0, "A review was not delivered", "Reviews", 4),
     Kind("review-lost:", AS_TODAY, 0, "A review could not be sent or resumed", "Reviews", 4),
@@ -74,6 +74,9 @@ TABLE = (
     Kind("not-ready:", WAITS, 16, "The topic you named has too few pictures (its answer stands where you asked)",
          "Pictures", 3),
     Kind("cond:empty-queue", RINGS, 9, "No topic is ready"),
+    Kind("review-blocked:", RINGS, 8, "A finished video that could be approved no longer passes the release's checks"),
+    Kind("standstill", RINGS, 9, "No Reel is booked for the next slot and none is coming, or videos wait for you"),
+    Kind("autopilot-stopped", RINGS, 9, "No run starts by itself: the same failure again and again"),
     Kind("queue-empty", RINGS, 9, "No video today: no topic is ready"),
     Kind("run-skipped", RINGS, 9, "No video today: every topic waits for a review"),
     Kind("cond:photo-hold", WAITS, 13, "Picture searches are paused; they go on by themselves", "Pictures"),
@@ -149,6 +152,7 @@ TABLE = (
     Kind("cond:proposals", WAITS, 19, "Suggested fixes", "Improvements"),
     Kind("improvement-cycle", WAITS, 19, "The search for fixes did not finish", "Improvements"),
     # ---- places kept for the other changes of rc92
+    Kind("daily-message", WAITS, 19, "The day: what was made, what waits for you, what is stuck", "Home and Status"),
     Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "The week"),
     Kind("second-episode", WAITS, 16, "No second episode for now", "The week"),
     Kind("share-alike-topics", WAITS, 16, "Topics that wait since share-alike pictures are not used, once", "Queue"),

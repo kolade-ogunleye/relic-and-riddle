@@ -117,6 +117,16 @@ def _week(db) -> str:
     return f"Last 7 days: {reached} of {len(ended)} runs reached your review" if ended else ""
 
 
+def _by_itself(db) -> str:
+    from . import autopilot
+
+    try:
+        return autopilot.line(db)
+    except Exception as e:  # noqa: BLE001 - the page is drawn without it
+        log.debug("Work by itself could not be read: %s", e)
+        return ""
+
+
 def _version() -> str:
     from .bot_identity import tag
     from .release_info import release_label
@@ -168,7 +178,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     except (sqlite3.Error, AttributeError):
         active = None
     lines += ["", making(db, active)]
-    lines += [x for x in (_week(db), agent_line(db)) if x]
+    lines += [x for x in (_week(db), _by_itself(db), agent_line(db)) if x]
     lines += ["", f"<i>{html.escape(version)}</i>"] if (version := _version()) else []
     return "\n".join(lines)
 
@@ -185,6 +195,7 @@ def buttons(db, way_out: dict[str, str] | None) -> list[list[dict[str, str]]]:
             _button("🧰 Jobs", "jobs:"),
         ],
         [_button("🎵 Music", "cmusic:"), _button("📄 All figures", "v2.figures:")],
+        [_button("🤖 Work by itself", "v2.self:")],
     ]
 
 

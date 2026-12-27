@@ -66,6 +66,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/audio_engine.py` | Narration and ambient bed. |
 | `src/audio_provenance.py` | Record audio generation and source evidence without inferring licenses from filenames. |
 | `src/audio_qa.py` | Objective sound checks on a delivered master, for the release gate (QF-11). |
+| `src/autopilot.py` | Work by itself (rc98): what the daemon starts without a tap, within which limits, and what stops it. |
 | `src/backup.py` | Stage deliverables locally or queue an encrypted API recovery snapshot. |
 | `src/backup_checkpoints.py` | Hourly SQLite recovery points, local spool retention and the worker's redacted status receipt. |
 | `src/backup_crypto.py` | Streaming authenticated backup encryption |
@@ -106,6 +107,8 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, published to a shared site, read back over HTTPS. |
 | `src/github_branch.py` | This channel's section of that site's branch, read and written through GitHub's API with one token (rc92): one commit a publishing, never forced, no git. |
 | `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
+| `src/daily_message.py` | The day in one message (rc98): what was made, what waits for you, what is stuck and what the bot does about it; from the records alone. |
+| `src/day_worker.py` | The waiting topics brought on by day (rc98): one step every ten minutes, a look at pictures, a search or a fact sheet, within a day's limits. |
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
 | `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
@@ -141,6 +144,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
 | `src/graphic_repair.py` | A repair pass never re-renders a span it could not change: each flagged span checked against the next plan, the loop stopped and the review card told (D-16). |
 | `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and whether the beat reads it (FX-MOTION F01); a route alone is still drawn faster on a short beat. |
+| `src/best_pass.py` | The best pass of a Reel goes on, with all its files and records; an error in a repair never costs it. |
 | `src/beat_cues.py` | rc92: what a graphic shows on its beat and when: only figures and dates the beat says, each 0.1 s before its word, in within 0.3 s; a beat that says them too late, or is too short to read them, keeps its photograph. `graphics.draw_for_beats` draws each at its beat's exact length. |
 | `src/calm_place.py` | rc92: the calmest of up to three places for a graphic's words. |
 | `src/map_card.py` | rc92: the Reel's map: the place's name, one line, the lit country and the pin, on `graphics.relief_base`. The documentary and the carousel slide keep `graphics.render_locator`. |
@@ -227,6 +231,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/reconstruction.py` | A reconstruction exception requires a structured pre-voice verdict for the sentence the beat is spoken in, placed on the beat by word position. |
 | `src/record_signing.py` | Signed fact-check records (operator decision A, 2026-11-03). |
 | `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
+| `src/standstill.py` | Whether the channel is about to stand still, whatever the reason (rc98): one ring a day while no Reel is booked and none is coming. |
+| `src/stock.py` | A stock of finished videos (rc98): how many are ahead, whether another run is wanted, and which reviews are kept open. |
+| `src/recovery.py` | What becomes of a topic whose run failed (rc98): one retry rule for each cause, so nobody has to put it back. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
 | `src/release.py` | Measured, evidence-backed release checks shared by production and publishing. |
 | `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |

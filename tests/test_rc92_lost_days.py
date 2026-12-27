@@ -200,6 +200,14 @@ def test_yesterdays_wait_does_not_hide_todays_lost_start(day):
     assert today.missed_start(day.db, NOW.timestamp() - 1200, NOW.timestamp()) is None   # this day's still comes
 
 
+def test_a_day_is_the_operators_day_whatever_zone_a_time_is_written_in(monkeypatch):
+    """Failed in CI from 00:00 to 00:10 UTC: yesterday's 00:05 and 23:55 are one day in UTC, two in this zone."""
+    monkeypatch.setattr(config, "TIMEZONE", "Etc/GMT-13")
+    due = datetime(2026, 12, 26, 23, 55, tzinfo=UTC)
+    assert not today.same_day(due - timedelta(hours=23, minutes=50), due)
+    assert today.same_day(due + timedelta(hours=1), due)
+
+
 def test_two_days_without_a_video_stand_in_one_message(day):
     db, now = day.db, NOW.timestamp()
     daemon = day.start(None)

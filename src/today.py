@@ -76,7 +76,8 @@ def _started_at(db, due: datetime) -> float:
 
 
 def same_day(a: datetime, b: datetime) -> bool:
-    return a.astimezone(b.tzinfo).date() == b.date()
+    from .local_time import local   # the operator's days, in whatever zone a time was written
+    return local(a).date() == local(b).date()
 
 
 def job_title(due: datetime, now: float) -> str:
@@ -126,6 +127,16 @@ def began_since(db, at: float) -> bool:
     return bool(runs_since(db, at))
 
 
+def _enough(db, at: float) -> int:
+    """How many finished videos were ahead when that day's run was left out for it (autopilot.rests), else 0."""
+    from .autopilot import day
+    from datetime import UTC
+    try:
+        return int(day(db, datetime.fromtimestamp(at, UTC)).get("full") or 0)
+    except (AttributeError, TypeError, ValueError, sqlite3.Error):
+        return 0
+
+
 def made_on(db, due: datetime) -> bool:
     """Whether the day of this daily run has its video: a run of that day reached your review, or went on from there."""
     from .local_time import local
@@ -147,7 +158,7 @@ def missed_start(db, since: float, until: float) -> datetime | None:
         return None
     waits, at = waiting(db), _started_at(db, due)
     if (at <= since - PREPARING.total_seconds() or (waits and same_day(waits, due)) or began_since(db, at - 0.001)
-            or refused_since(db, at - 0.001, due) or made_on(db, due)):
+            or refused_since(db, at - 0.001, due) or made_on(db, due) or _enough(db, due.timestamp())):
         return None
     return due
 
@@ -216,6 +227,8 @@ def video(db, now: float | None = None) -> Today:
     if making:
         return Today(True, f"Today: {name(making)} is being made", "⏳")
     due = due_time(db, now)
+    if (n := _enough(db, now)) and not is_paused(db):
+        return Today(True, f"Today's run rests: {n} finished videos are ahead", "📦")
     if waiting(db) and not is_paused(db):
         return Today(True, "Today's video waits for the run that is still going", "⏳")
     if is_paused(db):

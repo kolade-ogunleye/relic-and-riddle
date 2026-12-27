@@ -250,14 +250,14 @@ def test_a_job_queued_behind_busy_workers_says_how_many_it_waits_behind(db, monk
     monkeypatch.setattr(bot, "update_navigation_target", lambda target, text, buttons: drawn.append(text) or True)
     for n in range(3):
         bot.start_operator_job(f"Job {n}", lambda: "done", resource=f"r{n}")
-    assert len(drawn) == 1 and "Waiting behind 2 jobs: it starts when a worker is free" in drawn[0]
+    assert len(drawn) == 1 and "Waits behind 2 jobs." in drawn[0]
     assert drawn[0].startswith("⏳ <b>Job 2</b>")
     text, _ = bot.jobs_view()
     assert "⏳ Job 2 · waiting behind 2 jobs" in text and "Job 0 · waiting" not in text
     pending.pop(0)()   # Job 0 ends: Job 2 now waits behind Job 1 alone, until a worker takes it
     assert "⏳ Job 2 · waiting" not in bot.jobs_view()[0]   # one worker is free: it is next to start
     pending.pop()()    # it starts: its screen is the running one, without the waiting line
-    assert "Waiting behind" not in [t for t in drawn if t.startswith("⏳ <b>Job 2</b>")][-1]
+    assert "Waits behind" not in [t for t in drawn if t.startswith("⏳ <b>Job 2</b>")][-1]
 
 
 # ------------------------------------------------------------------ 7. Queue's Bump/Drop only on topics in line

@@ -122,7 +122,7 @@ def test_a_typed_requeue_refusal_is_still_said(db, monkeypatch):
     bot._offset = 0
     bot.poll_once(lambda c, a: ("This item cannot be requeued from its current state.", [[{"text": "x", "callback_data": "cdash:"}]]))
     bot.drain()
-    assert nudges == ["This item cannot be requeued from its current state."]
+    assert nudges == ["This item cannot be requeued from its current state.\nYou sent: <code>/queue requeue 1</code>"]
 
 
 def test_a_number_card_writes_a_year_as_written_and_does_not_count_it_up():

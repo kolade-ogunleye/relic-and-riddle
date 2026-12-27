@@ -104,7 +104,9 @@ def test_typed_footage_commands_and_the_find_button_reach_the_handler(db, tmp_pa
                   for row in json.loads(data["reply_markup"])["inline_keyboard"] for b in row if b["text"] == "Copy Use 1")
     _typed(bot, choice, handler, 303)
     assert [c for c in seen if c[0].startswith("film")] == [
-        ("filmlist", n), ("filmfind", n), ("filmfind", n), ("filmuse", f"{topic['id']} 1 {choice.split()[-1]}")]
+        # rc97: a job's topic number is read when it is asked for, never when its turn comes (numbers move)
+        ("filmlist", n), ("filmfind", topic["id"]), ("filmfind", topic["id"]),
+        ("filmuse", f"{topic['id']} 1 {choice.split()[-1]}")]
     texts = " ".join(str(d.get("text") or d.get("caption") or "") for _, d in calls)
     assert "Archive film" in texts and "Waiting for you" in texts and "✅ In use: Pompeii And Vesuvius" in texts
     assert (tmp_path / topic["id"] / "footage" / "PompeiiAndVesuvius.mp4").exists()   # approved into the topic's footage

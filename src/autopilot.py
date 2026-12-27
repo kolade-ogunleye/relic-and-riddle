@@ -1,0 +1,369 @@
+"""Work by itself (rc98): what the daemon starts without a tap, within which limits, and what stops it.
+
+After a run that failed the next one starts at once (recovery says what becomes of its topic), at most
+AUTOPILOT_STARTS_PER_DAY runs a day with the daily one. Everything is asked of the records each time (`next_start`), so
+a restart in the middle changes nothing. Nothing starts while the switch is off, everything is paused, a cap or the
+day's money is used up, a paid key has no cap, or `stopped` says that the fault is not the topic's: STOP_CRASHES
+crashes or STOP_FAILURES failures of our own checks in a row, with no finished video between them.
+The daily run goes on, one probe a day; a finished video, a new version or your tap ends the stop.
+
+A finished video needs your approval as before: nothing here, and nothing it calls, decides a review, books or posts
+(tests/test_rc98_autopilot_guard.py)."""
+from __future__ import annotations
+
+import html
+import json
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from . import config, recovery
+
+log = logging.getLogger(__name__)
+
+SWITCH = "autopilot"          # "off": not by itself; anything else: on
+LIVE = "autopilot-live"       # "1" while a daemon that posts for real runs on this database
+LOG = "autopilot-day"         # {"day", "starts": [{"at", "what", "run"}], "until", "why"}
+CLEARED = "autopilot-cleared"   # when you let the runs start again after a stop
+STOP_KEY = "autopilot-stopped"
+DIED = "autopilot-died"         # [when a worker died before it had a run on record], the last few
+STOP_CRASHES, STOP_FAILURES = 2, 5
+EPISODE_USD = 2.0             # a start leaves room for one episode under the day's limit
+AFTER_DUE = timedelta(minutes=10)   # the daily run has the first turn
+AGAIN_IN = timedelta(hours=1)       # a check that refused the start is asked again
+FINISHED = ("pending_approval", "approved", "scheduled", "publishing", "published", "publish_unknown", "rejected",
+            "regenerate", "simulated", "timeout")
+
+
+def switched_on(db: Any) -> bool:
+    return db.get_setting(SWITCH) != "off"
+
+
+def switch(db: Any, on: bool) -> None:
+    db.set_setting(SWITCH, "on" if on else "off")
+
+
+def active(db: Any) -> bool:
+    """Whether the bot works by itself here: the switch is on and the daemon posts for real (never the test bot)."""
+    try:
+        return switched_on(db) and db.get_setting(LIVE) == "1"
+    except Exception as e:  # noqa: BLE001 - a record that cannot be read promises nothing
+        log.debug("Work by itself could not be read: %s", e)
+        return False
+
+
+def words(db: Any, topic_id: str) -> str:
+    """What the bot does about a topic that failed, "" when it does not work by itself here or leaves it to you."""
+    try:
+        return recovery.words(db, topic_id) if active(db) else ""
+    except Exception as e:  # noqa: BLE001 - asked while a failure is being said: never in its way
+        log.debug("What becomes of %s could not be read: %s", topic_id, e)
+        return ""
+
+
+def handles(db: Any, run_id: str) -> bool:
+    """Whether the bot itself goes on after this failed run, so that it need not ring: its topic is tried again. Noted
+    here when nothing has yet (a crash is said by the daemon before its next look)."""
+    if not active(db):
+        return False
+    row = recovery.note(db, run_id)
+    return bool(row and recovery.words(db, str((db.get_run(run_id) or {}).get("topic_id") or ""), row))
+
+
+# ------------------------------------------------------------------ the day
+def _midnight(now: datetime) -> datetime:
+    return recovery.tomorrow(now) - timedelta(days=1)
+
+
+def day(db: Any, now: datetime) -> dict[str, Any]:
+    kept, today = recovery._load(db, LOG), _midnight(now).date().isoformat()
+    return kept if kept.get("day") == today else {"day": today, "starts": []}
+
+
+def started(db: Any, now: datetime, what: str = "run", run: str = "") -> None:
+    """A run by itself starts now (the daily one too). `run`: the earlier run it goes on with."""
+    today = day(db, now)
+    today = {"day": today["day"], "starts": [*today["starts"], {"at": now.isoformat(), "what": what, "run": run}]}
+    db.set_setting(LOG, json.dumps(today))
+
+
+def ended(db: Any, now: datetime, status: str | None, start: dict[str, Any] | None = None, until: datetime | None = None
+          ) -> None:
+    """How that start ended when no run speaks for it: the next one waits for `until`, or for a topic to be ready."""
+    if start and status == "refused":
+        recovery.give_up(db, start["topic"])
+    fields: dict[str, Any] = {}
+    if status == "died":   # its worker ended before it had a run on record: no run tells of it
+        db.set_setting(DIED, json.dumps([*died(db), now.isoformat()][-5:]))
+        fields = {"until": (now + AGAIN_IN).isoformat(), "why": "a run died before it began"}
+    elif status == "waiting_research":
+        fields = {"until": (until or now + AGAIN_IN).isoformat(), "why": "Wikipedia asked us to wait"}
+    elif status in ("preflight_failed", "refused"):
+        fields = {"until": (now + AGAIN_IN).isoformat(), "why": "a check before the start failed"}
+    if fields:
+        db.set_setting(LOG, json.dumps({**day(db, now), **fields}))
+
+
+def made(db: Any, now: datetime) -> bool:
+    """Whether the day has its video: a run of today that reached your review, or an earlier one that went on today."""
+    from . import today
+    start = _midnight(now).timestamp()
+    if any(r["status"] in FINISHED for r in today.runs_since(db, start)):
+        return True
+    return any((db.get_run(s["run"]) or {}).get("status") in FINISHED for s in day(db, now)["starts"] if s.get("run"))
+
+
+# ------------------------------------------------------------------ money
+def day_spend(db: Any, now: datetime) -> float:
+    """Everything since midnight, runs included: AI, pictures, motion, voice and music."""
+    since = _midnight(now).astimezone(UTC).isoformat()
+    with db._conn() as conn:
+        return float(sum(conn.execute(f"SELECT COALESCE(SUM(cost_usd), 0) FROM {table} WHERE created_at >= ?",
+                                      (since,)).fetchone()[0] for table in ("llm_usage", "media_usage")))
+
+
+def uncapped() -> str:
+    """Why nothing starts by itself while a paid key has no cap: for Claude 0 means "no cap", for every other one
+    0 means "never called" (config)."""
+    if config.is_configured(config.ANTHROPIC_API_KEY) and config.CLAUDE_MONTHLY_BUDGET_USD <= 0:
+        return "Claude has no monthly limit (CLAUDE_MONTHLY_BUDGET_USD is 0)"
+    return ""
+
+
+def money(db: Any, now: datetime, quota: Callable[[], Any], room: float = EPISODE_USD) -> str:
+    """Why no money may be spent by itself now, "" when it may. `quota`: as cadence.plan_second's. Until the day has
+    its video its limit is lower: a day that ends without one stays cheap."""
+    from . import cadence
+    if why := uncapped():
+        return why
+    spent = day_spend(db, now)
+    limit = config.AUTOPILOT_DAY_USD if made(db, now) else min(config.AUTOPILOT_NO_VIDEO_USD, config.AUTOPILOT_DAY_USD)
+    if spent + room > limit:
+        return f"today's limit of ${limit:g} is nearly used (${spent:.2f})"
+    dear = cadence._too_dear(db, quota, now, 1.0)
+    if dear is None:
+        return "the voice plan cannot be read"
+    return "" if dear == cadence.NOT_KNOWN else dear
+
+
+# ------------------------------------------------------------------ a fault that is not the topic's
+def finished_at(db: Any) -> datetime | None:
+    """When a video last reached your review for the first time: never when it was posted, booked or sent again since
+    (review: an older Reel that went out ended the stop). One sent again counts from its run's start."""
+    with db._conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(CASE WHEN COALESCE(a.revision, 0) = 0 THEN a.created_at ELSE r.created_at END) "
+            "FROM approvals a JOIN runs r ON r.run_id = a.run_id WHERE COALESCE(r.content_format, '') <> 'deep-dive'"
+        ).fetchone()
+    return recovery._at(row[0])
+
+
+def stopped(db: Any, now: datetime | None = None) -> dict[str, str] | None:
+    """{"why", "matter", "run"} while the runs keep failing for reasons that are ours, else None: it ends the extra
+    starts, never the daily run, which goes on as one probe a day. Counted since the last finished video, this version
+    and your tap: scripts, checks and crashes. A provider that was out, too few facts and missing pictures are no
+    fault of the pipeline."""
+    since = max(filter(None, (recovery.release_at(db), recovery._at(db.get_setting(CLEARED)), finished_at(db))),
+                default=None)
+    with db._conn() as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT run_id FROM runs WHERE COALESCE(content_format, '') <> 'deep-dive' AND updated_at >= ? AND "
+            "status IN ('failed', 'timed_out') ORDER BY updated_at DESC, rowid DESC LIMIT 30",
+            (since.astimezone(UTC).isoformat() if since else "",))]
+    failures = [(str(run.get("updated_at")), recovery.cause_of(db, run), run) for i in ids if (run := db.get_run(i))]
+    failures += [(at, recovery.CRASH, {}) for at in died(db) if since is None or (
+        when := recovery._at(at)) and when >= since]
+    ours = sorted((f for f in failures if f[1] in (recovery.SCRIPT, recovery.CRASH)), key=lambda f: f[0], reverse=True)
+    if not ours:
+        return None
+    run = next((str(f[2]["run_id"]) for f in ours if f[2]), "")
+    crashes = [f[1] for f in ours[:STOP_CRASHES]]
+    if crashes == [recovery.CRASH] * STOP_CRASHES:
+        return {"why": f"The last {STOP_CRASHES} runs crashed or ran out of time.", "matter": "crash", "run": run}
+    if len(ours) >= STOP_FAILURES:
+        return {"why": f"The last {STOP_FAILURES} runs did not pass the bot's own checks.", "matter": "row",
+                "run": run}
+    return None
+
+
+def died(db: Any) -> list[str]:
+    """When a worker last died before its run was on record: nothing else tells of it."""
+    try:
+        kept = json.loads(db.get_setting(DIED) or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [str(x) for x in kept] if isinstance(kept, list) else []
+
+
+def go_on(db: Any, now: datetime | None = None) -> None:
+    """Your tap: the runs start again, and only failures from now on count."""
+    from . import notifications
+    db.set_setting(CLEARED, (now or datetime.now(UTC)).isoformat())
+    notifications.resolve(db, STOP_KEY)
+
+
+def say_stopped(db: Any, notify: Callable[..., Any], stop: dict[str, str] | None) -> None:
+    """One ring for each stop; it goes when it ends."""
+    from . import notifications
+    if not stop:
+        notifications.resolve(db, STOP_KEY)
+        return
+    if notifications.has_open(db, STOP_KEY):
+        return
+    notifications.say(
+        notify, "⛔ <b>No extra run starts</b>\n\n" + html.escape(stop["why"]) + "\n\nThe topics are probably not the "
+        "problem. The daily run goes on; a finished video or the next version ends this, or you do. "
+        "Booked Reels go out as planned.",
+        group="needs", section="needs", key=STOP_KEY, matter=stop["matter"], run=stop["run"] or None,
+        actions=[{"text": "▶️ Start again", "callback_data": "v2.selfgo:"}] + (
+            [{"text": "Details", "callback_data": f"chist:{db.run_key(stop['run'])}"}] if stop["run"] else []))
+
+
+# ------------------------------------------------------------------ what starts next
+def tend(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
+    """The records brought up to date: failures noted, what is due put back, a stop said. Costs nothing."""
+    from .control import is_paused
+    now = now or datetime.now(UTC)
+    recovery.sweep(db, now)
+    if not is_paused(db):
+        recovery.due_again(db, now)
+    say_stopped(db, notify, stopped(db, now))
+
+
+def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[str, Any] | None, str]:
+    """(the run that starts now, "") or (None, why not). {"what": "again"}: the next topic, for a day without a video;
+    "resume" or "version": one that names its run (recovery.direct). Asked while nothing runs or waits to run."""
+    from . import today
+    from .control import is_paused
+    if not active(db):
+        return None, "it is switched off"
+    if is_paused(db):
+        return None, "everything is paused"
+    if stopped(db, now):
+        return None, "runs kept failing for one reason"
+    log_ = day(db, now)
+    if len(log_["starts"]) >= config.AUTOPILOT_STARTS_PER_DAY:
+        return None, f"{config.AUTOPILOT_STARTS_PER_DAY} runs a day are the limit"
+    due = today.due_time(db, now.timestamp())
+    if due is None or now < due + (timedelta(0) if log_["starts"] else AFTER_DUE):
+        return None, "the daily run comes first"
+    if now + timedelta(seconds=config.run_deadline_limits()[0]) > recovery.tomorrow(now):
+        return None, "it is too late today"
+    if (until := recovery._at(log_.get("until"))) and until > now:
+        return None, log_.get("why") or "it waits"
+    runs = today.runs_since(db, _midnight(now).timestamp())
+    if db.get_active_progress() or any(r["status"] in today.MAKING for r in runs):   # by an older process, it may be
+        return None, "a run is on record as being made"
+    if any(r["status"] == "cancelled" for r in runs[:1]):
+        return None, "you cancelled today's run"
+    chosen = recovery.direct(db, now)
+    if chosen is None:
+        if made(db, now):
+            return None, "today has its video"
+        if waits := provider_waits(db, now):
+            return None, f"a service was out; asked again {waits}"
+        if not ready(db, now):
+            return None, "no topic is ready"
+    if why := money(db, now, quota):
+        return None, why
+    if chosen is None:
+        return {"what": "again"}, ""
+    return {"what": "resume" if "resume" in chosen else "version", **chosen}, ""
+
+
+def provider_waits(db: Any, now: datetime) -> str:
+    """When the provider that stopped the last run is asked again, "" when it need not be waited for."""
+    from .local_time import show
+    due = [at for row in recovery.records(db).values() if row.get("cause") == recovery.PROVIDER
+           and row.get("state") == recovery.AGAIN and (at := recovery._at(row.get("due"))) and at > now
+           and (failed := recovery._at(row.get("at"))) and failed >= _midnight(now)]
+    return show(min(due).timestamp(), "at %H:%M %Z") if due else ""
+
+
+def ready(db: Any, now: datetime) -> bool:
+    """Whether a topic can be made now that has not just failed."""
+    from . import topic_intake
+    from .db import QueueEmpty
+    try:
+        topics = topic_intake.for_today(db.ranked_topics())
+    except QueueEmpty:
+        return False
+    rest = recovery.resting(db, now)
+    return any(t["id"] not in rest and topic_intake.state(t).ready for t in topics)
+
+
+def arguments(start: dict[str, Any]) -> dict[str, Any]:
+    """main.production_run's words for a start."""
+    if start["what"] == "resume":
+        return {"extra": None, "resume": start["resume"]}
+    if start["what"] == "version":
+        return {"extra": ["--topic-id", start["topic"], "--regenerate-from", start["version"]], "resume": None}
+    return {"extra": ["--scheduled"], "resume": None}
+
+
+# ------------------------------------------------------------------ the page
+def line(db: Any, now: datetime | None = None) -> str:
+    """One line for Status."""
+    if not switched_on(db):
+        return "🤖 Work by itself: off"
+    if not active(db):
+        return ""
+    n = len(day(db, now or datetime.now(UTC))["starts"])
+    return f"🤖 Works by itself: {n} of {config.AUTOPILOT_STARTS_PER_DAY} runs today"
+
+
+LEAVE = "v2.selfleave"   # + topic token: you leave a failed topic
+LEAVE_SHOWN = 6
+
+
+def leave_button(topic_id: str, name: str = "") -> dict[str, str]:
+    from .telegram_images import topic_callback
+    return {"text": f"✋ Leave {name or 'this one'}", "callback_data": topic_callback(LEAVE, topic_id)}
+
+
+def leave(db: Any, ref: str) -> str:
+    """Your tap on it, in one line for the page."""
+    from .db import short_title
+    from .telegram_images import topic_ref
+    topic = next((t for t in db.list_all_topics() if topic_ref(t["id"]) == ref.strip()), None)
+    if topic is None or not recovery.leave(db, topic["id"]):
+        return "Nothing to leave: the bot does not try that topic again."
+    return f"✋ {html.escape(short_title(topic['title']))} is left alone. Queue has it under Set aside."
+
+
+def _tried_again(db: Any) -> list[tuple[str, str]]:
+    """(topic, its short name) of those the bot tries again by itself."""
+    from .db import short_title
+    return [(tid, short_title((db.get_topic_by_id(tid) or {}).get("title") or tid))
+            for tid, row in recovery.records(db).items() if recovery.words(db, tid, row)]
+
+
+def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[str, str]]]]:
+    now, on = now or datetime.now(UTC), switched_on(db)
+    lines = ["🤖 <b>Work by itself</b>", "", f"Now: <b>{'on' if on else 'off'}</b>", "",
+             f"After a run that failed the next topic starts at once, at most {config.AUTOPILOT_STARTS_PER_DAY} runs a "
+             "day. A topic that failed is tried again by itself: the next day, with more pictures, or after the next "
+             "version.",
+             "", f"Limit: ${config.AUTOPILOT_DAY_USD:g} a day for everything, "
+             f"${config.AUTOPILOT_NO_VIDEO_USD:g} while the day has no video; today ${day_spend(db, now):.2f}.",
+             "You approve every video, as before. ⏸ Pause stops this too."]
+    if on and active(db):
+        from . import day_worker
+        lines += ["", day_worker.line(db, now)]
+    if on and (why := uncapped()):
+        lines += ["", f"⚠️ Only the daily run starts: {html.escape(why)}."]
+    stop = stopped(db, now) if on and active(db) else None
+    if stop:
+        lines += ["", f"⛔ Only the daily run starts: {html.escape(stop['why'])}"]
+    rows = [[{"text": "Turn it off" if on else "Turn it on", "callback_data": f"v2.selfset:{'off' if on else 'on'}"}]]
+    if stop:
+        rows.insert(0, [{"text": "▶️ Start again", "callback_data": "v2.selfgo:"}])
+    if on and active(db) and (again := _tried_again(db)):
+        lines += ["", "<b>Tried again by itself</b>"] + [
+            f"• {html.escape(name)}: {recovery.words(db, tid)}" for tid, name in again[:LEAVE_SHOWN]]
+        if len(again) > LEAVE_SHOWN:
+            lines.append(f"<i>and {len(again) - LEAVE_SHOWN} more</i>")
+        from .db import name_within
+        rows += [[leave_button(tid, name_within(name, 18))] for tid, name in again[:LEAVE_SHOWN]]
+    return "\n".join(lines), rows

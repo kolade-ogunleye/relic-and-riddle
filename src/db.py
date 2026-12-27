@@ -601,6 +601,13 @@ class PipelineDatabase:
         last_theme = (last_topic["sub_theme"] or "").lower().strip() if last_topic else ""
 
         # Score and rank candidates
+        try:   # rc98: a topic whose run has just stopped goes last until its next try
+            from . import autopilot, recovery
+            rest = recovery.resting(self, now) if autopilot.active(self) else set()
+        except Exception as e:  # noqa: BLE001 - the queue is ranked as before
+            log.warning("The topics that wait for another try could not be read: %s", e)
+            rest = set()
+
         def candidate_sort_key(t: Dict[str, Any]) -> tuple:
             # Theme diversity: 0 if different theme from last run, 1 if same theme
             cur_theme = (t.get("sub_theme") or "").lower().strip()
@@ -612,8 +619,8 @@ class PipelineDatabase:
             priority = t.get("priority", 0)
             # An operator's Bump (priority) still comes first; then a flagged anniversary; then topics not yet
             # rehearsed in a dry run.
-            return (-priority, anniversary[t["id"]], rehearsed.get(t["id"], 0), theme_clash, region_clash,
-                    status_prio, -vps, times_pub)
+            return (t["id"] in rest, -priority, anniversary[t["id"]], rehearsed.get(t["id"], 0), theme_clash,
+                    region_clash, status_prio, -vps, times_pub)
 
         return sorted(candidates, key=candidate_sort_key)
 
@@ -713,6 +720,7 @@ class PipelineDatabase:
             row = conn.execute("SELECT COALESCE(MAX(priority), 0) FROM topics").fetchone()
             max_p = row[0] if row else 0
             t_row = conn.execute("SELECT status FROM topics WHERE id = ?", (topic_id,)).fetchone()
+            conn.execute("UPDATE settings SET value = '' WHERE key = ?", ("retry:" + topic_id,))   # yours is first
             if t_row and t_row[0] in ("archived", "rejected", "failed"):
                 # never a topic whose not-posted run waits for Retry Reel or Back to queue (QF-166 ruling)
                 cur = conn.execute("UPDATE topics SET priority = ?, status = 'queued', updated_at = ? "

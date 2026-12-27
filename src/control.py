@@ -1829,6 +1829,9 @@ def topic_disposition(db, run_id: str) -> str:
     if status in ("in_production", "publishing", "publish_unknown", "approved"):
         return "The topic is held by another run of it."
     if status in SET_ASIDE_STATUSES:
+        from . import autopilot
+        if again := autopilot.words(db, run.get("topic_id") or ""):
+            return f"The topic is set aside. {again}"
         return "The topic is set aside: restore it from Queue."
     return "Open Queue to see where its topic stands."
 
@@ -4768,6 +4771,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = cadence.screen(db)
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
+            return text, buttons + [[HOME]]
+        if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave"):   # rc98: work by itself
+            from . import autopilot
+            if command == "v2.selfset" and args.strip() in ("on", "off"):
+                autopilot.switch(db, args.strip() == "on")
+            elif command == "v2.selfgo":
+                autopilot.go_on(db)
+            said = autopilot.leave(db, args) if command == "v2.selfleave" else ""
+            text, buttons = autopilot.screen(db)
+            text = f"{said}\n\n{text}" if said else text
             return text, buttons + [[HOME]]
         if command.startswith("v2.time"):   # rc93: a post at your own day and time (src/own_time.py)
             from .own_time import answer

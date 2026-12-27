@@ -165,6 +165,7 @@ class Week:
         put(__import__("src.env_sync", fromlist=["x"]), "sync_on_start", lambda *a: "")   # it writes a .env
         put(control, "startup_dashboard_card", lambda *a, **k: ("", []))
         put(__import__("src.resume_points", fromlist=["x"]), "worth_resuming", lambda *a: self.late)
+        put(autopilot, "_disk_short", lambda: False)   # not this computer's
         put(recovery, "_voiced", lambda *a: self.voiced)
         put(__import__("apscheduler.schedulers.blocking", fromlist=["x"]), "BlockingScheduler", Scheduler)
         self.boot()

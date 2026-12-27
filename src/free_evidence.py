@@ -19,9 +19,9 @@ import threading
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Any, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote, urlparse
 
 import requests
@@ -210,18 +210,109 @@ def _asked_words(text: str) -> set[str]:
     return {w[:6] for w in re.findall(r"[a-z]{4,}|\b\d{3,4}\b", folded) if w not in STOPWORDS and w not in EVERYDAY}
 
 
-def choose(said: list[str], usual: Callable[[str], bool], asked: set[str], limit: int) -> list[str]:
-    """At most `limit` sentences of a page, in its own order: up to half of them are those that say most of what the
-    topic asks, each with the answer that follows it, the rest its first ones. Only `usual` sentences (a figure, a
-    word of the subject) are asked for: a cited guide's line about a chapel is no fact of the sphinx beside it. Read
-    from the top only, the article on the Great Sphinx was used up before its section on the nose, and an episode on
-    who broke the nose never met the two best known witnesses (production, 2026-12-26). A word most of the page says
-    counts little, one it says once counts most."""
+class KeyFact(NamedTuple):
+    """What a sentence must say to bear on one of the topic's key facts."""
+    words: frozenset[str]     # its words, names and years, without the words of the topic's title
+    names: frozenset[str]     # those of them that are a name or a year
+    subject: frozenset[str]   # the words of the topic's title
+
+
+# What a key fact says that names nothing: the end of "20,000", and "century", which any page on the past says.
+_NO_KEY_WORDS = frozenset({"000", "centur"})
+
+
+def key_facts(topic: dict) -> list[KeyFact]:
+    """The topic's key facts, the reason it is told, as words to look for (rc98). The record's own text is never
+    evidence: it only says where to look, and a key fact no source states stays out of the sheet."""
+    from .topic_subject import title_terms
+    subject = frozenset(w for t in title_terms(topic) for w in _asked_words(t))
+    out = []
+    for fact in topic.get("key_facts") or []:
+        said = _asked_words(str(fact)) - subject - _NO_KEY_WORDS
+        named = " ".join([w for w in str(fact).split()[1:] if any(c.isupper() for c in w)]
+                         + re.findall(r"\b\d{3,4}\b", str(fact)))
+        out.append(KeyFact(frozenset(said), frozenset(_asked_words(named) & said), subject))
+    return out
+
+
+def bears_on(sentence: str, fact: KeyFact) -> set[str]:
+    """The words of `fact` that `sentence` says, when they are enough to look at it for that fact: a name or a year of
+    it with another word of it or of the subject, or three words in all. Empty otherwise: two ordinary words shared are
+    chance (a guide's line on a chapel). Only a reason to read the sentence, never a proof."""
+    said = _asked_words(sentence)
+    found = said & fact.words
+    n = len(found) + bool(said & fact.subject)
+    return found if found and n >= 2 and (found & fact.names or n >= 3) else set()
+
+
+def states(statement: str, quotes: Sequence[str], fact: KeyFact) -> bool:
+    """Whether a statement may be named as this key fact: it bears on it, a quote it cites does too, and every word it
+    shares with it is in those quotes. The record's own sentence, copied beside a quote about something else, is not it
+    (review: such a copy became one of the story's best facts)."""
+    shared = _asked_words(statement) & fact.words
+    return (bool(bears_on(statement, fact)) and any(bears_on(q, fact) for q in quotes)
+            and shared <= {w for q in quotes for w in _asked_words(q)})
+
+
+KEY_FACT_QUOTES = 4   # quotes kept for one key fact when the evidence is cut, and named to the sheet's writer
+
+
+def key_fact_sentences(said: Sequence[str], facts: Sequence[KeyFact], most: int,
+                       pages: Sequence[str] | None = None) -> list[list[int]]:
+    """For each key fact, where in `said` the sentences are that bear on it: at most `most`, the one that says most of
+    it first (a word few sentences say counts most). `pages`: the page of each, and every page's best comes before any
+    page's second, so that a second source is not passed over."""
+    out = []
+    for fact in facts:
+        found = {i: words for i, s in enumerate(said) if (words := bears_on(s, fact))}
+        often = Counter(w for words in found.values() for w in words)
+        order = sorted(found, key=lambda i: (-sum(1 / often[w] ** 0.5 for w in found[i]), i))
+        if pages is not None:
+            seen: Counter[str] = Counter()
+            turn = {}
+            for i in order:
+                turn[i] = seen[pages[i]]
+                seen[pages[i]] += 1
+            order.sort(key=lambda i: turn[i])
+        out.append(order[:most])
+    return out
+
+
+def _in_turn(places: list[list[int]]) -> list[int]:
+    """The first of every key fact, then the second of every one, and so on, each place once."""
+    longest = max(map(len, places), default=0)
+    return list(dict.fromkeys(i for turn in range(longest) for at in places for i in at[turn:turn + 1]))
+
+
+def within(quotes: list[dict[str, Any]], limit: int, facts: Sequence[KeyFact]) -> list[dict[str, Any]]:
+    """At most `limit` quotes, in their order: those that bear on a key fact first, then the first others. Cut from the
+    end alone, the pages read last lost their quotes, whatever they said."""
+    if len(quotes) <= limit:
+        return quotes
+    best = key_fact_sentences([q["quote"] for q in quotes], facts, KEY_FACT_QUOTES, [q["url"] for q in quotes])
+    first = _in_turn(best)
+    kept = list(dict.fromkeys([*first, *range(len(quotes))]))[:limit]
+    return [quotes[i] for i in sorted(kept)]
+
+
+def choose(said: list[str], usual: Callable[[str], bool], asked: set[str], limit: int,
+           facts: Sequence[KeyFact] = ()) -> list[str]:
+    """At most `limit` sentences of a page, in its own order. First the two that say most of each key fact (`facts`,
+    rc98: the words of all of them together let one fact take every place). Then up to half are those that say most of
+    what the topic asks, each with the answer that follows it, the rest its first ones. There only `usual` sentences (a
+    figure, a word of the subject) are asked for: a cited guide's line about a chapel is no fact of the sphinx beside
+    it. Read from the top only, the article on the Great Sphinx was used up before its section on the nose, and an
+    episode on who broke the nose never met the two best known witnesses (production, 2026-12-26). A word most of the
+    page says counts little, one it says once counts most."""
     words = [_asked_words(s) & asked for s in said]
     often = Counter(w for found in words for w in found)
     worth = [sum(1 / often[w] ** 0.5 for w in found) if len(found) > 1 and usual(s) else 0.0
              for s, found in zip(said, words, strict=True)]
     kept: set[int] = set()
+    for i in _in_turn(key_fact_sentences(said, facts, 2)):
+        answer = {i + 1} if i + 1 < len(said) and _ANSWERS.match(said[i + 1]) else set()
+        if len(kept | {i} | answer) <= limit:
+            kept |= {i} | answer
     for i in sorted((i for i, w in enumerate(worth) if w), key=lambda i: (-worth[i], i)):
         answer = {i + 1} if i + 1 < len(said) and _ANSWERS.match(said[i + 1]) else set()
         if len(kept | {i} | answer) <= limit // 2:
@@ -397,15 +488,23 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
     """rc92: (quotes, sources) from the pages the topic itself names as its sources. The bank requires one, and the
     research never opened it unless it was a Wikipedia article. A page counts at its own site's tier (it was chosen
     for the topic, not by a Wikipedia article's editor) and gives only its sentences that name the subject
-    (topic_subject.naming_test): a guide to a district also counts its other sights and its parking price, and those
-    became tier 1 facts "about" the subject. A DOI is asked of OpenAlex, which knows its journal and has the abstract
+    (topic_subject.naming_test) or bear on one of the topic's key facts (rc98, the two best for each: the page was
+    declared for them, and a topic on a map's error was refused the page with the decree that ended it, which does not
+    say "map"). A guide to a district also counts its other sights and its parking price, and those became tier 1 facts
+    "about" the subject. A DOI is asked of OpenAlex, which knows its journal and has the abstract
     (publishers' own pages refuse readers). Wikipedia articles and UNESCO list records are read elsewhere
     (_subject_articles, fact_sheet._unesco_evidence). One page at a time through page_text and its address guard."""
     from .topic_subject import naming_test, wikipedia_title
     names = naming_test(topic)
     asked = _asked(topic, terms)
+    facts = key_facts(topic)
     picked: list[dict] = []
     sources: list[dict] = []
+
+    def on_topic(said: list[str]) -> list[str]:
+        best = {i for fact, places in zip(facts, key_fact_sentences(said, facts, 2), strict=True) for i in places
+                if len(bears_on(said[i], fact)) > 1}   # without the subject's name, two words of the fact itself
+        return [s for i, s in enumerate(said) if i in best or names(s)]
     for source in topic.get("sources") or []:
         url = str((source or {}).get("url") or "")
         parsed = urlparse(url)
@@ -416,19 +515,21 @@ def declared_quotes(topic: dict, terms: list[str], per_page: int = 12) -> tuple[
         if host in ("doi.org", "dx.doi.org"):
             work = f"{OPENALEX_WORKS}?filter=doi:{quote(parsed.path.strip('/'), safe='/.')}&per-page=1"
             found, works = _openalex_quotes(work, set(terms), per_page)
-            found = [q for q in found if names(q["quote"])]
+            told = set(on_topic([q["quote"] for q in found]))
+            found = [q for q in found if q["quote"] in told]
             picked += found
             sources += works if found else []
             continue
         body = page_text(url)
-        said = [s for s in sentences(body or "") if names(s)]
+        said = on_topic(sentences(body or ""))
         if not said:
             log.info("Declared source of %s not used: %s.", topic.get("id"),
-                     "no sentence of it names the subject" if body else "it could not be read as a page")
+                     "no sentence of it names the subject or bears on a key fact" if body
+                     else "it could not be read as a page")
             continue
         title = str(source.get("title") or host)
         picked += [{"url": url, "title": title, "quote": s, "fetch": FETCH_DECLARED}
-                   for s in choose(said, lambda _s: True, asked, per_page)]
+                   for s in choose(said, lambda _s: True, asked, per_page, facts)]
         sources.append({"title": title, "url": url})
     return picked, sources
 
@@ -449,8 +550,9 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     if place and place not in titles:
         titles.append(place)
     declared, declared_sources = declared_quotes(topic, terms)
+    facts = key_facts(topic)
     if not titles:
-        return declared[:max_quotes], declared_sources
+        return within(declared, max_quotes, facts), declared_sources
     from .topic_subject import distinctive_terms, mentioned
     asked = _asked(topic, terms)
     own = distinctive_terms(topic)   # what the place's page must say: never the "Roman" of "Gallo-Roman Museum"
@@ -462,7 +564,7 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
     links: List[str] = []
 
     def take(src_url: str, src_title: str, body: str, limit: int) -> int:
-        chosen = choose(sentences(body), lambda s: bool(re.search(r"\d", s)) or says_subject(s), asked, limit)
+        chosen = choose(sentences(body), lambda s: bool(re.search(r"\d", s)) or says_subject(s), asked, limit, facts)
         for s in chosen:   # reached through the article's links: tier 3 whatever its host, never a second site
             picked.append({"url": src_url, "title": src_title, "quote": s, "tier": 3, "fetch": FETCH_WIKIPEDIA_CITED})
         return len(chosen)
@@ -478,7 +580,8 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
         url, text, refs = article(title)
         subject = idx < subject_count   # the place's article: only its sentences that say a subject word
         if subject:
-            chosen = choose(sentences(text), lambda s: says_subject(s) or bool(re.search(r"\d", s)), asked, per_article)
+            chosen = choose(sentences(text), lambda s: says_subject(s) or bool(re.search(r"\d", s)), asked, per_article,
+                            facts)
         else:
             chosen = [s for s in sentences(text) if says_subject(s, place_page=True)][:per_article]
         picked += [{"url": url, "title": f"Wikipedia: {title}", "quote": s, "fetch": FETCH_WIKIPEDIA} for s in chosen]
@@ -499,4 +602,4 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_referenc
             fetched += 1
     log.info("Free evidence for %s: %d quotes (including %d scholarly) from Wikipedia + %d cited pages.",
              topic.get("id"), len(picked), len(scholarly_quotes), fetched)
-    return picked[:max_quotes], sources
+    return within(picked, max_quotes, facts), sources

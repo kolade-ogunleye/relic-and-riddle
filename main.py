@@ -4155,12 +4155,20 @@ class PipelineCoordinator:
             from src import config as pipeline_config
             checkpoints = Checkpoints(run_dir)
             timer, t0 = StageTimer(run_dir), time.perf_counter()
-            script_inputs = {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
-                             "fact_sheet": file_inputs([fact_sheet_path(topic["id"])])}
+
+            def script_inputs(sheet: Path | None = None) -> dict[str, Any]:
+                """What the script is made from, as it is now: the writer builds a missing fact sheet, so a record made
+                from the state before it named no sheet, and every resume of a topic's first run wrote and voiced
+                its script again (rc98; dev, 26 December 2026)."""
+                return {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
+                        "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
             saved_script = run_dir / "verified_script.json"
             saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
-            too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
-                            and self._spoken_length_now(saved))
+            keeps = bool(saved.get("guardrail_passed")) and self._keeps_script(checkpoints, script_inputs, saved,
+                                                                               topic["id"])
+            # a take already made of it says how long it runs: no measurement does better
+            too_long_now = keeps and not self._take_fits(checkpoints, run_dir, saved, dry_run) and \
+                self._spoken_length_now(saved)
             kept_words = False  # a script carried over word for word: its voiceover carries over too
             from src import operator_copy
             operator_copy.carry(self.db, self._feedback().get("from_run") or getattr(self, "reuse_from", None), run_id)
@@ -4171,13 +4179,13 @@ class PipelineCoordinator:
                 payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                        initial_payload=saved, initial_notes=too_long_now)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
-            elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
+                checkpoints.complete("script", script_inputs(), [saved_script])
+            elif keeps:
                 payload = self._with_operator_copy(topic, run_id, saved)
                 log.info("Resuming with verified script inputs and intact metadata.")
                 if payload is not saved:
                     saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                    checkpoints.complete("script", script_inputs, [saved_script])
+                    checkpoints.complete("script", script_inputs(), [saved_script])
             else:
                 fb = self._feedback()
                 if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
@@ -4202,7 +4210,7 @@ class PipelineCoordinator:
                     else:
                         payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
+                checkpoints.complete("script", script_inputs(), [saved_script])
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
                 return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
@@ -4395,7 +4403,7 @@ class PipelineCoordinator:
                 payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                        initial_payload=payload, initial_notes=str(exc))
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
+            checkpoints.complete("script", script_inputs(), [saved_script])
 
         # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
         # concrete line no photo shows goes back to the writer once, while it is still only words.
@@ -4420,7 +4428,7 @@ class PipelineCoordinator:
         if checked is not payload:
             payload = checked
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
+            checkpoints.complete("script", script_inputs(), [saved_script])
         return payload
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
@@ -4495,6 +4503,33 @@ class PipelineCoordinator:
         self._photo_pool_gate(topic, run_id, extended)   # its added sentences add photo beats: checked before paying
         log.info("Script extended from %d to %d words after a %.1fs take; voicing it once more.", before, after, seconds)
         return extended, {"seconds": round(seconds, 2), "words_before": before, "words_after": after}
+
+    @staticmethod
+    def _keeps_script(checkpoints, script_inputs, saved: dict[str, Any], topic_id: str) -> bool:
+        """Whether a resumed run goes on with its script: its record holds; or, for a run from before rc98 whose own
+        script stage built the fact sheet, the record names the sheet there was before and the script's signed fact
+        review is current on the one there is."""
+        if checkpoints.reusable("script", script_inputs()):
+            return True
+        from src.fact_evidence import current_fact_review
+        shipped = config.DATA_DIR / "fact_sheets" / f"{topic_id}.json"
+        return checkpoints.reusable("script", script_inputs(shipped)) and current_fact_review(saved)
+
+    def _take_fits(self, checkpoints, run_dir: Path, saved: dict[str, Any], dry_run: bool) -> bool:
+        """Whether this run has a take of exactly this script that it may use and that fits the length limits."""
+        from src.audio_engine import voiceover_file
+        from src.script_engine import duration_problem
+        take = voiceover_file(run_dir)
+        if not take.is_file():
+            return False
+        try:
+            voice = json.loads((run_dir / "voice.json").read_text(encoding="utf-8"))
+            made_for = self.voice_inputs(saved.get("narration_script") or "", dry_run)
+            return self.voice_reusable(checkpoints, made_for, voice, dry_run) and not duration_problem(
+                self.audio_engine.get_duration(take))
+        except Exception as e:  # noqa: BLE001 - a take that cannot be judged keeps nothing: it is measured as before
+            log.debug("The saved take was not judged: %s", e)
+            return False
 
     def _spoken_length_now(self, saved: Dict[str, Any]) -> str:
         """Why a saved script would run too long or short when spoken at the voice's current measured pace,

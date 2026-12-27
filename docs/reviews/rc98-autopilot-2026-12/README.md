@@ -14,6 +14,7 @@ A finished video still needs your approval; nothing here decides, books or posts
 | A service out, a quota, Wikimedia | again after 1 h, 6 h, then daily, 7 times; one with its script made goes on in place | waits until that service is asked again |
 | Too few pictures | back in the queue, where the gate holds it until it has more | next topic at once |
 | Enough pictures, but not for its story | when the set has changed, or after a release | next topic at once |
+| Pictures, and the run has its voice | never made anew: the same run goes on, with its script and voice, when the set has changed or after a release; more are looked for that night and each week | next topic at once |
 | Too few facts | after a week, twice | next topic (as before) |
 | A check refused the script, or anything unknown | once the next day; the same failure again: once after each of the next 2 releases | next topic at once |
 | Crash, deadline | once the next day, then after a release | next topic |
@@ -96,6 +97,7 @@ of yesterday and of the month. Read from the records, no model. A stop of the ru
 | no topic is ready until Wednesday 14:00 | 0 0 1 1 1 1 0 | 0 0 1 1 1 1 0 | 0.00 0.00 1.65 1.65 1.65 1.65 0.00 | Mon, day 1 | queue-empty ×4 | - | 0 of 0 | 0 |
 | the voice service cannot be reached on Monday 07:00 to 09:00 | 1 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.65 1.65 1.65 1.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×1 | - | 1 of 1 | 0 |
 | three topics have too few facts | 0 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.00 1.65 1.65 1.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×1 | - | 0 of 3 | 0 |
+| pictures missing after the voice; more arrive on Wednesday 12:00 | 1 1 2 1 1 1 1 | 2 1 2 1 1 1 1 | 2.65 1.65 1.65 1.65 1.65 1.65 1.65 | never | none | - | 1 of 1 | 0 |
 | a service is out for 21 days | 0 ×21 | 3 ×2, 1 ×3, 2 ×1, 1 ×3, 3 ×1, 1 ×3, 2 ×2, 1 ×3, 3 ×1, 1 ×2 | 3.00 ×2, 1.00 ×3, 2.00 ×1, 1.00 ×3, 3.00 ×1, 1.00 ×3, 2.00 ×2, 1.00 ×3, 3.00 ×1, 1.00 ×2 | Mon, day 1 | standstill ×21, fail ×3 | - | 2 of 3 | 0 |
 | a stock of 3, one run in three fails | 2 2 1 1 1 1 1 | 3 3 1 2 1 2 1 | 4.30 4.30 1.65 2.65 1.65 2.65 1.65 | never | none | 0 | 4 of 4 | 0 |
 | a stock of 3, and for 14 days nobody decides | 3 ×1, 0 ×13 | 3 ×1, 0 ×13 | 4.95 ×1, 0.00 ×13 | Tue, day 2 | standstill ×13 | 13 | 0 of 0 | 0 |

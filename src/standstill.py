@@ -47,9 +47,10 @@ def open_slot(db: Any, now: datetime) -> datetime | None:
 
 
 def waiting(db: Any, now: datetime) -> list[str]:
-    """The reviews of videos begun longer than WAITING ago."""
-    return [run for run, _ in db.waiting_reviews()
-            if (at := recovery._at((db.get_run(run) or {}).get("created_at"))) and now - at >= WAITING]
+    """The reviews of videos begun longer than WAITING ago; one that went on later counts from then."""
+    from .worker_deadline import STARTED_PREFIX
+    return [run for run, _ in db.waiting_reviews() if (at := recovery._at(
+        db.get_setting(STARTED_PREFIX + run) or (db.get_run(run) or {}).get("created_at"))) and now - at >= WAITING]
 
 
 def decided_at(db: Any) -> datetime | None:

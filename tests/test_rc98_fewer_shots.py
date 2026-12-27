@@ -289,6 +289,7 @@ def test_two_lines_given_away_each_name_the_shots_that_carry_them(tmp_path):
 def test_a_topic_that_lacked_a_picture_is_looked_for_at_night_once_and_not_while_you_hold_it(tmp_path, monkeypatch, db):
     import main
     from src import asset_pipeline as ap
+    from src import recovery
     from src.credits import load_credits
     monkeypatch.setattr(ap, "ASSETS_DIR", tmp_path)
     topic = db.get_topic_by_id("01_topic")
@@ -299,7 +300,7 @@ def test_a_topic_that_lacked_a_picture_is_looked_for_at_night_once_and_not_while
     assert not ap.refresh_due(load_credits(tmp_path / "01_topic"))         # 13 photos: enough, as before
     asked = []
     monkeypatch.setattr(ap, "ensure_pool", lambda t, **k: asked.append((t["id"], k)))
-    db.set_setting(main.SHORT_FOR_A_LINE + "01_topic", "the line")
+    db.set_setting(recovery.SHORT_FOR_A_LINE + "01_topic", "the line")
     db.record_topic_status("01_topic", "pending_approval")
     assert main.look_for_a_line(db) == "" and asked == []                  # a video of it waits for you
     db.record_topic_status("01_topic", "failed")

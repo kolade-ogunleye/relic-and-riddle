@@ -483,17 +483,22 @@ def _distinct_photos(media):
 
 def look_for_a_line(db) -> str:
     """The nightly pass, one topic a night (rc98): more pictures for one whose last video had a line without a picture
-    of its own (fewer_shots), by the same search, limits and review as any thin set. Not while a video of it is made or
-    in your hands: its set stays as you see it. Returns the topic looked for, or ""."""
+    of its own (fewer_shots), or whose run waits for one with its voice (recovery): by the same search, limits and
+    review as any thin set. A run that still waits has its set looked for again after a week. Not while a video of it is
+    made or in your hands: its set stays as you see it. Returns the topic looked for, or ""."""
     from src.asset_pipeline import ensure_pool, want_more
     with db._conn() as conn:
-        rows = conn.execute("SELECT key FROM settings WHERE key LIKE ? AND value <> '' ORDER BY rowid",
-                            (SHORT_FOR_A_LINE + "%",)).fetchall()
-    for (key,) in rows:
-        topic = db.get_topic_by_id(key[len(SHORT_FOR_A_LINE):])
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ? AND value <> '' ORDER BY rowid",
+                            (recovery.SHORT_FOR_A_LINE + "%",)).fetchall()
+    now = datetime.now(UTC)
+    for key, value in rows:
+        topic = db.get_topic_by_id(key[len(recovery.SHORT_FOR_A_LINE):])
+        if (later := recovery._at(value)) and later > now:
+            continue
         if topic and topic["status"] not in ("queued", "failed", "published"):
             continue
-        db.set_setting(key, "")
+        waits = topic and recovery.record(db, topic["id"]).get("resume")
+        db.set_setting(key, (now + recovery.LINE_AGAIN).isoformat() if waits else "")
         try:
             if topic and want_more(topic["id"]):
                 log.info("More pictures are looked for: %s had a line without its own.", topic["id"])
@@ -510,9 +515,6 @@ def _reel_beats(payload, words, vo_dur, scene_media):
     from src.scene_planner import script_asks_for_graphics
     spare = len(_distinct_photos(scene_media)) + (1 if script_asks_for_graphics(payload) else 0)
     return segment_beats(words, vo_dur, most=spare)
-
-
-SHORT_FOR_A_LINE = "short-for-a-line:"   # + topic id: a line of its last video no picture of its own could be had for
 
 
 class PipelineCoordinator:
@@ -5598,7 +5600,7 @@ class PipelineCoordinator:
             fit_report = fewer_shots.shared_report(fit_report, went, beats, scenes, rows)
             held = {**held, "merged": sorted({went[b - 1] + 1 for b in held.get("merged") or [] if 0 < b <= len(went)}),
                     "repeats": [], "shared": rows}
-            self.db.set_setting(SHORT_FOR_A_LINE + topic["id"], str(rows[0]["line"])[:200])   # looked for at night
+            self.db.set_setting(recovery.SHORT_FOR_A_LINE + topic["id"], str(rows[0]["line"])[:200])
             return beats, scenes, durations, fit_report, held, [went[w] for w in where]
         except JobCancelled:
             raise

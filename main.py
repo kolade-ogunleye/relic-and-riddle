@@ -5471,8 +5471,38 @@ class PipelineCoordinator:
         return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
                        + ": use them where they show what is said.")
 
+    def _fewer_shots(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words):
+        """The plan after fewer_shots.recut (rc98): a Reel line whose photo is still shown twice, or held past the
+        limit, when every fallback is spent gives its words to the photos beside it, so the plan gate does not end a
+        run whose script and voice are paid for. Unchanged where that is not possible. Never raises, except a cancel."""
+        same = (beats, scenes, durations, fit_report, held, where)
+        try:
+            from src import fewer_shots
+            from src.config import OUTPUT_DIR
+            from src.scene_planner import crop_repeats, reel_photo_coverage
+            title, folder = topic.get("title", run_id), OUTPUT_DIR / run_id
+            check, keep_looks = self._line_check(run_id, topic, fit_report)
+            try:
+                made = fewer_shots.recut(
+                    beats, scenes, durations, words, {b - 1 for b in fit_report.get("fits") or []},
+                    lambda b, s, d: reel_photo_coverage(s, d, crop_repeats(b, s, title, folder)), check)
+            finally:
+                keep_looks()
+            if made is None:
+                return same
+            beats, scenes, durations, went, rows = made
+            fit_report = fewer_shots.shared_report(fit_report, went, beats, scenes, rows)
+            held = {**held, "merged": sorted({went[b - 1] + 1 for b in held.get("merged") or [] if 0 < b <= len(went)}),
+                    "repeats": [], "shared": rows}
+            return beats, scenes, durations, fit_report, held, [went[w] for w in where]
+        except JobCancelled:
+            raise
+        except Exception as e:  # a repair, never a new way for a run to fail
+            log.warning("A line could not be given to the shots beside it (%s); the plan is kept.", e)
+            return same
+
     def _settle_repeats(self, run_id, topic, beats, scenes, durations, fit_report, held, where, pool, judged=None,
-                        line_beat=None):
+                        line_beat=None, words=None):
         """_hold_short_pool's result after scene_planner.settle_repeats: a Reel photo still shown twice, which the plan
         gate would end the run on, gets its last fallbacks (rc93). Never raises, except a cancel: the plan stays as it
         was on a failure."""
@@ -5489,11 +5519,12 @@ class PipelineCoordinator:
                 work_dir=OUTPUT_DIR / run_id, judged=judged, line_beat=found,
                 cancel=lambda: self._check_cancel(run_id))
             if fit is fit_report:
-                return same
+                return self._fewer_shots(run_id, topic, *same, words) if words else same
             again = reel_photo_coverage(shown, durations)["repeats"]   # as the gate counts: a crop repeats nothing
             held = {**held, "distinct": len({picture_id(p) for p in shown if not is_video(Path(p))}),
                     "repeats": [{**r, "picture": Path(shown[r["beat"] - 1]).name} for r in again]}
-            return beats, shown, durations, fit, held, where
+            settled = (beats, shown, durations, fit, held, where)
+            return self._fewer_shots(run_id, topic, *settled, words) if words else settled
         except JobCancelled:
             raise
         except Exception as e:  # a repair, never a new way for a run to fail
@@ -5766,7 +5797,7 @@ class PipelineCoordinator:
             judged = picture_coverage.judged_pictures(repair_rounds)   # rc93: what the video checks said so far
 
             def settle(pool, credits, judged=judged):
-                return {"pool": pool, "judged": judged,
+                return {"pool": pool, "judged": judged, "words": words,
                         "line_beat": {Path(c["upscaled"]): c.get("beat") for c in credits if c.get("upscaled")}}
             withdrawn: list[Any] = []
             pending: list[dict[str, Any]] = []   # its record rows, written once the plan reaches the render

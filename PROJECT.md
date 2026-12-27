@@ -124,6 +124,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/fact_evidence.py` | Bind a successful factual review to the exact public copy and research file. |
 | `src/fact_quantities.py` | Structured counts and measures on a checked fact (QF-61, operator decision 2026-11-12, answer A: structured counts only). |
 | `src/fact_sheet.py` | Verify first, then write. |
+| `src/fewer_shots.py` | The last rung before a Reel's plan is refused (rc98): a line no photo can show gives its words to the photos beside it, one shot fewer, within the hold limit. |
 | `src/figure_gate.py` | The drawn-figure release gate (design-freeze cycle 0 round 8, lane TRUTH) |
 | `src/figures.py` | The one figure rule (design-freeze cycle 0 round 8, lane TRUTH) |
 | `src/foley_engine.py` | Pillar I: Beat-Accurate Diegetic Foley Engine. |

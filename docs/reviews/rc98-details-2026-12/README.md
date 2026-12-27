@@ -21,3 +21,19 @@ the terracotta army, the ice house, "Excavations at Pompeii" over the Pantheon, 
 refuses that the run waits for pictures with its script and voice instead of showing a poor one.
 
 A general view gets no look of its own: one of the six is a bare desert (Nazca).
+
+## What refuses, and what is only noted (after the review)
+
+The table above is the strict reading. By it 8 of 34 finished Reels would have no way out if every other picture for the
+beat were refused too. So the first release refuses only for good reasons: no part of the topic, text in the photo,
+against its line, cut off. "Nothing clear to see" is noted (`picture_coverage.DULL_DETAILS = "note"`): such a detail is
+the first to give way to another detail, film, the map, a general view or one shot fewer; else it stands, and the card says
+that it shows little. With `"refuse"` one a video may still stand, before its plan would be refused.
+
+| of 34 finished Reels, by the author's verdicts | would stop |
+|---|---|
+| noted, and no other picture for the beat either (the worst case) | 5 |
+| noted, with the general views and next details that are there | 1 (concrete: "Excavations at Pompeii" over the Pantheon) |
+
+A run that stops waits for pictures with its script and voice (src/recovery.py). Every answer of the look is in the run's
+record (`picture_fit.crop_check`: `grade`, `look`), to measure the model on the next videos.

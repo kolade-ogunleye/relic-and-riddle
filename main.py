@@ -6147,6 +6147,8 @@ class PipelineCoordinator:
                                  "rendered.", "; ".join(coverage_gate["problems"]), len(gap_credits))
                         return True
                 if not coverage_gate["ok"]:
+                    # what the looks said of the details: a refused plan writes no picture_fit
+                    payload["refused_crop_check"] = fit_report.get("crop_check") or []
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     from src.scene_planner import coverage_refusal
                     raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held,

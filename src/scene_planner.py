@@ -921,7 +921,8 @@ def _crop_looks_for(k: int, subject: str, cache: dict[str, Any], work_dir: Path 
                   else "yes" if v.get("fits") else "no")
         report.setdefault("crop_check", []).append(
             {"beat": k + 1, "crop": Path(crop).name, "answer": answer,
-             "cached": bool(v and v.get("cached")), "reason": str((v or {}).get("reason") or "")})
+             "cached": bool(v and v.get("cached")), "reason": str((v or {}).get("reason") or ""),
+             **({"grade": v.get("grade") or "", "look": v.get("look") or {}} if v and not v.get("failed") else {})})
         return v
     return look
 
@@ -1265,6 +1266,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                     tiered(k, tier, asset)
                     if grade:
                         report["tiers"][-1]["grade"] = grade
+                    if grade == "dull":
+                        entry["dull"] = True
                     if tier == "map":
                         report["graphic"].append({"beat": k + 1, "from": pick.name, "to": asset.name, "filler": True})
                     log.info("Beat %d: no photo shows its line; filled by the %s tier (%s).", k + 1, tier, asset.name)
@@ -2769,7 +2772,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                   only: tuple[str, ...] | None = None, subject: str = "", look=None,
                   skip: set | None = None, beat: dict[str, Any] | None = None,
                   marked: bool = False, allowed=None, failed: Any = (),
-                  proven: bool = False, taken=None, title: str = "", grades: dict[str, str] | None = None
+                  proven: bool = False, taken=None, title: str = "", grades: dict[str, str] | None = None,
+                  dull: bool | None = None
                   ) -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
@@ -2792,7 +2796,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     beat; a crop not used is removed. `failed`: photographs the video check flagged, never cut again. `allowed(p)`:
     whether a film clip or the map may fill a beat (fit_to_lines). `taken(p)`: what the photograph shows itself on
     another beat (_shown_of), which its crop must not look like; `title`: the topic's. `grades`: told, by path, of a
-    detail that is less than good: ALLOWED by its look, or "unseen" where nobody could.
+    detail that is less than good: ALLOWED or DULL by its look, or "unseen" where nobody could. `dull`: whether one
+    with nothing clear to see may fill the beat where no other detail does (by default: picture_coverage.DULL_DETAILS).
     (tier, asset) or None; no model call but the crops' looks."""
     from . import picture_coverage as pc
     from .footage import clip_record, placement_problem
@@ -2841,6 +2846,9 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
         strong = [p for p in strong if picture_id(p) not in refused]
         if proven:
             strong.sort(key=lambda p: picture_id(p) not in passed)
+        dim = pc.crop_sources(work_dir, pc.DULL)
+        strong.sort(key=lambda p: picture_id(p) in dim)
+        faint = None   # the first that is the topic and shows little
         grade, unseen, chosen = "", None, None   # the first crop nobody could look at, and the first the look passes
         new_looks = 0
         for src in strong[:DETAIL_TRIES]:
@@ -2867,14 +2875,22 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                 break
             log.info("Beat %d: detail crop of %s is not a clear part of the topic (%s).", k + 1, src.name,
                      seen.get("reason"))
-            pc.discard_crop(got[0])
+            if seen.get("grade") == pc.DULL:
+                pc.note_dull(Path(work_dir), pid)
+            if seen.get("grade") == pc.DULL and faint is None and (pc.DULL_DETAILS == "note" if dull is None else dull):
+                faint = (pid, got)
+            else:
+                pc.discard_crop(got[0])
             if new_looks >= DETAIL_LOOKS:
                 break
-        pick = chosen or unseen
-        if unseen is not None and pick is not unseen:
-            pc.discard_crop(unseen[1][0])
+        pick = chosen or faint or unseen
+        for other in (faint, unseen):
+            if other is not None and pick is not other:
+                pc.discard_crop(other[1][0])
         if pick is not None:
-            if grades is not None and (less := "unseen" if pick is unseen else grade if grade == pc.ALLOWED else ""):
+            if grades is not None and (
+                    less := "unseen" if pick is unseen else pc.DULL if pick is faint else
+                    grade if grade == pc.ALLOWED else ""):
                 grades[str(pick[1][0])] = less
             crop_regions.setdefault(pick[0], []).append(pick[1][1])
             return pc.DETAIL_CROP, pick[1][0]
@@ -3039,6 +3055,8 @@ def fit_note(report: Dict[str, Any]) -> str:
                "map": "the locator map is shown instead",
                "generated_art": "a labelled illustration is shown instead"}.get(
             u.get("fallback"), f"its planned photo stays: {u.get('picture', 'its photo')}")
+        if u.get("dull") and u.get("fallback") == "detail_crop":
+            how += "; it shows little, look at it"
         said.append(f"beat {u['beat']}: “{clip(u.get('line', ''), 70)}”: no licensed photo shows it ({how})")
     more = len(unshown) - FIT_NOTE_MAX_BEATS
     return (f"{FIT_NOTE_LABEL}: " + "; ".join(said) + (f"; and {more} more" if more > 0 else "")
@@ -3850,6 +3868,7 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
     cache = beat_images.load_fit_cache()
     looks_before = int(fit.get("crop_looks") or 0)
     given_up: set[int] = set()   # beats nothing could settle
+    grades: dict[str, str] = {}  # the details that are less than good
 
     def kinds(g: dict[str, Any]) -> set[str]:
         """What kinds of problem the gate names (their first words: "a photo", "more than", "only")."""
@@ -3892,6 +3911,7 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
         look = _crop_looks_for(k, subject, cache, work_dir, fit, cancel, extra=pc.LAST_CROP_LOOKS, known_only=down,
                                line=line)
         got = _cascade_fill(k, line, scenes, sources, durations, regions, work_dir, "", only=(pc.DETAIL_CROP,),
+                            grades=grades, dull=step == "dull",
                             look=look, proven=step != "recut" or not (down or fit.get("stopped")), title=subject,
                             taken=lambda p: _shown_of(p, k, scenes, beats, subject, work_dir,
                                                       fit.get("macro_drifts") or ()))
@@ -3925,10 +3945,11 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
                    "reason": "its photo was already shown"}
         done = False
         alike = any(r["beat"] == k + 1 for r in gate.get("crop_repeats") or [])
-        for step in (("recut",) if fit.get("stopped") == "off" else ("recut", "stand_in", "crop") if alike
-                     else ("stand_in", "crop")):
-            if step == "crop" and not crops:
-                continue
+        # "dull": a detail with nothing clear to see, where the run would be refused for want of any (DULL_DETAILS)
+        spent = pc.DULL_DETAILS != "note" and any(t.get("grade") == pc.DULL for t in fit["tiers"])
+        for step in (("recut",) if fit.get("stopped") == "off" else (*(("recut",) if alike else ()), "stand_in",
+                                                                     *(("crop",) if crops else ()),
+                                                                     *(("dull",) if crops and not spent else ()))):
             got = filled(step, k, visual)
             if got is None:
                 continue
@@ -3945,8 +3966,10 @@ def settle_repeats(beats: list[dict[str, Any]], scenes: list[Path], durations: l
                          "instead.", k + 1)
                 done = True
                 break
-            settled(row, tier, filled_by=picture.name)
-            fit["tiers"].append({"beat": k + 1, "tier": tier, "to": picture.name, "cascade": True})
+            less = grades.get(str(picture), "")
+            settled(row, tier, filled_by=picture.name, **({"dull": True} if less == pc.DULL else {}))
+            fit["tiers"].append({"beat": k + 1, "tier": tier, "to": picture.name, "cascade": True,
+                                 **({"grade": less} if less else {})})
             if tier == pc.STAND_IN:
                 fit.setdefault("stand_in", []).append(
                     {"beat": k + 1, "from": before.name, "to": picture.name, "instead_of": before.name,

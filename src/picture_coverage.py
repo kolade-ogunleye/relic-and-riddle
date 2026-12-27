@@ -388,7 +388,11 @@ def note_crop_answer(run_dir: Path, source: str, fits: bool) -> None:
 # is cut off. Its own cache key, beside the picture-line verdicts (beat_images' fit cache); an answer to the older
 # question is not read, and asked for anew when its crop is.
 CROP_QUESTION_KEY = "crop-tier v2|"
-GOOD, ALLOWED = "good", "allowed"   # it goes with its line; it is only not against it: a last resort
+GOOD, ALLOWED, DULL = "good", "allowed", "dull"   # goes with its line; only not against it; nothing clear to see
+# What a DULL detail may do. "note" (the first release, to measure the model's answers): the first to give way to
+# anything better, else it stands and the card says so. "refuse": only one a video, before its plan would be refused.
+# The other reasons refuse for good: no part of the topic, text in the photo, against its line, cut off.
+DULL_DETAILS = "note"
 
 
 def crop_question(subject: str, line: str = "") -> str:
@@ -406,13 +410,23 @@ def crop_question(subject: str, line: str = "") -> str:
             "the object; a detail that fills the picture on purpose is not cut off.")
 
 
+def note_dull(run_dir: Path, source: str) -> None:
+    """A photograph whose detail showed little: the last to be cut again in this run. Never raises."""
+    record = _crop_record(run_dir)
+    try:
+        _write_crop_record(run_dir, {**record, DULL: sorted({*crop_sources(run_dir, DULL), source})})
+    except (OSError, ValueError, TypeError) as e:
+        log.warning("Detail-crop answer not recorded (%s).", e)
+
+
 def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, extra: int = 0,
               known_only: bool = False, line: str = "") -> dict[str, Any] | None:
-    """{"fits", "grade", "topic", "reason", "cached"} for a detail crop against crop_question under `line`, from
+    """{"fits", "grade", "topic", "reason", "look", "cached"} for a detail crop against crop_question under `line`, from
     `cache` when known (free, whatever the cap); else one light look counted against the run's cap (and `extra` beyond
     it): None when the cap is spent or only a known answer is asked for (`known_only`: the checks stopped),
     {"failed": True} when the model could not look (never cached; the caller skips the crop, the check goes on).
-    `grade`: GOOD or ALLOWED for one that fits; `topic`: whether the photograph may be cut for another line."""
+    `grade`: GOOD or ALLOWED for one that fits, DULL for one refused only for showing little; `topic`: whether the
+    photograph may be cut for another line; `look`: every answer as it was given, for the run's record."""
     from . import beat_images, own_lettering
     from .credits import sha256_file
     digest = sha256_file(Path(crop))
@@ -424,7 +438,8 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
     hit = cache.get(key)
     if isinstance(hit, dict) and "fits" in hit:
         return {"fits": bool(hit["fits"]), "grade": str(hit.get("grade") or ""),
-                "topic": bool(hit.get("topic", hit["fits"])), "reason": str(hit.get("reason") or ""), "cached": True}
+                "topic": bool(hit.get("topic", hit["fits"])), "reason": str(hit.get("reason") or ""),
+                "look": dict(hit.get("look") or {}), "cached": True}
     if known_only or not crop_looks_left(run_dir, extra=extra):
         return None
     count_crop_look(run_dir)
@@ -439,9 +454,12 @@ def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path, ex
         (not look["shows"], "no part of the topic"), (look.get("burned_in_text"), "text in the photo"),
         (not look.get("something_to_see", True), "nothing clear to see"),
         (look.get("line") == "against", "it goes against its line"), (look.get("cut_off"), "cut off")) if bad]
-    answer = {"fits": not wrong, "grade": "" if wrong else ALLOWED if look.get("line") == "neutral" else GOOD,
-              "topic": bool(look["shows"] and not look.get("burned_in_text") and look.get("something_to_see", True)),
-              "reason": "; ".join([*wrong, str(look.get("reason") or "")])}
+    grade = (DULL if wrong == ["nothing clear to see"] else "") if wrong else (
+        ALLOWED if look.get("line") == "neutral" else GOOD)
+    answer = {"fits": not wrong, "grade": grade, "topic": bool(look["shows"] and not look.get("burned_in_text")),
+              "reason": "; ".join([*wrong, str(look.get("reason") or "")]),
+              "look": {k: look.get(k) for k in ("shows", "burned_in_text", "text_reason", "reason", "something_to_see",
+                                                "line", "cut_off")}}
     if not look.get("invalid"):
         cache[key] = {**answer, "file": Path(crop).name, "line": "crop tier", "v": beat_images.FIT_VERSION}
     return {**answer, "cached": False}

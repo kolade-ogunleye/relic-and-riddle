@@ -27,7 +27,7 @@ def answering(monkeypatch, calls=None, **more):
     ({"line": "neutral"}, True, pc.ALLOWED, True),
     ({"line": "against"}, False, "", True),                      # another line may still have this photograph
     ({"cut_off": True}, False, "", True),
-    ({"something_to_see": False}, False, "", False),
+    ({"something_to_see": False}, False, pc.DULL, True),       # may stand where nothing else does
     ({"shows": False}, False, "", False),
     ({"burned_in_text": True}, False, "", False)])
 def test_what_one_look_says_of_a_detail(tmp_path, monkeypatch, answer, fits, grade, topic):
@@ -118,3 +118,76 @@ def test_a_marked_detail_gives_its_time_to_the_photos_beside_it_where_they_have_
         else:
             assert scenes[gone - 1] not in now and held["shared"][0]["beat"] == gone and report["tiers"] == []
         assert hold(False)[1] == scenes                                   # a good one is never given up
+
+
+# ------------------------------------------------------------------ nothing clear to see: noted first, never a new stop
+def test_the_run_s_record_has_every_answer(tmp_path, monkeypatch):
+    out, report = planned(tmp_path, monkeypatch, "neutral")
+    row = next(r for r in report["crop_check"] if r["beat"] == 3)
+    assert row["grade"] == pc.ALLOWED and set(row["look"]) == {
+        "shows", "burned_in_text", "text_reason", "reason", "something_to_see", "line", "cut_off"}
+    assert (row["look"]["line"], row["look"]["something_to_see"], row["look"]["cut_off"]) == ("neutral", True, False)
+
+
+@pytest.mark.parametrize("mode, clear, shown", [("note", 1, "clear"), ("note", None, "dull"), ("refuse", None, "none")])
+def test_a_detail_that_shows_little_stands_only_where_no_other_does(tmp_path, monkeypatch, mode, clear, shown):
+    monkeypatch.setattr(pc, "DULL_DETAILS", mode)
+    pool = photos(tmp_path / "topic", 5)
+    asked, grades = [], {}
+
+    def look(crop):
+        asked.append(crop)
+        see = clear is not None and len(asked) == clear + 1
+        return {"fits": see, "grade": pc.GOOD if see else pc.DULL, "topic": True, "cached": False, "reason": "r"}
+    got = scene_planner._cascade_fill(1, "a line", [pool[-1], pool[-1]], pool[:-1], [4.0, 4.0], {}, tmp_path / "run",
+                                      "", only=(pc.DETAIL_CROP,), look=look, grades=grades)
+    assert (got is None) == (shown == "none")
+    assert list(grades.values()) == ([pc.DULL] if shown == "dull" else [])
+    assert len(list((tmp_path / "run").rglob("*.png"))) == (0 if shown == "none" else 1)   # the others are removed
+    assert pc.crop_sources(tmp_path / "run", pc.DULL) and not pc.refused_sources(tmp_path / "run")
+
+
+@pytest.mark.parametrize("answer, stands", [({"something_to_see": False}, True), ({"line": "against"}, False),
+                                            ({"shows": False}, False), ({"cut_off": True}, False),
+                                            ({"burned_in_text": True}, False),
+                                            ({"something_to_see": False, "cut_off": True}, False)])
+@pytest.mark.parametrize("mode", ["note", "refuse"])
+def test_before_a_plan_is_refused_one_that_shows_little_may_stand(tmp_path, monkeypatch, mode, answer, stands):
+    """Borobudur's plan: beat 3 shows the opening again, no general view, no time beside it."""
+    monkeypatch.setattr(pc, "DULL_DETAILS", mode)
+    answering(monkeypatch, **answer)
+    beats, scenes, durations, _words = plan(tmp_path, "borobudur", [0, None, 0, 1, 2, None, 3, 4, 5, 6])
+    beats[2]["visual"] = pc.ABSTRACT
+    fit = {"fits": [], "stopped": "", "tiers": [], "unshown": [{"beat": 3, "line": beats[2]["text"], "picture": "x",
+                                                                 "reason": "r", "fallback": "held"}]}
+    pool = [p for p in sorted(scenes[0].parent.glob("*.jpg"))]
+
+    def settle(more=(), **k):
+        return scene_planner.settle_repeats(beats, scenes, durations, {**fit, "tiers": [*more]}, pool, None,
+                                            "The temple", work_dir=tmp_path / "run", **k)
+    shown, report = settle()
+    assert scene_planner.reel_photo_coverage(shown, durations)["ok"] is stands
+    if stands:
+        assert report["tiers"][0]["grade"] == pc.DULL
+        assert "it shows little, look at it" in scene_planner.fit_note(report)
+        assert settle(crops=False)[0] == scenes                              # first the photos beside it are asked
+        again = settle([{"beat": 9, "tier": pc.DETAIL_CROP, "to": "other.png", "grade": pc.DULL}])[0]
+        assert (again == scenes) is (mode == "refuse")                       # there: one a video
+
+
+def test_a_refused_plan_keeps_the_answers_too(db, monkeypatch, tmp_path):
+    from src.visual_engine import MissingAssetsError
+    from tests import test_rc93_filler as filler
+    monkeypatch.setattr(beat_images, "line_fit", lambda *a, **k: {"fits": False, "reason": "r", "cached": True})
+    rows = [{"beat": 3, "crop": "x.png", "answer": "no", "grade": "", "look": {"line": "against"}}]
+    real = scene_planner.settle_repeats
+
+    def settled(*a, **k):
+        shown, fit = real(*a, **k)
+        fit["crop_check"] = rows
+        return shown, fit
+    monkeypatch.setattr(scene_planner, "settle_repeats", settled)
+    _renders, payload, run, _searches = filler.loop(db, monkeypatch, tmp_path, [], placed=False)
+    with pytest.raises(MissingAssetsError):
+        run()
+    assert payload["refused_crop_check"] == rows

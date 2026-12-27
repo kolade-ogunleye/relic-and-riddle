@@ -1,0 +1,120 @@
+"""rc98: a detail cut from a photo is shown only where there is something to see, whole, and not against its line.
+
+Of the 37 details in 35 finished development videos sixteen were a part of the topic and poor all the same: bare
+ground, a crack in plaster, a crowd under "mortar that hardened over time", the Sphinx without its head. The one look a
+detail gets asked only whether it belongs to the topic. No model and no network: every look is a stub."""
+import pytest
+from PIL import Image
+
+from src import beat_images, config, scene_planner
+from src import picture_coverage as pc
+from tests.test_rc93_filler import photos, timed
+from tests import test_rc98_fewer_shots as fewer
+
+RIVERS, plan, reel = fewer.RIVERS, fewer.plan, fewer.reel   # reel: the 9:16 fixture
+LINE = "New calcium carbonate crystals reseal each crack."
+
+
+def answering(monkeypatch, calls=None, **more):
+    said = {"checked": True, "shows": True, "burned_in_text": False, "reason": "r", "something_to_see": True,
+            "line": "fits", "cut_off": False, **more}
+    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, **k: (calls if calls is not None else []).append(
+        k) or dict(said))
+
+
+@pytest.mark.parametrize("answer, fits, grade, topic", [
+    ({}, True, pc.GOOD, True),
+    ({"line": "neutral"}, True, pc.ALLOWED, True),
+    ({"line": "against"}, False, "", True),                      # another line may still have this photograph
+    ({"cut_off": True}, False, "", True),
+    ({"something_to_see": False}, False, "", False),
+    ({"shows": False}, False, "", False),
+    ({"burned_in_text": True}, False, "", False)])
+def test_what_one_look_says_of_a_detail(tmp_path, monkeypatch, answer, fits, grade, topic):
+    crop, cache, calls = tmp_path / "crop.png", {}, []
+    Image.new("RGB", (60, 80), "red").save(crop)
+    answering(monkeypatch, calls, **answer)
+    got = pc.crop_look(crop, "Roman concrete", cache, tmp_path, line=LINE)
+    assert (got["fits"], got["grade"], got["topic"]) == (fits, grade, topic)
+    again = pc.crop_look(crop, "Roman concrete", cache, tmp_path, line=LINE)
+    assert again == {**got, "cached": True} and len(calls) == 1 == pc._crop_looks(tmp_path)   # one look, one answer
+    assert calls[0]["schema"] is beat_images.DetailVerdict and LINE in calls[0]["ask"]
+    pc.crop_look(crop, "Roman concrete", cache, tmp_path, line="Another line.")
+    assert len(calls) == 2                                       # it is judged under its own line
+
+
+def test_an_answer_to_the_older_question_is_asked_for_anew(tmp_path, monkeypatch):
+    from src.credits import sha256_file
+    crop, calls = tmp_path / "crop.png", []
+    Image.new("RGB", (60, 80), "red").save(crop)
+    old = {beat_images.fit_key(sha256_file(crop), "crop-tier v1|Roman concrete"): {"fits": True}}
+    answering(monkeypatch, calls, something_to_see=False)
+    assert pc.crop_look(crop, "Roman concrete", old, tmp_path)["fits"] is False and len(calls) == 1
+
+
+def test_the_look_asks_for_every_answer_in_the_one_call(monkeypatch, tmp_path):
+    from src import free_llm
+    crop, sent = tmp_path / "crop.png", []
+    Image.new("RGB", (60, 80), "red").save(crop)
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    monkeypatch.setattr(free_llm, "structured", lambda system, content, schema, **k: sent.append(schema) or schema(
+        shows_subject=True, reason="A wall of stone.", something_to_see=True, line="neutral", cut_off=False))
+    got = pc.crop_look(crop, "The mortar", {}, tmp_path, line=LINE)
+    assert got["grade"] == pc.ALLOWED and sent == [beat_images.DetailVerdict]
+    assert {"something_to_see", "line", "cut_off"} <= set(beat_images.DetailVerdict.model_json_schema()["required"])
+    assert "something_to_see" not in beat_images.PictureVerdict.model_fields   # no other look answers more
+
+
+def planned(tmp_path, monkeypatch, line_answer, seen="Shows the mortar."):
+    """Beat 3's line no photo shows; every other photo shows its line; a detail answers `line_answer`."""
+    pool = photos(tmp_path / "topic", 6, seen)
+    lines = ["The opening.", "It heals.", "A bare line of nothing.", "It holds.", "It ends."]
+    beats, _ = timed(lines, [4.0] * 5)
+    beats[2]["visual"] = pc.KIND_OF_THING
+
+    def look(p, q, **k):
+        crop = pc.DETAIL_DIR in p.parts
+        return {"checked": True, "shows": crop or str(q).strip() != lines[2], "burned_in_text": False, "reason": "r",
+                "something_to_see": True, "line": line_answer, "cut_off": False}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
+    monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "picture_fit.json")   # each case its own answers
+    return scene_planner.fit_to_lines(beats, pool[:5], pool, "The healing mortar", work_dir=tmp_path / "run")
+
+
+def test_a_detail_that_is_only_allowed_gives_way_to_a_general_view_and_a_good_one_does_not(tmp_path, monkeypatch):
+    general = "Exterior view of the mortar works."
+    out, report = planned(tmp_path / "a", monkeypatch, "neutral", general)
+    assert not pc.is_detail_crop(out[2]) and [t["tier"] for t in report["tiers"]] == [pc.STAND_IN]
+    assert report["stand_in"][0]["to"] == out[2].name and not list((tmp_path / "a").rglob("detail_crops/*/*.png"))
+    out, report = planned(tmp_path / "b", monkeypatch, "fits", general)
+    assert pc.is_detail_crop(out[2]) and "grade" not in report["tiers"][0]
+    out, report = planned(tmp_path / "c", monkeypatch, "neutral")          # no general view: it stands, and is marked
+    assert pc.is_detail_crop(out[2]) and report["tiers"][0]["grade"] == pc.ALLOWED
+
+
+def test_a_marked_detail_gives_its_time_to_the_photos_beside_it_where_they_have_it(tmp_path, monkeypatch, db):
+    from main import PipelineCoordinator
+    monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
+    answering(monkeypatch)
+    for topic, shown, gone, length in (("toxic_rivers_first_emperor", [*RIVERS[:4], 8, *RIVERS[5:]], 5, 10),
+                                       ("borobudur", [0, None, 8, 1, 2, None, 3, 4, 5, 6], 3, 10)):
+        beats, scenes, durations, words = plan(tmp_path / topic, topic, shown)
+        fit = {"fits": [b for b in range(2, len(beats) + 1) if b != gone and shown[b - 1] is not None], "stopped": "",
+               "tiers": [{"beat": gone, "tier": pc.DETAIL_CROP, "to": scenes[gone - 1].name, "grade": pc.ALLOWED}],
+               "unshown": [{"beat": gone, "line": beats[gone - 1]["text"], "picture": "x", "reason": "r",
+                            "fallback": pc.DETAIL_CROP}]}
+
+        def hold(grade, topic=topic, beats=beats, scenes=scenes, durations=durations, words=words, fit=fit):
+            tiers = [{k: v for k, v in fit["tiers"][0].items() if grade or k != "grade"}]
+            return PipelineCoordinator(db)._hold_short_pool(
+                "r" + topic, {"id": "t", "title": "The place"}, beats, scenes, durations, {**fit, "tiers": tiers}, 9,
+                settle={"pool": [], "judged": None, "line_beat": {}, "words": words})
+        after, now, seconds, report, held, _where = hold(True)
+        assert len(after) == length and scene_planner.reel_photo_coverage(now, seconds)["ok"]
+        if topic == "borobudur":                                          # no time beside it: it stays
+            assert now == scenes and not held.get("shared")
+        else:
+            assert scenes[gone - 1] not in now and held["shared"][0]["beat"] == gone and report["tiers"] == []
+        assert hold(False)[1] == scenes                                   # a good one is never given up

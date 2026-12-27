@@ -106,7 +106,7 @@ def looks(monkeypatch, line: str, shown_by: set[str]):
     """Every photo shows its own line; `line` only a photo in `shown_by`."""
     asked = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         asked.append(Path(path).name)
         ok = line not in str(query) or Path(path).name in shown_by
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
@@ -514,7 +514,7 @@ def test_fruitless_beats_never_leave_a_later_beat_unjudged(tmp_path, monkeypatch
             fits.add((paths[12 + k - 4].name, beats[k]["text"]))
     asked = set()
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         line = next((b["text"] for b in beats if b["text"] in str(query)), "")
         asked.add((Path(path).name, line))
         ok = (Path(path).name, line) in fits
@@ -623,7 +623,7 @@ def test_a_second_pass_still_repairs_the_later_beats(tmp_path, monkeypatch, widt
     scenes, spare, fetched, other = paths[:n], paths[n:n + 4], paths[n + 4:n + 12], paths[n + 12:]
     fits = {(fetched[k - 4].name, beats[k]["text"]) for k in range(4, n)}
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         line = next((b["text"] for b in beats if b["text"] in str(query)), "")
         ok = (Path(path).name, line) in fits
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}

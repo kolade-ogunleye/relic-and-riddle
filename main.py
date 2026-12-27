@@ -5577,10 +5577,23 @@ class PipelineCoordinator:
         return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
                        + ": use them where they show what is said.")
 
-    def _fewer_shots(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words):
+    WEAK_GIVEN_UP = 2   # details of one video, at most, that give their time to the photos beside them
+
+    def _without_weak(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words):
+        """A detail that is only not against its line (picture_coverage.ALLOWED), or that nobody could look at, gives
+        its words to the photos beside it where they have the time (rc98); else it stays."""
+        plan = (beats, scenes, durations, fit_report, held, where)
+        weak = [scenes[r["beat"] - 1] for r in fit_report.get("tiers") or [] if r.get("grade")
+                and 0 < r["beat"] <= len(scenes) and Path(scenes[r["beat"] - 1]).name == r.get("to")]
+        for detail in weak[:self.WEAK_GIVEN_UP]:
+            plan = self._fewer_shots(run_id, topic, *plan, words, weak=detail)
+        return plan
+
+    def _fewer_shots(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words, weak=None):
         """The plan after fewer_shots.recut (rc98): a Reel line whose photo is still shown twice, or held past the
         limit, when every fallback is spent gives its words to the photos beside it, so the plan gate does not end a
-        run whose script and voice are paid for. Unchanged where that is not possible. Never raises, except a cancel."""
+        run whose script and voice are paid for. Unchanged where that is not possible. Never raises, except a cancel.
+        `weak`: a detail to do without, though the gate would pass it."""
         same = (beats, scenes, durations, fit_report, held, where)
         try:
             from src import fewer_shots
@@ -5591,13 +5604,18 @@ class PipelineCoordinator:
             try:
                 made = fewer_shots.recut(
                     beats, scenes, durations, words, {b - 1 for b in fit_report.get("fits") or []},
-                    lambda b, s, d: reel_photo_coverage(s, d, crop_repeats(b, s, title, folder)), check)
+                    lambda b, s, d: {**reel_photo_coverage(s, d, crop_repeats(b, s, title, folder)),
+                                     "weak": [i + 1 for i, p in enumerate(s) if p == weak]}, check,
+                    strict=weak is not None)
             finally:
                 keep_looks()
             if made is None:
                 return same
             beats, scenes, durations, went, rows = made
             fit_report = fewer_shots.shared_report(fit_report, went, beats, scenes, rows)
+            rows = [*({**r, "over": sorted({went[b - 1] + 1 for b in r["over"]})} for r in held.get("shared") or []),
+                    *({**r, "beat": where.index(r["beat"] - 1) + 1} for r in rows)]   # numbered as the plan was
+            fit_report["shared"] = rows
             held = {**held, "merged": sorted({went[b - 1] + 1 for b in held.get("merged") or [] if 0 < b <= len(went)}),
                     "repeats": [], "shared": rows}
             self.db.set_setting(recovery.SHORT_FOR_A_LINE + topic["id"], str(rows[0]["line"])[:200])
@@ -5683,6 +5701,8 @@ class PipelineCoordinator:
             result = same
         if settle is not None and not storyboard:
             result = self._settle_repeats(run_id, topic, *result, **settle)
+            if settle.get("words"):
+                result = self._without_weak(run_id, topic, *result, settle["words"])
         # freeze c6 opfb (F6a): an earlier plan's picture findings are closed (the ledger describes the shipped
         # attempt's pictures); this plan files its own, a defect it still has included
         improve.supersede("picture_fit", "the pictures were planned again (a later attempt or re-plan replaced them)")

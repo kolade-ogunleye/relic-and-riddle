@@ -121,6 +121,7 @@ def _named(gate: Mapping[str, Any]) -> list[list[int]]:
     """For each photo the gate says is shown twice or held over several beats: the beats (from 0) that may give way."""
     rows = [[r["beat"] - 1, r["first"] - 1] for key in ("repeats", "crop_repeats") for r in gate.get(key) or []]
     seen = {b for row in rows for b in row}
+    rows += [[b - 1] for b in gate.get("weak") or []]
     rows += [[b - 1 for b in h["beats"][::-1]] for h in gate.get("long_holds") or []
              if len(h["beats"]) > 1 and not {b - 1 for b in h["beats"][1:]} & seen]
     return [[b for b in row if b > 0] for row in rows]
@@ -132,13 +133,15 @@ def _line(words: Sequence[Mapping[str, Any]], shot: _Shot) -> str:
 
 def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], words: list[dict[str, Any]],
           fits: set[int], judge: Callable[..., dict[str, Any]], check: Callable[[Path, str], bool | None] | None = None,
+          strict: bool = False
           ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]]] | None:
     """The plan with every beat the gate names (a photo shown again, or held past the limit over several beats) given to
     the photos beside it: (beats, scenes, durations, where each old beat went, rows). None, and nothing changed, unless
     all of them could be. `fits`: the beats (from 0) whose photo was judged right for its line. `judge(beats, scenes,
     durations)`: the plan gate (reel_photo_coverage with crop_repeats). `check(photo, line)`: True, False or None
-    (nobody could look). A row: {"beat" (from 1, as it was), "line", "seconds", "over" (the shots, from 1 as they are
-    now, that carry its words), "cuts" (s)}."""
+    (nobody could look). `strict`: only a cut no photo of which stays long into another sentence without a yes (for a
+    plan the gate would pass: judge's "weak", details that only do no harm). A row: {"beat" (from 1, as it was), "line",
+    "seconds", "over" (the shots, from 1 as they are now, that carry its words), "cuts" (s)}."""
     from .scene_planner import _shot_kind, _spoken, _worded
     if config.VIDEO_WIDTH >= config.VIDEO_HEIGHT or not words or len({len(beats), len(scenes), len(durations)}) != 1:
         return None
@@ -195,7 +198,7 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
                 if sure:   # else a photo stays long into another sentence without a yes: only where no cut does better
                     done = (cut, trial, after)
                     break
-        done = done or fallback
+        done = done or (None if strict else fallback)
         if done is None:
             return None
         cut, trial, gate = done

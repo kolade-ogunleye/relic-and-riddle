@@ -263,7 +263,7 @@ def _planner_world(tmp_path, monkeypatch, cap):
     monkeypatch.setattr(config, "PICTURE_CASCADE", True, raising=False)
     monkeypatch.setattr(config, "MAX_GAP_IMAGES_PER_RUN", cap, raising=False)
     scene_planner._folder_credits.cache_clear()
-    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None: {
+    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
         "checked": True, "shows": False, "burned_in_text": False, "reason": "not that"})
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: {"facts": []})
     monkeypatch.setattr(image_gen, "spec_from_facts", lambda line, *a, **k: (

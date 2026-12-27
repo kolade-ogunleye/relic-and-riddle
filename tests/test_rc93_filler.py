@@ -48,7 +48,7 @@ class Looks:
         self.unshown, self.bad, self.down, self.crops, self.photos = set(unshown), set(bad), down, [], []
         monkeypatch.setattr(beat_images, "picture_look", self)
 
-    def __call__(self, path, query, size=512, ask=None):
+    def __call__(self, path, query, size=512, ask=None, **_k):
         crop = pc.DETAIL_DIR in Path(path).parts
         (self.crops if crop else self.photos).append(source(path))
         if self.down:

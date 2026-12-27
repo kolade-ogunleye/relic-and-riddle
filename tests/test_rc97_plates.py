@@ -188,7 +188,7 @@ def test_the_pool_keeps_a_plate_it_set_aside_before_without_a_new_first_look(tmp
         encoding="utf-8")
     looked = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         looked.append(Path(path).suffix)
         return {"checked": True, "shows": True, "burned_in_text": False, "reason": "the monument"}
     monkeypatch.setattr(beat_images.config, "PICTURE_VISION_CHECK", True)
@@ -226,7 +226,7 @@ def test_the_pool_keeps_whether_the_copy_shows_the_subject_and_asks_again_when_t
     cache.write_text(json.dumps({sha256_file(photo): {**INSIDE, **stamp}, sha256_file(copy): {
         "text": False, "reason": "a doorway", "edge": "none", "box": [], **stamp}}), encoding="utf-8")
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         looked.append(Path(path).name)
         return {"checked": True, "shows": False, "burned_in_text": False, "reason": "a bare doorway"}
     monkeypatch.setattr(beat_images.config, "PICTURE_VISION_CHECK", True)
@@ -294,7 +294,7 @@ def opening(tmp_path, monkeypatch, shows, depictions, scenes=(0, 1, 2), **more):
     scene_planner._folder_credits.cache_clear()
     lines, asked = ["How did it break?", "It stands by the river.", "It is still there."], []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         asked.append((int(Path(path).name[:2]) - 1, lines.index(query.strip())))
         ok = asked[-1][1] > 0 or asked[-1][0] in shows
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "the nose is whole"}

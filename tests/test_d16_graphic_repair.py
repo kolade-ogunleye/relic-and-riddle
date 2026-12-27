@@ -51,7 +51,7 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     from src.models import QAReport
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
-    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None: {
+    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
         "checked": True, "shows": True, "burned_in_text": False, "reason": "shows it"})
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord, "_verify_final_copy", lambda *a: None)

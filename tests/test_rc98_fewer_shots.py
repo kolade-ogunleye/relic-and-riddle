@@ -139,7 +139,7 @@ def test_the_run_goes_on_and_the_card_says_what_the_line_shows(tmp_path, monkeyp
     """main._hold_short_pool, as the render loop calls it: before, the plan it gave was refused."""
     from main import PipelineCoordinator
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None: {
+    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None, **_k: {
         "checked": True, "shows": pc.DETAIL_DIR not in Path(p).parts, "burned_in_text": False, "reason": "stub"})
     beats, scenes, durations, words = plan(tmp_path, "island_of_california", ISLAND)
     beats[9]["visual"] = pc.NAMED_SUBJECT
@@ -178,7 +178,7 @@ def test_the_photos_beside_it_come_before_a_detail_and_a_detail_where_they_have_
     time. Borobudur's had none: its detail, where the look passes one, stays the way out."""
     from main import PipelineCoordinator
     monkeypatch.setattr("src.config.OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None: {
+    monkeypatch.setattr(beat_images, "picture_look", lambda p, q, size=512, ask=None, **_k: {
         "checked": True, "shows": True, "burned_in_text": False, "reason": "stub"})
     for topic, shown, gone in (("toxic_rivers_first_emperor", RIVERS, 5),
                                ("borobudur", [0, None, 0, 1, 2, None, 3, 4, 5, 6], 3)):

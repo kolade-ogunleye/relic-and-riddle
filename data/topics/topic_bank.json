@@ -246,7 +246,7 @@
     },
     {
       "id": "damascus_steel_nanotubes",
-      "title": "Damascus Steel & Ancient Carbon Nanotubes",
+      "title": "Damascus Steel and Its Lost Recipe",
       "sub_theme": "Lost Metallurgy",
       "hook": "What hides inside the patterns of an ancient blade?",
       "location": {
@@ -780,7 +780,7 @@
     },
     {
       "id": "odessa_catacombs",
-      "title": "The 1,500-Mile Odessa Catacombs",
+      "title": "The Maze of Quarries Beneath Odesa",
       "sub_theme": "Hidden Infrastructure",
       "hook": "How did quarrying leave a maze beneath a city?",
       "location": {
@@ -1226,7 +1226,7 @@
     },
     {
       "id": "wieliczka_salt_mine",
-      "title": "The Wieliczka Underground Salt Cathedral",
+      "title": "The Salt Chapel of Wieliczka",
       "sub_theme": "Subterranean Marvel",
       "hook": "Why carve a chapel deep inside a salt mine?",
       "location": {

@@ -1,6 +1,6 @@
 """rc99 (production, 27 December 2026): a figure said in two units has one hedge, which stands before the first.
 
-A finished Reel was refused at the release gate: its captions show the narration's own words, "at least 380 square miles,
+A finished Reel was refused at the release gate: its captions show the narration's own words "at least 380 square miles,
 or 1,000 square kilometers", and the second unit was read as a figure of its own that had lost its hedge."""
 import json
 

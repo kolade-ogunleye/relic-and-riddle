@@ -46,6 +46,7 @@ TEXT_CHECKS = {"caption_length"}
 MEASUREMENT_CHECKS = {"media_measurement", "picture_measurement", "audio_measurement"}
 NOTE_KEYS = (
     "operator_copy_note",
+    "slide_fit_note",
     "carousel_review_note",
     "rehearsal_note",
     "scene_plan_note",

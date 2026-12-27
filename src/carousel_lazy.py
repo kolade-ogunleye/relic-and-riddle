@@ -147,6 +147,15 @@ def plan(run_dir: Path | str, stills: list[Path], payload: dict[str, Any]) -> di
     return record
 
 
+def seal_words(run_dir: Path | str, payload: dict[str, Any]) -> None:
+    """The plan's cards as they are now: a slide's text was shortened, and checked, before any deck was drawn of it."""
+    run_dir = Path(run_dir)
+    record, _ = _read_plan(run_dir)
+    discard(run_dir)
+    record["fields_sha256"] = _fields(payload)
+    (run_dir / PLAN).write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
+
+
 def seal_posters(run_dir: Path | str) -> dict[str, Any] | None:
     """Records the run's diagram posters in its plan as production finished them (freeze c6 opfb, F2). `plan` is
     written while graphics.make_all, the callouts and the then-and-now graphic are still drawing their posters in

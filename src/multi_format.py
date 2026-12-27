@@ -11,6 +11,7 @@ import contextlib
 import json
 import logging
 import re
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -4329,6 +4330,39 @@ def diagram_crop(poster: Image.Image) -> tuple[tuple[int, int, int], tuple[int, 
                     min(poster.width, int(xs.max()) + 1 + pad), min(poster.height, int(ys.max()) + 1 + pad))
 _photo_locks: dict[str, threading.Lock] = {}
 _photo_locks_guard = threading.Lock()
+
+
+SLIDE_FIT_SURE = 120   # characters: every heading and body this short together has fitted every slide (84 to 89 a body)
+
+
+def slides_that_do_not_fit(payload: dict[str, Any]) -> dict[int, str]:
+    """{slide number: why} of the cards whose text no permitted size sets whole, on either copy: each long card is set
+    by the renderer itself, alone, over a plain ground, so the words can be shortened before a deck is drawn
+    (production, 27 December 2026: one long body held a finished deck). Nothing is kept of the drawing."""
+    from .figures import deck_lead
+    from .refusal import LayoutError
+    cards = payload.get("carousel_slides") or []
+    narration, lead = str(payload.get("narration_script") or ""), deck_lead(payload)
+    said = [dict(c, **{k: spoken_units(c[k], narration, lead) for k in ("heading", "body")
+                       if isinstance(c.get(k), str)}) for c in cards]
+    long = [i for i, c in enumerate(said) if len(f"{c.get('heading', '')} {c.get('body', '')}") > SLIDE_FIT_SURE]
+    out: dict[int, str] = {}
+    if not long:
+        return out
+    gen, kinds = MultiFormatGenerator(), MultiFormatGenerator.sequence_archetypes(said)
+    with tempfile.TemporaryDirectory(prefix="slide-fit-") as folder:
+        ground = Path(folder) / "ground.jpg"
+        Image.new("RGB", (1440, 1800), (96, 92, 88)).save(ground)
+        for i in long:
+            for facebook in (False, True):
+                try:
+                    gen._render_carousel_slide(kinds[i], ground, ground, said[i], i, len(said),
+                                               payload.get("poll") or {}, "", facebook, tight=False,
+                                               subject=standalone_subject(payload), lead=lead)
+                except LayoutError as e:
+                    out[i + 1] = str(e)
+                    break
+    return out
 
 
 def _photo_lock(output_dir: Path) -> threading.Lock:

@@ -4905,6 +4905,34 @@ class PipelineCoordinator:
             raise RuntimeError(f"Script rejected by guardrail: {notes}")
         return payload
 
+    def _fit_slides(self, topic, run_dir: Path, payload: dict[str, Any]) -> None:
+        """A carousel text that no size sets whole is said shorter before the deck is drawn: one rewrite of those
+        slides, fact-checked as an Edit text is, used only when all of them then fit. Else the deck is held with its
+        reason, as before. Never raises, except a cancel."""
+        import copy
+        from src import carousel_lazy
+        from src.multi_format import slides_that_do_not_fit
+        before = copy.deepcopy(payload)
+        try:
+            if not carousel_lazy.planned(run_dir) or not (long := slides_that_do_not_fit(payload)):
+                return
+            log.info("Carousel text that does not fit its slide: %s.", "; ".join(f"{n}: {w}" for n, w in long.items()))
+            cards = self.script_engine.shorten_slides(topic, payload, long)
+            if cards is None or slides_that_do_not_fit({**payload, "carousel_slides": cards}):
+                log.warning("The slides' text was not shortened to fit; the deck says so.")
+                return
+            payload["carousel_slides"] = cards
+            self._verify_final_copy(payload, topic, approved=before)
+            carousel_lazy.seal_words(run_dir, payload)
+            payload["slide_fit_note"] = "✂️ Said shorter to fit its slide: " + "; ".join(
+                f"slide {n}, “{cards[n - 1]['body']}”" for n in long)
+        except Exception as e:  # noqa: BLE001 - the video is finished; its carousel is held with its own reason
+            payload.clear()
+            payload.update(before)
+            if isinstance(e, JobCancelled):
+                raise
+            log.warning("The slides keep their text (%s).", e)
+
     def _script_progress(self, topic, run_id: str, text: str) -> None:
         """Step 1's sub-step on the run's progress card ("Revising draft 1 (5 claims)", "Final fact check")."""
         if getattr(self, "progress_msg_id", None):
@@ -6563,6 +6591,7 @@ class PipelineCoordinator:
             log.warning("Picture coverage could not grade the video check (%s); its findings stand.", e)
         (run_dir / "qa_report.json").write_text(qa.model_dump_json(indent=2) if qa else "null", encoding="utf-8")
         log.info("%s", re.sub(r"<[^>]+>", "", payload["qa_summary"]).replace("\n", " | "))
+        self._fit_slides(topic, run_dir, payload)
         self._verify_final_copy(payload, topic)
         # Persist the final payload: publishing reads it back (caption incl. music/image credits). The run stays
         # "producing" until its progress panel is finished below (D-18): every progress consumer reads any other

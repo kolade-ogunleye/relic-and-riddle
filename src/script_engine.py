@@ -3292,6 +3292,8 @@ def split_caption_first_line(caption: str) -> str:
 # edit of those fields only; the narration, its structure and the graphics stay byte for byte.
 COPY_FIELDS = ("title", "caption", "carousel_caption", "first_comment", "share_line", "hashtags", "poll",
                "carousel_slides", "thumbnail")
+SLIDE_FIT_PROBLEM = "Slide fit: "   # a carousel text its slide cannot hold whole (multi_format.slides_that_do_not_fit)
+SLIDE_FIT_BODY = 130   # characters asked for at most: the writer's bodies are 80 to 120
 _COPY_PREFIXES = (
     ("Title ", ("title",)), ("Caption's first line repeats", ("caption",)), ("Caption", ("caption",)),
     # The captions end on the hashtags line: a tag changed in the list alone would stay in the posted caption.
@@ -3299,7 +3301,8 @@ _COPY_PREFIXES = (
     ("Generic hashtags", ("hashtags", "caption", "carousel_caption")),
     ("The caption and first comment carry", ("caption", "first_comment", "hashtags", "carousel_caption")),
     ("share_line:", ("share_line",)),
-    ("Expected 7 carousel slides", ("carousel_slides",)), ("carousel_caption", ("carousel_caption",)),
+    ("Expected 7 carousel slides", ("carousel_slides",)), (SLIDE_FIT_PROBLEM, ("carousel_slides",)),
+    ("carousel_caption", ("carousel_caption",)),
     ("The poll", ("poll",)), ("Poll options", ("poll",)),
     (HEADLINE_PROBLEM + "title", ("title",)), (HEADLINE_PROBLEM + "thumbnail", ("thumbnail",)),
     (HEADLINE_PROBLEM + "caption", ("caption",)),
@@ -4518,6 +4521,33 @@ class ScriptEngine:
             return None
         log.info("Fixed by a short edit: %s", findings.replace("\n", " ")[:200])
         return prune_graphics(fixed)
+
+    def shorten_slides(self, topic: dict[str, Any], payload: dict[str, Any], reasons: dict[int, str]
+                       ) -> list[dict[str, Any]] | None:
+        """The cards with the texts of the slides in `reasons` (their numbers) said shorter by one short copy edit from
+        the verified facts; every other card word for word. None when it cannot be made. The caller checks the facts
+        and the fit again."""
+        sheet = self._sheet(topic) if payload.get("fact_sheet") else None
+        cards = [dict(c) for c in payload.get("carousel_slides") or []]
+        if sheet is None or not _ready():
+            return None
+        size = {n: len(cards[n - 1]["body"]) for n in reasons}
+        problems = [(f"{SLIDE_FIT_PROBLEM}slide {n}, body ({size[n]} characters): it does not fit its slide. Say it in "
+                     f"at most {min(SLIDE_FIT_BODY, size[n] * 2 // 3)} characters, one whole sentence, its main fact and that fact's hedge kept, the lesser ones left out. Keep its "
+                     "heading, and every other slide word for word.") for n in reasons]
+        try:
+            pkg = ScriptPackage.model_validate({k: payload.get(k) for k in ScriptPackage.model_fields})
+        except ValidationError:
+            return None
+        edited = self._edit_copy(pkg, problems, sheet)
+        if edited is None or len(edited.carousel_slides) != len(cards):
+            return None
+        for n in reasons:
+            body = edited.carousel_slides[n - 1].body.strip()
+            if not body or len(body) >= len(cards[n - 1]["body"]):
+                return None
+            cards[n - 1]["body"] = body
+        return cards
 
     def _edit_copy(self, pkg: ScriptPackage, problems: List[str], sheet: Dict[str, Any]) -> Optional[ScriptPackage]:
         """A draft whose copy faults (caption, poll, slides, title, hashtags, first comment, share line) are fixed by

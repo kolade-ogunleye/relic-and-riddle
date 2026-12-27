@@ -443,13 +443,14 @@ def test_make_it_now_starts_that_topic_once(db, handler):
 # ------------------------------------------------------------------ posting and the days ahead
 def book(db, n, days, kind="reel", status="pending", hour=13, detail=None):
     from src import post_schedule
+    from src.local_time import local
 
     topic = db.list_all_topics()[n]["id"]
     run_id = f"run_b{n}"
     if not db.get_run(run_id):
         db.create_run(run_id, topic)
         db.update_run(run_id, "scheduled", script_payload={"title": f"Booked {n}"})
-    day = datetime.now(post_schedule.tz()).date() + timedelta(days=days)
+    day = local(datetime.now(UTC)).date() + timedelta(days=days)   # your day, as the pages count (New York is ahead)
     at = datetime.combine(day, datetime.min.time().replace(hour=hour), post_schedule.tz())
     pid = db.add_scheduled_post(run_id, kind, at.astimezone(UTC).isoformat() if status != "waiting" else None, [])
     with db._conn() as c:

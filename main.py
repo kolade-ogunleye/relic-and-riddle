@@ -8463,8 +8463,7 @@ class PipelineCoordinator:
         approved = self._approved_fingerprint(run["run_id"])
         if not approved:
             return
-        from src.rehearsal import latest, place
-        path = latest(Path(run["master_video_path"]).parent / fe.RECHECK_FILE)
+        path = Path(run["master_video_path"]).parent / fe.RECHECK_FILE   # a rehearsal's too: one answer for both (rc98)
         try:
             if fe.recheck_matches(payload, json.loads(path.read_text(encoding="utf-8")), approved):
                 return
@@ -8494,7 +8493,7 @@ class PipelineCoordinator:
             raise
         self.db.set_setting(key, "")
         from src.atomic_files import write_json
-        write_json(place(Path(run["master_video_path"]).parent / fe.RECHECK_FILE), rec)
+        write_json(path, rec)
         log.info("Fact check of %s made before a code update, checked again under the current rules: %s.",
                  run["run_id"], "passed" if rec.get("passed") else "did not pass")
         paid = not all("gemini" in str(m).lower() for m in models.values())
@@ -8802,18 +8801,22 @@ class PipelineCoordinator:
             approved = (self.db.get_approval(run_id) or {}).get("decision") == "approved" or run.get("status") in (
                 "approved", "scheduled", "publishing", "publish_unknown", "published")
             with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
+                kept = carousel_lazy.load(run_dir) or {}
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
+                    reuse=not kept.get("held"),   # rc98: one that is held is drawn anew, never shown again as it was
                     in_use=self._photo_in_use(run_id), approved=approved)
         if not record.get("held"):   # rc98: and what its slot asks after the drawing: its credits, its captions
             from src import rehearsal
             try:
-                found = rehearsal.before_review(self, run_id, ("carousel",)).get("carousel")
+                found = rehearsal.asked(self, run_id, ("carousel",))["carousel"]
             except Exception:  # noqa: BLE001 - the drawing is shown either way
                 log.exception("The carousel of %s could not be rehearsed.", run_id)
                 found = None
-            if found:
+            if found and found.sure and found.problem:
                 record = {**record, "held": found.problem}
+            elif found and found.sure:
+                rehearsal.answered(self.db, run_id)
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
@@ -10351,6 +10354,10 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     except (TypeError, ValueError):
         lease = {}
     return (lease.get("review") or None) if isinstance(lease, dict) else None
+
+
+# What holds the run slot while the booked posts are rehearsed (src/rehearsal.py): no video is being made
+REHEARSING = "The bot is checking the posts booked for the next days, one at a time (a few minutes)."
 
 
 def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
@@ -12088,6 +12095,7 @@ def main(argv=None) -> int:
         bot.register_commands()
         run_lock = threading.Lock()  # one production run at a time (daily job or /run)
         batch_starting = threading.Event()   # a batch's first episode is scheduled and has not taken the run lock yet
+        rehearsing = threading.Event()   # the run lock is held by a rehearsal of the booked posts, not by a run (rc98)
 
         def continue_batch(status: str | None, run_id: str | None = None, batch: bool = False,
                            error: str | None = None, drain: bool = False) -> None:
@@ -12392,7 +12400,7 @@ def main(argv=None) -> int:
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
-                if run_lock.locked():
+                if run_lock.locked() and not rehearsing.is_set():
                     return busy_reply(coordinator.db)
                 return "A run is already in progress." if batch_starting.is_set() else None
 
@@ -12782,15 +12790,17 @@ def main(argv=None) -> int:
 
             @contextlib.contextmanager
             def idle():
-                from src import today
-                waits = startable_manual_run(coordinator.db) or today.waiting(coordinator.db)   # a run goes first
-                if waits or coordinator.db.get_active_progress() is not None or not run_lock.acquire(blocking=False):
+                # asked before each post: a run made, waiting or due soon, an install and a pause go first
+                if not nothing_waits() or coordinator.db.get_active_progress() is not None or not run_lock.acquire(
+                        blocking=False):
                     yield False
                     return
+                rehearsing.set()
                 try:
                     with busy_lease(coordinator.db, "rehearsing the booked posts"):
                         yield True
                 finally:
+                    rehearsing.clear()
                     run_lock.release()
             try:
                 if rehearsal.work(coordinator, idle):
@@ -12913,15 +12923,21 @@ def main(argv=None) -> int:
                     bot.notify(f"⚠️ Updates not applied: {html.escape(str(e))}", group="info", key="updates",
                                actions=maintenance.retry_buttons())
 
-            return apply_updates_reply(run_lock.locked() or (ACTING.busy() and UPDATES_ACTING),
+            held = (rehearsing.is_set() and REHEARSING) or run_lock.locked()
+            return apply_updates_reply(held or (ACTING.busy() and UPDATES_ACTING),
                                        threading.Thread(target=work, name="apply-updates", daemon=True).start)
 
         def trigger_run(content_format: str = "reel", extra: List[str] | None = None, batch: bool = False) -> str:
-            if run_lock.locked():
+            checks = rehearsing.is_set()   # rc98: no run holds the slot: this one is queued behind the check
+            if run_lock.locked() and not checks:
                 return "A run is already in progress."
             scheduler.add_job(production_run, kwargs={"manual": True, "content_format": content_format, "extra": extra,
                                                       **({"batch": True} if batch else {})})
             options = render_options_words(extra)
+            if checks:
+                asked = f" ({html.escape(options)})" if options else ""
+                return (f"🎬 {REHEARSING} Your video{asked} starts right after it. "
+                        "You'll get the review card when it's rendered; nothing posts without your approval.")
             if options:  # /render fresh STEP, /render reuse N
                 return ("🎬 Starting a run now (" + html.escape(options) + "). You'll get the review card when "
                         "it's rendered; nothing posts without your approval.")
@@ -12962,7 +12978,8 @@ def main(argv=None) -> int:
                          "fbcover": getattr(coordinator, "set_facebook_cover", None),
                          "rebook": getattr(coordinator, "rebook_followers", None),
                          "newversion": lambda run_id: new_version(coordinator, run_id, rerender_run,
-                                                                  busy=lambda: run_lock.locked()
+                                                                  busy=lambda: (run_lock.locked()
+                                                                                and not rehearsing.is_set())
                                                                   or coordinator.db.get_active_progress() is not None),
                          "ytthumb": getattr(coordinator, "set_youtube_thumbnail", None),
                          "ytshort": getattr(coordinator, "post_youtube_short", None),

@@ -106,8 +106,9 @@ def _next(db: Any, now: datetime) -> list[str]:
                                  (month,)).fetchone()[0] for table in ("llm_usage", "media_usage"))
     yesterday = autopilot.day_spend(db, now - timedelta(days=1)) - autopilot.day_spend(db, now)
     ready = ready_topics(db)[0]
+    from .rehearsal import line as rehearsed
     from .stock import line as stock_line
-    unseen = "\n".join(x for x in (stock_line(db), _unseen(db)) if x)
+    unseen = "\n".join(x for x in (stock_line(db), rehearsed(db), _unseen(db)) if x)
     return [*posts(db), *([unseen] if unseen else []), f"📋 {ready} topic{'' if ready == 1 else 's'} ready to be made",
             f"💵 ${yesterday:.2f} yesterday, ${spent:.2f} this month"]
 

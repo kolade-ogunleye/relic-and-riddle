@@ -9,18 +9,21 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src import carousel_lazy, config, rehearsal
 from src import post_schedule as ps
 from src.publisher import UploadPostPublisher
+from tests import test_daemon_wiring as wiring
 from tests import test_qf81_lazy_carousels as lazy
 from tests.test_qf81_lazy_carousels import TUE, _carousels, _slot
 
 ROOT = Path(__file__).resolve().parent.parent
 SLOT = ps.carousel_time(TUE.date())
 coord = lazy.coord     # the slot's own fixture
+daemon_env = wiring.daemon_env
 
 
 @pytest.fixture
@@ -78,7 +81,7 @@ def test_todays_carousel_is_found_days_before_its_slot(booked, monkeypatch):
 def test_since_rc97_the_same_carousel_passes_and_its_slot_posts_that_drawing(booked, monkeypatch):
     _own_map(monkeypatch, [])
     run_dir, _ = booked.make("r1", TUE - timedelta(days=3))
-    assert rehearsal.rehearse(booked, _waiting(booked), SLOT) == rehearsal.Result()
+    assert rehearsal.rehearse(booked, _waiting(booked), SLOT).problem == ""
     seen = [s["sha256"] for s in carousel_lazy.load(run_dir)["slides"]["carousel"]]
     assert len(booked.drawn) == 2
     sent = []
@@ -154,7 +157,7 @@ def test_a_deck_not_drawn_yet_waits_when_the_days_calls_are_used(booked):
     booked.make("r1", TUE - timedelta(days=3))
     assert not rehearsal.rehearse(booked, _waiting(booked), SLOT, may_draw=False).sure and booked.drawn == []
     rehearsal.rehearse(booked, _waiting(booked), SLOT)
-    assert rehearsal.rehearse(booked, _waiting(booked), SLOT, may_draw=False) == rehearsal.Result()
+    assert rehearsal.rehearse(booked, _waiting(booked), SLOT, may_draw=False).problem == ""
 
 
 # ------------------------------------------------------------------ the Reel and its Short
@@ -231,11 +234,10 @@ def test_what_the_gate_writes_goes_to_the_rehearsals_own_folder(tmp_path):
     token = rehearsal._SIDE.set(tmp_path)
     try:
         release._save_report(run / "release_report.json", {"status": "fail"})
-        assert rehearsal.latest(run / "release_report.json") == tmp_path / "release_report.json"
+        assert json.loads((tmp_path / "release_report.json").read_text()) == {"status": "fail"}
     finally:
         rehearsal._SIDE.reset(token)
     assert json.loads((run / "release_report.json").read_text()) == {"status": "approved with this"}
-    assert rehearsal.latest(run / "release_report.json") == run / "release_report.json"
 
 
 def test_no_request_of_an_uploader_can_leave_in_a_rehearsal():
@@ -335,6 +337,121 @@ def test_a_problem_rings_once_days_ahead_and_leaves_when_it_is_mended(night, mon
     assert "all would post" in rehearsal.line(night.c.db) and len(night.c.notices) == 1
 
 
+def test_a_deck_its_look_holds_is_drawn_afresh_twice_then_offered(night):
+    """rc98 review: "tried again tonight" gave the held drawing back each night, and nothing was drawn."""
+    night.now = SLOT - timedelta(days=5)
+    night.c.make("r1", TUE - timedelta(days=3))
+    night.c.audit = {"issues": [{"type": "look", "severity": "major", "issue": "Slide 2: text cut off"}]}
+    drawn, said = [], []
+    for _ in range(4):
+        night.work()
+        drawn.append(len(night.c.drawn) // 2)
+        said.append(night.c.notices[-1])
+        night.now += timedelta(days=1)
+    assert drawn == [1, 2, 3, 3]                                         # drawn, then afresh twice, never more
+    assert [("drawn again tonight" in t) for t, _k in said] == [True, True, False, False]
+    text, item = said[-1]
+    assert "Drawn again 2 times" in text and item["buttons"][0][0]["text"] == "🔁 Redraw" and len(night.c.notices) == 2
+
+
+def test_a_deck_drawn_afresh_may_pass(night, monkeypatch):
+    closed = []
+    monkeypatch.setattr("src.notifications.close_key", lambda db, key, *a: closed.append(key))
+    night.now = SLOT - timedelta(days=5)
+    night.c.make("r1", TUE - timedelta(days=3))
+    night.c.audit = {"issues": [{"type": "look", "severity": "major", "issue": "Slide 2: text cut off"}]}
+    night.work()
+    night.c.audit = {"issues": []}
+    night.work(days=1)
+    assert len(night.c.drawn) == 4 and closed == [night.c.notices[0][1]["key"]]
+    _slot(night.c, TUE)
+    assert len(night.c.drawn) == 4                                       # its slot posts the one that passed
+
+
+def test_a_preview_draws_a_held_deck_anew_and_answers_the_message(night, monkeypatch):
+    closed = []
+    monkeypatch.setattr("src.notifications.close_key", lambda db, key, *a: closed.append(key))
+    night.c.make("r1", TUE - timedelta(days=3))
+    night.c.audit = {"issues": [{"type": "look", "severity": "major", "issue": "Slide 2: text cut off"}]}
+    night.work()
+    post = _waiting(night.c)
+    assert "text cut off" in rehearsal.would_not_post(night.c.db, post["id"])
+    night.c.audit = {"issues": []}
+    assert night.c.preview_carousel("r1")["held"] == "" and len(night.c.drawn) == 4
+    assert closed == [f"rehearsal:{post['id']}"] and rehearsal.would_not_post(night.c.db, post["id"]) == ""
+
+
+def test_a_booking_held_past_its_time_does_not_stop_the_others(night):
+    night.c.make("r1", TUE - timedelta(days=3))
+    night.c.make("r2", TUE - timedelta(days=4))
+    with night.c.db._conn() as conn:
+        conn.execute("DELETE FROM scheduled_posts WHERE run_id = 'r2'")
+    night.c.db.add_scheduled_post("r2", "reel", (night.now - timedelta(minutes=30)).isoformat(), [])
+    assert night.work() == 1
+
+
+def test_a_missing_key_is_a_setting_and_no_problem_of_the_post(booked):
+    from src.publisher import FacebookPageReelsPublisher, InstagramGraphPublisher
+    booked.publisher.publishers = [
+        UploadPostPublisher(api_key="", user=""), InstagramGraphPublisher(token="", ig_user_id=""),
+        FacebookPageReelsPublisher(token="", page_id="")]
+    booked.make("r1", TUE - timedelta(days=3))
+    assert not rehearsal.rehearse(booked, _waiting(booked), SLOT).sure
+    for said in ("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set", "META_PAGE_ID / page access token not set"):
+        assert rehearsal.NOT_SET.search(said)
+    assert not rehearsal.NOT_SET.search("its text cannot be set whole (the title is not set on two lines)")
+
+
+def test_a_carousel_without_its_facebook_copy_is_told_and_never_rings(night, monkeypatch):
+    monkeypatch.setattr("src.ai_label.assess_photos", lambda stills: {
+        "on": True, "facebook_hold": True, "facebook_reasons": ["it shows an AI picture"]})
+    night.c.make("r1", TUE - timedelta(days=3))
+    assert night.work() == 1 and night.c.notices == []
+    assert "all would post, 1 without Facebook (no AI label for photos there)" in rehearsal.line(night.c.db)
+
+
+def test_the_days_message_has_the_line(db, monkeypatch):
+    from src import daily_message
+    monkeypatch.setattr(rehearsal, "line", lambda db: "🎭 9 booked posts rehearsed")
+    monkeypatch.setattr("src.stock.line", lambda db: "🗂 stock")
+    assert "🗂 stock\n🎭 9 booked posts rehearsed" in daily_message.text(db)
+
+
+@pytest.mark.parametrize("passes", [False, True])
+def test_a_fact_check_asked_again_is_one_answer_for_the_rehearsal_and_the_slot(booked, monkeypatch, licensed, passes):
+    """rc98 review: the rehearsal kept its answer to itself, so the slot asked again, and the two could disagree."""
+    from src import fact_evidence as fe
+    from src import release, trace_check
+    post, asked = _reel(booked, TUE), []
+    monkeypatch.setattr(fe, "fact_review_problem", lambda payload: "older rules")
+    monkeypatch.setattr(fe, "drift_only", lambda payload: True)
+    monkeypatch.setattr(fe, "recheck_subject", lambda payload, approved: {"approved": approved, "rules": rules[0]})
+    monkeypatch.setattr("src.record_signing.problem", lambda kind, rec: "")
+    monkeypatch.setattr(type(booked), "_approved_fingerprint", lambda self, run_id: "card 1")
+    monkeypatch.setattr(trace_check, "checker_models", lambda: {"trace_check": "gemini", "evidence_check": "gemini"})
+    rules = ["r1"]
+
+    def ask(payload, approved):
+        asked.append(rules[0])
+        return {"passed": passes if len(asked) == 1 else not passes, "approved": approved, "rules": rules[0]}
+    monkeypatch.setattr(fe, "run_recheck", ask)
+
+    def gate(run, dry_run=False):   # as release._rechecked_facts reads it, beside the master
+        rec = json.loads((Path(run["master_video_path"]).parent / fe.RECHECK_FILE).read_text())
+        if not rec["passed"]:
+            raise release.ReleaseBlocked("the fact check did not pass")
+    monkeypatch.setattr(release, "require_release", gate)
+    nights = [rehearsal.rehearse(booked, post, TUE).problem for _ in range(2)]
+    booked._recheck_facts(booked.db.get_run("r1"))                       # the slot
+    assert asked == ["r1"] and nights == ([""] * 2 if passes else ["the fact check did not pass"] * 2)
+    if not passes:                                                       # the slot refuses it for the same reason
+        with pytest.raises(release.ReleaseBlocked):
+            booked._require_release(booked.db.get_run("r1"))
+    rules[0] = "r2"                                                      # other rules: asked anew, by either
+    rehearsal.rehearse(booked, post, TUE)
+    assert asked == ["r1", "r2"]
+
+
 def test_it_waits_while_something_is_made_or_a_post_is_close(night):
     night.c.make("r1", TUE - timedelta(days=3))
     night.free = False
@@ -427,3 +544,63 @@ def test_the_daemon_rehearses_only_what_it_posts():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     at = source.index("scheduler.add_job(rehearse_posts")
     assert "if POST_SCHEDULING and not args.dry_run:" in source[at - 80:at]
+
+
+# ------------------------------------------------------------------ the daemon: it makes way, and says what it does
+@pytest.fixture
+def daemon(db, monkeypatch, daemon_env):
+    """The daemon's own closures: `job` (rehearse_posts), `render` (a video asked for), its scheduler's jobs."""
+    import main
+    from tests.test_daemon_wiring import FakeScheduler, _stand_in_handler
+    handlers = []
+    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: handlers.append(a) or _stand_in_handler())
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    made = main.PipelineCoordinator()
+    made.db = db
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = FakeScheduler.instances[-1].jobs
+    job = next(f for f, _t, _k in jobs if getattr(f, "__name__", "") == "rehearse_posts")
+    return SimpleNamespace(job=job, render=handlers[-1][2], jobs=jobs, db=db, main=main)
+
+
+def _free(daemon, monkeypatch, inside=lambda: None):
+    """Whether the rehearsal would start now; `inside` runs while it does."""
+    seen = []
+
+    def work(coordinator, idle, now=None):
+        with idle() as free:
+            seen.append(free)
+            if free:
+                inside()
+        return 0
+    monkeypatch.setattr(rehearsal, "work", work)
+    daemon.job()
+    return seen == [True]
+
+
+def test_a_rehearsal_makes_way_for_a_pause_an_install_and_the_daily_run(daemon, monkeypatch):
+    from src.control import PAUSED_KEY
+    assert _free(daemon, monkeypatch)
+    monkeypatch.setattr(daemon.main, "is_paused", lambda db: db.get_setting(PAUSED_KEY) == "true")
+    daemon.db.set_setting(PAUSED_KEY, "true")
+    assert not _free(daemon, monkeypatch)
+    daemon.db.set_setting(PAUSED_KEY, "false")
+    monkeypatch.setattr("src.control.release_waits", lambda: True)
+    assert not _free(daemon, monkeypatch)
+    monkeypatch.setattr("src.control.release_waits", lambda: False)
+    assert _free(daemon, monkeypatch)
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    waits = source[source.index("        def nothing_waits()"):]
+    assert "daily_due_soon()" in waits[:waits.index("        def own_start()")]
+    idle = source[source.index("            def idle():"):]
+    assert "nothing_waits()" in idle[:idle.index("yield False")]
+
+
+def test_a_video_asked_for_during_a_rehearsal_is_told_what_runs_and_starts_after_it(daemon, monkeypatch):
+    said, before = [], len(daemon.jobs)
+    assert _free(daemon, monkeypatch, lambda: said.append(daemon.render()))
+    assert "checking the posts booked" in said[0] and "starts right after it" in said[0]
+    assert "in progress" not in said[0]
+    (_run, _trigger, how), = daemon.jobs[before:]
+    assert how["kwargs"]["manual"] is True                               # queued behind it by the run's own start
+    assert "Starting a run now" in daemon.render()                       # and as before once it has ended

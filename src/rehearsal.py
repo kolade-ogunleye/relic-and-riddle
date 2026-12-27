@@ -10,8 +10,10 @@ also a refusal added later. It changes nothing:
 
 - it works on a copy of the database, thrown away afterwards (no booking, approval, slot, photo or ledger row changes);
 - the uploaders it holds cannot send: each raises Stopped when it is about to (_mute);
-- what the slot's code writes in the run's folder (the release report, a repeated fact check) goes to a folder of its
-  own (`place`), and slides are drawn in carousel_draw/, never where the publisher posts from;
+- the release report its code writes goes to a folder of its own (`place`), and slides are drawn in carousel_draw/,
+  never where the publisher posts from. One record is written where the slot writes it, so that both have one answer: a
+  fact check asked again after a code update (fact_evidence.RECHECK_FILE, signed and bound to the approved copy). A
+  refusal in it holds as it holds the slot: until the rules, the research or the copy change;
 - the bot it talks to is silent: what it would have said is read here instead.
 
 `before_review` rehearses a finished package before its review, `work` every booked post of the next DAYS days once a
@@ -25,7 +27,6 @@ import html
 import json
 import logging
 import re
-import shutil
 import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator
@@ -45,7 +46,8 @@ HOUR = 5                     # local time: the nightly round starts from here, b
 QUIET = timedelta(minutes=20)   # none is started this close to a due post, which is never delayed (a deck takes ~8 min)
 DECK_CALLS = 20              # model calls a deck's drawing may take: not started with fewer left today
 STATE = "rehearsal"          # setting: {"round", "left": [booking ids], "day", "calls", "done_at", "seen", "bad"}
-FOUND = "rehearsal:"         # setting per booking: {"problem", "final", "at", "said"}
+FOUND = "rehearsal:"         # setting per booking: {"problem", "final", "at", "said", "redrawn"}
+REDRAWS = 2                  # how often a deck its look holds is drawn afresh by the rounds, in all
 KEY = "rehearsal:"           # the Needs-you item of a booking that would not post
 _SIDE: ContextVar[Path | None] = ContextVar("rehearsal_side", default=None)
 
@@ -62,18 +64,15 @@ class Result:
     problem: str = ""
     final: bool = False
     sure: bool = True
+    look: bool = False      # the slides as drawn are held: drawn afresh they may pass
+    redrawn: bool = False   # they were drawn afresh in this rehearsal
+    note: str = ""          # what it goes without, which is no problem: said in the day's line
 
 
 def place(path: Path | str) -> Path:
     """Where a file of a run's folder is written and read: in its place, or in the rehearsal's own folder."""
     side = _SIDE.get()
     return Path(path) if side is None else side / Path(path).name
-
-
-def latest(path: Path | str) -> Path:
-    """A file as it was last written: the rehearsal's own when it wrote one, else the run's."""
-    own = place(path)
-    return own if own.is_file() else Path(path)
 
 
 def _plain(text: str, limit: int = 500) -> str:
@@ -107,9 +106,10 @@ class _Silent:
         return lambda *a, **k: None
 
 
-def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool = False) -> Any:
+def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool = False, afresh: bool = False) -> Any:
     """The coordinator as it is, on a copy of its database, with muted uploaders and a silent bot. `drawn`: its slides
-    were drawn a moment ago (the review, the preview) and are taken as they lie."""
+    were drawn a moment ago (the review, the preview) and are taken as they lie. `afresh`: slides that are held as they
+    were drawn are drawn once more."""
     from . import carousel_lazy
     from .fact_evidence import RecheckUnavailable
     from .publication_lock import publication_lock
@@ -129,6 +129,8 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
     class StandIn(type(coordinator)):
         refused: list[Result]
         said: list[str]
+        redrawn = False
+        note = ""
 
         def _alert(self, text: str, *a: Any, **item: Any) -> bool:
             if "needs" in (item.get("section"), item.get("group")):
@@ -149,18 +151,21 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
             run_dir, payload = Path(run["master_video_path"]).parent, run["script_payload"]
             if drawn:
                 record = carousel_lazy.load(run_dir) or {"held": "not drawn yet", "transient": True}
+            elif carousel_lazy.held_as_drawn(run_dir, payload) and not (afresh and may_draw):
+                record = carousel_lazy.load(run_dir) or {}
             elif not may_draw and not carousel_lazy.ready(run_dir, payload):
                 record = {"held": "not drawn yet", "transient": True}
             else:
-                record = self._draw(run, run_dir, payload)
+                self.redrawn = carousel_lazy.held_as_drawn(run_dir, payload)
+                record = self._draw(run, run_dir, payload, reuse=not self.redrawn)
             if record.get("held"):
                 raise carousel_lazy.CarouselHeld(record["held"], record)
             return sorted(str(p) for p in (run_dir / carousel_lazy.STAGE / "carousel").glob(carousel_lazy.SLIDES))
 
-        def _draw(self, run: dict[str, Any], run_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
+        def _draw(self, run: dict[str, Any], run_dir: Path, payload: dict[str, Any], reuse: bool) -> dict[str, Any]:
             try:
                 with publication_lock(real_db.db_path, "carousel:" + run["run_id"]):
-                    return carousel_lazy.draw(run_dir, payload, self.multiformat_gen, _auditor(),
+                    return carousel_lazy.draw(run_dir, payload, self.multiformat_gen, _auditor(), reuse=reuse,
                                               in_use=self._photo_in_use(run["run_id"]), approved=True)
             except ValueError as e:   # its lock: a preview draws it now
                 return {"held": str(e), "transient": True}
@@ -168,7 +173,8 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
         def _hold_carousel(self, post: Any, held: Exception, binding: bool = False, final: bool = False,
                            when: str = "") -> None:
             record = getattr(held, "record", None) or {}
-            self.refused.append(Result(_plain(str(held), 700), binding or final, not record.get("transient")))
+            self.refused.append(Result(_plain(str(held), 700), binding or final, not record.get("transient"),
+                                       look=bool(record.get("held")), redrawn=self.redrawn))
 
         def _block_booking(self, post: Any, exc: Exception, now: datetime) -> None:
             self.refused.append(Result(_plain("; ".join(self._block_reasons(post["run_id"], exc)), 700)))
@@ -198,7 +204,9 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
                     continue
                 try:
                     answer = super().publish_photos(run_id, topic_id, kind, photos, caption, platforms=group, **k)
-                    if not answer.get("held_platforms"):   # Facebook left out for its AI label is said on the review
+                    if answer.get("held_platforms"):   # Facebook alone: the rest goes out, and nothing is to be done
+                        twin.note = _plain("; ".join(answer["held_platforms"].values()))
+                    else:
                         twin.refused.append(Result(_plain(str(answer.get("error")))))
                 except Stopped as e:
                     stop = e
@@ -233,9 +241,12 @@ def _run(twin: Any, post: dict[str, Any], at: datetime) -> Result:
     """The booking as its slot at `at` treats it, up to the point of sending. An account that is not set up on this
     computer is a setting, said on Accounts, and nothing about the post."""
     found = _asked(twin, post, at)
-    if re.search(r"not configured|no publisher is configured", found.problem):
+    if NOT_SET.search(found.problem):
         return Result(found.problem, sure=False)
     return found
+
+
+NOT_SET = re.compile(r"not configured|no publisher is configured|\b[A-Z]{2,}_[A-Z_]+\b.*\bnot set\b|token not set")
 
 
 def _asked(twin: Any, post: dict[str, Any], at: datetime) -> Result:
@@ -271,7 +282,7 @@ def _asked(twin: Any, post: dict[str, Any], at: datetime) -> Result:
     if twin.refused:
         return next((r for r in twin.refused if r.sure), twin.refused[0])
     if sent:
-        return Result()
+        return Result(note=twin.note)
     if twin.said:
         return Result(twin.said[-1])
     return Result("it was not posted, and nothing said why", sure=False)
@@ -297,23 +308,23 @@ def _short(twin: Any) -> bool:
 
 
 @contextmanager
-def _stage(coordinator: Any, side: Path | None = None, may_draw: bool = True, drawn: bool = False
-           ) -> Iterator[Any]:
+def _stage(coordinator: Any, may_draw: bool = True, drawn: bool = False,
+           afresh: bool = False) -> Iterator[Any]:
     with tempfile.TemporaryDirectory(prefix="rehearsal-", ignore_cleanup_errors=True) as name:
         folder = Path(name)
-        own = side or folder / "side"
-        own.mkdir(parents=True, exist_ok=True)
+        own = folder / "side"
+        own.mkdir()
         token = _SIDE.set(own)
         try:
-            yield _stand_in(coordinator, folder, may_draw, drawn)
+            yield _stand_in(coordinator, folder, may_draw, drawn, afresh)
         finally:
             _SIDE.reset(token)
 
 
-def rehearse(coordinator: Any, post: dict[str, Any], at: datetime, may_draw: bool = True) -> Result:
-    """One booked post, as its slot at `at` will treat it."""
-    side = config.DATA_DIR / "rehearsals" / str(post["run_id"])     # kept: a repeated fact check is not paid each night
-    with _stage(coordinator, side, may_draw) as twin:
+def rehearse(coordinator: Any, post: dict[str, Any], at: datetime, may_draw: bool = True,
+             afresh: bool = False) -> Result:
+    """One booked post, as its slot at `at` will treat it; `afresh`: slides held as they were drawn are drawn again."""
+    with _stage(coordinator, may_draw, afresh=afresh) as twin:
         return _run(twin, dict(post), at)
 
 
@@ -323,7 +334,16 @@ MENDS = {"reel": "Edit text changes its words; New version makes it again.",
 
 
 def before_review(coordinator: Any, run_id: str, kinds: tuple[str, ...] = ("reel", "carousel")) -> dict[str, Result]:
-    """A finished package as if it were approved now: {kind: what its slot would refuse}, only what would be refused.
+    """What the slots would refuse of a finished package: {kind: the refusal}, {} when nothing."""
+    found = asked(coordinator, run_id, kinds)
+    for kind, result in found.items():
+        if result.problem and not result.sure:
+            log.info("Rehearsal of the %s of %s not judged: %s", kind, run_id, result.problem)
+    return {kind: r for kind, r in found.items() if r.problem and r.sure}
+
+
+def asked(coordinator: Any, run_id: str, kinds: tuple[str, ...]) -> dict[str, Result]:
+    """A finished package rehearsed as if it were approved now: {kind: the result}. Its slides are taken as they lie.
     The copy of the database gets the review card's record and an approval; a run already approved keeps its own."""
     from . import publishable
     found: dict[str, Result] = {}
@@ -344,11 +364,7 @@ def before_review(coordinator: Any, run_id: str, kinds: tuple[str, ...] = ("reel
             pid = db.add_scheduled_post(run_id, kind, now.isoformat() if kind == "reel" else None, [],
                                         status="pending" if kind == "reel" else "waiting")
             post = next(p for p in db.list_scheduled_posts(("pending", "waiting"), run_id=run_id) if p["id"] == pid)
-            result = _run(twin, post, now)
-        if result.problem and result.sure:
-            found[kind] = result
-        elif result.problem:
-            log.info("Rehearsal of the %s of %s not judged: %s", kind, run_id, result.problem)
+            found[kind] = _run(twin, post, now)
     return found
 
 
@@ -361,7 +377,8 @@ def review_note(found: dict[str, Result]) -> str:
 
 # ------------------------------------------------------------------ the booked posts
 def booked(coordinator: Any, now: datetime) -> list[tuple[dict[str, Any], datetime]]:
-    """Every booked post of the next DAYS days that this bot will post, with its time, the soonest first."""
+    """Every booked post of the next DAYS days that this bot will post, with its time, the soonest first. One whose time
+    has passed posts now, or says itself why it is held."""
     from . import post_schedule
     from .posting_view import carousel_outlook
     db, out = coordinator.db, []
@@ -375,7 +392,7 @@ def booked(coordinator: Any, now: datetime) -> list[tuple[dict[str, Any], dateti
     waiting = [p for p in db.list_scheduled_posts(("waiting",)) if coordinator._may_post(p["run_id"])]
     plan = carousel_outlook(db, now, may_post=coordinator._may_post)["plan"] if waiting else {}
     out += [(p, plan[p["id"]]) for p in waiting if p["id"] in plan]
-    return sorted((x for x in out if x[1] <= now + timedelta(days=DAYS)), key=lambda x: x[1])
+    return sorted((x for x in out if now < x[1] <= now + timedelta(days=DAYS)), key=lambda x: x[1])
 
 
 def _state(db: Any) -> dict[str, Any]:
@@ -403,34 +420,56 @@ def _name(kind: str) -> str:
     return {"reel": "video", "carousel": "carousel"}.get(kind) or POST_NAME.get(kind, kind)
 
 
+def answered(db: Any, run_id: str) -> None:
+    """A Preview drew the carousel anew and its slot would post it: what the last round said of it is mended."""
+    from . import notifications
+    for post in db.list_scheduled_posts(("waiting",), run_id=run_id):
+        found = _found(db, post["id"])
+        if post["kind"] == "carousel" and found.get("problem"):
+            _keep(db, post["id"], {"redrawn": found.get("redrawn") or 0})
+            notifications.close_key(db, f"{KEY}{post['id']}")
+
+
+def _keep(db: Any, post_id: Any, found: dict[str, Any]) -> None:
+    db.set_setting(f"{FOUND}{post_id}", json.dumps(found) if any(found.values()) else "")
+
+
 def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) -> None:
     """One item per booking, said when it is new or says something else; closed when nothing is wrong any more."""
     from . import notifications
     from .local_time import show
     from .posting_view import new_version_button
     db, before = coordinator.db, _found(coordinator.db, post["id"])
+    redrawn = int(before.get("redrawn") or 0) + result.redrawn
     if not result.problem:
-        db.set_setting(f"{FOUND}{post['id']}", "")
+        _keep(db, post["id"], {"redrawn": redrawn})
         if before.get("said"):
             notifications.close_key(db, f"{KEY}{post['id']}")
         return
-    said = before.get("said") == result.problem
+    if result.look and redrawn < REDRAWS:
+        tail = "It is drawn again tonight."
+    elif result.look:
+        tail = f"Drawn again {redrawn} times it was held each time. Redraw draws it once more now, and shows it."
+    elif result.final:
+        tail = ("Nothing about it can be changed any more: only a new version of the bot could mend it, and then it is "
+                "checked again.")
+    else:
+        tail = "It is checked again each night."
+    text = (f"{html.escape(result.problem.rstrip('.'))}.\n\nFound in a rehearsal: nothing was sent, and it stays "
+            f"booked. {tail}")
+    said = before.get("said") == text
     if not said:
-        episode = {"text": "📋 Episode", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}
+        key = db.run_key(post["run_id"])
         rows = [[new_version_button(db, post["run_id"])]] if post["kind"] == "reel" else []
         if post["kind"] == "carousel" and not post["files"]:
-            rows = [[{"text": "🖼 Preview carousel", "callback_data": f"ccar:{db.run_key(post['run_id'])}"}]]
-        tail = ("Nothing about it can be changed any more: only a new version of the bot could mend it, and then it is "
-                "tried again." if result.final else "It is tried again tonight.")
+            rows = [[{"text": "🔁 Redraw" if result.look else "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]]
         from main import _notice
         said = _notice(coordinator, f"🎭 <b>{html.escape(db.run_name(post['run_id']))}: its {_name(post['kind'])} "
-                       f"({html.escape(show(at, '%a %d %b %H:%M'))}) would not post</b>\n\n"
-                       f"{html.escape(result.problem.rstrip('.'))}.\n\nFound in a rehearsal: nothing was sent, and it "
-                       f"stays booked. {tail}", section="needs", key=f"rehearsal:{post['id']}", run=post["run_id"],
-                       replace=True, buttons=[*rows, [episode]])
-    db.set_setting(f"{FOUND}{post['id']}", json.dumps({
-        "problem": result.problem, "final": result.final, "at": at.isoformat(),
-        "said": result.problem if said else ""}))
+                       f"({html.escape(show(at, '%a %d %b %H:%M'))}) would not post</b>\n\n{text}", section="needs",
+                       key=f"rehearsal:{post['id']}", run=post["run_id"], replace=True,
+                       buttons=[*rows, [{"text": "📋 Episode", "callback_data": f"cpost:{key}"}]])
+    _keep(db, post["id"], {"problem": result.problem, "final": result.final, "at": at.isoformat(),
+                           "said": text if said else "", "redrawn": redrawn})
 
 
 def _round(db: Any, state: dict[str, Any], now: datetime) -> str:
@@ -453,7 +492,8 @@ def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] 
     clock = now or (lambda: datetime.now(UTC))
     db, state, done = coordinator.db, _state(coordinator.db), 0
     if _round(db, state, clock()):
-        state.update(left=[p["id"] for p, _at in booked(coordinator, clock())], seen=0, bad=0, unsure=0)
+        state.update(left=[p["id"] for p, _at in booked(coordinator, clock())], seen=0, bad=0, unsure=0,
+                     aside=0)
         _forget(coordinator)
         db.set_setting(STATE, json.dumps(state))
     while state.get("left"):
@@ -474,7 +514,8 @@ def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] 
                     break
                 with watch_served() as served:
                     try:
-                        result = rehearse(coordinator, *found, may_draw=left >= DECK_CALLS)
+                        tried = int(_found(db, found[0]["id"]).get("redrawn") or 0)
+                        result = rehearse(coordinator, *found, may_draw=left >= DECK_CALLS, afresh=tried < REDRAWS)
                     except Exception as e:  # noqa: BLE001 - a rehearsal that breaks is no finding about the post
                         log.exception("The rehearsal of booking %s broke.", found[0]["id"])
                         result = Result(f"{type(e).__name__}: {e}", sure=False)
@@ -484,7 +525,7 @@ def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] 
                     log.info("Rehearsal of booking %s not judged: %s", found[0]["id"], result.problem)
             state["calls"] = int(state.get("calls") or 0) + len(served)
             state["left"] = [i for i in state["left"] if i != found[0]["id"]]
-            tally = "unsure" if not result.sure else "bad" if result.problem else ""
+            tally = "unsure" if not result.sure else "bad" if result.problem else "aside" if result.note else ""
             state["seen"] = int(state.get("seen") or 0) + 1
             if tally:
                 state[tally] = int(state.get(tally) or 0) + 1
@@ -495,11 +536,10 @@ def work(coordinator: Any, idle: Callable[[], Any], now: Callable[[], datetime] 
 
 
 def _forget(coordinator: Any) -> None:
-    """What was found about a booking that is not open any more goes, with its item; so do the folders of its run."""
+    """What was found about a booking that is not open any more goes, with its item."""
     from . import notifications
     db = coordinator.db
-    live = db.list_scheduled_posts(("pending", "waiting", "posting", "blocked"))
-    ids, runs = {str(p["id"]) for p in live}, {str(p["run_id"]) for p in live}
+    ids = {str(p["id"]) for p in db.list_scheduled_posts(("pending", "waiting", "posting", "blocked"))}
     with db._conn() as conn:
         keys = [r["key"] for r in conn.execute("SELECT key FROM settings WHERE key LIKE ? AND value != ''",
                                                (FOUND + "%",))]
@@ -507,18 +547,16 @@ def _forget(coordinator: Any) -> None:
         if key.removeprefix(FOUND) not in ids:
             notifications.close_key(db, KEY + key.removeprefix(FOUND))
             db.set_setting(key, "")
-    for folder in (config.DATA_DIR / "rehearsals").glob("*"):
-        if folder.name not in runs:
-            shutil.rmtree(folder, ignore_errors=True)
 
 
 def line(db: Any) -> str | None:
     """The day's one line: how many of the week's posts were rehearsed and what came of it. None before the first."""
     from .local_time import show
     state = _state(db)
-    seen, bad, unsure = (int(state.get(k) or 0) for k in ("seen", "bad", "unsure"))
+    seen, bad, unsure, aside = (int(state.get(k) or 0) for k in ("seen", "bad", "unsure", "aside"))
     if not state.get("done_at") or not seen:
         return None
     what = f"{bad} would not post (see Needs you)" if bad else "all would post" if not unsure else "none would be held"
     return (f"🎭 {seen} booked post{'s' if seen != 1 else ''} rehearsed {show(state['done_at'], '%a %H:%M')}: {what}"
+            + (f", {aside} without Facebook (no AI label for photos there)" if aside else "")
             + (f", {unsure} not judged yet" if unsure else ""))

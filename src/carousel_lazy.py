@@ -354,6 +354,14 @@ def ready(run_dir: Path | str, payload: dict[str, Any]) -> bool:
                 and (not kept.get("held") or kept.get("digest") == digest(run_dir, payload)))
 
 
+def held_as_drawn(run_dir: Path | str, payload: dict[str, Any]) -> bool:
+    """Whether the deck was drawn from what it would be drawn from now, and held for how it came out (what its audit
+    found, a text that cannot be set whole)."""
+    kept = load(run_dir)
+    return bool(kept and kept.get("held") and not kept.get("transient")
+                and kept.get("digest") == digest(run_dir, payload))
+
+
 def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, reuse: bool = True,
          in_use: Any = None, approved: bool = False) -> dict[str, Any]:
     """Both copies drawn into STAGE and audited (module docstring), or the drawing kept there for the same digest

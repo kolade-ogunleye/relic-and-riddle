@@ -647,8 +647,7 @@ def _rechecked_facts(run, payload, problem: str):
     if not fe.drift_only(payload):
         return problem, problem
     try:
-        from .rehearsal import latest
-        rec = json.loads(latest(Path(run["master_video_path"]).parent / fe.RECHECK_FILE).read_text(encoding="utf-8"))
+        rec = json.loads((Path(run["master_video_path"]).parent / fe.RECHECK_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError, KeyError, TypeError):
         rec = None
     why = fe.recheck_problem(payload, rec, _approved_now(run))

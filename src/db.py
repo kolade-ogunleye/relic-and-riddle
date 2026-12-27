@@ -607,6 +607,12 @@ class PipelineDatabase:
         except Exception as e:  # noqa: BLE001 - the queue is ranked as before
             log.warning("The topics that wait for another try could not be read: %s", e)
             rest = set()
+        try:   # rc98: unlike the finished videos that wait or are booked
+            from . import stock
+            regions, themes, enough = stock.worst(self)
+        except Exception as e:  # noqa: BLE001 - as above
+            log.warning("The finished videos ahead could not be read: %s", e)
+            regions, themes, enough = set(), set(), False
 
         def candidate_sort_key(t: Dict[str, Any]) -> tuple:
             # Theme diversity: 0 if different theme from last run, 1 if same theme
@@ -619,7 +625,9 @@ class PipelineDatabase:
             priority = t.get("priority", 0)
             # An operator's Bump (priority) still comes first; then a flagged anniversary; then topics not yet
             # rehearsed in a dry run.
-            return (t["id"] in rest, -priority, anniversary[t["id"]], rehearsed.get(t["id"], 0), theme_clash,
+            alike = (str(t.get("region_group") or "").casefold() in regions) + (cur_theme in themes)
+            return (t["id"] in rest, -priority, bool(enough and t.get("sensitivity")), anniversary[t["id"]], alike,
+                    rehearsed.get(t["id"], 0), theme_clash,
                     region_clash, status_prio, -vps, times_pub)
 
         return sorted(candidates, key=candidate_sort_key)

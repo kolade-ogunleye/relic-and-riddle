@@ -665,6 +665,9 @@ def test_the_daemon_makes_the_second_episode_in_a_worker_by_its_topic(daemon, si
     job, calls = daemon
     run = job()
     run()
+    assert not calls   # rc98: while videos are made ahead, the stock has the day's second one
+    sim.db.set_setting("stock-target", "0")
+    run()
     run()                                     # ten minutes later
     assert len(calls) == 1 and calls[0][0] == "reel"
     assert calls[0][1]["extra"] == ["--topic-id", cadence._setting(sim.db, cadence.SECOND)["topic"]]

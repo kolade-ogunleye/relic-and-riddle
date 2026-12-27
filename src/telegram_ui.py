@@ -40,6 +40,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
     "v2.self": ("🤖", "Work by itself", "cstat:"), "v2.selfset": ("🤖", "Work by itself", "cstat:"),   # rc98
     "v2.selfgo": ("🤖", "Work by itself", "cstat:"), "v2.selfleave": ("🤖", "Work by itself", "cstat:"),
+    "v2.selfstock": ("🤖", "Work by itself", "cstat:"),
     # rc93: a post at your own day and time (src/own_time.py)
     "v2.time": ("🕐", "Change time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
     "v2.timeat": ("🕐", "Post it then?", "cposts:"),
@@ -168,7 +169,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
-                  "v2.selfset", "v2.selfgo", "v2.selfleave",
+                  "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
                   "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",
                   "v2.ideago", "v2.idealimit"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an

@@ -11964,6 +11964,9 @@ def main(argv=None) -> int:
             if acquired and waited and today.waiting(coordinator.db) is None:
                 run_lock.release()   # started already by another drain
                 return
+            if acquired and by_itself and not manual and not second and not own and stock_full():
+                run_lock.release()   # rc98: enough finished videos are ahead
+                return
             if acquired and own:   # counted before it starts: a start that cannot be counted could come for ever
                 try:
                     autopilot.started(coordinator.db, datetime.now(UTC), own["what"], own.get("resume") or "")
@@ -12115,6 +12118,19 @@ def main(argv=None) -> int:
             except ValueError:
                 return None
 
+        def stock_full() -> bool:
+            from src import today
+            try:
+                if not autopilot.rests(coordinator.db, datetime.now(UTC)):
+                    return False
+                log.info("The daily run rests: enough finished videos are ahead.")
+                if today.waiting(coordinator.db):
+                    end_daily_wait()
+                return True
+            except Exception as e:  # noqa: BLE001 - it never costs the daily run
+                log.warning("The finished videos ahead could not be counted: %s", e)
+                return False
+
         def nothing_waits() -> bool:
             """Nothing runs, waits to run or is due soon, and no version is installed: a run by itself may start."""
             from src import today
@@ -12264,7 +12280,29 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - asked again in ten minutes
                 log.exception("Whether the channel stands still was not looked up: %s", e)
 
+        renewing: dict[str, float] = {}   # {run: when its review was last recorded anew by this process}
+
+        def keep_reviews_open():
+            """rc98: a review of the stock that would close, or that an earlier version recorded, is recorded anew with
+            today's checks, silently; one that no longer passes them rings (src/stock.py). Also beside a run."""
+            from src import stock
+            try:
+                for run_id in stock.to_renew(coordinator.db):
+                    if time.time() - renewing.get(run_id, 0) < stock.UNKNOWN_FOR.total_seconds():
+                        continue   # begun a moment ago; one that did not succeed is tried again after that
+                    page = getattr(bot, "review", None)
+                    if page is not None and page.view().get("run") == run_id and page.view().get("face"):
+                        continue   # its page asks you something, or waits for your words: they would be lost
+                    renewing[run_id] = time.time()
+                    log.info("The review of %s is recorded anew.", run_id)
+                    follow_review(run_id, resend=True)
+                stock.say_blocked(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("The reviews of the stock were not looked after: %s", e)
+
         def reconcile_runs():
+            if by_itself:
+                keep_reviews_open()
             # A run whose process ended mid-way (killed, crashed) is said and cleared now, not at the next daemon
             # start: a stopped development test sat "producing" behind a card that said "no longer current. Run
             # status: producing" (operator, 2026-10-28). A run whose process is alive or can't be checked is untouched.
@@ -12280,7 +12318,8 @@ def main(argv=None) -> int:
         def second_episode():
             """rc92: the day's second episode, when nothing else runs or waits to run (src/cadence.py)."""
             from src import today
-            if today.waiting(coordinator.db):   # the day's first run waits for its turn: it goes first
+            from src import stock
+            if today.waiting(coordinator.db) or stock.target(coordinator.db):   # the first goes first
                 return
             if (run_lock.locked() or batch_starting.is_set() or is_paused(coordinator.db) or daily_due_soon()
                     or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)

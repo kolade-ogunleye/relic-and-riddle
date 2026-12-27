@@ -8,7 +8,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "docs" / "reviews" / "rc98-autopilot-2026-12"))
 import week
 
-ORDER, OUT, KEPT, BUG_ALL, BUG_WORDS, BUG_TWO, EMPTY, NO_LINE, STARVED, LONG_OUT, RESTART = week.scenarios()
+ORDER, OUT, KEPT, BUG_ALL, BUG_WORDS, BUG_TWO, EMPTY, NO_LINE, STARVED, LONG_OUT, STOCK, IDLE, RESTART = (
+    week.scenarios())
 
 
 @pytest.fixture
@@ -179,3 +180,186 @@ def test_no_second_start_beside_a_run_or_after_you_cancelled(play):
         start, why = sim.autopilot.next_start(db, week.Clock.at, lambda: False)
         assert start is None and ("being made" in why or "cancelled" in why)
         db.update_run(f"run_{how}", "failed", error="")
+
+
+# ------------------------------------------------------------------ the stock (src/stock.py)
+def test_with_a_stock_of_three_no_day_is_empty_once_it_is_full(play):
+    sim = play(STOCK)
+    assert sim.out == [1, 2, 3, 4, 5, 6]   # from the first approval on one a day, though one run in three fails
+    from src import stock
+    assert stock.count(sim.db) == 3 and sim.rings() == []
+
+
+def test_a_full_stock_that_nobody_decides_on_rings_each_day_from_the_second_on(play):
+    sim = play(IDLE)   # review A1: 14 days without a post and no ring
+    assert sim.rings() == ["standstill"] * 13 and sim.first_ring() == "Tue, day 2"
+    text = next(t for _, k, t in sim.said if k == "standstill")
+    assert "3 finished videos wait for your decision" in text and sum(sim.starts()) == 3
+
+
+def test_reviews_a_check_blocks_and_lost_approvals_are_no_stock(play):
+    from src import stock
+    sim = play(ORDER, stock=3, days=0)
+    db = sim.db
+    for n in range(3):
+        db.create_run(f"run_{n}", f"t0{n}")
+        db.update_run(f"run_{n}", "pending_approval")
+        db.record_approval(f"run_{n}", f"t0{n}")
+    assert stock.full(db)
+    sim.holds.update(run_0="A check blocks this version: Photo credits", run_1=stock.UNREAD)
+    db.set_setting(stock.PASSED, '{"run_1": {"ok": false}}')
+    assert stock.count(db) == 1 and stock.wanted(db)
+    from src.review_evidence import MADE_BEFORE_HOLD
+    sim.holds["run_0"] = MADE_BEFORE_HOLD   # after an install: recorded anew within ten minutes
+    assert stock.count(db) == 2 and "run_0" in stock.to_renew(db, week.Clock.at)
+    assert "run_0" in stock.to_renew(db, week.Clock.at)   # until it has succeeded (round 3, 3c)
+    db.update_approval_decision("run_2", "approved")   # its Undo time: still ahead (review B2)
+    assert stock.ahead(db)[1] == ["run_2"]
+    db.update_run("run_2", "approved")
+    assert stock.count(db) == 2
+    week.Clock.at += week.timedelta(hours=2)   # and it never got its slot
+    assert stock.count(db) == 1
+    db.add_scheduled_post("run_2", "reel", (week.Clock.at + week.timedelta(days=1)).isoformat(), [])
+    assert stock.count(db) == 2
+
+
+def test_a_finished_video_that_no_longer_passes_rings_once(play):
+    from src import notifications, stock
+    sim = play(ORDER, stock=3, days=0)
+    db, said = sim.db, []
+    for n in range(2):
+        db.create_run(f"run_{n}", f"t0{n}")
+        db.update_run(f"run_{n}", "pending_approval")
+        db.record_approval(f"run_{n}", f"t0{n}")
+    sim.holds["run_1"] = "A check blocks this version: Facts"   # blocked from the start: its own message says so
+
+    def look():
+        stock.say_blocked(db, lambda text, **k: said.append((text, k)))
+    look()
+    assert not said
+    sim.holds["run_0"] = "A check blocks this version: Facts"
+    look()
+    look()
+    [(text, kw)] = said
+    assert "Topic 00: A check blocks this version: Facts." in text
+    assert kw["key"] == "review-blocked:run_0" and kw["actions"][0]["text"] == "🔄 Make a new version"
+    notifications.post(db, "needs", kw["key"], "a", "b")
+    db.update_approval_decision("run_0", "rejected")
+    look()
+    assert not notifications.has_open(db, kw["key"])
+
+
+def test_a_full_stock_rests_and_says_so_and_no_day_is_called_lost(play):
+    from src import stock, today
+    sim = play(ORDER, stock=3, days=0)
+    sim.away = {0, 1, 2}   # you look at nothing for three days
+    sim.days = 3
+    sim.run()
+    assert sim.starts() == [3, 0, 0] and stock.full(sim.db)
+    noon = week.START + week.timedelta(days=2, hours=12)
+    assert "3 finished videos are ahead" in today.line(sim.db, noon.timestamp())
+    assert today.missed_start(sim.db, (noon - week.timedelta(hours=6)).timestamp(), noon.timestamp()) is None
+
+
+def test_two_rejections_in_a_day_end_its_extra_runs_and_the_daily_run_stays(play):
+    sim = play(ORDER, stock=3, days=0)
+    real = sim.worker
+
+    def worker(*a, **k):   # you reject each as soon as it is there
+        result = real(*a, **k)
+        run = result["run_id"]
+        sim.db.update_approval_decision(run, "rejected")
+        sim.db.update_run(run, "rejected")
+        sim.db.record_topic_status(sim.db.get_run(run)["topic_id"], "rejected", run_id=run)
+        return result
+    sim.worker, sim.days = worker, 4
+    sim.run()
+    assert sim.starts() == [2, 2, 2, 2] and max(sim.cost()) <= 3.3   # the daily one and one more, never none
+    noon = week.START + week.timedelta(days=3, hours=12)
+    assert sim.autopilot.next_start(sim.db, noon, lambda: False)[1] == "you rejected 2 videos today"
+
+
+def test_a_renewal_waits_for_your_words_and_is_tried_again_only_after_a_while(play, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import stock
+    sim = play(ORDER, stock=3, days=0)
+    asked, page = [], {"run": "run_x", "face": "edit"}
+    monkeypatch.setattr(stock, "to_renew", lambda db: ["run_x"])
+    monkeypatch.setattr(stock, "say_blocked", lambda *a: None)
+    sim.coord.request_approval = lambda run_id, **k: asked.append(run_id) or {}
+    sim.coord.telegram_bot.review = SimpleNamespace(view=lambda: page)
+    monkeypatch.setattr(sim.main.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))
+    sim.reconcile()
+    assert not asked   # your half-written text would be lost
+    page["face"] = None
+    for minutes in (0, 10, 20, 31):
+        week.Clock.at = week.START + week.timedelta(hours=9, minutes=minutes)
+        sim.reconcile()
+    assert asked == ["run_x", "run_x"]
+
+
+def test_the_target_is_yours_and_none_is_as_before(play):
+    from src import stock
+    sim = play(ORDER, days=0)
+    assert stock.target(sim.db) == 0 and not stock.full(sim.db) and stock.line(sim.db) == ""
+    stock.set_target(sim.db, "3")
+    assert stock.target(sim.db) == 3
+    stock.set_target(sim.db, "5")   # not one of them
+    assert stock.target(sim.db) == 3
+    sim.db.set_setting(stock.TARGET, "")
+    assert stock.target(sim.db) == 3   # as installed
+    sim.autopilot.switch(sim.db, False)
+    assert stock.target(sim.db) == 0
+
+
+def test_what_is_made_next_is_unlike_what_is_ahead(play):
+    import json as js
+    sim = play(ORDER, stock=3, days=0)
+    db = sim.db
+    with db._conn() as conn:
+        for t in ("t01", "t02", "t03"):
+            row = conn.execute("SELECT editorial_json FROM topics WHERE id = ?", (t,)).fetchone()
+            conn.execute("UPDATE topics SET editorial_json = ? WHERE id = ?", (
+                js.dumps({**js.loads(row[0] or "{}"), "sensitivity": ["deaths"]}), t))
+    db.create_run("run_x", "t01")
+    db.update_run("run_x", "pending_approval")
+    db.record_approval("run_x", "t01")
+    db.record_topic_status("t01", "in_production", run_id="run_x")
+    ranked = [t["id"] for t in db.ranked_topics()]
+    assert ranked.index("t06") > ranked.index("t04")   # t06 is of t01's region
+    assert ranked[-2:] == ["t02", "t03"] or set(ranked[-2:]) == {"t02", "t03"}   # one sensitive one in three
+    db.bump_topic("t02")
+    assert db.ranked_topics()[0]["id"] == "t02"   # yours goes first
+
+
+def test_a_review_is_kept_open_for_two_weeks_before_its_reminder_rings(play):
+    from src import stock
+    sim = play(ORDER, stock=3, days=0)
+    db, now = sim.db, week.START + week.timedelta(hours=12)
+    for n, (left, old) in enumerate(((80, 1), (200, 1), (80, 15), (-5, 1))):
+        week.Clock.at = now - week.timedelta(days=old)
+        db.create_run(f"run_{n}", f"t0{n}")
+        week.Clock.at = now
+        db.update_run(f"run_{n}", "pending_approval")
+        db.record_approval(f"run_{n}", f"t0{n}")
+        with db._conn() as conn:
+            conn.execute("UPDATE approvals SET expires_at = ? WHERE run_id = ?", (
+                now.timestamp() + left * 60, f"run_{n}"))
+    assert stock.to_renew(db, now) == ["run_0"]
+    stock.set_target(db, "0")
+    assert stock.to_renew(db, now) == []
+
+
+def test_the_daemon_records_such_a_review_anew_and_starts_nothing_for_it(play, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import stock
+    sim = play(ORDER, stock=3, days=0)
+    asked = []
+    monkeypatch.setattr(stock, "to_renew", lambda db: asked.append("looked") or ["run_x"])
+    monkeypatch.setattr(stock, "full", lambda db: True)
+    sim.coord.request_approval = lambda run_id, **k: asked.append((run_id, k["resend"])) or {}
+    monkeypatch.setattr(sim.main.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))
+    sim.reconcile()
+    assert asked == ["looked", ("run_x", True)] and not sim.runs

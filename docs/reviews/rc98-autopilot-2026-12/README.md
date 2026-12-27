@@ -1,6 +1,6 @@
 # Work by itself (rc98)
 
-Changes 1, 2 and 5 of plan A (stock and recovery); its set check (3) and stock (4) follow. One switch, 📊 Status → 🤖 Work by itself, on as installed.
+Changes 1 to 5 of plan A (stock and recovery). One switch, 📊 Status → 🤖 Work by itself, on as installed.
 It works only in the daemon that posts for real: never in the test bot or a dry run. ⏸ Pause stops it with everything else.
 A finished video still needs your approval; nothing here decides, books or posts.
 
@@ -57,28 +57,46 @@ rc97 (`src/asked_pictures.py`) answers it from the review's own record: such a t
 itself takes it. No second look at the set was built. The day worker searches for one such topic a day at most, and the
 day's message names them. Not covered: a set approved before rc97, until its pictures are judged again.
 
+## 4. A stock of finished videos
+
+`src/stock.py`. **Ahead = reviews that wait for you and could be approved + approved Reels with a slot (or in their first
+hour, before the booking).** A review a check blocks and an approval without a slot count for nothing. While fewer than the target
+are ahead a run starts by itself, within the same 3 starts, money and stop; when they are, the daily run rests and Home says
+so. Target 3 as installed; 🤖 Work by itself has One a day and 3. "One a day" is exactly as before.
+
+- What is made next is unlike what is ahead (region, theme), and of the sensitive topics at most one stands
+  there; your own order goes before both.
+- A review does not run out: 90 minutes before it closes it is recorded anew, silently, which puts it to the release's
+  checks as they are now; after an install each is recorded anew once. **One that passed and no longer does rings, with
+  Make a new version** (it opens the review, where New version is). A video older than 14 days is left to close.
+- While a review is recorded anew its checks have no answer for a moment: its last one stands for 30 minutes. A renewal
+  waits while the review's page waits for your words, and one that failed is tried again after 30 minutes.
+- **Two videos you reject in one day end that day's extra runs**; the daily run goes on.
+- No video is made ahead with under 10 GB free. The day's second episode (Reels a day) rests while the stock is on.
+- Filling takes 2 to 3 days: at most 3 starts a day. While you approve nothing, no more than the target are made.
+
 ## 5. The day in one message
 
 `src/daily_message.py`, sent at the heartbeat (08:00), once a day, silently, in place of the last one: what was made since
 the last message (by when each run ended), what waits for you, what is stuck and what the bot does about it, the next post, the topics ready, the money
 of yesterday and of the month. Read from the records, no model. A stop of the runs rings by its own message.
 
-It does not say how many days are covered yet: that comes with the stock of finished packages (change 4).
-
 ## A week on a moved clock
 
 `week.py`: the real daemon wiring, queue, records and limits; the making of a video and every service are stand-ins.
 
-| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | First ring | Rings | Topics given back by themselves | Decided, booked or posted by the bot |
-|---|---|---|---|---|---|---|---|
-| all in order | 1 1 1 1 1 1 1 | 1 1 1 1 1 1 1 | 1.65 1.65 1.65 1.65 1.65 1.65 1.65 | never | none | 0 of 0 | 0 |
-| a service is out for 30 hours from Tuesday 06:00 | 1 0 1 1 1 1 1 | 1 3 3 1 1 1 1 | 1.65 3.00 3.65 1.65 1.65 1.65 1.65 | Tue, day 2 | standstill ×2 | 2 of 2 | 0 |
-| the same, its script kept | 1 0 1 2 1 1 1 | 1 3 3 2 1 1 1 | 1.65 3.00 3.65 3.30 1.65 1.65 1.65 | Tue, day 2 | standstill ×3 | 2 of 2 | 0 |
-| a bug fails every topic; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 2 1 2 1 1 1 | 3.00 2.00 1.00 2.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×4, autopilot-stopped ×1 | 4 of 4 | 0 |
-| a bug fails every topic, each in other words; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 2 1 2 1 1 1 | 3.00 2.00 1.00 2.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×4, autopilot-stopped ×1 | 4 of 4 | 0 |
-| a bug fails two topics; the next version on Thursday 12:00 | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | 3.65 3.65 1.65 1.65 1.65 1.65 1.65 | never | none | 2 of 2 | 0 |
-| no topic is ready until Wednesday 14:00 | 0 0 1 1 1 1 0 | 0 0 1 1 1 1 0 | 0.00 0.00 1.65 1.65 1.65 1.65 0.00 | Mon, day 1 | queue-empty ×4 | 0 of 0 | 0 |
-| the voice service cannot be reached on Monday 07:00 to 09:00 | 1 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.65 1.65 1.65 1.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×1 | 1 of 1 | 0 |
-| three topics have too few facts | 0 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.00 1.65 1.65 1.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×1 | 0 of 3 | 0 |
-| a service is out for 21 days | 0 ×21 | 3 ×2, 1 ×3, 2 ×1, 1 ×3, 3 ×1, 1 ×3, 2 ×2, 1 ×3, 3 ×1, 1 ×2 | 3.00 ×2, 1.00 ×3, 2.00 ×1, 1.00 ×3, 3.00 ×1, 1.00 ×3, 2.00 ×2, 1.00 ×3, 3.00 ×1, 1.00 ×2 | Mon, day 1 | standstill ×21, fail ×3 | 2 of 3 | 0 |
-| the bot is restarted after every failure | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | 3.65 3.65 1.65 1.65 1.65 1.65 1.65 | never | none | 0 of 2 | 0 |
+| The week | Videos made, Mon to Sun | Runs started | Cost each day, $ | First ring | Rings | Days without a post from Tuesday on, with a stock | Topics given back by themselves | Decided, booked or posted by the bot |
+|---|---|---|---|---|---|---|---|---|
+| all in order | 1 1 1 1 1 1 1 | 1 1 1 1 1 1 1 | 1.65 1.65 1.65 1.65 1.65 1.65 1.65 | never | none | - | 0 of 0 | 0 |
+| a service is out for 30 hours from Tuesday 06:00 | 1 0 1 1 1 1 1 | 1 3 3 1 1 1 1 | 1.65 3.00 3.65 1.65 1.65 1.65 1.65 | Tue, day 2 | standstill ×2 | - | 2 of 2 | 0 |
+| the same, its script kept | 1 0 1 2 1 1 1 | 1 3 3 2 1 1 1 | 1.65 3.00 3.65 3.30 1.65 1.65 1.65 | Tue, day 2 | standstill ×3 | - | 2 of 2 | 0 |
+| a bug fails every topic; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 2 1 2 1 1 1 | 3.00 2.00 1.00 2.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×4, autopilot-stopped ×1 | - | 4 of 4 | 0 |
+| a bug fails every topic, each in other words; the next version on Thursday 12:00 | 0 0 0 1 1 1 1 | 3 2 1 2 1 1 1 | 3.00 2.00 1.00 2.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×4, autopilot-stopped ×1 | - | 4 of 4 | 0 |
+| a bug fails two topics; the next version on Thursday 12:00 | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | 3.65 3.65 1.65 1.65 1.65 1.65 1.65 | never | none | - | 2 of 2 | 0 |
+| no topic is ready until Wednesday 14:00 | 0 0 1 1 1 1 0 | 0 0 1 1 1 1 0 | 0.00 0.00 1.65 1.65 1.65 1.65 0.00 | Mon, day 1 | queue-empty ×4 | - | 0 of 0 | 0 |
+| the voice service cannot be reached on Monday 07:00 to 09:00 | 1 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.65 1.65 1.65 1.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×1 | - | 1 of 1 | 0 |
+| three topics have too few facts | 0 1 1 1 1 1 1 | 3 1 1 1 1 1 1 | 3.00 1.65 1.65 1.65 1.65 1.65 1.65 | Mon, day 1 | standstill ×1 | - | 0 of 3 | 0 |
+| a service is out for 21 days | 0 ×21 | 3 ×2, 1 ×3, 2 ×1, 1 ×3, 3 ×1, 1 ×3, 2 ×2, 1 ×3, 3 ×1, 1 ×2 | 3.00 ×2, 1.00 ×3, 2.00 ×1, 1.00 ×3, 3.00 ×1, 1.00 ×3, 2.00 ×2, 1.00 ×3, 3.00 ×1, 1.00 ×2 | Mon, day 1 | standstill ×21, fail ×3 | - | 2 of 3 | 0 |
+| a stock of 3, one run in three fails | 2 2 1 1 1 1 1 | 3 3 1 2 1 2 1 | 4.30 4.30 1.65 2.65 1.65 2.65 1.65 | never | none | 0 | 4 of 4 | 0 |
+| a stock of 3, and for 14 days nobody decides | 3 ×1, 0 ×13 | 3 ×1, 0 ×13 | 4.95 ×1, 0.00 ×13 | Tue, day 2 | standstill ×13 | 13 | 0 of 0 | 0 |
+| the bot is restarted after every failure | 1 1 1 1 1 1 1 | 3 3 1 1 1 1 1 | 3.65 3.65 1.65 1.65 1.65 1.65 1.65 | never | none | - | 0 of 2 | 0 |

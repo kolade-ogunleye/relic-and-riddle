@@ -24,11 +24,13 @@ log = logging.getLogger(__name__)
 
 SWITCH = "autopilot"          # "off": not by itself; anything else: on
 LIVE = "autopilot-live"       # "1" while a daemon that posts for real runs on this database
-LOG = "autopilot-day"         # {"day", "starts": [{"at", "what", "run"}], "until", "why"}
+LOG = "autopilot-day"         # {"day", "starts": [{"at", "what", "run"}], "until", "why", "full"}
 CLEARED = "autopilot-cleared"   # when you let the runs start again after a stop
 STOP_KEY = "autopilot-stopped"
 DIED = "autopilot-died"         # [when a worker died before it had a run on record], the last few
 STOP_CRASHES, STOP_FAILURES = 2, 5
+DISK_GB = 10.0
+REJECTED_ENOUGH = 2   # in one day: what is made does not please you, so only the daily run goes on
 EPISODE_USD = 2.0             # a start leaves room for one episode under the day's limit
 AFTER_DUE = timedelta(minutes=10)   # the daily run has the first turn
 AGAIN_IN = timedelta(hours=1)       # a check that refused the start is asked again
@@ -257,10 +259,17 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
         return None, "a run is on record as being made"
     if any(r["status"] == "cancelled" for r in runs[:1]):
         return None, "you cancelled today's run"
+    if rejected(db, now) >= REJECTED_ENOUGH:
+        return None, f"you rejected {REJECTED_ENOUGH} videos today"
     chosen = recovery.direct(db, now)
     if chosen is None:
-        if made(db, now):
+        from . import stock
+        if stock.full(db):
+            return None, "enough finished videos are ahead"
+        if made(db, now) and not stock.wanted(db):
             return None, "today has its video"
+        if made(db, now) and _disk_short():
+            return None, "the disk is nearly full"
         if waits := provider_waits(db, now):
             return None, f"a service was out; asked again {waits}"
         if not ready(db, now):
@@ -270,6 +279,31 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
     if chosen is None:
         return {"what": "again"}, ""
     return {"what": "resume" if "resume" in chosen else "version", **chosen}, ""
+
+
+def rejected(db: Any, now: datetime) -> int:
+    """How many videos you have rejected today."""
+    with db._conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM approvals WHERE decision = 'rejected' AND "
+                                "decision_timestamp >= ?", (_midnight(now).astimezone(UTC).isoformat(),)).fetchone()[0])
+
+
+def _disk_short() -> bool:
+    """Under DISK_GB free no video is made ahead; a day's own needs what the pre-flight asks (5 GB)."""
+    import shutil
+    try:
+        return shutil.disk_usage(str(config.BASE_DIR)).free < DISK_GB * 1024 ** 3
+    except OSError:
+        return True
+
+
+def rests(db: Any, now: datetime) -> bool:
+    """The daily run is not wanted: enough is ahead. Kept for the day, so that no page calls it a lost one."""
+    from . import stock
+    if not active(db) or not stock.full(db):
+        return False
+    db.set_setting(LOG, json.dumps({**day(db, now), "full": stock.count(db)}))
+    return True
 
 
 def provider_waits(db: Any, now: datetime) -> str:
@@ -356,7 +390,14 @@ def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[st
     stop = stopped(db, now) if on and active(db) else None
     if stop:
         lines += ["", f"⛔ Only the daily run starts: {html.escape(stop['why'])}"]
+    if on and active(db):
+        from . import stock
+        most = stock.target(db)
+        lines += ["", stock.line(db) or "📦 No videos are made ahead: one a day."]
     rows = [[{"text": "Turn it off" if on else "Turn it on", "callback_data": f"v2.selfset:{'off' if on else 'on'}"}]]
+    if on and active(db):
+        rows.append([{"text": ("✅ " if n == most else "") + (f"{n} ahead" if n else "One a day"),
+                      "callback_data": f"v2.selfstock:{n}"} for n in stock.TARGETS])
     if stop:
         rows.insert(0, [{"text": "▶️ Start again", "callback_data": "v2.selfgo:"}])
     if on and active(db) and (again := _tried_again(db)):

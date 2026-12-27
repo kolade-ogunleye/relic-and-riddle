@@ -274,6 +274,8 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
             return None, f"a service was out; asked again {waits}"
         if not ready(db, now):
             return None, "no topic is ready"
+    elif _disk_short():   # a run that goes on is made beside what there is, whatever the day has
+        return None, "the disk is nearly full"
     if why := money(db, now, quota):
         return None, why
     if chosen is None:

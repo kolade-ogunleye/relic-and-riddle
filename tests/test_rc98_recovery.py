@@ -365,6 +365,30 @@ def test_its_pictures_are_looked_for_tonight_and_again_after_a_week(db, world, m
     db.set_setting(recovery.PREFIX + "01_topic", "")                       # it went on: no third search
     db.set_setting(key, (datetime.now(UTC) - timedelta(hours=1)).isoformat())
     assert main.look_for_a_line(db) == "01_topic" and db.get_setting(key) == ""
+    recovery._keep(db, "01_topic", {"run": "r", "resume": True, "state": recovery.OVER, "cause": recovery.PICTURES})
+    db.set_setting(key, "a line")
+    assert main.look_for_a_line(db) == "" and db.get_setting(key) == "" and len(asked) == 3   # set aside: no more
+
+
+def test_an_editorial_hold_stops_a_run_that_would_go_on(db, world, monkeypatch):
+    world["voiced"] = True
+    run = fail(db, COVERAGE)
+    recovery.note(db, run, NOW)
+    world["set"] = "two"
+    assert recovery.direct(db, NOW) == {"topic": "01_topic", "resume": run}
+    real = db.get_topic_by_id
+    monkeypatch.setattr(db, "get_topic_by_id", lambda tid: {**real(tid), "hold": "the sources are in doubt"})
+    assert recovery.direct(db, NOW) is None
+
+
+def test_a_run_goes_on_only_with_room_on_the_disk(db, world, monkeypatch):
+    monkeypatch.setattr(recovery, "direct", lambda *a: {"topic": "01_topic", "resume": "r1"})
+    monkeypatch.setattr("src.today.due_time", lambda *a: NOW - timedelta(hours=5))
+    monkeypatch.setattr(autopilot, "money", lambda *a: "")
+    monkeypatch.setattr(autopilot, "_disk_short", lambda: True)
+    assert autopilot.next_start(db, NOW, lambda: None) == (None, "the disk is nearly full")
+    monkeypatch.setattr(autopilot, "_disk_short", lambda: False)
+    assert autopilot.next_start(db, NOW, lambda: None)[0] == {"what": "resume", "topic": "01_topic", "resume": "r1"}
 
 
 def test_voiced_is_what_the_run_s_own_records_say(tmp_path, monkeypatch):

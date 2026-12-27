@@ -317,6 +317,8 @@ def direct(db: Any, now: datetime) -> dict[str, Any] | None:
         held = bool(row.get("resume")) or db.outage_hold(tid) == row["run"]
         if not (held or row.get("version")) or not is_due(db, tid, row, now) or not _stands(db, tid, row["run"]):
             continue
+        if (db.get_topic_by_id(tid) or {}).get("hold"):   # an editorial hold: nothing of the topic goes on by itself
+            continue
         return {"topic": tid, **({"resume": row["run"]} if held else {"version": row["version"]})}
     return None
 

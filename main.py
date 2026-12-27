@@ -497,7 +497,11 @@ def look_for_a_line(db) -> str:
             continue
         if topic and topic["status"] not in ("queued", "failed", "published"):
             continue
-        waits = topic and recovery.record(db, topic["id"]).get("resume")
+        row = recovery.record(db, topic["id"]) if topic else {}
+        if row.get("state") == recovery.OVER:   # three failures: set aside, and yours
+            db.set_setting(key, "")
+            continue
+        waits = row.get("resume")
         db.set_setting(key, (now + recovery.LINE_AGAIN).isoformat() if waits else "")
         try:
             if topic and want_more(topic["id"]):

@@ -1029,10 +1029,11 @@ def check_run(run_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
         # figure said twice and one hedge carries both (production, 27 December 2026: its caption was refused as
         # unhedged)
         joined = unit_trace.in_brackets(text)
-        if joined != text:   # one of the two would vouch for the other: each number is the signed copy's own, digit by digit
+        if joined != text:   # one would vouch for the other: each number is the signed copy's own
             for f in figures.parse(text):
                 for n in filter(None, (f.lo, f.hi)):
-                    if not any(re.search(rf"(?<![\d.,]){re.escape(n)}(?![\d]|[.,]\d)", t) for t in signed_texts(payload)):
+                    whole = re.compile(rf"(?<![\d.,]){re.escape(n)}(?![\d]|[.,]\d)")
+                    if not any(whole.search(t) for t in signed_texts(payload)):
                         faults.append(f"{surface} ({name}): drew {f.drawn()!r}, and the signed copy never says {n}")
         for f in figures.parse(joined):
             if not (f.unit or f.scale or f.hedge or f.hi) and re.fullmatch(r"(1[0-9]{3}|20[0-9]{2})", f.lo) \

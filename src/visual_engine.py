@@ -1686,7 +1686,7 @@ DRAWN_FIGURE_PATHS = (
     ("reader", "src.carousel_lazy:plan", "reader", "decides whether to draw; the generator gates"),
     ("reader", "src.script_engine:without_blocked_sentences", "reader", "copy editing before any render"),
     ("reader", "src.script_engine:normalize_copy", "reader", "copy editing before any render"),
-    ("reader", "src.script_engine:shorten_slides", "reader", "copy editing before any render"),
+    ("reader", "src.script_engine:ScriptEngine.shorten_slides", "reader", "copy editing before any render"),
     ("reader", "src.multi_format:slides_that_do_not_fit", "reader", "a trial drawing, thrown away; the deck gates"),
 )
 

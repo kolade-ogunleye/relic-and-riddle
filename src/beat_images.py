@@ -80,6 +80,13 @@ class PictureVerdict(BaseModel):
                                     f"{REASON_WORDS} words.")
 
 
+class DetailVerdict(PictureVerdict):
+    """What the look at a detail crop answers beside the usual (rc98, picture_coverage.crop_question)."""
+    something_to_see: bool = True
+    line: str = Field("fits", json_schema_extra={"enum": ["fits", "neutral", "against"]})
+    cut_off: bool = False
+
+
 PICTURE_SYSTEM = ("You judge whether a photograph shows the subject a documentary beat was looking for. Judge the picture "
                   "itself, not its title. A reconstruction, model, diagram, excavation or museum display of the subject "
                   "counts; an unrelated place or building, a modern street, people posing, signage or a souvenir does not. "
@@ -146,7 +153,8 @@ def _text_fields(verdict: "PictureVerdict") -> Dict[str, Any]:
 
 
 @llm_task("picture_check")   # the run's call log and timings name these calls (they were "other")
-def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None, own: str = "") -> dict[str, Any]:
+def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None, own: str = "",
+                 schema: type[PictureVerdict] = PictureVerdict) -> dict[str, Any]:
     """One look at the pixels: {"checked", "shows", "burned_in_text", "reason", "text_reason", "text_edge",
     "text_box", "edge_object", "object_edge", "object_box"}, the picture sent at `size` px on its long side. A
     check that fails is asked once more (not when the billed key has already been tried twice: the same wait
@@ -157,7 +165,8 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     saying why, and is never cached (without_burned_in_text, line_fit). `ask` replaces the question put with the
     picture (the line check before the render asks about a narration line, not a search). `own`
     (own_lettering.own): the picture is of an object that is itself the subject and has lettering of its own; the
-    question says so, and an answer that names nothing but that lettering finds no text ("own_text" keeps it)."""
+    question says so, and an answer that names nothing but that lettering finds no text ("own_text" keeps it).
+    `schema`: a PictureVerdict with more fields to answer in the same look; they are returned under their names."""
     from . import own_lettering
     if not config.PICTURE_VISION_CHECK:
         return {"checked": False, "shows": True, "burned_in_text": False, "reason": "not checked"}
@@ -171,18 +180,18 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     for attempt in (1, 2):
         try:
             if free_llm.claude_engine():
-                answer = structured_call(PICTURE_SYSTEM, content, PictureVerdict, effort="low", max_tokens=400,
+                answer = structured_call(PICTURE_SYSTEM, content, schema, effort="low", max_tokens=400,
                                          models=config.LIGHT_TASK_MODELS)
             else:
                 try:
                     with free_llm.claude_behind():   # Claude takes the look below when Gemini fails
-                        answer = free_llm.structured(PICTURE_SYSTEM, content, PictureVerdict, role="checker",
+                        answer = free_llm.structured(PICTURE_SYSTEM, content, schema, role="checker",
                                                      task_class="light", thinking="low",
                                                      request_timeout=PICTURE_LOOK_TIMEOUT)
                 except free_llm.LLMError as err:
                     if free_llm.claude_fallback_ready():
                         log.warning("Gemini picture check failed (%s); using Claude fallback.", err)
-                        answer = structured_call(PICTURE_SYSTEM, content, PictureVerdict, effort="low", max_tokens=400,
+                        answer = structured_call(PICTURE_SYSTEM, content, schema, effort="low", max_tokens=400,
                                                  models=config.LIGHT_TASK_MODELS)
                     else:
                         raise
@@ -212,6 +221,9 @@ def picture_look(path: Path, query: str, size: int = 512, ask: str | None = None
     return {"checked": True, "shows": bool(verdict.shows_subject), "burned_in_text": bool(verdict.burned_in_text),
             # whole (the card folds it), less a model's stray working notes (verdict_reason)
             "reason": verdict_reason(verdict.reason), **_text_fields(verdict),
+            # one the model left out is None, never its default: it was not answered
+            **{k: getattr(verdict, k) if k in verdict.model_fields_set else None for k in schema.model_fields
+               if k not in PictureVerdict.model_fields},
             **({"invalid": problem} if problem else {}), **({"own_text": mine} if mine else {})}
 
 
@@ -543,6 +555,26 @@ GATE_SEARCH_FILE = "gate_search.json"   # beside the found photos: {line: {"at":
 GATE_SEARCH_SECONDS = 24 * 3600
 
 
+def _gate_searches(work_dir: Path) -> dict[str, dict[str, Any]]:
+    """The lines a refused plan was searched for within the day (GATE_SEARCH_FILE)."""
+    import json
+    import time
+    now = time.time()
+    try:
+        record = json.loads((Path(work_dir) / GATE_SEARCH_FILE).read_text(encoding="utf-8"))
+        return {k: v for k, v in record.items() if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
+                and 0 <= now - v["at"] < GATE_SEARCH_SECONDS}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def gate_search_due(beats: list[dict[str, Any]], gap_beats: list[int], work_dir: Path) -> bool:
+    """Whether source_gaps_once would ask for any of these beats' lines."""
+    known = _gate_searches(work_dir)
+    return any(" ".join(str(beats[b - 1].get("text") or "").split()) not in known for b in gap_beats
+               if 0 < b <= len(beats))
+
+
 def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: dict[str, Any], work_dir: Path,
                      seen: set, notes: str = "") -> tuple[list[Path], list[dict[str, Any]]]:
     """source_gaps for the lines a refused plan has no picture for (rc93), each line searched at most once a day: a
@@ -550,17 +582,10 @@ def source_gaps_once(beats: list[dict[str, Any]], gap_beats: list[int], topic: d
     without asking again, less those the topic has as its own since (_held, as a fresh find is compared). Beats saying
     the same words are one line: its finds are filed under the first of them. A search that found nothing because it
     could not run to its end is not remembered. Never raises."""
-    import json
     import time
 
     from .atomic_files import write_json
-    record_file, now = Path(work_dir) / GATE_SEARCH_FILE, time.time()
-    try:
-        record = json.loads(record_file.read_text(encoding="utf-8"))
-        record = {k: v for k, v in record.items() if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
-                  and 0 <= now - v["at"] < GATE_SEARCH_SECONDS}
-    except (OSError, ValueError, AttributeError):
-        record = {}
+    record_file, now, record = Path(work_dir) / GATE_SEARCH_FILE, time.time(), _gate_searches(work_dir)
     first_of: dict[str, int] = {}
     for b in gap_beats:
         if 0 < b <= len(beats):

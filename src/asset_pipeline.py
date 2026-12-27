@@ -417,14 +417,41 @@ def _fetched_at(credits: dict, key: str = "pool_fetched_at") -> datetime | None:
     return fetched if fetched.tzinfo is not None else None
 
 
+WANTED_AT = "pool_more_wanted_at"   # rc98: a video of the topic had a line no picture could show; a search since ends it
+
+
+def want_more(topic_id: str, assets_dir: Path | None = None) -> bool:
+    """Notes in an automatic set that a video needed more than it has (refresh_due); False where that changes nothing:
+    you decided on the set, or it is full."""
+    from .image_review import MAX_PHOTOS, taking_place
+    folder = (assets_dir or ASSETS_DIR) / topic_id
+    with pool_lock(folder):
+        record = _load_pool(folder)
+        if record.get("reviewed_by") == "operator" or len(taking_place(record.get("images", []))) >= MAX_PHOTOS:
+            return False
+        record[WANTED_AT] = datetime.now(UTC).isoformat()
+        save_credits(folder, record)
+    return True
+
+
+def _more_wanted(credits: dict) -> bool:
+    fetched, wanted = _fetched_at(credits), _fetched_at(credits, WANTED_AT)
+    return wanted is not None and (fetched is None or fetched < wanted)
+
+
 def refresh_due(credits: dict, now=None) -> bool:
     """An automatic pool with fewer than PHOTO_POOL_REFRESH_BELOW usable photos gets a new search once its last
-    recorded fetch is PHOTO_POOL_REFRESH_DAYS old, or when no fetch was ever recorded; a human decision stands."""
+    recorded fetch is PHOTO_POOL_REFRESH_DAYS old, or when no fetch was ever recorded, and any since a video needed
+    more (want_more); a human decision stands."""
     from . import config
     from .image_review import usable_photos
-    if credits.get("reviewed_by") == "operator" or len(usable_photos(credits.get("images", []))) >= config.PHOTO_POOL_REFRESH_BELOW:
+    if credits.get("reviewed_by") == "operator":
         return False
+    if _more_wanted(credits):
+        return True
     fetched = _fetched_at(credits)
+    if len(usable_photos(credits.get("images", []))) >= config.PHOTO_POOL_REFRESH_BELOW:
+        return False
     return fetched is None or (now or datetime.now(UTC)) - fetched >= timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
@@ -772,7 +799,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         before = {image.get("source_sha256") or image.get("file") for image in images}
         added: set = set()
         held = len(taking_place(images))   # as the fetcher counts them: a share-alike photo takes no place
-        target = min(MAX_PHOTOS, max(TARGET_POOL, need, held + 2 * gap + 2 * attempt))
+        more = 4 if _more_wanted(credits) else 0
+        target = min(MAX_PHOTOS, max(TARGET_POOL, need, held + 2 * gap + 2 * attempt + more))
         doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
         if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
             target = max(target, min(2 * doc_photos, held + 2 * doc_gap + 2 * attempt))

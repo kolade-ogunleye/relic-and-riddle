@@ -49,11 +49,10 @@ def _edited(engine, monkeypatch, sheet=SHEET, **edit):
     return script_edits.sentences(out.narration_script)[2] if out else None
 
 
-@pytest.mark.parametrize("replace", ["Masons raised the door in 2560 BC", "Masons raised the door in 2560 BC."])
-@pytest.mark.parametrize("number", [3, 2, None])   # right, one off, and quoted without one
-def test_an_edit_that_quotes_a_part_changes_that_part_alone(engine, monkeypatch, number, replace):
-    if number is None and replace.endswith("."):
-        pytest.skip("a text edit is taken as written")
+@pytest.mark.parametrize("number, mark", [   # right, one off, and quoted without one (a text edit is taken as written)
+    (3, ""), (3, "."), (2, ""), (2, "."), (None, "")])
+def test_an_edit_that_quotes_a_part_changes_that_part_alone(engine, monkeypatch, number, mark):
+    replace = f"Masons raised the door in 2560 BC{mark}"
     assert _edited(engine, monkeypatch, target="narration_script", sentence=number,
                    find="Builders raised the door in 2560 BC", replace=replace) == RAISED.replace("Builders", "Masons")
 

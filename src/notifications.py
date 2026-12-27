@@ -324,6 +324,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
         log.warning("The message %r (%s) is not in src/message_table.py; shown as its sender asked.", key, title)
     elif kind.where in (table.RINGS, table.WAITS):
         section = NEEDS if kind.where == table.RINGS else INFO
+        if section == NEEDS and key.startswith(FAIL_PREFIX) and _handled(db, key[len(FAIL_PREFIX):]):
+            section = INFO   # rc98: the bot tries it again by itself, so there is nothing for you to do
     if run and hasattr(db, "run_name") and run_labelled(db, run, subject):
         subject = db.run_name(run)   # rc-notehead: a run's item is headed by its short name, never the hook title
     key = key or auto_key(title, subject, run)
@@ -407,6 +409,15 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
         _retain(conn, now)
     bump(db)
     return {"id": item_id, "push": push}
+
+
+def _handled(db, run_id: str) -> bool:
+    try:
+        from .autopilot import handles
+        return handles(db, run_id)
+    except Exception as e:  # noqa: BLE001 - a failure nothing is known of rings
+        log.debug("What the bot does about %s could not be read: %s", run_id, e)
+        return False
 
 
 def run_labelled(db, run: str, subject: str) -> bool:

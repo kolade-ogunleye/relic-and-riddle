@@ -479,6 +479,16 @@ def run_deadline_limits(environment: dict[str, str] | None = None) -> tuple[floa
     return deadline * 60, (deadline + grace) * 60
 
 
+# Work by itself (rc98, src/autopilot.py), limits for each of the operator's days: the runs that start without a tap,
+# the daily one among them, and what everything may cost before no other one starts (USD, voice and music included).
+AUTOPILOT_STARTS_PER_DAY = max(1, int(os.getenv("AUTOPILOT_STARTS_PER_DAY") or 3))
+# The day worker (src/day_worker.py): picture searches, fact sheets and USD a day, beside the night's own.
+DAY_WORKER_SEARCHES = max(0, int(os.getenv("DAY_WORKER_SEARCHES") or 24))
+DAY_WORKER_SHEETS = max(0, int(os.getenv("DAY_WORKER_SHEETS") or 5))
+DAY_WORKER_USD = max(0.0, float(os.getenv("DAY_WORKER_USD") or 1.5))
+AUTOPILOT_DAY_USD = max(0.0, float(os.getenv("AUTOPILOT_DAY_USD") or 8))
+AUTOPILOT_NO_VIDEO_USD = max(0.0, float(os.getenv("AUTOPILOT_NO_VIDEO_USD") or 5))   # while the day has no video
+
 WORKER_POLL_SECONDS = 30  # how often the supervisor looks at its worker's runs
 # Set by the supervisor in its worker's environment (never in .env): which runs the worker it watches has claimed.
 WORKER_ATTEMPT_ID = os.getenv("RELIC_WORKER_ATTEMPT", "")

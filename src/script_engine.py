@@ -4866,8 +4866,8 @@ class ScriptEngine:
                 + f"\n\n<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>"
                 + raw_evidence_str
                 + f"\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
-                + FACTS_ONLY_RULES + mandatory_hedges_note(sheet) + unit_trace.us_note(sheet)
-                + f"\n\nREPEATS: {REPEAT_RULE}"
+                + FACTS_ONLY_RULES + fact_sheet.best_facts_note(sheet) + mandatory_hedges_note(sheet)
+                + unit_trace.us_note(sheet) + f"\n\nREPEATS: {REPEAT_RULE}"
                 + improve.learned_rules() + feedback
             )
         elif free_llm.enabled():

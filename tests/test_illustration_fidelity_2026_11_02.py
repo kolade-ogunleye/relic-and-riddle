@@ -399,7 +399,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "PICTURE_CASCADE", True, raising=False)
     monkeypatch.setattr(config, "MAX_GAP_IMAGES_PER_RUN", 2, raising=False)
     scene_planner._folder_credits.cache_clear()
-    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None: {
+    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None, **_k: {
         "checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r"})
     monkeypatch.setattr(scene_planner, "_fact_sheet_for", lambda topic, payload: SHEET)
     yield tmp_path
@@ -493,7 +493,7 @@ def test_a_reference_fit_to_show_is_shown_as_the_exact_photo_never_illustrated(w
     monkeypatch.setattr(image_gen, "find_references", lambda line, topic, local=(), work_dir=None, **k: ([ref], ""))
     looked = []
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         looked.append(Path(path).name)
         shows = Path(path).name == "met.jpg" or "unseen" not in query.lower()
         return {"checked": True, "shows": shows, "burned_in_text": False, "reason": "r"}
@@ -527,7 +527,7 @@ def test_a_named_subject_is_illustrated_only_for_a_reconstruction_or_unfit_refer
     ref = _museum_ref(world, (300, 400) if unfit_ref == "small" else (1200, 1600))
     monkeypatch.setattr(image_gen, "find_references", lambda line, topic, local=(), work_dir=None, **k: ([ref], ""))
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         if Path(path).name == "met.jpg":
             return {"checked": True, "shows": unfit_ref != "line", "burned_in_text": unfit_ref == "text", "reason": "r"}
         return {"checked": True, "shows": "unseen" not in query.lower(), "burned_in_text": False, "reason": "r"}

@@ -59,7 +59,7 @@ def engine(monkeypatch, curated_payload):
 
 
 def _writes(monkeypatch, engine, *drafts):
-    def write(topic, feedback, ask=None):
+    def write(topic, feedback, ask=None, **_k):
         engine.asked.append(("other" if ask else "writer", feedback))
         if ask:
             return ask("s", "p", None)

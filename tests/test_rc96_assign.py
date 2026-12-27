@@ -46,7 +46,7 @@ class World:
         for beat in classes:
             self.beats[beat - 1]["visual"] = pc.ABSTRACT
 
-        def look(path, query, size=512, ask=None):
+        def look(path, query, size=512, ask=None, **_k):
             name, beat = Path(path).name, LINES.index(str(query).strip()) + 1
             self.asked.append((int(name[:2]), beat))
             ok = beat in shows.get(int(name[:2]), ())

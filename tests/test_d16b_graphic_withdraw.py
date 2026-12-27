@@ -90,11 +90,14 @@ def test_a_flagged_locked_map_is_withdrawn_and_its_beat_shows_its_photo_in_one_m
 
 def test_each_withdrawal_renders_within_the_three_pass_cap(db, monkeypatch, tmp_path, curated_payload):
     """The map flagged on pass 1, the timeline on pass 2: each is withdrawn and its pass renders; three renders in
-    all, the loop's cap, never a fourth (base: one render, then the stop)."""
+    all, the loop's cap, never a fourth (base: one render, then the stop). rc97: the third is made since the second
+    was better (two findings, then one)."""
     photos = _photos(tmp_path)
+    two = QAReport(summary="", issues=[*_flag(2, FINDING).issues,
+                                       *_flag(4, "The photo is unrelated to the narration.", "minor").issues])
     payload = dict(curated_payload, caption="Story.")
     renders = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos),
-                     [_flag(2, FINDING), _flag(3, TIMELINE_FINDING), _flag(4, "The photo is blurred and unclear.")],
+                     [two, _flag(3, TIMELINE_FINDING), _flag(4, "The caption is hard to read.", "minor")],
                      lines=NAZCA, drawn=("map", "timeline"))
     assert len(renders) == 3
     assert _names(renders[1])[1:3] == ["plateau_aerial.jpg", "graphic_timeline.mp4"]
@@ -340,12 +343,9 @@ def test_regenerate_makes_a_new_run_that_offers_the_graphic_again(db, monkeypatc
 
 def test_the_record_is_written_only_once_the_plan_reaches_the_render(db, monkeypatch, tmp_path, curated_payload):
     """Review R2: the withdrawal's plan passed its own gate, but the render's gate (after the caption re-plan, which
-    can drop the beat photos when their credits overflow the caption) refuses it: the run fails as any such plan does,
-    and no record is left for a Re-render to meet again (round 2 had written it before)."""
-    import pytest
-
+    can drop the beat photos when their credits overflow the caption) refuses it: no record is left for a Re-render to
+    meet again (round 2 had written it before). rc97: the run goes on with the pass that was made, where it failed."""
     from src import scene_planner
-    from src.visual_engine import MissingAssetsError
     photos = _photos(tmp_path)
     calls = []
 
@@ -358,7 +358,9 @@ def test_the_record_is_written_only_once_the_plan_reaches_the_render(db, monkeyp
                                    lines=NAZCA)
     monkeypatch.setattr(scene_planner, "reel_photo_coverage", gate)
     db.create_run("r_nazca", "01_topic")
-    with pytest.raises(MissingAssetsError):
-        start(dict(curated_payload, caption="Story."), tmp_path / "run", "r_nazca")
+    payload = dict(curated_payload, caption="Story.")
+    start(payload, tmp_path / "run", "r_nazca")
+    assert payload["self_healing_actions"][-1]["kept_pass"] == 1
+    assert "a stand-in refusal" in payload["self_healing_actions"][-1]["why"]
     assert len(calls) == 6 and len(renders) == 1
     assert not (tmp_path / "run" / RECORD).exists()

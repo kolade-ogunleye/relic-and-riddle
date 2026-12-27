@@ -142,7 +142,7 @@ def _approved(folder: Path, *names: str) -> None:
 
 
 def _judge(monkeypatch, wrong=lambda name, line: "modern" in line.lower()):
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         bad = wrong(Path(path).name, query)
         return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it"}
     monkeypatch.setattr(beat_images, "picture_look", look)

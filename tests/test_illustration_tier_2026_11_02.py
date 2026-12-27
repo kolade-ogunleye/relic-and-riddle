@@ -236,7 +236,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MAX_GAP_IMAGES_PER_RUN", 2, raising=False)
     scene_planner._folder_credits.cache_clear()
 
-    def look(path, query, size=512, ask=None):
+    def look(path, query, size=512, ask=None, **_k):
         bad = "unseen" in query.lower() or "bronze" in query.lower() or "marble" in query.lower()
         return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "shows it"}
     monkeypatch.setattr(beat_images, "picture_look", look)

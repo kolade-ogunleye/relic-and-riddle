@@ -23,6 +23,7 @@ import argparse
 import concurrent.futures
 import contextlib
 import contextvars
+import functools
 import html
 import json
 import re
@@ -47,6 +48,7 @@ from src.control import clip_words, is_paused, make_command_handler, ping_health
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
+from src import autopilot, recovery
 from src import beat_images, cadence, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
 from src import photo_focus
 from src.llm import claude_available as llm_available
@@ -61,6 +63,7 @@ from src.video_qa import QualityAuditor, audit_scene_feedback, audit_scene_findi
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.recovery import failure_signature as failure_signature
 from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
 from src.control import REGENERATIONS_PREFIX, new_version_short, regeneration_limit_reached, regenerations_of
 from src.control import RESEARCH_WAIT, WAITED, version_wait
@@ -478,6 +481,38 @@ def _distinct_photos(media):
     return {picture_id(path) for path in media if not is_video(Path(path))}
 
 
+def look_for_a_line(db) -> str:
+    """The nightly pass, one topic a night (rc98): more pictures for one whose last video had a line without a picture
+    of its own (fewer_shots), or whose run waits for one with its voice (recovery): by the same search, limits and
+    review as any thin set. A run that still waits has its set looked for again after a week. Not while a video of it is
+    made or in your hands: its set stays as you see it. Returns the topic looked for, or ""."""
+    from src.asset_pipeline import ensure_pool, want_more
+    with db._conn() as conn:
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ? AND value <> '' ORDER BY rowid",
+                            (recovery.SHORT_FOR_A_LINE + "%",)).fetchall()
+    now = datetime.now(UTC)
+    for key, value in rows:
+        topic = db.get_topic_by_id(key[len(recovery.SHORT_FOR_A_LINE):])
+        if (later := recovery._at(value)) and later > now:
+            continue
+        if topic and topic["status"] not in ("queued", "failed", "published"):
+            continue
+        row = recovery.record(db, topic["id"]) if topic else {}
+        if row.get("state") == recovery.OVER:   # three failures: set aside, and yours
+            db.set_setting(key, "")
+            continue
+        waits = row.get("resume")
+        db.set_setting(key, (now + recovery.LINE_AGAIN).isoformat() if waits else "")
+        try:
+            if topic and want_more(topic["id"]):
+                log.info("More pictures are looked for: %s had a line without its own.", topic["id"])
+                ensure_pool(topic, refresh=True)
+                return topic["id"]
+        except Exception as e:  # noqa: BLE001 - one topic's failure never ends the nightly pass
+            log.warning("More pictures of %s could not be looked for: %s", topic["id"], e)
+    return ""
+
+
 def _reel_beats(payload, words, vo_dur, scene_media):
     """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept in
     one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
@@ -749,6 +784,8 @@ class PipelineCoordinator:
                 self.progress_msg_id = None
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
             self.topic_engine.record_status(tid, "fact_starved", run_id=run_id)
+            if autopilot.active(self.db):   # rc98: looked up again after a week
+                recovery.note(self.db, run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
             try:   # the next topic is named only once it is selected (QF-194); the day's second episode has none (rc92)
                 next_t = None if cadence.is_second(self.db, tid) else self.topic_engine.get_next_topic()
@@ -1066,6 +1103,16 @@ class PipelineCoordinator:
         is worth keeping the topic waits for Try again (Re-render) on this run, never made twice (M3). The
         OUTAGE_STOP_CAP-th outage stop in a row sets it aside with the reason (M4)."""
         outage = self._outage_stopped(run_id, error)
+        try:
+            return self._topic_left(run_id, tid, outage)
+        finally:
+            try:   # rc98: whether and when the bot tries it again, before the failure is said
+                if autopilot.active(self.db):
+                    recovery.note(self.db, run_id)
+            except Exception as e:  # noqa: BLE001 - noted by the daemon's next look (recovery.sweep)
+                log.warning("What becomes of %s was not noted: %s", tid, e)
+
+    def _topic_left(self, run_id: str, tid: str, outage: str) -> str:
         try:
             step = json.loads(self.db.get_setting("active_progress") or "{}")
             step = step.get("step") if isinstance(step, dict) and step.get("run_id") == run_id else None
@@ -4164,14 +4211,26 @@ class PipelineCoordinator:
 
             from src.checkpoints import Checkpoints, file_inputs, topic_inputs
             from src import config as pipeline_config
+            # rc98: a process that died in a repair left the best pass aside, with its bed and its stage records: back
+            # in place before any stage reads them
+            from src import best_pass
+            best_pass.resume(run_dir)
             checkpoints = Checkpoints(run_dir)
             timer, t0 = StageTimer(run_dir), time.perf_counter()
-            script_inputs = {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
-                             "fact_sheet": file_inputs([fact_sheet_path(topic["id"])])}
+
+            def script_inputs(sheet: Path | None = None) -> dict[str, Any]:
+                """What the script is made from, as it is now: the writer builds a missing fact sheet, so a record made
+                from the state before it named no sheet, and every resume of a topic's first run wrote and voiced
+                its script again (rc98; dev, 26 December 2026)."""
+                return {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
+                        "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
             saved_script = run_dir / "verified_script.json"
             saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
-            too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
-                            and self._spoken_length_now(saved))
+            keeps = bool(saved.get("guardrail_passed")) and self._keeps_script(checkpoints, script_inputs, saved,
+                                                                               topic["id"])
+            # a take already made of it says how long it runs: no measurement does better
+            too_long_now = keeps and not self._take_fits(checkpoints, run_dir, saved, dry_run) and \
+                self._spoken_length_now(saved)
             kept_words = False  # a script carried over word for word: its voiceover carries over too
             from src import operator_copy
             operator_copy.carry(self.db, self._feedback().get("from_run") or getattr(self, "reuse_from", None), run_id)
@@ -4182,13 +4241,13 @@ class PipelineCoordinator:
                 payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                        initial_payload=saved, initial_notes=too_long_now)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
-            elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
+                checkpoints.complete("script", script_inputs(), [saved_script])
+            elif keeps:
                 payload = self._with_operator_copy(topic, run_id, saved)
                 log.info("Resuming with verified script inputs and intact metadata.")
                 if payload is not saved:
                     saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                    checkpoints.complete("script", script_inputs, [saved_script])
+                    checkpoints.complete("script", script_inputs(), [saved_script])
             else:
                 fb = self._feedback()
                 if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
@@ -4213,7 +4272,7 @@ class PipelineCoordinator:
                     else:
                         payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
+                checkpoints.complete("script", script_inputs(), [saved_script])
 
             def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
                 return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
@@ -4406,7 +4465,7 @@ class PipelineCoordinator:
                 payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
                                                        initial_payload=payload, initial_notes=str(exc))
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
+            checkpoints.complete("script", script_inputs(), [saved_script])
 
         # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
         # concrete line no photo shows goes back to the writer once, while it is still only words.
@@ -4431,7 +4490,7 @@ class PipelineCoordinator:
         if checked is not payload:
             payload = checked
             saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
+            checkpoints.complete("script", script_inputs(), [saved_script])
         return payload
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
@@ -4506,6 +4565,35 @@ class PipelineCoordinator:
         self._photo_pool_gate(topic, run_id, extended)   # its added sentences add photo beats: checked before paying
         log.info("Script extended from %d to %d words after a %.1fs take; voicing it once more.", before, after, seconds)
         return extended, {"seconds": round(seconds, 2), "words_before": before, "words_after": after}
+
+    @staticmethod
+    def _keeps_script(checkpoints, script_inputs, saved: dict[str, Any], topic_id: str) -> bool:
+        """Whether a resumed run goes on with its script: its record holds; or, for a run from before rc98 whose own
+        script stage built the topic's first fact sheet, the record names none and the script's signed fact review is
+        current. Where a sheet was shipped the record alone decides: the review reads the sheet it names, not the one
+        this host uses today."""
+        if checkpoints.reusable("script", script_inputs()):
+            return True
+        from src.fact_evidence import current_fact_review
+        shipped = config.DATA_DIR / "fact_sheets" / f"{topic_id}.json"
+        return not shipped.is_file() and checkpoints.reusable("script", script_inputs(shipped)) and \
+            current_fact_review(saved)
+
+    def _take_fits(self, checkpoints, run_dir: Path, saved: dict[str, Any], dry_run: bool) -> bool:
+        """Whether this run has a take of exactly this script that it may use and that fits the length limits."""
+        from src.audio_engine import voiceover_file
+        from src.script_engine import duration_problem
+        take = voiceover_file(run_dir)
+        if not take.is_file():
+            return False
+        try:
+            voice = json.loads((run_dir / "voice.json").read_text(encoding="utf-8"))
+            made_for = self.voice_inputs(saved.get("narration_script") or "", dry_run)
+            return self.voice_reusable(checkpoints, made_for, voice, dry_run) and not duration_problem(
+                self.audio_engine.get_duration(take))
+        except Exception as e:  # noqa: BLE001 - a take that cannot be judged keeps nothing: it is measured as before
+            log.debug("The saved take was not judged: %s", e)
+            return False
 
     def _spoken_length_now(self, saved: Dict[str, Any]) -> str:
         """Why a saved script would run too long or short when spoken at the voice's current measured pace,
@@ -5465,6 +5553,28 @@ class PipelineCoordinator:
             log.warning("A still over the hold limit could not be repaired (%s); the plan is kept.", e)
             return (*same, [{"beat": None, "seconds": None, "reason": f"the repair itself failed ({e})"}])
 
+    COMMONS_REST_MOST = 12 * 60     # s a run waits for Commons' search before it is refused for pictures
+    ROOM_TO_RENDER = 45 * 60        # s before its deadline a run must have left after that wait
+
+    def _wait_out_commons(self, run_id: str, title: str) -> bool:
+        """Waits until Commons' search may be asked again (rc98: a run with its voice was refused for a picture 28 s
+        before the rest ended). Only for the short rest of a search that was too busy (commons.search_rest_seconds):
+        never while a host that answered 429 is held, nor where the rest or the run's deadline leaves no room. A
+        cancel and the deadline are met within seconds. Returns whether it waited."""
+        from src import commons
+        rest = commons.search_rest_seconds()
+        left = config.RUN_DEADLINE_MINUTES * 60 - (worker_deadline.production_seconds(run_id) or 0)
+        if not 0 < rest <= self.COMMONS_REST_MOST or commons.wikimedia_held() or left < rest + self.ROOM_TO_RENDER:
+            return False
+        log.info("Commons' search rests for another %d s; waiting before this run is refused for a picture.", rest)
+        self._progress_note(run_id, title, 3, f"Waiting {rest // 60 + 1} min for the picture search")
+        ends = time.monotonic() + rest
+        while (more := ends - time.monotonic()) > 0:
+            self._check_cancel(run_id)
+            time.sleep(min(5.0, more))
+        self._check_cancel(run_id)
+        return True
+
     def _gap_pictures(self, beats, gaps, topic, run_dir, beat_credits, where, origin, notes, once=False):
         """(credits, the re-plan's feedback) of the photos a search finds for the beats `gaps` (the video's numbers):
         prepared stills, each filed under the first of the narration's beats its own carried. ([], "") when none.
@@ -5482,8 +5592,57 @@ class PipelineCoordinator:
         return found, ("New pictures were found for beat(s) " + ", ".join(map(str, sorted({c["beat"] for c in found})))
                        + ": use them where they show what is said.")
 
+    WEAK_GIVEN_UP = 2   # details of one video, at most, that give their time to the photos beside them
+
+    def _without_weak(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words):
+        """A detail that is only not against its line (picture_coverage.ALLOWED), or that nobody could look at, gives
+        its words to the photos beside it where they have the time (rc98); else it stays."""
+        plan = (beats, scenes, durations, fit_report, held, where)
+        weak = [scenes[r["beat"] - 1] for r in fit_report.get("tiers") or [] if r.get("grade")
+                and 0 < r["beat"] <= len(scenes) and Path(scenes[r["beat"] - 1]).name == r.get("to")]
+        for detail in weak[:self.WEAK_GIVEN_UP]:
+            plan = self._fewer_shots(run_id, topic, *plan, words, weak=detail)
+        return plan
+
+    def _fewer_shots(self, run_id, topic, beats, scenes, durations, fit_report, held, where, words, weak=None):
+        """The plan after fewer_shots.recut (rc98): a Reel line whose photo is still shown twice, or held past the
+        limit, when every fallback is spent gives its words to the photos beside it, so the plan gate does not end a
+        run whose script and voice are paid for. Unchanged where that is not possible. Never raises, except a cancel.
+        `weak`: a detail to do without, though the gate would pass it."""
+        same = (beats, scenes, durations, fit_report, held, where)
+        try:
+            from src import fewer_shots
+            from src.config import OUTPUT_DIR
+            from src.scene_planner import crop_repeats, reel_photo_coverage
+            title, folder = topic.get("title", run_id), OUTPUT_DIR / run_id
+            check, keep_looks = self._line_check(run_id, topic, fit_report)
+            try:
+                made = fewer_shots.recut(
+                    beats, scenes, durations, words, {b - 1 for b in fit_report.get("fits") or []},
+                    lambda b, s, d: {**reel_photo_coverage(s, d, crop_repeats(b, s, title, folder)),
+                                     "weak": [i + 1 for i, p in enumerate(s) if p == weak]}, check,
+                    strict=weak is not None)
+            finally:
+                keep_looks()
+            if made is None:
+                return same
+            beats, scenes, durations, went, rows = made
+            fit_report = fewer_shots.shared_report(fit_report, went, beats, scenes, rows)
+            rows = [*({**r, "over": sorted({went[b - 1] + 1 for b in r["over"]})} for r in held.get("shared") or []),
+                    *({**r, "beat": where.index(r["beat"] - 1) + 1} for r in rows)]   # numbered as the plan was
+            fit_report["shared"] = rows
+            held = {**held, "merged": sorted({went[b - 1] + 1 for b in held.get("merged") or [] if 0 < b <= len(went)}),
+                    "repeats": [], "shared": rows}
+            self.db.set_setting(recovery.SHORT_FOR_A_LINE + topic["id"], str(rows[0]["line"])[:200])
+            return beats, scenes, durations, fit_report, held, [went[w] for w in where]
+        except JobCancelled:
+            raise
+        except Exception as e:  # a repair, never a new way for a run to fail
+            log.warning("A line could not be given to the shots beside it (%s); the plan is kept.", e)
+            return same
+
     def _settle_repeats(self, run_id, topic, beats, scenes, durations, fit_report, held, where, pool, judged=None,
-                        line_beat=None):
+                        line_beat=None, words=None):
         """_hold_short_pool's result after scene_planner.settle_repeats: a Reel photo still shown twice, which the plan
         gate would end the run on, gets its last fallbacks (rc93). Never raises, except a cancel: the plan stays as it
         was on a failure."""
@@ -5495,16 +5654,27 @@ class PipelineCoordinator:
             found = {p: where[b - 1] + 1 for p, b in (line_beat or {}).items()
                      if isinstance(b, int) and 0 < b <= len(where)}
             reserve = [Path(p) for p in getattr(self, "_fit_reserve", None) or []]
-            shown, fit = settle_repeats(
-                beats, scenes, durations, fit_report, pool, reserve, topic.get("title", run_id), topic=topic,
-                work_dir=OUTPUT_DIR / run_id, judged=judged, line_beat=found,
-                cancel=lambda: self._check_cancel(run_id))
-            if fit is fit_report:
-                return same
-            again = reel_photo_coverage(shown, durations)["repeats"]   # as the gate counts: a crop repeats nothing
-            held = {**held, "distinct": len({picture_id(p) for p in shown if not is_video(Path(p))}),
-                    "repeats": [{**r, "picture": Path(shown[r["beat"] - 1]).name} for r in again]}
-            return beats, shown, durations, fit, held, where
+            known = {"topic": topic, "work_dir": OUTPUT_DIR / run_id, "judged": judged,
+                     "cancel": lambda: self._check_cancel(run_id)}
+            title, least = topic.get("title", run_id), len(beats)
+            if words:   # rc98: before a detail nobody chose for the line, the photos beside it may have the time
+                shown, fit = settle_repeats(beats, scenes, durations, fit_report, pool, reserve, title,
+                                            line_beat=found, crops=False, **known)
+                made = self._fewer_shots(run_id, topic, beats, shown, durations, fit, held, where, words)
+                if len(made[0]) < least:
+                    beats, scenes, durations, fit_report, held, where = same = made
+            if len(beats) == least:
+                shown, fit = settle_repeats(beats, scenes, durations, fit_report, pool, reserve, title,
+                                            line_beat=found, **known)
+                if fit is fit_report:
+                    return same
+                scenes, fit_report = shown, fit
+            again = reel_photo_coverage(scenes, durations)["repeats"]   # as the gate counts: a crop repeats nothing
+            held = {**held, "distinct": len({picture_id(p) for p in scenes if not is_video(Path(p))}),
+                    "repeats": [{**r, "picture": Path(scenes[r["beat"] - 1]).name} for r in again]}
+            settled = (beats, scenes, durations, fit_report, held, where)
+            # a detail may have settled one of two beats: the other may now go to the photos beside it
+            return self._fewer_shots(run_id, topic, *settled, words) if words and len(beats) == least else settled
         except JobCancelled:
             raise
         except Exception as e:  # a repair, never a new way for a run to fail
@@ -5546,6 +5716,8 @@ class PipelineCoordinator:
             result = same
         if settle is not None and not storyboard:
             result = self._settle_repeats(run_id, topic, *result, **settle)
+            if settle.get("words"):
+                result = self._without_weak(run_id, topic, *result, settle["words"])
         # freeze c6 opfb (F6a): an earlier plan's picture findings are closed (the ledger describes the shipped
         # attempt's pictures); this plan files its own, a defect it still has included
         improve.supersede("picture_fit", "the pictures were planned again (a later attempt or re-plan replaced them)")
@@ -5557,6 +5729,7 @@ class PipelineCoordinator:
                                 vo_path, bed_path, words, vo_dur, auto_approve, dry_run, previous_status,
                                 prepared=None, bed_for_cuts=None):
         tid = topic["id"]
+        from src import best_pass, improve
         # 6. Source quality: upscale stills too small for a sharp 1080x1920 crop (local Real-ESRGAN)
         # and balance their colour. Usually already done in the background while the music bed was made (`prepared`).
         timer, t0 = StageTimer(run_dir), time.perf_counter()
@@ -5763,12 +5936,35 @@ class PipelineCoordinator:
         # passed and leaves a rung a line failed on twice (picture_coverage.repair_round)
         repair_rounds: list[list[dict[str, Any]]] = []
         from src import picture_coverage
-        # D-16: the spans the last video check flagged, and the scenes the last render showed (a repair that cannot
-        # change any flagged span stops before rendering it again, and the review shows the last render)
+        # D-16: the spans the last video check flagged (a repair that cannot change any flagged span stops before
+        # rendering it again, and the review shows the best render)
         repair_spans: list[Any] = []
-        shown_scenes: list[Path] = []
+        # rc97: the best pass goes on, whole (src/best_pass.py); a pass that is no better and was flagged only where
+        # the pass before it was ends the repairs: they do not mend it
+        flagged_before: set[int] = set()
+        keeper = best_pass.Keeper(run_dir, master_mp4.stem)
+        render_schedule: dict[str, Any] = {}
+        render_beats: list[dict[str, Any]] = []
+        hook = None
+
+        def stand_on_best(why: str, tried: int) -> None:
+            nonlocal scenes, planned, qa, render_schedule, render_beats, hook
+            made = keeper.restore(payload)
+            scenes, planned, qa, hook = made["scenes"], made["planned"], made["qa"], made["hook"]
+            render_schedule, render_beats = made["render_schedule"], made["render_beats"]
+            improve.stand_on_notes(made["notes"], f"pass {keeper.attempt} goes on instead")
+            payload.setdefault("self_healing_actions", []).append(
+                {"attempt": tried, "kept_pass": keeper.attempt, "why": why})
+            log.info("Pass %d goes on (attempt %d: %s).", keeper.attempt, tried, why)
         self._check_cancel(run_id)
-        for attempt in (1, 2, 3):  # up to 3 passes: monotonic self-healing converges defective beats
+        scenes: list[Path] = []
+
+        def one_pass(attempt: int) -> bool:
+            """Plans, renders and looks at the Reel once, and prepares the repair when a picture is wrong. True when
+            another pass is to follow."""
+            nonlocal beats, scenes, durations, where, planned, candidates, own_graphics, beat_credits, feedback, qa
+            nonlocal hook, render_schedule, render_beats, pinned_beats, repair_spans, flagged_before, gate_searched
+            nonlocal short_noted
             # D-16b (lander ruling 2026-12-08): an optional graphic never blocks a release on its own. When the next
             # plan leaves a span the video check or the audit found a major fault in exactly as it was, and that span
             # is one of our graphics, the graphic is withdrawn for this run and the beat is planned again with its own
@@ -5777,7 +5973,7 @@ class PipelineCoordinator:
             judged = picture_coverage.judged_pictures(repair_rounds)   # rc93: what the video checks said so far
 
             def settle(pool, credits, judged=judged):
-                return {"pool": pool, "judged": judged,
+                return {"pool": pool, "judged": judged, "words": words,
                         "line_beat": {Path(c["upscaled"]): c.get("beat") for c in credits if c.get("upscaled")}}
             withdrawn: list[Any] = []
             pending: list[dict[str, Any]] = []   # its record rows, written once the plan reaches the render
@@ -5835,10 +6031,12 @@ class PipelineCoordinator:
                 pending = graphic_repair.withdrawal_rows(withdrawn, scenes, durations, attempt)
             if repair_spans and len(same) == len(repair_spans):
                 # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
-                # identical span. The review shows the last render, the card says what the repair could not change
-                scenes = shown_scenes
-                self._repair_stopped(payload, attempt, same)
-                break
+                # identical span. The review shows the best render, the card says what the repair could not change
+                own = keeper.stands
+                stand_on_best("the plan left every flagged span as it was", attempt)
+                if own:   # said only of the pass that goes on
+                    self._repair_stopped(payload, attempt, same)
+                return False
             planned = list(scenes)
             used = beat_images.used_credits(scenes, beat_credits)
             used_footage = [c for c in footage_credits if Path(c["file"]) in scenes]
@@ -5889,7 +6087,6 @@ class PipelineCoordinator:
                 elif coverage_gate.get("long_holds"):
                     # One its own words keep there: a cut moves across whole words to the still beside it, else it is
                     # cut in two, where a picture is right for the second part.
-                    import functools
                     (beats, scenes, durations, fit_report, origin, holds_repaired, credit,
                      holds_unrepaired) = self._repair_long_holds(
                         run_id, topic, beats, scenes, durations, words, candidates + reserve, fit_report,
@@ -5904,10 +6101,11 @@ class PipelineCoordinator:
                     # D-16 again, on the plan the render would show: a flagged added shot is not rendered unchanged
                     same = graphic_repair.unchanged(repair_spans, scenes, durations)
                     if len(same) == len(repair_spans):
-                        payload["graphic_beats"] = [r for r in payload["graphic_beats"] if r.get("attempt") != attempt]
-                        scenes = shown_scenes
-                        self._repair_stopped(payload, attempt, same)
-                        break
+                        own = keeper.stands
+                        stand_on_best("the plan left every flagged span as it was", attempt)
+                        if own:
+                            self._repair_stopped(payload, attempt, same)
+                        return False
                 if holds_repaired:   # every record made before the cut, in the numbering the video now has
                     coverage_gate, planned = judged_plan(beats, scenes, durations, fit_report), list(scenes)
                     held = {**held, "merged": split_numbers(origin, held["merged"]),
@@ -5936,10 +6134,18 @@ class PipelineCoordinator:
                     # goes into the next pass's plan. This pass renders nothing, so no render is added; nothing found:
                     # refused as before.
                     gate_searched = True
-                    gap_credits, said = self._gap_pictures(
-                        beats, refused_beats, topic, run_dir, beat_credits, where, origin,
-                        "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
-                        once=True)
+                    named = topic.get("title", run_id)
+                    # no wait where a finished video of an earlier pass goes on instead, or nothing would be asked
+                    waited = keeper.saved or not beat_images.gate_search_due(
+                        beats, refused_beats, run_dir / "beat_images") or self._wait_out_commons(run_id, named)
+                    while True:
+                        gap_credits, said = self._gap_pictures(
+                            beats, refused_beats, topic, run_dir, beat_credits, where, origin,
+                            "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
+                            once=True)
+                        # Commons may turn out too busy only now: waited for once in all, then the run is refused
+                        if gap_credits or waited or not (waited := self._wait_out_commons(run_id, named)):
+                            break
                     if gap_credits:
                         beat_credits += gap_credits
                         candidates += [Path(c["upscaled"]) for c in gap_credits]
@@ -5950,8 +6156,10 @@ class PipelineCoordinator:
                              "new_pictures": [c.get("title") for c in gap_credits]})
                         log.info("The plan would be refused (%s); planning again with %d new picture(s), nothing "
                                  "rendered.", "; ".join(coverage_gate["problems"]), len(gap_credits))
-                        continue
+                        return True
                 if not coverage_gate["ok"]:
+                    # what the looks said of the details: a refused plan writes no picture_fit
+                    payload["refused_crop_check"] = fit_report.get("crop_check") or []
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     from src.scene_planner import coverage_refusal
                     raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held,
@@ -5979,7 +6187,6 @@ class PipelineCoordinator:
             payload["picture_hold"] = {**held, "reserve_used": reserve_used}
             if hold_note(held, reserve_used) and not short_noted:  # for the audit ledger, once per run
                 short_noted = True
-                from src import improve
                 improve.note("pictures.short_pool", f"{held['distinct']} distinct pictures for {held['still_beats']} photo "
                              f"beats: {len(held['merged'])} held over two or more lines, {len(held['repeats'])} repeated, "
                              f"{len(reserve_used)} reserve context photo(s) used", source="scene_plan")
@@ -5988,7 +6195,6 @@ class PipelineCoordinator:
                                                                       "crop_summary", "crop_check")}
             # Which cascade tier filled each beat (src/picture_coverage.py), in the run folder for the video check and
             # the operator; a beat a lower tier covered is a warning there, not a blocker (video_qa.coverage_severity).
-            from src import picture_coverage
             coverage = picture_coverage.write(run_dir, beats, scenes, fit_report, subject=topic.get("title", ""))
             payload["beat_coverage"] = {"file": picture_coverage.COVERAGE_FILE, "summary": coverage["summary"]}
             used_graphics = [p.stem.replace("graphic_", "") for p in own_graphics if p in scenes]
@@ -5999,7 +6205,6 @@ class PipelineCoordinator:
                 # reference(s) (reliable depiction, 2026-11-02); the run waits for the operator (never auto-approved).
                 from src.image_gen import review_note
                 payload["reconstruction_note"] = review_note(generated_list)
-                from src import improve
                 for g in generated_list:
                     improve.note(
                         "visual.archaeological_reconstruction",
@@ -6065,7 +6270,6 @@ class PipelineCoordinator:
             self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · animating the stills")
             t0 = time.perf_counter()
             # a crop choice's "none" findings describe this attempt's pictures only (like picture_fit's)
-            from src import improve
             improve.supersede("crop_choice", "the pictures were rendered again (a later attempt replaced them)")
             try:
                 scenes = render_parallax(scenes, durations, run_dir / "parallax", TRANS_DUR,
@@ -6177,6 +6381,7 @@ class PipelineCoordinator:
                     })
                     t_cursor += dur
                 payload["is_generated_by_ai"] = True
+                payload.pop("self_healing", None)   # never an earlier pass's audit beside this master
                 quality_audit = QualityAuditor().certify(
                     video_path=master_mp4,
                     timeline=timeline_cuts,
@@ -6215,8 +6420,27 @@ class PipelineCoordinator:
                     photo_focus.doubt(planned[found.beat - 1], found.issue, topic.get("title", run_id))
             feedback = "\n".join(f for f in (beat_images.picture_issues(fix_qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
+            found = best_pass.rank(qa, payload.get("self_healing"), picture_coverage.load(run_dir),
+                                   len(beat_images.picture_findings(fix_qa)))
+            flagged_beats = {f.beat for f in [*beat_images.picture_findings(fix_qa),
+                                              *audit_scene_findings(payload.get("self_healing"))]}
+            better = keeper.offer(attempt, found)
+            if not better and (not feedback or attempt == 3 or flagged_beats <= flagged_before):
+                stand_on_best("nothing better: " + (feedback.replace("\n", " | ")[:300] or "no picture finding"),
+                              attempt)
+                return False
             if not feedback or attempt == 3:
-                break
+                return False
+            flagged_before = flagged_beats
+            # a pass that is no better leads to the next one, and the best stays kept beside it
+            unkept = "" if not better else keeper.save(
+                payload, notes=improve.run_notes(), scenes=list(scenes), planned=list(planned), qa=qa,
+                hook=hook, render_schedule=render_schedule, render_beats=render_beats)
+            if unkept:   # a repair writes over the only video there is: it goes on as it is
+                log.warning("No repair: the finished pass could not be kept (%s).", unkept)
+                payload.setdefault("self_healing_actions", []).append(
+                    {"attempt": attempt, "not_repaired": feedback.splitlines(), "why": unkept})
+                return False
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
             # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on
@@ -6238,7 +6462,13 @@ class PipelineCoordinator:
                 log.info("Scale graphic landmark: %s.", "; ".join(
                     f"{r['excluded']} excluded, " + (f"drawn against {r['drawn']}" if r.get("drawn") else
                                                      f"kept ({r['kept']})") for r in relandmarked))
-            shown_scenes = list(scenes)
+            if not relandmarked and graphic_repair.beyond_repair(repair_spans, flagged_beats):
+                # rc97: a small remark on our own drawing, which no other picture would answer: no pass starts for it
+                own = keeper.stands
+                stand_on_best("no repair answers a small finding on our own graphic", attempt + 1)
+                if own:   # said only of the pass that goes on
+                    self._repair_stopped(payload, attempt + 1, repair_spans)
+                return False
             # Beats whose picture doesn't show what is said get their own Commons search when the first
             # pictures did not cover them (same licence and relevance steps as the first search).
             gaps = beat_images.mismatched_beats(fix_qa)
@@ -6289,6 +6519,16 @@ class PipelineCoordinator:
                 if pinned_beats:
                     log.info("Self-healing: pinned %d verified passing beat(s) for attempt %d: %s",
                              len(pinned_beats), attempt + 1, [f"Beat {k+1}: {p.name}" for k, p in pinned_beats.items()])
+            return True
+
+        for attempt in (1, 2, 3):  # up to 3 passes: the best one goes on
+            another, failed = best_pass.attempted(functools.partial(one_pass, attempt), keeper)
+            if failed:   # a repair never costs the video that is made
+                stand_on_best("the repair failed: " + failed, attempt)
+                improve.note("pictures.repair_failed", failed, source="repair")
+                break
+            if not another:
+                break
         self._check_cancel(run_id)
         if getattr(self, "progress_msg_id", None):
             # Every step is reported, so its length is recorded for the next run's estimate (step 5 never
@@ -9676,28 +9916,6 @@ def launch_run_id(db, result: dict[str, Any], since: float, batch: bool, extra: 
     return result.get("run_id") or ((run_made_since(db, since) if batch or remade else None) or remade)
 
 
-def failure_signature(error: str, own: tuple = ()) -> str:
-    """What two failed episodes must share to be "the same failure" (BATCH_SAME_FAILURE_LIMIT): the exception's type
-    and its message with what differs from one episode to the next taken out: the episode's own topic id and title
-    (`own`), quoted text, ids and hex (a provider's request id), and numbers, except an HTTP status (429 is not 500).
-    A failure with no message is only its status ("timed_out"): unrelated ones then stop the batch early, the safe
-    side (b1209 L3 review F5: digits alone kept a provider fault naming each topic below the limit)."""
-    text = str(error or "").strip()
-    for word in own:
-        if word:
-            text = re.sub(re.escape(str(word)), "<topic>", text, flags=re.IGNORECASE)
-    text = re.sub(r"(['\"\u2018\u201c])[^'\"\u2019\u201d]*['\"\u2019\u201d]", "<quoted>", text)
-    text = re.sub(r"\b[\w-]*?[0-9a-f]{6,}[\w-]*\b", lambda m: "<id>" if re.search(r"\d", m.group())
-                  and re.search(r"[a-z]", m.group(), re.IGNORECASE) else m.group(), text, flags=re.IGNORECASE)
-    text = re.sub(r"\b[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b", "<id>", text)     # run_x_1796825690, req_ab12
-
-    def number(m: re.Match) -> str:
-        before = text[max(0, m.start() - 12):m.start()].lower()
-        return m.group() if re.fullmatch(r"[1-5]\d\d", m.group()) and re.search(r"(http|status|code)\W{0,3}$",
-                                                                                  before) else "#"
-    return re.sub(r"\d+(?:\.\d+)?", number, text).lower()
-
-
 def acted_meanwhile(db, run_id: str, resend: bool, error: Exception) -> str | None:
     """The run's status when a launcher's wait on a handed-over review (not a Resend) found it settled before the wait
     began (ReviewSettled): the decided-review sweep can act between the worker's hand-off and the launcher's wait
@@ -10907,10 +11125,11 @@ def _wait_for_search(owner, rests: datetime) -> None:
         time.sleep(min(5.0, left + 1.1))
 
 
-def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
+def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0, but: Sequence[str] = ()) -> list:
     """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
-    whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
-    would ever research these), those whose day is near first. A topic kept for its planned day is not among the n."""
+    (none of `but`) whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first,
+    so nothing would ever research these), those whose day is near first. A topic kept for its planned day is not among
+    the n."""
     from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
     out, ve = [], VisualEngine()
@@ -10927,12 +11146,12 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
             ve.get_scene_sequence(t)
         except MissingAssetsError:
             continue
-        out.append(t)
         if len(out) >= n:
             break
+        out.append(t)
     taken = {t["id"] for t in out}
     unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
-                and t["id"] not in taken]
+                and t["id"] not in taken and t["id"] not in but]
     from src import anniversaries
     day, span = anniversaries.today(), topic_intake.ANNIVERSARY_DAYS
 
@@ -10959,7 +11178,9 @@ def version_wait_items(db, topic_id: str) -> list[str]:
             and (db.get_run(k.partition(":")[2]) or {}).get("topic_id") == topic_id]
 
 
-def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> None:
+def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None, upcoming: int = 3,
+                    fits: Callable[[float], bool] | None = None, but: Sequence[str] = (),
+                    begins: Callable[[str], None] = lambda topic_id: None) -> int:
     """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
     (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
     rc89: while Wikimedia holds us
@@ -10970,11 +11191,12 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
     from src.asset_pipeline import documentary_step_fits
     from src.commons import RateLimited
     from src.free_evidence import SearchUnanswered
-    said = False
+    said, looked = False, 0   # rc98: the day worker asks for one waiting topic (`upcoming` 0), by its own clock
     waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
-    for t in prebuild_candidates(db, 3, waiting=waiting):
+    for t in prebuild_candidates(db, upcoming, waiting=waiting, **({"but": but} if but else {})):
         # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
-        if topic_intake.state(t).kind == topic_intake.FACTS and not documentary_step_fits(topic_intake.SHEET_SECONDS):
+        if topic_intake.state(t).kind == topic_intake.FACTS and not (fits or documentary_step_fits)(
+                topic_intake.SHEET_SECONDS):
             log.info("Fact sheet pre-build stopped before %s: the daily run is near.", t["id"])
             break
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
@@ -10983,6 +11205,8 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
                          held.strftime("%d %b %H:%M"))
             said = True
             continue
+        looked += 1
+        begins(t["id"])
         try:
             cached = fact_sheet.load(t["id"])
             if not (cached and fact_sheet.on_subject(cached, t)) and fact_sheet.rebuild_refused_recently(t["id"]):
@@ -11009,6 +11233,7 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
                        f"Its run tries again.\n<blockquote expandable>{html.escape(str(e)[:200])}</blockquote>",
                        group="info", key=f"fact-sheet:{t['id']}",
                        actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+    return looked
 
 
 def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=lambda: False) -> str:
@@ -11843,8 +12068,11 @@ def main(argv=None) -> int:
         say_voice_gate(coordinator.db, bot, bool(args.dry_run))  # QF-127: one Needs-you item while the gate is off
         say_narrator_identity(coordinator.db, bot)  # QF-78: dry runs too, a dry run never checks the narrator
         release_note = None  # after an installed release: the notice that opens the one dashboard panel
+        by_itself = POST_SCHEDULING and not args.dry_run   # rc98: only where a finished video can post
         try:  # leases left by the previous process; the schedule the release deployer keeps clear of
             clear_busy_leases(coordinator.db)
+            coordinator.db.set_setting(autopilot.LIVE, "1" if by_itself else "")
+            recovery.release_seen(coordinator.db)
             coordinator.db.set_setting(DAEMON_SCHEDULE_KEY, json.dumps({"time": args.time, "timezone": TIMEZONE}))
             release_note = announce_release(coordinator.db, bot, startup=True)
         except Exception as e:
@@ -11933,7 +12161,8 @@ def main(argv=None) -> int:
         def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
                            resume: str | None = None, queued: bool = False, batch: bool = False,
                            second: dict[str, str] | None = None,   # rc92: the day's second episode (src/cadence.py)
-                           waited: bool = False):
+                           waited: bool = False,
+                           own: dict[str, Any] | None = None):   # rc98: a run by itself after a failure (autopilot)
             # `waited`: the daily run that waited for the one before it (start_waiting_daily)
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
             from src import today
@@ -11958,7 +12187,17 @@ def main(argv=None) -> int:
             if acquired and waited and today.waiting(coordinator.db) is None:
                 run_lock.release()   # started already by another drain
                 return
-            if not manual and not second and not (waited and not acquired):
+            if acquired and by_itself and not manual and not second and not own and stock_full():
+                run_lock.release()   # rc98: enough finished videos are ahead
+                return
+            if acquired and own:   # counted before it starts: a start that cannot be counted could come for ever
+                try:
+                    autopilot.started(coordinator.db, datetime.now(UTC), own["what"], own.get("resume") or "")
+                except Exception as e:  # noqa: BLE001 - asked again in ten minutes, by the scheduler alone
+                    log.error("No run starts by itself: its start could not be written down: %s", e)
+                    run_lock.release()
+                    return
+            if not manual and not second and not own and not (waited and not acquired):
                 due, waits = today.due_time(coordinator.db, run_started), today.waiting(coordinator.db)
                 try:   # a wait of another day never had its turn; this day's ends with this start
                     if waits and not waited and not (due and today.same_day(waits, due)):
@@ -11969,7 +12208,7 @@ def main(argv=None) -> int:
                         today.started(coordinator.db, waits if waited else due, run_started)
                 except Exception as e:  # noqa: BLE001 - never in the way of the run
                     log.warning("The daily run's start was not put on record: %s", e)
-            if not acquired and (queued or second or waited):
+            if not acquired and (queued or second or waited or own):
                 return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
@@ -11997,10 +12236,17 @@ def main(argv=None) -> int:
                 if second:
                     cadence.claim(coordinator.db, second)
                     extra = ["--topic-id", second["topic"]]
+                if own:
+                    extra, resume = (autopilot.arguments(own)[k] for k in ("extra", "resume"))
+                if by_itself and not manual and not own:
+                    try:
+                        autopilot.started(coordinator.db, datetime.now(UTC), "second" if second else "daily")
+                    except Exception as e:  # noqa: BLE001 - never in the way of the daily run
+                        log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
-                                           extra=extra if manual or second else ["--scheduled", *(extra or [])],
+                                           extra=extra if manual or second or own else ["--scheduled", *(extra or [])],
                                            resume=resume)  # supervised against this process's database
                 status = result.get("status")
                 if status == "pending_approval" and result.get("handed_off") and result.get("run_id"):
@@ -12068,15 +12314,81 @@ def main(argv=None) -> int:
                 run_lock.release()
                 if status in (None, "failed", "paused") and not batch and not resume:
                     why = str(result.get("error") or result.get("reason") or "")
-                    say_run_not_begun(coordinator, bot, not manual and not second, why, run_started)
+                    say_run_not_begun(coordinator, bot, not manual and not second and (
+                        not own or own["what"] == "again"), why, run_started)
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
                         continue_batch(status, run_id=made, batch=batch, error=result.get("error"))
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
+                if by_itself:
+                    try:
+                        if not manual:
+                            died = status == "crashed" and not resume and not run_made_since(
+                                coordinator.db, run_started)
+                            autopilot.ended(coordinator.db, datetime.now(UTC), "died" if died else status, own,
+                                            waits_until(result))
+                        scheduler.add_job(own_start)   # rc98: at once, not at the next ten minutes
+                    except Exception as e:  # noqa: BLE001 - the ten-minute look goes on
+                        log.warning("What comes after this run was not looked up: %s", e)
                 if not daily_hand_off:   # F2: that hand-off freed the slot for the daily run, which drains when it ends
                     drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
+
+        def waits_until(result: dict[str, Any]) -> datetime | None:
+            try:
+                return datetime.fromisoformat(str(result.get("until")))
+            except ValueError:
+                return None
+
+        def stock_full() -> bool:
+            from src import today
+            try:
+                if not autopilot.rests(coordinator.db, datetime.now(UTC)):
+                    return False
+                log.info("The daily run rests: enough finished videos are ahead.")
+                if today.waiting(coordinator.db):
+                    end_daily_wait()
+                return True
+            except Exception as e:  # noqa: BLE001 - it never costs the daily run
+                log.warning("The finished videos ahead could not be counted: %s", e)
+                return False
+
+        def nothing_waits() -> bool:
+            """Nothing runs, waits to run or is due soon, and no version is installed: a run by itself may start."""
+            from src import today
+            from src.control import release_waits
+            db = coordinator.db
+            return not (run_lock.locked() or batch_starting.is_set() or is_paused(db) or daily_due_soon()
+                        or today.waiting(db) or queue_wait_reason(db) or release_waits() or queued_run_ids(db)
+                        or json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+                        or (int(db.get_setting("produce_remaining") or 0) and batch_live(db)))
+
+        def own_start():
+            """rc98: the records brought up to date, then the next run by itself, when one is wanted (autopilot)."""
+            db = coordinator.db
+            try:
+                if not autopilot.active(db):
+                    return
+                autopilot.tend(db, bot.notify)
+                if not nothing_waits():
+                    return
+                voice = coordinator.audio_engine
+                quota = voice.voice_quota if config.is_configured(voice.eleven_key) else lambda: False
+                start, why = autopilot.next_start(db, datetime.now(UTC), quota)
+                refusal = coordinator.rerender_refusal(start["resume"]) if start and "resume" in start else None
+                if refusal:
+                    log.info("Not resumed by itself: %s", refusal)
+                    recovery.give_up(db, start["topic"])
+                    return
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("The next run by itself was not looked up: %s", e)
+                return
+            if start:
+                log.info("A run starts by itself: %s.", start)
+                production_run(own=start)
+            else:
+                log.debug("No run starts by itself: %s.", why)
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
@@ -12117,6 +12429,11 @@ def main(argv=None) -> int:
             from src.control import record_heartbeat
             record_heartbeat(coordinator.db)
             backup_check()
+            try:   # rc98: the day in one message, silently, in place of the last one
+                from src import daily_message
+                daily_message.send(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - never in the way of the heartbeat
+                log.warning("The day's message was not sent: %s", e)
             bot.show_dashboard()
             ping_healthcheck()
 
@@ -12178,7 +12495,37 @@ def main(argv=None) -> int:
 
         scheduler.add_job(report_release, "interval", minutes=5, max_instances=1, coalesce=True)
 
+        def watch_the_outcome():
+            """rc98: one ring a day when no Reel is booked and none is coming (src/standstill.py)."""
+            from src import standstill
+            try:
+                standstill.tend(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("Whether the channel stands still was not looked up: %s", e)
+
+        renewing: dict[str, float] = {}   # {run: when its review was last recorded anew by this process}
+
+        def keep_reviews_open():
+            """rc98: a review of the stock that would close, or that an earlier version recorded, is recorded anew with
+            today's checks, silently; one that no longer passes them rings (src/stock.py). Also beside a run."""
+            from src import stock
+            try:
+                for run_id in stock.to_renew(coordinator.db):
+                    if time.time() - renewing.get(run_id, 0) < stock.UNKNOWN_FOR.total_seconds():
+                        continue   # begun a moment ago; one that did not succeed is tried again after that
+                    page = getattr(bot, "review", None)
+                    if page is not None and page.view().get("run") == run_id and page.view().get("face"):
+                        continue   # its page asks you something, or waits for your words: they would be lost
+                    renewing[run_id] = time.time()
+                    log.info("The review of %s is recorded anew.", run_id)
+                    follow_review(run_id, resend=True)
+                stock.say_blocked(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - asked again in ten minutes
+                log.exception("The reviews of the stock were not looked after: %s", e)
+
         def reconcile_runs():
+            if by_itself:
+                keep_reviews_open()
             # A run whose process ended mid-way (killed, crashed) is said and cleared now, not at the next daemon
             # start: a stopped development test sat "producing" behind a card that said "no longer current. Run
             # status: producing" (operator, 2026-10-28). A run whose process is alive or can't be checked is untouched.
@@ -12186,13 +12533,16 @@ def main(argv=None) -> int:
                 return  # this daemon's own run: its worker is checked by its own supervision
             _report_interrupted(coordinator, bot)
             drain_manual_queue()   # a queue held by a pause, an install or the daily run starts once that ends
+            if by_itself and not run_lock.locked():
+                watch_the_outcome()
 
         scheduler.add_job(reconcile_runs, "interval", minutes=10, max_instances=1, coalesce=True)
 
         def second_episode():
             """rc92: the day's second episode, when nothing else runs or waits to run (src/cadence.py)."""
             from src import today
-            if today.waiting(coordinator.db):   # the day's first run waits for its turn: it goes first
+            from src import stock
+            if today.waiting(coordinator.db) or stock.target(coordinator.db):   # the first goes first
                 return
             if (run_lock.locked() or batch_starting.is_set() or is_paused(coordinator.db) or daily_due_soon()
                     or queue_wait_reason(coordinator.db) or queued_run_ids(coordinator.db)
@@ -12206,6 +12556,25 @@ def main(argv=None) -> int:
 
         if POST_SCHEDULING and not args.dry_run:
             scheduler.add_job(second_episode, "interval", minutes=10, max_instances=1, coalesce=True)
+
+        if by_itself:
+            scheduler.add_job(own_start, "interval", minutes=10, max_instances=1, coalesce=True)
+
+        def day_work():
+            """rc98: one step for the waiting topics (src/day_worker.py), when nothing else goes on."""
+            from src import day_worker
+            db = coordinator.db
+            try:
+                if not autopilot.active(db) or run_lock.locked() or daily_due_soon() or day_worker.held(db):
+                    return
+                with busy_lease(db, day_worker.JOB):
+                    day_worker.step(db, lambda fits, but, begins: prebuild_sheets(
+                        db, bot, 1, upcoming=0, fits=fits, but=but, begins=begins))
+            except Exception as e:  # noqa: BLE001 - the next ten minutes try again
+                log.exception("The day worker's step failed: %s", e)
+
+        if by_itself:
+            scheduler.add_job(day_work, "interval", minutes=10, max_instances=1, coalesce=True)
 
         def recheck_shorts():
             # A YouTube Short of unknown outcome asked again (status only, never an upload): stability row D
@@ -12376,6 +12745,7 @@ def main(argv=None) -> int:
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
+                look_for_a_line(coordinator.db)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
                 ready = sum(s.ready for s in intake.values())

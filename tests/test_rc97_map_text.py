@@ -115,7 +115,7 @@ def test_an_answer_that_names_only_the_maps_own_lettering_finds_no_text(tmp_path
 def screen(monkeypatch, text, why, edge="inside", box=(100, 100, 900, 900)):
     seen = []
 
-    def look(path, query, size=512, ask=None, own=""):
+    def look(path, query, size=512, ask=None, own="", **_k):
         seen.append((Path(path).name, own))
         return {"checked": True, "shows": True, "burned_in_text": text, "reason": "the map", "text_reason": why,
                 "text_edge": edge if text else "none", "text_box": list(box) if text else []}

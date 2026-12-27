@@ -5489,6 +5489,28 @@ class PipelineCoordinator:
             log.warning("A still over the hold limit could not be repaired (%s); the plan is kept.", e)
             return (*same, [{"beat": None, "seconds": None, "reason": f"the repair itself failed ({e})"}])
 
+    COMMONS_REST_MOST = 12 * 60     # s a run waits for Commons' search before it is refused for pictures
+    ROOM_TO_RENDER = 45 * 60        # s before its deadline a run must have left after that wait
+
+    def _wait_out_commons(self, run_id: str, title: str) -> bool:
+        """Waits until Commons' search may be asked again (rc98: a run with its voice was refused for a picture 28 s
+        before the rest ended). Only for the short rest of a search that was too busy (commons.search_rest_seconds):
+        never while a host that answered 429 is held, nor where the rest or the run's deadline leaves no room. A
+        cancel and the deadline are met within seconds. Returns whether it waited."""
+        from src import commons
+        rest = commons.search_rest_seconds()
+        left = config.RUN_DEADLINE_MINUTES * 60 - (worker_deadline.production_seconds(run_id) or 0)
+        if not 0 < rest <= self.COMMONS_REST_MOST or commons.wikimedia_held() or left < rest + self.ROOM_TO_RENDER:
+            return False
+        log.info("Commons' search rests for another %d s; waiting before this run is refused for a picture.", rest)
+        self._progress_note(run_id, title, 3, f"Waiting {rest // 60 + 1} min for the picture search")
+        ends = time.monotonic() + rest
+        while (more := ends - time.monotonic()) > 0:
+            self._check_cancel(run_id)
+            time.sleep(min(5.0, more))
+        self._check_cancel(run_id)
+        return True
+
     def _gap_pictures(self, beats, gaps, topic, run_dir, beat_credits, where, origin, notes, once=False):
         """(credits, the re-plan's feedback) of the photos a search finds for the beats `gaps` (the video's numbers):
         prepared stills, each filed under the first of the narration's beats its own carried. ([], "") when none.
@@ -6001,10 +6023,16 @@ class PipelineCoordinator:
                     # goes into the next pass's plan. This pass renders nothing, so no render is added; nothing found:
                     # refused as before.
                     gate_searched = True
-                    gap_credits, said = self._gap_pictures(
-                        beats, refused_beats, topic, run_dir, beat_credits, where, origin,
-                        "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
-                        once=True)
+                    named = topic.get("title", run_id)
+                    waited = self._wait_out_commons(run_id, named)
+                    while True:
+                        gap_credits, said = self._gap_pictures(
+                            beats, refused_beats, topic, run_dir, beat_credits, where, origin,
+                            "\n".join(f"Beat {b}: no picture shows its line." for b in refused_beats),
+                            once=True)
+                        # Commons may turn out too busy only now: waited for once in all, then the run is refused
+                        if gap_credits or waited or not (waited := self._wait_out_commons(run_id, named)):
+                            break
                     if gap_credits:
                         beat_credits += gap_credits
                         candidates += [Path(c["upscaled"]) for c in gap_credits]

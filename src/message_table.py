@@ -94,6 +94,7 @@ TABLE = (
     Kind("post-held:", AS_TODAY, 6, "Not posted yet", "Posting", 6),
     Kind("post-failed:", AS_TODAY, 6, "Not posted, held, no free time, or not sure", "Posting", 6),
     Kind("carousel-expired:", AS_TODAY, 6, "A carousel ran out of time", "Posting", 6),
+    Kind("rehearsal:", RINGS, 6, "A booked post would not go out, found in a rehearsal days before its slot"),
     Kind("carousel-feed-day:", AS_TODAY, 15, "A carousel waits for its Facebook day", "Posting", 6),
     Kind("carousel-moved:", NOTED, 0, "A carousel's planned time changed by itself (without a slot: post-failed:)",
          "Posting"),

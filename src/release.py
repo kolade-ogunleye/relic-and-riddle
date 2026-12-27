@@ -647,7 +647,8 @@ def _rechecked_facts(run, payload, problem: str):
     if not fe.drift_only(payload):
         return problem, problem
     try:
-        rec = json.loads((Path(run["master_video_path"]).parent / fe.RECHECK_FILE).read_text(encoding="utf-8"))
+        from .rehearsal import latest
+        rec = json.loads(latest(Path(run["master_video_path"]).parent / fe.RECHECK_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError, KeyError, TypeError):
         rec = None
     why = fe.recheck_problem(payload, rec, _approved_now(run))
@@ -682,7 +683,8 @@ def _save_report(path: Path, report: dict) -> None:
     import time
 
     from .atomic_files import write_json
-    wait = REPORT_REPLACE_FIRST_WAIT_S
+    from .rehearsal import place
+    path, wait = place(path), REPORT_REPLACE_FIRST_WAIT_S
     for attempt in range(REPORT_REPLACE_TRIES):
         try:
             write_json(path, report)

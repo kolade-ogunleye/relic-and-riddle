@@ -47,6 +47,7 @@ MEASUREMENT_CHECKS = {"media_measurement", "picture_measurement", "audio_measure
 NOTE_KEYS = (
     "operator_copy_note",
     "carousel_review_note",
+    "rehearsal_note",
     "scene_plan_note",
     "topic_origin_note",
     "fact_sheet_note",

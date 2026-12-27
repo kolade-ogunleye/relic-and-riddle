@@ -227,6 +227,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/record_signing.py` | Signed fact-check records (operator decision A, 2026-11-03). |
 | `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
+| `src/rehearsal.py` | rc98: every post is rehearsed with its slot's own code before its review and each night of the week before; nothing is sent or changed. |
 | `src/release.py` | Measured, evidence-backed release checks shared by production and publishing. |
 | `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |
 | `src/resume_points.py` | When a failed run is worth making again in place, and what that keeps (operator, 2026-10-25: "establish when it is worth it to be able to re-render and not ...) |

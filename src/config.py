@@ -465,6 +465,9 @@ def _positive_minutes(name: str, default: str, environment: dict[str, str] | Non
 # the supervisor: 60 covers the longest single step measured (57 minutes in development; none past 60 in the
 # sample), so a working stage always ends at its own boundary first.
 RUN_DEADLINE_MINUTES = _positive_minutes("RUN_DEADLINE_MINUTES", "180")
+# The model calls the rehearsals of the booked posts may take a day (src/rehearsal.py): a carousel not drawn yet takes
+# up to 20, a fact check that a code update made stale 2 or more; a post already drawn and checked takes none.
+REHEARSAL_CALLS_PER_DAY = max(0, int(os.getenv("REHEARSAL_CALLS_PER_DAY") or 80))
 RUN_DEADLINE_GRACE_MINUTES = _positive_minutes("RUN_DEADLINE_GRACE_MINUTES", "60")
 
 

@@ -818,6 +818,11 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 note = ""   # and why it was cancelled
             if note:  # only while it matters: a published post no longer shows its earlier error
                 lines.append(f"  <i>{e(note)}</i>")
+        from .rehearsal import would_not_post
+        if p["status"] in ("pending", "waiting") and (found := would_not_post(db, p["id"])):   # rc98
+            lines.append(f"  <b>Would not post</b> (found in a rehearsal): {e(clip_words(found, 400))}")
+            if p["kind"] == "reel":
+                buttons.append([new_version_button(db, run_id)])
         if p["kind"] == "reel" and p["status"] != "published":   # rc89: its Short, as Posting's list says it
             short = short_state(db, run_id, p)
             if short:

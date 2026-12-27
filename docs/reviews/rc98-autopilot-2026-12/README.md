@@ -69,6 +69,9 @@ so. Target 3 as installed; 🤖 Work by itself has One a day and 3. "One a day" 
 - A review does not run out: 90 minutes before it closes it is recorded anew, silently, which puts it to the release's
   checks as they are now; after an install each is recorded anew once. **One that passed and no longer does rings, with
   Make a new version** (it opens the review, where New version is). A video older than 14 days is left to close.
+- While a review is recorded anew its checks have no answer for a moment: its last one stands for 30 minutes. A renewal
+  waits while the review's page waits for your words, and one that failed is tried again after 30 minutes.
+- **Two videos you reject in one day end that day's extra runs**; the daily run goes on.
 - No video is made ahead with under 10 GB free. The day's second episode (Reels a day) rests while the stock is on.
 - Filling takes 2 to 3 days: at most 3 starts a day. While you approve nothing, no more than the target are made.
 

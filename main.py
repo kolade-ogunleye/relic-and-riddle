@@ -12217,12 +12217,20 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - asked again in ten minutes
                 log.exception("Whether the channel stands still was not looked up: %s", e)
 
+        renewing: dict[str, float] = {}   # {run: when its review was last recorded anew by this process}
+
         def keep_reviews_open():
             """rc98: a review of the stock that would close, or that an earlier version recorded, is recorded anew with
             today's checks, silently; one that no longer passes them rings (src/stock.py). Also beside a run."""
             from src import stock
             try:
                 for run_id in stock.to_renew(coordinator.db):
+                    if time.time() - renewing.get(run_id, 0) < stock.UNKNOWN_FOR.total_seconds():
+                        continue   # begun a moment ago; one that did not succeed is tried again after that
+                    page = getattr(bot, "review", None)
+                    if page is not None and page.view().get("run") == run_id and page.view().get("face"):
+                        continue   # its page asks you something, or waits for your words: they would be lost
+                    renewing[run_id] = time.time()
                     log.info("The review of %s is recorded anew.", run_id)
                     follow_review(run_id, resend=True)
                 stock.say_blocked(coordinator.db, bot.notify)

@@ -30,6 +30,7 @@ STOP_KEY = "autopilot-stopped"
 DIED = "autopilot-died"         # [when a worker died before it had a run on record], the last few
 STOP_CRASHES, STOP_FAILURES = 2, 5
 DISK_GB = 10.0
+REJECTED_ENOUGH = 2   # in one day: what is made does not please you, so only the daily run goes on
 EPISODE_USD = 2.0             # a start leaves room for one episode under the day's limit
 AFTER_DUE = timedelta(minutes=10)   # the daily run has the first turn
 AGAIN_IN = timedelta(hours=1)       # a check that refused the start is asked again
@@ -258,6 +259,8 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
         return None, "a run is on record as being made"
     if any(r["status"] == "cancelled" for r in runs[:1]):
         return None, "you cancelled today's run"
+    if rejected(db, now) >= REJECTED_ENOUGH:
+        return None, f"you rejected {REJECTED_ENOUGH} videos today"
     chosen = recovery.direct(db, now)
     if chosen is None:
         from . import stock
@@ -276,6 +279,13 @@ def next_start(db: Any, now: datetime, quota: Callable[[], Any]) -> tuple[dict[s
     if chosen is None:
         return {"what": "again"}, ""
     return {"what": "resume" if "resume" in chosen else "version", **chosen}, ""
+
+
+def rejected(db: Any, now: datetime) -> int:
+    """How many videos you have rejected today."""
+    with db._conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM approvals WHERE decision = 'rejected' AND "
+                                "decision_timestamp >= ?", (_midnight(now).astimezone(UTC).isoformat(),)).fetchone()[0])
 
 
 def _disk_short() -> bool:

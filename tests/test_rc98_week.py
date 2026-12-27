@@ -207,11 +207,12 @@ def test_reviews_a_check_blocks_and_lost_approvals_are_no_stock(play):
         db.record_approval(f"run_{n}", f"t0{n}")
     assert stock.full(db)
     sim.holds.update(run_0="A check blocks this version: Photo credits", run_1=stock.UNREAD)
+    db.set_setting(stock.PASSED, '{"run_1": {"ok": false}}')
     assert stock.count(db) == 1 and stock.wanted(db)
     from src.review_evidence import MADE_BEFORE_HOLD
     sim.holds["run_0"] = MADE_BEFORE_HOLD   # after an install: recorded anew within ten minutes
     assert stock.count(db) == 2 and "run_0" in stock.to_renew(db, week.Clock.at)
-    assert "run_0" not in stock.to_renew(db, week.Clock.at)   # once for each version
+    assert "run_0" in stock.to_renew(db, week.Clock.at)   # until it has succeeded (round 3, 3c)
     db.update_approval_decision("run_2", "approved")   # its Undo time: still ahead (review B2)
     assert stock.ahead(db)[1] == ["run_2"]
     db.update_run("run_2", "approved")
@@ -258,6 +259,44 @@ def test_a_full_stock_rests_and_says_so_and_no_day_is_called_lost(play):
     noon = week.START + week.timedelta(days=2, hours=12)
     assert "3 finished videos are ahead" in today.line(sim.db, noon.timestamp())
     assert today.missed_start(sim.db, (noon - week.timedelta(hours=6)).timestamp(), noon.timestamp()) is None
+
+
+def test_two_rejections_in_a_day_end_its_extra_runs_and_the_daily_run_stays(play):
+    sim = play(ORDER, stock=3, days=0)
+    real = sim.worker
+
+    def worker(*a, **k):   # you reject each as soon as it is there
+        result = real(*a, **k)
+        run = result["run_id"]
+        sim.db.update_approval_decision(run, "rejected")
+        sim.db.update_run(run, "rejected")
+        sim.db.record_topic_status(sim.db.get_run(run)["topic_id"], "rejected", run_id=run)
+        return result
+    sim.worker, sim.days = worker, 4
+    sim.run()
+    assert sim.starts() == [2, 2, 2, 2] and max(sim.cost()) <= 3.3   # the daily one and one more, never none
+    noon = week.START + week.timedelta(days=3, hours=12)
+    assert sim.autopilot.next_start(sim.db, noon, lambda: False)[1] == "you rejected 2 videos today"
+
+
+def test_a_renewal_waits_for_your_words_and_is_tried_again_only_after_a_while(play, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import stock
+    sim = play(ORDER, stock=3, days=0)
+    asked, page = [], {"run": "run_x", "face": "edit"}
+    monkeypatch.setattr(stock, "to_renew", lambda db: ["run_x"])
+    monkeypatch.setattr(stock, "say_blocked", lambda *a: None)
+    sim.coord.request_approval = lambda run_id, **k: asked.append(run_id) or {}
+    sim.coord.telegram_bot.review = SimpleNamespace(view=lambda: page)
+    monkeypatch.setattr(sim.main.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))
+    sim.reconcile()
+    assert not asked   # your half-written text would be lost
+    page["face"] = None
+    for minutes in (0, 10, 20, 31):
+        week.Clock.at = week.START + week.timedelta(hours=9, minutes=minutes)
+        sim.reconcile()
+    assert asked == ["run_x", "run_x"]
 
 
 def test_the_target_is_yours_and_none_is_as_before(play):

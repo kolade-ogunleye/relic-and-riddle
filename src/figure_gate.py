@@ -1025,7 +1025,10 @@ def check_run(run_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
             for fault in figure_faults(text, own):
                 faults.append(f"{surface} ({name}): drew {text!r}, which its own body does not state whole: "
                               f"{fault.split(': ', 1)[-1]}")
-        for f in figures.parse(text):
+        # read as the signed copy is (signed_texts): "at least 380 square miles, or 1,000 square kilometers" is one
+        # figure said twice and one hedge carries both (production, 27 December 2026: its caption was refused as
+        # unhedged)
+        for f in figures.parse(unit_trace.in_brackets(text)):
             if not (f.unit or f.scale or f.hedge or f.hi) and re.fullmatch(r"(1[0-9]{3}|20[0-9]{2})", f.lo) \
                     and any(f.lo in t for t in signed_texts(payload)):
                 continue   # a year the signed copy states

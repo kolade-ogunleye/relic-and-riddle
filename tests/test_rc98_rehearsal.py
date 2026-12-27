@@ -676,3 +676,17 @@ def test_a_video_asked_for_during_a_rehearsal_is_told_what_runs_and_starts_after
     (_run, _trigger, how), = daemon.jobs[before:]
     assert how["kwargs"]["manual"] is True                               # queued behind it by the run's own start
     assert "Starting a run now" in daemon.render()                       # and as before once it has ended
+
+
+def test_a_rehearsals_model_calls_are_its_own_cost_never_the_writers(monkeypatch):
+    from src import llm
+    from src.run_cost import current_run_id, current_stage
+    seen = []
+
+    def asked(twin, post, at):
+        with llm.task("scene_plan"):
+            seen.append((current_run_id(), current_stage()))
+        return rehearsal.Result("")
+    monkeypatch.setattr(rehearsal, "_asked", asked)
+    rehearsal._run(None, {"run_id": "r1"}, None)
+    assert seen == [("r1", "rehearsal")]

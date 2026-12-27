@@ -588,7 +588,8 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
     coordinator methods. MetaPublisher.repost_short (ruling 2026-12-19: after "Not there, post it") passes the gate
     itself before Upload-Post's retry re-sends the media, and its fresh upload goes through
     MetaPublisher.publish_short. The Short's private upload (rc90, short_upload.PrivateShorts._upload) passes the same
-    gate itself before it sends the media."""
+    gate itself before it sends the media. A rehearsal (rc98, rehearsal._short) asks MetaPublisher.publish_short of its
+    stand-in, whose own gate comes first and whose uploaders stop before they send."""
     import ast
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
@@ -612,6 +613,7 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
                                ("publisher.py", "publish_short", "publish_short", True),
                                ("publisher.py", "repost_short", "publish_short", True),
                                ("publisher.py", "repost_short", "retry_request", True),
+                               ("rehearsal.py", "_short", "publish_short", False),
                                ("short_upload.py", "_upload", "publish_short", True)]
     assert sorted(entries) == [("main.py", "_publish_run_locked", "publish_reel"),
                                ("main.py", "_publish_run_locked", "publish_short"),

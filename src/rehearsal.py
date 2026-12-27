@@ -241,8 +241,10 @@ def _auditor() -> Any:
 
 def _run(twin: Any, post: dict[str, Any], at: datetime) -> Result:
     """The booking as its slot at `at` treats it, up to the point of sending. An account that is not set up on this
-    computer is a setting, said on Accounts, and nothing about the post."""
-    found = _asked(twin, post, at)
+    computer is a setting, said on Accounts, and nothing about the post. Its model calls are the rehearsal's cost."""
+    from .run_cost import run_context, stage_context
+    with run_context(post["run_id"]), stage_context("rehearsal"):
+        found = _asked(twin, post, at)
     if NOT_SET.search(found.problem):
         return Result(found.problem, sure=False)
     return found
@@ -472,8 +474,8 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
         rows = [[new_version_button(db, post["run_id"])]] if post["kind"] == "reel" else []
         if post["kind"] == "carousel" and not post["files"]:
             rows = [[{"text": "🔁 Redraw" if result.look else "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]]
-        said = _notice(coordinator, f"🎭 <b>{html.escape(db.run_name(post['run_id']))}: its {_name(post['kind'])} "
-                       f"({html.escape(show(at, '%a %d %b %H:%M'))}) would not post</b>\n\n{text}", section="needs",
+        said = _notice(coordinator, f"⚠️ <b>{html.escape(db.run_name(post['run_id']))}: its {_name(post['kind'])} "
+                       f"({html.escape(show(at, '%a %d %b %H:%M %Z'))}) would not post</b>\n\n{text}", section="needs",
                        key=f"rehearsal:{post['id']}", run=post["run_id"], replace=True,
                        buttons=[*rows, [{"text": "📋 Episode", "callback_data": f"cpost:{key}"}]])
     _keep(db, post["id"], {"problem": result.problem, "final": result.final, "at": at.isoformat(),
@@ -584,7 +586,7 @@ def line(db: Any, now: datetime | None = None) -> str | None:
         what = (f"{bad} would not post (see Needs you)" if bad else
                 "all would post" if not unsure and not left else "none would be held")
         said = (f"🎭 {seen} booked post{'s' if seen != 1 else ''} rehearsed "
-                f"{show(state['done_at'], '%a %H:%M')}: {what}"
+                f"{show(state['done_at'], '%a %H:%M %Z')}: {what}"
                 + (f", {aside} without Facebook (no AI label for photos there)" if aside else "")
                 + (f", {unsure} not judged yet" if unsure else "")
                 + (f", {len(left)} not rehearsed yet" if left else ""))
@@ -592,5 +594,5 @@ def line(db: Any, now: datetime | None = None) -> str | None:
     soon = sum(1 for i in left if due.get(str(i)) and datetime.fromisoformat(due[str(i)]) - now <= SOON)
     if soon and kept and now - datetime.fromisoformat(state["begun"]) >= BEGUN:
         said += (f". {soon} of them go{'es' if soon == 1 else ''} out within a day; what kept the check from "
-                 f"running: {kept['why']} (since {show(kept['since'], '%a %H:%M')})")
+                 f"running: {kept['why']} (since {show(kept['since'], '%a %H:%M %Z')})")
     return said or None

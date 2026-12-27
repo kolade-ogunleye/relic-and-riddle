@@ -72,6 +72,12 @@ class CarouselHeld(RuntimeError):
         self.record = record or {}
 
 
+def run_folder(slide: Path | str) -> Path:
+    """The run's folder a slide belongs to: above its copy's folder, and above STAGE for a staged one."""
+    folder = Path(slide).parent.parent
+    return folder.parent if folder.name == STAGE else folder
+
+
 def planned(run_dir: Path | str) -> bool:
     """True when the run's carousel is drawn on demand (a run made from QF-81 on)."""
     return (Path(run_dir) / PLAN).is_file()
@@ -340,6 +346,23 @@ def _intact(stage: Path, record: dict[str, Any]) -> bool:
     return bool(record.get("slides"))
 
 
+def ready(run_dir: Path | str, payload: dict[str, Any]) -> bool:
+    """Whether an approved run's slot would reuse the drawing in STAGE (`draw` with approved=True), so that no model is
+    asked for it."""
+    kept = load(run_dir)
+    return bool(kept and kept.get("cacheable") and _intact(Path(run_dir) / STAGE, kept)
+                and (not kept.get("held") or kept.get("digest") == digest(run_dir, payload)))
+
+
+def held_as_drawn(run_dir: Path | str, payload: dict[str, Any]) -> bool:
+    """Whether the deck was drawn from what it would be drawn from now, and held for how it came out (what its audit
+    found, a text that cannot be set whole). A drawing that failed on the way (a full disk, a crash) is none: it is drawn
+    again as if it had never been."""
+    kept = load(run_dir)
+    return bool(kept and kept.get("held") and (kept.get("cacheable") or kept.get("layout_hold"))
+                and kept.get("digest") == digest(run_dir, payload))
+
+
 def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, reuse: bool = True,
          in_use: Any = None, approved: bool = False) -> dict[str, Any]:
     """Both copies drawn into STAGE and audited (module docstring), or the drawing kept there for the same digest
@@ -391,8 +414,8 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
         try:
             slides = on_surface("carousel", generator.generate_carousel_sequence, stills, payload, stage,
                                 graphics=graphics, strict_match=True)
-        except PhotoMatchFailed as e:
-            return _write(stage, {**record, "held": str(e), "cacheable": False})
+        except PhotoMatchFailed as e:   # transient: a new attempt may match them (src/rehearsal.py)
+            return _write(stage, {**record, "held": str(e), "cacheable": False, "transient": True})
         except LayoutError as e:   # QF-23: checked copy no permitted layout sets whole is held, never drawn cut
             return _write(stage, {**record, "held": f"its text cannot be set whole ({e})", "cacheable": False,
                                   "layout_hold": True})
@@ -413,7 +436,8 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
         try:
             audit = auditor.audit_carousel_slides(stage / "carousel", payload=payload)
         except Exception as e:  # noqa: BLE001 - an audit that cannot run holds the carousel: nothing unaudited posts
-            return _write(stage, {**record, "held": f"its audit could not run: {e}", "cacheable": False})
+            return _write(stage, {**record, "held": f"its audit could not run: {e}", "cacheable": False,
+                                  "transient": True})
     issues = [i for i in (audit.get("issues") or []) if isinstance(i, dict)] + contrast_issues(stage)
     record["issues"], record["held_by"] = issues, blocking(issues)
     record["notes"]["look"] = [str(i.get("issue")) for i in issues if i.get("severity") == "info"]
@@ -448,7 +472,8 @@ def draw_for_review(run_dir: Path | str, payload: dict[str, Any], generator: Any
     """A run's carousel, drawn for the operator's review at the end of production: `draw` (the path a slot and a
     preview take, no second implementation: both copies, Facebook's selection of at most FACEBOOK_PHOTOS and its
     collage report, the audit; `in_use` as `draw`'s) into STAGE, its record marked as drawn for review.
-    Nothing is installed into carousel/ (where the publisher posts from), booked, queued or scheduled. None when the run has no carousel plan."""
+    Nothing is installed into carousel/ (where the publisher posts from), booked, queued or scheduled. None when the
+    run has no carousel plan."""
     run_dir = Path(run_dir)
     if not planned(run_dir):
         return None

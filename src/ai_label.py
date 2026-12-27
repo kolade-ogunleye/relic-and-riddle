@@ -332,10 +332,11 @@ def _record_less_hold(stills: list[Any], decisions: list[dict[str, str]] | None 
     record is gone (an older run's parallax/ clips) is verified against the run's provenance.json instead
     (_ledger_scene, QF-65d), never by a lookup elsewhere; each rights decision that verification makes
     (ledger_rights, QF-65e) is added to `decisions`. [] when none is held."""
+    from .carousel_lazy import run_folder
     reasons: list[str] = []
     by_run: dict[Path, str] = {}
     for still in stills:
-        by_run.setdefault(Path(str(still)).parent.parent, Path(str(still)).name)
+        by_run.setdefault(run_folder(str(still)), Path(str(still)).name)
     for run, name in by_run.items():
         try:
             payload = json.loads((run / "script_metadata.json").read_text(encoding="utf-8"))

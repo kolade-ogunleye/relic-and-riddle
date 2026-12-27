@@ -2157,6 +2157,14 @@ class PipelineCoordinator:
             return produced
         if dry_run:
             self.db.set_setting("run_mode:" + produced["run_id"], "dry_run")
+        else:   # rc98: as a Reel's package
+            run = self.db.get_run(produced["run_id"]) or {}
+            payload = run.get("script_payload") or {}
+            noted = payload.pop("rehearsal_note", None)
+            note = self._rehearsed(produced["run_id"], None, dry_run, slides=False)
+            if noted or note:
+                self.db.update_run(produced["run_id"], run["status"], error=run.get("error"),
+                                   script_payload={**payload, "rehearsal_note": note})
         try:
             return {**produced, **self.request_approval(produced["run_id"], dry_run=dry_run)}
         finally:
@@ -2951,7 +2959,9 @@ class PipelineCoordinator:
         decides that), nor while a run is being made."""
         run = self.db.get_run(run_id) or {}
         posts = self.db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id)
-        blocked = [p for p in posts if p["kind"] == "reel" and p["status"] == "blocked"]
+        from src.rehearsal import would_not_post
+        blocked = [p for p in posts if p["kind"] == "reel" and (p["status"] == "blocked"
+                   or p["status"] == "pending" and would_not_post(self.db, p["id"]))]   # rc98: found before its slot
         from src.posting_view import legacy_new_version
         held_unbooked = not blocked and legacy_new_version(self.db, run_id)   # TG G1 round 3c
         if not blocked and not held_unbooked:
@@ -2973,7 +2983,8 @@ class PipelineCoordinator:
                     "made: check the platforms first.")
         self.db.set_setting(PROMOTED_PREFIX + run_id, "")
         # The reason the regeneration acts on, recorded now, so it never waits for a reason chip that is not coming
-        reasons = ((blocked[0].get("detail") or {}).get("reasons") or [] if blocked
+        reasons = ((blocked[0].get("detail") or {}).get("reasons")
+                   or [r for r in [would_not_post(self.db, blocked[0]["id"])] if r] if blocked
                    else ["Approved before the review proof existed; made again for a fresh review"])
         facts = any(str(r).startswith("Fact check") for r in reasons)
         self.db.set_setting(f"decision_reason:{run_id}", json.dumps({
@@ -6596,7 +6607,12 @@ class PipelineCoordinator:
                 carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload, dry_run=dry_run)
                 timer.record("carousel_for_review", time.perf_counter() - t0)
             review_mp4 = fut_proxy.result()
-        if noted or payload.get("carousel_review_note"):
+        # rc98: what its slots would refuse is found now, with their own code, and said on the card (src/rehearsal.py)
+        noted = payload.pop("rehearsal_note", None) or noted
+        if note := self._rehearsed(run_id, release, dry_run, slides=not payload.get("carousel_review_note")
+                                   and carousel_review is not None):
+            payload["rehearsal_note"] = note
+        if noted or payload.get("carousel_review_note") or note:
             self.db.update_run(run_id, "producing", script_payload=payload)
             (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
                                                           encoding="utf-8")
@@ -6909,26 +6925,31 @@ class PipelineCoordinator:
         #  - anything else (an upload in progress elsewhere, its lock held, a locked report, the network, a checker
         #    without a verdict): kept booked, tried again, said once per distinct error.
         from src import story_retired
-        from src.release import ReleaseBlocked
         story_retired.cancel_bookings(self.db)   # any an earlier release's process still booked
         self._recover_photo_claims()   # QF-69b: a carousel or card upload its process never finished
         for post in self.db.list_scheduled_posts(("pending",)):
             self._posting_now = post
-            try:
-                self._post_one_due(post, now)
-                self._close_held_item(post)
-            except ReleaseBlocked as e:
-                self._block_booking(post, e, now)
-            except Exception as e:  # one booking's failure is said, and the others still post
-                if not isinstance(e, ValueError):
-                    log.exception("Booking %s (%s) could not post.", post["id"], post["kind"])
-                if post["kind"] == "reel" and (self.db.get_run(post["run_id"]) or {}).get("status") == "publish_unknown":
-                    self._unknown_booking(post, e)
-                elif self.db.booking_open(post["id"], due=post["due_at"]):   # one moved meanwhile posts at its new time
-                    self._hold_booking(post, e)
+            self._post_booking(post, now)
         self._posting_now = None
         self._post_carousel_if_due(now)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
+
+    def _post_booking(self, post: dict[str, Any], now: datetime) -> None:
+        """One pending booking, posted when its time has come, or blocked or held with its reason (_post_due). A
+        rehearsal runs this same code days before (src/rehearsal.py)."""
+        from src.release import ReleaseBlocked
+        try:
+            self._post_one_due(post, now)
+            self._close_held_item(post)
+        except ReleaseBlocked as e:
+            self._block_booking(post, e, now)
+        except Exception as e:  # one booking's failure is said, and the others still post
+            if not isinstance(e, ValueError):
+                log.exception("Booking %s (%s) could not post.", post["id"], post["kind"])
+            if post["kind"] == "reel" and (self.db.get_run(post["run_id"]) or {}).get("status") == "publish_unknown":
+                self._unknown_booking(post, e)
+            elif self.db.booking_open(post["id"], due=post["due_at"]):   # one moved meanwhile posts at its new time
+                self._hold_booking(post, e)
 
     def _post_one_due(self, post: dict[str, Any], now: datetime) -> None:
         try:
@@ -7124,7 +7145,8 @@ class PipelineCoordinator:
         if str(exc).startswith("Release blocked"):
             try:
                 master = Path((self.db.get_run(run_id) or {}).get("master_video_path") or "")
-                report = json.loads((master.parent / "release_report.json").read_text(encoding="utf-8"))
+                from src.rehearsal import place
+                report = json.loads(place(master.parent / "release_report.json").read_text(encoding="utf-8"))
                 found = plain_block_reasons(report, surface=BOOKED)
                 if found:
                     return found
@@ -7252,6 +7274,7 @@ class PipelineCoordinator:
 
         QF-126b: photo credits whose one-photo lines do not fit are written one line a licence (every photo with its
         five parts: credits.with_compact_photo_lines), and a caption that holds them so carries them."""
+        from src.carousel_lazy import run_folder
         from src import publishable
         _, final = publishable.carousel_post_base(payload, self.db, run_id,
                                                   (self.db.get_run(run_id) or {}).get("topic_id", ""))
@@ -7294,7 +7317,7 @@ class PipelineCoordinator:
             # Review of QF-126, round 2: a photo without a readable entry was skipped, and the carousel went out
             # without its credit. The run's ledger recorded the photo when the Reel was made: its record decides.
             if ledger is None:
-                ledger = self._run_ledger(shown[0].parent.parent) or {}
+                ledger = self._run_ledger(run_folder(shown[0])) or {}
             try:
                 found = ledger_photo_credits(ledger, photo) if ledger else None
             except (TypeError, AttributeError, ValueError):
@@ -7309,7 +7332,7 @@ class PipelineCoordinator:
                                      f"made, so it may not be shown ({'; '.join(withdrawn)})", redraw=restore)
         if unread:
             # The run's other credits are no credit for this photo, so the caption is not filled from them: held.
-            ledger_file = shown[0].parent.parent / "provenance.json"
+            ledger_file = run_folder(shown[0]) / "provenance.json"
             state = ("is missing" if not ledger_file.is_file()
                      else "could not be read" if self._run_ledger(ledger_file.parent) is None
                      else f"does not hold {'that photo' if unread == 1 else 'those photos'} with a licence")
@@ -7335,7 +7358,7 @@ class PipelineCoordinator:
         caption, comment = self._carousel_post(payload, slides, hashtags=final, credits=(slide_lines, readable))
         # QF-126b: one-photo lines that do not fit are written in the compact form (one line a licence, each photo
         # with its five parts), with the page ids the run's folder records; never a lookup at posting time.
-        records = with_page_ids(entries + from_ledger, shown[0].parent.parent) if shown else []
+        records = with_page_ids(entries + from_ledger, run_folder(shown[0])) if shown else []
         if comment and readable:
             compacted = with_compact_photo_lines(slide_lines, records)
             if compacted != slide_lines:
@@ -7393,12 +7416,13 @@ class PipelineCoordinator:
         """The carousel's approved short captions (rc91, publishable.short_copy) with the one credit line of the photos
         its own slides show, or None: the full captions, already checked, are posted. The credits page is read now and
         must hold each of those photos whole."""
+        from src.carousel_lazy import run_folder
         from src import credits_page, publishable, short_caption
         from src.credits import asset_attribution, credit_carried
         from src.multi_format import CAROUSEL_SHARE_ALIKE
         from src.publisher import ApprovedCaptions
         record = publishable.load_record(self.db, run_id)
-        now = publishable.short_copy_now(record, run_id, shown[0].parent.parent)
+        now = publishable.short_copy_now(record, run_id, run_folder(shown[0]))
         base = (((record or {}).get(publishable.SHORT_COPY) or {}).get("copy") or {}) if now.copy else {}
         if "carousel.instagram" not in base or "carousel.facebook" not in base:
             if now.why:
@@ -7525,6 +7549,7 @@ class PipelineCoordinator:
         A run folder with no ledger file is held whatever its copy says (review of QF-126, round 2, and its
         ruling 1): the copy's own credit lines are never taken as the whole set, and a copy without one cannot
         show that no credit is asked."""
+        from src.carousel_lazy import run_folder
         from src.credits import (
             _credit_subject,
             compact_credit_works,
@@ -7536,7 +7561,7 @@ class PipelineCoordinator:
             withdrawn_credit,
         )
         from src.multi_format import CAROUSEL_ADAPTED, CAROUSEL_SHARE_ALIKE
-        run_dir = shown[0].parent.parent
+        run_dir = run_folder(shown[0])
         why = "its slides were drawn before slide records were kept, so it must credit every photo of its episode"
         if not (run_dir / "provenance.json").is_file():
             raise CarouselCreditHold(f"{why}, and the episode's provenance record is missing")
@@ -7667,7 +7692,7 @@ class PipelineCoordinator:
             # not fit beside the slides' own records (e.final) are the same after any redraw, and the caption was
             # approved with its review: that carousel will not post either, and no button says otherwise.
             from src import carousel_lazy
-            no_plan = None if e.final else carousel_lazy.plan_problem(Path(files[0]).parent.parent)
+            no_plan = None if e.final else carousel_lazy.plan_problem(carousel_lazy.run_folder(files[0]))
             if e.final:
                 self._hold_carousel(post, e, final=True)
             elif no_plan:
@@ -8196,7 +8221,7 @@ class PipelineCoordinator:
         self._say_owed_expiries()           # rc86: an expiry whose Info notice was not sent is said now
         self._watch_carousel_spacing(now)   # QF-73: a carousel spacing leaves no slot for is said, never silent
         self._expire_held_carousels(now)    # UI-01g: a held carousel past its window stops offering a Redraw
-        from src import carousel_lazy, own_time
+        from src import own_time
         from src.posting_view import carousel_outlook
         for post, said in own_time.moved_by_itself(self.db, now, self._may_post):   # rc93: never learned by chance
             _notice(self, f"🖼 {html.escape(said)}.", section="info", key=f"carousel-moved:{post['id']}",
@@ -8248,32 +8273,10 @@ class PipelineCoordinator:
             tried.add(post["id"])
             post = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == post["id"]), post)
             run = self.db.get_run(post["run_id"])
-            run_dir = Path(run["master_video_path"]).parent
-            if post["files"]:
-                # a drawn booking posts exactly the deck it booked, or nothing (QF-81d): never what is left of it
-                gone = [f for f in post["files"] if not Path(f).is_file()]
-                if gone:
-                    where = Path(post["files"][0]).parent.name
-                    self._hold_carousel(post, carousel_lazy.CarouselHeld(
-                        f"its {len(post['files'])} slides in {where}/ are no longer on disk"
-                        if len(gone) == len(post["files"]) else
-                        f"{len(gone)} of its {len(post['files'])} slides in {where}/ are no longer on disk "
-                        f"({', '.join(Path(f).name for f in gone[:3])}{', …' if len(gone) > 3 else ''}), so the rest "
-                        f"is not the carousel you approved"), final=True)
-                    continue
-                broken = self._approval_broken(post["run_id"])   # its slides' bytes, bound by the review card
-                if not broken:
-                    break
-                self._hold_carousel(post, carousel_lazy.CarouselHeld(broken), binding=True)
-                continue
-            missing = carousel_lazy.plan_problem(run_dir)
-            if missing:
-                self._hold_carousel(post, carousel_lazy.CarouselHeld(missing), final=True)
-                continue
-            broken = self._approval_broken(post["run_id"])
-            if not broken:
+            refused = self._carousel_refused(post, run)
+            if not refused:
                 break
-            self._hold_carousel(post, carousel_lazy.CarouselHeld(broken), binding=True)
+            self._hold_carousel(post, refused[0], **refused[1])
         taken_on = self.db.get_setting("carousel_posted_on")
         mark_day(post_schedule.carousel_mark(slot))  # before posting: never twice (an own time: by its claim alone)
         from src.publication_lock import publication_lock
@@ -8290,50 +8293,6 @@ class PipelineCoordinator:
                 log.warning("Carousel %s of %s not posted at %s: %s", post["id"], post["run_id"], slot, e)
                 mark_day(taken_on or "")
                 return
-            if not post["files"]:
-                # Only the episode that takes the slot is drawn (QF-81), or its preview's drawing reused when nothing
-                # changed; the slot is taken first, so a held carousel is never drawn again the same day, nor again
-                # by itself later: the operator's "Redraw" button books it for the next slot.
-                missing = broken = None
-                try:
-                    # checked again under the lock (QF-81c): a plan changed or removed while the lock was awaited is
-                    # never drawn
-                    missing = carousel_lazy.plan_problem(run_dir)
-                    broken = None if missing else self._approval_broken(post["run_id"])
-                    if not (missing or broken):
-                        with run_context(post["run_id"]), stage_context("media"):
-                            files = carousel_lazy.render(run_dir, run["script_payload"], self.multiformat_gen,
-                                                         QualityAuditor(), in_use=self._photo_in_use(post["run_id"]))
-                except (carousel_lazy.CarouselHeld, ValueError) as e:
-                    self._hold_carousel(post, e)
-                    return
-                except OSError as e:   # a file that could not be read, written or installed: held, with the reason
-                    self._hold_carousel(post, carousel_lazy.CarouselHeld(
-                        f"its slides could not be drawn or installed ({e})"))
-                    return
-                if missing or broken:   # nothing was drawn or posted: the slot is left to the next ready episode
-                    self._hold_carousel(post, carousel_lazy.CarouselHeld(missing or broken), binding=bool(broken),
-                                        final=bool(missing))
-                    mark_day(taken_on or "")
-                    return
-                _write_booking(self.db, post["id"], "waiting", files=files, expect=post.get("status"))
-                post = {**post, "files": files}
-            # QF-151 P1 round 4 (review F1): the drawn deck's photos against the ledger, just before posting (the
-            # booking checked an undrawn deck: no photos); a repeat is held with the reason, never posted
-            repeat = self._carousel_repeat(post, run)
-            if repeat:
-                self._hold_carousel(post, carousel_lazy.CarouselHeld(repeat))
-                mark_day(taken_on or "")
-                return
-            # QF-73b: sensitive-topic spacing checked again under the lock, after any drawing, just before posting:
-            # another sensitive publication claimed (or posted) while this carousel was chosen or drawn keeps it
-            # waiting (its drawing kept, its reason recorded) and frees the slot for the next pass, unless you chose
-            # Post anyway for it
-            if self._spacing_holds(post, run, slot):
-                log.info("Carousel %s of %s waits: sensitive-topic spacing changed while it was prepared.",
-                         post["id"], post["run_id"])
-                mark_day(taken_on or "")
-                return
             # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
             # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
             # only, also one booked while the day still was one; nothing is booked again or moved. On every other
@@ -8341,8 +8300,79 @@ class PipelineCoordinator:
             # CAROUSEL_DAYS, where the helper names no platform (only a stand-in slot is on one).
             reach = post_schedule.carousel_platforms(outlook["plan"][post["id"]])   # a day's second: Instagram only
             only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
-            if self._post_photos(post, run, "carousel", **only) == "cancelled":   # QF-69b: cancelled meanwhile
+            if self._send_carousel(post, run, slot, only):   # nothing posted, and the slot is left to another
                 mark_day(taken_on or "")
+
+    def _carousel_refused(self, post: dict[str, Any], run: dict[str, Any]) -> tuple[Exception, dict[str, bool]] | None:
+        """Why a waiting carousel can never post as it stands: (the hold, how _hold_carousel says it), or None."""
+        from src import carousel_lazy
+        if post["files"]:
+            # a drawn booking posts exactly the deck it booked, or nothing (QF-81d): never what is left of it
+            gone = [f for f in post["files"] if not Path(f).is_file()]
+            if gone:
+                where = Path(post["files"][0]).parent.name
+                return carousel_lazy.CarouselHeld(
+                    f"its {len(post['files'])} slides in {where}/ are no longer on disk"
+                    if len(gone) == len(post["files"]) else
+                    f"{len(gone)} of its {len(post['files'])} slides in {where}/ are no longer on disk "
+                    f"({', '.join(Path(f).name for f in gone[:3])}{', …' if len(gone) > 3 else ''}), so the rest "
+                    f"is not the carousel you approved"), {"final": True}
+        elif missing := carousel_lazy.plan_problem(Path(run["master_video_path"]).parent):
+            return carousel_lazy.CarouselHeld(missing), {"final": True}
+        broken = self._approval_broken(post["run_id"])   # its slides' bytes, or its plan, bound by the review card
+        return (carousel_lazy.CarouselHeld(broken), {"binding": True}) if broken else None
+
+    def _draw_for_slot(self, run: dict[str, Any]) -> list[str]:
+        """The slides the slot posts, drawn or reused, and installed where the publisher posts from; CarouselHeld."""
+        from src import carousel_lazy
+        return carousel_lazy.render(Path(run["master_video_path"]).parent, run["script_payload"], self.multiformat_gen,
+                                    QualityAuditor(), in_use=self._photo_in_use(run["run_id"]))
+
+    def _send_carousel(self, post: dict[str, Any], run: dict[str, Any], slot: datetime, only: dict[str, Any]) -> bool:
+        """The carousel its slot has chosen, drawn, checked and posted, under its lock. True when nothing was posted
+        and the slot is free for another. A rehearsal runs this same code days before (src/rehearsal.py)."""
+        from src import carousel_lazy
+        if not post["files"]:
+            # Only the episode that takes the slot is drawn (QF-81), or its preview's drawing reused when nothing
+            # changed; the slot is taken first, so a held carousel is never drawn again the same day, nor again
+            # by itself later: the operator's "Redraw" button books it for the next slot.
+            missing = broken = None
+            try:
+                # checked again under the lock (QF-81c): a plan changed or removed while the lock was awaited is
+                # never drawn
+                missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
+                broken = None if missing else self._approval_broken(post["run_id"])
+                if not (missing or broken):
+                    with run_context(post["run_id"]), stage_context("media"):
+                        files = self._draw_for_slot(run)
+            except (carousel_lazy.CarouselHeld, ValueError) as e:
+                self._hold_carousel(post, e)
+                return False
+            except OSError as e:   # a file that could not be read, written or installed: held, with the reason
+                self._hold_carousel(post, carousel_lazy.CarouselHeld(
+                    f"its slides could not be drawn or installed ({e})"))
+                return False
+            if missing or broken:   # nothing was drawn or posted: the slot is left to the next ready episode
+                self._hold_carousel(post, carousel_lazy.CarouselHeld(missing or broken), binding=bool(broken),
+                                    final=bool(missing))
+                return True
+            _write_booking(self.db, post["id"], "waiting", files=files, expect=post.get("status"))
+            post = {**post, "files": files}
+        # QF-151 P1 round 4 (review F1): the drawn deck's photos against the ledger, just before posting (the
+        # booking checked an undrawn deck: no photos); a repeat is held with the reason, never posted
+        repeat = self._carousel_repeat(post, run)
+        if repeat:
+            self._hold_carousel(post, carousel_lazy.CarouselHeld(repeat))
+            return True
+        # QF-73b: sensitive-topic spacing checked again under the lock, after any drawing, just before posting:
+        # another sensitive publication claimed (or posted) while this carousel was chosen or drawn keeps it
+        # waiting (its drawing kept, its reason recorded) and frees the slot for the next pass, unless you chose
+        # Post anyway for it
+        if self._spacing_holds(post, run, slot):
+            log.info("Carousel %s of %s waits: sensitive-topic spacing changed while it was prepared.",
+                     post["id"], post["run_id"])
+            return True
+        return self._post_photos(post, run, "carousel", **only) == "cancelled"   # QF-69b: cancelled meanwhile
 
     def _say_feed_day(self, slot: datetime, now: datetime) -> None:
         """A carousel that would have taken today's slot but for the day's text post or photo card (one non-Reel
@@ -8433,7 +8463,7 @@ class PipelineCoordinator:
         approved = self._approved_fingerprint(run["run_id"])
         if not approved:
             return
-        path = Path(run["master_video_path"]).parent / fe.RECHECK_FILE
+        path = Path(run["master_video_path"]).parent / fe.RECHECK_FILE   # a rehearsal's too: one answer for both (rc98)
         try:
             if fe.recheck_matches(payload, json.loads(path.read_text(encoding="utf-8")), approved):
                 return
@@ -8704,6 +8734,26 @@ class PipelineCoordinator:
                 done=True,
             )
 
+    def _rehearsed(self, run_id: str, release: dict[str, Any] | None, dry_run: bool, slides: bool) -> str:
+        """What the slots would refuse of a finished package, for its review card ("" when nothing). Its video is not
+        asked in a dry run (a test voice or music would be refused each time) nor when the card says already that the
+        release gate holds it (`release`, else the report beside its master). A rehearsal that breaks never costs the
+        review."""
+        from src import rehearsal
+        from src.release import release_problems
+        try:
+            if release is None:
+                master = Path((self.db.get_run(run_id) or {})["master_video_path"])
+                release = json.loads((master.parent / "release_report.json").read_text(encoding="utf-8"))
+            reel = not dry_run and not release_problems(release, dry_run=False)
+            kinds = (("reel",) if reel else ()) + (("carousel",) if slides else ())
+            return rehearsal.review_note(rehearsal.before_review(self, run_id, kinds))
+        except JobCancelled:
+            return ""   # the stage boundary after it stops the run
+        except Exception:  # noqa: BLE001 - the review goes out; the booked post is rehearsed again each night
+            log.exception("The package of %s could not be rehearsed.", run_id)
+            return ""
+
     def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any], dry_run: bool = True
                                   ) -> Optional[Dict[str, Any]]:
         """A run's carousel drawn for its review (freeze c6 opfb, F2; rc97: production's too): carousel_lazy.
@@ -8751,9 +8801,22 @@ class PipelineCoordinator:
             approved = (self.db.get_approval(run_id) or {}).get("decision") == "approved" or run.get("status") in (
                 "approved", "scheduled", "publishing", "publish_unknown", "published")
             with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
+                kept = carousel_lazy.load(run_dir) or {}
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
+                    reuse=not kept.get("held"),   # rc98: one that is held is drawn anew, never shown again as it was
                     in_use=self._photo_in_use(run_id), approved=approved)
+        if not record.get("held"):   # rc98: and what its slot asks after the drawing: its credits, its captions
+            from src import rehearsal
+            try:
+                found = rehearsal.asked(self, run_id, ("carousel",))["carousel"]
+            except Exception:  # noqa: BLE001 - the drawing is shown either way
+                log.exception("The carousel of %s could not be rehearsed.", run_id)
+                found = None
+            if found and found.sure and found.problem:
+                record = {**record, "held": found.problem}
+            elif found and found.sure:
+                rehearsal.answered(self.db, run_id)
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
@@ -10291,6 +10354,10 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     except (TypeError, ValueError):
         lease = {}
     return (lease.get("review") or None) if isinstance(lease, dict) else None
+
+
+# What holds the run slot while the booked posts are rehearsed (src/rehearsal.py): no video is being made
+REHEARSING = "The bot is checking the posts booked for the next days, one at a time (a few minutes)."
 
 
 def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
@@ -12028,6 +12095,7 @@ def main(argv=None) -> int:
         bot.register_commands()
         run_lock = threading.Lock()  # one production run at a time (daily job or /run)
         batch_starting = threading.Event()   # a batch's first episode is scheduled and has not taken the run lock yet
+        rehearsing = threading.Event()   # the run lock is held by a rehearsal of the booked posts, not by a run (rc98)
 
         def continue_batch(status: str | None, run_id: str | None = None, batch: bool = False,
                            error: str | None = None, drain: bool = False) -> None:
@@ -12304,6 +12372,21 @@ def main(argv=None) -> int:
                         or json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
                         or (int(db.get_setting("produce_remaining") or 0) and batch_live(db)))
 
+        def goes_first() -> str:
+            """What a rehearsal makes way for now, in words for the day's message."""
+            from src import today
+            from src.control import release_waits
+            db = coordinator.db
+            if is_paused(db):
+                return "everything is paused"
+            if release_waits() or queue_wait_reason(db):
+                return "a new version waits to be installed"
+            if run_lock.locked() or db.get_active_progress() is not None:
+                return "a video is being made"
+            if today.waiting(db):
+                return "the daily run waits for its turn"
+            return "the daily run is about to start" if daily_due_soon() else "a run waits for its turn"
+
         def own_start():
             """rc98: the records brought up to date, then the next run by itself, when one is wanted (autopilot)."""
             db = coordinator.db
@@ -12332,7 +12415,7 @@ def main(argv=None) -> int:
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
-                if run_lock.locked():
+                if run_lock.locked() and not rehearsing.is_set():
                     return busy_reply(coordinator.db)
                 return "A run is already in progress." if batch_starting.is_set() else None
 
@@ -12718,6 +12801,34 @@ def main(argv=None) -> int:
             if idea_pool.auto(coordinator.db):
                 with busy_lease(coordinator.db, "the evening check of ideas"):
                     ideas_job(bot, coordinator.db, lambda: idea_pool.evening(coordinator.db))
+        def rehearse_posts():
+            """rc98: the booked posts of the next week, as their slots will treat them: a round each night and one with
+            each new version, a post at a time while nothing is being made (src/rehearsal.py)."""
+            from src import rehearsal
+
+            @contextlib.contextmanager
+            def idle():
+                # asked before each post: a run made, waiting or due soon, an install and a pause go first
+                if not nothing_waits() or coordinator.db.get_active_progress() is not None or not run_lock.acquire(
+                        blocking=False):
+                    yield goes_first()
+                    return
+                rehearsing.set()
+                try:
+                    with busy_lease(coordinator.db, "rehearsing the booked posts"):
+                        yield True
+                finally:
+                    rehearsing.clear()
+                    run_lock.release()
+            try:
+                if rehearsal.work(coordinator, idle):
+                    bot.show_dashboard()
+            except Exception:  # noqa: BLE001 - tried again at the next pass; no post depends on it
+                log.exception("Rehearsing the booked posts failed.")
+            drain_manual_queue()   # a run asked for meanwhile found the slot taken: it starts now
+
+        if POST_SCHEDULING and not args.dry_run:
+            scheduler.add_job(rehearse_posts, "interval", minutes=10, max_instances=1, coalesce=True)
         if not args.dry_run:
             scheduler.add_job(check_ideas, CronTrigger(hour=22, minute=15, timezone=TIMEZONE), max_instances=1,
                               coalesce=True, misfire_grace_time=3600)
@@ -12830,15 +12941,21 @@ def main(argv=None) -> int:
                     bot.notify(f"⚠️ Updates not applied: {html.escape(str(e))}", group="info", key="updates",
                                actions=maintenance.retry_buttons())
 
-            return apply_updates_reply(run_lock.locked() or (ACTING.busy() and UPDATES_ACTING),
+            held = (rehearsing.is_set() and REHEARSING) or run_lock.locked()
+            return apply_updates_reply(held or (ACTING.busy() and UPDATES_ACTING),
                                        threading.Thread(target=work, name="apply-updates", daemon=True).start)
 
         def trigger_run(content_format: str = "reel", extra: List[str] | None = None, batch: bool = False) -> str:
-            if run_lock.locked():
+            checks = rehearsing.is_set()   # rc98: no run holds the slot: this one is queued behind the check
+            if run_lock.locked() and not checks:
                 return "A run is already in progress."
             scheduler.add_job(production_run, kwargs={"manual": True, "content_format": content_format, "extra": extra,
                                                       **({"batch": True} if batch else {})})
             options = render_options_words(extra)
+            if checks:
+                asked = f" ({html.escape(options)})" if options else ""
+                return (f"🎬 {REHEARSING} Your video{asked} starts right after it. "
+                        "You'll get the review card when it's rendered; nothing posts without your approval.")
             if options:  # /render fresh STEP, /render reuse N
                 return ("🎬 Starting a run now (" + html.escape(options) + "). You'll get the review card when "
                         "it's rendered; nothing posts without your approval.")
@@ -12879,7 +12996,8 @@ def main(argv=None) -> int:
                          "fbcover": getattr(coordinator, "set_facebook_cover", None),
                          "rebook": getattr(coordinator, "rebook_followers", None),
                          "newversion": lambda run_id: new_version(coordinator, run_id, rerender_run,
-                                                                  busy=lambda: run_lock.locked()
+                                                                  busy=lambda: (run_lock.locked()
+                                                                                and not rehearsing.is_set())
                                                                   or coordinator.db.get_active_progress() is not None),
                          "ytthumb": getattr(coordinator, "set_youtube_thumbnail", None),
                          "ytshort": getattr(coordinator, "post_youtube_short", None),

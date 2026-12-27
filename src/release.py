@@ -682,7 +682,8 @@ def _save_report(path: Path, report: dict) -> None:
     import time
 
     from .atomic_files import write_json
-    wait = REPORT_REPLACE_FIRST_WAIT_S
+    from .rehearsal import place
+    path, wait = place(path), REPORT_REPLACE_FIRST_WAIT_S
     for attempt in range(REPORT_REPLACE_TRIES):
         try:
             write_json(path, report)

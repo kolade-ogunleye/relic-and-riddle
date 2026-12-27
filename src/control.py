@@ -1736,7 +1736,9 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     lines += ["", f"<b>Topics</b> · {ready} · {published} published · {len(topics)} total"]
 
     beat = heartbeat_line(db, on_demand=next_run == ON_DEMAND)
-    lines += ["", health_line(db).replace(" · median", "\n⏱ median"), *([beat] if beat else [])]
+    from .rehearsal import line as rehearsed
+    lines += ["", health_line(db).replace(" · median", "\n⏱ median"), *([beat] if beat else []),
+              *([said] if (said := rehearsed(db)) else [])]
     lines += ["", "<b>Budgets and voices this month</b>"]
     lines += [f"• {line.replace(' this month', '')}"
               for line in spend_lines(db) + quota_lines(voice_quota) + voice_gate_lines(db)]

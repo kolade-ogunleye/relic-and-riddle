@@ -235,6 +235,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/stock.py` | A stock of finished videos (rc98): how many are ahead, whether another run is wanted, and which reviews are kept open. |
 | `src/recovery.py` | What becomes of a topic whose run failed (rc98): one retry rule for each cause, so nobody has to put it back. |
 | `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
+| `src/rehearsal.py` | rc98: every post is rehearsed with its slot's own code before its review and each night of the week before; nothing is sent or changed. |
 | `src/release.py` | Measured, evidence-backed release checks shared by production and publishing. |
 | `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |
 | `src/resume_points.py` | When a failed run is worth making again in place, and what that keeps (operator, 2026-10-25: "establish when it is worth it to be able to re-render and not ...) |

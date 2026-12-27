@@ -104,6 +104,20 @@ def test_a_run_from_before_goes_on_too_where_its_fact_review_is_current(world, m
     assert world.again()["scripts"] == 2                                   # its review is not of this research
 
 
+def test_a_corrected_sheet_beside_a_shipped_one_is_other_research(world, monkeypatch):
+    """The review signs the sheet it names; this host's newer one is another file, and the script is written on it."""
+    from src.checkpoints import file_inputs
+    monkeypatch.setattr(world.coord, "_spoken_length_now", lambda saved: "")
+    world.sheet.parent.mkdir(parents=True, exist_ok=True)
+    world.sheet.write_text('{"facts": ["wrong"]}', encoding="utf-8")
+    world.again()
+    topic = world.coord.topic_engine.get_topic_by_id("01_topic")
+    old = {"topic": topic_inputs(topic), "engine": config.SCRIPT_ENGINE, "fact_sheet": file_inputs([world.sheet])}
+    Checkpoints(world.run).complete("script", old, [world.run / "verified_script.json"])
+    world.built.write_text('{"facts": ["right"]}', encoding="utf-8")       # built since, and the one in use
+    assert world.again()["scripts"] == 2
+
+
 def test_a_take_that_fits_is_not_thrown_away_for_a_measurement(world, monkeypatch):
     """The narrator's pace is measured anew after every take; the take itself says how long the script runs."""
     monkeypatch.setattr(world.coord, "_spoken_length_now", lambda saved: "Narration runs 53.7s (limit 51.5s)")

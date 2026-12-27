@@ -157,6 +157,7 @@ def test_the_run_goes_on_and_the_card_says_what_the_line_shows(tmp_path, monkeyp
     after, shown, seconds, report, held, where = planned(words=words)
     assert judge(after, shown, seconds)["ok"] and len(after) == 10 and where == [*range(9), 9, 9]
     assert held["repeats"] == [] and held["shared"][0]["line"] == line
+    assert db.get_setting("short-for-a-line:t") == line   # more of its pictures are looked for at night
     row = report["unshown"][0]
     assert row["fallback"] == fewer_shots.SHARED and row["line"] == line and "hold_refused" not in row
     assert report["held"] == [] and report["macro_drifts"] == [] and report["fits"] == [2, 4, 5, 6, 7, 8, 9, 10]
@@ -224,3 +225,86 @@ def test_the_real_render_loop_renders_the_plan_it_would_have_refused(tmp_path, m
         pool[0].name, "graphic_map.mp4", pool[1].name, pool[2].name]
     assert payload["photo_coverage_gate"]["ok"] and payload["picture_hold"]["shared"][0]["beat"] == 4
     assert " ".join(b["line"] for b in pc.load(tmp_path / "run")["beats"]) == " ".join(lines)
+
+
+# ------------------------------------------------------------------ the review's points
+def test_a_name_or_a_number_never_comes_early_unasked(tmp_path):
+    """"Terracotta warriors" over the horses: with nobody to ask no photo comes in early for a name."""
+    beats, scenes, durations, words = plan(tmp_path, "toxic_rivers_first_emperor", RIVERS)
+    fits = set(range(11)) - {4}
+    for ask in (None, lambda p, line: None):
+        made = fewer_shots.recut(beats, scenes, durations, words, fits, judge, ask)
+        if made is None:
+            continue
+        for b, p in zip(made[0], made[1], strict=True):
+            own = beats[scenes.index(p)]["word_span"]
+            early = [w["word"] for w in words[b["word_span"][0]:own[0]]]
+            sentence = " ".join(w["word"] for w in words[:own[0]])[-1:] in ".!?"
+            assert not early or not sentence or not any(c[:1].isupper() or c[:1].isdigit() for c in early), early
+    assert fewer_shots._names([{"word": w} for w in ("is", "Kino's")], 0, 2)
+    assert fewer_shots._names([{"word": "1705"}], 0, 1) and not fewer_shots._names([{"word": "unbroken."}], 0, 1)
+
+
+def test_a_photo_that_would_stay_long_into_another_sentence_is_asked_about_and_a_yes_comes_first(tmp_path):
+    n = 0
+    for topic in CASES:
+        count = len(CASES[topic]["cuts"])
+        for k in range(2, count):
+            shown = [*range(count)]
+            shown[k] = shown[k - 1]
+            beats, scenes, durations, words = plan(tmp_path / f"{topic}{k}", topic, shown)
+            fits, asked = set(range(count)) - {k}, []
+            free = fewer_shots.recut(beats, scenes, durations, words, fits, judge)
+            wary = fewer_shots.recut(beats, scenes, durations, words, fits, judge,
+                                     lambda p, line, asked=asked: asked.append(line) or None)
+            assert (free is None) == (wary is None)            # without an answer it is as before
+            for b, p in zip(*(free or ((), ()))[:2], strict=True):
+                own = beats[scenes.index(p)]
+                if b["end"] - own["end"] > 3.2 and own["text"].endswith("."):
+                    n += 1
+                    assert b["text"] in asked                  # long into the next sentence: asked about
+                    sure = fewer_shots.recut(beats, scenes, durations, words, fits, judge, lambda p, line: True)
+                    assert sure is not None
+    assert n
+
+
+def test_two_lines_given_away_each_name_the_shots_that_carry_them(tmp_path):
+    seen = 0
+    for topic in ("island_of_california", "toxic_rivers_first_emperor"):
+        for i, j in ((3, 6), (3, 9), (4, 7), (4, 9), (5, 8), (5, 9), (6, 9), (7, 10)):
+            shown = list(range(11))
+            shown[i], shown[j] = shown[i - 1], shown[j - 1]
+            beats, scenes, durations, words = plan(tmp_path / f"{topic}{i}-{j}", topic, shown)
+            made = fewer_shots.recut(beats, scenes, durations, words, set(range(11)) - {i, j}, judge, lambda p, x: True)
+            if not made or len(made[4]) < 2:
+                continue
+            seen += 1
+            for row in made[4]:
+                first, end = beats[row["beat"] - 1]["word_span"]
+                assert row["beat"] - 1 in (i - 1, i, j - 1, j) and row["over"] == [
+                    n + 1 for n, b in enumerate(made[0]) if max(first, b["word_span"][0]) < min(end, b["word_span"][1])]
+    assert seen
+
+
+def test_a_topic_that_lacked_a_picture_is_looked_for_at_night_once_and_not_while_you_hold_it(tmp_path, monkeypatch, db):
+    import main
+    from src import asset_pipeline as ap
+    from src.credits import load_credits
+    monkeypatch.setattr(ap, "ASSETS_DIR", tmp_path)
+    topic = db.get_topic_by_id("01_topic")
+    make_set(tmp_path / "01_topic", [(f"P{i}.jpg", "Shows it.", "yes", True) for i in range(13)])
+    now = ap.datetime.now(ap.UTC)
+    record = load_credits(tmp_path / "01_topic")
+    ap.save_credits(tmp_path / "01_topic", {**record, "pool_fetched_at": (now - ap.timedelta(days=5)).isoformat()})
+    assert not ap.refresh_due(load_credits(tmp_path / "01_topic"))         # 13 photos: enough, as before
+    asked = []
+    monkeypatch.setattr(ap, "ensure_pool", lambda t, **k: asked.append((t["id"], k)))
+    db.set_setting(main.SHORT_FOR_A_LINE + "01_topic", "the line")
+    db.record_topic_status("01_topic", "pending_approval")
+    assert main.look_for_a_line(db) == "" and asked == []                  # a video of it waits for you
+    db.record_topic_status("01_topic", "failed")
+    assert main.look_for_a_line(db) == topic["id"] and asked == [("01_topic", {"refresh": True})]
+    due = load_credits(tmp_path / "01_topic")
+    assert ap.refresh_due(due) and not ap.refresh_due({**due, "reviewed_by": "operator"})
+    assert not ap.refresh_due({**due, "pool_fetched_at": (now + ap.timedelta(minutes=5)).isoformat()})
+    assert main.look_for_a_line(db) == "" and len(asked) == 1

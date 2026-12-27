@@ -87,3 +87,18 @@ def test_the_run_is_refused_only_after_one_wait_and_its_search(db, monkeypatch, 
     with pytest.raises(MissingAssetsError, match="a photo shown again"):
         run()
     assert (len(waited), len(asked), renders) == (waits, searches, [])
+
+
+def test_no_wait_for_lines_searched_today(tmp_path):
+    import json
+    import time
+
+    from src import beat_images
+    beats = [{"text": "One  line."}, {"text": "Another."}]
+    assert beat_images.gate_search_due(beats, [1], tmp_path)
+    (tmp_path / beat_images.GATE_SEARCH_FILE).write_text(json.dumps({"One line.": {"at": time.time(), "found": []}}),
+                                                         encoding="utf-8")
+    assert not beat_images.gate_search_due(beats, [1], tmp_path)
+    assert beat_images.gate_search_due(beats, [1, 2], tmp_path)
+    source = open(main.__file__, encoding="utf-8").read()
+    assert "waited = keeper.saved or not beat_images.gate_search_due(" in source   # nor beside a finished video kept

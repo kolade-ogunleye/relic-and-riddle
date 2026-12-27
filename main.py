@@ -481,12 +481,38 @@ def _distinct_photos(media):
     return {picture_id(path) for path in media if not is_video(Path(path))}
 
 
+def look_for_a_line(db) -> str:
+    """The nightly pass, one topic a night (rc98): more pictures for one whose last video had a line without a picture
+    of its own (fewer_shots), by the same search, limits and review as any thin set. Not while a video of it is made or
+    in your hands: its set stays as you see it. Returns the topic looked for, or ""."""
+    from src.asset_pipeline import ensure_pool, want_more
+    with db._conn() as conn:
+        rows = conn.execute("SELECT key FROM settings WHERE key LIKE ? AND value <> '' ORDER BY rowid",
+                            (SHORT_FOR_A_LINE + "%",)).fetchall()
+    for (key,) in rows:
+        topic = db.get_topic_by_id(key[len(SHORT_FOR_A_LINE):])
+        if topic and topic["status"] not in ("queued", "failed", "published"):
+            continue
+        db.set_setting(key, "")
+        try:
+            if topic and want_more(topic["id"]):
+                log.info("More pictures are looked for: %s had a line without its own.", topic["id"])
+                ensure_pool(topic, refresh=True)
+                return topic["id"]
+        except Exception as e:  # noqa: BLE001 - one topic's failure never ends the nightly pass
+            log.warning("More pictures of %s could not be looked for: %s", topic["id"], e)
+    return ""
+
+
 def _reel_beats(payload, words, vo_dur, scene_media):
     """The beats the picture is cut on, for the scene plan and for the bed's whooshes alike. A spoken span is kept in
     one beat where that needs no photo the topic does not have: a prepared photo counts as its original does."""
     from src.scene_planner import script_asks_for_graphics
     spare = len(_distinct_photos(scene_media)) + (1 if script_asks_for_graphics(payload) else 0)
     return segment_beats(words, vo_dur, most=spare)
+
+
+SHORT_FOR_A_LINE = "short-for-a-line:"   # + topic id: a line of its last video no picture of its own could be had for
 
 
 class PipelineCoordinator:
@@ -4526,13 +4552,15 @@ class PipelineCoordinator:
     @staticmethod
     def _keeps_script(checkpoints, script_inputs, saved: dict[str, Any], topic_id: str) -> bool:
         """Whether a resumed run goes on with its script: its record holds; or, for a run from before rc98 whose own
-        script stage built the fact sheet, the record names the sheet there was before and the script's signed fact
-        review is current on the one there is."""
+        script stage built the topic's first fact sheet, the record names none and the script's signed fact review is
+        current. Where a sheet was shipped the record alone decides: the review reads the sheet it names, not the one
+        this host uses today."""
         if checkpoints.reusable("script", script_inputs()):
             return True
         from src.fact_evidence import current_fact_review
         shipped = config.DATA_DIR / "fact_sheets" / f"{topic_id}.json"
-        return checkpoints.reusable("script", script_inputs(shipped)) and current_fact_review(saved)
+        return not shipped.is_file() and checkpoints.reusable("script", script_inputs(shipped)) and \
+            current_fact_review(saved)
 
     def _take_fits(self, checkpoints, run_dir: Path, saved: dict[str, Any], dry_run: bool) -> bool:
         """Whether this run has a take of exactly this script that it may use and that fits the length limits."""
@@ -5570,6 +5598,7 @@ class PipelineCoordinator:
             fit_report = fewer_shots.shared_report(fit_report, went, beats, scenes, rows)
             held = {**held, "merged": sorted({went[b - 1] + 1 for b in held.get("merged") or [] if 0 < b <= len(went)}),
                     "repeats": [], "shared": rows}
+            self.db.set_setting(SHORT_FOR_A_LINE + topic["id"], str(rows[0]["line"])[:200])   # looked for at night
             return beats, scenes, durations, fit_report, held, [went[w] for w in where]
         except JobCancelled:
             raise
@@ -6069,7 +6098,9 @@ class PipelineCoordinator:
                     # refused as before.
                     gate_searched = True
                     named = topic.get("title", run_id)
-                    waited = self._wait_out_commons(run_id, named)
+                    # no wait where a finished video of an earlier pass goes on instead, or nothing would be asked
+                    waited = keeper.saved or not beat_images.gate_search_due(
+                        beats, refused_beats, run_dir / "beat_images") or self._wait_out_commons(run_id, named)
                     while True:
                         gap_credits, said = self._gap_pictures(
                             beats, refused_beats, topic, run_dir, beat_credits, where, origin,
@@ -12626,6 +12657,7 @@ def main(argv=None) -> int:
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
                 for t in upcoming:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
+                look_for_a_line(coordinator.db)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
                 ready = sum(s.ready for s in intake.values())

@@ -8,9 +8,10 @@ own: the cut between its neighbours moves, on a word, and its words are said ove
 `recut` does that for each beat the plan gate names. It adds no picture, so none can be a wrong one. What each remaining
 photo may be heard under:
 - its own words, and more of a sentence it already stood under;
-- the words after its own, within the hold limit: a shot held on claims nothing (the operator, 29 October 2026);
+- the words after its own, within the hold limit: a shot held on claims nothing (the operator, 29 October 2026). Over
+  more than SPILL_SECONDS of another sentence the light model is asked, and the cut that gets a yes comes first;
 - the words before its own sentence, only where the light model says it shows its new line; when nobody could look, at
-  most SPILL_SECONDS of them. Never against a no."""
+  most SPILL_SECONDS of them, and none that hold a name or a number. Never against a no."""
 from __future__ import annotations
 
 import itertools
@@ -25,7 +26,7 @@ log = logging.getLogger(__name__)
 
 SHARED = "shared"          # an unshown line's "fallback": it is said over the shots beside it
 WINDOW_MOST = 5            # shots one recut may touch, the one that goes included
-SPILL_SECONDS = 1.5        # s of the sentence before that a photo may come in early for with no look
+SPILL_SECONDS = 1.5        # s of another sentence a photo may stand under with no look
 OWN_SHARE = 0.5            # of its own line's time a shot keeps
 ASK_MOST = 4               # recuts of one beat asked about
 
@@ -36,8 +37,9 @@ class _Shot(NamedTuple):
     end: int
     start: float
     stop: float
-    ask: bool              # its new line needs a yes
-    early: float           # s of an earlier sentence it comes in for
+    needs: bool            # its new line needs a yes
+    asks: bool             # it is asked about: a yes is better, without one it may stand
+    blind: bool            # with nobody to ask it may stand
 
 
 class _Cut(NamedTuple):
@@ -56,8 +58,14 @@ def _sentences(words: Sequence[Mapping[str, Any]]) -> list[int]:
     return out
 
 
+def _names(words: Sequence[Mapping[str, Any]], first: int, end: int) -> bool:
+    """Whether these words hold a name or a number: a capital or a digit (a sentence's first word may be a name too)."""
+    return any(c.isupper() or c.isdigit() for i in range(first, end) for c in str(words[i]["word"])[:2])
+
+
 def _shot(old: int, was: tuple[int, int], now: tuple[int, int], times: tuple[float, float], fit: bool,
-          at: Callable[[int], float], sentence: Sequence[int]) -> tuple[_Shot, float] | None:
+          at: Callable[[int], float], sentence: Sequence[int], words: Sequence[Mapping[str, Any]]
+          ) -> tuple[_Shot, float] | None:
     """The shot of beat `old` with its new words, and what the change costs; None when it may not be."""
     first, end = now
     kept = at(min(end, was[1])) - at(max(first, was[0]))
@@ -66,8 +74,9 @@ def _shot(old: int, was: tuple[int, int], now: tuple[int, int], times: tuple[flo
     own = {sentence[i] for i in range(*was)}
     early = sum(at(i + 1) - at(i) for i in range(first, min(end, was[0])) if sentence[i] not in own)
     late = sum(at(i + 1) - at(i) for i in range(max(first, was[1]), end) if sentence[i] not in own)
-    ask = early > 0 or (late > SPILL_SECONDS and not fit)   # a fill held on over a line it was not chosen for
-    return _Shot(old, first, end, *times, ask, early), 2 * (early + late)
+    needs = early > 0 or (late > SPILL_SECONDS and not fit)   # a fill held on over a line it was not chosen for
+    blind = late <= SPILL_SECONDS and early <= SPILL_SECONDS and not (early and _names(words, first, was[0]))
+    return _Shot(old, first, end, *times, needs, needs or late > SPILL_SECONDS, blind), 2 * (early + late)
 
 
 def _cuts(gone: int, plan: Any, limit: float) -> list[_Cut]:
@@ -94,7 +103,7 @@ def _cuts(gone: int, plan: Any, limit: float) -> list[_Cut]:
                 if any(x > limit + 1e-6 or x < m - 1e-6 for x, m in zip(lengths, least, strict=True)):
                     continue
                 edges = [spans[a][0], *cuts, spans[a + size - 1][1]]
-                made = [_shot(old, spans[old], now, t, old in fits, at, sentence) for old, now, t in
+                made = [_shot(old, spans[old], now, t, old in fits, at, sentence, words) for old, now, t in
                         zip(stay, itertools.pairwise(edges), itertools.pairwise(times), strict=True)]
                 if any(m is None for m in made):
                     continue
@@ -136,17 +145,19 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
     limit = config.REEL_PHOTO_HOLD_MAX
     beats, scenes, durations = [dict(b) for b in beats], [Path(p) for p in scenes], [float(d) for d in durations]
     where, fits, gone_rows = list(range(len(beats))), set(fits), []
+    old_of = list(where)   # each shot's own beat before
     gate = judge(beats, scenes, durations)
     problems = len(_named(gate))
     if not problems:
         return None
     asked: dict[tuple[str, str], bool | None] = {}
+    said_at: dict[int, list[int]] = {}   # the words of each beat that went
 
-    def right(photo: Path, shot: _Shot) -> bool:
+    def look(photo: Path, shot: _Shot) -> bool | None:
         key = (str(photo), _line(words, shot))
         if key not in asked:
-            asked[key] = check(*(photo, key[1])) if check is not None else None
-        return asked[key] is True or (asked[key] is None and shot.early > 0 and shot.early <= SPILL_SECONDS)
+            asked[key] = check(photo, key[1]) if check is not None else None
+        return asked[key]
 
     while _named(gate):
         found = [_spoken(words, float(b["start"]), float(b["end"])) for b in beats]
@@ -155,20 +166,23 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
         again = {row[0] for row in _named(gate) if row}   # the later gives way where neither line loses more
         options = sorted((c for b in {b for row in _named(gate) for b in row} for c in _cuts(b, plan, limit)),
                          key=lambda c: (c.cost[0], c.gone not in again, *c.cost[1:]))
-        done, tried = None, 0
+        done, fallback, tried = None, None, 0
         for cut in options:
-            if any(s.ask for s in cut.shots):
+            sure = True
+            if any(s.asks for s in cut.shots):
                 if tried >= ASK_MOST:
                     continue
                 tried += 1
-                if not all(right(scenes[s.old], s) for s in cut.shots if s.ask):
+                said = [(s, look(scenes[s.old], s)) for s in cut.shots if s.asks]
+                if any(s.needs and yes is not True and not (yes is None and s.blind) for s, yes in said):
                     continue
+                sure = all(yes is True or s.needs for s, yes in said)
             a, size = cut.first, len(cut.shots) + 1
             made = [{**beats[s.old], "start": s.start, "end": s.stop, "text": _line(words, s),
                      "word_span": [s.first, s.end]} for s in cut.shots]
             if all("words" in b for b in made):
                 hook = beats[1].get("hook")
-                made = _worded([{}, *made] if False else made, words)
+                made = _worded(made, words)
                 for b in made:
                     b.pop("hook", None)
                 if a == 1 and hook is not None:
@@ -177,18 +191,21 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
                      [*durations[:a], *(s.stop - s.start for s in cut.shots), *durations[a + size:]])
             after = judge(*trial)
             if len(_named(after)) < problems and len(after["problems"]) <= len(gate["problems"]):
-                done = (cut, trial, after)
-                break
+                fallback = fallback or (cut, trial, after)
+                if sure:   # else a photo stays long into another sentence without a yes: only where no cut does better
+                    done = (cut, trial, after)
+                    break
+        done = done or fallback
         if done is None:
             return None
         cut, trial, gate = done
-        old, line = beats[cut.gone], [s for s in cut.shots]
+        old = beats[cut.gone]
         first, end = spans[cut.gone] or (0, 0)
-        shares = [max(0, min(s.end, end) - max(s.first, first)) for s in line]
+        shares = [max(0, min(s.end, end) - max(s.first, first)) for s in cut.shots]
         most = cut.first + shares.index(max(shares))
-        gone_rows.append({"beat": where.index(cut.gone) + 1, "line": str(old.get("text") or ""),
+        said_at[old_of[cut.gone]] = found[cut.gone]
+        gone_rows.append({"beat": old_of.pop(cut.gone) + 1, "line": str(old.get("text") or ""),
                           "seconds": round(float(old["end"]) - float(old["start"]), 2),
-                          "over": [cut.first + i for i, n in enumerate(shares) if n],
                           "cuts": [round(s.start, 2) for s in cut.shots[1:]]})
         log.info("Beat %d: no shot of its own; its words are said over the shots beside it (%s), one shot fewer.",
                  cut.gone + 1, ", ".join(f"{scenes[s.old].name} {s.stop - s.start:.1f} s" for s in cut.shots))
@@ -196,8 +213,9 @@ def recut(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float
         fits = {f - (f > cut.gone) for f in fits if f != cut.gone}
         beats, scenes, durations = trial
         problems = len(_named(gate))
-    for row in gone_rows:   # numbered as the video now is
-        row["over"] = sorted({b + 1 for b in row["over"]})
+    for row in gone_rows:   # as the video now is: a later cut may have moved these words again
+        gone = set(said_at[row["beat"] - 1])
+        row["over"] = [i + 1 for i, b in enumerate(beats) if gone & set(_spoken(words, b["start"], b["end"]))]
     return beats, scenes, durations, where, gone_rows
 
 

@@ -26,9 +26,10 @@ A finished video still needs your approval; nothing here decides, books or posts
   our own checks or 2 crashes in a row. A provider that is out, too few facts and missing pictures never count. It rings
   once and ends with a finished video (by when it first reached your review), a new version or ▶️ Start again.
 - **A standstill rings whatever its reason** (`src/standstill.py`): once a day between 08:00 and 20:00 your time, while a
-  Reel slot of the next 36 hours is not booked and either no video reached your review for 24 hours or finished ones have
-  waited for you for 20. It names the reason and has the button that helps. A run being made is waited for; a pause is
-  said once.
+  Reel slot of the next 36 hours is not booked and either no video reached your review for 24 hours or finished ones
+  have waited for 20 and you decided on none for 36 (one left standing, or deciding each morning, never rings). It names
+  the reason and has the button that helps. A run being made is waited for; a pause rings when it begins to matter and
+  every third day.
 - A failed run rings only when the bot does not go on with it by itself; else it waits on the pinned card, with ✋ Leave.
 - Nothing is started for a topic whose last run you cancelled, nor beside an open review of it.
 - One parked topic a day comes back after a release. **Topics that failed before this version count as parked: Sanxingdui

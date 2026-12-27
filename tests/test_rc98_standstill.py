@@ -108,6 +108,70 @@ def test_a_pause_is_said_once_and_it_leaves_when_all_is_well(world):
     assert not tend(world) and not notifications.has_open(world, "standstill")
 
 
+def test_each_pause_rings_and_again_every_third_day(world):
+    # round 3, 1a: a second pause a month later never rang
+    def pause(on, at):
+        world.set_setting(control.PAUSED_KEY, "true" if on else "false")
+        with world._conn() as conn:
+            conn.execute("UPDATE settings SET updated_at = ? WHERE key = ?", (at.isoformat(), control.PAUSED_KEY))
+    run(world, "run_a", "rejected", 60)
+    pause(True, NOW - timedelta(days=1))
+    assert [tend(world, NOW + timedelta(days=d)) for d in range(7)] == [True, False, False, True, False, False, True]
+    pause(False, NOW + timedelta(days=7))
+    pause(True, NOW + timedelta(days=8))
+    assert [tend(world, NOW + timedelta(days=8 + d)) for d in range(4)] == [True, False, False, True]
+
+
+def test_videos_that_wait_are_said_although_no_topic_is_ready_has_rung(world):
+    # round 3, 1b: "no topic is ready" rang each day in place of it
+    from src import notifications
+    for i in range(3):
+        run(world, f"r{i}", "pending_approval", 26 + i, f"0{i + 1}_topic")
+    notifications.post(world, "needs", "queue-empty", "No video today", "x", now=NOW.timestamp() - 7200)
+    assert tend(world) and "3 finished videos wait for your decision" in world.said[0][0]
+
+
+def test_a_message_written_again_without_a_ring_has_not_rung_today(world):
+    from src import notifications
+    run(world, "run_x", "failed", 2, error="RuntimeError: x")
+    notifications.post(world, "needs", "no-video", "No video today", "x", now=NOW.timestamp() - 2 * 86400, matter="m")
+    assert not notifications.post(world, "needs", "no-video", "No video today", "y", now=NOW.timestamp() - 3600,
+                                  matter="m", replace=True)["push"]
+    assert tend(world)
+
+
+def decide(db, name, hours):
+    db.update_approval_decision(name, "approved")
+    with db._conn() as conn:
+        conn.execute("UPDATE approvals SET decision_timestamp = ? WHERE run_id = ?", (
+            (NOW - timedelta(hours=hours)).isoformat(), name))
+
+
+def test_deciding_each_morning_or_leaving_one_standing_never_rings(world):
+    # round 3, 2: at 08:10, before the decision of 09:30
+    run(world, "run_z", "scheduled", 50)
+    decide(world, "run_z", 22.7)
+    run(world, "run_a", "pending_approval", 26)
+    run(world, "run_b", "pending_approval", 1, "02_topic")
+    assert standstill.check(world, NOW) is None
+    run(world, "run_odd", "pending_approval", 24 * 9, "03_topic")   # left standing
+    assert standstill.check(world, NOW) is None
+    decide(world, "run_z", 37)
+    assert standstill.check(world, NOW)["why"].startswith("2 finished videos wait")
+
+
+def test_a_rest_beside_videos_you_decide_on_is_no_standstill_but_an_outage_is(world):
+    run(world, "run_z", "scheduled", 50)
+    decide(world, "run_z", 20)
+    run(world, "run_a", "pending_approval", 30)   # no new video for 30 hours: enough are ahead
+    assert standstill.check(world, NOW) is None
+    run(world, "run_x", "failed", 2, "02_topic", "ConnectionError: Max retries exceeded")
+    assert "does not answer" in standstill.check(world, NOW)["why"]
+    decide(world, "run_z", 40)
+    why = standstill.check(world, NOW)["why"]
+    assert why.startswith("1 finished video waits for your decision. A service")
+
+
 def test_it_is_silent_on_the_test_bot_and_when_the_day_has_rung_for_it(world):
     from src import notifications
     notifications.post(world, "needs", "queue-empty", "No video today", "x", now=NOW.timestamp())

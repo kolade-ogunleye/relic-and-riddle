@@ -147,7 +147,7 @@ def problems(result: Dict[str, Any]) -> List[str]:
         out.append("Meta account verification is unknown; retry Check accounts before publishing.")
     if meta.get("configured") and meta.get("valid") is False:
         out.append("META_ACCESS_TOKEN is rejected by Meta: generate a new one (with instagram_manage_insights for audience data).")
-    if not up.get("configured") and not meta.get("configured"):
+    if not up.get("configured") and not (meta.get("configured") and config.META_DIRECT_FALLBACK):
         out.append("No publisher is configured; only dry runs are possible.")
     return out
 

@@ -3315,7 +3315,7 @@ class PipelineCoordinator:
         try:
             res = FacebookPageReelsPublisher().upload_captions(video_id, srt)
         except NotConfigured:
-            return "💬 Facebook captions need META_PAGE_ID and a Page access token in production's .env."
+            return "💬 Facebook captions need the Meta token (META_ACCESS_TOKEN) and META_PAGE_ID in production's .env."
         except PublishFailed as e:
             self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "failed", {"error": str(e)[:500]})
             return f"💬 Facebook did not take the captions: {html.escape(graph_reason(e))}"
@@ -3368,7 +3368,7 @@ class PipelineCoordinator:
         try:
             res = FacebookPageReelsPublisher().set_cover(video_id, cover)
         except NotConfigured:
-            return ("🖼 The Facebook cover needs our own Page access token (META_PAGE_ACCESS_TOKEN) in production's "
+            return ("🖼 The Facebook cover needs the Meta token (META_ACCESS_TOKEN) in production's "
                     ".env; the Page id comes from UPLOAD_POST_FACEBOOK_PAGE_ID unless META_PAGE_ID is set.")
         except PublishFailed as e:
             self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "failed", {"error": str(e)[:500]})
@@ -12514,6 +12514,13 @@ def main(argv=None) -> int:
         scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(timezone.utc))
 
+        def meta_token_check():   # what the one Meta token reaches: once a day, one notice while something is missing
+            from src import meta_token
+            meta_token.check(coordinator.db, bot.notify)
+
+        scheduler.add_job(meta_token_check, "interval", hours=6, max_instances=1, coalesce=True,
+                          next_run_time=datetime.now(UTC))
+
         def credits_token_check():   # nothing while no credits page is set up; one notice 14 days before the end
             from src import credits_page
             credits_page.notify_token(coordinator.db, bot)
@@ -12927,6 +12934,7 @@ def main(argv=None) -> int:
                 if n:
                     log.info("Audience metrics: %d snapshot(s) stored.", n)
                     log.info("Audience sources: %s", " | ".join(audience.sources_health(coordinator.db)["lines"]))
+                audience.fill_retention(coordinator.db)   # rc99: the Facebook graphs that no token could read before
                 audience.star_slots(coordinator.db)   # rc93: the posting times that did better so far
                 # Weak results go to the audit ledger, where a recurring one becomes a proposal.
                 filed = audience.file_findings(coordinator.db)

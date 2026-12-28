@@ -995,15 +995,36 @@ class FacebookPageReelsPublisher:
 
     def __init__(self, token: str = None, page_id: str = None, version: str = None,
                  poll_interval: float = 10.0, poll_timeout: float = 600.0):
-        self.token = token if token is not None else (config.META_PAGE_ACCESS_TOKEN or config.META_ACCESS_TOKEN)
+        self._token = token     # None: the Page's own, had from the one token when a call needs it (src/meta_token.py)
         self.page_id = page_id if page_id is not None else config.META_PAGE_ID
         self.version = version or config.META_GRAPH_VERSION
         self.graph = f"https://graph.facebook.com/{self.version}"
         self.poll_interval = poll_interval
         self.poll_timeout = poll_timeout
 
+    @property
+    def token(self) -> str:
+        from . import meta_token
+        return self._token if self._token is not None else meta_token.page_token()
+
     def configured(self) -> bool:
-        return is_configured(self.token) and is_configured(self.page_id)
+        """Nothing is asked: whether a Page call can be tried."""
+        from . import meta_token
+        ready = is_configured(self._token) if self._token is not None else meta_token.available()
+        return ready and is_configured(self.page_id)
+
+    def _once_more(self, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """A captions or cover call; once more with a new Page token when Meta says that this one is not valid (nothing
+        was done then)."""
+        from . import meta_token
+        used = self.token
+        try:
+            return call()
+        except PublishFailed as e:
+            if self._token is not None or str(e.code) != meta_token.INVALID or meta_token.page_token(renew=used) in (
+                    "", used):
+                raise
+            return call()
 
     def _call(self, method: str, url: str, timeout: float = 60, **kwargs) -> Dict[str, Any]:
         resp = requests.request(method, url, timeout=timeout, **kwargs)
@@ -1036,7 +1057,8 @@ class FacebookPageReelsPublisher:
                 return self._call("POST", url, timeout=120, data={"access_token": self.token, "default_locale": locale},
                                   files={"captions_file": (f"captions.{locale}.srt", fh, "text/plain")})  # Graph refuses application/x-subrip (400 #100, 2026-10-27)
         try:
-            return {"status": "published", "video_id": str(video_id), "locale": locale, "result": send()}
+            return {"status": "published", "video_id": str(video_id), "locale": locale,
+                    "result": self._once_more(send)}
         except PublishFailed as e:
             if 482 not in (e.code, e.subcode):  # anything but "this locale is already on the video"
                 raise
@@ -1054,11 +1076,13 @@ class FacebookPageReelsPublisher:
             raise PublishFailed(f"No cover image at {image_path.name}")
         if image_path.stat().st_size > 10 * 1024 * 1024:
             raise PublishFailed(f"The cover is {image_path.stat().st_size // 1048576} MB; Facebook takes at most 10 MB")
-        with open(image_path, "rb") as fh:
-            result = self._call("POST", f"{self.graph}/{video_id}/thumbnails", timeout=120,
-                                data={"access_token": self.token, "is_preferred": "true"},
-                                files={"source": (image_path.name, fh, "image/jpeg")})
-        return {"status": "published", "video_id": str(video_id), "result": result}
+
+        def send() -> dict[str, Any]:
+            with open(image_path, "rb") as fh:
+                return self._call("POST", f"{self.graph}/{video_id}/thumbnails", timeout=120,
+                                  data={"access_token": self.token, "is_preferred": "true"},
+                                  files={"source": (image_path.name, fh, "image/jpeg")})
+        return {"status": "published", "video_id": str(video_id), "result": self._once_more(send)}
 
     def publish(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         if not self.configured():
@@ -1360,12 +1384,18 @@ def with_disclosure(text: str, script_payload: dict[str, Any]) -> str:
     return (text.rstrip() + "\n\n" + ILLUSTRATION_DISCLOSURE) if text.strip() else ILLUSTRATION_DISCLOSURE
 
 
+def own_publishers() -> list[Any]:
+    """Who posts a Reel: Upload-Post, and after it, only with META_DIRECT_FALLBACK, Meta's own API with the one token.
+    Off by default: Upload-Post has said "failed" of posts that were up, and the fallback would post them twice."""
+    direct = [InstagramGraphPublisher(), FacebookPageReelsPublisher()] if config.META_DIRECT_FALLBACK else []
+    return [UploadPostPublisher(), *direct]
+
+
 def attempted_platforms(publishers: list | None = None, documentary: bool = False) -> list[str]:
     """What a live post of a run attempts, as MetaPublisher would: "facebook" and "instagram" where a configured
     publisher covers them, "youtube-short" when YOUTUBE_SHORTS is on and Upload-Post (the only Shorts uploader) is
     configured; a documentary goes to "youtube" alone. A platform no configured publisher covers is not attempted."""
-    pubs = publishers if publishers is not None else [UploadPostPublisher(), InstagramGraphPublisher(),
-                                                      FacebookPageReelsPublisher()]
+    pubs = publishers if publishers is not None else own_publishers()
     ready = [p for p in pubs if not hasattr(p, "configured") or p.configured()]
     covered = {x for p in ready for x in getattr(p, "platforms", ())}
     if documentary:
@@ -1379,8 +1409,7 @@ def attempted_platforms(publishers: list | None = None, documentary: bool = Fals
 class MetaPublisher:
     def __init__(self, db: Optional[PipelineDatabase] = None, publishers: Optional[list] = None):
         self.db = db or PipelineDatabase()
-        self.publishers = publishers if publishers is not None else [
-            UploadPostPublisher(), InstagramGraphPublisher(), FacebookPageReelsPublisher()]
+        self.publishers = publishers if publishers is not None else own_publishers()
 
     def build_envelope(self, run_id: str, video_path: Path, thumbnail_916_path: Path, thumbnail_1x1_path: Path,
                        script_payload: Dict[str, Any], platforms: Optional[List[str]] = None) -> Dict[str, Any]:

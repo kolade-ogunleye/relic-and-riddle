@@ -123,6 +123,7 @@ TABLE = (
     Kind("cond:providers", RINGS, 10, "A service does not answer or its limit is reached"),
     Kind("voice-gate-off", RINGS, 10, "The voice licence is not checked"),
     Kind("narrator-identity", RINGS, 10, "The voice is not the approved one"),
+    Kind("meta-token", RINGS, 10, "The Meta token does not reach the channel, or may not do what is needed"),
     Kind("graph-dates", RINGS, 10, "The Facebook sign-in or version ends in 14 or 3 days"),
     Kind("gemini-models", RINGS, 10, "A writing model is retired, or its key is refused"),
     Kind("monetised-platforms", RINGS, 10, "A platform name in the settings is wrong"),

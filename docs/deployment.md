@@ -887,6 +887,18 @@ Facebook on every carousel day`). Setting or narrowing it moves no booking. Remo
 already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
 for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
 
+**One Meta token (rc99).** `META_ACCESS_TOKEN` holds the token of a system user of the business that has the channel's
+Page and its Instagram account. The Page's own token, which Facebook's covers, captions and figures need, comes from it
+at each start and stays in memory (src/meta_token.py). `META_PAGE_ACCESS_TOKEN`, an older app's, is used only while the
+one token gives none for this Page. Put the token and `META_IG_ACCOUNT_ID` in `.env`, restart, and read Status: "Meta:
+one token for everything" with "The old app is not used any more and can be deleted" means just that; then empty
+`META_PAGE_ACCESS_TOKEN`. Once a day the bot asks which Pages and Instagram accounts the token reaches and says so once
+when the channel lacks something. Another channel is another `META_PAGE_ID` and `META_IG_ACCOUNT_ID`, with no new token.
+Adding the token changes no posting: Upload-Post posts, and Meta's own API is a fallback only with
+`META_DIRECT_FALLBACK=true`. Before rc99 that fallback was on wherever a token was set, so production's
+`META_PAGE_ACCESS_TOKEN` made it one for Facebook; it is off now. Facebook's retention graphs of the posts already out
+are read again by the hourly audience pass, five posts at a time, each three times at most.
+
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the
 launcher writes `ContentRuntime\logs\<Workload>\managed-stop.json` (`{"at_unix", "action": "stop" | "release

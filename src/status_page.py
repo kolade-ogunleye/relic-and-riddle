@@ -144,7 +144,7 @@ def _version() -> str:
 
 def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     """`voice`: its faults as voice() knows them (None: still being asked); without it they are looked up now."""
-    from . import backup_health, provider_status, storage
+    from . import backup_health, meta_token, provider_status, storage
     from .control import agent_line, wrong_lines
     from .home_page import making
 
@@ -164,6 +164,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     fine = [
         today.line(db) if not today.not_in_order(db) else "",
         _accounts(db),
+        meta_token.line(db),
         ""
         if voice or _writing_fault(db)
         else "⏳ Voice: being asked"

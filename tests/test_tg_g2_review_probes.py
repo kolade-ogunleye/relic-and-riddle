@@ -149,6 +149,7 @@ def test_probe_f4_a_change_between_question_and_yes_sends_nothing(live, monkeypa
     if what == "followers":
         monkeypatch.setattr(config, "POST_SCHEDULING", not config.POST_SCHEDULING, raising=False)
     elif what == "targets":
+        monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
         monkeypatch.setattr(publisher.InstagramGraphPublisher, "configured", lambda self: True)
         monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: False)
     else:
@@ -178,6 +179,7 @@ def test_probe_f2_receipt_platforms_follow_the_accounts(desk, monkeypatch, accou
     from src import publisher
     run_id, topic, key, _ = _not_posted(desk, monkeypatch)
     monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: False)
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     monkeypatch.setattr(publisher.FacebookPageReelsPublisher, "configured", lambda self: accounts == "facebook_only")
     asked = desk.tap(f"retryreelask:{key}")
     if accounts == "none":

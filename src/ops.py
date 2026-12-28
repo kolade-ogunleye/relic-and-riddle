@@ -82,6 +82,8 @@ class SecretMasker:
         live = str(((getattr(youtube, "_token", None) or {}).get("value")) or "") if youtube else ""
         if len(live) > 4 and live not in tokens:
             tokens.append(live)
+        meta = sys.modules.get(f"{__package__}.meta_token")   # the Page's token, derived and in memory only (rc99)
+        tokens += [t for t in (meta.secrets() if meta else []) if t not in tokens]
         return sorted(tokens, key=len, reverse=True)   # a longer secret is masked before one it contains
 
     def mask(self, text: str) -> str:
@@ -89,6 +91,9 @@ class SecretMasker:
             return text
         sanitized = str(text)
         whole = {str(getattr(config, n, "") or "") for n in ("FACT_RECORD_KEY", "CREDITS_PAGE_TOKEN")}
+        import sys
+        meta = sys.modules.get(f"{__package__}.meta_token")
+        whole.update(meta.secrets() if meta else [])
         for token in self.sensitive_tokens:
             replacement = token[:3] + "..." + token[-3:] if len(token) > 12 and token not in whole else "***"
             sanitized = sanitized.replace(token, replacement)
@@ -250,9 +255,11 @@ class PreFlightHealthChecker:
         if not config.TELEGRAM_APPROVER_IDS:
             missing.append("TELEGRAM_APPROVER_IDS (at least one person's numeric Telegram user ID, not the bot's ID)")
         upload_post = is_configured(config.UPLOAD_POST_API_KEY) and is_configured(config.UPLOAD_POST_USER)
-        graph = is_configured(config.META_ACCESS_TOKEN) and is_configured(config.META_IG_ACCOUNT_ID)
+        graph = (config.META_DIRECT_FALLBACK and is_configured(config.META_ACCESS_TOKEN)
+                 and is_configured(config.META_IG_ACCOUNT_ID))
         if not (upload_post or graph):
-            missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID)")
+            missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER, or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID "
+                           "with META_DIRECT_FALLBACK=true)")
         return missing
 
     @staticmethod

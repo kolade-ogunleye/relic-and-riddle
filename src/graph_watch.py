@@ -111,7 +111,10 @@ def findings(today: date | None = None) -> list[dict[str, Any]]:
         out.append({"group": item, "item": item, "what": "expires", "when": None, "days": None, "stage": None,
                     "unknown": f"its expiration date is not on record (see {CHANGELOG})"})
     seen: set[str] = set()
+    from . import meta_token
     for name, label in TOKENS:
+        if name == "META_PAGE_ACCESS_TOKEN" and meta_token.source() == meta_token.ONE:
+            continue   # the old app's token is not used any more: its end stops nothing (rc99)
         token = str(getattr(config, name, "") or "").strip()
         if not config.is_configured(token) or token in seen:
             continue

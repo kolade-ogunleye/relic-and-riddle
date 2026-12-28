@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import test_rc100_daily_text as day
 
-from src import config, fb_text_post as ft, feed_facts
+from src import config, content_ledger, fb_text_post as ft, fb_text_supply as supply, feed_facts
 
 desk, models, clock = day.desk, day.models, day.clock
 SHEETS = Path(config.__file__).resolve().parent.parent / "data" / "fact_sheets"
@@ -103,3 +103,81 @@ def test_your_own_text_is_checked_against_the_corrected_fact(desk, models, clock
     asked.clear()
     ft.set_text(desk, post, str(post["detail"]["revision"]), ft.body_of(post["detail"]["text"]))
     assert "Masons cut the cistern by lamplight." in [f["statement"] for f in asked[0]["facts"]]
+
+
+@pytest.mark.parametrize("how", ["said by its Reel", "told on Facebook"])
+def test_a_corrected_fact_told_in_its_old_words_counts_as_told(desk, laid, how):
+    topic = desk.topics[0]
+    old = next(f["statement"] for f in desk.sheets[topic]["facts"] if f["id"] == "one")
+    laid.append(_entry(old, topic=topic))
+    e = next(e for e in supply.episodes(desk) if e.topic_id == topic)
+
+    def used():
+        return "one" in supply.used_ids(desk, next(x for x in supply.episodes(desk) if x.topic_id == topic),
+                                        supply.sheet_of(topic), [], day.MONDAY)
+    assert not used()
+    if how == "told on Facebook":
+        content_ledger.record(desk, content_ledger.PostPlan(topic, "fb_text", ["facebook"], e.run["run_id"], [old],
+                                                            post_key="x"), "published")
+    else:
+        desk.update_run(e.run["run_id"], "published", script_payload={**e.run["script_payload"],
+                                                                      "narration_script": old})
+    assert used()
+
+
+def _told_wrong(desk, laid, **more):
+    """A topic whose Reel told the old wording of its fact "one"."""
+    topic = desk.topics[0]
+    old = "Older tests put the carved gate at about 100 years."
+    desk.sheets[topic]["facts"][1]["statement"] = old
+    laid.append(_entry(old, "New dating puts the carved gate at about 131 years, not at about 100 years.",
+                       topic=topic, **more))
+    run = f"run_{topic}"
+    desk.update_run(run, "published", script_payload={**desk.get_run(run)["script_payload"], "narration_script":
+                                                       old.replace("Older tests put", "Today, older tests put")})
+    return topic
+
+
+def test_only_an_entry_marked_as_a_correction_may_say_that_we_were_wrong(desk, laid):
+    topic = _told_wrong(desk, laid)
+    slot = day._at(day.MONDAY)
+    assert supply.correction(desk, slot, []) is None                     # corrected, told already: silent
+    laid[0]["correction"] = True
+    sel, run, sheet = supply.correction(desk, slot, [])
+    assert sel.format is ft.CORRECTION and sel.topic_id == topic and "131" in sel.lead["statement"]
+    assert sel.support[0]["statement"].startswith("Our video said: Older tests")
+    assert supply.offer(desk, slot, "F1", [])[0].format is ft.CORRECTION and "We said" in ft._prompt(sel, "A fort")
+    told = [supply.virtual((sel, run, sheet, ""), slot)]
+    assert supply.correction(desk, slot, told) is None                   # once
+    assert "F6" not in ft.FORMATS                                        # no plan can ask for it
+
+
+def test_we_said_is_for_corrections_alone(desk, laid):
+    _told_wrong(desk, laid, correction=True)
+    sel, _, sheet = supply.correction(desk, day._at(day.MONDAY), [])
+
+    def found(first, chosen):
+        body = f"{first}\n\nNew dating gives about 131 years.\n\nWhich would you have guessed?"
+        return [p for p in ft.copy_problems(body, None, chosen, sheet, {}) if "we said" in p.lower()]
+    assert found("We said the carved gate was about 100 years old.", sel) == []
+    assert found("Older tests put the carved gate at about 100 years.", sel)
+    plain = ft.Selection(ft.FORMATS["F1"], sel.run_id, sel.topic_id, sel.lead, [])
+    assert found("We said the carved gate was about 100 years old.", plain)
+    assert found("Older tests put the carved gate at about 100 years.", plain) == []
+
+
+def test_a_correction_is_drafted_like_any_other_post(desk, models, clock, monkeypatch, laid):
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1"])
+    _told_wrong(desk, laid, correction=True)
+    good = day._good
+
+    def ours(prompt):
+        draft = good(prompt)
+        if "A correction" in prompt:
+            draft.paragraphs.insert(0, ft._Paragraph(sentences=[ft._Sentence(
+                text="We said the carved gate was put at about 100 years.", fact_ids=["one-said"])]))
+        return draft
+    monkeypatch.setattr(day, "_good", ours)
+    ft.plan_drafts(desk, day.SUNDAY)
+    post = day._by_day(desk)[day.MONDAY]
+    assert post["detail"]["format"] == "F6" and "A correction" in ft.card(desk, post)[0]

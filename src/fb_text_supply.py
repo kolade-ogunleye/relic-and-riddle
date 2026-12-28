@@ -117,7 +117,7 @@ def rotation(db: Any, day: date, made: list[Told] | None = None) -> list[Episode
     return sorted(order, key=lambda e: (counts.get(e.topic_id, 0), last.get(e.topic_id, date.min)))
 
 
-def used_ids(episode: Episode, sheet: dict[str, Any], made: list[Told], day: date) -> set[str]:
+def used_ids(db: Any, episode: Episode, sheet: dict[str, Any], made: list[Told], day: date) -> set[str]:
     """The fact ids of `sheet` this topic has told or you skipped: by its Reels and carousels, and by its earlier text
     posts and photo cards (their facts by their statement, and what their text says in other words)."""
     from .content_ledger import fact_hash
@@ -132,7 +132,20 @@ def used_ids(episode: Episode, sheet: dict[str, Any], made: list[Told], day: dat
     for f in sheet.get("facts") or []:
         if fact_hash(str(f.get("statement") or "")) in skipped | held:
             used.add(f.get("id"))
-    return used | ft.said_ids(sheet, said)
+    return used | ft.said_ids(sheet, said) | told_before(db, episode, sheet, said)
+
+
+def told_before(db: Any, episode: Episode, sheet: dict[str, Any], said: list[str]) -> set[str]:
+    """The corrected facts of `sheet` (src/feed_facts.py) whose old words the topic has told: in a Reel or carousel, in
+    another post's text (`said`) or by the content ledger on Facebook. Such a fact is not news to the reader."""
+    from .content_ledger import unused_facts
+    from .feed_facts import as_it_was
+    old = as_it_was(sheet)
+    if not old["facts"]:
+        return set()
+    free = {f.get("id") for f in unused_facts(db, episode.topic_id, ft.PLATFORM, sheet=old, include_disputed=True)}
+    return {i for run in episode.runs for i in ft.run_used(run, old)} | ft.said_ids(old, said) | {
+        i for f in old["facts"] if (i := f["id"]) not in free}
 
 
 class HeldUnreadable(ValueError):
@@ -290,7 +303,7 @@ def choose(db: Any, slot: datetime, fmt: ft.Format, made: list[Told] | None = No
             sheet = sheet_of(e.topic_id)
             if not sheet.get("facts") or kept_off(db, e, slot, made):
                 continue
-            sel = ft.select(db, e.run, sheet, fmt, used=used_ids(e, sheet, made, day))
+            sel = ft.select(db, e.run, sheet, fmt, used=used_ids(db, e, sheet, made, day))
             if sel:
                 mark_care(db, sel)
                 return sel, e.run, sheet
@@ -424,6 +437,41 @@ def week_dates(db: Any, days: list[date], made: list[Told], most: int = DATES_A_
     return out
 
 
+def correction(db: Any, slot: datetime, made: list[Told]
+               ) -> tuple[ft.Selection, dict[str, Any], dict[str, Any]] | None:
+    """A fact to correct openly at `slot`: its entry says "correction" (src/feed_facts.py), a Reel or an earlier post
+    told its old words, and no post has told the new ones."""
+    from . import feed_facts
+    day = slot.astimezone(post_schedule.tz()).date()
+    try:
+        topics = {e["topic"] for e in feed_facts.entries() if e.get("correction") is True and e["use"] is True}
+    except feed_facts.FactsUnreadable as e:
+        feed_faults.note("the corrected facts", e)
+        return None
+    for e in rotation(db, day, made) if topics else []:
+        if e.topic_id not in topics:
+            continue
+        try:
+            sheet = sheet_of(e.topic_id)
+            mine = [t for t in made if t.topic_id == e.topic_id and t.status != ft.EXPIRED]
+            told = told_before(db, e, sheet, [str(t.detail.get("text") or "") for t in mine if _live(t)])
+            done = {f.get("statement") for t in mine for f in t.detail.get("facts") or []}
+            fact = next((f for f in sheet.get("facts") or [] if f.get("correction") and f["id"] in told and f[
+                "statement"] not in done and ft.well_sourced(f)), None)
+            if fact is None or kept_off(db, e, slot, made):
+                continue
+        except Exception as error:   # noqa: BLE001 - one bad sheet costs its topic
+            feed_faults.note(f"the facts of {e.topic_id}", error)
+            continue
+        said = f"Our video said: {fact['was']}"
+        ours = {"id": f"{fact['id']}-said", "statement": said, "kind": "other", "disputed": False, "hedge": "",
+                "evidence": [{"url": "our own video", "tier": 3, "quote": said}]}
+        sel = ft.Selection(ft.CORRECTION, e.run["run_id"], e.topic_id, fact, [ours])
+        mark_care(db, sel)
+        return sel, e.run, {**sheet, "facts": [*sheet["facts"], ours]}
+    return None
+
+
 Offer = tuple["ft.Selection", dict[str, Any], dict[str, Any], str]
 
 
@@ -433,6 +481,8 @@ def offer(db: Any, slot: datetime, code: str, made: list[Told], entry: dict[str,
     to a detail."""
     if entry:
         return (*date_selection(entry), "")
+    if found := correction(db, slot, made):
+        return (*found, "")
     others = [c for c in SCARCE if c not in (code, "F5", FALLBACK)]
     for c in ([] if code == "F5" else [code]) + others + ([] if code == FALLBACK else [FALLBACK]):
         if found := choose(db, slot, ft.FORMATS[c], made):

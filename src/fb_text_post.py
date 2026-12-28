@@ -91,7 +91,10 @@ FORMATS = {"F1": Format("F1", "The Detail", 50, 110), "F2": Format("F2", "Myth v
            "F3": Format("F3", "A story with a turn", 100, 180), "F4": Format("F4", "Your call", 60, 120),
            "F5": Format("F5", "Today in history", 60, 140)}
 PHOTO = Format("P1", "Photo fact card", 40, 90)   # the photo card's caption (QF-151 P1, src/fb_photo_card.py)
-ALL_FORMATS = {**FORMATS, PHOTO.code: PHOTO}
+# A fact our Reel told in words the evidence no longer bears out, corrected openly: only where its entry in
+# data/feed_facts.json says "correction" (fb_text_supply.correction). No plan can ask for it.
+CORRECTION = Format("F6", "A correction", 50, 120)
+ALL_FORMATS = {**FORMATS, CORRECTION.code: CORRECTION, PHOTO.code: PHOTO}
 
 
 @dataclass(frozen=True)
@@ -683,7 +686,11 @@ FORMAT_BRIEFS = {
            "unexpected thing first and never the place, the date or the name; in words of its own, never the "
            "card's overlay line again; then the CONTEXT fact. Say why it matters only if a fact does."),
 }
-ROLES = {"F2": ("LEAD", "EVIDENCE"), "F3": ("STORY", "TURN", "STORY"), "F4": ("LEAD", "EVIDENCE")}
+FORMAT_BRIEFS["F6"] = (
+    "\"A correction\", {lo}-{hi} words: we told this fact wrongly, or it is out of date, and say so openly and calmly. "
+    "Line 1 says what we said (\"We said ...\", the OLD fact); then what is known now (the NEW fact) and since when, "
+    "if it says so. No excuse, no drama, no praise of ourselves.")
+ROLES = {"F6": ("NEW", "OLD"), "F2": ("LEAD", "EVIDENCE"), "F3": ("STORY", "TURN", "STORY"), "F4": ("LEAD", "EVIDENCE")}
 CALENDAR_WORDS = {"julian": "by the calendar of the time", "julian-converted": "by today's calendar"}
 
 
@@ -1063,6 +1070,9 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     cites = [(t["sentence"], set(t.get("fact_ids") or [])) for t in trace or []]
     problems += unmarked_beliefs(cites if trace is not None else [
         (s.group(0).strip(), set()) for s in _SENTENCE.finditer(body.replace("\n", " "))], sel)
+    if (fmt is CORRECTION) != bool(_WE_SAID.search(body)):
+        problems.append("a correction must say openly what we said (\"We said ...\")" if fmt is CORRECTION else
+                        "it says that we said something: only a correction does")
     if fmt.code == "F4" and not (DISPUTE_MARKERS.search(body) or _NOT_SETTLED.search(body)):
         problems.append("it does not say that the question is still open")
     if sel.entry:
@@ -1141,6 +1151,8 @@ def unmarked_beliefs(sentences: list[tuple[str, set[str]]], sel: Selection) -> l
     return out
 
 
+_WE_SAID = re.compile(r"\b(?:we|our\s+(?:video|reel|post|episode))\s+(?:\w+\s+)?(?:said|told|gave|got|called|wrote)\b"
+                      r"|\bwe\s+were\s+wrong\b", re.IGNORECASE)
 _NOT_SETTLED = re.compile(
     r"\b(?:no\s*(?:one|body)\s+(?:\w+\s+)?knows?|not\s+settled|unsettled|still\s+open|open\s+question"
     r"|never\s+(?:been\s+)?(?:settled|explained|identified|deciphered|answered)|no\s+agreement|disagree"
@@ -1468,7 +1480,7 @@ def another(db: Any, slot: datetime, failed: Any, later: list[Any]) -> Any:
     one fits. `later`: what the days still to be written carry (fb_text_supply.Told), so that none of it is taken."""
     from . import fb_text_supply as supply
     code = failed[0].format.code
-    return supply.offer(db, slot, FALLBACK if code == "F5" else code, [*supply.told(db), *later])
+    return supply.offer(db, slot, code if code in FORMATS and code != "F5" else FALLBACK, [*supply.told(db), *later])
 
 
 FALLBACK = "F1"   # what a day carries when its own format finds nothing: it fits every topic
@@ -1650,7 +1662,7 @@ def card(db: Any, post: dict[str, Any], note: str = "") -> tuple[str, list[list[
     """The text post's review card: the post word for word, its facts and sources, its format and slot."""
     from .telegram_ui import button
     d = _detail(post)
-    fmt = FORMATS.get(d.get("format") or "F1", FORMATS["F1"])
+    fmt = ALL_FORMATS.get(d.get("format") or "F1", FORMATS["F1"])
     status = post.get("status") or DRAFT
     lines = [f"📝 <b>Facebook text post</b> · {fmt.code} {html.escape(fmt.name)}",
              html.escape(post_label(db, post))]
@@ -2001,6 +2013,8 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
     # a date's sheet is its own facts, an episode's its on-subject ones (L2)
     sheet = {"topic_id": d["topic_id"], "facts": d["facts"], "sources": []} if sel.entry else (
         sheet_of(d.get("topic_id") or ""))
+    if sel.format is CORRECTION:   # what our video said is a fact of this post alone
+        sheet = {**sheet, "facts": [*sheet["facts"], *sel.support]}
     text = full_text(body, d.get("sources") or sel.sources(sheet))
     problems = copy_problems(body, None, sel, sheet, run.get("script_payload") or {}) or \
         posted_text_problems(text) or ledger_problems(db, sel, text, f"fbtext:{post['id']}")

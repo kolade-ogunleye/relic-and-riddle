@@ -899,7 +899,8 @@ loses its slot. A daily post gives way to every Reel and carousel, waiting ones 
 before its slot expires, its facts are free again, and the next week's message names it. At the models' list prices the
 feature may use $8 a week (`feed_budget.WEEKLY_USD`), free quota counted at its paid price; then nothing more is written
 until Monday. A model that does not answer is asked again after 1 and 3 hours, three times a day at most. A fact found
-wrong is set aside in `data/held_facts.json` until its sheet reads otherwise.
+wrong is set aside in `data/held_facts.json` until its sheet reads otherwise. Corrected facts and second sources are in
+`data/feed_facts.json`, laid over the sheets for these posts alone: production's own sheets are never edited.
 
 **When it counts, and the galleries it leaves owed (rc99).** `FACEBOOK_CAROUSEL_DAYS` keeps days free for the Facebook
 text posts and photo cards, so it counts only while `FB_TEXT_POSTS` or `FB_PHOTO_CARDS` is on. With both off every

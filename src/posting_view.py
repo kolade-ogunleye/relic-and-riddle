@@ -2071,7 +2071,7 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
             fmt = ft.format_for(at, db)
         made = ft._for_slot(db, at, kind)
         if kind == ft.KIND:   # what was written for the day, else what the day is for
-            fmt = ft.FORMATS.get((made or {}).get("detail", {}).get("format") or "", fmt)
+            fmt = ft.ALL_FORMATS.get((made or {}).get("detail", {}).get("format") or "", fmt)
             name += f" · {fmt.code} “{fmt.name}”"
         taken = ft.feed_day_taken(db, day, at=at)
         if made and made["status"] == ft.DRAFT:

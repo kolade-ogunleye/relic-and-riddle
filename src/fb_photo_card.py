@@ -648,7 +648,7 @@ def find(db: Any, slot: datetime, later: list[Any] | None = None) -> tuple[Offer
             sheet = supply.sheet_of(e.topic_id)
             if not sheet.get("facts") or supply.kept_off(db, e, slot, made):
                 continue
-            choice, why = select(db, e.run, sheet, supply.used_ids(e, sheet, made, day))
+            choice, why = select(db, e.run, sheet, supply.used_ids(db, e, sheet, made, day))
             if choice:
                 supply.mark_care(db, choice.sel)
                 return (choice, e.run, sheet, ""), ""

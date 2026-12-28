@@ -411,7 +411,7 @@ def test_every_published_episode_gives_facts_in_turn_and_no_topic_twice_in_a_wee
     sel = supply.choose(desk, _at(MONDAY + timedelta(days=20)), ft.FORMATS["F1"],
                         [t for t in supply.told(desk) if t.topic_id == first["topic_id"]])
     e = next(e for e in supply.episodes(desk) if e.topic_id == first["topic_id"])
-    used = supply.used_ids(e, desk.sheets[e.topic_id], supply.told(desk), MONDAY + timedelta(days=20))
+    used = supply.used_ids(desk, e, desk.sheets[e.topic_id], supply.told(desk), MONDAY + timedelta(days=20))
     assert sel and {f["id"] for f in first["facts"]} <= used
 
 
@@ -450,14 +450,14 @@ def test_a_fact_a_reel_or_an_earlier_post_said_or_you_skipped_is_not_offered(des
     topic = desk.topics[0]
     sheet = desk.sheets[topic]
     e = next(e for e in supply.episodes(desk) if e.topic_id == topic)
-    assert supply.used_ids(e, sheet, [], MONDAY) == set()
+    assert supply.used_ids(desk, e, sheet, [], MONDAY) == set()
     said = supply.Told(topic, MONDAY - timedelta(days=30), "published", {"topic_id": topic, "facts": [], "text":
                        "A hidden cistern under the granite courtyard, cut by masons at the fort. "
                        + sheet["facts"][1]["statement"].split(" by ")[-1]})
     skipped = supply.Told(topic, MONDAY - timedelta(days=30), ft.SKIPPED, {
         "skipped_by": "operator", "facts": [sheet["facts"][3]]})
-    assert supply.used_ids(e, sheet, [said, skipped], MONDAY) >= {"one", "scene"}
-    assert "scene" not in supply.used_ids(e, sheet, [skipped], MONDAY + timedelta(days=60))
+    assert supply.used_ids(desk, e, sheet, [said, skipped], MONDAY) >= {"one", "scene"}
+    assert "scene" not in supply.used_ids(desk, e, sheet, [skipped], MONDAY + timedelta(days=60))
 
 
 def test_an_empty_day_is_skipped_and_said_once(desk, models, clock, monkeypatch):

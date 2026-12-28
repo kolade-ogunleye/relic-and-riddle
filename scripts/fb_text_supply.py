@@ -138,7 +138,7 @@ def main() -> int:
 def _gives(db, ft, supply, topic: str, sheet: dict, code: str, day: date) -> bool:
     e = next(e for e in supply.episodes(db) if e.topic_id == topic)
     return bool(sheet.get("facts") and ft.select(db, e.run, sheet, ft.FORMATS[code],
-                                                 used=supply.used_ids(e, sheet, [], day)))
+                                                 used=supply.used_ids(db, e, sheet, [], day)))
 
 
 if __name__ == "__main__":

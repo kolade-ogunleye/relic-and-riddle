@@ -10,9 +10,9 @@ show them (parallax.framed, the opening's own move):
 - its subject is large: the part the look at the photograph (photo_focus) says matters most, or a part the topic's title
   names, takes SHARE_MIN of the frame, and is not cut (a subject wider than the frame may run past both its sides).
 
-A planned photo that does all this gives way only to a wider view with its subject larger still. A map or a scanned
-sheet opens only where no photograph can, and never in place of a planned one. No answer to the look (no model, an
-outage) is no verdict: such a photo never replaces the planner's own choice, nor is it replaced."""
+A planned photo that does all this gives way only to a wider view with its subject as large (LARGE and more is large).
+A map or a scanned sheet opens only where no photograph can, and never in place of a planned one. No answer to the look
+(no model, an outage) is no verdict: such a photo never replaces the planner's own choice, nor is it replaced."""
 from __future__ import annotations
 
 import json
@@ -27,6 +27,9 @@ from . import config
 log = logging.getLogger(__name__)
 
 SHARE_MIN = 0.2         # of the frame: see docs/reviews/rc100-opening-2026-12 for what it lets through
+LARGE = 0.6             # of the frame: past this a subject is large, and two such openings are equally so
+WHOLE_BEATS_CUT = False   # to be tried on the model's own boxes: a subject shown whole beats one the frame cuts
+WHOLE = 0.98            # of the subject in the frame: it is shown whole
 HELD_MIN = 0.7          # of the subject the frame must show, unless it runs from side to side
 ACROSS = 0.95           # of the frame's width: the subject runs from side to side
 PHOTOS_MOST = 8         # photographs looked at for one opening, two light looks each at most; a kept answer costs none
@@ -37,6 +40,7 @@ class Verdict(NamedTuple):
     why: str
     share: float | None = None
     drawn: bool = False  # a map or a scanned sheet
+    whole: bool = False  # the frame shows all of its subject
 
 
 def _enlarged(photo: Path) -> bool:
@@ -56,14 +60,19 @@ def _enlarged(photo: Path) -> bool:
 
 def _share(box, window, size: tuple[int, int]) -> float:
     """The share of `window` (px of the picture) the thing in `box` (fractions of it) takes; 0 when it cuts it."""
+    return _shown(box, window, size)[0]
+
+
+def _shown(box, window, size: tuple[int, int]) -> tuple[float, bool]:
+    """(_share, whether all of the thing is in the window)."""
     x0, y0, x1, y1 = box[0] * size[0], box[1] * size[1], box[2] * size[0], box[3] * size[1]
     w, h = window[2] - window[0], window[3] - window[1]
     across = max(0.0, min(x1, window[2]) - max(x0, window[0]))
     down = max(0.0, min(y1, window[3]) - max(y0, window[1]))
     area = (x1 - x0) * (y1 - y0)
     if area <= 0 or (across < ACROSS * w and across * down < HELD_MIN * area):
-        return 0.0
-    return across * down / (w * h)
+        return 0.0, False
+    return across * down / (w * h), across * down >= WHOLE * area
 
 
 def is_sheet(photo: Path, focus: dict[str, Any] | None = None) -> bool:
@@ -118,11 +127,11 @@ def judge(photo: Path, line: str = "", title: str = "", ask: bool = True) -> Ver
         told = focus.get("telling")
         things = [*(focus.get("heads") or []), *([told] if told else []),
                   *photo_focus._named(focus.get("parts") or [], title)]
-        share = max((_share(t["box"], window, size) for t in things), default=0.0)
+        share, whole = max((_shown(t["box"], window, size) for t in things), default=(0.0, False))
         if share < SHARE_MIN:
             return Verdict(False, f"its subject takes {share:.0%} of the frame" if share else
                            "the frame cuts its subject", share, drawn)
-        return Verdict(True, f"its subject takes {share:.0%} of the frame", share, drawn)
+        return Verdict(True, f"its subject takes {share:.0%} of the frame", share, drawn, whole)
     except Exception as e:  # noqa: BLE001 - a choice between photos: the planner's own stands
         log.warning("Opening shot: %s could not be judged (%s).", photo.name, e)
         return Verdict(None, "it could not be judged")
@@ -145,13 +154,21 @@ def judge_for(line: str, title: str) -> Callable[[Path], Verdict]:
     return verdict
 
 
+def _better(new: Verdict, old: Verdict) -> bool:
+    """Whether a wider view that opens well may take the place of a planned photo that does: its subject at least as
+    large, where past LARGE both are; on a tie the wider view wins."""
+    if WHOLE_BEATS_CUT and new.whole != old.whole:
+        return new.whole
+    return old.share is None or min(new.share or 0.0, LARGE) >= min(old.share, LARGE)
+
+
 def pick(planned: Path, stills: list[Path], placed: list[Path], score: dict[Path, float], strong: Any,
          verdict: Any, taken: bool = False) -> tuple[Path, str] | None:
     """(photo, why) to open on instead of `planned`, or None: it stands. `score`: how wide a view each photo's record
     names, those that name one only. `strong(photo)`: it may open at all (scene_planner.strong_shot). `placed`: the
     plan's photos. `taken`: `planned` is pinned on a later beat.
-    A planned photo that opens well gives way only to a wider view that shows its subject larger; one that nobody
-    could look at stands. A map or a scanned sheet comes last, and never in place of a photograph."""
+    A planned photo that opens well gives way only to a wider view that shows its subject as large (_better); one that
+    nobody could look at stands. A map or a scanned sheet comes last, and never in place of a photograph."""
     planned, able = Path(planned), strong(planned) and not taken
     own = verdict(planned) if able else None
     if own and own.opens is None:
@@ -171,7 +188,7 @@ def pick(planned: Path, stills: list[Path], placed: list[Path], score: dict[Path
             log.info("Opening shot: %s passed over, %s.", photo.name, said.why)
         elif said.drawn:
             sheets.append((photo, why))
-        elif fine and own and own.share is not None and (said.share or 0.0) <= own.share:
+        elif fine and own and not _better(said, own):
             log.info("Opening shot: %s passed over, %s; on the planned one %s.", photo.name, said.why, own.why)
         else:
             return photo, why

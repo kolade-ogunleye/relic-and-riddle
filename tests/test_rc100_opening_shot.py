@@ -136,6 +136,27 @@ def test_a_good_planned_photo_gives_way_only_to_one_that_shows_the_subject_large
     assert _open(stills[1], stills) == "wide.jpg"
 
 
+def _seen(share, whole=False):
+    return op.Verdict(True, "", share, False, whole)
+
+
+def test_past_a_size_both_subjects_are_large_and_the_wider_view_wins():
+    """Second look at rc100: 63% of the frame against 77% kept a close photo in front of the view of the place."""
+    assert op._better(_seen(0.63), _seen(0.77)) and op._better(_seen(0.6), _seen(1.0))
+    assert op._better(_seen(0.4), _seen(0.4)) and not op._better(_seen(0.4), _seen(0.71))
+    assert not op._better(_seen(0.59), _seen(0.6))
+
+
+def test_a_whole_subject_before_one_the_frame_cuts_is_an_option_that_is_off(monkeypatch):
+    whole, cut = _seen(0.4, True), _seen(0.71)
+    assert op.WHOLE_BEATS_CUT is False and not op._better(whole, cut)
+    monkeypatch.setattr(op, "WHOLE_BEATS_CUT", True)
+    assert op._better(whole, cut) and not op._better(cut, whole)
+    assert op._shown([0.4, 0.4, 0.6, 0.6], (0, 0, 1000, 1000), (1000, 1000)) == (pytest.approx(0.04), True)
+    share, all_of_it = op._shown([-0.0, 0.2, 1.0, 0.8], (300, 0, 700, 1000), (1000, 1000))
+    assert share == pytest.approx(0.6) and not all_of_it
+
+
 @pytest.mark.parametrize("title", ["File:Old map of the site 1705.jpg", "File:Manuscript page 12.jpg"])
 def test_a_map_or_a_scanned_sheet_comes_last_and_never_before_a_planned_photo(tmp_path, looks, title):
     stills = _pool(tmp_path, looks, [("sheet.jpg", WIDER, LARGER, BIG), ("photo.jpg", PLAIN, SMALL, BIG),

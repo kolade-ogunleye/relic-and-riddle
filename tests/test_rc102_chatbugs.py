@@ -527,7 +527,8 @@ def test_a_booking_a_later_one_took_the_place_of_is_over(db):
 # ------------------------------------------------------------------ 5b. a batch and the pause
 def test_a_batch_is_not_started_in_a_pause_and_says_what_works(db):
     begun = []
-    handle = control.make_command_handler(db, lambda: None, lambda *a: "", produce_batch=lambda n: begun.append(n) or "Started.")
+    handle = control.make_command_handler(db, lambda: None, lambda *a: "", produce_batch=lambda n: (
+        begun.append(n) or "Started."))
     db.set_setting(control.PAUSED_KEY, "true")
     text, rows = handle("produce", "2")
     assert not begun and "nothing was started" in text and "/render" in text and codes(rows)[0] == "cresume:"

@@ -338,7 +338,8 @@ def test_every_kind_that_needs_you_was_looked_at():
     yours = {"slide-fix:",   # look at the corrected slides and use them, keep the old ones, or cancel: each closes it
              "unconfirmed:", "unsafe:", "taps-interrupted", "policy:action", "short-",   # only your answer settles it
              "posted:", "approved:", "carousel-feed-day:", "went-out:", "fb-dry:", "fb-finishing:", "credits-page:",
-             "sent-not-done:", "facts-again:", "ledger-error:", "earlier:"}                               # or it says what happened
+             "sent-not-done:",
+             "facts-again:", "ledger-error:", "earlier:"}                               # or it says what happened
     loud = {k.key for k in message_table.TABLE if k.where in (message_table.RINGS, message_table.AS_TODAY)}
     assert loud - overtaken - itself - yours == set()
     assert not overtaken & itself and not overtaken & yours

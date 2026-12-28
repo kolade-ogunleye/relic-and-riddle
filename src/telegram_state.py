@@ -346,6 +346,9 @@ class ReviewDelivery:
             raise ValueError("The review cover does not belong to this run.")
         assets = {}
         run_id = run["run_id"]
+        if (db.get_approval(run_id) or {}).get("decision") == "pending":   # rc102: an edit that a stop cut short
+            from .carousel_lazy import words_as_kept
+            words_as_kept(master.parent, run.get("script_payload") or {})
         fingerprint = review_fingerprint(db, run_id, assets=assets, run=run)
         if video.resolve() == proxy and master != proxy and not proxy_matches(master, proxy, assets):
             raise ValueError("The review video was not made from this master. Rebuild it and open the review again.")

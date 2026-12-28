@@ -24,6 +24,11 @@ of them expired unposted (review 2026-11-05, QF-81). Now:
   A held drawing is never installed: its slides stay in STAGE beside the record that says why, for the preview and
   the hold alert, until "Redraw" (`discard`) or a new make of the run clears them.
 
+rc102: a slide's words can be changed (src/slide_words.py). A drawing carries the digest of the words it shows
+("fields") and is never used for others, whatever else stays the same; one whose words changed while it was drawn is
+thrown away. The words of a correction made after the approval (src/slide_fix.py) have a plan and a drawing of their own
+in `home`, a folder of the run named CORRECTED + a number: the approved plan, which the review binds, is not touched.
+
 The slides' words are the run's checked carousel cards (script_payload["carousel_slides"]); the caption is still held
 to the review card's (publishable.carousel_post_base). Facebook's grid copy is drawn as before: whether Facebook gets
 a gallery at all is the operator's decision once twelve real carousels are measured (rulings 2026-11-10, Q4).
@@ -45,6 +50,7 @@ PLAN = "carousel_plan.json"
 STAGE = "carousel_draw"
 RECORD = "draw.json"
 SHEET = "preview_sheet.jpg"
+CORRECTED = "carousel_fix_"   # + a number: the folder of a correction's plan and drawing, in the run's (rc102)
 COPIES = ("carousel", "carousel_fb")
 MIN_STILLS = 1   # the fewest photos of the topic a deck is drawn from (the photo match cycles what it has)
 SLIDES = "carousel_slide_*.jpg"
@@ -75,7 +81,8 @@ class CarouselHeld(RuntimeError):
 def run_folder(slide: Path | str) -> Path:
     """The run's folder a slide belongs to: above its copy's folder, and above STAGE for a staged one."""
     folder = Path(slide).parent.parent
-    return folder.parent if folder.name == STAGE else folder
+    folder = folder.parent if folder.name == STAGE else folder
+    return folder.parent if folder.name.startswith(CORRECTED) else folder
 
 
 def planned(run_dir: Path | str) -> bool:
@@ -152,8 +159,37 @@ def seal_words(run_dir: Path | str, payload: dict[str, Any]) -> None:
     run_dir = Path(run_dir)
     record, _ = _read_plan(run_dir)
     discard(run_dir)
-    record["fields_sha256"] = _fields(payload)
-    (run_dir / PLAN).write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
+    _new_words(run_dir, record, payload)
+
+
+def _new_words(home: Path, record: dict[str, Any], payload: dict[str, Any]) -> None:
+    """The plan for these words, written whole or not at all (a stop half-way would leave a plan nothing can read)."""
+    from .atomic_files import write_json
+    write_json(home / PLAN, {**record, "fields_sha256": _fields(payload), "words_at": datetime.now(UTC).isoformat()})
+
+
+def words_as_kept(run_dir: Path | str, payload: dict[str, Any]) -> bool:
+    """rc102: brings the plan of a review that waits to the words the database holds: an edit is saved there first, and
+    a stop before the plan was written left one that nothing could be drawn from. True when it had to."""
+    run_dir = Path(run_dir)
+    if not planned(run_dir) or not payload.get("carousel_slides"):
+        return False
+    try:
+        record, _ = _read_plan(run_dir)
+    except CarouselHeld:
+        return False   # its slot says what is wrong with it
+    if "fields_sha256" not in record or record["fields_sha256"] == _fields(payload):
+        return False
+    seal_words(run_dir, payload)
+    return True
+
+
+def open_home(run_dir: Path | str, home: Path, payload: dict[str, Any]) -> None:
+    """The folder of a correction: the approved plan's photos and posters, for the corrected words."""
+    record, _ = _read_plan(Path(run_dir))
+    discard(home)
+    home.mkdir(parents=True, exist_ok=True)
+    _new_words(home, record, payload)
 
 
 def seal_posters(run_dir: Path | str) -> dict[str, Any] | None:
@@ -231,10 +267,10 @@ def no_real_photo(run_dir: Path | str) -> str | None:
     return plan_problem(run_dir) if record.get("ai_left_out") else None
 
 
-def _checked_stills(run_dir: Path, payload: dict[str, Any]) -> list[Path]:
+def _checked_stills(run_dir: Path, payload: dict[str, Any], home: Path | None = None) -> list[Path]:
     """The plan's photos, after checking that nothing it recorded changed; raises CarouselHeld otherwise."""
     from .ai_label import is_ai_picture
-    record, entries = _read_plan(run_dir)
+    record, entries = _read_plan(home or run_dir)
     no_deck = _no_deck(entries, record.get("ai_left_out") or [])
     if no_deck:
         raise CarouselHeld(no_deck)
@@ -259,12 +295,12 @@ def _code_digest(root: Path) -> dict[str, str]:
     return {str(p.name): _sha256(p) for p in files if p.is_file()}
 
 
-def digest(run_dir: Path | str, payload: dict[str, Any]) -> str:
+def digest(run_dir: Path | str, payload: dict[str, Any], home: Path | None = None) -> str:
     """What a drawing is bound to: the plan (photos, posters, fields), the photos and posters as they are now, the
     script fields and the drawing code and fonts. A changed one of them means a new drawing."""
     run_dir = Path(run_dir)
     root = Path(__file__).resolve().parent.parent
-    parts = {"plan": _sha256(run_dir / PLAN), "fields": _fields(payload), "posters": _posters(run_dir),
+    parts = {"plan": _sha256((home or run_dir) / PLAN), "fields": _fields(payload), "posters": _posters(run_dir),
              "code": _code_digest(root)}
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -355,25 +391,37 @@ def _intact(stage: Path, record: dict[str, Any]) -> bool:
     return bool(record.get("slides"))
 
 
-def ready(run_dir: Path | str, payload: dict[str, Any]) -> bool:
+def _shows(home: Path, kept: dict[str, Any], payload: dict[str, Any]) -> bool:
+    """Whether a kept drawing shows these words. One made before rc102 does not say which it shows; it does while its
+    plan was never given others."""
+    if "fields" in kept:
+        return bool(kept["fields"] == _fields(payload))
+    try:
+        return "words_at" not in _read_plan(home)[0]
+    except CarouselHeld:
+        return False
+
+
+def ready(run_dir: Path | str, payload: dict[str, Any], home: Path | None = None) -> bool:
     """Whether an approved run's slot would reuse the drawing in STAGE (`draw` with approved=True), so that no model is
     asked for it."""
-    kept = load(run_dir)
-    return bool(kept and kept.get("cacheable") and _intact(Path(run_dir) / STAGE, kept)
-                and (not kept.get("held") or kept.get("digest") == digest(run_dir, payload)))
+    at = Path(home or run_dir)
+    kept = load(at)
+    return bool(kept and kept.get("cacheable") and _shows(at, kept, payload) and _intact(at / STAGE, kept)
+                and (not kept.get("held") or kept.get("digest") == digest(run_dir, payload, home)))
 
 
-def held_as_drawn(run_dir: Path | str, payload: dict[str, Any]) -> bool:
+def held_as_drawn(run_dir: Path | str, payload: dict[str, Any], home: Path | None = None) -> bool:
     """Whether the deck was drawn from what it would be drawn from now, and held for how it came out (what its audit
     found, a text that cannot be set whole). A drawing that failed on the way (a full disk, a crash) is none: it is drawn
     again as if it had never been."""
-    kept = load(run_dir)
+    kept = load(home or run_dir)
     return bool(kept and kept.get("held") and (kept.get("cacheable") or kept.get("layout_hold"))
-                and kept.get("digest") == digest(run_dir, payload))
+                and kept.get("digest") == digest(run_dir, payload, home))
 
 
 def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, reuse: bool = True,
-         in_use: Any = None, approved: bool = False) -> dict[str, Any]:
+         in_use: Any = None, approved: bool = False, home: Path | None = None) -> dict[str, Any]:
     """Both copies drawn into STAGE and audited (module docstring), or the drawing kept there for the same digest
     (`reuse`). Returns its record: "held" (the reason, "" when it may post), "issues", "held_by", "notes" (look,
     collage, glyphs, facebook_copy), "alts" per copy, "slides" and "photos" (the photos the slides use, with their
@@ -389,14 +437,15 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     from .photo_fitness import loads_cleared
     from .typography import LayoutError
     run_dir = Path(run_dir)
-    stage = run_dir / STAGE
-    kept_mark = load(run_dir) if reuse else None
+    at = Path(home or run_dir)
+    stage = at / STAGE
+    kept_mark = load(at) if reuse else None
     if kept_mark and kept_mark.pop("review", None) is not None and _intact(stage, kept_mark):
         _write(stage, kept_mark)   # a dry run's review drawing reused by any later caller is no longer marked
     record: dict[str, Any] = {"version": 1, "drawn_at": datetime.now(UTC).isoformat(), "held": "", "cacheable": True,
                               "issues": [], "held_by": [], "notes": {}, "slides": {}, "photos": [], "alts": {}}
     try:
-        stills = _checked_stills(run_dir, payload)
+        stills = _checked_stills(run_dir, payload, home)
     except CarouselHeld as e:
         return {**record, "held": str(e), "cacheable": False}
     taken = {}
@@ -408,13 +457,14 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
         if len(stills) < MIN_STILLS:
             return {**record, "held": "every photo it could use was shown by another post ("
                     + "; ".join(record["notes"]["in_use"][:2]) + ")", "cacheable": False}
-    record["digest"] = digest(run_dir, payload)
-    kept = load(run_dir) if reuse else None
-    same = kept and (kept.get("digest") == record["digest"] or (approved and not kept.get("held")))
+    record["digest"], record["fields"] = digest(run_dir, payload, home), _fields(payload)
+    kept = load(at) if reuse else None
+    same = kept and _shows(at, kept, payload) and (
+        kept.get("digest") == record["digest"] or (approved and not kept.get("held")))
     if kept and same and kept.get("cacheable") and _intact(stage, kept) and not (
             taken and any(str(ph.get("path")) in taken for ph in kept.get("photos") or [])):
         return kept
-    discard(run_dir)
+    discard(at)
     stage.mkdir(parents=True)
     graphics = _shown_posters(run_dir)   # the run's posters (default: <output>/graphics), never a withdrawn one
     ledger = run_dir / LEDGER_NAME
@@ -473,6 +523,11 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
         _sheet(stage)
     except OSError as e:
         log.warning("Carousel preview sheet not made (%s).", e)
+    try:   # rc102: an edit saved meanwhile: these slides show words that are gone
+        _checked_stills(run_dir, payload, home)
+    except CarouselHeld as e:
+        discard(at)
+        return {**record, "held": str(e), "cacheable": False, "slides": {}, "transient": True}
     return _write(stage, record)
 
 
@@ -507,11 +562,11 @@ def review_line(run_dir: Path | str) -> str | None:
     return line
 
 
-def install(run_dir: Path | str, record: dict[str, Any]) -> list[str]:
+def install(run_dir: Path | str, record: dict[str, Any], home: Path | None = None) -> list[str]:
     """Copies an unheld drawing's two copies from STAGE into carousel/ and carousel_fb/ (each copy's records with
     it), checking every slide's SHA-256 against the record; returns the Instagram slides there."""
     run_dir = Path(run_dir)
-    stage = run_dir / STAGE
+    stage = Path(home or run_dir) / STAGE
     if record.get("held") or not _intact(stage, record):
         raise CarouselHeld(record.get("held") or "its drawing changed after it was checked", record)
     _clear_copies(run_dir)
@@ -533,13 +588,15 @@ def install(run_dir: Path | str, record: dict[str, Any]) -> list[str]:
     return drawn(run_dir)
 
 
-def render(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, in_use: Any = None) -> list[str]:
+def render(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, in_use: Any = None,
+           home: Path | None = None) -> list[str]:
     """The carousel for the slot it has taken: the drawing (reused when previewed and nothing changed), installed
     when nothing holds it; raises CarouselHeld (with the record) otherwise. `in_use`: as `draw`'s."""
-    record = draw(run_dir, payload, generator, auditor, in_use=in_use, approved=True)   # a slot is an approved run's
+    record = draw(run_dir, payload, generator, auditor, in_use=in_use, approved=True,   # a slot is an approved run's
+                  home=home)
     if record.get("held"):
         raise CarouselHeld(record["held"], record)
-    return install(run_dir, record)
+    return install(run_dir, record, home)
 
 
 def summary(record: dict[str, Any], limit: int = 900) -> str:

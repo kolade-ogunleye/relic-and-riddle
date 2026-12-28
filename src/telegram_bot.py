@@ -42,6 +42,7 @@ from .asset_names import GIVEN_BACK
 from .operator_jobs import NotNow, failure_words, final_refusal, refusal_of
 from .operator_jobs import said as job_said
 from .ops import SecretMasker
+from .slide_words import LABELS as EDIT_LABELS
 from .story_retired import about_story
 
 log = logging.getLogger(__name__)
@@ -1982,7 +1983,7 @@ class TelegramApprovalBot:
         if hasattr(self.db, "set_setting"):
             self.db.set_setting("awaiting_reply", json.dumps(list(value)) if value else "")
 
-    _EDIT_START = re.compile(r"^\s*(?:title|first comment|carousel caption|caption)[ \t]*:", re.IGNORECASE)
+    _EDIT_START = re.compile(rf"^\s*(?:{EDIT_LABELS})[ \t]*:", re.IGNORECASE)
     _EDIT_MARKER = re.compile(r"\[edit run ([0-9]+(?:@[0-9]+)?)\]")
 
     def _open_edit_for(self, text: str, user: str, reply: dict | None) -> Optional[str]:

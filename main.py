@@ -2264,8 +2264,11 @@ class PipelineCoordinator:
         said = "That run is no longer waiting for review"
         if run and run.get("status") == "published":
             return said + ": it has been posted, so its text stays as it is."
-        if run and self.db.list_scheduled_posts(("pending", "waiting", "blocked", "posting", "unknown"), run_id=run_id):
-            return said + ": it is approved and booked to post, so its text stays as it is."
+        posts = self.db.list_scheduled_posts(("pending", "waiting", "blocked", "posting", "unknown"), run_id=run_id)
+        if run and posts:
+            slides = any(p["kind"] == "carousel" and p["status"] == "waiting" for p in posts)
+            return said + ": it is approved and booked to post, so its text stays as it is." + (
+                " Its carousel's slides can still be corrected on its page on Posting." if slides else "")
         if approval.get("decision") == "approved":
             return said + ": it is approved. If the review still offers Undo approval, tap it, then edit the text."
         return said + "."
@@ -2274,7 +2277,8 @@ class PipelineCoordinator:
         """✏️ Edit text on a review card: the new wording is fact-checked like the rest of the public copy;
         if it passes, the payload, metadata and release report are updated and a fresh card replaces the old
         one. Credit lines the caption must carry (music, CC BY images) are kept by the release gate check.
-        `field` is one field name (with `text`) or {field: text} for several, checked and re-sent together."""
+        `field` is one field name (with `text`) or {field: text} for several, checked and re-sent together. A slide's
+        words are fields too (src/slide_words.py): the carousel is then drawn again beside the review."""
         changes = dict(field) if isinstance(field, dict) else {field: text}
         typed = dict(changes)
         run = self.db.get_run(run_id)
@@ -2284,22 +2288,19 @@ class PipelineCoordinator:
         if expected_revision is not None and appr.get("revision") != expected_revision:
             from src.review_panel import CHANGED_REVIEW
             return CHANGED_REVIEW
-        changes = {f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()}
+        from src import carousel_lazy, slide_words
+        changes = {f: v.strip() for f, v in changes.items()
+                   if (f in self.EDITABLE_FIELDS or slide_words.is_slide(f)) and (v or "").strip()}
         if not changes:
             return "Nothing to change."
         import copy
         approved = copy.deepcopy(run["script_payload"])   # the copy as its review checked it (rc87: edit scope)
         payload = dict(run["script_payload"])
-        old = {f: payload.get(f, "") for f in changes}
-        from src import publishable
-        from src.credits import keep_attribution, keep_hashtags, without_short_lines
-        from src.platform_copy import without_lone_emoji
-        shortened = bool(publishable.shown_record(self.db, run_id).get(publishable.SHORT_COPY))
-        for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
-            if f in changes:
-                if shortened:   # rc91: a short caption's one credit line is the pipeline's own
-                    changes[f] = without_short_lines(changes[f])
-                changes[f] = without_lone_emoji(keep_attribution(old[f], keep_hashtags(old[f], changes[f])))
+        if why := slide_words.no_such_slide(payload, changes):
+            return why
+        run_dir = Path(run["master_video_path"]).parent
+        old = {f: slide_words.value(payload, f) for f in changes}
+        changes = self._kept_lines(run_id, payload, changes)
         # The edit card's template carries every field: what comes back unchanged is not an edit.
         def same(a, b):  # spacing and blank lines are not edits
             return " ".join((a or "").split()) == " ".join((b or "").split())
@@ -2312,13 +2313,25 @@ class PipelineCoordinator:
                 return f"❌ Not changed: the new {f.replace('_', ' ')} cannot be used: {html.escape(why)}."
         if len(changes.get("title", "")) > 60:
             return f"Titles are at most 60 characters (this one is {len(changes['title'])})."
+        slides = any(slide_words.is_slide(f) for f in changes)
+        if slides and not carousel_lazy.planned(run_dir) and carousel_lazy.drawn(run_dir):
+            return ("❌ Not changed: an older version of the bot drew these slides, so their words cannot be changed. "
+                    "Make a new version instead.")
+        if why := slide_words.does_not_fit(payload, changes):
+            return why
         if self.db.get_active_progress() is not None:
             # The fact checkers take one call at a time (the free tier stays serial): with the run slot free while a
             # review is open (b1209 L3), the next episode may be using them now; refused and said, as _recheck_facts
             # holds a booking while a run is active (review F1)
             return EDIT_WAITS_FOR_RUN
         old = {f: old[f] for f in changes}
-        payload.update(changes)
+        payload = slide_words.put(payload, changes)
+        if slides:   # what was said of the slides as they were
+            for note in ("slide_fit_note", "carousel_review_note"):
+                payload.pop(note, None)
+            if payload.get("rehearsal_note"):
+                payload["rehearsal_note"] = "\n".join(ln for ln in str(payload["rehearsal_note"]).splitlines()
+                                                      if not ln.startswith("🎭 The carousel "))
         # Credit lines written before QF-42 are rewritten with any edit (caption, description, carousel caption, first
         # comment), so a run the gate's credit_lines check holds for an old line can be fixed here.
         from src.credits import rewrite_payload_credits
@@ -2332,41 +2345,18 @@ class PipelineCoordinator:
                 add_provenance_attributions(payload, ledger, lookup=short_link_lookup())
             except (OSError, ValueError, TypeError, AttributeError) as e:   # the release gate says what is missing
                 log.warning("Credits not rewritten from the ledger after the edit: %s", e)
-        run_dir = Path(run["master_video_path"]).parent
-        labels = [f.replace("_", " ") for f in changes]  # "title, carousel caption and caption"
-        names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
-        topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
-        from src.llm import ProviderUnavailable
-        from src.trace_check import FactCheckRefused
-        try:
-            self._verify_final_copy(payload, topic, approved=approved)
-        except FactCheckRefused as e:
-            # every refused claim said, and kept with the run for this review (rc87)
-            try:   # a reason names a fact in its words, never by its id
-                facts = json.loads(fact_sheet_path(topic["id"]).read_text(encoding="utf-8")).get("facts")
-            except (OSError, ValueError, AttributeError):
-                facts = None
-            found = edit_refusal.claims(e.findings, facts)
-            log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
-            if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
-                return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "
-                        f"Try again later.\n<i>{html.escape(edit_refusal.clip(str(e), 300))}</i>")
-            edit_refusal.save(run_dir, appr.get("revision"), labels, found, str(e))
-            return edit_refusal.reply(names, found)
-        except ValueError as e:
-            return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
-        except ProviderUnavailable as e:
-            # rc86 fix round 2, F1: an outage's own message carries each tier's error (the SDK's or the server's
-            # text), which is for the log; what was unavailable is said in this program's words. A checker's own
-            # sentence (its budget, its credit, no key, no independent model) leaves as the Refusal it is
-            log.warning("The edit of %s was not fact-checked: %s", run_id, e)
-            return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
-                    "Try again later.")
+        names = slide_words.named(changes)
+        if refused := self._edit_refused(run_id, payload, approved, changes):
+            return refused
         checkpoint()   # Cancel job, asked before anything is put in place, changes nothing
         if not self.db.commit_review_copy(run_id, appr.get("revision", 0), payload):
             return EDIT_OVERTAKEN   # decided or edited during the check
         from src import operator_copy
         operator_copy.edited(self.db, run_id, changes)   # a new version that keeps the script keeps them too
+        if slides and carousel_lazy.planned(run_dir):
+            # rc102: the plan, which the new card binds, names the new words, and the old drawing goes. A stop right
+            # here is mended before the card goes out (telegram_state.ReviewDelivery.capture)
+            carousel_lazy.seal_words(run_dir, payload)
         from src.atomic_files import write_json
         write_json(run_dir / "script_metadata.json", payload)
         from src.release import ReleaseReportLocked, locked_report, write_release_report
@@ -2388,11 +2378,90 @@ class PipelineCoordinator:
             threading.Thread(target=send_prepared_review, args=(self.telegram_bot, self.db, run, cover, payload),
                              name="review-video", daemon=True).start()
             where = "its video is being prepared, then the review shows the new text"
+        if slides and carousel_lazy.planned(run_dir):
+            threading.Thread(target=self._redraw_edited, args=(run_id,), name="slides-edited", daemon=True).start()
+            where += ". The slides are drawn again, in about 8 minutes: 🖼 Preview carousel shows them"
         for f in changes:
             log.info("Edited %s of %s: %r -> %r", f, run_id, old[f][:60], changes[f][:60])
         open_checks = [c["name"] for c in report.get("checks", []) if c.get("status") != "pass"]
         return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
+
+    def _kept_lines(self, run_id: str, payload: dict[str, Any], changes: dict[str, str]) -> dict[str, str]:
+        """The new texts with what the pipeline keeps in a caption: its hashtags (unless they are replaced) and its
+        credit lines."""
+        from src import publishable
+        from src.credits import keep_attribution, keep_hashtags, without_short_lines
+        from src.platform_copy import without_lone_emoji
+        shortened = bool(publishable.shown_record(self.db, run_id).get(publishable.SHORT_COPY))
+        out = dict(changes)
+        for f in ("caption", "carousel_caption"):
+            if f in out:
+                was = payload.get(f) or ""
+                if shortened:   # rc91: a short caption's one credit line is the pipeline's own
+                    out[f] = without_short_lines(out[f])
+                out[f] = without_lone_emoji(keep_attribution(was, keep_hashtags(was, out[f])))
+        return out
+
+    def _edit_refused(self, run_id: str, payload: dict[str, Any], approved: dict[str, Any],
+                      changes: dict[str, str]) -> str:
+        """Why the fact check does not pass `payload`, the text of `approved` with these fields changed (HTML), or "":
+        it passed, and its record is in the payload."""
+        from src import edit_refusal, slide_words
+        run = self.db.get_run(run_id) or {}
+        revision = (self.db.get_approval(run_id) or {}).get("revision")
+        labels, names = [f.replace("_", " ") for f in changes], slide_words.named(changes)
+        topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
+        from src.llm import ProviderUnavailable
+        from src.trace_check import FactCheckRefused
+        try:
+            self._verify_final_copy(payload, topic, approved=approved)
+        except FactCheckRefused as e:
+            # every refused claim said, and kept with the run for this review (rc87)
+            try:   # a reason names a fact in its words, never by its id
+                facts = json.loads(fact_sheet_path(topic["id"]).read_text(encoding="utf-8")).get("facts")
+            except (OSError, ValueError, AttributeError):
+                facts = None
+            found = edit_refusal.claims(e.findings, facts)
+            log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
+            if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
+                return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "
+                        f"Try again later.\n<i>{html.escape(edit_refusal.clip(str(e), 300))}</i>")
+            edit_refusal.save(Path(run["master_video_path"]).parent, revision, labels, found, str(e))
+            return edit_refusal.reply(names, found)
+        except ValueError as e:
+            return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
+        except ProviderUnavailable as e:
+            # rc86 fix round 2, F1: an outage's own message carries each tier's error (the SDK's or the server's
+            # text), which is for the log; what was unavailable is said in this program's words. A checker's own
+            # sentence (its budget, its credit, no key, no independent model) leaves as the Refusal it is
+            log.warning("The edit of %s was not fact-checked: %s", run_id, e)
+            return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
+                    "Try again later.")
+        return ""
+
+    def _redraw_edited(self, run_id: str) -> None:
+        """The carousel of a review whose slides were edited, drawn again beside it (rc102), so that Preview carousel
+        shows it and its slot posts it. A drawing its checks hold is said; one that was not made is made at the
+        preview or at the slot, as any other."""
+        from src import carousel_lazy
+        from src.publication_lock import publication_lock
+        try:
+            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+                run = self.db.get_run(run_id) or {}   # its words now: they may have been edited again meanwhile
+                if (self.db.get_approval(run_id) or {}).get("decision") not in ("pending", "approved"):
+                    return
+                with stage_context("media"):
+                    record = carousel_lazy.draw(Path(run["master_video_path"]).parent, run["script_payload"],
+                                                self.multiformat_gen, QualityAuditor(),
+                                                in_use=self._photo_in_use(run_id))
+        except Exception as e:  # noqa: BLE001 - the edit stands; Preview carousel draws it
+            log.warning("The edited carousel of %s was not drawn: %s", run_id, e)
+            return
+        if record.get("held"):
+            _notice(self, f"🖼 <b>{html.escape(self.db.run_name(run_id))}: its new slides would not post</b>\n\n"
+                          f"{html.escape(clip_words(str(record['held']), 400))}\n\nThe video is not affected.",
+                    section="info", key=f"slides-edited:{run_id}", run=run_id, replace=True)
 
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True,
                          on_decided: Callable[[str], Any] | None = None) -> Dict[str, Any]:

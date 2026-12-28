@@ -26,7 +26,7 @@ from .credits import (CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, Poo
                       StalePhotoSelection, available_photo_drops, drop_images, keep_images, load_credits,
                       undo_photo_drop)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config, home_page, review_order, today, topic_intake
+from . import anniversaries, config, home_page, review_order, slide_words, today, topic_intake
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -63,6 +63,8 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
         return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
     fields = [(label, own(payload.get(key)) if "caption" in key else (payload.get(key) or "").strip())
               for label, key in EDIT_LABELS]
+    slides = slide_words.fields(payload)   # rc102
+    fields += slides
     template = "\n\n".join(f"{label}: {value}" for label, value in fields if value)  # a blank line between fields
     marker = f"[edit run {run_key}]\n" if "@" in run_key else ""
     paste = ("Paste it within 30 minutes with its [edit run] line." if marker
@@ -4311,16 +4313,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # sent back from an earlier release's card: never a caption's words
             if story_retired.EDIT_LINE.search(text):
                 return story_retired.EDIT_REFUSED
-            fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
-                      "caption": "caption"}
             # Several fields in one reply ("title: X; first comment: Y", or one per line): a reply that did
             # this set the title to the whole text (dev, 2026-10-23).
             # After a label's colon, only spaces on the same line: "title:" left blank above "first comment: …"
             # made the title the whole next line (blank fields are ignored instead).
-            parts = re.split(r"(?:^|\n|;\s*)[ \t]*(title|first comment|carousel caption|caption)[ \t]*:[ \t]*",
-                             text.strip(), flags=re.IGNORECASE)
-            changes = {fields[label.lower()]: value.strip().rstrip(";").strip()
-                       for label, value in zip(parts[1::2], parts[2::2]) if value.strip()}
+            changes = slide_words.typed(text)
             if not changes and text.strip():
                 changes = {"caption": text.strip()}  # no label: the whole reply is the caption, as before
             action = (run_actions or {}).get("edit")

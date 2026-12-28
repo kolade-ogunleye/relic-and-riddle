@@ -154,13 +154,15 @@ def held_facts() -> list[tuple[re.Pattern[str], list[re.Pattern[str]]]]:
 
 
 def sheet_of(topic_id: str) -> dict[str, Any]:
-    from . import fact_sheet
-    sheet, held = fact_sheet.used_sheet(topic_id) or {}, held_facts()
+    """The topic's facts as the daily posts tell them: corrected where data/feed_facts.json says so, without the wrong
+    ones. Every reader of a text post's or photo card's sheet asks here."""
+    from . import fact_sheet, feed_facts
+    held, sheet = held_facts(), feed_facts.over(topic_id, fact_sheet.used_sheet(topic_id) or {})
 
     def wrong(fact: dict[str, Any]) -> bool:
         said = str(fact.get("statement") or "")
         return any(about.search(f"{topic_id} {said}") and any(x.search(said) for x in says) for about, says in held)
-    return {**sheet, "facts": [f for f in sheet.get("facts") or [] if not wrong(f)]} if sheet else sheet
+    return {**sheet, "facts": [f for f in sheet.get("facts") or [] if not wrong(f)]}
 
 
 # Words of deaths, remains, war, illness, captivity and living faith: wider than topic_policy's (which hold a topic

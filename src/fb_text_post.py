@@ -1997,10 +1997,10 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
     body = body_of(new_body.strip())
     sel = _selection(d)
     run = db.get_run(post["run_id"]) or {}
-    from . import fact_sheet
+    from .fb_text_supply import sheet_of
     # a date's sheet is its own facts, an episode's its on-subject ones (L2)
     sheet = {"topic_id": d["topic_id"], "facts": d["facts"], "sources": []} if sel.entry else (
-        fact_sheet.used_sheet(d.get("topic_id") or "") or {})
+        sheet_of(d.get("topic_id") or ""))
     text = full_text(body, d.get("sources") or sel.sources(sheet))
     problems = copy_problems(body, None, sel, sheet, run.get("script_payload") or {}) or \
         posted_text_problems(text) or ledger_problems(db, sel, text, f"fbtext:{post['id']}")

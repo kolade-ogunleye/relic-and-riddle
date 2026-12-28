@@ -1,0 +1,483 @@
+{
+ "checked": "2026-12-28",
+ "entries": [
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "Although imported steel was forged into swords within Damascus, there is no evidence of local crucible steel smelting in the city.",
+   "use": true,
+   "statement": "There is no evidence that crucible steel was made in Damascus. An early writer said that swords had once been made in the city, but not in his day.",
+   "sources": [
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_a/backbone/ra_4_1.html",
+     "publisher": "University of Kiel",
+     "tier": 1,
+     "why": "a university's course in materials science",
+     "passage": "presently no evidence at all that crucible steel has been made in Damascus"
+    },
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_b/articles/2017_alter_stephan_truth_damascus_steel.pdf",
+     "publisher": "Stephan Alter",
+     "tier": 2,
+     "why": "a named expert's own paper; the university only hosts it",
+     "passage": "swords were once made in Damascus in old times, but not in his day"
+    }
+   ]
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "Islamic scholar al-Biruni documented that crucible steel swords were crafted by a smith named Damasqui.",
+   "use": false,
+   "why": "no page that carries it could be read: al-Biruni's text is not open"
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "Metallurgical analysis determined that finer pearlite spacing refined the microstructure of Damascus steel, boosting its mechanical strength.",
+   "use": false,
+   "why": "it rests on tests of one sword that could not be read; even its page says only \"likely\""
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "One proposed origin for the name derives from 'damas', the Arabic root word for watered, referencing the steel's characteristic flowing surface pattern.",
+   "use": true,
+   "statement": "There is no clear evidence where the name Damascus steel comes from. It may come from an Arabic word for water.",
+   "sources": [
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_b/articles/2017_alter_stephan_truth_damascus_steel.pdf",
+     "publisher": "Stephan Alter",
+     "tier": 2,
+     "why": "a named expert's own paper; the university only hosts it",
+     "passage": "there is no clear evidence of the origin of the term Damascus steel"
+    },
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_a/backbone/ra_4_1.html",
+     "publisher": "University of Kiel",
+     "tier": 1,
+     "why": "a university's course in materials science",
+     "passage": "or from the Arabic word damas = water"
+    }
+   ]
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "Surviving patterned crucible steel blades were frequently tempered to retain a bend after being flexed past their elastic limit.",
+   "use": false,
+   "why": "no source was found, and the tests known show blades that broke rather than bent"
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "The crucible steel-making techniques used to produce the material were originally developed in India and Sri Lanka.",
+   "use": true,
+   "statement": "For a long time the only early places known for crucible steel were in Sri Lanka and South India. Then a workshop was found at the ancient city of Merv in Turkmenistan.",
+   "sources": [
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_a/backbone/ra_4_1.html",
+     "publisher": "University of Kiel",
+     "tier": 1,
+     "why": "a university's course in materials science",
+     "passage": "known early places for crucible steel were in Sri Lanka and South India"
+    },
+    {
+     "url": "https://americansocietyofarmscollectors.org/wp-content/uploads/2022/04/2000-B82-Damascus-Steel-and-Crucible-Steel-in-Cen.pdf",
+     "publisher": "American Society of Arms Collectors",
+     "tier": 2,
+     "why": "a named expert, Ann Feuerbach, in a specialist society's bulletin",
+     "passage": "discovery of a crucible steel workshop at the ancient city of Merv in Turkmenistan"
+    }
+   ]
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "The legend that Damascus blades were quenched by thrusting them six times into the body of an enslaved person originated as a prank article published in the Chicago Tribune on November 4, 1894.",
+   "use": true,
+   "statement": "The tale that Damascus blades were quenched in the body of an enslaved person has been traced to the Chicago Tribune of November 4, 1894. The professor it names, von Eulenspiegel, has the name of a legendary German prankster.",
+   "sources": [
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_8/advanced/t8_4_1.html",
+     "publisher": "University of Kiel",
+     "tier": 1,
+     "why": "a university's course in materials science",
+     "passage": "the English version of the tale: Source: Cicago Tribune from Nov. 4, 1894"
+    },
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_b/articles/2017_alter_stephan_truth_damascus_steel.pdf",
+     "publisher": "Stephan Alter",
+     "tier": 2,
+     "why": "a named expert's own paper; the university only hosts it",
+     "passage": "“Eulenspiegel” is the name of the legendary prankster of medieval Germany"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "damascus_steel_nanotubes",
+   "was": "Trace elements including tungsten, nickel, and manganese worked in combination with ancient production methods to make the blades both hard and flexible.",
+   "use": true,
+   "statement": "The light and dark patterns in Damascus steel are crystals with different amounts of carbon. Elements such as manganese and vanadium gathered in certain areas of it.",
+   "sources": [
+    {
+     "url": "https://americansocietyofarmscollectors.org/wp-content/uploads/2022/04/2000-B82-Damascus-Steel-and-Crucible-Steel-in-Cen.pdf",
+     "publisher": "American Society of Arms Collectors",
+     "tier": 2,
+     "why": "a named expert, Ann Feuerbach, in a specialist society's bulletin",
+     "passage": "elements such as manganese and vanadium to concentrate in certain areas of the microstructure"
+    },
+    {
+     "url": "https://www.tf.uni-kiel.de/matwis/amat/iss/kap_b/articles/2017_alter_stephan_truth_damascus_steel.pdf",
+     "publisher": "Stephan Alter",
+     "tier": 2,
+     "why": "a named expert's own paper; the university only hosts it",
+     "passage": "crystals of different carbon content that we see as the light and dark patterns"
+    }
+   ]
+  },
+  {
+   "topic": "gol_gumbaz_whispering_gallery",
+   "was": "Construction of the mausoleum began in the early 17th century and ceased in 1656 upon Mohammad Adil Shah's death, leaving several decorative elements unfinished.",
+   "use": true,
+   "statement": "The sultan Muhammad Adil Shah seems to have died while the walls of the Gol Gumbaz, his tomb, were still being plastered.",
+   "sources": [
+    {
+     "url": "https://archive.org/download/dli.ministry.25421/ignca-534-rb_djvu.txt",
+     "publisher": "Archaeological Survey of India",
+     "tier": 1,
+     "why": "a state heritage body",
+     "passage": "he seems to have died while the plastering of the walls was in progress"
+    }
+   ]
+  },
+  {
+   "topic": "kailasa_temple_monolith",
+   "was": "A medieval Marathi legend recounts that an architect named Kokasa carved the structure from the summit down so the queen could view the completed shikhara within a week's time.",
+   "use": true,
+   "statement": "A legend says that an architect named Kokasa saved the queen from starving: the spire of the Kailasa temple was carved first.",
+   "sources": [
+    {
+     "url": "https://www.livehistoryindia.com/story/monuments/ellora-kailasa-temple",
+     "publisher": "Live History India",
+     "tier": 2,
+     "why": "a specialist magazine",
+     "passage": "an architect named Kokasa from Paithan came up with an ingenious plan"
+    },
+    {
+     "url": "https://www.sahapedia.org/index.php/riddle-called-ellora",
+     "publisher": "Sahapedia",
+     "tier": 2,
+     "why": "a specialist encyclopedia of Indian heritage",
+     "passage": "The sculptor carved the shikhara first, so saved her from death by starvation"
+    }
+   ]
+  },
+  {
+   "topic": "kailasa_temple_monolith",
+   "was": "Archaeologists determine that the massive cliff-face structure was sculpted entirely out of a single rock.",
+   "use": true,
+   "statement": "The Kailasa temple was cut out of a single living rock. It is about 200 feet long.",
+   "sources": [
+    {
+     "url": "https://www.sahapedia.org/index.php/riddle-called-ellora",
+     "publisher": "Sahapedia",
+     "tier": 2,
+     "why": "a specialist encyclopedia of Indian heritage",
+     "passage": "Hewn out of a single living rock, it is approximately 200 feet long"
+    },
+    {
+     "url": "https://www.livehistoryindia.com/story/monuments/ellora-kailasa-temple",
+     "publisher": "Live History India",
+     "tier": 2,
+     "why": "a specialist magazine",
+     "passage": "Carved from a single, gigantic rock face"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "kailasa_temple_monolith",
+   "was": "Architectural evidence demonstrates that the entire monolithic complex was planned from the outset, with no primary structure added as an afterthought.",
+   "use": true,
+   "statement": "Work on the Kailasa temple went on for decades after the reign of King Krishna. Some parts of it have been dated to later rulers.",
+   "sources": [
+    {
+     "url": "https://www.sahapedia.org/index.php/riddle-called-ellora",
+     "publisher": "Sahapedia",
+     "tier": 2,
+     "why": "a specialist encyclopedia of Indian heritage",
+     "passage": "evidence in situ indicates that the work continued for decades even after Krishna’s reign"
+    },
+    {
+     "url": "https://www.livehistoryindia.com/story/monuments/ellora-kailasa-temple",
+     "publisher": "Live History India",
+     "tier": 2,
+     "why": "a specialist magazine",
+     "passage": "Some parts of the temple complex have been dated to later rulers"
+    }
+   ]
+  },
+  {
+   "topic": "kailasa_temple_monolith",
+   "was": "The rock-cut temple merges regional engineering traditions by incorporating distinct Chalukya and Pallava artistic styles directly into the monument.",
+   "use": true,
+   "statement": "Both Chalukyan and Pallava artisans worked on the Kailasa temple. The row of elephants is credited to the Pallava artisans.",
+   "sources": [
+    {
+     "url": "https://www.livehistoryindia.com/story/monuments/ellora-kailasa-temple",
+     "publisher": "Live History India",
+     "tier": 2,
+     "why": "a specialist magazine",
+     "passage": "there were Chalukyan and Pallava artisans involved in its construction"
+    },
+    {
+     "url": "https://www.sahapedia.org/index.php/riddle-called-ellora",
+     "publisher": "Sahapedia",
+     "tier": 2,
+     "why": "a specialist encyclopedia of Indian heritage",
+     "passage": "the gajathara (row of elephants) can clearly be attributed to Pallava artisans"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "lycurgus_cup_nanotech",
+   "was": "A 1995 scholarly suggestion that the vessel was manufactured using a combination of moulding and cutting met with little acceptance.",
+   "use": true,
+   "statement": "One scholar argued that Roman cage cups were not cut: they were formed by pressing molten glass into molds.",
+   "sources": [
+    {
+     "url": "https://ajaonline.org/book-review/3809",
+     "publisher": "American Journal of Archaeology",
+     "tier": 1,
+     "why": "a peer-reviewed journal",
+     "passage": "evidence for her view that the vessels were formed by pressing molten glass into"
+    }
+   ]
+  },
+  {
+   "topic": "lycurgus_cup_nanotech",
+   "was": "An area of differing glass coloration around the torso of Lycurgus was exploited by the cutter to make the king's rage glow more intensely.",
+   "use": false,
+   "why": "the paper it rests on (Gold Bulletin 40, 2007) could not be opened on 2026-12-28; it says nothing of rage"
+  },
+  {
+   "topic": "lycurgus_cup_nanotech",
+   "was": "Corning Glass Works successfully reproduced a blank with a matching chemical composition and internal structure that replicates the cup's green-to-red dichroic effect.",
+   "use": false,
+   "why": "the paper it rests on (Gold Bulletin 40, 2007) could not be opened on 2026-12-28; no match in composition is claimed"
+  },
+  {
+   "topic": "lycurgus_cup_nanotech",
+   "was": "Unlike most Roman cage cups with geometric patterns, this vessel features sculpted mythological figures showing King Lycurgus entangled in a grapevine alongside Dionysus.",
+   "use": true,
+   "statement": "Most Roman cage cups have a geometric design. The Lycurgus Cup was cut to show the mythical king Lycurgus ensnared in a vine.",
+   "sources": [
+    {
+     "url": "https://artsandculture.google.com/story/mwWBqnUNwgBpLQ",
+     "publisher": "Google Arts & Culture",
+     "tier": 2,
+     "why": "a specialist story on the British Museum's cup, not the museum's own text",
+     "passage": "Most cage cups have a geometric design"
+    },
+    {
+     "url": "https://archaeology.org/news/2026/10/27/rare-roman-glass-re-created/",
+     "publisher": "Archaeology Magazine",
+     "tier": 2,
+     "why": "the magazine of the Archaeological Institute of America",
+     "passage": "produce an image of the mythical Thracian king Lycurgus ensnared in a vine"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "richat_structure_sahara_eye",
+   "was": "Dating of the carbonatite rocks shows they cooled between 94 and 104 million years ago, closely matching the hydrothermal event that produced the central breccia.",
+   "use": false,
+   "why": "out of date: a study of 2026 (Lithos, doi 10.1016/j.lithos.2026.108852) gives another age; it could not be opened on 2026-12-28",
+   "correction": true
+  },
+  {
+   "topic": "richat_structure_sahara_eye",
+   "was": "Fringe theories proposing the formation as Plato's lost city of Atlantis are refuted by geological reality, as the feature is an ancient, natural inland terrestrial dome rather than a sunken island.",
+   "use": true,
+   "statement": "Some people say that the Richat Structure is the lost city of Atlantis. The city has not been found there.",
+   "sources": [
+    {
+     "url": "https://www.discoverwildlife.com/environment/richat-structure",
+     "publisher": "BBC Wildlife Magazine",
+     "tier": 2,
+     "why": "a specialist magazine",
+     "passage": "What they haven't found at the site is the lost city of Atlantis"
+    },
+    {
+     "url": "https://ahotcupofjoe.net/2026/09/is-the-richat-structure-atlantis/",
+     "publisher": "Archaeology Review",
+     "tier": 2,
+     "why": "a named expert, the archaeologist Carl Feagans, on his own site",
+     "passage": "The answer to that question, of course, is no"
+    }
+   ]
+  },
+  {
+   "topic": "richat_structure_sahara_eye",
+   "was": "In October 2022, the International Union of Geological Sciences designated the formation as one of the world's first 100 official geological heritage sites.",
+   "use": true,
+   "statement": "The Richat Structure is one of the First 100 Geological Heritage Sites of the International Union of Geological Sciences.",
+   "sources": [
+    {
+     "url": "https://www.iugs.org/wp-content/uploads/2026/05/FIRST_100_PROGRAM.pdf",
+     "publisher": "International Union of Geological Sciences",
+     "tier": 1,
+     "why": "the geological heritage body of the science",
+     "passage": "Richat structure, a cretaceous Alkaline complex. Mauritania"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "richat_structure_sahara_eye",
+   "was": "Initially considered an extraterrestrial impact crater, the impact theory was disproved when suspected shock-metamorphism coesite was identified in 1969 as mislabeled barite.",
+   "use": true,
+   "statement": "The Richat Structure was once thought to be a meteorite crater. That idea has long been ruled out.",
+   "sources": [
+    {
+     "url": "https://iugs-geoheritage.org/geoheritage_sites/richat-structure-a-cretaceous-alkaline-complex/",
+     "publisher": "International Union of Geological Sciences",
+     "tier": 1,
+     "why": "the geological heritage body of the science",
+     "passage": "meteoritic impact crater, which has been disproved in favour of an intrusion theory"
+    },
+    {
+     "url": "https://archimer.ifremer.fr/doc/00937/104938/117238.pdf",
+     "publisher": "Lithos",
+     "tier": 1,
+     "why": "a peer-reviewed journal, in the archive of the institute Ifremer",
+     "passage": "hypothesis of a meteorite impact crater has long been ruled out"
+    }
+   ]
+  },
+  {
+   "topic": "richat_structure_sahara_eye",
+   "was": "Prehistoric human habitation is evidenced by exceptional accumulations of Acheulean artifacts alongside Middle Stone Age Aterian tools dating from roughly 145,000 to 29,000 years ago.",
+   "use": true,
+   "statement": "Dense accumulations of very old stone tools have been found at the Richat Structure, among them Acheulean hand axes.",
+   "sources": [
+    {
+     "url": "https://ahotcupofjoe.net/2026/09/is-the-richat-structure-atlantis/",
+     "publisher": "Archaeology Review",
+     "tier": 2,
+     "why": "a named expert, the archaeologist Carl Feagans, on his own site",
+     "passage": "dense accumulations of “developed pebbles” used for chopping along with Acheulean bifaces"
+    },
+    {
+     "url": "https://www.discoverwildlife.com/environment/richat-structure",
+     "publisher": "BBC Wildlife Magazine",
+     "tier": 2,
+     "why": "a specialist magazine",
+     "passage": "artifacts have been found at the site, including Acheulean stone tools"
+    }
+   ]
+  },
+  {
+   "topic": "voynich_manuscript",
+   "was": "Illustrations throughout the volume feature fantastical drawings depicting human figures, astrological symbols, and botanical diagrams of unidentified plants.",
+   "use": true,
+   "statement": "The Voynich manuscript has strange illustrations of plants nobody can identify, mystifying astrological charts and scenes of women bathing.",
+   "sources": [
+    {
+     "url": "https://news.yale.edu/2016/10/31/mysterious-voynich-manuscript-reborn-facsimile-edition",
+     "publisher": "Yale University",
+     "tier": 1,
+     "why": "the university that keeps the manuscript",
+     "passage": "Strange illustrations of unidentifiable plants, mystifying astrological charts, and scenes of nude women bathing"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "voynich_manuscript",
+   "was": "Protein testing in 2014 determined that the parchment was made from calfskin, while multispectral analysis proved it was not an overwritten palimpsest.",
+   "use": true,
+   "statement": "The parchment of the Voynich manuscript is calfskin. It took 14 or 15 skins.",
+   "sources": [
+    {
+     "url": "https://news.yale.edu/2016/10/31/mysterious-voynich-manuscript-reborn-facsimile-edition",
+     "publisher": "Yale University",
+     "tier": 1,
+     "why": "the university that keeps the manuscript",
+     "passage": "The manuscript required 14 to 15 calfskins, Clemens said"
+    },
+    {
+     "url": "https://www.nybooks.com/articles/2017/04/20/voynich-manuscript-secret-knowledge-or-hoax/",
+     "publisher": "The New York Review of Books",
+     "tier": 2,
+     "why": "a named historian, Eamon Duffy, in a specialist review",
+     "passage": "would have required at least fourteen or fifteen entire calfskins"
+    }
+   ]
+  },
+  {
+   "topic": "voynich_manuscript",
+   "was": "Radiocarbon dating conducted at the University of Arizona in 2009 established that the manuscript's parchment dates between 1404 and 1438.",
+   "use": true,
+   "statement": "Radiocarbon dating puts the parchment of the Voynich manuscript in the early 15th century, between 1404 and 1438.",
+   "sources": [
+    {
+     "url": "https://www.sciencedaily.com/releases/2011/02/110210153016.htm",
+     "publisher": "University of Arizona",
+     "tier": 1,
+     "why": "the university's own release, as ScienceDaily carries it",
+     "passage": "the manuscript's parchment pages date back to the early 15th century"
+    },
+    {
+     "url": "https://www.nbcnews.com/id/wbna41581204",
+     "publisher": "NBC News",
+     "tier": 3,
+     "why": "general news: it adds the years, it does not carry the fact alone",
+     "passage": "the samples were made between 1404 and 1438"
+    }
+   ],
+   "keep_evidence": true
+  },
+  {
+   "topic": "voynich_manuscript",
+   "was": "The current goatskin binding dates to the book's ownership by the Collegio Romano, while early insect damage indicates it originally had a wooden cover.",
+   "use": true,
+   "statement": "The cover of the Voynich manuscript is not the original one. Its first binding almost certainly had wooden boards.",
+   "sources": [
+    {
+     "url": "https://voynich.nu/extra/sp_descr.html",
+     "publisher": "René Zandbergen",
+     "tier": 2,
+     "why": "a named expert's own site",
+     "passage": "the original binding of the MS almost certainly had wooden boards"
+    },
+    {
+     "url": "https://www.nybooks.com/articles/2017/04/20/voynich-manuscript-secret-knowledge-or-hoax/",
+     "publisher": "The New York Review of Books",
+     "tier": 2,
+     "why": "a named historian, Eamon Duffy, in a specialist review",
+     "passage": "definitely not the original cover"
+    }
+   ]
+  },
+  {
+   "topic": "voynich_manuscript",
+   "was": "The text displays statistical frequency patterns typical of natural human language, conforming to Zipf's law where the most common word appears roughly twice as often as the second most common.",
+   "use": true,
+   "statement": "The frequency of words in the Voynich manuscript obeys Zipf's law, as in a natural language. Other features of its text do not fit one.",
+   "sources": [
+    {
+     "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0066344",
+     "publisher": "PLOS ONE",
+     "tier": 1,
+     "why": "a peer-reviewed journal",
+     "passage": "the frequency of words in the Voynich text obeys Zipf’s law"
+    },
+    {
+     "url": "https://arxiv.org/pdf/1407.6639",
+     "publisher": "Torsten Timm",
+     "tier": 2,
+     "why": "a named expert's own paper, not peer-reviewed",
+     "passage": "statistical features of the text correspond to a natural language whereas others do not"
+    }
+   ]
+  }
+ ]
+}

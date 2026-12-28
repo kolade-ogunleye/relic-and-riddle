@@ -317,7 +317,6 @@ def test_n5_the_same_refusal_in_a_row_is_one_line_with_its_count_and_latest_time
     out of Recent. The same title and reason in a row update one record; anything else between starts a new one."""
     import json
 
-    from src import probe
     from src.operator_jobs import Jobs, record_not_started
     paused = "skipped: production is paused. Send /resume to re-enable."
     first = record_not_started(db, "Daily run", paused)
@@ -329,8 +328,6 @@ def test_n5_the_same_refusal_in_a_row_is_one_line_with_its_count_and_latest_time
     assert [j["id"] for j in Jobs(db).recent()] == [first]
     screen = _jobs_screen(db)
     assert screen.count("Daily run · did not start") == 1 and "Daily run · did not start (×3)" in screen
-    (seen,) = [j for j in probe.system_evidence(db)["recent bot jobs"] if j["what"] == "Daily run"]
-    assert seen["state"] == f"did not start (3 times in a row): {paused}"
     other = record_not_started(db, "Daily run", "skipped: another run was still in progress when it was due.")
     again = record_not_started(db, "Daily run", paused)               # not in a row any more: a new line
     assert len({first, other, again}) == 3
@@ -444,17 +441,15 @@ def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch
         assert inner["after"] == inner["said"]   # rc92: not skipped any more: it waits (test_rc92_lost_days)
 
 
-def test_8_ask_reports_a_run_that_did_not_start_with_its_masked_reason(db, monkeypatch):
-    """Review L3: /ask's evidence read a not-started record as an answer still to come, and its reason was stored
-    unmasked (a failed job's is masked)."""
-    from src import probe
+def test_8_a_run_that_did_not_start_is_kept_with_its_masked_reason(db, monkeypatch):
+    """Review L3: its reason was stored unmasked (a failed job's is masked)."""
+    import json
+
     from src.operator_jobs import record_not_started
     key = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
-    record_not_started(db, "Run", f"Pre-flight health check failed: Gemini key {key} refused")
-    (job,) = [j for j in probe.system_evidence(db)["recent bot jobs"] if j["what"] == "Run"]
-    assert job["state"].startswith("did not start: Pre-flight health check failed")
-    assert job["answer shown"] == "not applicable (it did not start)"
-    assert key not in job["state"] and key not in str(job["problem"]) and "AIza***" in job["state"]
+    job = json.loads(db.get_setting("operator_job:" + record_not_started(
+        db, "Run", f"Pre-flight health check failed: Gemini key {key} refused")))
+    assert key not in json.dumps(job) and "AIza***" in json.dumps(job)
 
 
 # ------------------------------------------------------------------------------------------------ (17) "Unknown" author

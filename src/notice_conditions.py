@@ -149,9 +149,9 @@ def _blocked_item(db, waiting: Any, state: Any) -> dict[str, Any]:
 
 def _proposals(db) -> list[dict[str, Any]]:
     # QF-188: a failed read of the improvement ledger raises to current(), which keeps the item as it was; it no
-    # longer reads as "no proposals" and resolves a proposal still waiting for a decision
+    # longer reads as "none" and resolves a rule still waiting for a decision
     from . import improve
-    ready = [p for p in improve.proposals(db) if p["status"] == "ready"]
+    ready = improve.rules_won(db)
     return [proposals_item(ready)] if ready else []
 
 
@@ -412,14 +412,15 @@ def _reviews_action(db, run_id: str, waiting: int = 1) -> dict[str, str]:
 
 
 def proposals_item(ready: list[dict[str, Any]]) -> dict[str, Any]:
-    """The night's ready proposals as one item (design §6.1.3: three proposal cards were the 29 Oct complaint)."""
+    """The writing rules that won their test as one item (design §6.1.3: three cards were the 29 Oct complaint)."""
     n = len(ready)
-    names = ", ".join(html.escape(str(p.get("title") or p.get("id"))) for p in ready[:3])
-    more = f" and {n - 3} more" if n > 3 else ""
+    names = "\n".join("• " + html.escape(str((p.get("change") or {}).get("rule") or p.get("id"))) for p in ready[:3])
+    more = f"\nand {n - 3} more" if n > 3 else ""
     return {"key": PREFIX + "proposals", "section": notes.INFO, "emoji": "🧭",
-            "title": f"{n} suggested fix{'es' if n != 1 else ''}", "subject": "",
-            "body": f"{names}{more}.\nSay yes or no to each in 🧭 Improvements.",
-            "count": n, "actions": [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]}
+            "title": f"{n} new writing rules won their tests" if n != 1 else "A new writing rule won its test",
+            "subject": "", "body": f"{names}{more}\nIt is used only once you say yes.", "count": n,
+            "actions": [{"text": "🧭 Yes or no", "callback_data": f"impinfo:{ready[0]['id']}"} if n == 1 else
+                        {"text": "📰 Digest", "callback_data": "cdigest:"}]}
 
 
 def sync(db, now: float | None = None) -> dict[str, int]:

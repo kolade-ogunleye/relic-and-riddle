@@ -16,7 +16,6 @@ from src import free_llm, improve
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(improve, "PATCHES_FILE", tmp_path / "prompt_patches.json")
-    monkeypatch.setattr(improve, "QUEUE_FILE", tmp_path / "queue.md")
     monkeypatch.setattr(improve.config, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr("src.free_llm.ready", lambda: False)
     improve._buffer.clear()
@@ -180,20 +179,22 @@ def _age(db, days):
         conn.execute("UPDATE findings SET created_at = ?", (stamp,))
 
 
-def test_a_declined_class_is_proposed_again_only_from_findings_after_the_decision(db):
+def test_a_declined_class_is_proposed_again_only_from_findings_after_the_decision(db, monkeypatch):
+    monkeypatch.setattr(improve, "_draft_rule", lambda klass, examples: "Never open on a label.")
     for i in range(3):
-        improve.record(db, "release.ambient_bed_rights", f'"Audio changed" {i}', "release", run_id=_run(db, f"run_{i}"))
+        improve.record(db, "script.hook", f"weak hook {i}", "structure", run_id=_run(db, f"run_{i}"))
     _age(db, 2)
     pid = improve.make_proposals(db)[0]["id"]
+    improve._set_status(db, pid, "ready")
     improve.decline(db, pid, "op")
     assert improve.make_proposals(db) == []  # the next night: the same findings are not a new problem
     for i in range(3, 5):
-        improve.record(db, "release.ambient_bed_rights", f'"Audio changed" {i}', "release", run_id=_run(db, f"run_{i}"))
+        improve.record(db, "script.hook", f"weak hook {i}", "structure", run_id=_run(db, f"run_{i}"))
     assert improve.make_proposals(db) == []  # two since the decision: not yet recurring
-    improve.record(db, "release.ambient_bed_rights", '"Audio changed" 5', "release", run_id=_run(db, "run_5"))
+    improve.record(db, "script.hook", "weak hook 5", "structure", run_id=_run(db, "run_5"))
     again = improve.make_proposals(db)
-    assert len(again) == 1 and "3× in 3 runs" in again[0]["title"]
-    # the /improve list still shows everything that happened
+    assert len(again) == 1 and "3 times in 3 runs" in again[0]["title"]
+    # the count itself still shows everything that happened
     assert improve.recurring(db, min_count=1)[0]["count"] == 6
 
 
@@ -212,10 +213,10 @@ def test_old_misfiled_rows_are_refiled_and_passed_claims_retired(db, tmp_path):
     assert improve.reclassify_ledger(db) == 0  # idempotent
     counts = {r["klass"]: r["count"] for r in improve.recurring(db, min_count=1)}
     assert counts == {"script.facts": 1, "script.repetition": 1, "video.picture_relevance": 1,
-                      "run.failed.voice_length": 1, "review.other": 1}
+                      "run.failed.voice_length": 1}
     with db._conn() as conn:  # kept, not deleted
         assert conn.execute("SELECT COUNT(*) FROM findings WHERE klass = 'retired.script.facts'").fetchone()[0] == 4
-    assert "5 findings" in improve.digest_text(db)
+    assert "Runs stopped: voiceover outside its length limits: 1×" in improve.digest_text(db)
 
 
 def test_an_old_face_blur_finding_is_retired(db):
@@ -298,31 +299,6 @@ def test_a_rule_is_drafted_on_the_free_quota_only_and_the_setting_restored(monke
 
 
 # --------------------------------------------------------------- 8. gate confirmed, policy classes
-def test_a_confirmed_gate_says_fix_upstream(db, tmp_path):
-    for i in range(3):
-        rid = _run(db, f"run_g{i}")
-        improve.record(db, "release.visual_checks", json.dumps([{"type": "video_check", "beat": 8, "severity": "major",
-                       "issue": "The visual shows the interior of the ancient Roman Pantheon, which contradicts the "
-                                "narration discussing failing modern infrastructure."}]), "release", run_id=rid)
-        improve.record(db, "video.picture_relevance", "The visual shows the interior of the ancient Roman Pantheon, "
-                       "which contradicts the narration discussing failing modern infrastructure.", "qa", run_id=rid)
-    made = {p["klass"]: p for p in improve.make_proposals(db)}
-    gate = made["release.visual_checks"]
-    assert "gate correct, fix upstream" in gate["title"] and "needs a fix" not in gate["title"]
-    assert "3 of these 3 run(s)" in gate["evidence"]["advice"]
-    text, _ = improve.card(gate)
-    assert "not the gate" in text
-
-
-def test_an_unconfirmed_gate_keeps_the_plain_title(db):
-    for i in range(3):
-        improve.record(db, "release.visual_checks", json.dumps([{"type": "temporal_desync", "severity": "minor",
-                       "issue": "Scene 1: Graphic 'graphic_map.mp4' keyword is 1.43s outside its cut (>1.2s)"}]),
-                       "release", run_id=_run(db, f"run_h{i}"))
-    (p,) = improve.make_proposals(db)
-    assert p["title"].endswith("needs a fix") and "advice" not in p["evidence"]
-
-
 def test_free_only_holds_for_its_own_thread_and_a_run_beside_it_keeps_the_paid_fallback(monkeypatch):
     """The rule draft runs outside run_lock: a production run on another thread must keep its fallback."""
     import threading
@@ -344,12 +320,10 @@ def test_free_only_holds_for_its_own_thread_and_a_run_beside_it_keeps_the_paid_f
     assert inside == [False] and beside == [True] and free_llm.paid_fallback_allowed() is True
 
 
-def test_the_licence_rule_is_never_proposed_and_an_open_card_of_it_says_so(db):
+def test_the_licence_rule_at_work_is_never_a_fault_on_the_digest(db):
     """rc92: no share-alike photo is used in new videos, by rule: an earlier release's counts ask for nothing."""
     for i in range(3):
         improve.record(db, "pictures.licence_excluded", f"beat {i}: 2 of 3 Commons result(s) usable only with "
                        "share-alike licences", "pictures", run_id=_run(db, f"run_sa{i}"))
     assert "pictures.licence_excluded" not in {p["klass"] for p in improve.make_proposals(db)}
-    text, buttons = improve.card({"id": "p1", "klass": "pictures.licence_excluded", "tier": "info", "title": "T",
-                                  "evidence": {}})
-    assert "not a defect" in text and [b["text"] for b in buttons[0]] == ["✔ Noted"]
+    assert "What went wrong</b> · nothing recorded" in improve.digest_text(db)

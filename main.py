@@ -9754,17 +9754,25 @@ def _write_result(path: Optional[str], result: Dict[str, Any]) -> None:
         log.warning("Could not write the run result to %s: %s", path, e)
 
 
+def end_suggestions(db) -> None:
+    """At each start: what is left of the suggestions that asked you something is closed quietly
+    (improve.end_suggestions); a failure never keeps the bot from starting."""
+    from src import improve
+    try:
+        improve.end_suggestions(db)
+    except Exception as e:  # noqa: BLE001 - tried again at the next start
+        log.warning("The old suggestions were not closed: %s", e)
+
+
 def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
-    """A ready improvement proposal for the operator. The clean chat makes the night's proposals one item,
-    "🧭 3 improvement proposals" with 🧭 Improvements (design §6.1.3: the 29 Oct three-card complaint); otherwise
-    each is its own card with its buttons."""
+    """A writing rule that won its test, for the operator's yes or no. The clean chat makes them one item (design
+    §6.1.3: the 29 Oct three-card complaint); otherwise each is its own card with its buttons."""
     from src import improve
     if not config.TELEGRAM_CLEAN_CHAT:
         text, buttons = improve.card(proposal)
         bot.notify(text, buttons=buttons, record_alert=False, group="needs")   # Needs you: it rings (QF-71)
         return
-    # The proposals item is a condition item (UI-01b): it follows the ledger, and resolves itself once every
-    # proposal is decided.
+    # A condition item (UI-01b): it follows the ledger, and resolves itself once every rule is decided.
     from src import notice_conditions
     notice_conditions.sync(db)
     kick = getattr(getattr(bot, "layout", None), "kick", None)
@@ -12426,6 +12434,7 @@ def main(argv=None) -> int:
             drain_queue()   # U-26: runs queued before a restart start now, before a resumed decision queues behind them
             resume_reviews(coordinator, follow_review, review_waits)
             handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
+            end_suggestions(coordinator.db)
 
             def sweep_reviews():
                 """Every 2 minutes: decided reviews nothing is acting on (a command-line decision, say)."""
@@ -13295,9 +13304,9 @@ def main(argv=None) -> int:
                               coalesce=True, misfire_grace_time=3600)
 
         def improvement_cycle():
-            """Nightly: recurring findings become proposals; candidate writing rules are tested on the
-            eval (free quota only, a few drafts a night, never during a production run); a rule that
-            wins, and any code-level proposal, is put to you as a card. Nothing is adopted without you."""
+            """Nightly: old rows are pruned and the posting accounts checked; then, in silence, a problem of the scripts
+            that keeps coming back gets a candidate writing rule, tested on the eval (free quota only, a few drafts a
+            night, never during a production run). Only a rule that wins is put to you; none is adopted without you."""
             with busy_lease(coordinator.db, "the improvement cycle"):
                 _improvement_cycle()
 
@@ -13318,9 +13327,7 @@ def main(argv=None) -> int:
             except Exception as e:
                 log.warning("Account check failed: %s", e)
             try:
-                for p in improve.make_proposals(coordinator.db):
-                    if p["status"] == "ready":
-                        proposal_notice(bot, coordinator.db, p)
+                improve.make_proposals(coordinator.db)
                 if improve.proposals(coordinator.db, "testing") and run_lock.acquire(blocking=False):
                     try:
                         from scripts.eval_prompts import run_candidates
@@ -13330,14 +13337,8 @@ def main(argv=None) -> int:
                     for p in improve.update_gates(coordinator.db, rows):
                         if p["status"] == "ready":
                             proposal_notice(bot, coordinator.db, p)
-            except Exception as e:
-                # Said in Telegram: the cycle failed every night on production for days as a log line only
-                # (2026-10-24). A broken improvement loop is itself something that needs you.
-                log.warning("Improvement cycle failed: %s", e)
-                from src.control import short_reason
-                bot.notify("🧭 <b>The search for fixes stopped</b>, so there are no new suggestions from last night.\n"
-                           f"<blockquote expandable>{html.escape(short_reason(str(e), 600))}</blockquote>", silent=True,
-                           group="info", key="improvement-cycle")
+            except Exception as e:  # nothing of yours waits for it; the next night tries again
+                log.exception("The test of new writing rules failed: %s", e)
 
         def weekly_digest():
             from src import improve
@@ -13485,6 +13486,7 @@ def main(argv=None) -> int:
             threading.Thread(target=poll_telegram, name="telegram-poller", daemon=True).start()
         resume_reviews(coordinator, follow_review, review_waits)  # cards still in the chat keep working after a restart
         handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
+        end_suggestions(coordinator.db)
 
         def sweep_reviews():  # decided reviews nothing is acting on (a command-line decision, say)
             if not run_lock.locked():  # a production worker may be the one waiting

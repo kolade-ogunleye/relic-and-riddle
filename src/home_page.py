@@ -337,10 +337,10 @@ def earlier_chat_needs(db, queued, states, active) -> list[str]:
             + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else "")
         )
     try:
-        if n := sum(p["status"] == "ready" for p in improve.proposals(db)):
-            out.append(f"🧭 <b>{n} improvement proposal(s)</b> — /improve")
-    except Exception as err:  # noqa: BLE001 - the page is drawn without them
-        log.debug("Improvement proposals not read: %s", err)
+        if improve.rules_won(db):
+            out.append("🧭 <b>A new writing rule won its test</b> — /digest")
+    except Exception as err:  # noqa: BLE001 - the page is drawn without it
+        log.debug("Writing rules not read: %s", err)
     out += ["⚠️ " + e(p) for p in (accounts.cached(db).get("problems") or [])[:1]]
     out += provider_status.dashboard_lines()
     if low := low_queue(db, states, db.topic_holds()):
@@ -379,10 +379,10 @@ def earlier_chat_buttons(db, active) -> list[list[dict[str, str]]]:
 
     row = []
     try:
-        if n := sum(p["status"] == "ready" for p in improve.proposals(db)):
-            row.append({"text": f"🧭 Proposals ({n})", "callback_data": "cimprove:"})
-    except Exception as err:  # noqa: BLE001 - the page is drawn without them
-        log.debug("Improvement proposals not read: %s", err)
+        if won := improve.rules_won(db):
+            row.append({"text": "🧭 The new rule", "callback_data": f"impinfo:{won[0]['id']}"})
+    except Exception as err:  # noqa: BLE001 - the page is drawn without it
+        log.debug("Writing rules not read: %s", err)
     if candidates := post_candidates(db, limit=1) if not active else []:
         row.append({"text": "🚀 Post for real", "callback_data": f"postreal:{db.run_key(candidates[0]['run_id'])}"})
     late = rerenderable(db) if not active else None
@@ -390,7 +390,7 @@ def earlier_chat_buttons(db, active) -> list[list[dict[str, str]]]:
         verb = "Make again" if late.get("status") in ("rejected", "regenerate") else "Re-render"
         row.append({"text": f"🔁 {verb}", "callback_data": f"rerender:{db.run_key(late['run_id'])}"})
     if any(_digest_record(db)):
-        row.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
+        row.append({"text": "📰 Digest", "callback_data": "cdigest:"})
     return [row] if row else []
 
 

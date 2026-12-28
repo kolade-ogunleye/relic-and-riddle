@@ -68,9 +68,8 @@ def test_a_label_with_a_percent_sign_is_shown_as_it_is(alberta, monkeypatch):
 
 
 def test_every_operator_time_string_takes_the_label(alberta):
-    from src import control, posting_view
+    from src import posting_view
     assert posting_view._clock(datetime(2026, 12, 18, 17, 0, tzinfo=UTC)) == "11:00 ABT (12:00 EST)"
-    assert control.digest_due_words(None).endswith(f"at {config.HEARTBEAT_TIME} ABT.")
 
 
 def test_the_start_up_card_names_the_daily_time_with_the_label(alberta, monkeypatch):

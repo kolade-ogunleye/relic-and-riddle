@@ -27,10 +27,10 @@ def test_render_n_renders_that_topic(db):
 
 
 def test_help_offers_commands_to_copy_and_notes_to_read():
-    text = telegram_commands.help_text("Diagnostics")
-    assert "<code>/ask reply" not in text and "<i>reply to its card with /ask and the question</i>" in text
+    text = telegram_commands.help_text("Trouble")
+    assert "<code>/issue Reply" not in text and "<i>Reply to a card to attach it" in text
     assert "<code>/render 4</code>" in telegram_commands.help_text("Everyday")
-    assert telegram_commands.find_group("topics") == "Topics" and telegram_commands.find_group("diag") == "Diagnostics"
+    assert telegram_commands.find_group("topics") == "Topics" and telegram_commands.find_group("diag") == "Trouble"
     assert not too_packed(telegram_commands.help_text())
 
 
@@ -125,7 +125,7 @@ def test_pictures_and_the_photo_sheet_name_the_topic_not_its_folder(tmp_path):
 def test_the_digest_uses_words_not_internal_labels(db):
     from src import improve
     text = improve.digest_text(db)
-    assert text.startswith("📰 <b>Weekly digest</b>")
+    assert text.startswith("📰 <b>Digest</b>")
 
 
 def test_a_blocked_card_always_shows_why():

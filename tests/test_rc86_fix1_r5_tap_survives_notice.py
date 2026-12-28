@@ -1,6 +1,6 @@
 """rc86 bot fixes 1, fix round 1, R5: a tap is dispatched even when the A20 notice cannot be drawn.
 
-A20 says on the dashboard that a bare /issue or /ask stopped waiting when a button on another panel is tapped. That
+A20 says on the dashboard that a bare /issue stopped waiting when a button on another panel is tapped. That
 draw ran before the tap was dispatched, unguarded: with the dashboard's edit failing (a timeout), the tap itself was
 lost: not dispatched, not answered, no audit row (review experiment S1, with an Approve & post tap). The notice is
 now best effort: the wait ends, the tap is dispatched 1 of 1 and written."""

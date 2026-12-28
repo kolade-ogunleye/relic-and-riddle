@@ -577,13 +577,13 @@ def test_proposals_of_one_night_are_one_item(db, monkeypatch):
     monkeypatch.setattr(notice_conditions, "current", real)   # proposals are a condition item (UI-01b)
     import main
     from src import improve
-    monkeypatch.setattr(improve, "proposals", lambda db_, status=None: [{"id": f"p{k}", "title": f"Rule {k}", "status": "ready"}
-                                                                         for k in range(3)])
+    monkeypatch.setattr(improve, "proposals", lambda db_, status=None: [
+        {"id": f"p{k}", "tier": "prompt", "change": {"rule": f"Never {k}."}, "status": "ready"} for k in range(3)])
     for k in range(3):
         main.proposal_notice(bot, db, {"id": f"p{k}", "title": f"Rule {k}", "status": "ready"})
     items = [i for i in notes().open_items(db) if "proposal" in i["dedupe_key"]]
-    assert len(items) == 1 and items[0]["title"] == "3 suggested fixes" and items[0]["section"] == "info"   # rc92
-    assert items[0]["actions"] == [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]
+    assert len(items) == 1 and items[0]["title"] == "3 new writing rules won their tests" and items[0]["section"] == "info"   # rc92
+    assert items[0]["actions"] == [{"text": "📰 Digest", "callback_data": "cdigest:"}]
 
 
 # ------------------------------------------------------------------ Notices, conventions, housekeeping

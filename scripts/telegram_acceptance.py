@@ -26,11 +26,11 @@ sys.path.insert(0, str(ROOT))
 PRODUCTION_BOT_ID = "8837268021"
 SYNTHETIC_BASE = 10_000  # message ids of the synthetic operator messages
 TYPED = ["/dashboard", "/status", "/progress", "/jobs", "/help", "/queue", "/next", "/ideas", "/proposals",
-         "/images", "/music", "/covers", "/footage", "/alerts", "/audit", "/improve",
+         "/photos", "/music", "/footage", "/alerts", "/activity",
          "/accounts", "/requeue list", "/nonsense_command"]
 PANELS = ["cstat:", "caudit:", "cprog:", "qrefresh:", "cideas:", "v2.idealist:0", "v2.idea:all",
           "v2.ideaf:", "cprop:", "cimages:",
-          "cmusic:", "ccov:", "chelp:", "cimprove:", "creviews:", "cdash:", "done:", "umoredone:"]
+          "cmusic:", "ccov:", "chelp:", "cdigest:", "creviews:", "cdash:", "done:", "umoredone:"]
 
 
 def main() -> int:

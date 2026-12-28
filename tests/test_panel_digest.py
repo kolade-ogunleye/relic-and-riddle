@@ -23,7 +23,8 @@ def test_the_weekly_digest_opens_in_the_panel_for_a_week(db, tmp_path):
     assert "This week's digest is ready" in text
     assert "cdigest:" in [b["callback_data"] for row in buttons for b in row]
     body, panel = make_command_handler(db, lambda: None, lambda: "")("cdigest", "")
-    assert body.endswith("3 findings") and panel[-1][0]["callback_data"] == "cdash:"
+    assert body.startswith("📰 <b>Digest</b>") and "3 findings" not in body
+    assert panel[-1][0]["callback_data"] == "cdash:"
     old = json.loads(db.get_setting(control.DIGEST_KEY))
     old["at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
     db.set_setting(control.DIGEST_KEY, json.dumps(old))

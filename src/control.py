@@ -767,7 +767,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "qretry": "Try again",
                "qdoc": "Render with documentary", "qrefresh": "Refresh queue", "qbump": "Bump", "qdrop": "Drop",
                "resend": "Open the review again", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
-               "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
+               "chistory": "Review history", "chist": "Review details", "postnow": "Post now",
+               "produce": "Produce a batch",
                "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Next free slot / Book again",
                "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book missing posts again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
@@ -797,15 +798,33 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.older": "Older reviews", "np": "Notifications page", "nall": "Dismiss all info",
                "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
                # rc86 A4: what was typed to the review panel, by what it was for (never its words)
-               "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note"}
+               "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note",
+               # rc102: every button has a name (tests/test_rc102_commands.py)
+               "carexpire": "Let a carousel expire", "carredraw": "Redraw a carousel",
+               "carspace": "Post the carousel anyway",
+               "close": "Close a page", "done": "Done", "page": "Turn a page", "upd": "Install updates",
+               "fetchimages": "Find pictures", "v2.pic": "A picture on or off", "v2.ask": "A question about a picture",
+               "v2.say": "An answer about a picture", "v2.use": "Use these pictures", "phundo": "Undo a picture change",
+               "photoundo": "Undo a picture change", "uploadcancel": "Cancel an upload",
+               "uploadlic": "An upload's licence",
+               "uploadnew": "Start another upload", "uploadown": "My own picture",
+               "filmlist": "Archive film", "filmfind": "Find archive film", "filmundo": "Undo a film decision",
+               "footundo": "Undo a clip upload", "mfetch": "Find music", "mkeep": "Keep a track", "mdel": "Remove a track",
+               "mnext": "Next track", "mcancel": "Back to Music", "propose": "Research ideas",
+               "impok": "Adopt a writing rule", "impno": "Decline a writing rule", "imprev": "Take back a writing rule",
+               "pickbump": "Move to the front (older)", "pickdrop": "Drop (older)"}
+# What was typed to a page of the bot, as Activity names it (each was recorded under a name nobody can type)
+AUDIT_WORDS = {"edittext": "New post text", "fbtextset": "New Facebook text", "shlive": "The Short's link",
+               "whytext": "Your note on a decision"}
 NOTE_VERB_NAMES = {"": "Open notification", "x": "Dismiss notification", "l": "Later?", "b": "Bring back",
                    "u": "Undo", "o": "Open in the group"}
 
 
 def audit_action_name(payload: str) -> str:
     """A button's or command's plain name for the audit log ("" when unknown or already readable)."""
-    if payload.startswith("/"):
-        return ""
+    if payload.startswith("/"):   # words you sent to a page that asked for them: recorded by the page's own name
+        word, _, words = payload[1:].partition(" ")
+        return f"{AUDIT_WORDS[word]}: {words}" if word in AUDIT_WORDS else payload
     # A screen's name comes from telegram_ui.SCREENS, the one table of names (these said "Full status" and
     # "Images", and Alerts, Audience or Help had none: review, 2026-10-25); actions keep their own.
     from .telegram_ui import SCREENS
@@ -1590,18 +1609,6 @@ def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
 
 
 DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
-_DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
-              "sat": "Saturday", "sun": "Sunday"}
-
-
-def digest_due_words(next_run: Optional[str]) -> str:
-    """When the next weekly digest is made, from the scheduler's own day, time and zone (QF-221: an empty Digest
-    promised Monday for a Sunday job); a process with no scheduler makes none."""
-    if next_run == ON_DEMAND:
-        return "Digests are made by the daemon's weekly schedule; this bot runs on demand, so it makes none."
-    from .local_time import zone_label
-    return (f"The next is made on {_DAY_NAMES[DIGEST_DAY]} at {html.escape(config.HEARTBEAT_TIME)} "
-            f"{html.escape(zone_label())}.")
 
 
 ON_DEMAND = "on demand"   # next_run of a process with no scheduler (the bot supervisor): runs start only when asked
@@ -1759,7 +1766,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         from . import improve
         improve.sync_issue_files(db)
         still_open, fixed = len(db.list_open_issues()), db.count_issues("fixed")
-        lines.append(f"• Issues: ⚠️ {still_open} open (see /improve)" + (f" · {fixed} fixed" if fixed else "") if still_open
+        lines.append(f"• Issues: ⚠️ {still_open} open (see /digest)" + (f" · {fixed} fixed" if fixed else "") if still_open
                      else "• Issues: ✅ none open" + (f" · {fixed} fixed" if fixed else ""))
     except Exception as exc:
         log.debug("Issue counts unavailable: %s", exc)
@@ -3261,6 +3268,20 @@ def end_run_starting(db, started_before: float | None = None, record: str | None
                             (RUN_STARTING_KEY, current)).rowcount == 1
 
 
+def typed_number(db: PipelineDatabase, command: str, args: str) -> tuple[str, str]:
+    """/posts 5 and /queue 4 as the page of that episode or topic, by its own name, never its number: the way back to
+    it still opens it once the list is numbered anew. A number that names nothing stays as it was typed."""
+    if command == "episodenumber":
+        from .posting_view import episode_by_number
+        run_id = episode_by_number(db, args)
+        return ("cpost", db.run_key(run_id)) if run_id else (command, args)
+    if command == "topicnumber":
+        topics = db.list_all_topics()
+        found = 0 < int(args) <= len(topics)
+        return ("v2.topic", topic_ref(topics[int(args) - 1]["id"])) if found else (command, args)
+    return command, args
+
+
 def topic_refs(args: str) -> List[str]:
     """Topic references in a /queue argument: numbers or ids separated by spaces or commas, and number ranges
     ("7-9"; at most 50 a range). One reference for anything else."""
@@ -4233,11 +4254,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     header += f" (<i>{html.escape({'callback_query': 'button'}.get(act, act))}</i>)"
 
                 if len(raw_pl) <= 35 and "\n" not in raw_pl:
-                    # What was done, then the raw record as evidence (it showed only "cdash:", "rsn:16:other").
-                    name = audit_action_name(raw_pl)
-                    lines.append(f"{header} → " + (f"{html.escape(name)} " if name else "") + html.escape(raw_pl))
+                    # What was done, in words: never the button's own code
+                    old = "An old button" if re.match(r"[a-z0-9.]+:", raw_pl) else raw_pl
+                    lines.append(f"{header} → {html.escape(audit_action_name(raw_pl) or old)}")
                 else:
-                    lines.append(f"{header}:\n<blockquote expandable>{html.escape(raw_pl)}</blockquote>")
+                    said = audit_action_name(raw_pl) or raw_pl
+                    lines.append(f"{header}:\n<blockquote expandable>{html.escape(said)}</blockquote>")
             return "\n".join(lines)
         if command in ("start", "dashboard"):  # /start is Telegram's own first command
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
@@ -4342,10 +4364,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return reply
             from .notifications import Outcome   # "Titles are at most 60 characters": nothing was done
             return Outcome(reply, done=reply.startswith("✅"))
-        if command == "cimprove":
-            from . import improve
-            text, buttons = improve.improve_text(db)
-            return text, buttons + [[HOME]]
         if command in ("reviews", "creviews"):  # typed /reviews opens the same panel as the dashboard button
             pending, candidates, closed = reviews_waiting(db), post_candidates(db), len(db.older_reviews())
             older = [[{"text": f"🕘 Older reviews ({closed})", "callback_data": "v2.older:"}]] if closed else []
@@ -4396,12 +4414,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     + older + [[HISTORY_BUTTON], [HOME]])
         if command == "v2.older":
             return older_reviews(db)
-        if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
-            record, reason = _digest_record(db)
+        if command in ("digest", "cdigest", "cimprove"):   # as it stands now; cimprove: Improvements, until rc102
             from . import improve
-            return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
-                    + (reason or "No digest recorded in the last 7 days.") + " " + digest_due_words(next_run())
-                    ), improve.safety_buttons(db) + [[HOME]]
+            text, buttons = improve.digest_page(db)
+            return text, buttons + [[HOME]]
+        if command in ("v2.done", "v2.undone"):   # a report you call done, and its Undo
+            from . import improve
+            issue, undo = args.strip(), command == "v2.undone"
+            said = improve.report_done(db, issue, undo)
+            text, buttons = improve.digest_page(db, said, issue if said.startswith("✔") else "")
+            return text, buttons + [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)
@@ -4412,7 +4434,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return history_details(db, args.strip())
         if command in ("cstat", "status"):
             # The health of the whole, and the doors to its records (the 2026-10-25 overhaul): audience,
-            # accounts, alerts, activity, improvements, the digest and the jobs all live here.
+            # accounts, alerts, activity, the digest and the jobs all live here.
             offer = None if is_paused(db) or not today.not_in_order(db) else render_offer(db, assets_dir)[0]
             number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
             # rc92: the way out stands beside the fault
@@ -4942,13 +4964,18 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             except ValueError:
                 return "That booking id is not valid.", [[HOME]]
             return text, buttons + [[HOME]]
+        if command == "episodenumber":   # typed_number names the others: this one is not on Posting
+            text, buttons = posting_panel(db)
+            return f"🗓 There is no episode {html.escape(args or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
+        if command == "topicnumber":
+            text, buttons = render_queue_text_and_buttons()
+            return f"📋 There is no topic {html.escape(args)}.\n\n{text}", buttons
         if command == "postsdo":  # typed /posts now|move|cancel|retry N, N the episode's number on Posting
             from .posting_view import episode_by_number
             verb, _, number = args.strip().partition(" ")
             run_id = episode_by_number(db, number)
             if not run_id:
-                text, buttons = posting_panel(db)
-                return f"🗓 There is no episode {html.escape(number or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
+                return handle("episodenumber", number)
             posts = [p for p in db.list_scheduled_posts(("pending", "waiting", "failed", "unknown", "posting"),
                                                         run_id=run_id) if p["kind"] != "story"]   # past ones: no retry
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
@@ -5163,7 +5190,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             page = int(numbers[0]) if command == "filmlist" and numbers and re.fullmatch("[0-9]{1,6}", numbers[0]) else 0
             with archive_film.review(assets_dir, topic, ask, key, bool(send_photo), page) as (body, choices, still, cache_key):
                 text = note + body
-                buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"}], [HOME]]
+                buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"},
+                                      {"text": "🖼 Its pictures", "callback_data": f"v2.pics:{key}"}], [HOME]]
                 if still and send_photo:
                     # Telegram's caption limit, on displayed text (safe_html_truncate counts it so: QF-216 review N2)
                     if send_photo(still, safe_html_truncate(text, 1024), buttons, cache_key=cache_key):
@@ -5334,10 +5362,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     f"🎬 <b>Documentary Shot Archetypes:</b>{arch_summary}\n\n"
                     f"Open <code>/photos {html.escape(topic_id)}</code> to upload or review photos.",
                     _added_buttons(topic_id))
-        if command == "ask":
-            from .probe import probe_system
-            return probe_system(args.strip(), db=db, assets_dir=assets_dir)
-
         if command == "issue":
             raw_input = args.strip()
             if not raw_input:
@@ -5345,16 +5369,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         "✍️ <b>Describe it now</b> in your next message (within 10 minutes), or send a screenshot with "
                         "the description as its caption. Name the run (its number on the card) if it's about one.\n\n"
                         "Example: <code>/issue run 12 the map label covers the pin</code>\n\n"
-                        "<i>Your reports are listed in /improve.</i>")
+                        "<i>Your reports are listed in /digest.</i>")
             evidence_path = None
             critique = raw_input
             if "--evidence" in raw_input:
                 crit_part, _, ev_part = raw_input.partition("--evidence")
                 critique, evidence_path = crit_part.strip(), ev_part.strip()
-            from .probe import resolve_run
             subject = critique.partition("\n\n[Replied card]:")[0]
             named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
-            run = resolve_run(db, subject) if named else None
+            run = db.get_run(db.resolve_run(named[1] or named[2])) if named else None
             run_id = run["run_id"] if run else None
             from . import config as _config
             _config.ISSUES_DIR.mkdir(parents=True, exist_ok=True)
@@ -5390,22 +5413,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     + (f" for {html.escape(db.run_label(run_id))}" if run_id else "")
                     + (" with your screenshot" if evidence_path else "") + ".\n\n"
                     + (f"{similar} similar report{'s' if similar != 1 else ''} in the last {improve.RECURRENCE_DAYS} days. " if similar else "")
-                    + f"{len(db.list_open_issues())} open in total; /improve lists them.")
+                    + f"{len(db.list_open_issues())} open in total; /digest lists them.")
 
-        if command == "improve":
-            from . import improve
-            text, buttons = improve.improve_text(db)
-            if send_message:
-                send_message(text, buttons + [[HOME]])
-                return ""
-            return text
         if command == "impinfo":
             from . import improve
-            p = improve.get_proposal(db, args.strip())
-            if not p:
-                return "That proposal no longer exists."
-            text, buttons = improve.card(p)
-            buttons = buttons + [[{"text": "← Improvements", "callback_data": "cimprove:"}, HOME]]
+            p = next((p for p in improve.rules_won(db) if p["id"] == args.strip()), None)
+            text, buttons = improve.card(p) if p else improve.digest_page(
+                db, "That suggestion has ended. Nothing waits for your word there.")
+            buttons = buttons + [[HOME]]
             if send_message:   # in the panel it was tapped in (telegram_bot.PANEL_ACTIONS), never a message of its own
                 send_message(text, buttons)
                 return ""
@@ -5470,7 +5485,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return None
     def guarded_handle(command, args):
         from .telegram_commands import normalise_command
-        command, args = normalise_command(command, args)
+        command, args = typed_number(db, *normalise_command(command, args))
         if command == "covlock" and ":" in args:
             from .publication_lock import publication_lock
             run_id = db.resolve_run(args.partition(":")[0])   # the run's own lock, whichever way the button names it

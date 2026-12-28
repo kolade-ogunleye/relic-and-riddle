@@ -856,10 +856,10 @@ def test_native_telegram_reply_to_message_routing(db, monkeypatch):
                     "message_id": 888,
                     "from": {"id": 555, "username": "admin"},
                     "chat": {"id": 555},
-                    "text": "Can we get to the bottom of why Veo ran when Kling had credit?",
+                    "text": "/issue Veo ran when Kling had credit",
                     "reply_to_message": {
                         "message_id": 777,
-                        "text": "🔍 SYSTEM INTELLIGENCE (AGY)\nQ: What happened?"
+                        "text": "🎬 A card\nWhat happened"
                     }
                 }
             }]
@@ -873,9 +873,8 @@ def test_native_telegram_reply_to_message_routing(db, monkeypatch):
 
     assert len(routed) == 1
     cmd, args = routed[0]
-    assert cmd == "ask"
-    assert "Can we get to the bottom of why Veo ran" in args
-    assert "Context from replied message" in args
+    assert cmd == "issue"
+    assert args == "Veo ran when Kling had credit\n\n[Replied card]: 🎬 A card\nWhat happened"
     assert any(c[0] == "sendChatAction" for c in calls)
 
 

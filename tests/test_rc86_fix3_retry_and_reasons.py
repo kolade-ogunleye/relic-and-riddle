@@ -21,7 +21,7 @@ import httpx
 import pytest
 
 import main as main_module
-from src import config, control, fact_evidence, free_llm, gemini, groq, llm, openai_llm, operator_jobs
+from src import config, control, fact_evidence, free_llm, gemini, groq, llm, openai_llm, operator_jobs, second_check
 from src import db as db_module
 from src.operator_jobs import Refusal, final_refusal, refusal_of
 from src.telegram_bot import refusal_screen
@@ -93,7 +93,7 @@ def _all_subclasses(cls):
 
 
 def test_every_refusal_class_decides_whether_it_is_temporary():
-    found = {f"{c.__module__}.{c.__qualname__}": c for c in [Refusal, *_all_subclasses(Refusal)]
+    found = {f"{c.__module__}.{c.__qualname__}": c for c in [Refusal, second_check.StillMissing, *_all_subclasses(Refusal)]
              if c.__module__.startswith("src.")}
     assert set(found) == set(DECIDED), "a Refusal class was added or removed: decide its `temporary` here"
     assert {name: getattr(cls, "temporary", None) for name, cls in found.items()} == DECIDED

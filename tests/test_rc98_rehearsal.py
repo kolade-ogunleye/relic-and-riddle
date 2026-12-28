@@ -582,6 +582,7 @@ HOLDS = {
     "_send_carousel": (3, FOUND, "drawing, look, a repeated photo"),
     "_require_binding": (1, FOUND, "the approval's binding"),
     "_require_release": (1, FOUND, "its topic was made again"),
+    "_need_second_check": (1, FOUND, "the second fact check made up since said no (rc102: asked by the same gate)"),
     "_ledger_gate": (1, FOUND, "a repeated caption or cover"),
     "_hold_carousel": (2, FOUND, "the carousel holds above"),
     "redraw_carousel": (1, ELSE, "your tap"),

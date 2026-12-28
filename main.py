@@ -4056,24 +4056,32 @@ class PipelineCoordinator:
                                                  Path(run["thumbnail_grid_path"]), payload, platforms=platforms)
         tag = f"retry{retries + 1}-{'-'.join(platforms)}"
         envelope["request_id"] = f"{run_id}-{tag}"
+        from src.publisher import _assert_recovery_unlocked
+        _assert_recovery_unlocked()   # an isolated recovery copy sends nothing: said before anything is recorded
         if choice is not None:   # QF-166 ruling: the retry claims the choice, so Back to queue is refused meanwhile
             already = self.db.choose_not_posted(run_id, self.db.CHOICE_RETRYING,   # which retry: its own answer (R2-2)
                                                 retry={"n": retries + 1, "platforms": platforms})
             if already:
                 from src.posting_view import choice_words
                 return "🔁 " + choice_words(self.db, run_id, already)
+        # rc100: the receipt is written before anything is sent, as an upload whose answer is not known. A process that
+        # dies on the way leaves it, and the next tap is refused; without it the Reel was sent a second time.
+        said = {"retry": tag, "platforms": platforms}
+        receipt = self.db.record_publication(run["topic_id"], run_id, "reel-retry", "unknown",
+                                             {**said, "error": "sent; the answer is not known"})
         try:
             res = self.publisher.publish_reel(envelope, dry_run=False)
-        except Exception:
+        except Exception as e:
             if choice is None:
+                log.warning("The Reel retry of %s raised before an answer (%s); its receipt stays unknown.", run_id, e)
                 raise
             res = {"status": "unknown", "error": "the upload raised before an answer"}   # held: check first
         if choice is not None:   # posted: closed; a definite failure: the choice is open again; unknown: held
             outcome = {"published": self.db.CHOICE_POSTED, "unknown": None}.get(res.get("status"), self.db.CHOICE_OPEN)
             if outcome:
                 self.db.choose_not_posted(run_id, outcome, expect=(self.db.CHOICE_RETRYING,))
-        self.db.record_publication(run["topic_id"], run_id, "reel-retry", res.get("status", "unknown"),
-                                   {"retry": tag, "platforms": platforms, **{k: res.get(k) for k in ("post_urls", "error", "failed", "ok")}})
+        self.db.settle_receipt(receipt, res.get("status", "unknown"),
+                               {**said, **{k: res.get(k) for k in ("post_urls", "error", "failed", "ok")}})
         label = html.escape(self.db.run_label(run_id))
         if res.get("status") == "published":
             if choice is None and run.get("status") in ("publish_unknown", "failed", "scheduled", "approved"):

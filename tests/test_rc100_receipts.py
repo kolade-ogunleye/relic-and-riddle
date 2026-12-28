@@ -1,6 +1,7 @@
 """rc100: what a receipt says is read from its own channel and its own day (an independent review of the publications
 table, 27 December 2026)."""
 import ast
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,6 +41,47 @@ def test_an_unknown_reel_retry_is_never_sent_again_whatever_receipt_came_after(c
     monkeypatch.setattr("src.release.require_release", lambda *a, **k: {"status": "pass"})
     monkeypatch.setattr(co, "_binding_problem", lambda *a, **k: "")
     assert "outcome is unknown" in co.retry_reel(co.run_id) and sent == []
+
+
+def _retry(co, tmp_path, monkeypatch, publish):
+    db = co.db
+    still = tmp_path / co.run_id / "cover.jpg"
+    db.update_run(co.run_id, "failed", thumbnail_cover_path=still, thumbnail_grid_path=still)
+    db.record_publication(db.get_run(co.run_id)["topic_id"], co.run_id, "upload-post", "failed", {"error": "HTTP 500"})
+    co.publisher = SimpleNamespace(build_envelope=lambda *a, platforms=None: {"platforms": platforms},
+                                   publish_reel=publish, voice_gate_off=lambda *a: "")
+    monkeypatch.setattr("src.release.require_release", lambda *a, **k: {"status": "pass"})
+    monkeypatch.setattr(co, "_binding_problem", lambda *a, **k: "")
+    return [p for p in db.list_publications(co.run_id) if p["channel"] == "reel-retry"]
+
+
+class Died(BaseException):
+    """The process ends here: nothing after it runs."""
+
+
+def test_a_process_that_dies_on_the_way_never_leads_to_a_second_send(co, tmp_path, monkeypatch):
+    sent = []
+
+    def dies(envelope, dry_run=False):
+        rows = [p for p in co.db.list_publications(co.run_id) if p["channel"] == "reel-retry"]
+        assert [r["status"] for r in rows] == ["unknown"]          # on record before anything goes out
+        sent.append(envelope)
+        raise Died
+    _retry(co, tmp_path, monkeypatch, dies)
+    with pytest.raises(Died):
+        co.retry_reel(co.run_id)
+    assert "outcome is unknown" in co.retry_reel(co.run_id) and len(sent) == 1
+
+
+@pytest.mark.parametrize("status", ["failed", "published"])
+def test_the_answer_goes_on_the_receipt_that_was_written_first(co, tmp_path, monkeypatch, status):
+    _retry(co, tmp_path, monkeypatch, lambda envelope, dry_run=False: {"status": status, "error": "HTTP 400",
+                                                                       "post_urls": {"facebook": "f"}})
+    monkeypatch.setattr(co, "post_youtube_short", lambda run_id: "")
+    co.retry_reel(co.run_id)
+    (row,) = [p for p in co.db.list_publications(co.run_id) if p["channel"] == "reel-retry"]
+    said = json.loads(row["response_payload_json"])
+    assert row["status"] == status and said["retry"].startswith("retry1-") and said["error"] == "HTTP 400"
 
 
 # ------------------------------------------------------------------ B: an answer has the day of the upload it is about

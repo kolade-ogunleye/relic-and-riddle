@@ -1798,12 +1798,20 @@ class PipelineDatabase:
         ]
 
     # ------------------------------------------------------------ publications
-    def record_publication(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: Dict[str, Any]):
+    def record_publication(self, topic_id: str, run_id: str, channel: str, status: str,
+                           response_payload: dict[str, Any]) -> int:
+        """Writes a receipt; returns its id."""
         with self._conn() as conn:
-            conn.execute("""
+            return int(conn.execute("""
             INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-            """, (topic_id, run_id, channel, status, json.dumps(response_payload, default=str), _now()))
+            """, (topic_id, run_id, channel, status, json.dumps(response_payload, default=str), _now())).lastrowid or 0)
+
+    def settle_receipt(self, receipt: int, status: str, response_payload: dict[str, Any]) -> None:
+        """The answer to an upload whose receipt was written before it was sent; the receipt keeps its date."""
+        with self._conn() as conn:
+            conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
+                         (status, json.dumps(response_payload, default=str), receipt))
 
     def record_upkeep(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: dict[str, Any]):
         """The receipt of work on a post that is already out: its cover, its captions, its thumbnail. `channel` is one

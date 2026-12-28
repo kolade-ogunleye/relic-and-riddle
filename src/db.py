@@ -709,13 +709,14 @@ class PipelineDatabase:
         One that closed undecided and can no longer be opened (TIMEOUT_HOLD_DAYS) does not count either.
         `posting`: a booking at its slot, which only one booked later or posted since may stop: a newer version that
         still waits for you is refused by its own approval, never the other way round.
-        `video`: only one that has its video already; while the later one is being made it may still end without."""
+        `video`: only one that is made; while the later one is being made it may still end without a video, also once
+        its file is written (main.run_cycle saves it minutes before the run is over)."""
         out = "'scheduled', 'publishing', 'published', 'publish_unknown'"
         alive = out if posting else out + ", 'producing', 'pending_approval', 'approved', 'simulated'"
         older = "'publishing', 'publish_unknown'" + ("" if posting else ", 'scheduled'")
         gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || n.run_id "
                 "AND s.value < ?))")
-        film = f"AND (COALESCE(n.master_video_path, '') <> '' OR n.status IN ({out})) " if video else ""
+        film = "AND n.status <> 'producing' " if video else ""
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "

@@ -1995,7 +1995,7 @@
    "E501": 9
   },
   "tests/test_rerender.py": {
-   "E501": 5,
+   "E501": 4,
    "E731": 2
   },
   "tests/test_reset_database.py": {

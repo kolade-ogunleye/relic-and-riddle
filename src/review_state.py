@@ -25,6 +25,8 @@ READY, OPEN, CHECKS, EDIT, TEXT, FLASH, NEW, AGAIN, MAKING = (
 WORDS = {READY: "", OPEN: "open it again", CHECKS: "run its checks again", EDIT: "shorten the caption",
          TEXT: "edit its text", FLASH: "look at a possible flash", NEW: "needs a new version",
          AGAIN: "its topic was made again", MAKING: "its topic is being made again now"}
+# ... and in a push, whose one line holds 40 characters with the name
+RING = {**WORDS, CHECKS: "run its checks", EDIT: "shorten caption", FLASH: "possible flash"}
 NOT_YOURS = (NEW, AGAIN, MAKING)   # nothing you do on this one makes it approvable
 STORED = "reviews-blocked"     # setting: the runs of NOT_YOURS as last looked at, for whoever asks every second
 
@@ -33,6 +35,7 @@ STORED = "reviews-blocked"     # setting: the runs of NOT_YOURS as last looked a
 class State:
     way: str = READY
     why: str = ""               # the card's reason, plain text
+    do: str = ""                # what the card says to do about it, plain text
 
     @property
     def yours(self) -> bool:
@@ -64,7 +67,8 @@ def _key(db: Any, run_id: str, run: dict[str, Any]) -> tuple:
     return (str(getattr(db, "db_path", id(db))), run_id, json.dumps(record, sort_keys=True, default=str),
             run.get("updated_at"), publishable.copy_sources_digest(run.get("script_payload")), topic.get("updated_at"),
             publishable.current_release(), _stamp(folder / "release_report.json") if folder else None,
-            db.made_again(run_id), db.made_again(run_id, video=True))
+            db.made_again(run_id), later := db.made_again(run_id, video=True),
+            state(db, later).way if later and (db.get_run(later) or {}).get("status") == "pending_approval" else "")
 
 
 def state(db: Any, run_id: str) -> State:
@@ -79,7 +83,9 @@ def state(db: Any, run_id: str) -> State:
             found = blocked(evidence, db.run_key(run_id))
             if len(_seen) > 256:
                 _seen.clear()
-            _seen[key] = State(found.way, found.short.removeprefix("Why: ")) if found else State()
+            _seen[key] = State(
+                found.way, found.short.removeprefix("Why: "),
+                found.more[-1].removeprefix("What fixes it: ")) if found else State()
         return _seen[key]
     except Exception as e:  # noqa: BLE001 - a line of a screen: never a crash, never a guess against the review
         log.warning("Where the review of %s stands could not be read: %s", run_id, e)

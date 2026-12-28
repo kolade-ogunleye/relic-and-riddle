@@ -432,7 +432,7 @@ def test_a_later_run_overtakes_it_only_once_it_has_a_video_and_each_rings_once(d
     assert n.need_you(db) == (1, 1)                                            # nothing to decide while it is made
     assert n.open_item(db, "cond:review-not-approvable:one")["title"].endswith("is being made again now")
     assert n.pending_pushes(db) == []
-    db.update_run("later", "producing", master_video_path="later/m.mp4")
+    db.update_run("later", "pending_approval", master_video_path="later/m.mp4")
     notice_conditions.sync(db)
     assert n.need_you(db) == (1, 1)
     assert n.open_item(db, "cond:review-not-approvable:one")["title"].endswith("its topic was made again")
@@ -470,8 +470,33 @@ def test_while_its_topic_is_made_again_the_card_itself_says_wait_and_not_reject(
     assert "is being made again now" in drawn and "Reject this one" not in drawn
     db.update_run("later", "failed")
     assert review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1") is None
+    # its file is saved minutes before the run is over: still being made
     db.update_run("later", "producing", master_video_path="later/m.mp4")
-    assert "was made again since" in review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1").head
+    assert "being made again" in review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1").head
+    hold("one", BLACK)       # with a check of its own that blocks it, it is not said that it can be approved
+    card = review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1")
+    assert "you can approve" not in card.short and "needs a new version first" in card.short
+
+
+def test_an_older_review_is_not_given_up_while_the_later_one_cannot_be_approved(db, waiting):
+    hold, _, _ = waiting
+    topic = db.get_run("one")["topic_id"]
+    db.update_run("two", "pending_approval")
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET topic_id = ? WHERE run_id = 'two'", (topic,))
+
+    def said():
+        card = review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1")
+        return " ".join([card.head, *card.more])
+    assert "was made again since" in said() and "Reject this one, or leave it" in said()
+    hold("two", BLACK)
+    assert "Reject this one" not in said() and "cannot be approved now: needs a new version" in said()
+    assert "If you reject it, you can approve this one." in said()
+    notice_conditions.sync(db)
+    body = n.open_item(db, "cond:review-not-approvable:one")["body"]
+    assert "If you reject it, you can approve this one." in body and "Reject it, or leave it" not in body
+    db.update_run("two", "rejected")
+    assert review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1") is None
 
 
 def _drawn():
@@ -485,7 +510,10 @@ def test_one_that_is_blocked_rings_once_for_its_run_with_why_and_is_not_counted(
     notice_conditions.sync(db)
     rings = {i["dedupe_key"]: i["alert"] for i in n.pending_pushes(db)}
     said = rings["cond:review-not-approvable:one"]
-    assert said.startswith("Finished, but can't be approved: ") and "Black" in said and n.need_you(db) == (1, 1)
+    assert said.startswith("Can't approve · ") and said.partition(" · ")[2] in db.run_name("one")
+    assert len(telegram_layout.alert_text([n.open_item(db, "cond:review-not-approvable:one")])) <= 40
+    assert "lack" in n.open_item(db, "cond:review-not-approvable:one")["body"].split("\n")[0]       # and why
+    assert n.need_you(db) == (1, 1)
     assert "one" not in str(rings.get(n.REVIEWS_KEY))
     n.clear_pushes(db, [i["id"] for i in n.pending_pushes(db)])
     hold("one", CAPTION)
@@ -493,6 +521,28 @@ def test_one_that_is_blocked_rings_once_for_its_run_with_why_and_is_not_counted(
     hold("one", BLACK)
     notice_conditions.sync(db)
     assert "cond:review-not-approvable:one" not in {i["dedupe_key"] for i in n.pending_pushes(db)}
+    db.update_run("one", "producing")          # made anew: another video, so it rings again when that one is blocked
+    notice_conditions.sync(db)
+    db.update_run("one", "pending_approval")
+    notice_conditions.sync(db)
+    assert "cond:review-not-approvable:one" in {i["dedupe_key"] for i in n.pending_pushes(db)}
+
+
+def test_on_the_upgrade_what_stood_on_the_card_has_rung_whatever_comes_first(db, waiting):
+    """A blocked review is written before the reviews' own item: marking it as rung kept the others from being taken
+    over, and each rang once more."""
+    hold, _, _ = waiting
+    db.update_approval_decision("one", "rejected")
+    notice_conditions.sync(db)
+    n.clear_pushes(db, [i["id"] for i in n.pending_pushes(db)])
+    db.reopen_approval("one")
+    with db._conn() as conn:
+        conn.execute("DELETE FROM settings WHERE key = ?", (n.RUNG_KEY,))
+        conn.execute("UPDATE approvals SET decision = 'pending' WHERE run_id = 'one'")
+        conn.execute("UPDATE runs SET status = 'pending_approval' WHERE run_id = 'one'")
+    hold("one", BLACK)
+    notice_conditions.sync(db)
+    assert n.REVIEWS_KEY not in {i["dedupe_key"] for i in n.pending_pushes(db)}
 
 
 def test_nothing_counts_as_rung_that_was_not_written(db, waiting, monkeypatch):
@@ -517,14 +567,18 @@ def test_a_reminder_never_rings_a_blocked_review_under_anothers_name(db, waiting
     assert [i["alert"].startswith("⏰ Review closes") for i in n.pending_pushes(db)] == [True]
 
 
-def test_what_stops_a_review_is_in_its_title_and_in_its_ring(db, waiting):
+@pytest.mark.parametrize("found, words, ring", [(CAPTION, "shorten the caption", "shorten caption"),
+                                                (MAYBE, "look at a possible flash", "possible flash")])
+def test_what_stops_a_review_is_in_its_title_and_in_its_ring(db, waiting, found, words, ring):
     hold, _, _ = waiting
     db.update_approval_decision("two", "rejected")
-    hold("one", CAPTION)
+    hold("one", found)
     notice_conditions.sync(db)
     item = n.open_item(db, n.REVIEWS_KEY)
-    assert item["title"] == "Review: shorten the caption" and item["alert"].startswith("Review: shorten the caption · ")
-    assert n.kind_word(item) == "review" and len(telegram_layout.alert_text([item])) <= 40
+    assert item["title"] == f"Review: {words}" and n.kind_word(item) == "review"
+    said = telegram_layout.alert_text([item])
+    assert f"Review: {ring} · " in said and len(said) <= 40                     # its words are short, its name stays
+    assert said.rpartition(" · ")[2] in db.run_name("one")
 
 
 def test_it_is_not_cleared_in_bulk_and_keeps_its_closing_time(db, waiting):
@@ -678,18 +732,58 @@ def test_a_topic_you_dropped_is_not_waited_for(db, change, there):
         if change == "gone":
             conn.execute("DELETE FROM topics WHERE id = ?", (topic,))
         else:
-            conn.execute("UPDATE topics SET status = ? WHERE id = ?", (change, topic))
+            conn.execute("UPDATE topics SET status = ?, updated_at = ? WHERE id = ?", (
+                change, datetime.now(UTC).isoformat(), topic))
     notice_conditions.resolve_events(db)
     assert n.has_open(db, f"research-named:{topic}") == there
 
 
-@pytest.mark.parametrize("title, left, there", [("Batch episode failed", 2, True), ("Batch episode failed", 0, False),
-                                                ("Batch ended", 0, True), ("Batch stopped", 0, True)])
-def test_the_batch_goes_on_only_while_it_does(db, title, left, there):
-    n.post(db, n.NEEDS, "batch-failed", title, "x", now=T0)
+@pytest.mark.parametrize("title, left, queued, begun, hours, there", [
+    ("Batch episode failed", 2, True, False, 1, True), ("Batch episode failed", 0, True, False, 1, True),
+    ("Batch episode failed", 0, True, True, 1, True), ("Batch episode failed", 0, False, False, 1, True),
+    ("Batch episode failed", 0, False, True, 1, False), ("Batch episode failed", 0, False, False, 30, False),
+    ("Batch ended", 0, False, True, 1, True), ("Batch stopped", 0, False, True, 1, True)])
+def test_the_batch_goes_on_until_its_last_episode_begins_or_it_ends(db, title, left, queued, begun, hours, there):
+    """Its counter is 0 as soon as the last one is queued: that is no beginning yet (`begun` beside `queued`: another
+    run, the day's own)."""
+    import time
+    now = time.time()
+    n.post(db, n.NEEDS, "batch-failed", title, "x", now=now - 60)
     db.set_setting("produce_remaining", str(left))
+    db.set_setting("produce_started_at", datetime.fromtimestamp(now - hours * HOUR, UTC).isoformat())
+    db.set_setting("manual-runs-queued", json.dumps([{"batch": True}] if queued else []))
+    if begun:
+        db.create_run("begun", db.list_all_topics()[0]["id"])
+        db.update_run("begun", "producing")
     notice_conditions.resolve_events(db)
     assert n.has_open(db, "batch-failed") == there
+
+
+@pytest.mark.parametrize("key", ["worker-crash", "review-lost:done", "undelivered:done"])
+@pytest.mark.parametrize("status", ["scheduled", "published", "timeout"])
+def test_what_is_said_of_a_run_that_was_settled_already_stays_until_it_is_read(db, key, status):
+    """A crash after the Reel was booked closed at the next look, before anybody could read it."""
+    import time
+    _run(db, "done", status)
+    n.post(db, n.NEEDS, key, "A run crashed", "x", now=time.time() + 5, run="done")
+    notice_conditions.resolve_events(db)
+    assert n.has_open(db, key)
+    with db._conn() as conn:       # the same run goes on: that says nothing of the item
+        conn.execute("UPDATE runs SET status = 'published', updated_at = ? WHERE run_id = 'done'",
+                     (datetime.fromtimestamp(time.time() + 60, UTC).isoformat(),))
+    notice_conditions.resolve_events(db)
+    assert n.has_open(db, key)
+
+
+def test_a_topic_that_was_set_aside_already_keeps_its_notice(db):
+    import time
+    topic = db.list_all_topics()[0]["id"]
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET status = 'rejected' WHERE id = ?", (topic,))
+    n.post(db, n.NEEDS, f"research-named:{topic}", "This topic waits for Wikimedia", "x", now=time.time() + 5)
+    for _ in range(2):
+        notice_conditions.resolve_events(db)
+        assert n.has_open(db, f"research-named:{topic}")
 
 
 # ------------------------------------------------------------------ one typeface

@@ -2005,8 +2005,9 @@ def ring_anew(db) -> None:
         return
     with db._conn() as conn:
         making = {r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'producing'")}
-    if making & set(rung):
-        db.set_setting(RUNG_KEY, json.dumps([r for r in rung if r not in making]))
+    kept = [r for r in rung if r.partition(":")[0] not in making]     # also "<run>:blocked", rung for its last video
+    if kept != list(rung):
+        db.set_setting(RUNG_KEY, json.dumps(kept))
 
 
 def rang_for(db, runs: Sequence[str]) -> None:

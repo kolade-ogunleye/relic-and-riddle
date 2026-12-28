@@ -16,6 +16,7 @@ import html
 import json
 import logging
 import time
+from datetime import datetime
 from typing import Any
 
 from . import notifications as notes
@@ -114,6 +115,7 @@ def _reviews(db) -> list[dict[str, Any]]:
     # D: its title and its ring say what comes first; one that an earlier release recorded is renewed by itself
     found = states.get(first.run_id)
     before = found.words if found and not made_before_release(db, first.run_id) else ""
+    ring = f"Review: {review_state.RING[found.way]} · " if found and before else "Review ready · "
     out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
                 "title": (f"Review: {before}" if before else "Review ready") if one else
                 f"{len(waiting)} reviews for you",
@@ -121,8 +123,7 @@ def _reviews(db) -> list[dict[str, Any]]:
                 "once": True,   # rc99: ever, also when it left the list and came back
                 "subject": db.run_name(first.run_id) if one else "",
                 "run": first.run_id if one else "", "body": body, "count": len(waiting),
-                "alert": (f"Review: {before} · {db.run_name_within(first.run_id, 27 - len(before))}" if before else
-                          "Review ready · " + db.run_name_within(first.run_id, 23)),
+                "alert": ring + db.run_name_within(first.run_id, 38 - len(ring)),
                 "due": first_at,   # the panel's order: deadline first
                 "actions": [_reviews_action(db, first.run_id, len(waiting))]})
     return out
@@ -132,14 +133,17 @@ def _blocked_item(db, waiting: Any, state: Any) -> dict[str, Any]:
     """The line of a review that nothing of yours makes approvable: not one of the things that need you, not hidden, and
     with its closing time. One that needs a new version rings once for its run, with why: it is finished, and no other
     message says that it cannot go out."""
-    from .review_state import AGAIN, MAKING, NEW
-    do = {AGAIN: "Reject it, or leave it: it closes by itself.",
-          MAKING: "If that run ends without a video, you can approve this one."}.get(
-        state.way, "Open it for a new version, or reject it.")
-    loud = {"loud": f"Finished, but can't be approved: {state.why.rstrip('.')}"} if state.way == NEW else {}
+    from .review_state import NEW
+    do = "Open it for a new version, or reject it." if state.way == NEW else html.escape(
+        state.do[:1].upper() + state.do[1:], quote=False)
+    if state.why == state.do:      # one sentence says both
+        do = ""
+    # its ring: which video it is; the reason is its item's first line
+    loud = {"loud": f"Can't approve · {db.run_name_within(waiting.run_id, 22)}"} if state.way == NEW else {}
     return {"key": PREFIX + "review-not-approvable:" + waiting.run_id, "section": notes.INFO, "emoji": "🚫",
             "title": f"Cannot be approved: {state.words}", "subject": db.run_name(waiting.run_id),
-            "run": waiting.run_id, "body": f"{html.escape(state.why.rstrip('.'), quote=False)}.\n{do}", "count": 1,
+            "run": waiting.run_id, "count": 1,
+            "body": f"{html.escape(state.why.rstrip('.'), quote=False)}.\n{do}".strip(),
             "due": waiting.closes, "actions": [_reviews_action(db, waiting.run_id)], **loud}
 
 
@@ -438,13 +442,15 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         rows = {r["dedupe_key"]: dict(r) for r in conn.execute(
             "SELECT * FROM notifications WHERE dedupe_key LIKE 'cond:%' AND id IN "
             "(SELECT MAX(id) FROM notifications WHERE dedupe_key LIKE 'cond:%' GROUP BY dedupe_key)")}
+    if held:   # before anything is marked as rung: on the upgrade what stands on the card has rung
+        stood = rows.get(notes.REVIEWS_KEY)
+        notes.adopt_rung(db, str(stood.get("matter") or "") if stood and stood["state"] == notes.OPEN else "")
     for c in held:
         if c.get("keep"):
             continue   # not known yet: neither posted nor resolved
         last = rows.get(c["key"])
         fresh: list[str] = []
         if c.get("once"):   # each of them rings once, ever: one that left and came back is not new (rc99)
-            notes.adopt_rung(db, str(last.get("matter") or "") if last and last["state"] == notes.OPEN else "")
             fresh = notes.not_rung(db, c["matter"])
         same = last and (last["title"], last["subject"], last["body"], last["run_id"] or "") == (
             c["title"], c["subject"], c["body"], c.get("run") or "")
@@ -569,16 +575,16 @@ def resolve_events(db) -> int:
             run = db.get_run(ref or str((notes.open_item(db, key) or {}).get("run_id") or ""))
             done = bool(run) and (run.get("status") in SETTLED or (
                 run.get("status") != "approved" and bool(notes.replaced_runs(db, [run["run_id"]], made=True))))
+            done = _since(db, key, bool(run) and run.get("status") in SETTLED, (run or {}).get("updated_at")) and done
         elif kind == "research-named":   # you dropped that topic, or put it on hold: there is nothing to ask for again
             from .db import SET_ASIDE_STATUSES
             topic = db.get_topic_by_id(ref)
             done = not topic or topic.get("status") in (*SET_ASIDE_STATUSES, "archived") or (
                 ref in db.topic_holds(lasting=True))
+            done = _since(db, key, bool(topic) and done, (topic or {}).get("updated_at")) and done
         elif key == "batch-failed":      # "The batch goes on": it has ended since. What says that it ended stays
-            from .control import BATCH_REMAINING_KEY
             item = notes.open_item(db, key)
-            done = bool(item) and item["title"] == "Batch episode failed" and not int(
-                db.get_setting(BATCH_REMAINING_KEY) or 0)
+            done = bool(item) and item["title"] == "Batch episode failed" and _batch_over(db, item)
         elif key == "no-video":   # rc92: a run began since, or its day is over
             from . import today
             item = notes.open_item(db, key)
@@ -609,6 +615,45 @@ def resolve_events(db) -> int:
         if done:
             gone.append(key)
     return sum(notes.close_key(db, key, notes.RESOLVED) for key in gone)
+
+
+SAID_AFTER = "notices-said-after"     # setting: {item: its row} of those written once their cause was over
+
+
+def _since(db, key: str, over: bool, changed: Any) -> bool:
+    """Whether what ends an item came after it was written. An item written when its run was settled already, or its
+    topic set aside, tells you just that (a crash after the Reel was booked): it stays until you have read it. Found
+    out at the first look, seconds after it was written, and kept: a later step of the same run changes nothing."""
+    item = notes.open_item(db, key) or {}
+    try:
+        kept = json.loads(db.get_setting(SAID_AFTER) or "{}")
+    except ValueError:
+        kept = {}
+    if kept.get(key) == item.get("id"):
+        return False
+    try:
+        at = datetime.fromisoformat(str(changed)).timestamp()
+    except ValueError:
+        return True
+    if not over or at > float(item.get("updated_at") or 0):
+        return True
+    kept = {k: v for k, v in kept.items() if notes.has_open(db, k)}
+    db.set_setting(SAID_AFTER, json.dumps({**kept, key: item.get("id")}))
+    return False
+
+
+def _batch_over(db, item: dict[str, Any]) -> bool:
+    """Whether "the batch goes on" has come true or is over: its last episode has begun since, or the batch ended by
+    its age. Its counter goes to 0 when the last one is queued, before anything begins."""
+    from . import today
+    from .control import BATCH_REMAINING_KEY, MANUAL_QUEUE_KEY, batch_expired
+    if int(db.get_setting(BATCH_REMAINING_KEY) or 0):
+        return False
+    try:
+        queued = any(e.get("batch") for e in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]"))
+    except (AttributeError, TypeError, ValueError):
+        queued = False
+    return batch_expired(db) or not queued and today.began_since(db, float(item.get("updated_at") or 0))
 
 
 LIVE_BOOKINGS = ("pending", "waiting", "posting", "published")   # booked, being sent, or out

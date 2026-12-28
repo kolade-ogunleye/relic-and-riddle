@@ -687,7 +687,7 @@ def test_audit_log_formatting_and_ellipses(db):
     assert "<blockquote expandable>" in res
     assert "A" * 70 in res
     # The short payload must be rendered inline
-    assert "<code>short_action_here</code>" in res
+    assert "→ short_action_here" in res and "<code>" not in res        # read, never typed: plain text (rc99)
 
 
 def test_dashboard_command_no_redundant_sent_above_message(db, monkeypatch):

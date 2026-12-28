@@ -13,7 +13,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -338,6 +338,26 @@ def _way(stop: list[dict[str, Any]]) -> str:
     return ways.FLASH if all(flash(c) or by_text(c) for c in stop) else ways.NEW
 
 
+def _then(ev: ReviewEvidence, key: str) -> str:
+    """What becomes of an older review once the later run of its topic is out of its way."""
+    from . import review_state as ways
+
+    own = blocked(replace(ev, making=False, again="", later=""), key)
+    return f"this one is next, and it {OWN_STEP[own.way]} first" if own and own.way != ways.READY else (
+        "you can approve this one"
+    )
+
+
+OWN_STEP = {
+    "open": "must be opened again",
+    "checks": "must run its checks again",
+    "edit": "needs a shorter caption",
+    "text": "needs a change to its text",
+    "flash": "needs your look at a possible flash",
+    "new": "needs a new version",
+}
+
+
 def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
     """Why the review of this version cannot be approved and what mends it, None when nothing on record holds it. The
     one source of both for the card and for every line about it (review_state)."""
@@ -349,10 +369,22 @@ def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
         return Verdict(
             False,
             "⏳ Its topic is being made again now",
-            ["If that run ends without a video, you can approve this one."],
-            "If that run ends without a video, you can approve this one.",
+            [f"If that run ends without a video, {_then(ev, key)}."],
+            f"If that run ends without a video, {_then(ev, key)}.",
             {"text": "⏳ Progress", "style": "primary", "callback_data": "cprog:"},
             way=ways.MAKING,
+        )
+    if ev.again and ev.later:  # neither can go out as it is: giving this one up could leave none
+        return Verdict(
+            False,
+            "⛔ Its topic was made again since",
+            [
+                f"Why: {ev.again} is the later one, and it cannot be approved now: {ev.later}.",
+                f"What fixes it: settle that one first. If you reject it, {_then(ev, key)}.",
+            ],
+            f"Why: {ev.again} is the later one, and it cannot be approved now: {ev.later}.",
+            {"text": "🎬 Reviews", "style": "primary", "callback_data": "creviews:"},
+            way=ways.AGAIN,
         )
     if ev.again:  # two episodes of one topic never go out
         return Verdict(

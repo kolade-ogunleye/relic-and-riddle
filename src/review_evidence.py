@@ -44,7 +44,8 @@ class ReviewEvidence:
     posted: dict
     blockers: list[dict]
     again: str = ""   # another run of its topic that waits, is booked or went out since (db.made_again): its name
-    making: bool = False   # that one has no video yet: if it ends without, this one can be approved
+    making: bool = False   # that one is still being made: if it ends without a video, this one is next
+    later: str = ""   # why the later one waits and cannot be approved either (review_state's words)
 
     @classmethod
     def _assess(cls, db, run, report, posted):
@@ -86,6 +87,9 @@ class ReviewEvidence:
         newer = db.made_again(run_id) if hasattr(db, "made_again") else None
         done = db.made_again(run_id, video=True) if newer else None
         found.again, found.making = db.run_label(done or newer) if newer else "", bool(newer and not done)
+        if done and (db.get_run(done) or {}).get("status") == "pending_approval":
+            from .review_state import state
+            found.later = state(db, done).words
         return found
 
     @property

@@ -167,11 +167,12 @@ def differs(stage: Path, payload: dict[str, Any], copies: tuple[str, ...]) -> st
         try:
             drawn = json.loads((stage / copy / "still_layout.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return "the words on the new slides could not be read back, so nobody can say that they are the checked ones"
+            return "the words on the new slides could not be read back, so nobody can say they are the checked ones"
         clean = facebook_photo_caption if copy == "carousel_fb" else neutral_cues
         slides = [drawn[name] for name in sorted(drawn)]
         if len(slides) != len(cards):
-            gone = [str(r.get("omitted")) for s in slides[:1] for r in (s.get("recipe") or {}).get("deck_dropped") or []]
+            first = (slides[0].get("recipe") or {}) if slides else {}
+            gone = [str(r.get("omitted")) for r in first.get("deck_dropped") or []]
             return f"only {len(slides)} of its {len(cards)} slides were drawn" + (
                 f": {', '.join(gone)} is missing" if gone else "")
         for n, (card, slide) in enumerate(zip(cards, slides, strict=True), 1):

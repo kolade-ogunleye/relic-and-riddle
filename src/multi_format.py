@@ -4356,7 +4356,6 @@ def slides_that_do_not_fit(payload: dict[str, Any]) -> dict[int, str]:
     (production, 27 December 2026: one long body held a finished deck). Nothing is kept of the drawing."""
     from .figures import deck_lead
     from .refusal import LayoutError
-    cards = payload.get("carousel_slides") or []
     narration, lead = str(payload.get("narration_script") or ""), deck_lead(payload)
     from .slide_evidence import in_units, marked
     said = in_units(marked(payload), narration, lead)

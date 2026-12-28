@@ -15,8 +15,9 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from src import carousel_lazy, operator_copy, own_time, slide_fix, slide_words
+from src import carousel_lazy, operator_copy, own_time, slide_evidence, slide_fix, slide_words
 from src.control import make_command_handler
+from src.figures import deck_lead
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_state import publication_problem, review_fingerprint
 from src.telegram_ui import BUTTON_LIMIT
@@ -51,11 +52,13 @@ def world(coord, monkeypatch):
         folder = Path(output_dir) / ("carousel_fb" if facebook else "carousel")
         folder.mkdir(parents=True, exist_ok=True)
         slides, record = [], {}
+        said = slide_evidence.in_units(slide_evidence.marked(payload), payload.get("narration_script") or "",
+                                       deck_lead(payload))   # the words as the renderer draws them
         for n, card in enumerate(payload["carousel_slides"], 1):
             shade = hashlib.sha256(f"{card['heading']}|{card['body']}|{facebook}".encode()).digest()
             Image.new("RGB", (64, 80), tuple(shade[:3])).save(folder / f"carousel_slide_{n:02d}.jpg")
             slides.append(folder / f"carousel_slide_{n:02d}.jpg")
-            record[slides[-1].name] = on_the_picture(card["heading"], card["body"])
+            record[slides[-1].name] = on_the_picture(said[n - 1]["heading"], said[n - 1]["body"])
         (folder / "still_layout.json").write_text(json.dumps(record), encoding="utf-8")
         return slides
     monkeypatch.setattr(c.multiformat_gen, "generate_carousel_sequence", draw)
@@ -322,8 +325,9 @@ def test_never_once_it_posts_or_may_have_posted(world, status):
 
 @pytest.mark.parametrize("tap", ["cancel", "keep"])
 def test_a_tap_that_ends_it_during_the_check_wins_and_nothing_is_said_to_be_held(world, monkeypatch, tap):
+    verify = world._verify_final_copy
     monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: (
-        world.cancel_post(carousel(world)["id"]) if tap == "cancel" else keep(world)) and None)
+        world.cancel_post(carousel(world)["id"]) if tap == "cancel" else keep(world)) and verify(*a, **k))
     said = send(world, "r1", f"slide 4: {RIGHT}")
     assert said == f"❌ {slide_fix.NOT_SAVED}" and world.started == []
     assert carousel(world)["status"] == ("cancelled" if tap == "cancel" else "waiting")
@@ -333,8 +337,9 @@ def test_a_tap_that_ends_it_during_the_check_wins_and_nothing_is_said_to_be_held
 
 def test_two_messages_at_once_the_second_is_told_to_wait(world, monkeypatch):
     seen = []
+    verify = world._verify_final_copy
     monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: seen.append(
-        send(world, "r1", "slide 5: The fifth.")) if not seen else None)
+        send(world, "r1", "slide 5: The fifth.")) or verify(*a, **k))
     assert send(world, "r1", f"slide 4: {RIGHT}").startswith("✅")
     assert "still being checked" in seen[0] and slide_fix.STOPPED in seen[0]
 
@@ -435,7 +440,8 @@ def test_a_stop_during_the_check_leaves_it_held_and_is_said(world, monkeypatch):
 
 
 def test_while_words_are_checked_nothing_says_that_they_were_lost(world, monkeypatch):
-    monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: slide_fix.resume(world))
+    verify = world._verify_final_copy
+    monkeypatch.setattr(world, "_verify_final_copy", lambda *a, **k: slide_fix.resume(world) or verify(*a, **k))
     said = len(world.alerts)
     assert send(world, "r1", f"slide 4: {RIGHT}").startswith("✅") and len(world.alerts) == said
 

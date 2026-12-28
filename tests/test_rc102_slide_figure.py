@@ -163,7 +163,7 @@ def test_the_marks_of_the_type_are_no_difference(tmp_path):
 
 
 def test_the_real_renderer_draws_the_checked_figure(tmp_path):
-    """The whole Instagram copy, drawn: slide 4 keeps its figure, slide 5, which nobody corrected, loses the same one."""
+    """Instagram, drawn: slide 4 keeps its figure, slide 5, which nobody corrected, loses the same one."""
     photos = []
     for n in range(3):
         photos.append(tmp_path / f"photo{n}.jpg")

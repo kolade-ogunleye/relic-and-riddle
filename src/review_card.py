@@ -321,18 +321,21 @@ def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> 
 
 
 def _way(stop: list[dict[str, Any]]) -> str:
-    """What makes a version with these blocking checks approvable, as `fixes` says it: EDIT or FLASH while every one of
-    them has that way out, NEW once one is in the video itself, else LOOK (the check's own words say it)."""
+    """What makes a version with these blocking checks approvable, by what this card offers for each: EDIT, TEXT or
+    FLASH while every one of them has a way out here, NEW once one has none but a new version."""
     from . import review_state as ways
 
     def flash(c: dict[str, Any]) -> bool:
         return bool(c.get("name") == "picture_flash" and c.get("hold") and not c.get("intervals"))
 
+    def by_text(c: dict[str, Any]) -> bool:   # its own advice, in the review's words, names Edit text
+        return _in(TEXT_CHECKS)(c) or any("Edit text" in note for note in check_notes([c]))
+
     if all(_in(TEXT_CHECKS)(c) for c in stop):
         return ways.EDIT
-    if any((_render(c) or _in(MEASUREMENT_CHECKS)(c)) and not flash(c) for c in stop):
-        return ways.NEW
-    return ways.FLASH if any(flash(c) for c in stop) else ways.LOOK
+    if all(by_text(c) for c in stop):
+        return ways.TEXT
+    return ways.FLASH if all(flash(c) or by_text(c) for c in stop) else ways.NEW
 
 
 def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
@@ -342,6 +345,15 @@ def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
 
     posted, stop = ev.posted if isinstance(ev.posted, dict) else {}, ev.blockers
     again = {"text": "🎬 Open it again", "style": "primary", "callback_data": f"resend:{key}"}
+    if ev.making:  # nothing to decide yet, and nothing to give up
+        return Verdict(
+            False,
+            "⏳ Its topic is being made again now",
+            ["If that run ends without a video, you can approve this one."],
+            "If that run ends without a video, you can approve this one.",
+            {"text": "⏳ Progress", "style": "primary", "callback_data": "cprog:"},
+            way=ways.MAKING,
+        )
     if ev.again:  # two episodes of one topic never go out
         return Verdict(
             False,
@@ -378,17 +390,17 @@ def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
             way=ways.CHECKS,
         )
     if stop:
-        text_only = all(_in(TEXT_CHECKS)(c) for c in stop)
+        way = _way(stop)
         fix = (
-            {"text": "✏️ Shorten the caption", "callback_data": f"rve:{key}"}
-            if text_only
+            {"text": "✏️ Shorten the caption" if way == ways.EDIT else "✏️ Edit text", "callback_data": f"rve:{key}"}
+            if way in (ways.EDIT, ways.TEXT)
             else {"text": "🔄 Choose a new version", "callback_data": f"rvg:{key}"}
         )
         more = [f"Why: {check_notes(stop[:1])[0]}" if len(stop) == 1 else f"Why: {ev.blocker_names}."]
         more += [f"What fixes it: {f}" for f in fixes(stop)] or [
             "What fixes it: what the check says, or a new version."
         ]
-        return Verdict(False, BLOCKED, more, more[0], {**fix, "style": "primary"}, way=_way(stop))
+        return Verdict(False, BLOCKED, more, more[0], {**fix, "style": "primary"}, way=way)
     return None
 
 

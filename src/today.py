@@ -217,19 +217,19 @@ def video(db, now: float | None = None) -> Today:
 
     def name(run: dict[str, Any]) -> str:
         return html.escape(db.run_name(run["run_id"]))
-    if waiting_ := [r for r in runs if r["status"] == "pending_approval"]:
-        from .review_state import state
-        waits = next((r for r in waiting_ if state(db, r["run_id"]).yours), None)
-        if waits:
-            return Today(True, f"Today: {name(waits)} was made and waits for you", "✅")
-        first = waiting_[0]
-        return Today(True, f"Today: {name(first)} was made; {state(db, first['run_id']).words}", "🚫")
+    from .review_state import state
+    reviews = [(r, state(db, r["run_id"])) for r in runs if r["status"] == "pending_approval"]
+    waits = next((r for r, stands in reviews if stands.yours), None)
+    if waits:
+        return Today(True, f"Today: {name(waits)} was made and waits for you", "✅")
     made = next((r for r in runs if r["status"] in MADE), None)
     if made:
         return Today(True, f"Today: {name(made)} {MADE[made['status']]}", "✅")
     making = next((r for r in runs if r["status"] in MAKING), None)
     if making:
         return Today(True, f"Today: {name(making)} is being made", "⏳")
+    if reviews:   # it hides no other video of the day
+        return Today(True, f"Today: {name(reviews[0][0])} was made, but {reviews[0][1].words}", "🚫")
     due = due_time(db, now)
     if (n := _enough(db, now)) and not is_paused(db):
         return Today(True, f"Today's run rests: {n} finished videos are ahead", "📦")

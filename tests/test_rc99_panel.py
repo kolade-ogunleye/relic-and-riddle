@@ -55,29 +55,58 @@ def test_the_operators_line_names_gol_gumbaz_and_when_it_closes(subject, place):
     assert line == f"1. 🖼 Gol Gumbaz · by {n.due_text(TUESDAY, T0, short=True)}"
 
 
-@pytest.mark.parametrize("due", [None, T0 + 2 * HOUR, TUESDAY, TUESDAY + 9 * 86400, T0 - 3 * HOUR])
-@pytest.mark.parametrize("more", [1, 3])
-def test_every_topics_line_says_which_topic_it_is(due, more):
-    """The drawn line of every topic of the catalogue: its name, or a part of it that no other topic's title holds
-    ("King", "first", "Great" and "Montezuma" named none, or two)."""
+KINDS = [("Production failed", "❌", "fail:x"), ("Carousel waiting", "🖼", "post-failed:9"),
+         ("Cannot be approved: needs a new version", "🚫", "cond:review-not-approvable:x")]
+
+
+@pytest.mark.parametrize("number", [3, 12])
+@pytest.mark.parametrize("due", [None, T0 + 2 * HOUR, TUESDAY, T0 - 3 * HOUR])
+@pytest.mark.parametrize("title, emoji, key", KINDS, ids=["failed", "carousel", "not approvable"])
+def test_every_topics_line_says_which_topic_it_is(title, emoji, key, due, number):
+    """The drawn line of every topic of the catalogue: its name, or a shorter one that holds its proper name and that no
+    other topic shares ("Rome's dice", never "dice"; "King" and "first" named none). Where neither has room, the first
+    letters that no other title begins with. A review that cannot be approved says so whatever its time."""
     from src import ideas
     from src.db import short_title
-    names = list(dict.fromkeys(short_title(i["title"]) for i in ideas.catalogue()))
-    said = {}
+    names, said, cut = list(dict.fromkeys(short_title(i["title"]) for i in ideas.catalogue())), {}, 0
     for name in names:
-        line = _line(name, "Production failed", due, more=more)
-        first = line.removeprefix("1. ❌ ").split(" · ")[0].removesuffix(f" ({more})")
-        assert first.removesuffix("…").casefold() in name.casefold(), (name, line)
-        assert topic_names.distinct(first, name) or topic_names.begins(name, n.tg_len(first)), (name, line)
-        assert not due or ("clos" in line or " · by " in line), line            # its deadline, never a bare time
+        item = {"id": 1, "subject": name, "title": title, "due_at": due, "emoji": emoji, "place": "",
+                "dedupe_key": key}
+        line = n.plain(n.entry_line(number, [item], T0))
+        assert n.tg_len(line) <= n.LIST_LINE
+        first = line.removeprefix(f"{number}. ").removeprefix(f"{emoji} ").split(" · ")[0]
         assert said.setdefault(first.casefold(), name) == name, (line, said[first.casefold()])
-    assert len(names) > 400
+        if first.endswith("…"):
+            cut += 1
+            assert first[:-1].casefold() in name.casefold(), (name, line)
+        else:
+            own, proper = {topic_names._bare(w) for w in first.split()}, topic_names._names(name.split())
+            assert own <= {topic_names._bare(w) for w in name.split()}, (name, line)
+            ends = [topic_names._bare(name.split()[max(p)]) for p in proper]
+            assert not proper or own & set(ends), (name, line)                 # a proper name, or the end of one
+            assert first == name or first.count('"') % 2 == 0 and not first.endswith("'"), (name, line)
+        if key.startswith("cond:"):
+            assert " · can't approve" in line or line.endswith(" · blocked"), line
+        else:
+            assert not due or "clos" in line or " · by " in line, line          # a deadline, never a bare time
+    assert len(names) > 400 and cut <= 25, cut
+
+
+def test_names_as_the_operator_reads_them():
+    for title, room, name in (
+            ("Rome's crooked dice", 11, "Rome's dice"), ("Underground City of Derinkuyu", 11, "Derinkuyu"),
+            ("runes in Hagia Sophia", 15, "Hagia Sophia"), ("Marco Polo's missing wall", 17, "Marco Polo's wall"),
+            ("Tutankhamun's cryptic shrine", 20, "Tutankhamun's shrine"), ("Tiara of Saitaphernes", 14, "Saitaphernes"),
+            ("How old is Serpent Mound?", 15, "Serpent Mound"), ("Nazca Lines · TikTok", 12, "Nazca Lines")):
+        assert topic_names.within(title, room) == name, title
+    assert "TikTok" not in _line("Whispering Gallery of Gol Gumbaz · TikTok", "TikTok not booked", TUESDAY)
 
 
 def test_a_name_no_part_of_which_tells_it_apart_gives_its_other_words_up_first():
     others = ("Roman Self-Healing Concrete",)
     item = {"subject": "Roman Dodecahedra", "titles": others}
-    assert n.short_name(item, 12, whole=True) == "Dodecahedra" and n.short_name(item, 6, whole=True) == ""
+    assert n.short_name(item, 12, whole=True) == n.short_name(item, 6, whole=True) == ""
+    assert topic_names.end_of("Roman Dodecahedra", 12, others) == "Dodecahedra"          # only where nothing else fits
     assert _line("Supercalifragilisticexpialidocious", "Run failed", TUESDAY).startswith("1. ❌ Supercali")
     for room in range(3, 30):                                       # a sign of two units counts as two, as in Telegram
         assert n.tg_len(name_within("𒀭𒂗𒍪𒀭𒂗𒍪𒀭𒂗𒍪 𒀭𒂗𒍪𒀭𒂗𒍪𒀭𒂗𒍪", room)) <= room
@@ -232,11 +261,11 @@ def test_a_documentary_and_a_reel_say_nothing_of_each_other(db, other, own):
 
 
 # ------------------------------------------------------------------ the rest of the class
-@pytest.mark.parametrize("key", ["preflight", "worker-crash", "batch-failed", "research-named:t9", "research-wait:"])
+@pytest.mark.parametrize("key", ["preflight", "worker-crash", "batch-failed", "research-named:", "research-wait:"])
 def test_what_another_run_does_says_nothing_of_a_start_that_failed(db, key):
     """Each has its own end: a pre-flight that passes, that run settled, the next batch, that topic's own start."""
     _run(db, "crashed", "failed", made=-HOUR)
-    key = key + "crashed" if key.endswith("wait:") else key
+    key += {"research-named:": db.list_all_topics()[2]["id"], "research-wait:": "crashed"}.get(key, "")
     n.post(db, n.NEEDS, key, "It did not start", "x", now=T0, run="crashed" if key == "worker-crash" else None)
     _run(db, "other", "producing", topic=1, made=HOUR)
     notice_conditions.resolve_events(db)
@@ -256,13 +285,17 @@ def test_a_crash_goes_when_its_own_run_is_settled(db):
 def test_a_review_that_could_not_be_resumed_stays_until_its_run_is_settled(db, key):
     """The approval itself can be what failed: the run is then `approved` or `failed`, and this is all that says so."""
     for status, there in (("pending_approval", True), ("approved", True), ("failed", True), ("timed_out", True),
-                          ("rejected", False), ("regenerate", False), ("scheduled", False), ("publishing", False),
+                          ("timeout", False), ("cancelled", False), ("publish_unknown", False), ("rejected", False),
+                          ("regenerate", False), ("scheduled", False), ("publishing", False),
                           ("published", False)):
         run = f"lost-{status}"
         _run(db, run, status)
         n.post(db, n.NEEDS, f"{key}{run}", "Review not resumed", "x", run=run, now=T0)
         notice_conditions.resolve_events(db)
         assert n.has_open(db, f"{key}{run}") == there, status
+    _run(db, "later", "producing", made=HOUR)                                 # a later run took a failed one's topic on
+    notice_conditions.resolve_events(db)
+    assert not n.has_open(db, f"{key}lost-failed") and n.has_open(db, f"{key}lost-approved")
 
 
 def test_a_tiktok_that_was_not_booked_closes_once_it_is(db):
@@ -325,8 +358,14 @@ CAPTION = {"name": "caption_length", "status": "fail", "detail": "The caption ha
 MAYBE = {"name": "picture_flash", "status": "needs_review", "hold": True, "held": [{"start": 4.0, "end": 4.4}],
          "detail": "Possible flash at 0:04-0:04"}
 FACTS = {"name": "facts", "status": "fail", "detail": "made under earlier rules"}
+CREDITS = {"name": "licence_credits", "status": "fail",
+           "detail": "Photo credits do not fit the caption. Shorten the text so they fit (Edit, for a caption), or "
+                     "Regenerate with fewer photos that need a credit."}
+SOURCES = {"name": "provenance", "status": "fail", "detail": "its narration (voiceover.mp3) is missing"}
 CASES = [((BLACK,), "new", "needs a new version"), ((CAPTION,), "edit", "shorten the caption"),
-         ((MAYBE,), "flash", "look at a possible flash"), ((FACTS,), "look", "a check stops it"),
+         ((MAYBE,), "flash", "look at a possible flash"), ((FACTS,), "new", "needs a new version"),
+         ((SOURCES,), "new", "needs a new version"), ((CREDITS,), "text", "edit its text"),
+         ((CAPTION, CREDITS), "text", "edit its text"),
          ((CAPTION, BLACK), "new", "needs a new version"), ("no report", "checks", "run its checks again"),
          ("no text", "open", "open it again")]
 
@@ -356,6 +395,7 @@ def test_what_you_can_mend_stays_yours_with_its_real_way_out(db, waiting, found,
         assert not n.has_open(db, "cond:review-not-approvable:one")
         body = n.open_item(db, n.REVIEWS_KEY)["body"]
         assert f"cannot be approved yet: {words}" in body and "new version" not in body
+        assert "new version" not in card.fix["text"].casefold() or way == "flash"      # the card's button does it
     else:
         item = n.open_item(db, "cond:review-not-approvable:one")
         assert item["section"] == n.INFO and item["title"] == f"Cannot be approved: {words}" and item["due_at"]
@@ -389,7 +429,9 @@ def test_a_later_run_overtakes_it_only_once_it_has_a_video_and_each_rings_once(d
     db.create_run("later", topic)
     db.update_run("later", "producing")
     notice_conditions.sync(db)
-    assert n.need_you(db) == (2, 2)                                            # being made: nothing is overtaken
+    assert n.need_you(db) == (1, 1)                                            # nothing to decide while it is made
+    assert n.open_item(db, "cond:review-not-approvable:one")["title"].endswith("is being made again now")
+    assert n.pending_pushes(db) == []
     db.update_run("later", "producing", master_video_path="later/m.mp4")
     notice_conditions.sync(db)
     assert n.need_you(db) == (1, 1)
@@ -409,6 +451,80 @@ def test_a_later_run_overtakes_it_only_once_it_has_a_video_and_each_rings_once(d
     db.update_run("one", "pending_approval")
     notice_conditions.sync(db)
     assert len(n.pending_pushes(db)) == 1                                      # made anew: a new video to look at
+
+
+def test_while_its_topic_is_made_again_the_card_itself_says_wait_and_not_reject(db, waiting):
+    """The card, not only the count: it said "What fixes it: nothing. Reject this one" of a video that can still go out
+    when the later run ends without one. Approve stays away meanwhile."""
+    hold, _, bot = waiting
+    db.create_run("later", db.get_run("one")["topic_id"])
+    db.update_run("later", "producing")
+    evidence = review_evidence.ReviewEvidence.load(db, "one")
+    card = review_card.blocked(evidence, db.run_key("one"))
+    whole = " ".join([card.head, *card.more, card.short])
+    assert not card.ok and "is being made again now" in whole and "you can approve this one" in whole
+    assert "eject" not in whole and card.fix["callback_data"] == "cprog:"
+    assert evidence.hold == "Its topic is being made again now"                # what refuses the tap
+    bot.review.open("one")
+    drawn = json.dumps(_drawn(), ensure_ascii=False, default=str)
+    assert "is being made again now" in drawn and "Reject this one" not in drawn
+    db.update_run("later", "failed")
+    assert review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1") is None
+    db.update_run("later", "producing", master_video_path="later/m.mp4")
+    assert "was made again since" in review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), "1").head
+
+
+def _drawn():
+    from src import telegram_bot
+    return list(telegram_bot._post.__self__.messages.values())
+
+
+def test_one_that_is_blocked_rings_once_for_its_run_with_why_and_is_not_counted(db, waiting):
+    hold, _, _ = waiting
+    hold("one", BLACK)
+    notice_conditions.sync(db)
+    rings = {i["dedupe_key"]: i["alert"] for i in n.pending_pushes(db)}
+    said = rings["cond:review-not-approvable:one"]
+    assert said.startswith("Finished, but can't be approved: ") and "Black" in said and n.need_you(db) == (1, 1)
+    assert "one" not in str(rings.get(n.REVIEWS_KEY))
+    n.clear_pushes(db, [i["id"] for i in n.pending_pushes(db)])
+    hold("one", CAPTION)
+    notice_conditions.sync(db)
+    hold("one", BLACK)
+    notice_conditions.sync(db)
+    assert "cond:review-not-approvable:one" not in {i["dedupe_key"] for i in n.pending_pushes(db)}
+
+
+def test_nothing_counts_as_rung_that_was_not_written(db, waiting, monkeypatch):
+    db.set_setting(n.RUNG_KEY, "[]")
+    with monkeypatch.context() as m:
+        m.setattr(n, "post", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            notice_conditions.sync(db)
+    assert n.not_rung(db, ["one", "two"]) == ["one", "two"]
+    notice_conditions.sync(db)
+    assert n.not_rung(db, ["one", "two"]) == [] and n.pending_pushes(db)
+
+
+def test_a_reminder_never_rings_a_blocked_review_under_anothers_name(db, waiting):
+    hold, _, bot = waiting
+    hold("one", BLACK)
+    notice_conditions.sync(db)
+    n.clear_pushes(db, [i["id"] for i in n.pending_pushes(db)])
+    bot.review.remind("one", T0 + HOUR)
+    assert n.pending_pushes(db) == []
+    bot.review.remind("two", T0 + HOUR)
+    assert [i["alert"].startswith("⏰ Review closes") for i in n.pending_pushes(db)] == [True]
+
+
+def test_what_stops_a_review_is_in_its_title_and_in_its_ring(db, waiting):
+    hold, _, _ = waiting
+    db.update_approval_decision("two", "rejected")
+    hold("one", CAPTION)
+    notice_conditions.sync(db)
+    item = n.open_item(db, n.REVIEWS_KEY)
+    assert item["title"] == "Review: shorten the caption" and item["alert"].startswith("Review: shorten the caption · ")
+    assert n.kind_word(item) == "review" and len(telegram_layout.alert_text([item])) <= 40
 
 
 def test_it_is_not_cleared_in_bulk_and_keeps_its_closing_time(db, waiting):
@@ -441,11 +557,17 @@ def test_every_screen_has_the_one_count(db, waiting):
     assert counts() == (2, 2, 2, 2)
     hold("one", CAPTION)
     assert counts() == (2, 2, 2, 2) and "waits for you" in today.line(db)
+    db.create_run("third", db.list_all_topics()[2]["id"])
     hold("one", BLACK)
     assert counts() == (1, 1, 1, 1) and "waits for you" in today.line(db)
     hold("two", BLACK)
     assert counts() == (0, 0, 0, 0)
+    db.update_run("third", "failed")
     assert "waits for you" not in today.line(db) and "needs a new version" in today.line(db)
+    ended = "\n".join(daily_message.made(db, datetime.now(UTC)))
+    assert "waits for you" not in ended and "can't be approved: needs a new version" in ended
+    db.update_run("third", "published")
+    assert "needs a new version" not in today.line(db)                         # it hides no other video of the day
 
 
 def test_a_reviews_files_are_read_once_for_each_version_of_them(db, waiting, monkeypatch):
@@ -490,6 +612,84 @@ def test_a_held_carousel_is_never_redrawn_beside_another_booking_of_it(db, monke
         said = coord.redraw_carousel(held)
         assert says in str(said) and "Not redrawn" in str(said)
         assert [p["status"] for p in db.list_scheduled_posts(("failed",)) if p["id"] == held] == ["failed"]
+
+
+@pytest.mark.parametrize("where", ["possibly out", "booked before", "receipt"])
+def test_a_held_carousel_closes_by_itself_wherever_else_it_is(db, where):
+    _run(db, "memnon", "published")
+    other = _post(db, "memnon", "carousel", "waiting" if where == "booked before" else "unknown") if (
+        where != "receipt") else None
+    held = _post(db, "memnon", "carousel", "failed")
+    db.update_scheduled_post(held, "failed", detail={"held": True, "error": "a credit is missing"})
+    if where == "possibly out":
+        with db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET id = 900 WHERE id = ?", (other,))
+    if where == "receipt":
+        db.record_publication("t", "memnon", "upload-post:carousel", "published", {"platforms": ["instagram"]})
+    n.post(db, n.NEEDS, f"post-failed:{held}", "Carousel held", "x", run="memnon", now=T0)
+    notice_conditions.resolve_events(db)
+    assert not n.has_open(db, f"post-failed:{held}")
+
+
+def test_a_redraw_and_a_book_again_at_the_same_moment_leave_one_booking(db, monkeypatch, tmp_path):
+    """Both take the carousel's own lock and look again under it."""
+    import threading
+
+    import main
+    from src import carousel_lazy, post_schedule
+    _run(db, "memnon", "published")
+    folder = tmp_path / "memnon"
+    folder.mkdir()
+    db.update_run("memnon", "published", master_video_path=folder / "m.mp4")
+    held = _post(db, "memnon", "carousel", "failed")
+    db.update_scheduled_post(held, "failed", files=[], detail={"held": True, "error": "a credit is missing"})
+    meet, slow = threading.Barrier(2, timeout=30), threading.Event()
+    monkeypatch.setattr(carousel_lazy, "plan_problem", lambda d: None)
+    monkeypatch.setattr(carousel_lazy, "discard", lambda d: slow.wait(1))     # it takes its time, under the lock
+    monkeypatch.setattr(post_schedule, "first_carousel_slot", lambda *a, **k: datetime.now(UTC) + timedelta(days=1))
+
+    def coordinator():
+        c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+        c.db, c._approval_broken, c._may_post = db, lambda run: None, lambda run: True
+        c._book_followers = lambda run, d, at: ["x"] if db.add_scheduled_post(
+            run, "carousel", None, [], status="waiting") else []
+        return c
+    said = {}
+
+    def run(name, act):
+        meet.wait()
+        said[name] = str(act())
+    threads = [threading.Thread(target=run, args=a) for a in (
+        ("redraw", lambda: coordinator().redraw_carousel(held)),
+        ("book", lambda: coordinator().rebook_followers("memnon")))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    live = [p for p in db.list_scheduled_posts(("waiting", "pending")) if p["kind"] == "carousel"]
+    assert len(live) == 1, said
+
+
+@pytest.mark.parametrize("change, there", [("queued", True), ("rejected", False), ("archived", False), ("gone", False)])
+def test_a_topic_you_dropped_is_not_waited_for(db, change, there):
+    topic = db.list_all_topics()[0]["id"]
+    n.post(db, n.NEEDS, f"research-named:{topic}", "This topic waits for Wikimedia", "x", now=T0)
+    with db._conn() as conn:
+        if change == "gone":
+            conn.execute("DELETE FROM topics WHERE id = ?", (topic,))
+        else:
+            conn.execute("UPDATE topics SET status = ? WHERE id = ?", (change, topic))
+    notice_conditions.resolve_events(db)
+    assert n.has_open(db, f"research-named:{topic}") == there
+
+
+@pytest.mark.parametrize("title, left, there", [("Batch episode failed", 2, True), ("Batch episode failed", 0, False),
+                                                ("Batch ended", 0, True), ("Batch stopped", 0, True)])
+def test_the_batch_goes_on_only_while_it_does(db, title, left, there):
+    n.post(db, n.NEEDS, "batch-failed", title, "x", now=T0)
+    db.set_setting("produce_remaining", str(left))
+    notice_conditions.resolve_events(db)
+    assert n.has_open(db, "batch-failed") == there
 
 
 # ------------------------------------------------------------------ one typeface

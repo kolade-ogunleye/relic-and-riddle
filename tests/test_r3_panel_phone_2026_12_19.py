@@ -858,7 +858,7 @@ def test_r1_a_deadline_line_says_closes_with_its_mark_and_never_a_bare_time(db, 
     closes = n.due_text(T0 + 11 * HOUR, T0)
     shown = {"": "review", "Petra": "Petra", "Nazca Lines": "Nazca Lines"}.get(subject, "Derinkuyu")
     if subject.startswith("Super"):
-        assert line == f"1. 🎬 Expialidocious · by {closes.split(' ', 1)[1]}", line   # the word of it that fits
+        assert line == f"1. 🎬 Extravaganza · by {closes.split(' ', 1)[1]}", line   # the word of it that fits
     else:
         assert line.startswith(f"1. 🎬 {shown} · ") and line.endswith(f" · {closes}"), line
     assert n.tg_len(line) <= n.LIST_LINE and "⏰" not in line

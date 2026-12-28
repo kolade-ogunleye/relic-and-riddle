@@ -3420,6 +3420,17 @@ class PipelineCoordinator:
     def rebook_followers(self, run_id: str) -> str:
         """Books again the carousel (and TikTok) of a Reel that posted after all (it was cancelled when its slot
         failed: operator, 2026-10-26), in its next slot; never while it is still booked or already posted."""
+        from src.publication_lock import publication_lock
+        db_path = getattr(self.db, "db_path", None)
+        with contextlib.ExitStack() as stack:
+            try:   # rc99: never at the same moment as a Redraw of its held carousel: two bookings of one would stand
+                if db_path is not None:
+                    stack.enter_context(publication_lock(db_path, "carousel:" + run_id, wait=30))
+            except ValueError:
+                return "📱 Its carousel is being drawn or posted now. Nothing was changed: look at Posting."
+            return self._rebook_followers(run_id)
+
+    def _rebook_followers(self, run_id: str) -> str:
         run = self.db.get_run(run_id) or {}
         if run.get("status") != "published" or not run.get("master_video_path"):
             return "📱 The Reel must be posted first; its carousel follows it."
@@ -8710,10 +8721,22 @@ class PipelineCoordinator:
             self._close_booking_item(post)
             return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
                            f"{other}. Nothing was changed.", done=False)
-        with run_context(post["run_id"]), stage_context("media"):
+        from src.publication_lock import publication_lock
+        db_path = getattr(self.db, "db_path", None)
+        with run_context(post["run_id"]), stage_context("media"), contextlib.ExitStack() as stack:
             run = self.db.get_run(post["run_id"]) or {}
             if not run.get("master_video_path"):
                 return Outcome("🖼 That episode has no run folder to draw from.", done=False)
+            try:   # its slot, a preview and "Book again" hold it too: only one of them has this carousel at a time
+                if db_path is not None:
+                    stack.enter_context(publication_lock(db_path, "carousel:" + post["run_id"], wait=30))
+            except ValueError:
+                return Outcome("🖼 That carousel is being drawn or posted now. Nothing was changed: look at Posting.",
+                               done=False)
+            if other := carousel_elsewhere(self.db, post):   # booked again since it was asked above
+                self._close_booking_item(post)
+                return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
+                               f"{other}. Nothing was changed.", done=False)
             # QF-81d: a redraw makes a new deck, not the one booked
             if post["files"] and post["detail"].get("final"):
                 return Outcome(
@@ -11099,7 +11122,7 @@ def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> 
         log.warning("The run that did not begin was not said: %s", e)
 
 
-def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
+def say_worker_crash(db, bot, code: Any, cleared: list[str], run_id: str | None = None) -> None:
     """A crashed worker's item, claiming only what the stored state proves (QF-194 round 2): a run cleared from
     "producing" posted nothing; a run left "publishing" crashed mid-upload, so it is quarantined as unknown
     (db.recover_interrupted_publication: never retried) and asks It posted / It didn't post; otherwise no claim."""
@@ -11128,7 +11151,8 @@ def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
             else " Check Posting before you do anything with its run.") + f"\n<i>{exit_words}</i>"
     notifications.say(bot.notify, head + said, group="needs", key="worker-crash",
                       matter=str(time.time()),   # rc92: each crash rings
-                      run=cleared[0] if len(cleared) == 1 else None,   # rc99: it goes when that run is settled
+                      # rc99: it goes when that run is settled. `run_id`: what it had made when none was left to clear
+                      run=cleared[0] if len(cleared) == 1 else None if cleared else run_id,
                       actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
 
@@ -12288,6 +12312,7 @@ def main(argv=None) -> int:
                     except Exception as e:  # noqa: BLE001 - never in the way of the daily run
                         log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
+                worker_began = time.time()
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
                                            extra=extra if manual or second or own else ["--scheduled", *(extra or [])],
@@ -12345,7 +12370,8 @@ def main(argv=None) -> int:
                                         + (f" / 0x{int(code) & 0xFFFFFFFF:08X}" if isinstance(code, int) else "")
                                         + "); the daemon, its bot and the schedule are unaffected.")
                     else:
-                        say_worker_crash(coordinator.db, bot, code, cleared)
+                        say_worker_crash(coordinator.db, bot, code, cleared,
+                                         result.get("run_id") or run_made_since(coordinator.db, worker_began))
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
                 result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}

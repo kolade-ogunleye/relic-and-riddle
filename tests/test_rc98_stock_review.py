@@ -100,6 +100,7 @@ def test_a_renewal_that_blocks_ends_the_rest_of_production_and_says_what_it_need
     stock.look(db)
     monkeypatch.setattr(notice_conditions, "current", notice_conditions._reviews)   # make_bot leaves none
     notice_conditions.sync(db)
-    item = notifications.open_item(db, notifications.REVIEWS_KEY)     # the check says what to do: yours, in one item
-    assert item["cond_count"] == 3 and item["body"].count("cannot be approved yet: a check stops it") == 3
+    assert notifications.open_item(db, notifications.REVIEWS_KEY) is None    # rc99: nothing but a new version ends it
+    blocked = [notifications.open_item(db, f"cond:review-not-approvable:r{i}") for i in range(3)]
+    assert all("needs a new version" in item["title"] for item in blocked)
     assert not [i for i in notifications.open_items(db) if i["dedupe_key"].startswith("review-blocked:")]

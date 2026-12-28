@@ -55,7 +55,10 @@ def made(db: Any, now: datetime, since: datetime | None = None) -> list[str]:
         if status in ("failed", "timed_out"):
             said = "stopped: " + CAUSES[recovery.cause_of(db, db.get_run(run["run_id"]) or run)]
         else:
-            said = ENDED.get(status, status.replace("_", " "))
+            from .review_state import state
+            stands = state(db, run["run_id"]) if status == "pending_approval" else None
+            said = ENDED.get(status, status.replace("_", " ")) if stands is None or stands.yours else (
+                f"can't be approved: {stands.words}")
         out.append(f"{'❌' if status in ('failed', 'timed_out') else '🎬'} {_name(db, tid)}: {said}")
     return out
 

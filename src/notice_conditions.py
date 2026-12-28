@@ -111,13 +111,18 @@ def _reviews(db) -> list[dict[str, Any]]:
         body += f"\nand {len(waiting) - 3} more" if len(waiting) > 3 else ""
         if soonest and soonest not in waiting[:3]:   # not among the ones named
             body += f"\n⏰ {e(review_order.closes_first(db, waiting))}"
+    # D: its title and its ring say what comes first; one that an earlier release recorded is renewed by itself
+    found = states.get(first.run_id)
+    before = found.words if found and not made_before_release(db, first.run_id) else ""
     out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
-                "title": "Review ready" if one else f"{len(waiting)} reviews for you",
+                "title": (f"Review: {before}" if before else "Review ready") if one else
+                f"{len(waiting)} reviews for you",
                 "matter": sorted(w.run_id for w in waiting),   # rc92: each review rings once
                 "once": True,   # rc99: ever, also when it left the list and came back
                 "subject": db.run_name(first.run_id) if one else "",
                 "run": first.run_id if one else "", "body": body, "count": len(waiting),
-                "alert": "Review ready · " + db.run_name_within(first.run_id, 23),
+                "alert": (f"Review: {before} · {db.run_name_within(first.run_id, 27 - len(before))}" if before else
+                          "Review ready · " + db.run_name_within(first.run_id, 23)),
                 "due": first_at,   # the panel's order: deadline first
                 "actions": [_reviews_action(db, first.run_id, len(waiting))]})
     return out
@@ -125,15 +130,17 @@ def _reviews(db) -> list[dict[str, Any]]:
 
 def _blocked_item(db, waiting: Any, state: Any) -> dict[str, Any]:
     """The line of a review that nothing of yours makes approvable: not one of the things that need you, not hidden, and
-    with its closing time."""
-    from .review_state import AGAIN
-    do = ("Reject it, or leave it: it closes by itself." if state.way == AGAIN else
-          "Open it for a new version, or reject it.")
+    with its closing time. One that needs a new version rings once for its run, with why: it is finished, and no other
+    message says that it cannot go out."""
+    from .review_state import AGAIN, MAKING, NEW
+    do = {AGAIN: "Reject it, or leave it: it closes by itself.",
+          MAKING: "If that run ends without a video, you can approve this one."}.get(
+        state.way, "Open it for a new version, or reject it.")
+    loud = {"loud": f"Finished, but can't be approved: {state.why.rstrip('.')}"} if state.way == NEW else {}
     return {"key": PREFIX + "review-not-approvable:" + waiting.run_id, "section": notes.INFO, "emoji": "🚫",
             "title": f"Cannot be approved: {state.words}", "subject": db.run_name(waiting.run_id),
             "run": waiting.run_id, "body": f"{html.escape(state.why.rstrip('.'), quote=False)}.\n{do}", "count": 1,
-            "due": waiting.closes,
-            "actions": [_reviews_action(db, waiting.run_id)]}
+            "due": waiting.closes, "actions": [_reviews_action(db, waiting.run_id)], **loud}
 
 
 def _proposals(db) -> list[dict[str, Any]]:
@@ -454,6 +461,9 @@ def sync(db, now: float | None = None) -> dict[str, int]:
                        matter="\n".join(c["matter"]) if c.get("matter") else None)
             counts["updated"] += 1
             continue
+        if c.get("loud"):   # it waits, and yet rings once for its run, in words of its own
+            told = f"{c['run']}:blocked"
+            fresh = notes.not_rung(db, [told])
         if last and same and not fresh and (last["state"] == notes.OPEN or last["state"] == notes.DISMISSED):
             continue
         rose = bool(last and last["state"] == notes.OPEN and int(c.get("count") or 1) > int(last.get("cond_count") or 0))
@@ -463,11 +473,13 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         ring = None if not last or last["state"] != notes.OPEN else rose
         if c.get("once"):
             ring = bool(fresh)
-            notes.rang_for(db, fresh)
+        elif c.get("loud"):
+            ring = notes.LOUD if fresh else False
         notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
                    actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=ring,
-                   alert=c.get("alert"), cond_count=int(c.get("count") or 1), due_at=c.get("due"),
-                   matter="\n".join(c["matter"]) if c.get("matter") else None)
+                   alert=c.get("loud") or c.get("alert"), cond_count=int(c.get("count") or 1),
+                   due_at=c.get("due"), matter="\n".join(c["matter"]) if c.get("matter") else None)
+        notes.rang_for(db, fresh)   # G: only what is written has rung
         counts["updated" if last and last["state"] == notes.OPEN else "added"] += 1
     for key, row in rows.items():
         if row["state"] == notes.OPEN and key not in keys and not (kept_prefixes and key.startswith(kept_prefixes)):
@@ -498,11 +510,13 @@ def sync(db, now: float | None = None) -> dict[str, int]:
 # the others at their own resolving event, through notifications.resolve)
 _EVENT_PATTERNS = ("not-ready:%", "gate:%", "unlicensed:%", "missed:%", notes.VERSION_WAIT + "%", "post-failed:%",
                    "post-held:%", "carousel-expired:%", "rehearsal:%", "tiktok-not-booked:%", "undelivered:%",
-                   "review-lost:%", "review-blocked:%")
-_EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped", "no-video", "worker-crash")
+                   "review-lost:%", "review-blocked:%", "research-named:%")
+_EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped", "no-video", "worker-crash",
+               "batch-failed")
 # A run that got past its review, or was given up there: what was said of sending or resuming the review is over. A
-# failed or an approved one is not: the approval itself may be what failed (rc99 review)
-SETTLED = ("rejected", "regenerate", "scheduled", "publishing", "published")
+# failed or an approved one is not: the approval itself may be what failed
+# (rc99 review), but for one whose topic a later run took on
+SETTLED = ("rejected", "regenerate", "scheduled", "publishing", "published", "publish_unknown", "timeout", "cancelled")
 
 
 def resolve_events(db) -> int:
@@ -553,7 +567,18 @@ def resolve_events(db) -> int:
             done = any(p["kind"] == "tiktok" for p in db.list_scheduled_posts(LIVE_BOOKINGS, run_id=ref))
         elif kind in ("undelivered", "review-lost") or key == "worker-crash":
             run = db.get_run(ref or str((notes.open_item(db, key) or {}).get("run_id") or ""))
-            done = bool(run) and run.get("status") in SETTLED
+            done = bool(run) and (run.get("status") in SETTLED or (
+                run.get("status") != "approved" and bool(notes.replaced_runs(db, [run["run_id"]], made=True))))
+        elif kind == "research-named":   # you dropped that topic, or put it on hold: there is nothing to ask for again
+            from .db import SET_ASIDE_STATUSES
+            topic = db.get_topic_by_id(ref)
+            done = not topic or topic.get("status") in (*SET_ASIDE_STATUSES, "archived") or (
+                ref in db.topic_holds(lasting=True))
+        elif key == "batch-failed":      # "The batch goes on": it has ended since. What says that it ended stays
+            from .control import BATCH_REMAINING_KEY
+            item = notes.open_item(db, key)
+            done = bool(item) and item["title"] == "Batch episode failed" and not int(
+                db.get_setting(BATCH_REMAINING_KEY) or 0)
         elif key == "no-video":   # rc92: a run began since, or its day is over
             from . import today
             item = notes.open_item(db, key)
@@ -601,18 +626,25 @@ def _booked_again(db, ref: str) -> bool:
                            (int(ref),)).fetchone()
         if own is None or own["status"] not in ("failed", "cancelled", "expired", "blocked"):
             return False
+        held = own["kind"] == "carousel" and own["status"] == "failed" and _detail(own).get("held")
         later = conn.execute(f"SELECT detail_json FROM scheduled_posts WHERE run_id = ? AND kind = ? AND id > ? AND "
                              f"status IN ({','.join('?' * len(LIVE_BOOKINGS))})",
                              (own["run_id"], own["kind"], int(ref), *LIVE_BOOKINGS)).fetchall()
+    if held:   # E: also one booked before it, or that may be out: the answer its Redraw gives (carousel_elsewhere)
+        from .posting_view import carousel_elsewhere
+        return bool(carousel_elsewhere(db, {"id": int(ref), "run_id": own["run_id"]}))
     if own["kind"] in ("reel", "carousel", "tiktok"):   # one of each a run, whatever its slot
         return bool(later)
+    slot = str(_detail(own).get("slot") or "")
+    return bool(slot) and slot in [str(_detail(row).get("slot") or "") for row in later]
 
-    def slot(row: Any) -> str:
-        try:
-            return str(json.loads(row["detail_json"] or "{}").get("slot") or "")
-        except (AttributeError, ValueError):
-            return ""
-    return bool(slot(own)) and slot(own) in [slot(row) for row in later]
+
+def _detail(row: Any) -> dict[str, Any]:
+    try:
+        found = json.loads(row["detail_json"] or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 NOT_READY_TITLE = "Not started"

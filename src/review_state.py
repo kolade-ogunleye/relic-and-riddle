@@ -2,7 +2,7 @@
 src/review_state.py
 ===================
 Where each waiting review stands, in one answer for every screen: it can be approved; one step of yours comes first
-(open it again, run its checks again, shorten the caption, look at a possible flash); or nothing of yours makes it
+(open it again, run its checks again, edit its text, look at a possible flash); or nothing of yours makes it
 approvable and only a new version, or the later run of its topic, will do. The words and the way out are the review
 card's own verdict (review_card.blocked), so no line sends you to a paid remake that the card itself does not ask for.
 
@@ -19,15 +19,14 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-READY, OPEN, CHECKS, EDIT, FLASH, LOOK, NEW, AGAIN = (
-    "ready", "open", "checks", "edit", "flash", "look", "new", "again")
+READY, OPEN, CHECKS, EDIT, TEXT, FLASH, NEW, AGAIN, MAKING = (
+    "ready", "open", "checks", "edit", "text", "flash", "new", "again", "making")
 # The way out in a few words, as a line of the pinned card or of Reviews says it
 WORDS = {READY: "", OPEN: "open it again", CHECKS: "run its checks again", EDIT: "shorten the caption",
-         FLASH: "look at a possible flash", LOOK: "a check stops it", NEW: "needs a new version",
-         AGAIN: "its topic was made again"}
-NOT_YOURS = (NEW, AGAIN)       # nothing you do on this one makes it approvable
+         TEXT: "edit its text", FLASH: "look at a possible flash", NEW: "needs a new version",
+         AGAIN: "its topic was made again", MAKING: "its topic is being made again now"}
+NOT_YOURS = (NEW, AGAIN, MAKING)   # nothing you do on this one makes it approvable
 STORED = "reviews-blocked"     # setting: the runs of NOT_YOURS as last looked at, for whoever asks every second
-OUT = ("scheduled", "publishing", "published", "publish_unknown")
 
 
 @dataclass(frozen=True)
@@ -55,18 +54,17 @@ def _stamp(path: Path) -> tuple[int, int] | None:
         return None
 
 
-def _key(db: Any, run_id: str, run: dict[str, Any], newer: str | None) -> tuple:
+def _key(db: Any, run_id: str, run: dict[str, Any]) -> tuple:
     """What the answer depends on; reading it opens no file of the run."""
     from . import publishable
     from .telegram_state import get
     record = get(db, publishable.REVIEW_COPY, run_id)
-    later = (db.get_run(newer) or {}) if newer else {}
     topic = db.get_topic_by_id(run.get("topic_id") or "") or {}
     folder = Path(run["master_video_path"]).parent if run.get("master_video_path") else None
     return (str(getattr(db, "db_path", id(db))), run_id, json.dumps(record, sort_keys=True, default=str),
             run.get("updated_at"), publishable.copy_sources_digest(run.get("script_payload")), topic.get("updated_at"),
             publishable.current_release(), _stamp(folder / "release_report.json") if folder else None,
-            newer, later.get("status"), bool(later.get("master_video_path")))
+            db.made_again(run_id), db.made_again(run_id, video=True))
 
 
 def state(db: Any, run_id: str) -> State:
@@ -75,13 +73,9 @@ def state(db: Any, run_id: str) -> State:
     from .review_evidence import ReviewEvidence
     try:
         run = db.get_run(run_id) or {}
-        newer = db.made_again(run_id)
-        key = _key(db, run_id, run, newer)
+        key = _key(db, run_id, run)
         if key not in _seen:
             evidence = ReviewEvidence.load(db, run_id, run)
-            later = (db.get_run(newer) or {}) if newer else {}
-            if evidence.again and not (later.get("master_video_path") or later.get("status") in OUT):
-                evidence.again = ""     # still being made: this one is not overtaken before there is a video
             found = blocked(evidence, db.run_key(run_id))
             if len(_seen) > 256:
                 _seen.clear()

@@ -300,7 +300,7 @@ def apply_table(db) -> int:
 
 def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str = "", subject: str = "",
          actions: Sequence[dict[str, str]] = (), run: str | None = None, replace: bool = False,
-         now: float | None = None, ring: bool | None = None, alert: str | None = None,
+         now: float | None = None, ring: bool | str | None = None, alert: str | None = None,
          cond_count: int | None = None, keep_time: bool = False, due_at: float | None = None,
          slot_at: float | None = None, matter: str | None = None) -> dict[str, Any]:
     """rc92: the key's kind (src/message_table.py) says whether the message rings, waits or is only noted, whatever
@@ -382,7 +382,7 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             if kept_section == NEEDS and kind and kind.where == table.RINGS and item.get("matter") is not None:
                 push = escalated or not item["pushed_at"] or matter != item["matter"]   # rc92: one matter, one ring
             if ring is not None:
-                push = kept_section == NEEDS and (ring or escalated)
+                push = ring == LOUD or kept_section == NEEDS and bool(ring or escalated)
             if still:
                 push = False   # still parked: it says what it said when parked, so it stays out of the way
             conn.execute("""UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?,
@@ -399,7 +399,7 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
                           due_at, slot_at, int(back), int(back), item["id"]))
             item_id = item["id"]
         else:
-            push = section == NEEDS and ring is not False
+            push = ring == LOUD or section == NEEDS and ring is not False
             cur = conn.execute("""INSERT INTO notifications (dedupe_key, section, emoji, title, subject, body, actions,
                                   run_id, count, state, created_at, updated_at, pushed_at, push_pending, alert,
                                   cond_count, due_at, slot_at, matter)
@@ -1573,13 +1573,16 @@ KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review 
               "run interrupted": "interrupted", "run not started": "not started",
               "regeneration limit reached": "no new version",
               "cannot be approved: needs a new version": "can't approve",
-              "cannot be approved: its topic was made again": "made again"}
+              "cannot be approved: its topic was made again": "made again",
+              "cannot be approved: its topic is being made again now": "being made again"}
 
 
 def kind_word(item: dict[str, Any]) -> str:
     """The item's kind in a word or two for a list line (the mock's "· failed", "· rejected"): the known kinds by
     their title; any other title as it is, lower-cased, cut at a word to 14 units."""
     title = " ".join(str(item.get("title") or "").split())
+    if title.startswith("Review: "):   # what comes before its approval is in the item
+        return "review"
     if title.endswith(" reviews for you"):
         return title.removesuffix(" for you")
     known = KIND_WORDS.get(title.casefold())
@@ -1715,27 +1718,40 @@ def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None
     room = LIST_LINE - tg_len(lead) - tg_len(tail)
     subject, title = " ".join(str(first.get("subject") or "").split()), " ".join(str(first["title"]).split())
     kind = kind_word(first)
-    if due:
-        closes, width = due_text(due, now), LIST_LINE - tg_len(lead)
-        at = due_text(due, now, short=True)
-        by = f" · by {at}" if float(due) > now else f" · {closes}"
-        forms = [f" · {kind} · {closes}{tail}", f" · {kind} · {closes}", f" · {closes}", by]
-        for end in forms:   # the whole name, or its place, with as much as stands beside it
-            if subject and (name := _whole_name(first, width - tg_len(end))):
-                return html.escape(lead + name + end)
-        for end in forms[2:]:   # else the part of it that says which topic this is: the other words give way
-            if name := short_name(first, width - tg_len(end), whole=True):
-                return html.escape(lead + name + end)
-        if subject:   # its first letters, where no other title begins so; else the day alone, with its word (R1)
-            from .topic_names import begins
-            titles = first.get("titles") or ()
-            past = float(due) <= now
-            for end in (by, *([" · closed"] if past else [f" · by {at.split(' ')[0]}"] if " " in at else [])):
-                if name := begins(subject, width - tg_len(end), titles) or (
-                        short_name(first, width - tg_len(end), whole=True)):
-                    return html.escape(lead + name + end)
-            return html.escape(lead + short_name(first, width - tg_len(by)) + by)
-        return html.escape(lead + _fit(width, [f"{kind} · {closes}", closes], [closes]))
+    first_kind = str(first.get("dedupe_key") or "").startswith(CONDITION_PREFIX + NOT_APPROVABLE)
+    if due or first_kind:
+        forms: list[str] = []
+        closes = by = day = ""
+        if due:
+            closes, at = due_text(due, now), due_text(due, now, short=True)
+            by = f" · by {at}" if float(due) > now else f" · {closes}"
+            day = " · closed" if float(due) <= now else f" · by {at.split(' ')[0]}" if " " in at else by
+            forms = [f" · {kind} · {closes}{tail}", f" · {kind} · {closes}", f" · {closes}", by]
+        ends = [f" · {closes}", by, day]
+        if first_kind:    # that it cannot be approved is what the line is for: its time goes first
+            forms = ends = [*([f" · {kind} · {closes}", f" · {kind}{by}", f" · {kind}{day}"] if due else []),
+                            f" · {kind}", " · blocked"]
+        if not subject:
+            width = LIST_LINE - tg_len(lead)
+            return html.escape(lead + _fit(width, [f"{kind} · {closes}", closes] if due else [kind], [closes or kind]))
+        from .topic_names import begins, clipped, end_of
+        titles = first.get("titles") or ()
+        for start in dict.fromkeys((lead, f"{n}. ")):    # the mark goes when a name needs its room
+            width = LIST_LINE - tg_len(start)
+            for end in forms:   # a name it goes by, with as much as stands beside it
+                if name := _whole_name(first, width - tg_len(end)):
+                    return html.escape(start + name + end)
+            parts = [(short_name(first, width - tg_len(end), whole=True), end) for end in ends]
+            if not first_kind and parts[0][0] != parts[1][0]:
+                parts.pop(0)    # "by" leaves room for more of the name than "closes"
+            for name, end in parts:   # else the part of it that says which topic this is: the other words give way
+                if name:
+                    return html.escape(start + name + end)
+            room = width - tg_len(ends[-1])
+            for way in (end_of, begins, clipped):    # its first letters or a cut one, where no other title has them
+                if name := way(subject, room, titles):
+                    return html.escape(start + name + ends[-1])
+        return html.escape(lead + short_name(first, LIST_LINE - tg_len(lead + ends[-1])) + ends[-1])
     if subject:
         # every line says its kind: a long name gives way first, to a part that still says which topic it is, of two
         # words where it can; then the kind goes; and the name only shortens, never goes
@@ -1971,6 +1987,9 @@ def not_rung(db, runs: Sequence[str]) -> list[str]:
     """Those of these reviews that have not rung yet, but for one whose run is being made anew: its video is to come."""
     rung = _rung(db)
     return [r for r in runs if r not in rung and (db.get_run(r) or {}).get("status") != "producing"]
+
+
+LOUD = "loud"   # post(ring=...): this one rings although its kind waits
 
 
 def adopt_rung(db, matter: str) -> None:

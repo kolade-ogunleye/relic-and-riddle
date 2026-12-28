@@ -928,14 +928,19 @@ new day while its 14 days run, or expires with one quiet notice.
 
 **Corrected slides (rc102).** The words of an approved carousel that waits can be put right on its page on Posting
 (Correct the slides, or `/slides N`; src/slide_fix.py). Nothing the review binds changes: the correction is a setting
-`carousel-fix:<run>` with a plan and a drawing of its own in the run's folder (`carousel_fix_<n>/`). From accepted words
-until the operator's tap on Use the corrected slides the carousel's booking is held (`failed`, its detail `held` and
-`correcting`), so it takes no slot.
+`carousel-fix:<run>` with a plan and a drawing of its own in the run's folder (`carousel_fix_<n>/`). From the moment new
+words are sent the carousel's booking is held (`failed`, its detail `held` and `correcting`), whatever comes of their
+check, and takes no slot. It ends with the operator's tap on Use the corrected slides or Keep the old slides, or with
+Cancel carousel.
 
-After a rollback an undecided correction is a carousel held at its slot: it posts nothing by itself, and Redraw there
-posts the text the review showed. One in use has its corrected slides in its booking and posts them, but a corrected
-caption is not known there: the caption the review showed goes out with them. To avoid that, cancel that carousel before
-the rollback. The next release with corrections finds them again.
+**Before a rollback to rc101 or older**, open every carousel that is held for a correction (Posting names them) and tap
+one of the three. After the rollback an undecided one is a dead end: that release shows it as held, posts nothing of it
+and offers no button that takes it further, until it expires with its last slot (about 7 days after its Reel). Its Reel
+and the other carousels are not affected.
+
+A correction in use has its corrected slides in its booking, and an older release posts them, but it does not know a
+corrected caption: the caption the review showed goes out with them. Where the caption was corrected too, cancel that
+carousel before the rollback.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

@@ -58,6 +58,7 @@ PLATFORM = "facebook"
 CHANNEL = "upload-post:fb_text"
 DRAFT, SKIPPED = "draft", "skipped"          # scheduled_posts statuses of a text post before it is booked
 FEED_KINDS = ("fb_text", "fb_photo")         # non-Reel Facebook feed posts held to one a day (carousels by their days)
+GALLERY = "fb_gallery"                       # an Instagram carousel's own Facebook post, later (src/fb_gallery.py)
 LIVE = ("pending", "posting", "published", "unknown")
 GRID_DAYS = ("tue", "wed", "thu")            # a carousel's photo grid may share the Page's day with a text post
 GRID_APART = timedelta(hours=4)
@@ -135,7 +136,8 @@ def slot_days() -> dict[str, str]:
             log.warning("FB_TEXT_POST_DAYS: %r is not a weekday:format (formats %s); it is not used.", item,
                         ", ".join(FORMATS))
             continue
-        if day not in GRID_DAYS and "facebook" in post_schedule.carousel_platforms(day):
+        # the days they have while they are on
+        if day not in GRID_DAYS and "facebook" in post_schedule.carousel_platforms(day, True):
             log.warning("FB_TEXT_POST_DAYS: %s is a carousel day on Facebook, which then gets no other post (only from "
                         "Tuesday to Thursday may both go out); no text post is booked on it.", day)
             continue
@@ -192,22 +194,29 @@ def _day(iso: Any) -> date | None:
 
 
 def shares_the_day(day: date, a: datetime | None, b: datetime | None) -> bool:
-    """Whether a carousel's photo grid and a text post or photo card may both go to Facebook on `day`: from Tuesday to
-    Thursday, GRID_APART from each other."""
+    """Whether a photo grid (a carousel, a gallery) and a text post or photo card may both go to Facebook on `day`: from
+    Tuesday to Thursday, GRID_APART from each other."""
     return bool(post_schedule.WEEKDAYS[day.weekday()] in GRID_DAYS and a and b and abs(a - b) >= GRID_APART)
 
 
-def feed_day_taken(db: Any, day: date, exclude_id: int | Iterable[int] | None = None, at: datetime | None = None
-                   ) -> str | None:
-    """Why no text post or photo card may go out on `day` (at `at`), or None: another one is booked or posted then, or a
-    carousel's photo grid that may not share the day (shares_the_day)."""
+def _in_feed(p: dict[str, Any]) -> bool:
+    """A non-Reel Facebook feed post that has its day. A gallery has it once it goes out: until then it moves out of
+    the way of a carousel, a text post or a photo card (fb_gallery.replan)."""
+    return p["kind"] in FEED_KINDS or (p["kind"] == GALLERY and p["status"] != "pending")
+
+
+def feed_day_taken(db: Any, day: date, exclude_id: int | Iterable[int] | None = None, at: datetime | None = None,
+                   grid: bool = False) -> str | None:
+    """Why no text post or photo card (`grid`: no photo grid) may go to Facebook on `day` at `at`, or None: another of
+    its kind is booked or posted then, or one of the other kind that may not share the day (shares_the_day)."""
     from .posting_view import carousel_reach
     own = {exclude_id} if isinstance(exclude_id, int) else set(exclude_id or ())
     for p in db.list_scheduled_posts(LIVE):
-        if p["kind"] in (*FEED_KINDS, "carousel") and p["id"] not in own and _day(p.get("due_at")) == day:
-            if p["kind"] == "carousel" and (carousel_reach(p) or shares_the_day(
-                    day, at, post_schedule._parse(p.get("due_at")))):
-                continue   # it went to Instagram alone, or far enough from this one
+        if (_in_feed(p) or p["kind"] == "carousel") and p["id"] not in own and _day(p.get("due_at")) == day:
+            if p["kind"] == "carousel" and carousel_reach(db, p):
+                continue   # it went to Instagram alone
+            if (p["kind"] in FEED_KINDS) == grid and shares_the_day(day, at, post_schedule._parse(p.get("due_at"))):
+                continue   # words and a grid, far enough from each other
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
             return f"{post_label(db, p)} has a {what} booked or posted that day"
     # a carousel posted that day under an older booking date (a retry) is that day's post too (round 3, R2-6)
@@ -219,29 +228,33 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | Iterable[int] | None = 
             platforms = json.loads(r["response_payload_json"] or "{}").get("platforms") or ["facebook"]
         except (ValueError, AttributeError):
             platforms = ["facebook"]
-        if "facebook" in platforms and _day(r["created_at"]) == day and not shares_the_day(
-                day, at, post_schedule._parse(r["created_at"])):
+        if "facebook" in platforms and _day(r["created_at"]) == day and (grid or not shares_the_day(
+                day, at, post_schedule._parse(r["created_at"]))):
             return f"{db.run_label(r['run_id'])} had a carousel posted that day"
     return None
 
 
 def feed_moments(db: Any) -> list[tuple[datetime, dict[str, Any]]]:
-    """(when, the post) of each booked or posted text post and photo card."""
+    """(when, the post) of each booked or posted text post and photo card, and of each gallery that went out."""
     return [(at, p) for p in db.list_scheduled_posts(LIVE)
-            if p["kind"] in FEED_KINDS and (at := post_schedule._parse(p.get("due_at")))]
+            if _in_feed(p) and (at := post_schedule._parse(p.get("due_at")))]
 
 
 def grid_kept_off(slot: datetime, moments: Iterable[tuple[datetime, dict[str, Any]]]) -> dict[str, Any] | None:
-    """The text post or photo card that keeps a carousel's photo grid off Facebook at `slot`, or None."""
+    """The post that keeps a carousel's photo grid off Facebook at `slot`, or None: a text post or photo card that may
+    not share the day, or a gallery (never two grids a day)."""
     day = slot.astimezone(post_schedule.tz()).date()
     return next((p for at, p in moments if at.astimezone(post_schedule.tz()).date() == day
-                 and not shares_the_day(day, slot, at)), None)
+                 and (p["kind"] == GALLERY or not shares_the_day(day, slot, at))), None)
 
 
 def feed_post_on(db: Any, at: datetime) -> str | None:
     """Why a carousel's Facebook post may not go out at `at` (cand14 review S5), in words, or None."""
     held = grid_kept_off(at, feed_moments(db))
-    return f"{post_label(db, held)} has a {lane_of(held['kind']).noun} booked or posted that day" if held else None
+    if held is None:
+        return None
+    noun = "gallery" if held["kind"] == GALLERY else lane_of(held["kind"]).noun
+    return f"{post_label(db, held)} has a {noun} booked or posted that day"
 
 
 def post_label(db: Any, post: dict[str, Any]) -> str:

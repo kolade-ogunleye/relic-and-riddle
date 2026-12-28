@@ -29,6 +29,7 @@ START = datetime(2027, 1, 4, 0, 0, tzinfo=ABT)   # a Monday
 WEEK = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 SETTINGS = {"POST_TIMEZONE": "America/New_York", "TIMEZONE": "Etc/GMT+6", "REEL_POST_TIMES": ["12:00", "19:00"],
             "CAROUSEL_DAYS": WEEK, "FACEBOOK_CAROUSEL_DAYS": ["tue", "wed", "thu"], "POST_SCHEDULING": True,
+            "FB_PHOTO_CARDS": True,     # rc99: the Facebook days count only while something is posted on the others
             "DAILY_RUN_TIME": "07:00", "TIKTOK_POSTS": False, "PAID_FALLBACK_HEAVY_MONTHLY_USD": 0,
             "PAID_FALLBACK_LIGHT_MONTHLY_USD": 0, "CLAUDE_MONTHLY_BUDGET_USD": 0, "OPENAI_MONTHLY_BUDGET_USD": 0,
             "MEDIA_MONTHLY_BUDGET_USD": 0, "CAROUSEL_GAP_HOURS": 48.0, "CAROUSEL_MAX_AGE_DAYS": 7.0,

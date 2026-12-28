@@ -115,7 +115,7 @@ def test_p2_top_item_opens_in_full_with_its_real_buttons_only(db):
     post_all(db)
     top = n.open_item(db, "post-failed:7")
     text, rows = render(db)
-    assert n.plain(text).startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}\n")   # R2: deadline
+    assert n.plain(text).startswith(f"🖼 Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}\n")   # R2: deadline
     assert "The Roman Cup That Shifts from Green to Red" in n.plain(text)   # its body, open
     own = [f"n:{top['id']}:{n.action_ref(a)}" for a in top["actions"]]
     assert cbs(rows[:2])[:2] == own
@@ -285,7 +285,7 @@ def test_p5_a_critical_confirm_stays_a_question_and_the_item_stays_open(db, monk
     assert opened == ["carspaceask:7"]
     assert n.get(db, top["id"])["state"] == n.OPEN
     # drawn at the data's own clock: at the real one the fixed DEADLINE (24 Dec) passes and "closes" becomes "closed"
-    assert n.plain(render(db)[0]).startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}")
+    assert n.plain(render(db)[0]).startswith(f"🖼 Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}")
 
 
 def test_p5_a_tap_names_its_item_never_the_one_in_its_place(db, monkeypatch):
@@ -471,7 +471,7 @@ def test_p9_the_pin_strip_leads_with_the_open_items_title(db, monkeypatch):
     # a timed item's pin is the compact form, its deadline whole (R2): what, its kind and when it closes. The pin is
     # drawn at the real clock and names the day of a deadline that is not today (rc86 A8), so the same rule is read
     # here (fix round 2, F5: without `day` this failed within a day of DEADLINE, before and after it)
-    assert strip.startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time(), day=True)} ")
+    assert strip.startswith(f"🖼 Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time(), day=True)} ")
 
 
 # ------------------------------------------------------------------ 10. proposal receipts
@@ -715,11 +715,11 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
     else:
         head = f"🎬 Review waiting · Derinkuyu · {closes} (+2)"
     assert lines_of(text)[0] == head
-    n.post(db, n.NEEDS, "post-failed:9", "Carousel without a slot", "w", emoji="⏳", subject="Petra", now=now,
+    n.post(db, n.NEEDS, "post-failed:9", "Carousel without a slot", "w", emoji="🖼", subject="Petra", now=now,
            due_at=now + 2 * HOUR)                                               # a sooner deadline goes on top
     text, _ = render(db, now)
     line = also_waiting(text)[0]
-    assert line == f"1. ⏳ Derinkuyu · {closes}"   # ⏳, never a timeout's ⏰; the count, then the kind go (R1)
+    assert line == f"1. 🎬 Derinkuyu · {closes}"   # the review's own mark, never a timeout's ⏰ (R1)
     assert n.tg_len(line) <= n.LIST_LINE
     assert also_waiting(text)[1] == "2. ⛔ Rome · blocked"
 
@@ -727,12 +727,13 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
 def test_m1_a_deadline_is_never_dropped_from_a_line_the_subject_is_cut_first(db):
     n = notes()
     n.post(db, n.NEEDS, "a", "Run failed", "x", subject="Top", now=T0 + 5)
-    n.post(db, n.NEEDS, "b", "Carousel without a slot", "x", emoji="⏳",
+    n.post(db, n.NEEDS, "b", "Carousel without a slot", "x", emoji="🖼",
            subject="The Roman Cup That Shifts from Green to Red", now=T0, due_at=T0 + 3 * HOUR)
     n.post(db, n.NEEDS, "c", "Run failed", "x", subject="Top", now=T0 + 6, due_at=T0 + HOUR)
     line = also_waiting(render(db, T0)[0])[0]
     # R1: "closes <time>" kept whole with its verb; the kind and the subject's tail words go first
-    assert line == f"1. ⏳ The Roman · {n.due_text(T0 + 3 * HOUR, T0)}"
+    # rc99: the words kept say which topic it is ("The Roman" names two of them)
+    assert line == f"1. 🖼 Roman Cup · {n.due_text(T0 + 3 * HOUR, T0)}"
     assert n.tg_len(line) <= n.LIST_LINE
 
 
@@ -841,21 +842,23 @@ def test_l6_a_decisions_toast_keeps_its_word_and_cuts_the_rule_first():
                                      "Supercalifragilistic Expialidocious Extravaganza"])
 @pytest.mark.parametrize("members", [1, 3])
 def test_r1_a_deadline_line_says_closes_with_its_mark_and_never_a_bare_time(db, subject, members):
-    """R1: a deadline's line is marked ⏳ (⏰ is "Review timed out"), and "closes <time>" is kept whole with its verb:
-    the count goes first, then the kind and the subject's tail words."""
+    """R1: a deadline's line has its item's own mark (rc99: the hourglass read as "loading"; ⏰ is "Review timed out"),
+    and its deadline is kept with its word: the count goes first, then the kind; the name shortens and never goes."""
     n = notes()
-    n.post(db, n.NEEDS, "top", "Carousel without a slot", "x", emoji="⏳", subject="Top", now=T0, due_at=T0 + 60)
+    n.post(db, n.NEEDS, "top", "Carousel without a slot", "x", emoji="🖼", subject="Top", now=T0, due_at=T0 + 60)
     n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", emoji="🎬", subject=subject, now=T0 - 1,
            due_at=T0 + 11 * HOUR)
     for k in range(members - 1):
         n.post(db, n.NEEDS, f"to{k}", "Review timed out", "y", emoji="⏰", subject=subject or "Elsewhere",
                now=T0 - 9 * 86400 + k)
     line = also_waiting(render(db, T0)[0])[0]
-    assert line.startswith("1. ⏳ ") and line.endswith(f" · {n.due_text(T0 + 11 * HOUR, T0)}") or (
-        line == f"1. ⏳ {n.due_text(T0 + 11 * HOUR, T0)}"), line
+    closes = n.due_text(T0 + 11 * HOUR, T0)
+    shown = {"": "review", "Petra": "Petra", "Nazca Lines": "Nazca Lines"}.get(subject, "Derinkuyu")
+    if subject.startswith("Super"):
+        assert line == f"1. 🎬 Extravaganza · by {closes.split(' ', 1)[1]}", line   # the word of it that fits
+    else:
+        assert line.startswith(f"1. 🎬 {shown} · ") and line.endswith(f" · {closes}"), line
     assert n.tg_len(line) <= n.LIST_LINE and "⏰" not in line
-    if subject == "Underground City of Derinkuyu" and members == 3:
-        assert line == f"1. ⏳ Underground · {n.due_text(T0 + 11 * HOUR, T0)}"   # the reviewer's 31 units
     for rest in also_waiting(render(db, T0)[0])[1:]:
         assert rest.startswith(("2. ⏰", "3. ⏰"))                               # a timeout keeps its own ⏰
 
@@ -877,7 +880,7 @@ def test_r2_the_carousels_pin_keeps_its_deadline(db):
     n = notes()
     post_all(db)
     head = lines_of(render(db)[0])[0]
-    assert head == f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}"
+    assert head == f"🖼 Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}"
 
 
 def _dev_shape(db, now):
@@ -1246,7 +1249,7 @@ def _two_runs(db, newer="approved"):
         "reviews"])
 def test_m1_a_timed_or_publication_item_is_never_replaced(db, key, title, extra):
     """M1, L4: the replaced-run rule moves only an item about a render. An item with a deadline or a booked slot,
-    and a publication outcome, stay in Needs you with their ⏳, counted by the header, needs_count, the push alert
+    and a publication outcome, stay in Needs you with their 🖼, counted by the header, needs_count, the push alert
     and _retain alike, while a newer run of their topic is in play."""
     n = notes()
     _two_runs(db)
@@ -1272,7 +1275,7 @@ def test_m1_a_timed_or_publication_item_is_never_replaced(db, key, title, extra)
 def test_m1_resending_a_replaced_review_then_approving_the_newer_run_keeps_the_review_in_needs_you(db, monkeypatch):
     """The reviewer's reachable sequence (E9): run 72's review timed out and run 73, newer, waits for review, so
     72's item is in Info. The operator resends 72 from that page, then approves 73. The reviews condition now names
-    72, the only review waiting, with its deadline: it is in Needs you, on top with its ⏳, never in Info."""
+    72, the only review waiting, with its deadline: it is in Needs you, on top, never in Info."""
     from src import notice_conditions
     n = notes()
     now = time.time()

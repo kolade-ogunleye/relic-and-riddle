@@ -1056,6 +1056,7 @@ def star_slots(db) -> dict[str, dict[str, Any]]:
     {"clock": "19:00" (POST_TIMEZONE), "day": "sat" or "", "reach": its ratio, "posts": n} or {"measured": n}."""
     from statistics import median
 
+    from .fb_gallery import TAG as OWED_TAG
     from .post_schedule import WEEKDAYS, tz
     rows, stars = first_day(db), {}
     for kind, suffix, channel in (("reel", "", "NOT LIKE '%:%'"),
@@ -1064,9 +1065,15 @@ def star_slots(db) -> dict[str, dict[str, Any]]:
             posted = {r[0]: _when(r[1]) for r in conn.execute(
                 f"SELECT run_id, MIN(created_at) FROM publications WHERE status = 'published' AND channel {channel} "
                 "GROUP BY run_id").fetchall()}
+            # a carousel's Facebook gallery went out on another day than its carousel: its figures say nothing of a time
+            galleries = {r[0] for r in conn.execute("SELECT run_id FROM publications WHERE channel = "
+                                                    "'upload-post:carousel' AND response_payload_json LIKE ?",
+                                                    (f"%-carousel-1-{OWED_TAG}%",)).fetchall()}
         figures: dict[str, dict[str, dict[str, float]]] = {}   # {platform: {run: {measure: value}}}
         for run, label, m in rows:
             if label not in {f"{p}{suffix}" for p in PLATFORM_NAMES} or not posted.get(run) or not m["measured"]:
+                continue
+            if label == "facebook_carousel" and run in galleries:
                 continue
             shown = m["views"] if m["reach"] is None else m["reach"]
             if shown is None or (shown == 0 and not (m["views"] == 0 and any(

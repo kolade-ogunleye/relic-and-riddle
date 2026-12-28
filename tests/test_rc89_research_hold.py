@@ -191,7 +191,7 @@ def test_the_dashboard_status_and_history_say_it_waited(waited, db):
     assert "Last run failed" not in dashboard and "Re-render" not in dashboard
     status = control.make_command_handler(db, lambda: None, lambda: "")("v2.figures", "")
     status = status[0] if isinstance(status, tuple) else status
-    assert "⏳ Waited for Wikimedia, not made" in status
+    assert "🗓 Waited for Wikimedia, not made" in status
     text, _ = control.history_details(db, db.run_key(waited["run_id"]))
     assert "It waited, it did not fail" in text and "Why it was blocked" not in text and "How it did" not in text
 
@@ -331,10 +331,13 @@ def test_a_manual_render_of_that_topic_is_made_and_closes_the_item(held, db, sen
     held.coord._operator_feedback = None
     # during the hold: it waits too, and the version's item with its button stays
     assert held.coord.run_cycle(A, dry_run=True, named=True)["status"] == control.WAITED
-    assert set(held.items()) == {main.RESEARCH_WAIT, f"{main.RESEARCH_WAIT}:{sent_back}"}
+    waits = {f"research-named:{A}", f"{main.RESEARCH_WAIT}:{sent_back}"}
+    assert set(held.items()) == waits
+    assert held.coord.run_cycle(B, dry_run=True, named=True)["topic_id"] == B
+    assert set(held.items()) == waits          # rc99: another topic's run is no answer: this one starts only when asked
     _hold_ends(held, db)
     assert held.coord.run_cycle(A, dry_run=True, named=True)["topic_id"] == A
-    assert held.items() == {} and held.made == [A]
+    assert held.items() == {} and held.made == [B, A]
 
 
 def test_with_only_a_waiting_version_left_the_run_says_so(held, db, sent_back):

@@ -2466,6 +2466,10 @@ class ReviewPanel:
         from .local_time import show
 
         notice_conditions.sync(self.db)
+        from .review_state import state
+
+        if not state(self.db, run_id).yours:   # nothing for you to decide on it: the item that would ring is another's
+            return
         line = f"⏰ Review closes {show(closes, '%H:%M %Z')} · "
         line += self.db.run_name_within(run_id, 38 - len(line))
         with self.db._conn() as conn:

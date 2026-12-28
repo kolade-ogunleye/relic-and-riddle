@@ -380,7 +380,7 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
         if (seconds := _usual()) is not None:
             lines.append(f"It takes about {round(seconds / 60)} minutes.")
     else:
-        lines += ["", f"⏳ {html.escape(state.why or blocked)}."]
+        lines += ["", f"🟡 {html.escape(state.why or blocked)}."]
         lines.append(_what_helps(db, t, state, assets_dir))
     if state and state.authority:
         backed = state.authority

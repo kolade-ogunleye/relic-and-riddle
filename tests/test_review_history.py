@@ -62,7 +62,7 @@ def test_details_of_a_blocked_run_name_every_reason_and_the_run_id(db, tmp_path,
     h = make_command_handler(db, lambda: None, lambda: "")
     text, buttons = h("chist", db.run_key("run_b"))
     assert "Why it was blocked" in text and "visual_checks: beat 2: caption clipped at the edge" in text
-    assert "<code>run_b</code>" in text and buttons[0][0] == {"text": "🔁 Make again", "callback_data": f"rerender:{db.run_key('run_b')}"}
+    assert "Run ID: run_b" in text and buttons[0][0] == {"text": "🔁 Make again", "callback_data": f"rerender:{db.run_key('run_b')}"}
     assert "Make again</b>: it resumes where it stopped" in text                  # what it does, said where it is offered
     text, _ = h("chist", db.run_key("run_c"))
     assert "How it did" in text and "card checks: not recorded" in text and "no numbers yet" in text

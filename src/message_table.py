@@ -32,6 +32,8 @@ class Kind(NamedTuple):
 TABLE = (
     # ---- reviews
     Kind("cond:reviews", RINGS, 1, "A review waits (and, once, that it closes soon: rule 2)"),
+    Kind("cond:review-not-approvable:", WAITS, 16, "A review that only a new version, or its later run, settles",
+         "Reviews"),
     Kind("fail:", RINGS, 8, "A run stopped, and the bot does not try it again by itself (else it waits)"),
     Kind("review-closed:", NOTED, 0, "A review closed undecided", "Older reviews"),
     Kind("undelivered:", AS_TODAY, 0, "A review was not delivered", "Reviews", 4),
@@ -54,6 +56,7 @@ TABLE = (
     Kind("batch-failed", RINGS, 8, "An episode of the batch failed before it began, or stopped the batch"),
     Kind("preflight", RINGS, 10, "No run could start: a check failed"),
     Kind("research-wait", RINGS, 9, "No video: Wikipedia asked us to wait"),
+    Kind("research-named:", RINGS, 8, "A topic you named waits for Wikipedia and does not start by itself"),
     Kind("research-wait:", RINGS, 8, "A new version waits for Wikipedia and does not start by itself"),
     Kind("cancel:", NOTED, 0, "You cancelled a run", "History"),
     Kind("regen-limit:", AS_TODAY, 0, "No more new versions for this video", "Reviews", 4),
@@ -74,7 +77,6 @@ TABLE = (
     Kind("not-ready:", WAITS, 16, "The topic you named has too few pictures (its answer stands where you asked)",
          "Pictures", 3),
     Kind("cond:empty-queue", RINGS, 9, "No topic is ready"),
-    Kind("review-blocked:", RINGS, 8, "A finished video that could be approved no longer passes the release's checks"),
     Kind("standstill", RINGS, 9, "No Reel is booked for the next slot and none is coming, or videos wait for you"),
     Kind("autopilot-stopped", RINGS, 9, "No run starts by itself: the same failure again and again"),
     Kind("queue-empty", RINGS, 9, "No video today: no topic is ready"),
@@ -102,6 +104,7 @@ TABLE = (
     Kind("carousel-feed-day:", AS_TODAY, 15, "A carousel waits for its Facebook day", "Posting", 6),
     Kind("carousel-moved:", NOTED, 0, "A carousel's planned time changed by itself (without a slot: post-failed:)",
          "Posting"),
+    Kind("gallery-booked:", WAITS, 16, "A carousel's Facebook gallery is booked, or does not go out", "Posting"),
     Kind("went-out:", AS_TODAY, 14, "A carousel, Short, TikTok or Facebook post went out", "Posting", 6, hours=6),
     Kind("short:", AS_TODAY, 5, "A YouTube Short: not sure, or failed", "Posting", 6),
     Kind("short-", AS_TODAY, 7, "A private YouTube Short needs a look", "Posting", 6),

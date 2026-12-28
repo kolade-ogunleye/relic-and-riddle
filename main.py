@@ -153,6 +153,7 @@ PHOTO_POSTING = "posting"   # a carousel or card booking whose upload has begun 
 # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
 PHOTO_UPLOAD_NAME = {"carousel": "carousel", "fb_text": "Facebook text post",
                      "fb_photo": "Facebook photo card",
+                     "fb_gallery": "Facebook gallery",
                      "tiktok": "TikTok cross-post"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
@@ -727,7 +728,7 @@ class PipelineCoordinator:
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
-                              "no-video", RESEARCH_WAIT, *version_wait_items(self.db, tid))
+                              "no-video", RESEARCH_WAIT, f"research-named:{tid}", *version_wait_items(self.db, tid))
         # Where the topic goes after a simulated publish: back to the queue unless it has really been
         # published (as resume_run already did). Inheriting the pre-run status sent an approved regeneration's
         # topic back to "rejected" (2026-10-24).
@@ -951,8 +952,9 @@ class PipelineCoordinator:
             if again:   # the item holds while its topic is as it is now (notifications.version_waits)
                 now = self.topic_engine.get_topic_by_id((topic or {}).get("id") or "") or {}
                 self.db.set_setting(notifications.VERSION_WAIT_TOPIC + again, str(now.get("status") or ""))
-            _notice(self, f"⏳ <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
-                    key=notifications.VERSION_WAIT + again if again else RESEARCH_WAIT,
+            _notice(self, f"🔁 <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
+                    key=notifications.VERSION_WAIT + again if again else   # rc99: a topic you named has its own
+                    f"research-named:{topic['id']}" if topic else RESEARCH_WAIT,
                     matter=when if again or topic else _day_matter([when]),   # rc92: another day without a video rings
                     **({"run": again} if again else {}),
                     actions=([{"text": "🔁 Re-render" if resumed else "🔁 Make the new version",
@@ -2929,7 +2931,8 @@ class PipelineCoordinator:
         gap = f"{config.CAROUSEL_GAP_HOURS:g} h"
         if car:
             at = post_schedule.fmt(car)
-            only = f", {carousel_reach(slot=car)}" if carousel_reach(slot=car) else ""   # as its slot will post it
+            reach = carousel_reach(self.db, slot=car)      # as its slot will post it
+            only = f", {reach}" if reach else ""
             return (f": {at} (" + (f"its first carousel slot {gap} after the Reel)" if car == first else
                                    "the first carousel slot free for it)") + only, f"the carousel {at}{only}")
         if why:
@@ -3152,7 +3155,10 @@ class PipelineCoordinator:
         Instagram, and the only choice was to leave it)."""
         post = next((p for p in self.db.list_scheduled_posts(("unknown", "failed", PHOTO_POSTING))
                      if p["id"] == int(post_id)), None)
-        if post is None or post["kind"] != "carousel":
+        if post is not None and post["kind"] == "fb_gallery" and post["status"] != PHOTO_POSTING:
+            from src import fb_gallery
+            return fb_gallery.retry(self, post, datetime.now(UTC))
+        if post is None or post["kind"] not in ("carousel", "fb_gallery"):
             return "🔁 Nothing to retry for that booking."
         if post["status"] == PHOTO_POSTING:   # QF-69b: a retry (or its slot) is uploading it now
             return RETRY_BUSY
@@ -3419,6 +3425,17 @@ class PipelineCoordinator:
     def rebook_followers(self, run_id: str) -> str:
         """Books again the carousel (and TikTok) of a Reel that posted after all (it was cancelled when its slot
         failed: operator, 2026-10-26), in its next slot; never while it is still booked or already posted."""
+        from src.publication_lock import publication_lock
+        db_path = getattr(self.db, "db_path", None)
+        with contextlib.ExitStack() as stack:
+            try:   # rc99: never at the same moment as a Redraw of its held carousel: two bookings of one would stand
+                if db_path is not None:
+                    stack.enter_context(publication_lock(db_path, "carousel:" + run_id, wait=30))
+            except ValueError:
+                return "📱 Its carousel is being drawn or posted now. Nothing was changed: look at Posting."
+            return self._rebook_followers(run_id)
+
+    def _rebook_followers(self, run_id: str) -> str:
         run = self.db.get_run(run_id) or {}
         if run.get("status") != "published" or not run.get("master_video_path"):
             return "📱 The Reel must be posted first; its carousel follows it."
@@ -6956,6 +6973,7 @@ class PipelineCoordinator:
         from src import story_retired
         story_retired.cancel_bookings(self.db)   # any an earlier release's process still booked
         self._recover_photo_claims()   # QF-69b: a carousel or card upload its process never finished
+        self._facebook_galleries(now)   # rc99: before the pass, so one whose day was taken has moved
         for post in self.db.list_scheduled_posts(("pending",)):
             self._posting_now = post
             self._post_booking(post, now)
@@ -7025,6 +7043,90 @@ class PipelineCoordinator:
                                expect=post.get("status"))
                 return
             self._post_tiktok(post, run, due, now)
+        elif post["kind"] == "fb_gallery":
+            self._post_gallery(post, run, now)
+
+    def _facebook_galleries(self, now: datetime) -> None:
+        """The Facebook galleries of carousels that went to Instagram alone (src/fb_gallery.py): each has a day that is
+        still free, or gets one. An error is logged and never stops the posting pass; no gallery is then posted in it
+        (its day is not known to be free)."""
+        from src import fb_gallery
+        self._galleries_ready = set()
+        try:
+            self._galleries_ready = fb_gallery.arrange(self, now)
+        except Exception:   # noqa: BLE001
+            log.exception("The Facebook galleries could not be planned in this pass.")
+
+    _galleries_ready: set[int] | None = None   # None: a rehearsal, which asks about a slot that was planned
+
+    def _post_gallery(self, post: dict[str, Any], run: dict[str, Any], now: datetime) -> None:
+        """A carousel's Facebook gallery at its slot: every check of a carousel, then Facebook alone, sent once. What
+        may pass (its day taken since the plan, a database or a file that cannot be read) leaves it booked for the next
+        pass."""
+        from src import fb_gallery
+        from src.release import ReleaseBlocked
+        if post.get("status") != "pending" or (self._galleries_ready is not None
+                                               and post["id"] not in self._galleries_ready):
+            return
+        try:
+            why = fb_gallery.refusal(self, post["run_id"], post["files"], post)
+        except fb_gallery.PASSING as e:
+            log.warning("Gallery %s of %s is not posted in this pass: %s", post["id"], post["run_id"], e)
+            return
+        if why:
+            raise ReleaseBlocked(why)
+        try:
+            caption, comment = self._carousel_request(post["run_id"], run.get("script_payload") or {}, post["files"])
+        except fb_gallery.PASSING as e:
+            log.warning("Gallery %s of %s is not posted in this pass: %s", post["id"], post["run_id"], e)
+            return
+        except ValueError as e:   # its credits or its caption: a carousel is held for them; nothing to redraw here
+            raise ReleaseBlocked(str(e)) from e
+        with self._photo_claim(post) as claimed:
+            if not claimed:
+                log.info("Gallery %s of %s not posted: cancelled or changed since it was read.", post["id"],
+                         post["run_id"])
+                return
+            final = ""
+            try:   # everything once more, right before the upload: the checks above and a Reel's upload take time
+                final = (fb_gallery.on_facebook(self.db, post["run_id"], post)
+                         or fb_gallery.changed(post["files"], post)
+                         or self._binding_problem(post["run_id"], require_approval=True, raising=True) or "")
+                wait = "" if final else fb_gallery.not_now(self.db, post, max(now, datetime.now(UTC)))
+            except fb_gallery.PASSING as e:
+                wait = f"a record or a picture could not be read ({e})"
+            if final or wait:   # nothing was sent
+                log.warning("Gallery %s of %s not posted: %s.", post["id"], post["run_id"], final or wait)
+                kept = dict(post.get("detail") or {})
+                if final:
+                    kept.update(reason=final.rstrip("."), expired_at=datetime.now(UTC).isoformat())
+                _write_booking(self.db, post["id"], "expired" if final else "pending", expect=PHOTO_POSTING,
+                               detail=kept)
+                return
+            res = self.publisher.publish_photos(
+                post["run_id"], run.get("topic_id"), "carousel", post["files"], caption=caption,
+                platforms=["facebook"], retry_tag=fb_gallery.key_tag(post), once=True,
+                **({"first_comment": comment} if comment else {}))
+            status, error = res["status"], str(res.get("error") or "")
+            detail = {**(post.get("detail") or {}), **res}
+            _write_booking(self.db, post["id"], status, expect=PHOTO_POSTING,
+                           detail=fb_gallery.failed(detail, error) if status == "failed" else detail)
+        name = html.escape(self.db.run_name(post["run_id"]))
+        if status == "published":
+            _notice(self, f"✅ <b>{name}</b>: its gallery is on Facebook.", section="info",
+                    key=f"went-out:{post['id']}", run=post["run_id"])
+        elif status == "unknown":
+            from src.posting_view import unknown_answer
+            where, answer = unknown_answer(post)
+            _notice(self, f"⚠️ <b>Not sure the Facebook gallery posted</b> for {name} ({html.escape(error[:200])}). It "
+                          f"is not sent again, to avoid a duplicate post. Check {where}.", section="needs",
+                    key=f"post-failed:{post['id']}", run=post["run_id"],
+                    actions=answer + self._episode_action(post["run_id"]))
+        elif status == "failed":
+            _notice(self, f"❌ <b>Facebook gallery not posted</b> for {name}: {html.escape(error[:300])}",
+                    section="needs", key=f"post-failed:{post['id']}", run=post["run_id"],
+                    actions=[{"text": "🔁 Retry", "callback_data": f"retrypostask:{post['id']}"}]
+                    + self._episode_action(post["run_id"]))
 
     def _post_fb_text(self, post: dict[str, Any], due: datetime, now: datetime) -> str:
         """A booked Facebook text post or photo card at its slot (QF-151, src/fb_text_post.py and its photo lane
@@ -7221,6 +7323,15 @@ class PipelineCoordinator:
         reasons = self._block_reasons(post["run_id"], exc)
         label = html.escape(self.db.run_label(post["run_id"]))
         log.warning("Booking %s (%s, %s) blocked: %s", post["id"], post["kind"], post["run_id"], "; ".join(reasons))
+        if post["kind"] == "fb_gallery":   # nothing about it can be put right, so nothing is asked (rc99)
+            why = "; ".join(reasons).rstrip(".")
+            if _write_booking(self.db, post["id"], "expired", expect=post.get("status"), detail={
+                    **(post.get("detail") or {}), "reason": why, "expired_at": now.isoformat()}):
+                _notice(self, f"⌛ <b>{html.escape(self.db.run_name(post['run_id']))}</b>: its gallery did not go to "
+                              f"Facebook: {html.escape(why[:300])}. Its carousel is on Instagram.", section="info",
+                        key=f"gallery-booked:{post['run_id']}", run=post["run_id"], replace=True,
+                        actions=self._episode_action(post["run_id"]))
+            return
         if post["kind"] != "reel":
             name = {"carousel": "Carousel", "tiktok": "TikTok"}.get(post["kind"], post["kind"])
             if not _write_booking(self.db, post["id"], "failed", detail={"error": "; ".join(reasons)},
@@ -7765,8 +7876,12 @@ class PipelineCoordinator:
         label = html.escape(self.db.run_label(post["run_id"]))
         held = "; ".join((res.get("held_platforms") or {}).values())   # QF-65a: AI media never posted unlabelled
         # said with its outcome: it was for Instagram only, and why (nothing is said of Facebook as failed or owed)
-        only = (f" {INSTAGRAM_ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
-                "sent to Facebook." if sent_to else "")
+        only = ""
+        if sent_to:
+            from src.posting_view import instagram_why
+            only = f" {INSTAGRAM_ONLY}: {instagram_why(self.db, datetime.now(UTC), 'today')}."
+            if res["status"] == "published":
+                only += self._gallery_words(post)
         if res["status"] == "published":
             self._close_booking_item(post)   # QF-73b: a spacing or no-slot notice it had is answered
             _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else "")
@@ -7780,6 +7895,20 @@ class PipelineCoordinator:
                     + ("." + only if only else ""), section="needs",
                          key=f"post-failed:{post['id']}", actions=self._photo_failure_actions(post, res))
         return res["status"]
+
+    def _gallery_words(self, post: dict[str, Any]) -> str:
+        """Books the Facebook gallery of a carousel that has just gone to Instagram alone, and says when it goes out;
+        nothing while it is not booked."""
+        from src import fb_gallery
+        now = datetime.now(UTC)
+        try:
+            fb_gallery.arrange(self, now, quiet=post["run_id"])
+            slot = next((post_schedule._parse(p["due_at"]) for p in self.db.list_scheduled_posts(
+                ("pending",), run_id=post["run_id"]) if p["kind"] == fb_gallery.KIND), None)
+        except Exception:   # noqa: BLE001 - the next pass books it
+            log.exception("The Facebook gallery of %s could not be booked now.", post["run_id"])
+            return ""
+        return f" Its gallery goes to Facebook {html.escape(post_schedule.fmt(slot))}." if slot else ""
 
     def _photo_failure_actions(self, post: dict[str, Any], res: dict[str, Any]) -> list[dict[str, str]]:
         """A failed carousel booking's way on (QF-196): Retry only for a recorded failed platform and part
@@ -8054,8 +8183,8 @@ class PipelineCoordinator:
             # the slot it named), so an open notice never offers a slot it cannot have; an unchanged one is left.
             offer = [wait["kind"], bool(wait["lost"]), why_words(wait["why"]),
                      outcome["slot"].isoformat() if outcome["slot"] else None, outcome["blocked_by"]]
-            if outcome["slot"] and carousel_reach(slot=outcome["slot"]):
-                offer.append(carousel_slot_words(outcome["slot"]))   # the slot it names is Instagram only: said
+            if outcome["slot"] and carousel_reach(self.db, slot=outcome["slot"]):
+                offer.append(carousel_slot_words(self.db, outcome["slot"]))   # the slot is Instagram only: said
             lose = left_without(self.db, outcome.get("displaced", ()))
             if wait["kind"] == "slot":   # what its notice also says (rc86): the carousel Post anyway would leave
                 # without a slot, with its deadline, or, while its Reel is only booked, its own deadline as booked
@@ -8066,7 +8195,7 @@ class PipelineCoordinator:
             deadline = html.escape(post_schedule.fmt(wait["deadline"]))
             if not acts:
                 self._say_no_slot(post, detail, flag, offer, now, wait, (
-                    f"⏳ <b>Carousel without a slot</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before "
+                    f"🖼 <b>Carousel without a slot</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before "
                     f"its deadline, {deadline}: {html.escape(why_words(wait['why']))}. Its Reel has not "
                     "posted yet: this is the plan as booked, and it changes if the bookings do.\n\nPost "
                     "anyway and Let it expire are offered here once its Reel has posted."),
@@ -8074,23 +8203,25 @@ class PipelineCoordinator:
                 continue
             if wait["kind"] == "spacing" and not wait["lost"]:
                 why = str(wait["reason"] or "it is too close to another sensitive topic's post")
-                head = (f"⏳ <b>Carousel waiting: {SPACING}</b>\n\n<b>{label}</b>\n\nIts carousel would post too close "
+                head = (f"🖼 <b>Carousel waiting: {SPACING}</b>\n\n<b>{label}</b>\n\nIts carousel would post too close "
                         f"to another sensitive topic ({html.escape(why[:1].lower() + why[1:])}), and no spaced "
                         f"carousel slot comes before its deadline, {deadline}.\n\n")
             else:
                 title = f"Carousel waiting: {SPACING}" if wait["kind"] == "spacing" else "Carousel without a slot"
-                head = (f"⏳ <b>{title}</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before its deadline, "
+                head = (f"🖼 <b>{title}</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before its deadline, "
                         f"{deadline}: {html.escape(why_words(wait['why']))}.\n\n")
             if outcome["slot"] and wait["kind"] == "slot":   # rc86: what the button does, to which carousel, and
                 # when that one expires
                 gone = "; ".join(f"the carousel of {html.escape(label)} then has no slot before its deadline, "
                                  f"{html.escape(until)}, and expires then unless a slot comes free"
                                  for _, label, until in lose)
-                head += (f"▶️ Post anyway: it posts at {html.escape(carousel_slot_words(outcome['slot']))}, after the "
+                then = html.escape(carousel_slot_words(self.db, outcome["slot"]))
+                head += (f"▶️ Post anyway: it posts at {then}, after the "
                          "checks every carousel passes; " + (gone or "every other waiting carousel keeps a slot")
                          + ".\n")
             elif outcome["slot"]:
-                head += (f"▶️ Post anyway: it posts at {html.escape(carousel_slot_words(outcome['slot']))}, after the "
+                then = html.escape(carousel_slot_words(self.db, outcome["slot"]))
+                head += (f"▶️ Post anyway: it posts at {then}, after the "
                          "checks every carousel passes.\n")
             elif outcome["blocked_by"]:
                 other = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == outcome["blocked_by"]),
@@ -8218,7 +8349,8 @@ class PipelineCoordinator:
                                                   slots=cadence.carousel_slots(self.db))
         where = "its next carousel slot, " if slot == first else ""
         gone = gives_up(self.db, outcome["displaced"])   # each with its deadline: when it expires
-        return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(carousel_slot_words(slot))}, if its "
+        named = html.escape(carousel_slot_words(self.db, slot))
+        return Outcome(f"▶️ The carousel of {label} posts at {where}{named}, if its "
                        "checks pass. " + ("Sensitive-topic spacing is set aside for this carousel only." if spaced
                                           else "It goes ahead of the other waiting carousels."
                                           + (" Sensitive-topic spacing still applies: if another sensitive topic "
@@ -8430,7 +8562,7 @@ class PipelineCoordinator:
                 continue
             self.db.set_setting(said, day.isoformat())
             nxt = ruled["plan"].get(pid)
-            then = (f"It posts at {html.escape(carousel_slot_words(nxt))} instead." if nxt else
+            then = (f"It posts at {html.escape(carousel_slot_words(self.db, nxt))} instead." if nxt else
                     "No other carousel slot is left before its deadline, so it won't post.")
             _notice(self, f"🖼 <b>Carousel waits</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                           f"{html.escape(held)}, and the Facebook Page takes one non-Reel feed post a day. {then}",
@@ -8460,15 +8592,18 @@ class PipelineCoordinator:
             return broken
         return f"{broken}, so it is not the carousel you approved" if broken else None
 
-    def _binding_problem(self, run_id: str, require_approval: bool = False) -> str | None:
+    def _binding_problem(self, run_id: str, require_approval: bool = False, raising: bool = False) -> str | None:
         """Why this run is no longer the review you approved (QF-114), or None. Checked before every real post (the
         Reel, its carousel, their retries, Post now, the booking, the Short and the Facebook finishing):
         one reader for all of them (telegram_state.publication_problem). A record that is missing is never taken
-        as permission; only an explicit command-line or auto-approve origin with no card is unbound."""
+        as permission; only an explicit command-line or auto-approve origin with no card is unbound. `raising`: a
+        database that cannot be read raises, for a caller that tries again."""
         from src.telegram_state import publication_problem
         try:
             return publication_problem(self.db, run_id, require_approval=require_approval)
         except sqlite3.Error:
+            if raising:
+                raise
             return CARD_RECORD_GONE
 
     def _require_binding(self, run_id: str) -> None:
@@ -8710,10 +8845,27 @@ class PipelineCoordinator:
         post = next((p for p in self.db.list_scheduled_posts(("failed",)) if str(p["id"]) == str(post_id)), None)
         if post is None or post["kind"] != "carousel" or not (post.get("detail") or {}).get("held"):
             return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)
-        with run_context(post["run_id"]), stage_context("media"):
+        from src.posting_view import carousel_elsewhere
+        if other := carousel_elsewhere(self.db, post):   # rc99: another booking of it is booked or out; never twice
+            self._close_booking_item(post)
+            return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
+                           f"{other}. Nothing was changed.", done=False)
+        from src.publication_lock import publication_lock
+        db_path = getattr(self.db, "db_path", None)
+        with run_context(post["run_id"]), stage_context("media"), contextlib.ExitStack() as stack:
             run = self.db.get_run(post["run_id"]) or {}
             if not run.get("master_video_path"):
                 return Outcome("🖼 That episode has no run folder to draw from.", done=False)
+            try:   # its slot, a preview and "Book again" hold it too: only one of them has this carousel at a time
+                if db_path is not None:
+                    stack.enter_context(publication_lock(db_path, "carousel:" + post["run_id"], wait=30))
+            except ValueError:
+                return Outcome("🖼 That carousel is being drawn or posted now. Nothing was changed: look at Posting.",
+                               done=False)
+            if other := carousel_elsewhere(self.db, post):   # booked again since it was asked above
+                self._close_booking_item(post)
+                return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
+                               f"{other}. Nothing was changed.", done=False)
             # QF-81d: a redraw makes a new deck, not the one booked
             if post["files"] and post["detail"].get("final"):
                 return Outcome(
@@ -8764,7 +8916,8 @@ class PipelineCoordinator:
                 return Outcome(f"🔁 The carousel of {label} is drawn again and "
                                + html.escape(f"is {why}" if why else f"posts {AFTER_REEL}") + ".", done=True)
             return Outcome(
-                f"🔁 The carousel of {label} is drawn again and posts {html.escape(carousel_slot_words(car))}, "
+                f"🔁 The carousel of {label} is drawn again and posts "
+                f"{html.escape(carousel_slot_words(self.db, car))}, "
                 "if its checks pass.",
                 done=True,
             )
@@ -11099,7 +11252,7 @@ def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> 
         log.warning("The run that did not begin was not said: %s", e)
 
 
-def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
+def say_worker_crash(db, bot, code: Any, cleared: list[str], run_id: str | None = None) -> None:
     """A crashed worker's item, claiming only what the stored state proves (QF-194 round 2): a run cleared from
     "producing" posted nothing; a run left "publishing" crashed mid-upload, so it is quarantined as unknown
     (db.recover_interrupted_publication: never retried) and asks It posted / It didn't post; otherwise no claim."""
@@ -11128,6 +11281,8 @@ def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
             else " Check Posting before you do anything with its run.") + f"\n<i>{exit_words}</i>"
     notifications.say(bot.notify, head + said, group="needs", key="worker-crash",
                       matter=str(time.time()),   # rc92: each crash rings
+                      # rc99: it goes when that run is settled. `run_id`: what it had made when none was left to clear
+                      run=cleared[0] if len(cleared) == 1 else None if cleared else run_id,
                       actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
 
@@ -12268,7 +12423,7 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - it waits all the same
                     log.warning("How long the daily run can wait is not known: %s", e)
                     until = "its slot"
-                notifications.say(bot.notify, "⏳ <b>Today's video waits</b>\n\nAnother run is still going"
+                notifications.say(bot.notify, "⏰ <b>Today's video waits</b>\n\nAnother run is still going"
                                   f"{_run_under_way(coordinator.db)}. The daily run starts when that one ends, if that "
                                   f"is before {until}. If not, a message rings.",
                                   group="info", key="daily-skipped", replace=True)
@@ -12287,6 +12442,7 @@ def main(argv=None) -> int:
                     except Exception as e:  # noqa: BLE001 - never in the way of the daily run
                         log.warning("The start of this run was not counted: %s", e)
                 # Each run in its own process: a crash costs the run, never the daemon (its bot and schedule).
+                worker_began = time.time()
                 with busy_lease(coordinator.db, PRODUCTION_LEASE):
                     result = run_in_worker(content_format, dry_run=args.dry_run, schedule_posts=POST_SCHEDULING,
                                            extra=extra if manual or second or own else ["--scheduled", *(extra or [])],
@@ -12344,7 +12500,8 @@ def main(argv=None) -> int:
                                         + (f" / 0x{int(code) & 0xFFFFFFFF:08X}" if isinstance(code, int) else "")
                                         + "); the daemon, its bot and the schedule are unaffected.")
                     else:
-                        say_worker_crash(coordinator.db, bot, code, cleared)
+                        say_worker_crash(coordinator.db, bot, code, cleared,
+                                         result.get("run_id") or run_made_since(coordinator.db, worker_began))
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
                 result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
@@ -12565,7 +12722,8 @@ def main(argv=None) -> int:
 
         def keep_reviews_open():
             """rc98: a review of the stock that would close, or that an earlier version recorded, is recorded anew with
-            today's checks, silently; one that no longer passes them rings (src/stock.py). Also beside a run."""
+            today's checks, silently; one that no longer passes them is on the pinned card
+            (src/review_state.py). Also beside a run."""
             from src import stock
             try:
                 for run_id in stock.to_renew(coordinator.db):
@@ -12577,7 +12735,7 @@ def main(argv=None) -> int:
                     renewing[run_id] = time.time()
                     log.info("The review of %s is recorded anew.", run_id)
                     follow_review(run_id, resend=True)
-                stock.say_blocked(coordinator.db, bot.notify)
+                stock.look(coordinator.db)
             except Exception as e:  # noqa: BLE001 - asked again in ten minutes
                 log.exception("The reviews of the stock were not looked after: %s", e)
 

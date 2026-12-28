@@ -75,7 +75,7 @@ def slot_days(db: Any = None) -> list[str]:
     """The weekdays from FB_PHOTO_CARD_DAYS, without a day a carousel goes to Facebook
     (post_schedule.carousel_platforms) or a text post day (one non-Reel Facebook feed post a day, by construction)
     and without an unknown day (logged). `db`: where the text posts' switch is kept (feed_switch.on)."""
-    taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d)}
+    taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d, True)}
     taken |= set(ft.slot_days()) if feed_switch.on(db, feed_switch.TEXT) else set()
     out = []
     for item in config.FB_PHOTO_CARD_DAYS:

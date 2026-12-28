@@ -625,7 +625,9 @@ def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[l
 
 
 # The carousel days on which the carousel also goes to Facebook; on the other CAROUSEL_DAYS days it posts to
-# Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. Facebook
+# Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. It counts
+# only while FB_TEXT_POSTS or FB_PHOTO_CARDS is on (rc99: it keeps days free for them, and with neither on it left four
+# days a week without a Facebook post for nothing). Facebook
 # text posts and photo cards (below) keep off these days only, so with carousels on all seven days they still have
 # days of their own. What the value's reading set aside, and why, is kept beside it ("" when nothing): the settings
 # are read before the log's file exists, so the daemon says it after it has set logging up, once per start. The value

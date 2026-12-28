@@ -74,7 +74,8 @@ OLD_MESSAGES_TEXT = ("Older messages can't be removed by the bot. To tidy them o
 ALIAS_LIMIT = 200
 # The earlier chat's headings of a notice that needed the operator: at the migration such a notice becomes a
 # Needs-you item before its message is deleted (design §13, "Needs you never lost"). Every heading mark of a Needs-you
-# sender (section or group "needs" in main.py and src/) is here: tests/test_ui01f_repost.py scans for them.
+# sender (section or group "needs" in main.py and src/) is here: tests/test_ui01f_repost.py scans for them. ⏳ is read
+# in an earlier release's notices alone: it means work in progress now, which needs nobody (notifications.WORKING).
 NEEDS_MARKS = ("❌", "⚠️", "⚠", "💥", "🩺", "⏰", "⌛", "⛔", "🚫", "🔴", "🆘", "❓",
                "🛑", "⏱", "🗄", "🧾", "🔁", "📭", "🏛", "🖼", "⏳", "💽")
 # Headings only informational senders use (digests, receipts, a run started, posted, scheduled, stopped, back): a

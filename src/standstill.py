@@ -47,9 +47,11 @@ def open_slot(db: Any, now: datetime) -> datetime | None:
 
 
 def waiting(db: Any, now: datetime) -> list[str]:
-    """The reviews of videos begun longer than WAITING ago; one that went on later counts from then."""
+    """The reviews that are yours to decide (review_state) of videos begun longer than WAITING ago; one
+    that went on later counts from then."""
+    from .review_state import yours
     from .worker_deadline import STARTED_PREFIX
-    return [run for run, _ in db.waiting_reviews() if (at := recovery._at(
+    return [run for run in yours(db) if (at := recovery._at(
         db.get_setting(STARTED_PREFIX + run) or (db.get_run(run) or {}).get("created_at"))) and now - at >= WAITING]
 
 
@@ -93,7 +95,8 @@ def check(db: Any, now: datetime) -> dict[str, Any] | None:
         why = f"{n} finished video{' waits' if n == 1 else 's wait'} for your decision" + (
             f". {fault[0]}" if fault else "")   # and nothing new comes: both are said
         return {"slot": slot, "why": why, "matter": day, "actions": [REVIEWS], "waits": True}
-    if fault is None and db.count_reviews_waiting():
+    from .review_state import yours
+    if fault is None and yours(db):
         return None   # the bot rests beside videos you are deciding on
     why, actions = fault or _next(db, now)
     return {"slot": slot, "why": why, "matter": day, "actions": actions, "waits": False}

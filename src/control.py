@@ -780,6 +780,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
+               "v2.feedon": "Turn Facebook posts on", "v2.feedoff": "Turn Facebook posts off",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
@@ -4770,7 +4772,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
             text, buttons = slots_screen(db, int(args) if args.strip().isdecimal() else 0)
-            return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
+            from .feed_switch import slot_buttons
+            buttons += [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], slot_buttons(db)]
+            return text, buttons + [[HOME]]
         if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
             from . import cadence
             before = cadence.two(db)
@@ -4779,6 +4783,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = cadence.screen(db)
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
+            return text, buttons + [[HOME]]
+        if command in ("v2.feed", "v2.feedask", "v2.feedon", "v2.feedoff"):   # rc100: Facebook text posts, photo cards
+            from .feed_switch import answer as feed_answer
+            text, buttons = feed_answer(db, command, args)
             return text, buttons + [[HOME]]
         if command in ("v2.self", "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock"):   # rc98: work by itself
             from . import autopilot

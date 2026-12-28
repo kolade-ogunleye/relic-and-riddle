@@ -12814,8 +12814,9 @@ def main(argv=None) -> int:
             scheduler.add_job(post_due, "interval", minutes=1, max_instances=1, coalesce=True)
 
             def plan_fb_text_posts():
-                # QF-151: each coming Facebook text post slot's draft, on its review card (FB_TEXT_POSTS)
-                if not config.FB_TEXT_POSTS or is_paused(coordinator.db):
+                # QF-151: each coming Facebook text post slot's draft, on its review card, while they are on
+                from src import feed_switch
+                if not feed_switch.on(coordinator.db, feed_switch.TEXT) or is_paused(coordinator.db):
                     return
                 try:
                     coordinator.plan_fb_text_posts()
@@ -12826,8 +12827,9 @@ def main(argv=None) -> int:
                               next_run_time=datetime.now(UTC))
 
             def plan_fb_photo_cards():
-                # QF-151 P1: each coming Facebook photo card slot's draft, on its review card (FB_PHOTO_CARDS)
-                if not config.FB_PHOTO_CARDS or is_paused(coordinator.db):
+                # QF-151 P1: each coming Facebook photo card slot's draft, on its review card, while they are on
+                from src import feed_switch
+                if not feed_switch.on(coordinator.db, feed_switch.PHOTO) or is_paused(coordinator.db):
                     return
                 try:
                     coordinator.plan_fb_photo_cards()

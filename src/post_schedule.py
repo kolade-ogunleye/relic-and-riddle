@@ -169,7 +169,8 @@ def carousel_taken(mark: str | None, slot: datetime) -> bool:
 def feed_posts_on(db: Any = None) -> bool:
     """Whether Facebook text posts or photo cards are on: the one read of it for the carousels' days
     (carousel_platforms) and the galleries (src/fb_gallery.py). `db`: where the choice is kept."""
-    return bool(config.FB_TEXT_POSTS or config.FB_PHOTO_CARDS)
+    from . import feed_switch
+    return any(feed_switch.on(db, kind) for kind in feed_switch.KINDS)
 
 
 def carousel_platforms(day: date | str, feed: bool | None = None) -> tuple[str, ...]:

@@ -176,6 +176,7 @@ TABLE = (
     Kind("reels-per-day", WAITS, 15, "One or two Reels a day from now on", "The week"),
     Kind("second-episode", WAITS, 16, "No second episode for now", "The week"),
     Kind("share-alike-topics", WAITS, 16, "Topics that wait since share-alike pictures are not used, once", "Queue"),
+    Kind("lost-videos", WAITS, 16, "Why videos were lost, once after a release", "Digest"),
     Kind("reels-compared", WAITS, 16, "How two Reels a day compare with one, once", "The week"),
 )
 # What is sent to the chat as a message of its own, by the function that sends it: the bot's cards, their copies, and

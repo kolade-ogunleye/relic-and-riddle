@@ -1274,6 +1274,11 @@ def digest_text(db) -> str:
                               (since,)).fetchone()[0]
     if waited:
         lines.append(f"{waited} run{'' if waited == 1 else 's'} waited for Wikimedia: no fault, nothing was made.")
+    try:   # rc103: why videos were sent back or stopped
+        from . import lost_videos
+        lines.append("\n" + lost_videos.block(db))
+    except Exception as e:  # noqa: BLE001 - the digest is shown without it
+        log.warning("The overview of lost videos is not on the digest: %s", e)
     won, active = rules_won(db), [x for x in _patches() if x.get("status") == "active"]
     if won:
         lines.append(f"\n<b>Writing rules that won their test</b> · {len(won)}")

@@ -194,7 +194,7 @@ DECIDES = frozenset({
     "ptadd", "ptskip", "tadd", "tskip", "impok", "impno", "imprev", "v2.ideano", "v2.ideaback", "v2.idealeave",
     "v2.ideaall", "v2.ideabest", "v2.ideafill", "v2.idealimit",
     "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.claudeset",
-    "v2.slideset", "v2.slidedraw", "v2.slidekeep",
+    "v2.srcset", "v2.slideset", "v2.slidedraw", "v2.slidekeep",
     "v2.say", "v2.use", "phundo", "photoundo", "filmundo", "footundo", "fetchimages", "filmfind", "mfetch",
     "mkeep", "mdel", "covlock", "uploadcancel", "uploadlic", "uploadown", "uploadnew"})
 HELD_BACK = STARTS | DECIDES

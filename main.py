@@ -3079,11 +3079,17 @@ class PipelineCoordinator:
     def cancel_post(self, post_id: int) -> str:
         """Cancels a booking (operator, 2026-10-24). A Reel's carousel and TikTok go with it, and the run is a post
         candidate again; any other booking goes alone."""
-        post = next((p for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked", PHOTO_POSTING))
-                     if p["id"] == int(post_id)), None)
+        from src import slide_fix
+        post = next((p for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked", PHOTO_POSTING, "failed"))
+                     if p["id"] == int(post_id) and (p["status"] != "failed" or slide_fix.is_held(p))), None)
         if post is None:
             return "⏹ That booking is no longer pending."
         run_id = post["run_id"]
+        if slide_fix.is_held(post):   # rc102: held for a correction of its slides, which ends with it
+            from src.posting_view import carousel_again
+            return slide_fix.cancel(self, run_id) or (
+                f"⏹ Carousel booking cancelled for {html.escape(self.db.run_label(run_id))}, and the correction of its "
+                f"slides with it. {html.escape(carousel_again(self.db, run_id))}")
         if post["kind"] != "reel":
             # QF-69b: one compare-and-set with the poster's claim (db.cancel_photo_booking), never a blind write
             cancelled = (self.db.cancel_photo_booking(post["id"]) if hasattr(self.db, "cancel_photo_booking") else
@@ -3095,7 +3101,12 @@ class PipelineCoordinator:
             if not cancelled:   # settled between the read and the cancel
                 return "⏹ That booking is no longer pending."
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
-            return f"⏹ {name[:1].upper() + name[1:]} booking cancelled for {html.escape(self.db.run_label(run_id))}."
+            again = ""
+            if post["kind"] == "carousel":
+                from src.posting_view import carousel_again
+                again = " " + html.escape(carousel_again(self.db, run_id))
+            return (f"⏹ {name[:1].upper() + name[1:]} booking cancelled for "
+                    f"{html.escape(self.db.run_label(run_id))}.{again}")
         was = (self.db.get_run(run_id) or {}).get("status")
         cancelled = self._cancel_bookings(run_id, "cancelled by the operator", follower_reason=CANCELLED_WITH_REEL)
         if cancelled is None:

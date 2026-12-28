@@ -147,6 +147,8 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
     # Booking again is for an episode whose carousel is off (main.rebook_followers refuses otherwise)
     live = [x for x in db.list_scheduled_posts(FOLLOWER_LIVE, run_id=p["run_id"]) if x["kind"] == "carousel"]
     if p["kind"] == "carousel" and not live and (db.get_run(p["run_id"]) or {}).get("status") == "published":
+        if rebook_too_late(db, p["run_id"]):
+            return words + "; no carousel time is left before its deadline"
         words += "; its Reel has posted since: " + (f"tap {REBOOK_LABEL} below" if on_episode
                                                      else "open the episode to book it again")
     return words
@@ -742,6 +744,36 @@ def _made(db, run_id: str) -> str:
     return f"Made {at}" if at and plain == name.casefold().removeprefix("the ") else _first_upper(label)
 
 
+def cancel_carousel(p: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"text": "⏹ Cancel carousel", "callback_data": f"cancelask:{p['id']}"}]
+
+
+def _again_by(db, run_id: str) -> tuple[bool, datetime]:
+    """(whether a carousel time is left for this episode's carousel, its deadline)."""
+    from . import cadence
+    reel_at = post_schedule.carousel_reel(db, {"run_id": run_id})[1]
+    return (post_schedule.first_carousel_slot(reel_at, slots=cadence.carousel_slots(db)) is not None,
+            post_schedule.carousel_deadline(reel_at))
+
+
+def rebook_too_late(db, run_id: str) -> bool:
+    """Whether booking again could only bring back a carousel you cancelled, and no time is left for it."""
+    carousels = [p for p in db.list_scheduled_posts(("cancelled", "failed", "expired"), run_id=run_id)
+                 if p["kind"] == "carousel"]
+    yours = all((p.get("detail") or {}).get("reason") == "cancelled by the operator" for p in carousels)
+    return bool(carousels) and yours and not tiktok_follows(db, run_id) and not _again_by(db, run_id)[0]
+
+
+def carousel_again(db, run_id: str) -> str:
+    """Whether and how a carousel that is cancelled alone can be booked again."""
+    if (db.get_run(run_id) or {}).get("status") != "published":
+        return "Once its Reel has posted, its page offers to book the carousel again."
+    left, deadline = _again_by(db, run_id)
+    until = post_schedule.fmt(deadline)
+    return (f"It can be booked again until {until}: {REBOOK_LABEL} on its page takes the next free carousel time." if left
+            else f"It can't be booked again: no carousel time is left before its deadline, {until}.")
+
+
 def _at(value: Any) -> str:
     """A time on an episode's page, in one line of a phone: "Sun 27 Dec 11:00 ABT (12:00 EST)"."""
     return _when(value, ahead=False).replace(" audience)", ")")
@@ -809,11 +841,14 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             due = "Goes out" if p["status"] in ("pending", "posting") else "Was due"
             lines.append(f"  {due}: {e(_at(p['due_at']))}" + _own(p, outlook))
         if p["kind"] == "carousel" and p["status"] == "waiting" and post_schedule.carousel_reel(db, p)[0] != "waiting":
-            buttons += own_time.buttons(db, p, run_id)
+            change, *undo = own_time.buttons(db, p, run_id)
+            buttons += [change, cancel_carousel(p), *undo]
             from .carousel_lazy import no_real_photo, planned
             folder = Path(run.get("master_video_path") or "").parent
             if run.get("master_video_path") and planned(folder) and not no_real_photo(folder):
                 buttons.append([{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}])
+        elif p["kind"] == "carousel" and (p["status"] == "waiting" or is_held(p)):
+            buttons.append(cancel_carousel(p))
         if p["kind"] == "carousel":   # rc102: its slides' words can be put right while it waits
             from . import slide_fix
             correct = slide_fix.button(db, run, p)
@@ -930,7 +965,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                     "not booked" if not followers else "cancelled with the failed slot" if all(
                         x["status"] == "cancelled" and (x.get("detail") or {}).get("reason") == "the Reel did not post"
                         for x in followers) else "not posted (see below)"))
-                buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
+                if not rebook_too_late(db, run_id):
+                    buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
     from .short_upload import spare_lines
     spare = spare_lines(db, run_id)   # rc90: private copies nothing will make public; only you can delete them
     if spare:
@@ -1368,6 +1404,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         if run.get("status") != "published":
             return "Book again", "", "The Reel must be posted first; its carousel follows it."
         now = datetime.now(UTC)
+        if rebook_too_late(db, run_id):
+            return "Book carousel again", "", carousel_again(db, run_id)
         if tiktok_follows(db, run_id):   # main.rebook_followers -> _book_followers books it too (cand14 review S2)
             return ("Book carousel and TikTok again", f"Its TikTok is booked for "
                     f"{post_schedule.fmt(post_schedule.tiktok_time(now))} and its carousel for its next carousel slot "
@@ -2034,8 +2072,9 @@ def _reel_cancel_words(db, run_id: str) -> str:
 
 
 def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
-    post = next((p for p in db.list_scheduled_posts(("pending", "waiting", "blocked", "posting")) if p["id"] == post_id),
-                None)
+    from .slide_fix import is_held
+    post = next((p for p in db.list_scheduled_posts(("pending", "waiting", "blocked", "posting", "failed"))
+                 if p["id"] == post_id and (p["status"] != "failed" or is_held(p))), None)
     if post is None:
         return "⏹ That booking is no longer pending.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if post["status"] == "posting":   # QF-69b: its upload has begun, so it can no longer be cancelled
@@ -2044,6 +2083,9 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     label = html.escape(db.run_label(post["run_id"]))
     what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"
             else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
+    if post["kind"] == "carousel":
+        what += ("; the correction of its slides goes with it" if is_held(post) else "") + (
+            f". Its Reel is not touched. {carousel_again(db, post['run_id']).rstrip('.')}")
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}."

@@ -428,6 +428,21 @@ def keep_old(coordinator: Any, run_id: str) -> str:
     return _decide(coordinator, run_id, act)
 
 
+def cancel(coordinator: Any, run_id: str) -> str:
+    """⏹ Cancel carousel while it is held for a correction: that ends with it. "" when it was done."""
+    db = coordinator.db
+
+    def act(run: dict[str, Any], post: dict[str, Any], kept: dict[str, Any]) -> str:
+        home = _home(run, kept["new"])
+        kept["new"] = None
+        if not db.update_scheduled_post(post["id"], "cancelled", expect="failed", settings={
+                KEY + run_id: json.dumps(kept)}, detail={"reason": "cancelled by the operator"}):
+            return f"✋ {GONE}"
+        carousel_lazy.discard(home)
+        return ""
+    return _decide(coordinator, run_id, act)
+
+
 def draw_again(coordinator: Any, run_id: str) -> str:
     """🔁 Draw again: slides that would not post, drawn afresh. "" when that has begun."""
     def act(run: dict[str, Any], post: dict[str, Any], kept: dict[str, Any]) -> str:

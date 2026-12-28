@@ -4956,6 +4956,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return handle("v2.time", f"b{(reel or held)['id']}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
+            if verb == "cancel" and not held:   # no Reel is booked: its carousel, waiting, held or being sent
+                from .slide_fix import is_held
+                carousel = next((p for p in posts if p["kind"] == "carousel"
+                                 and (p["status"] in ("waiting", "posting") or is_held(p))), None)
+                if carousel:
+                    return handle("cancelask", str(carousel["id"]))
             if verb == "retry":
                 failed_reel = next((p for p in posts if p["kind"] == "reel" and p["status"] in ("failed", "unknown")), None)
                 if failed_reel:

@@ -16,12 +16,12 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
-from typing import Any, Callable, ClassVar, Dict, Iterator, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal

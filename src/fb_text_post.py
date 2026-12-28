@@ -50,7 +50,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import config, feed_budget, feed_switch, post_schedule
+from . import config, feed_budget, feed_faults, feed_switch, post_schedule
 from .feed_budget import Unfinished
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,8 @@ KIND = "fb_text"
 PLATFORM = "facebook"
 CHANNEL = "upload-post:fb_text"
 DRAFT, SKIPPED = "draft", "skipped"          # scheduled_posts statuses of a text post before it is booked
+EVERY = ("draft", "skipped", "expired", "pending", "posting", "published", "unknown", "failed", "cancelled",
+         "simulated", "blocked")                 # every state such a row can have
 EXPIRED = "expired"                          # not approved before its slot
 FEED_KINDS = ("fb_text", "fb_photo")         # non-Reel Facebook feed posts held to one a day (carousels by their days)
 GALLERY = "fb_gallery"                       # an Instagram carousel's own Facebook post, later (src/fb_gallery.py)
@@ -1243,11 +1245,32 @@ def _for_slot(db: Any, slot: datetime, kind: str = KIND) -> dict[str, Any] | Non
     with its reason), so a slot is drafted once. Of several (one you took another for), the one that stands."""
     iso = slot.astimezone(UTC).isoformat()
     with db._conn() as conn:
-        rows = conn.execute("SELECT id, status FROM scheduled_posts WHERE kind = ? AND "
+        rows = conn.execute("SELECT id, status FROM scheduled_posts WHERE kind = ? AND json_valid(detail_json) AND "
                             "json_extract(detail_json, '$.slot') = ?", (kind, iso)).fetchall()
     if not rows:
         return None
     return get(db, max(rows, key=lambda r: (r["status"] in LIVE, r["status"] == DRAFT, r["id"]))["id"], kind)
+
+
+def feed_rows(db: Any, statuses: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The text posts and photo cards in these states; a row that cannot be read is left out and said (feed_faults), as
+    is one whose record is no record."""
+    marks = ", ".join("?" * len(statuses))
+    with db._conn() as conn:
+        rows = conn.execute(f"SELECT id, kind FROM scheduled_posts WHERE kind IN (?, ?) AND status IN ({marks}) "
+                            "ORDER BY COALESCE(due_at, '9999'), id", (*FEED_KINDS, *statuses)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            post = get(db, r["id"], r["kind"])
+            if post is not None and not isinstance(post["detail"], dict):
+                raise ValueError("its record is not a record")
+        except Exception as e:   # noqa: BLE001 - one bad row costs itself
+            feed_faults.note(f"the saved {lane_of(r['kind']).noun} {r['id']}", e)
+            continue
+        if post is not None:
+            out.append(post)
+    return out
 
 
 def slot_open(db: Any, slot: datetime, kind: str = KIND) -> bool:
@@ -1256,7 +1279,8 @@ def slot_open(db: Any, slot: datetime, kind: str = KIND) -> bool:
     iso = slot.astimezone(UTC).isoformat()
     with db._conn() as conn:
         rows = conn.execute("SELECT status, json_extract(detail_json, '$.skipped_by') AS by FROM scheduled_posts WHERE "
-                            "kind = ? AND json_extract(detail_json, '$.slot') = ?", (kind, iso)).fetchall()
+                            "kind = ? AND json_valid(detail_json) AND json_extract(detail_json, '$.slot') = ?",
+                            (kind, iso)).fetchall()
     return len(rows) < TRIES and all(r["status"] == SKIPPED and not r["by"] for r in rows)
 
 
@@ -1362,8 +1386,7 @@ def drop_unwritten(db: Any) -> None:
 
 def day_drafted(db: Any, day: date) -> bool:
     """Whether a draft of either lane waits for `day`: the day has its post."""
-    return any(p["kind"] in FEED_KINDS and _day(p["detail"].get("slot") or p.get("due_at")) == day
-               for p in db.list_scheduled_posts((DRAFT,)))
+    return any(_day(p["detail"].get("slot") or p.get("due_at")) == day for p in feed_rows(db, (DRAFT,)))
 
 
 def open_days(db: Any, now: datetime, end: datetime) -> list[date]:
@@ -1411,7 +1434,13 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     made: list[int] = []
     with _planning:
         drop_unwritten(db)
-        planned = [] if (held_up := may_write(db, lane, now)) else list(h.offers(db, now, week.week_end(now)))
+        try:
+            planned = [] if may_write(db, lane, now) else list(h.offers(db, now, week.week_end(now)))
+        except Exception as e:   # noqa: BLE001 - what is written is still put before you, and the next pass plans again
+            feed_faults.note("the plan of the week", e)
+            planned = []
+            for slot in _slots_of(h, db, now, week.week_end(now)):
+                week.note_empty(db, slot, BROKEN)
         for n, (slot, offer) in enumerate(planned):
             name = feed_budget.what(lane.kind, slot)
             for _ in range(TRIES):
@@ -1421,7 +1450,7 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
                         week.note_empty(db, slot, held_up, keep=True)
                     break
                 if offer is None:
-                    week.note_empty(db, slot, "nothing left that fits", keep=True)
+                    week.note_empty(db, slot, "nothing left fits", keep=True)
                     break
                 if feed_budget.waits(db, name, now):
                     break
@@ -1440,13 +1469,30 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
                     week.clear_empty(db, slot)
                     break
                 week.note_empty(db, slot, str(post["detail"].get("reason") or "it could not be written"))
-                offer = h.another(db, slot, offer, [supply.virtual(o, s) for s, o in planned[n + 1:] if o])
+                try:
+                    offer = h.another(db, slot, offer, [supply.virtual(o, s) for s, o in planned[n + 1:] if o])
+                except Exception as e:   # noqa: BLE001 - this day waits for the next pass, the others go on
+                    feed_faults.note("another topic for a day", e)
+                    week.note_empty(db, slot, BROKEN)
+                    break
         if say:
             week.offer(db, say, now, made)
+        feed_faults.tell(db, say, now)
     return made
 
 
-NOT_YET = "not written: the AI service did not answer"
+def _slots_of(h: Any, db: Any, now: datetime, end: datetime) -> list[datetime]:
+    """The lane's slots up to `end` whose day has no post."""
+    try:
+        return [s for s in h.slots_between(now + post_schedule.LEAD, end, db) if not day_drafted(
+            db, s.astimezone(post_schedule.tz()).date())]
+    except Exception as e:   # noqa: BLE001 - it only names the days
+        feed_faults.note("the days of the week", e)
+        return []
+
+
+NOT_YET = "the AI service did not answer"
+BROKEN = "of an error in the bot (its log has it)"
 
 
 def _say(say: Callable[..., Any], text: str, **item: Any) -> None:

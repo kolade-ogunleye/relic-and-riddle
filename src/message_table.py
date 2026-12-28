@@ -112,6 +112,7 @@ TABLE = (
     Kind("fbtext:", AS_TODAY, 3, "A Facebook text post to decide", "Posting", 6),
     Kind("fbweek", RINGS, 3, "The next Facebook posts wait for you, on one page"),
     Kind("fbweek-empty", WAITS, 16, "A week without any Facebook post to approve, and why", "Facebook week"),
+    Kind("fbweek-fault", WAITS, 16, "A source of the Facebook posts could not be read", "Facebook week"),
     Kind("fbweek-swap:", WAITS, 16, "You asked for another Facebook post and none fits", "Facebook week", each=True),
     Kind("fb-post-report", WAITS, 14, "Four weeks of Facebook posts compared", "Facebook week"),
     Kind("fbphoto:", AS_TODAY, 3, "A Facebook photo card to decide", "Posting", 6),

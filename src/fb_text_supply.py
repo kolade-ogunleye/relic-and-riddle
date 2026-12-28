@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import fb_text_post as ft, history_dates, post_schedule
+from . import fb_text_post as ft, feed_faults, history_dates, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -68,22 +68,19 @@ def episodes(db: Any) -> list[Episode]:
             "r.rowid DESC").fetchall()
     out: dict[str, Episode] = {}
     for r in rows:
-        run = db.get_run(r["run_id"])
+        try:
+            run = db.get_run(r["run_id"])
+        except Exception as e:   # noqa: BLE001 - one unreadable record costs its episode
+            feed_faults.note(f"the episode {r['run_id']}", e)
+            continue
         if run:
             out.setdefault(r["topic_id"], Episode(r["topic_id"], run, [], r["posted"])).runs.append(run)
     return list(out.values())
 
 
 def told(db: Any) -> list[Told]:
-    with db._conn() as conn:
-        rows = conn.execute("SELECT id FROM scheduled_posts WHERE kind IN (?, ?)", ft.FEED_KINDS).fetchall()
-    out = []
-    for r in rows:
-        post = ft.get(db, r["id"], ft.KIND) or ft.get(db, r["id"], ft.PHOTO_LANE.kind)
-        if post:
-            d = post["detail"]
-            out.append(Told(d.get("topic_id") or "", ft._day(d.get("slot") or post.get("due_at")), post["status"], d))
-    return out
+    return [Told(d.get("topic_id") or "", ft._day(d.get("slot") or post.get("due_at")), post["status"], d)
+            for post in ft.feed_rows(db, ft.EVERY) if isinstance(d := post["detail"], dict)]
 
 
 def _live(t: Told) -> bool:
@@ -108,8 +105,15 @@ def rotation(db: Any, day: date, made: list[Told] | None = None) -> list[Episode
             last[t.topic_id] = max(last.get(t.topic_id, date.min), t.day)
     dates = [{"subject": t.detail["subject"]} for t in made if t.day and _live(t) and t.detail.get("subject")
              and abs((t.day - day).days) < history_dates.EPISODE_DAYS]    # an episode on a date's subject keeps off it
-    order = [e for e in episodes(db) if e.topic_id not in near and not any(history_dates.same_subject(
-        d, e.topic_id, str((db.get_topic_by_id(e.topic_id) or {}).get("title") or "")) for d in dates)]
+
+    def fits(e: Episode) -> bool:
+        try:
+            title = str((db.get_topic_by_id(e.topic_id) or {}).get("title") or "")
+        except Exception as error:   # noqa: BLE001 - one unreadable topic costs itself
+            feed_faults.note(f"the topic {e.topic_id}", error)
+            return False
+        return not any(history_dates.same_subject(d, e.topic_id, title) for d in dates)
+    order = [e for e in episodes(db) if e.topic_id not in near and fits(e)]
     return sorted(order, key=lambda e: (counts.get(e.topic_id, 0), last.get(e.topic_id, date.min)))
 
 
@@ -131,14 +135,19 @@ def used_ids(episode: Episode, sheet: dict[str, Any], made: list[Told], day: dat
     return used | ft.said_ids(sheet, said)
 
 
+class HeldUnreadable(ValueError):
+    """data/held_facts.json cannot be read: nobody can tell which facts are the wrong ones, so no episode is told."""
+    source = "data/held_facts.json (no episode is told until it reads again; the dates go on)"
+
+
 def held_facts() -> dict[str, list[dict[str, str]]]:
     """{topic: [{"statement", "why"}]}: facts of the sheets found wrong, never told here while they read so. A corrected
     statement is another one and is told."""
-    from .config import DATA_DIR
+    from . import config
     try:
-        return json.loads((DATA_DIR / "held_facts.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
+        return json.loads((config.DATA_DIR / "held_facts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise HeldUnreadable(str(e)) from e
 
 
 def sheet_of(topic_id: str) -> dict[str, Any]:
@@ -221,13 +230,16 @@ def choose(db: Any, slot: datetime, fmt: ft.Format, made: list[Told] | None = No
     day = slot.astimezone(post_schedule.tz()).date()
     made = told(db) if made is None else made
     for e in rotation(db, day, made):
-        sheet = sheet_of(e.topic_id)
-        if not sheet.get("facts") or kept_off(db, e, slot, made):
-            continue
-        sel = ft.select(db, e.run, sheet, fmt, used=used_ids(e, sheet, made, day))
-        if sel:
-            mark_care(db, sel)
-            return sel, e.run, sheet
+        try:
+            sheet = sheet_of(e.topic_id)
+            if not sheet.get("facts") or kept_off(db, e, slot, made):
+                continue
+            sel = ft.select(db, e.run, sheet, fmt, used=used_ids(e, sheet, made, day))
+            if sel:
+                mark_care(db, sel)
+                return sel, e.run, sheet
+        except Exception as error:   # noqa: BLE001 - one bad sheet costs its topic
+            feed_faults.note(f"the facts of {e.topic_id}", error)
     return None
 
 
@@ -252,10 +264,13 @@ def _episode_days(db: Any) -> list[tuple[str, date]]:
     """(the topic's id and title, the day) of every Reel, carousel, text post and photo card booked or posted."""
     out = []
     for p in db.list_scheduled_posts((*ft.LIVE, ft.DRAFT)):
-        day = ft._day(p.get("due_at"))
-        topic_id = (p.get("detail") or {}).get("topic_id") or (db.get_run(p["run_id"]) or {}).get("topic_id")
-        if day and topic_id and topic_id != history_dates.TOPIC:
-            out.append((f"{topic_id} {(db.get_topic_by_id(topic_id) or {}).get('title') or ''}", day))
+        try:
+            day = ft._day(p.get("due_at"))
+            topic_id = (p.get("detail") or {}).get("topic_id") or (db.get_run(p["run_id"]) or {}).get("topic_id")
+            if day and topic_id and topic_id != history_dates.TOPIC:
+                out.append((f"{topic_id} {(db.get_topic_by_id(topic_id) or {}).get('title') or ''}", day))
+        except Exception as e:   # noqa: BLE001 - one unreadable booking costs itself
+            feed_faults.note(f"the booking {p.get('id')}", e)
     return out
 
 
@@ -264,8 +279,12 @@ def date_for(db: Any, day: date, slot: datetime, made: list[Told], fit: str = ""
     for entry in history_dates.on_day(day):
         if fit and entry["fit"] != fit:
             continue
-        if _date_told(db, entry, day, made) or (entry["sensitivity"] and (spaced(db, slot) or beside_sensitive(
-                day, made))):
+        try:
+            if _date_told(db, entry, day, made) or (entry["sensitivity"] and (spaced(db, slot) or beside_sensitive(
+                    day, made))):
+                continue
+        except Exception as e:   # noqa: BLE001 - one date that cannot be judged costs itself
+            feed_faults.note(f"the date {history_dates.key(entry)}", e)
             continue
         return entry
     return None

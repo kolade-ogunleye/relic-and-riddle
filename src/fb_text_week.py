@@ -61,8 +61,8 @@ def _slot(post: dict[str, Any]) -> datetime | None:
 def posts(db: Any, now: datetime) -> list[dict[str, Any]]:
     """The days' posts, by slot: drafts, booked ones, those you skipped (they can come back)."""
     end, out = week_end(now), []
-    for p in db.list_scheduled_posts((ft.DRAFT, "pending", ft.SKIPPED)):
-        if p["kind"] not in ft.FEED_KINDS or not p["detail"].get("text"):
+    for p in ft.feed_rows(db, (ft.DRAFT, "pending", ft.SKIPPED)):
+        if not p["detail"].get("text"):
             continue
         if p["status"] == ft.SKIPPED and p["detail"].get("skipped_by") != "operator":
             continue
@@ -186,14 +186,14 @@ def clear_empty(db: Any, slot: datetime) -> None:
 
 def _empty_words(db: Any, now: datetime) -> str:
     today, end = now.astimezone(post_schedule.tz()).date().isoformat(), week_end(now).date().isoformat()
-    said = [f"{DAYS[datetime.fromisoformat(d).weekday()]}: no post, {why}" for d, why in sorted(_empty(db).items())
+    said = [f"{datetime.fromisoformat(d):%A}: no draft, because {why}" for d, why in sorted(_empty(db).items())
             if today <= d <= end]
     return "\n".join(said)
 
 
 def expire(db: Any, now: datetime) -> None:
     """Ends each draft whose slot has come without your approval."""
-    gone = [p for p in db.list_scheduled_posts((ft.DRAFT,)) if p["kind"] in ft.FEED_KINDS and p["detail"].get("text")
+    gone = [p for p in ft.feed_rows(db, (ft.DRAFT,)) if p["detail"].get("text")
             and (at := _slot(p)) and at <= now]
     for p in gone:
         if db.update_scheduled_post(p["id"], ft.EXPIRED, expect=ft.DRAFT, detail=dict(
@@ -219,13 +219,13 @@ def _week(db: Any, now: datetime) -> tuple[bool, str, str]:
     today = now.astimezone(post_schedule.tz()).date()
     since = datetime.fromisoformat(held["week"]).date() if held.get("week") else today
     since = min(since, today) - timedelta(days=6)
-    late = {day: f"{_day(p)}: {_format(p)}, {about(db, p)}: not approved in time" for p in db.list_scheduled_posts(
-        (ft.EXPIRED,)) if p["kind"] in ft.FEED_KINDS and p["detail"].get("expired_at") and not p["detail"].get(
+    late = {day: f"{_day(p)}: {_format(p)}, {about(db, p)}: not approved in time" for p in ft.feed_rows(
+        db, (ft.EXPIRED,)) if p["detail"].get("expired_at") and not p["detail"].get(
         "approved_at") and (at := _slot(p)) and since <= (day := at.astimezone(post_schedule.tz()).date()) <= today}
     for iso, why in _empty(db).items():
         day = datetime.fromisoformat(iso).date()
         if since <= day < today:
-            late.setdefault(day, f"{DAYS[day.weekday()]}: {why}")
+            late.setdefault(day, f"{day:%A}: no draft, because {why}")
     missed = "\n".join(["Not posted last week:", *(late[d] for d in sorted(late))]) if late and held else ""
     db.set_setting(OFFERED, json.dumps({"week": name, "missed": missed}))
     return True, name, missed

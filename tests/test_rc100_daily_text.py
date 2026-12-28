@@ -464,10 +464,10 @@ def test_an_empty_day_is_skipped_and_said_once(desk, models, clock, monkeypatch)
     monkeypatch.setattr("src.fact_sheet.used_sheet", lambda *a, **k: {})
     said, say = _said()
     assert ft.plan_drafts(desk, SUNDAY, say=say) == [] and models.prompts == []
-    assert len(said) == 1 and "Mon: no post, nothing left that fits" in said[0][0]
+    assert len(said) == 1 and "Monday: no draft, because nothing left fits" in said[0][0]
     ft.plan_drafts(desk, SUNDAY + timedelta(minutes=30), say=say)
     assert len(said) == 1 and not desk.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
-    assert "Fri: no post" in week.screen(desk, SUNDAY)[0]
+    assert "Friday: no draft" in week.screen(desk, SUNDAY)[0]
 
 
 def test_only_the_days_on_offer_are_written(desk, models, clock):
@@ -567,7 +567,7 @@ def test_a_day_none_of_three_topics_fills_stays_empty_and_says_why(desk, models,
     monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1"])
     models.scores = [{"warm": 2}] * 20
     assert len(ft.plan_drafts(desk, SUNDAY)) == ft.TRIES and ft.plan_drafts(desk, SUNDAY) == []
-    assert _by_day(desk) == {} and "Mon: no post, the writer" in week.screen(desk, SUNDAY)[0]
+    assert _by_day(desk) == {} and "Monday: no draft, because the writer" in week.screen(desk, SUNDAY)[0]
 
 
 def test_a_legend_is_told_as_one_from_the_first_line():

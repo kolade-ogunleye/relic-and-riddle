@@ -1,12 +1,12 @@
 """rc100: the second review of the daily Facebook posts. The desk, the stand-in models and the clock are
 tests/test_rc100_daily_text.py's; nothing reaches a network."""
 import threading
-from datetime import UTC, timedelta
+from datetime import UTC, date, timedelta
 
 import pytest
 import test_rc100_daily_text as day
 
-from src import config, fb_text_post as ft, fb_text_week as week
+from src import config, fb_text_post as ft, fb_text_supply as supply, fb_text_week as week
 
 desk, models, clock, planned = day.desk, day.models, day.clock, day.planned
 SUNDAY, MONDAY, _at, _said, _by_day = day.SUNDAY, day.MONDAY, day._at, day._said, day._by_day
@@ -42,3 +42,76 @@ def test_the_swap_job_waits_for_a_planning_pass_and_clears_the_same_rows(planned
         job.join(20)
         assert done == [[]] and ft.get(planned, left) and week._swapping(planned) == [post["id"]]
     assert len(week.do_swaps(planned, planned.say, SUNDAY)) == 1 and ft.get(planned, left) is None
+
+# ------------------------------------------------------------------ B2: one bad source costs only itself
+def _passes(db, said, n=3):
+    for k in range(n):
+        ft.plan_drafts(db, SUNDAY + timedelta(minutes=30 * k), say=said)
+
+
+def _faults(said):
+    return [text for text, _, item in said if item.get("key") == "fbweek-fault"]
+
+
+@pytest.mark.parametrize("what", ["sheet", "run", "topic", "odd row", "unreadable row"])
+def test_one_bad_source_costs_only_itself_and_is_said_once(desk, models, clock, monkeypatch, what):
+    _two(monkeypatch)
+    bad = supply.episodes(desk)[0].topic_id
+    if what == "sheet":
+        from src import fact_sheet
+        read = fact_sheet.used_sheet
+
+        def broken(topic_id, *a, **k):
+            if topic_id == bad:
+                raise ValueError("Expecting value: line 1 column 1")
+            return read(topic_id, *a, **k)
+        monkeypatch.setattr(fact_sheet, "used_sheet", broken)
+    elif what == "run":
+        with desk._conn() as conn:
+            conn.execute("UPDATE runs SET script_payload_json = '{broken' WHERE run_id = ?", (f"run_{bad}",))
+    elif what == "topic":
+        with desk._conn() as conn:
+            conn.execute("UPDATE topics SET editorial_json = '{broken' WHERE id = ?", (bad,))
+    else:
+        row = desk.add_scheduled_post(f"run_{bad}", "fb_text", _at(MONDAY - timedelta(days=9)).isoformat(), [],
+                                      status="skipped")
+        with desk._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET detail_json = ? WHERE id = ?",
+                         ("[1, 2]" if what == "odd row" else "{broken", row))
+    said, say = _said()
+    _passes(desk, say)
+    assert set(_by_day(desk)) == {MONDAY, FRIDAY}                      # the other sources fill the week
+    assert len(_faults(said)) == 1 and "fbweek" in [i.get("key") for _, _, i in said]
+
+
+def test_a_broken_list_of_held_facts_keeps_the_episodes_back_and_the_dates_go_on(desk, models, clock, monkeypatch,
+                                                                                tmp_path):
+    """Nobody can tell then which fact is a wrong one: no episode is told, and it is said once."""
+    (tmp_path / "held_facts.json").write_text("{broken", encoding="utf-8")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    day._dates(day.ENTRY)
+    said, say = _said()
+    _passes(desk, say)
+    assert set(_by_day(desk)) == {date(2027, 1, 5)} and len(_faults(said)) == 1
+    assert "held_facts.json" in _faults(said)[0]
+
+
+@pytest.mark.parametrize("where", ["offers", "another"])
+def test_an_error_in_the_planning_still_offers_what_is_written(desk, models, clock, monkeypatch, where):
+    _two(monkeypatch)
+    real = getattr(ft, where)
+
+    def broken(*a, **k):
+        raise KeyError("facts")
+    said, say = _said()
+    if where == "another":
+        models.scores = [{"warm": 2}, {"warm": 2}]   # Monday's first topic fails: another is asked for
+    monkeypatch.setattr(ft, where, broken)
+    _passes(desk, say, 1)
+    text = " ".join(t for t, _, _ in said) + week.screen(desk, SUNDAY)[0]
+    assert "Monday: no draft, because of an error in the bot" in text and len(_faults(said)) == 1
+    assert set(_by_day(desk)) == (set() if where == "offers" else {FRIDAY})
+    monkeypatch.setattr(ft, where, real)
+    _passes(desk, say, 1)
+    assert set(_by_day(desk)) == {MONDAY, FRIDAY}

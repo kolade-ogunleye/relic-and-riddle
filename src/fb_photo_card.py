@@ -50,7 +50,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from . import config, fb_text_post as ft, feed_budget, feed_switch, post_schedule
+from . import config, fb_text_post as ft, feed_budget, feed_faults, feed_switch, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -644,14 +644,17 @@ def find(db: Any, slot: datetime, later: list[Any] | None = None) -> tuple[Offer
     from . import fb_text_supply as supply
     day, made, reason = slot.astimezone(post_schedule.tz()).date(), [*supply.told(db), *(later or [])], ""
     for e in supply.rotation(db, day, made):
-        sheet = supply.sheet_of(e.topic_id)
-        if not sheet.get("facts") or supply.kept_off(db, e, slot, made):
-            continue
-        choice, why = select(db, e.run, sheet, supply.used_ids(e, sheet, made, day))
-        if choice:
-            supply.mark_care(db, choice.sel)
-            return (choice, e.run, sheet, ""), ""
-        reason = reason or why
+        try:
+            sheet = supply.sheet_of(e.topic_id)
+            if not sheet.get("facts") or supply.kept_off(db, e, slot, made):
+                continue
+            choice, why = select(db, e.run, sheet, supply.used_ids(e, sheet, made, day))
+            if choice:
+                supply.mark_care(db, choice.sel)
+                return (choice, e.run, sheet, ""), ""
+            reason = reason or why
+        except Exception as error:   # noqa: BLE001 - one bad sheet or photo pool costs its topic
+            feed_faults.note(f"the facts or photos of {e.topic_id}", error)
     return None, reason or "no episode has a spare fact with a photo of its subject"
 
 

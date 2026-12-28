@@ -128,6 +128,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/fb_text_week.py` | 📝 Facebook week: the next days' text posts and photo cards on one screen, each word for word; Approve all (one confirmation bound to the exact posts), Edit, Skip, Swap. |
 | `src/fb_post_report.py` | What the text posts and photo cards bring: their own numbers 1, 3, 7 and 28 days on, the formats compared after four weeks, and the Reels before and since. |
 | `src/feed_budget.py` | What the daily Facebook posts may ask of the models: the weekly limit, the back-off after an outage, the written draft kept for the missing check. |
+| `src/feed_faults.py` | What the daily Facebook posts could not read (a sheet, a record, a date): left out, said once. |
 | `src/feed_reader.py` | The second reader of a Facebook post: scores it on five things and confirms that its lines without a fact state none. |
 | `src/history_dates.py` | "Today in history": the calendar of fact-checked dates (data/history_dates.json), its rules and its loader. |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |

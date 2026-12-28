@@ -794,7 +794,7 @@ def page(coordinator: Any, db: Any, run_id: str, lead: str = "", at: int = 0) ->
     says = {"open": (fix["why"] + "\n\n" if fix["why"] else "") + "No new words are saved. Send them again.",
             "drawing": "⏳ The new slides are being drawn. It takes about 8 minutes, and a message says when they are "
                        "ready.",
-            "second": f"⏳ The new slides are drawn, but {why}. It is asked for again by itself, and a message says "
+            "second": f"⏸ The new slides are drawn, but {why}. It is asked for again by itself, and a message says "
                       "when they can be used.",
             "ready": "✅ The new slides are drawn. Look at them, then use them.",
             "held": f"⛔ The new slides would not post: {why}"}[fix["status"]]

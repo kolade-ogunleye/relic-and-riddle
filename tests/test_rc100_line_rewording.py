@@ -103,7 +103,7 @@ def test_the_sentence_of_a_beat_is_the_one_that_says_most_of_it():
 
 
 SHEET = ["Suryavarman II built the temple, and the king ruled from Angkor.", "Below the city runs a canal.",
-         "Ships from Sicily and from Beijing are recorded."]
+         "Sicily shipped grain.", "Beijing traded silk."]   # names that only ever open their sentence
 
 
 @pytest.mark.parametrize("after, why", [

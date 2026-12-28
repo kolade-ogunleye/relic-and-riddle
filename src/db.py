@@ -1146,6 +1146,22 @@ class PipelineDatabase:
         return ("EXISTS (SELECT 1 FROM runs r JOIN settings s ON s.key = 'not_posted:' || r.run_id "
                 f"WHERE r.topic_id = topics.id AND s.value IN ({marks}))")
 
+    def answer_carousel_receipts(self, run_id: str, out: list[str]) -> None:
+        """rc102: your answers on the receipts of a carousel's uploads that never came back: each says posted when one
+        of its platforms (`out`: those that have it) does, else failed, so that no reader takes it for live."""
+        with self._conn() as conn:
+            for row in conn.execute("SELECT id, response_payload_json FROM publications WHERE run_id = ? AND channel = "
+                                    "'upload-post:carousel' AND status = 'unknown'", (run_id,)).fetchall():
+                try:
+                    said = json.loads(row["response_payload_json"] or "{}")
+                except ValueError:
+                    said = {}
+                live = [p for p in said.get("platforms") or out if p in out]
+                conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
+                             ("published" if live else "failed",
+                              json.dumps({**said, "platforms": live or said.get("platforms"), "answered": "by you"}),
+                              row["id"]))
+
     def upload_answer(self, run_id: str) -> str | None:
         """The answer on record for the run's upload of unknown outcome: "published", NOT_POSTED or None."""
         with self._conn() as conn:

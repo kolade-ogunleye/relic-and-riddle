@@ -381,12 +381,14 @@ def unanswered_bookings(db) -> list[dict[str, Any]]:
     out = []
     for post in db.list_scheduled_posts(("unknown",)):
         kind = post["kind"]
-        if kind not in ("tiktok", "fb_gallery", *LANES) or notes.has_open(db, f"post-failed:{post['id']}"):
+        if kind not in ("tiktok", "fb_gallery", "carousel", *LANES) or notes.has_open(db, f"post-failed:{post['id']}"):
             continue
         pid = post["id"]
-        where, actions = unknown_answer(post)
+        where, actions = unknown_answer(post, db)
+        if not actions:   # a carousel that went out in part, each platform's outcome known
+            continue
         where = where.partition(",")[0]
-        if kind in ("tiktok", "fb_gallery"):
+        if kind in ("tiktok", "fb_gallery", "carousel"):
             actions = actions + [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]
         name = POST_NAME.get(kind, kind)
         what = name.removeprefix("Facebook ")   # rc-notehead F2: the platform is the event's, never cut
@@ -394,7 +396,9 @@ def unanswered_bookings(db) -> list[dict[str, Any]]:
                     "title": f"{what[:1].upper()}{what[1:]}: did it post?", "subject": db.run_name(post["run_id"]),
                     "run": post["run_id"], "count": 1,
                     "body": f"Its {html.escape(name)} upload started and no confirmation came, so it may be live. It "
-                            f"is not sent again until you answer. Check {where}, then tap It posted or It didn't post.",
+                            f"is not sent again until you answer. Check {where}, then "
+                            + ("say of each whether it posted." if " and " in where else
+                               "tap It posted or It didn't post."),
                     "actions": actions})
     return out
 

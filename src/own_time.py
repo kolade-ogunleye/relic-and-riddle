@@ -746,12 +746,14 @@ def ask(db: Any, target: dict[str, Any], words: str, now: datetime) -> tuple[str
 def book(db: Any, target: dict[str, Any], when: str, token: str, promote: Callable[..., str] | None,
          now: datetime) -> tuple[str, bool]:
     """The Yes: books the time once, exactly as it was confirmed. (What happened, in HTML; whether it was booked.)"""
-    from .control import take_consent
+    from .control import AlreadyTaken, take_consent
     run_id, post, at_once = target["run"]["run_id"], target["post"], when == NOW
     at = now.replace(second=0, microsecond=0) if at_once else datetime.fromtimestamp(int(when) * 60, UTC)
     stale = (take_consent(db, CONSENT, run_id, token,
                           lambda: _binding(db, _target(db, target["ref"]), at, at_once))
              or refusal(db, target, at, now, at_once))
+    if isinstance(stale, AlreadyTaken):
+        return f"ℹ️ {stale}", True
     if stale:
         return f"Not booked. {stale}", False
     done = "🕐 " + ("It goes out within a minute, after its checks." if at_once else

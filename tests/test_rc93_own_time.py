@@ -229,7 +229,7 @@ def test_the_question_says_the_day_and_what_it_changes_and_yes_books_it_once(coo
     at = datetime(2026, 12, 31, 5, tzinfo=ALBERTA).astimezone(UTC).isoformat()
     assert _due(db, post) == at
     again, _ = _page(db, ref, TUESDAY, "v2.timeok", yes.split(f":{ref}:")[1])   # a second tap, a second device
-    assert "already used or is no longer valid" in again and _due(db, post) == at
+    assert "Your first tap was taken" in again and "Not booked" not in again and _due(db, post) == at
 
 
 def test_a_yes_for_a_booking_that_changed_meanwhile_does_nothing(coord):

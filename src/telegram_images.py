@@ -98,6 +98,21 @@ def parse_caption(args):
     return parts[0], rights
 
 
+HEIC = ("This is a HEIC file, which cannot be read here. Send the same picture as a photo, not as a file.")
+
+
+def opened_image(content: bytes):
+    """The sent picture, opened, or a ValueError in words (rc102: an iPhone's own file was "UnidentifiedImageError")."""
+    try:
+        return Image.open(io.BytesIO(content))
+    except OSError as e:   # UnidentifiedImageError is one
+        head = content[4:32]
+        if head[:4] == b"ftyp" and b"avif" not in head and any(b in head for b in (
+                b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1")):
+            raise ValueError(HEIC) from e
+        raise ValueError("The image could not be read; try another image.") from e
+
+
 def add_image(db, assets_dir, ref, rights, content, uploaded_by):
     if len(content) > MAX_BYTES:
         raise ValueError("Image exceeds the 20 MiB upload limit")
@@ -111,7 +126,7 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
             raise ValueError("An image job is already running for this topic")
         topic_for(db, topic_ref(topic["id"]))
         from .commons import kept_jpeg
-        with Image.open(io.BytesIO(content)) as original:
+        with opened_image(content) as original:
             original.load()
             kept = kept_jpeg(content, original)   # an upright JPEG keeps its own bytes, metadata (GPS) stripped
             image = ImageOps.exif_transpose(original).convert("RGB")  # upright: a phone photo sent as a file

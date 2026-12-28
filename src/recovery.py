@@ -173,6 +173,22 @@ def _set_of(topic_id: str) -> str:
     return hashlib.sha256("\n".join(names).encode()).hexdigest()[:16] if names else ""
 
 
+POST_FAILED = "post-failed-run:"   # + run id: its finished video was sent, or could not be, and no platform took it
+
+
+def yours_to_send(db: Any, run: dict[str, Any]) -> bool:
+    """Whether this failed run has its video and only its post failed, or it waits for your choice after "It didn't
+    post" (rc102). It is no failed production: the bot made its topic again, silently, as a new paid video, while
+    Upload-Post had said "failed" of posts that were up, and the finished one could then no longer be sent."""
+    run_id, topic = str(run.get("run_id") or ""), str(run.get("topic_id") or "")
+    if db.get_setting(POST_FAILED + run_id) or db.unanswered_upload(topic) == run_id:
+        return True
+    if any(p["kind"] == "reel" for p in db.list_scheduled_posts(("failed",), run_id=run_id)):
+        return True
+    return any(p.get("status") not in ("simulated", "dry_run") and ":" not in str(p.get("channel") or "")
+               and p.get("channel") not in ("dry-run", "youtube-shorts") for p in db.list_publications(run_id))
+
+
 def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | None:
     """Writes down what becomes of the topic of this failed run, once for each time it failed. None: not a failure, or
     no reason is on record. The topic's own status stays with whoever set it, but for a second crash and pictures."""
@@ -183,6 +199,10 @@ def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | 
             run.get("content_format") == config.LONG_RUN):
         return None
     before = record(db, tid)
+    if yours_to_send(db, run):
+        if before.get("run") == run_id:
+            _keep(db, tid, None)   # an earlier version noted it: it is not put back by that note either
+        return None
     if before.get("run") == run_id and before.get("at") == run.get("updated_at"):
         return before
     label, cause, sig = release_seen(db, now), cause_of(db, run), signature(db, run)
@@ -246,7 +266,8 @@ def _put_back(db: Any, topic_id: str, run_id: str) -> bool:
     from .db import _now
     with db._conn() as conn:
         done = conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND last_run_id = ? AND "
-                            f"status IN ('failed', 'fact_starved') AND {_FREE}", (_now(), topic_id, run_id)).rowcount
+                            f"status IN ('failed', 'fact_starved') AND {_FREE} AND NOT {db._choice_holds()}",
+                            (_now(), topic_id, run_id)).rowcount
     return bool(done)
 
 
@@ -285,6 +306,8 @@ def due_again(db: Any, now: datetime | None = None) -> list[str]:
     day = tomorrow(now).date().isoformat()
     for tid, row in sorted(records(db).items(), key=lambda x: str(x[1].get("at"))):
         if row.get("version") or row.get("resume") or db.outage_hold(tid) == row["run"]:
+            continue
+        if yours_to_send(db, db.get_run(row["run"]) or {}):
             continue
         due, parked = is_due(db, tid, row, now), row["state"] == PARKED
         if not due or (parked and db.get_setting(RELEASE_DAY) == day):

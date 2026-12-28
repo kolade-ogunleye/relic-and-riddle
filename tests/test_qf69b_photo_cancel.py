@@ -174,7 +174,7 @@ def test_an_interrupted_retry_is_never_repeated_blind(db, tmp_path):
         c.retry_post(post)
     c._recover_photo_claims()
     assert _status(db, post) == "unknown"
-    assert c.retry_post(post).startswith("🔁 The last retry's outcome is unknown")
+    assert c.retry_post(post).startswith("🔁 Not retried: it is not known whether")   # rc102: you answer first
 
 
 def test_the_release_gate_is_busy_while_a_photo_booking_uploads(db, tmp_path):

@@ -277,7 +277,8 @@ def fixes(stop: list[dict[str, Any]]) -> list[str]:
 
     out = []
     if any(c.get("name") == "picture_flash" and c.get("hold") and not c.get("intervals") for c in stop):
-        out.append("It may flash: look, then clear it on the computer (review clear-flash) or order a new version.")
+        out.append("It may flash: watch that part of the video. If it does not flash, say so below; if it does, order "
+                   "a new version.")
     if said := named(_in(MEASUREMENT_CHECKS)):
         out.append(f"{said}: the check could not measure the video. A new version runs it again.")
     if said := named(_render):
@@ -303,6 +304,7 @@ class Verdict:
 
 
 BLOCKED = "⛔ Cannot be approved yet"
+NO_FLASH = "v2.noflash"  # rc102: your look at a possible flash, which only the computer's command line could record
 
 
 def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> Verdict:
@@ -426,6 +428,8 @@ def blocked(ev: ReviewEvidence, key: str) -> Verdict | None:
         fix = (
             {"text": "✏️ Shorten the caption" if way == ways.EDIT else "✏️ Edit text", "callback_data": f"rve:{key}"}
             if way in (ways.EDIT, ways.TEXT)
+            else {"text": "✅ I looked: no flashing", "callback_data": f"{NO_FLASH}:{key}"}
+            if way == ways.FLASH
             else {"text": "🔄 Choose a new version", "callback_data": f"rvg:{key}"}
         )
         more = [f"Why: {check_notes(stop[:1])[0]}" if len(stop) == 1 else f"Why: {ev.blocker_names}."]

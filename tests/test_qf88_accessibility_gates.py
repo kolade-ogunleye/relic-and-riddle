@@ -694,7 +694,8 @@ def test_a_count_only_a_motion_test_could_settle_is_held_for_the_operator(tmp_pa
     assert any(p.startswith("picture_flash: Possible flash") for p in release.release_problems(report))
     card = card_text({"title": "T"}, "r1", {**report, "dry_run": False,
                                             "checks": [c for c in report["checks"] if c["name"] == "picture_flash"]})
-    assert "It may flash: look, then clear it on the computer" in card and "Cannot be approved yet" in card
+    assert "If it does not flash, say so below" in card and "Cannot be approved yet" in card
+    assert "on the computer" not in card
     alerts = []
 
     class Stub:

@@ -120,7 +120,7 @@ PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                "rvx",   # the carousel preview, drawn into the review's card
                "rvf",   # QF-175: Edit text's Full caption
                # rc92: Approve, its Undo on the same card, and the label that stands where Approve stood
-               "v2.ok", "v2.undo", "v2.off",
+               "v2.ok", "v2.undo", "v2.off", "v2.noflash",
                "v2.wake", "v2.again"}   # rc93: "Show Approve again", when a message of the bot's had to go out
 NOTE_PAGES = {"np", "rvp", "rvshow", "rvx", "v2.off", "v2.wake", "page"}   # taps that only turn a page (rc92)
 # The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
@@ -169,8 +169,31 @@ STARTS = frozenset({
     "v2.feedon", "v2.feedoff",   # each stands where the other, or its question, was
     "v2.weekgo",   # it stands where Approve all was
     "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
+# rc102: ... and every button that decides or answers something, by the same rule: its place is taken by the next
+# post's, idea's or picture's (a double tap on "It posted" answered for two posts, one on "Not for us" threw two ideas
+# away), or by its own Undo. The review's decisions keep their own times; what is not here only shows something, names
+# what it switches and stays where it is (a picture's switch), or has its Undo on the pinned card (Dismiss, Later):
+# tests/test_rc102_chatbugs.py sorts every code.
+DECIDES = frozenset({
+    "pubok", "pubno", "rpok", "rpno", "ttok", "ttno", "fbtok", "fbtno", "fbpok", "fbpno", "shlive", "shundo",
+    "npqueue", "cancelpost", "carexpire", "requeue", "unqueue", "resend", "rsn", "upd", "v2.timeundo",
+    "fbtskip", "fbtundo", "fbpskip", "fbpundo", "v2.weekskip", "v2.weekswap", "v2.feedplan", "v2.reelset",
+    "runstopok", "pstopok", "jobcancel", "jobok", "nall", "nundo", "cpause", "cresume",
+    "v2.front", "v2.out", "v2.back", "qbump", "qdrop", "pickbump", "pickdrop",
+    "ptadd", "ptskip", "tadd", "tskip", "impok", "impno", "imprev", "v2.ideano", "v2.ideaback", "v2.idealeave",
+    "v2.ideaall", "v2.ideabest", "v2.ideafill", "v2.idealimit",
+    "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock", "v2.claudeset",
+    "v2.say", "v2.use", "phundo", "photoundo", "filmundo", "footundo", "fetchimages", "filmfind", "mfetch",
+    "mkeep", "mdel", "covlock", "uploadcancel", "uploadlic", "uploadown", "uploadnew"})
+HELD_BACK = STARTS | DECIDES
+# Handled while the bot waits for a platform or for the checks before a post (up to 15 minutes): never on the two
+# threads that answer every other button (TelegramApprovalBot._queue_navigation)
+UPLOADS = frozenset({
+    "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "movepost",
+    "v2.timeok", "ytshort", "shnot", "shfind", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo", "v2.weekgo"})
 START_STILL_SECONDS = 1.5
-JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
+JUST_MOVED = "The page had just changed, so nothing was done. Tap again."
+IN_HAND = "Your first tap is being done. This second one did nothing."
 SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 

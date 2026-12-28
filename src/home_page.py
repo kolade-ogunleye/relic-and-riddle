@@ -197,6 +197,7 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     from .bot_identity import tag
     from .control import (
         agent_line,
+        batch_waits,
         count_wait,
         intakes,
         is_paused,
@@ -222,7 +223,9 @@ def home(db, assets_dir) -> tuple[str, list[list[dict[str, str]]]]:
     looks, pages = (sum(w == kind for w in waiting.values()) for kind in queue_page.YOURS)
     # first what needs you and what goes out, then what is made and what comes after it
     stopped, said, wrong = (
-        "⏸ <b>Paused.</b> Nothing new is made or posted" if paused else "",
+        "\n".join(x for x in ("⏸ <b>Paused.</b> " + (
+            "The video being made is finished; nothing is posted" if active else "Nothing new is made or posted"),
+            batch_waits(db)) if x) if paused else "",
         *_today(db, active, paused),
     )
     blocks = [

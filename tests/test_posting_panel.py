@@ -140,7 +140,7 @@ def test_a_retry_is_never_a_blind_repeat(db, tmp_path):
     c.publisher = SimpleNamespace(publish_photos=lambda *a, **k: {"status": "unknown", "error": "timed out"})
     db.update_scheduled_post(post, "unknown", detail={"failed": {"instagram": "x"}})
     assert "ended with status 'unknown'" in c.retry_post(post)
-    assert c.retry_post(post).startswith("🔁 The last retry's outcome is unknown")          # no blind repeat
+    assert c.retry_post(post).startswith("🔁 Not retried: it is not known whether Instagram")   # no blind repeat
     db.update_scheduled_post(post, "unknown", detail={"failed": {"instagram": "x"}, "retries": 2,
                                                        "last_retry": {"status": "failed"}})
     assert c.retry_post(post).startswith("🔁 This booking has been retried twice")

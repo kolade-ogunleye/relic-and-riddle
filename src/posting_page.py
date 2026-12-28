@@ -50,12 +50,15 @@ def _fresh(p: dict[str, Any]) -> bool:
 
 def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any]) -> list[str]:
     """What of this episode needs you, a line each (HTML): it may be out, it did not go out, or it has no free time."""
+    from .notice_conditions import replaced
     from .slide_fix import is_held, standing
     out = []
     if not _is_over(posts) and (why := _skipped(db, run_id)):
         out.append(f"⚠️ It is booked, but {html.escape(why)}")
     run = db.get_run(run_id) or {}
     for p in posts:
+        if replaced(db, p):
+            continue
         what = _kind(p)
         partly = (p.get("detail") or {}).get("failed")
         if (

@@ -79,12 +79,14 @@ EDIT_FAILED = "❌ Not changed: the edit could not be finished. Try other words,
 EDIT_BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
 STRAY = "v2-review-stray"  # setting: the card under which a video may stand whose sending got no answer
 APPROVE, UNDO, LABEL, WAKE, AGAIN = "v2.ok", "v2.undo", "v2.off", "v2.wake", "v2.again"
+NO_FLASH = review_card.NO_FLASH
 REVIEW_ACTIONS = {
     APPROVE,
     UNDO,
     LABEL,
     WAKE,
     AGAIN,
+    NO_FLASH,
     "rvp",
     "rvr",
     "rvg",
@@ -102,6 +104,7 @@ REVIEW_ACTIONS = {
 }
 OPENERS = {"rvshow", "rvp", AGAIN}
 DECISION_CONTROLS = {APPROVE, UNDO, WAKE, "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
+DECISION_CONTROLS.add(NO_FLASH)
 REFUSED_SECONDS = 60.0  # after a drawing Telegram refused, the next one the round tries by itself (_follow)
 PARTED_SECONDS = 15.0  # after an edit that left card and video apart, the next try to bring them together
 COPY_LIMIT = 256  # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
@@ -2698,9 +2701,29 @@ class ReviewPanel:
             self._bring_back(run_id, command_handler)
         return None
 
-    def _bring_back(self, run_id: str, command_handler) -> None:
+    def _no_flash(self, run_id: str, by: str, command_handler) -> str:
+        """You watched the stretch and it does not flash: recorded for these exact bytes and stretches, as `review
+        clear-flash` does, then the checks run again and the card has its Approve. A stretch that fails the check is
+        never cleared (release.clear_flash_hold)."""
+        from .release import clear_flash_hold
+
+        if command_handler is None:
+            return "It can be recorded while the bot is running. Nothing was done."
+        run = self.db.get_run(run_id) or {}
+        evidence = ReviewEvidence.load(self.db, run_id, run)
+        found = review_card.blocked(evidence, self.db.run_key(run_id))
+        if not found or not evidence.report or (found.fix or {}).get("callback_data", "").partition(":")[0] != NO_FLASH:
+            return CHANGED_REVIEW
+        try:
+            clear_flash_hold(Path(run["master_video_path"]).parent, evidence.report, by=by)
+        except ValueError as e:
+            return f"Not recorded: {e}"
+        self._later(lambda: self._bring_back(run_id, command_handler, asked=True))
+        return "Recorded. Its checks run once more, then you can decide."
+
+    def _bring_back(self, run_id: str, command_handler, asked: bool = False) -> None:
         """A closed review opened again: its video is there at once, and its checks run anew (main.request_approval);
-        then the same card has its Approve (deliver)."""
+        then the same card has its Approve (deliver). `asked`: one still open, whose checks run again (_no_flash)."""
         if command_handler is None:
             self.say("It can be opened again while the bot is running.")
             return
@@ -2710,7 +2733,7 @@ class ReviewPanel:
         except Exception as e:  # noqa: BLE001 - said on the card, where it was asked
             log.warning("The review of %s could not be opened again: %s", run_id, e)
             reply = f"It was not opened again: {e}"
-        if self.late(run_id) and self.view().get("run") == run_id and not str(reply).startswith("📨"):
+        if (asked or self.late(run_id)) and self.view().get("run") == run_id and not str(reply).startswith("📨"):
             self.say(review_card.plain_text(reply[0] if isinstance(reply, tuple) else reply))
 
     @_serial
@@ -2763,7 +2786,7 @@ class ReviewPanel:
                 or (action in {"rvs", "rvn", "rvk"} and self.clock() >= float(view.get("face_until") or 0))
             ):
                 answer = CHANGED_REVIEW
-            elif action in {"rvs", "rvn", "rvu", "rvd"} and (
+            elif action in {"rvs", "rvn", "rvu", "rvd", NO_FLASH} and (
                 self._still(view, received) < OTHER_STILL_SECONDS or view.get("drawing")
             ):
                 answer = JUST_MOVED  # a double tap on what stood there before
@@ -2817,6 +2840,8 @@ class ReviewPanel:
         if action == WAKE:
             self.draw({**view, "asleep": None, "notice": None})
             return "", None
+        if action == NO_FLASH:
+            return self._no_flash(run_id, by, command_handler), None
         if action == "rvx":
             self.draw({**view, "preview": self.clock(), "notice": None})
             self._later(lambda: self._start_preview(run_id, command_handler))  # outside the locks

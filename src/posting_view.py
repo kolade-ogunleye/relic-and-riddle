@@ -797,6 +797,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     """One episode's posts in plain words: booked, slot (with how far away), posted, its own links, what went
     wrong, and the actions on it; posting now and cancelling each ask first."""
     from .control import _promotion_problem
+    from .notice_conditions import replaced
     from .slide_fix import is_held
     e = html.escape
     posts = dict(_episode_bookings(db)).get(run_id, [])
@@ -821,6 +822,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         _unbooked_reel(db, run_id, shorts, lines, buttons)
     for p in posts:
         name, detail = POST_NAME.get(p["kind"], p["kind"]), p.get("detail") or {}
+        if replaced(db, p):   # rc102: nothing to do about it, and nothing of it to press
+            lines += ["", f"{KIND_ICON.get(p['kind'], '•')} {e(name)} · an earlier booking did not go out; "
+                          "a later one took its place"]
+            continue
         if p["kind"] == "reel" and any(x.get("status") in ("published", "simulated") for x in shorts):
             name = "Reel & Short"  # its YouTube Short goes with it, and its link is under it (operator, 2026-10-27)
         lines += ["", f"{KIND_ICON.get(p['kind'], '•')} <b>{e(name)}</b> · {e(status_words(db, p, on_episode=True))}"]
@@ -925,7 +930,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⏹ Cancel TikTok", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] == "tiktok" and p["status"] == "unknown":   # its upload never answered: you say which
             buttons.append(tiktok_settle_row(p["id"]))
-        if p["kind"] in ("carousel", "fb_gallery") and p["status"] in ("unknown", "failed") and (
+        asked = unknown_answer(p, db)[1] if p["kind"] == "carousel" and p["status"] == "unknown" else []
+        if asked:   # rc102: its upload never answered: you say which, before any Retry
+            buttons.append(asked)
+        elif p["kind"] in ("carousel", "fb_gallery") and p["status"] in ("unknown", "failed") and (
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
             buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypostask:{p['id']}"}])
         if p["kind"] == "reel" and p["status"] in ("unknown", "failed"):
@@ -1524,6 +1532,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         if post["kind"] == "story":   # an older notice's button
             from .story_retired import REASON
             return f"Retry {name}", "", f"{REASON}, so nothing is sent again."
+        if post["kind"] == "carousel" and (first := answer_first(db, post)):
+            return f"Retry {name}", "", first
         failed = photo_failed_platforms(post.get("detail") or {})
         if post["status"] == "posting":
             return f"Retry {name}", "", "It is being posted or retried now; its result shows on Posting."
@@ -1908,6 +1918,16 @@ def short_sending_screen(db, ref: str) -> str:
     return (f"📤 <b>Sending the YouTube Short</b>\n{label}\n\nYour answer is checked, then it is sent to Upload-Post. "
             "This can take up to 15 minutes. The result shows here, or in Notifications if you open another screen. "
             "Nothing more to tap.")
+
+
+def working_screen(db, action: str, run_id: str) -> str:
+    """What stands in place of the question from the tap on, until the answer (rc102: "Yes, post it now" stood there for
+    minutes, and the answer then replaced whatever page was open). HTML; it has no button that acts."""
+    from .control import audit_action_name
+    return (f"⏳ <b>{html.escape(audit_action_name(action + ':') or 'Working on it')}</b>\n"
+            + (f"{html.escape(db.run_label(run_id))}\n" if run_id else "")
+            + "\nThis can take up to 15 minutes. The result shows here, or in Notifications if you open another "
+              "screen. Nothing more to tap.")
 
 
 SHORT_CARD_PREFIX = "short-sending-card:"   # + <run>|<send>: a send whose answer the bot owes (short_sender())
@@ -2433,7 +2453,91 @@ def episode_by_number(db, n: str) -> Optional[str]:
     return runs[index] if 0 <= index < len(runs) else None
 
 
-def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+def carousel_standing_on(db, post: dict[str, Any]) -> tuple[set[str], dict[str, str], list[str]]:
+    """Where a carousel of unknown outcome stands: (the platforms that have it, those that do not and why, those nobody
+    knows of), from its receipts, its booking and your answers so far (rc102: it could never be settled). An upload that
+    names none of its platforms is in doubt on every one it was sent to."""
+    detail = post.get("detail") or {}
+    sent = {str(p) for p in detail.get(SENT_TO) or ("instagram", "facebook")}
+    out = {p for p, live in (detail.get("ok") or {}).items() if live} | set(detail.get("post_urls") or {})
+    unsure: set[str] = set()
+    rows = [r for r in db.list_publications(post["run_id"]) if r.get("channel") == "upload-post:carousel"] if db else []
+    for row in rows:
+        try:
+            said = json.loads(row.get("response_payload_json") or "{}")
+        except ValueError:
+            said = {}
+        ok = {p for p, live in (said.get("ok") or {}).items() if live}
+        to = {str(p) for p in said.get("platforms") or sent}
+        if row.get("status") == "published":
+            out |= to
+        elif row.get("status") == "unknown":
+            out |= ok
+            unsure |= to - ok - set(said.get("failed") or {})
+    # A retry that never answered was sent to what had failed, so that is not known to have failed any more
+    again = (detail.get("last_retry") or {}).get("status") == "unknown"
+    missing = {**({} if again else photo_failed_platforms(detail)),
+               **{p: "you said it did not post" for p in detail.get("not_on") or []}}
+    if not any(r.get("status") == "unknown" for r in rows):
+        named = set(photo_failed_platforms(detail))
+        if named and not again:   # an answer that names what failed: the others have it
+            out |= sent - set(missing)
+        else:   # interrupted before its receipt was written
+            unsure = named or sent - set(missing)
+    unsure -= out | set(missing)
+    missing.update({p: "it was not sent" for p in sent - out - unsure if p not in missing})
+    return out, {p: why for p, why in missing.items() if p not in out}, sorted(unsure)
+
+
+def answer_first(db, post: dict[str, Any]) -> str:
+    """Why a carousel is not sent again yet: a platform may have it, and only you can say; "" when all is known."""
+    unsure = carousel_standing_on(db, post)[2] if post.get("status") == "unknown" else []
+    names = " and ".join(PLATFORM_WORDS.get(p, p) for p in unsure)
+    return f"it is not known whether {names} has it. Look there, then answer on its page in Posting." if names else ""
+
+
+def carousel_settle(db, post: dict[str, Any], platform: str, posted: bool) -> str:
+    """Your answer for one platform of a carousel of unknown outcome, once. While another is in doubt it stays the
+    question; then the booking and its receipts are settled together: posted, or with what a Retry sends it to."""
+    out, missing, unsure = carousel_standing_on(db, post)
+    if post["status"] != "unknown" or platform not in unsure:
+        return "Nothing changed: it was settled before."
+    from .content_ledger import record_published
+    now, name = datetime.now(UTC).isoformat(), PLATFORM_WORDS.get(platform, platform)
+    detail = dict(post.get("detail") or {}, confirmed_by="operator", confirmed_at=now)
+    if posted:
+        out.add(platform)
+        detail["ok"] = {**(detail.get("ok") or {}), platform: True}
+    else:
+        missing[platform] = "you said it did not post"
+        detail["not_on"] = sorted({*(detail.get("not_on") or []), platform})
+    left = [p for p in unsure if p != platform]
+    status = "unknown"
+    if not left:
+        # one that is out in part stays "unknown" with what failed: every reader calls that "went out in part"
+        status = "published" if not missing else "unknown" if out else "failed"
+        detail["failed"] = missing
+        detail.pop("not_on", None)
+        if (detail.get("last_retry") or {}).get("status") == "unknown":
+            detail["last_retry"] = {**detail["last_retry"], "status": "failed" if missing else "published"}
+        if not missing:
+            detail.pop("error", None)
+    if not db.update_scheduled_post(post["id"], status, detail=detail, expect="unknown", expect_due=post.get("due_at")):
+        return "Nothing changed: it was settled meanwhile."
+    if posted:
+        record_published(db, post["run_id"], "carousel", [platform])
+    if left:
+        other = PLATFORM_WORDS.get(left[0], left[0])
+        return f"{'✅' if posted else '✖'} Recorded for {name}. Now {other}: did it post there?"
+    db.answer_carousel_receipts(post["run_id"], sorted(out))
+    where = " and ".join(PLATFORM_WORDS.get(p, p) for p in sorted(out))
+    lacks = " and ".join(PLATFORM_WORDS.get(p, p) for p in sorted(missing))
+    return (f"✅ Recorded: the carousel is on {where}." if not missing else
+            f"Recorded: it is on {where}, not on {lacks}. Retry sends it to {lacks} only." if out else
+            "Recorded: the carousel did not post. Retry sends it again.")
+
+
+def unknown_answer(post: dict[str, Any], db: Any = None) -> tuple[str, list[dict[str, str]]]:
     """Where to check a booking whose upload never answered, and its own one-use answer row (cand14 review N1, S4):
     a TikTok's It posted / It didn't post; a text post's or photo card's, with its Open button (the Facebook Page
     alone); a carousel booking is checked on Facebook and Instagram (Posting offers its retry), a
@@ -2450,7 +2554,16 @@ def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
             {"text": "✅ It posted", "callback_data": f"{lane.cb}ok:{post['id']}"},
             {"text": "✖ It didn't post", "callback_data": f"{lane.cb}no:{post['id']}"},
             {"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{post['id']}"}]
-    return ("Instagram (it was sent to Instagram only)" if carousel_reach(None, post) else "Facebook and Instagram"), []
+    unsure = carousel_standing_on(db, post)[2]
+    if not unsure:   # each platform's outcome is known: a Retry sends it to the one that failed
+        return ("Instagram (it was sent to Instagram only)" if carousel_reach(None, post) else
+                "Facebook and Instagram"), []
+    name = PLATFORM_WORDS.get(unsure[0], unsure[0])
+    yes, no = ("✅ It posted", "✖ It didn't post") if len(unsure) == 1 else (f"✅ On {name}", f"✖ Not on {name}")
+    return (" and ".join(PLATFORM_WORDS.get(p, p) for p in unsure) + ", then say whether it posted"
+            + ("" if len(unsure) == 1 else " on each"),
+            [{"text": yes, "callback_data": f"ttok:{post['id']}:{unsure[0]}"},
+             {"text": no, "callback_data": f"ttno:{post['id']}:{unsure[0]}"}])
 
 
 def tiktok_settle_row(post_id: int) -> list[dict[str, str]]:
@@ -2460,12 +2573,17 @@ def tiktok_settle_row(post_id: int) -> list[dict[str, str]]:
             {"text": "✖ It didn't post", "callback_data": f"ttno:{post_id}"}]
 
 
-def tiktok_settle(db, post_id: int, posted: bool) -> tuple[str, list[list[dict[str, str]]]]:
+def tiktok_settle(db, post_id: int, posted: bool, platform: str = "") -> tuple[str, list[list[dict[str, str]]]]:
     """The operator's answer for a TikTok of unknown outcome: published (its ledger rows held for good) or failed
     (they are freed). Once only: a second tap, or one after it was settled otherwise, changes nothing and says so."""
     from . import notifications
     post = next((p for p in db.list_scheduled_posts(("unknown", "published", "failed", "cancelled", "expired"))
-                 if p["id"] == int(post_id) and p["kind"] in ("tiktok", "fb_gallery")), None)
+                 if p["id"] == int(post_id) and p["kind"] in ("tiktok", "fb_gallery", "carousel")), None)
+    if post is not None and post["kind"] == "carousel":
+        said = carousel_settle(db, post, platform, posted)
+        notifications.close_key(db, f"post-failed:{post['id']}")
+        text, rows = posting_episode(db, post["run_id"])
+        return f"{said}\n\n{text}", rows
     if post is not None and post["kind"] == "fb_gallery":
         from . import fb_gallery
         done = post["status"] == "unknown" and fb_gallery.settle(db, post, posted)

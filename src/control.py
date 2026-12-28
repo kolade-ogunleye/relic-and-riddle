@@ -802,6 +802,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.sources": "Source check", "v2.srcset": "Source check", "v2.srccheck": "Check a list's sources",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
+               "v2.noflash": "I looked: no flashing",
                "rvr": "Reject", "rvg": "New version", "rvk": "Keep it", "rvs": "Reason",
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
                "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
@@ -1055,6 +1056,19 @@ def batch_expired(db) -> bool:
     if started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
     return datetime.now(UTC) - started > timedelta(hours=BATCH_MAX_HOURS)
+
+
+def batch_waits(db) -> str:
+    """rc102: "2 more videos wait: production is paused" while the pause holds a /produce batch's next episode
+    (queue_wait_reason), else "": it waited for ever and nothing said so."""
+    if not is_paused(db):
+        return ""
+    try:
+        held = sum(bool(entry.get("batch")) for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]"))
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    n = held + batch_remaining(db) if held else 0
+    return f"⏸ {n} more video{' waits' if n == 1 else 's wait'}: production is paused" if n else ""
 
 
 def batch_remaining(db) -> int:
@@ -2888,15 +2902,40 @@ def issue_consent(db: PipelineDatabase, namespace: str, run_id: str, binding: di
     return token
 
 
+class AlreadyTaken(str):
+    """rc102: why a one-use confirmation no longer stands, when its first tap took it: what that one did is no
+    refusal, so no answer calls it "Not booked" or "Not posted"."""
+
+
+ALREADY_TAKEN = AlreadyTaken("Your first tap was taken; this second one did nothing. What it did shows here.")
+
+
 def take_consent(db: PipelineDatabase, namespace: str, run_id: str, token: str,
                  current: Callable[[], dict[str, Any] | None]) -> str | None:
-    """Uses the confirmation up (one statement, so two taps never both act) and says why it no longer stands, or
-    None when it confirms this run exactly as `current()` reads it now, within its time."""
-    from .telegram_state import initialize
+    """Uses the confirmation up (one statement, so two taps never both act) and says why it no longer stands
+    (ALREADY_TAKEN: its first tap acted), or None when it confirms this run exactly as `current()` reads it now,
+    within its time."""
+    from .telegram_state import initialize, put
     initialize(db)
+    taken = namespace + "-taken"
     with db._conn() as conn:
         row = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? RETURNING value",
                            (namespace, token)).fetchone() if token else None
+        first = conn.execute("SELECT value FROM telegram_transport WHERE namespace=? AND key=?",
+                             (taken, token)).fetchone() if token and not row else None
+        if row:   # in the same transaction, so a second tap never finds neither
+            put(db, taken, token, run_id, conn=conn)
+    if first and json.loads(first[0]) == run_id:
+        return ALREADY_TAKEN
+    why = _not_confirmed(row, run_id, current)
+    if why and row:   # refused: its first tap did nothing
+        with db._conn() as conn:
+            conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (taken, token))
+    return why
+
+
+def _not_confirmed(row: Any, run_id: str, current: Callable[[], dict[str, Any] | None]) -> str | None:
+    """Why the confirmation in `row` does not confirm this run as it is now, or None."""
     try:
         held = json.loads(row[0]) if row else None
     except ValueError:
@@ -3880,6 +3919,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return handle(command + "ask", ref)
             stale = take_consent(db, ACTION_CONSENT, f"{command}:{ref}", token,
                                  lambda: action_binding(db, command, ref))
+            if isinstance(stale, AlreadyTaken):
+                return on_episode(db, booking_run(db, ref) if command in ("retrypost", "carspace", "carredraw") else
+                                  db.resolve_run(ref), f"ℹ️ {stale}")
             if stale:
                 text, buttons = confirm_action(db, command, ref)
                 return f"Nothing was done. {stale}\n\n{text}", buttons + [[HOME]]
@@ -3905,7 +3947,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return fb_text_post.handle(db, command, args, send_photo=send_photo)
         if command in ("ttok", "ttno"):   # QF-152: a TikTok of unknown outcome, settled once by you
             from .posting_view import tiktok_settle
-            return tiktok_settle(db, int(args) if str(args).isdigit() else -1, posted=command == "ttok")
+            ref, _, platform = str(args).partition(":")   # rc102: a carousel's, for one platform
+            return tiktok_settle(db, int(ref) if ref.isdigit() else -1, posted=command == "ttok", platform=platform)
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"
@@ -5031,6 +5074,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if command == "shnot":
                 from .posting_view import SHORT_REPOST_CONSENT
                 stale = take_consent(db, SHORT_REPOST_CONSENT, run_id, link, lambda: _short_repost_binding(db, run_id))
+                if isinstance(stale, AlreadyTaken):
+                    return on_episode(db, run_id, f"ℹ️ {stale}")
                 if stale:
                     text, buttons = posting_episode(db, run_id)
                     return (f"▶️ Nothing was sent. {stale} Tap 🔎 Check YouTube Short to look again.\n\n{text}",
@@ -5145,6 +5190,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
                 return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
                         "many queued topics back to back, each to review. Nothing was started.")
+            if is_paused(db):   # rc102: its first video was made, and the next ones waited without a word
+                from .notifications import Outcome
+                return (Outcome("⏸ <b>Production is paused, so nothing was started.</b>\n\nWhile paused, only a single "
+                                f"video can be made, with /render. Resume, then send /produce {n} again.", done=False),
+                        [[{"text": "▶️ Resume", "callback_data": "cresume:"}], [HOME]])
             try:
                 current = next_topic(db, assets_dir)
             except Exception:
@@ -5188,7 +5238,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     from .posting_view import short_refusal
                     offered = any(b.get("callback_data", "").startswith("ytshortask:") for row in buttons for b in row)
                     now_why = short_refusal(db, run_id)   # the question would refuse: say why, not "tap" (N3)
-                    return (f"▶️ Short not posted. {stale}"
+                    return (f"ℹ️ {stale}" if isinstance(stale, AlreadyTaken) else f"▶️ Short not posted. {stale}"
                             + (f" {html.escape(now_why)}" if now_why else
                                " Tap ▶️ Post Short now below to confirm it as it is now." if offered else "")
                             + f"\n\n{text}", buttons + [[HOME]])
@@ -5197,6 +5247,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # this run as it is now, used once, within five minutes (TG G1 review; QF-163: a booked run's Post
                 # now carried none, so a replayed tap posted)
                 stale = consume_promotion_consent(db, run_id, token)
+                if isinstance(stale, AlreadyTaken):
+                    return on_episode(db, run_id, f"ℹ️ {stale}")
                 if stale:
                     run = db.get_run(run_id) or {}
                     if run.get("status") == "scheduled":   # Post now of its booking, asked again as it is now

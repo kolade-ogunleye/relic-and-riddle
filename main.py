@@ -2686,14 +2686,16 @@ class PipelineCoordinator:
             self.db.set_setting(key, stamp)  # before acting: two waits never act on one Approve
             try:
                 with ACTING.acting():
-                    return decision, act(decision)
+                    done = act(decision)
+                notifications.resolve(self.db, f"review-lost:{run_id}")   # what an earlier try said is over
+                return decision, done
             except Exception as e:
                 if self._refused_for_good(e):
                     # The gate (or the run itself) refuses it: settled as failed, with its reason, once. Left
                     # waiting, the sweep tried it again every two minutes, an alert each time (dev, 2026-10-26).
                     run = self.db.get_run(run_id) or {}
                     self.db.update_run(run_id, "failed", error=f"Approved, then refused: {e}")
-                    if run.get("topic_id"):
+                    if run.get("topic_id") and TOPIC_MADE_AGAIN not in str(e):   # else the topic is the later run's now
                         self.topic_engine.record_status(run["topic_id"], "failed", run_id=run_id)
                 else:
                     self.db.set_setting(key, "")  # a passing failure: a later wait (or a resend) acts on it again
@@ -2794,7 +2796,11 @@ class PipelineCoordinator:
     def _refused_for_good(error: Exception) -> bool:
         """An approval that acting again cannot change: the release gate blocks this version, it has no video,
         or its curated script was never reviewed. A busy lock or a network error passes and is retried."""
+        from src.release import ReleaseBlocked
         text = str(error)
+        if isinstance(error, ReleaseBlocked):   # rc102: every refusal of the checks, but one that only could not read
+            return CARD_RECORD_GONE not in text and not (
+                "can no longer be read" in text and "[Errno 2]" not in text)
         return isinstance(error, ValueError) and (
             text.startswith("Release blocked") or "has no rendered video" in text or "unreviewed curated script" in text)
 
@@ -3308,7 +3314,9 @@ class PipelineCoordinator:
         if post["status"] == PHOTO_POSTING:   # QF-69b: a retry (or its slot) is uploading it now
             return RETRY_BUSY
         detail = dict(post.get("detail") or {})
-        from src.posting_view import photo_failed_platforms
+        from src.posting_view import answer_first, photo_failed_platforms
+        if post["kind"] == "carousel" and (first := answer_first(self.db, post)):
+            return f"🔁 Not retried: {html.escape(first)}"
         failed = photo_failed_platforms(detail)   # the one reader: Retry's confirmation names the same (QF-167)
         if not failed:
             return "🔁 That booking's failed platform is not recorded; nothing was retried."
@@ -3351,7 +3359,15 @@ class PipelineCoordinator:
                 _write_booking(self.db, post["id"], "published", detail=new_detail, expect=PHOTO_POSTING)
                 label = html.escape(self.db.run_label(post["run_id"]))
                 return f"🔁 {', '.join(platforms)} retried for {label}: posted."
-            _write_booking(self.db, post["id"], post["status"], detail=new_detail, expect=PHOTO_POSTING)
+            known = {**(res.get("failed") or {}), **(res.get("ok") or {})}
+            unsure = res.get("status") == "unknown" and not set(platforms) <= set(known)
+            if known and not unsure:   # rc102: it reached some of them, and each is known: only the rest is left to retry
+                new_detail.update(failed=dict(res.get("failed") or {}), ok={**(detail.get("ok") or {}),
+                                                                         **(res.get("ok") or {})})
+                new_detail["last_retry"]["status"] = "failed"
+            # ... else one that never answered is asked about, also when the first upload had failed outright
+            _write_booking(self.db, post["id"], "unknown" if res.get("status") == "unknown" else post["status"],
+                           detail=new_detail, expect=PHOTO_POSTING)
         return f"🔁 Retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
 
     @contextlib.contextmanager
@@ -3423,7 +3439,8 @@ class PipelineCoordinator:
             log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
                         "outcome unknown.", post["id"], post["kind"], post["run_id"])
             from src.posting_view import unknown_answer
-            where, answer = unknown_answer(post)   # cand14 review N1: its own platform and its own answer
+            post = {**post, "status": "unknown", "detail": detail}
+            where, answer = unknown_answer(post, self.db)   # cand14 review N1: its own platform and its own answer
             _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
                           f"({error}). Not retried, to avoid a duplicate post. Check {where}.", section="needs",
                     key=f"post-failed:{post['id']}", run=post["run_id"],
@@ -8293,9 +8310,14 @@ class PipelineCoordinator:
             _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else "")
                     + ("." + only if only else ""), section="info", key=f"went-out:{post['id']}")
         elif res["status"] == "unknown":
+            from src.posting_view import unknown_answer
+            where, answer = unknown_answer({**post, "status": "unknown", "detail": {**res, **sent_to}}, self.db)
             _notice(self, f"⚠️ <b>Not sure the {name.lower()} posted</b> for {label} "
-                        f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check." + only, section="needs",
-                         key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
+                        f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate. "
+                        f"{'Check ' + where if answer else 'Look at ' + where}." + only, section="needs",
+                         key=f"post-failed:{post['id']}",
+                         actions=answer + self._episode_action(post["run_id"]) if answer else
+                         self._photo_failure_actions(post, res))
         else:
             _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}"
                     + ("." + only if only else ""), section="needs",
@@ -9216,7 +9238,7 @@ class PipelineCoordinator:
                          if hasattr(self.db, "made_again") and run.get("status") != "published" else None)
                 if newer:   # rc93: checked at the approval too; a topic never goes out twice
                     from src.release import ReleaseBlocked
-                    raise ReleaseBlocked(f"Its topic was made again since ({self.db.run_label(newer)}), so this one is "
+                    raise ReleaseBlocked(f"Its topic {TOPIC_MADE_AGAIN} ({self.db.run_label(newer)}), so this one is "
                                          "not posted.")
             if recheck:
                 self._recheck_facts(run, retry_now=retry_now)
@@ -9720,13 +9742,18 @@ class PipelineCoordinator:
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
             log.error("Publishing failed for %s: %s", run_id, pub.get("error"))
             from src.posting_view import LOOK_FIRST
+            from src.recovery import POST_FAILED
+            if not dry_run:   # before it is said: the video is made, so this waits for you (recovery.yours_to_send)
+                self.db.set_setting(POST_FAILED + run_id, "1")
+            retry = [{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{self.db.run_key(run_id)}"}] if (
+                not dry_run and profile == "reel_9x16") else []
             _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\n"
                     + (f"{LOOK_FIRST} " if "upload-post:" in str(pub.get("error") or "") else "Nothing was posted. ")
                     # QF-194: its topic is set aside (failed), never "back in the queue for a retry"
                     + html.escape(topic_disposition(self.db, run_id)
                                   or "Open Queue to see where its topic stands."),
                     group="needs", section="needs", key=f"fail:{run_id}", run=run_id,
-                    actions=[{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}]
+                    actions=retry + [{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}]
                     + (disposition_actions(self.db, run_id) or [{"text": "📋 Queue", "callback_data": "qrefresh:"}]))
         if profile == "reel_9x16" and status == "published" and not dry_run:
             self._facebook_finishing(run_id)  # its cover and captions on Facebook, as soon as it is up
@@ -12066,6 +12093,45 @@ def _resend_row(db, run_id: str) -> list[dict[str, str]]:
     return [{"text": "🎬 Open it again", "callback_data": f"resend:{db.run_key(run_id)}"}]
 
 
+TOPIC_MADE_AGAIN = "was made again since"   # in the refusal of an episode whose topic has a later run (_require_release)
+
+
+def say_review_not_done(db, notify: Callable[..., Any], run_id: str, resend: bool, error: Exception) -> None:
+    """What a review's wait, or an approval acted on, failed on, with a button that can work there (rc102): "Open it
+    again" was offered for one the gate had refused and for one already approved, and could never open either."""
+    from src import autopilot
+    status = (db.get_run(run_id) or {}).get("status")
+    approved = (db.get_approval(run_id) or {}).get("decision") == "approved"
+    why, name = html.escape(_unprefixed(error)[:300]), html.escape(db.run_name(run_id))
+    details = [{"text": "Details", "callback_data": f"chist:{db.run_key(run_id)}"}]
+    actions, refused, unsure = details, status == "failed" and approved, status == "publish_unknown"
+    if refused:
+        again = ""
+        if TOPIC_MADE_AGAIN not in str(error):   # else its topic is the later run's
+            actions = notifications.failure_actions(db, run_id)
+            if autopilot.handles(db, run_id):
+                again = " " + html.escape(autopilot.words(db, (db.get_run(run_id) or {}).get("topic_id") or ""))
+        text = (f"⛔ <b>Approved, but not posted</b> · {name}\n\nThe last checks before it is booked stopped it, so "
+                f"nothing goes out: {why}{again}")
+    elif unsure:
+        actions = notifications.failure_actions(db, run_id)
+        text = (f"⚠️ <b>Publish unconfirmed</b> · {name}\n\nThe upload started and no answer came ({why}). It is "
+                "not sent again by itself, to avoid a duplicate post. Look at the accounts, then say whether it posted.")
+    elif status == "pending_approval" and approved and not resend:
+        text = (f"⚠️ <b>Approved, not booked yet</b> · {name}\n\n{why}\n\nThe bot tries it again every 2 minutes. "
+                "This message goes when it is booked.")
+    elif status in ("pending_approval", "timeout") and not approved:
+        actions = _resend_row(db, run_id)
+        text = f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {why}"
+    else:
+        text = f"⚠️ <b>That review is over</b> · {name}\n\n{why}"
+    if refused or unsure:
+        notifications.resolve(db, f"review-lost:{run_id}")
+    notifications.say(notify, text, group="needs", run=run_id, replace=True, buttons=actions, actions=actions,
+                      key=f"gate:{run_id}" if refused else f"unconfirmed:{run_id}" if unsure else
+                      f"review-lost:{run_id}")
+
+
 def _unprefixed(error: Exception) -> str:
     """An error's words without its own "Not posted: " (the reply already says it: TG G1 round 3c)."""
     return re.sub(r"^\s*Not posted:\s*", "", str(error))
@@ -12638,9 +12704,7 @@ def main(argv=None) -> int:
                     if (acted := acted_meanwhile(coordinator.db, run_id, resend, e)) is not None:
                         result = {"status": acted}   # the batch still moves on by it
                         return
-                    notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
-                        group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
-                        actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
+                    say_review_not_done(coordinator.db, bot.notify, run_id, resend, e)
                     return
                 finally:
                     if owner:
@@ -13624,9 +13688,7 @@ def main(argv=None) -> int:
                     if (acted := acted_meanwhile(coordinator.db, run_id, resend, e)) is not None:
                         result = {"status": acted}   # the batch still moves on by it
                         return
-                    notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
-                        group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
-                        actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
+                    say_review_not_done(coordinator.db, bot.notify, run_id, resend, e)
                     return
                 finally:
                     if owner:

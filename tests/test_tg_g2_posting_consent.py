@@ -571,7 +571,7 @@ def test_qf166r_back_to_queue_closes_the_retry_and_a_replay_says_what_was_chosen
     desk.tap(yes)
     assert _topic_status(desk, topic) == "queued" and desk.db.not_posted_choice(run_id) == "requeued"
     again = desk.tap(yes)                                                   # replayed
-    assert "Nothing was done" in _said(again) or "already" in _said(again)
+    assert "this second one did nothing" in _said(again)
     late = desk.tap(retry_yes)                                              # Retry after Back to queue: refused
     assert desk.co.publisher.calls == [] and "Nothing was done" in _said(late)
     asked = desk.tap(f"retryreelask:{key}")

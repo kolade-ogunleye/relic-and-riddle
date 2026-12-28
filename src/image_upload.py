@@ -1,6 +1,7 @@
 """Durable, per-operator image upload prompts. A file is not an approved asset."""
 import json
 import threading
+import time
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urlparse
@@ -26,6 +27,14 @@ OWN_WORK_LICENCES = {"CC0": "https://creativecommons.org/publicdomain/zero/1.0/"
                      "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/"}
 
 _LOCK = threading.RLock()
+OPEN_SECONDS = 1800   # rc102: an upload takes your words and pictures this long after its last step
+
+
+def waits(state) -> bool:
+    """Whether an upload still takes what is typed or sent. An older one keeps its picture and its answers, and "Send my
+    own" goes on with it: left for days, it took a posting time as the photographer's name."""
+    return bool(state) and time.time() - float(state.get("at") or 0) < OPEN_SECONDS
+
 
 def serialized(method):
     @wraps(method)
@@ -60,6 +69,8 @@ class ImageUpload:
             return None
 
     def save(self, chat, user, state):
+        if state is not None:
+            state["at"] = time.time()
         self.db.set_setting(self.key(chat, user), json.dumps(state))
 
     @serialized
@@ -115,9 +126,8 @@ class ImageUpload:
         self._unchosen(state)
         if len(content) > MAX_BYTES:
             raise ValueError("Image exceeds 20 MiB")
-        from PIL import Image
-        import io
-        with Image.open(io.BytesIO(content)) as image:
+        from .telegram_images import opened_image
+        with opened_image(content) as image:
             image.verify()
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / (state["id"] + ".image")).write_bytes(content)

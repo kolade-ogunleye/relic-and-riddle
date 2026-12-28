@@ -441,7 +441,7 @@ def test_a_carousel_sent_to_instagram_only_is_never_retried_on_facebook(four):
     what = pv._ask_consequence(db, "retrypost", str(one["car"]))[1]
     assert "to Instagram only" in what and "Facebook" not in what
     assert pv.unknown_answer(booking)[0] == "Instagram (it was sent to Instagram only)"
-    assert pv.unknown_answer(bench.carousel(db, ids["richat"]))[0] == "Facebook and Instagram"
+    assert pv.unknown_answer(bench.carousel(db, ids["richat"]))[0].startswith("Facebook and Instagram,")
     assert "posted" in coord.retry_post(one["car"])
     assert [s["platforms"] for s in coord.sent] == [["instagram"]]
     assert bench.carousel(db, one)["detail"][pv.SENT_TO] == ["instagram"]

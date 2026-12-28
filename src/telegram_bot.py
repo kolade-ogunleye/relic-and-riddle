@@ -98,6 +98,7 @@ SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "q
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
 PANEL_ACTIONS = {"v2.figures", "ccar", "v2.slidedeck", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
                  "v2.idea", "v2.ideaf", "v2.ideaadd", "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.idealist",
+                 "fbp", "cachart",   # rc102: a picture takes the page's place, so its buttons act where they stand
                  "v2.idealeave", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "ptadd", "ptskip",   # rc93
                  "v2.ideago", "v2.idealimit",
                  "impinfo"}   # a rule's card opens in the panel it was tapped in, never as a message (2026-12-19)
@@ -115,6 +116,10 @@ ONE_SHOT = {"mkeep", "cov", "rsn", "impok", "impno", "imprev",
 # Of those, the ones that upload the YouTube Short once their confirmation (<run>:<token>) is taken: Post Short now and
 # "Not there, post it" (the operator ruling of 2026-12-19).
 SENDS_SHORT = {"ytshort", "shnot"}
+# rc102: ... and the other actions that send something, or draw it for minutes, while you wait; False: it acts without a
+# one-use Yes (`<ref>:<token>`)
+SENDS = {"postnow": True, "promote": True, "retryreel": True, "retrypost": True, "carredraw": True,
+         "fbcaptions": False, "fbcover": False, "ytthumb": False}
 # Replies that only acknowledge (the card or panel itself shows the result): a nudge that leaves on its own,
 # not a message that stays (operator, 2026-10-25: "Sending ... for review again" and "Thanks, noted" stayed).
 NUDGE_REPLIES = {"resend", "whytext", "requeue"}
@@ -1265,7 +1270,8 @@ class TelegramApprovalBot:
         self._answered = {}  # callback ids already answered (insertion-ordered, bounded)
         self._last_opened = 0.0  # monotonic time of the last /start or /dashboard panel
         self._dispatch_slots = threading.BoundedSemaphore(16)
-        self._navigation_pool = None
+        self._navigation_pool = self._upload_pool = None
+        self._upload_slots = threading.BoundedSemaphore(4)   # two at work, two that wait
         self._last_maintenance = 0
         from .operator_jobs import Jobs
         self.jobs = Jobs(self.db)
@@ -1528,7 +1534,9 @@ class TelegramApprovalBot:
     def _passed_by(self, command: str, user: str, waits_for_file: Any) -> None:
         """rc92: a command is a command, also while a page waits for your words. That page says that nothing was sent to
         it, and so does the command's own page (its first drawn screen: _with_lead)."""
+        from .image_upload import waits
         from .review_panel import INPUT
+        waits_for_file = waits(waits_for_file)   # rc102: not an upload left alone since
         waiting = self._awaiting
         review = self.review.armed(user)
         other = bool(waiting) and waiting[0] != INPUT and waiting[1] > time.time()
@@ -2054,6 +2062,31 @@ class TelegramApprovalBot:
         from .fb_text_post import open_edit
         return open_edit(self.db, reply)
 
+    def _fb_text_asked_again(self, msg: dict[str, Any]) -> bool:
+        """rc102: words typed while the navigator shows a Facebook post's Edit text, but not as a reply to it (the only
+        thing that is taken: _fb_text_edit): the page stays, says what is missing, and the words stay in the chat. It
+        was replaced by "I can't use that", with nothing left to reply to."""
+        text, handler = str(msg.get("text") or "").strip(), getattr(self, "command_handler", None)
+        if not text or text.startswith("/") or msg.get("reply_to_message") or handler is None:
+            return False
+        from .fb_text_post import open_edit
+        from .telegram_ui import with_nav
+        stored = self.db.get_setting("telegram_dashboard_id") or ""
+        key = open_edit(self.db)
+        with self._panel_lock:
+            mid = self._current_panel(int(stored)) if stored.isdigit() else None
+            on_it = bool(key and mid) and self._panel_screen.get(mid) == f"fbtedit:{key.partition('@')[0]}"
+        if not on_it:
+            return False
+        screen = handler("fbtedit", key.partition("@")[0])
+        if not isinstance(screen, tuple):
+            return False
+        self.keep_words(msg.get("message_id"))
+        back = self.back_for(mid, f"fbtedit:{key.partition('@')[0]}")
+        return bool(self.show_navigation_panel(
+            mid, "☝️ <b>Not taken yet: it must be a reply.</b> Hold this page, choose Reply, then send your text "
+            "again.\n\n" + screen[0], buttons=with_nav(screen[1], back)))
+
     def clear_protected(self) -> Set[int]:
         """Messages a clear never removes: the live progress card, and the open review with its video."""
         keep: Set[int] = {m for m in (self.review.message(), self.review.video_message()) if m}
@@ -2413,6 +2446,17 @@ class TelegramApprovalBot:
                     raise ValueError("Image exceeds 20 MiB")
         return content
 
+    def _upload_takes(self, state: dict[str, Any] | None, msg: dict[str, Any]) -> bool:
+        """rc102: whether the open picture upload takes this message: not one it was left alone for too long for
+        (image_upload.waits), nor one a page that asked later waits for (Own time, a bare /issue: any tap or
+        command ends an older wait, so a wait in time is always the newer question), nor a picture whose caption is a
+        command."""
+        from .image_upload import waits
+        from .review_panel import INPUT
+        asked = self._awaiting
+        return waits(state) and not (asked and asked[0] != INPUT and asked[1] > time.time()) and not str(
+            msg.get("caption") or "").lstrip().startswith("/")
+
     def receive_guided_image(self, msg, image, state):
         chat, user = msg["chat"]["id"], msg["from"]["id"]
         try:
@@ -2713,9 +2757,8 @@ class TelegramApprovalBot:
             for old in [k for k, at in drawn.items() if now - at > 60]:
                 drawn.pop(old, None)
 
-    def _starts(self, data: str) -> bool:
-        """Whether a button starts a run or posts: by its own code, or, on the pinned card, by the action it names."""
-        from . import telegram_ui
+    def _named_action(self, data: str) -> str:
+        """What a button does: its own code, or, on the pinned card, the action it names."""
         action, _, rest = data.partition(":")
         if action == "n":
             from . import notifications as notes
@@ -2723,16 +2766,36 @@ class TelegramApprovalBot:
             item = notes.get(self.db, int(ref)) if verb and ref.isdecimal() else None
             named = (notes.find_action(item, verb) if item else None) or {}
             action = str(named.get("callback_data", "")).partition(":")[0]
-        return action in telegram_ui.STARTS
+        return action
+
+    def _in_hand(self, cq: dict[str, Any], settled: tuple) -> bool:
+        """rc102: whether the same button of the same message is still being handled: the second half of a double tap
+        whose page is not drawn anew yet. It does nothing: its one-use Yes is taken, so it said "Not booked" or "Not
+        posted" of what the first tap was doing. Else this tap is the one in hand, until _done_with."""
+        from .telegram_ui import HELD_BACK
+        data, mid = str(cq.get("data") or ""), (cq.get("message") or {}).get("message_id")
+        if not mid or self._named_action(data) not in HELD_BACK:
+            return False
+        with self._panel_lock:
+            taps = self.__dict__.setdefault("_taps_in_hand", {})
+            if (mid, data) in taps.values():
+                return True
+            taps[settled] = (mid, data)
+        return False
+
+    def _done_with(self, settled: tuple | None) -> None:
+        with self._panel_lock:
+            self.__dict__.setdefault("_taps_in_hand", {}).pop(settled, None)
 
     def _just_moved(self, cq: dict[str, Any]) -> bool:
-        """rc93: whether a tap that starts a run or posts came less than START_STILL_SECONDS after its message was
-        drawn, or after a message came or went around it: it was meant for what stood there before. It starts nothing. A
-        time still to come was written before the computer's clock was set back: it says nothing."""
+        """rc93: whether a tap that starts, posts or decides something (telegram_ui.HELD_BACK) came less than
+        START_STILL_SECONDS after its message was drawn, or after a message came or went around it: it was meant for
+        what stood there before. It does nothing. A time still to come was written before the computer's clock was set
+        back: it says nothing."""
         from . import telegram_ui
         from .review_panel import CHAT_MOVED
         mid = (cq.get("message") or {}).get("message_id")
-        if not mid or not self._starts(str(cq.get("data") or "")):
+        if not mid or self._named_action(str(cq.get("data") or "")) not in telegram_ui.HELD_BACK:
             return False
         try:
             elsewhere = float(self.db.get_setting(CHAT_MOVED) or 0)   # by a run's own process
@@ -3623,6 +3686,8 @@ class TelegramApprovalBot:
         from . import notifications as notes
         kind, _, target = callback.partition(":")
         after = notes.next_view(self.db, item["id"])   # the next item as drawn, read before this one leaves
+        from .telegram_ui import UPLOADS
+        shown = notes.view(self.db)
         acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": [], "asked": False}
         token = _ITEM_ACTION.set(acting)
         error = None
@@ -3652,10 +3717,12 @@ class TelegramApprovalBot:
                 notes.close(self.db, item["id"], notes.HANDLED)   # a condition resolves itself
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
             notes.set_last(self.db, item, notes.clip(notes.plain(operator_text(toast, self._item_topic(item))), 60))
-            notes.set_view(self.db, **after)
+            if kind not in UPLOADS or notes.view(self.db) == shown:   # rc102: not while you look at another
+                notes.set_view(self.db, **after)
         else:
             notes.note(self.db, item["id"], reason or "the action did not run.")
-            notes.set_view(self.db, 1, item["id"], group=group)
+            if kind not in UPLOADS or notes.view(self.db) == shown:
+                notes.set_view(self.db, 1, item["id"], group=group)
             toast = notes.clip(notes.plain(reason), 190) or "Not done"
         self._answer_callback(cq["id"], notes.clip(notes.plain(toast), 190))
         try:
@@ -5179,8 +5246,9 @@ class TelegramApprovalBot:
         while True:
             self._wait_for_held_sends(min(5.0, left()))  # a held edit already on its way first, then what queued
             with self._panel_lock:
-                pools = [p for p in (self._navigation_pool, self._workers, self._cleanup) if p is not None]
-                self._navigation_pool = self._workers = self._cleanup = None
+                pools = [p for p in (self._navigation_pool, self._upload_pool, self._workers, self._cleanup)
+                         if p is not None]
+                self._navigation_pool = self._upload_pool = self._workers = self._cleanup = None
             last = not pools or not left()
             # Held edits go now; on the last pass nothing is held or timed after it.
             self._flush_held_edits(final=last, wait_limit=left())
@@ -5200,33 +5268,39 @@ class TelegramApprovalBot:
                 for thread in list(getattr(pool, "_threads", ())):
                     thread.join(left())
 
+    _upload_pool: Any = None
     BUSY_TAP = "The bot is busy, so nothing was done. Tap it again in a moment."
     BUSY_COMMAND = "The bot is busy, so that command was not run. Send it again in a moment."
 
-    def _slot_free(self) -> bool:
-        """Whether a navigation slot is free now (taken and given back): a tap is not acknowledged as received
-        when nothing can run it."""
-        if self._dispatch_slots.acquire(blocking=False):
-            self._dispatch_slots.release()
+    def _slot_free(self, uploads: bool = False) -> bool:
+        """Whether a navigation slot (an upload's, for one) is free now (taken and given back): a tap is not
+        acknowledged as received when nothing can run it."""
+        slots = self._upload_slots if uploads else self._dispatch_slots
+        if slots.acquire(blocking=False):
+            slots.release()
             return True
         log.warning("Telegram navigation queue is full; the tap is answered as not done")
         return False
 
-    def _settling(self, settled, work):
-        """The work, then its admitted update recorded as done (telegram_state.settle)."""
+    def _settling(self, settled, work, uploads: bool = False):
+        """The work, then its admitted update recorded as done (telegram_state.settle). `uploads`: it may wait for a
+        platform (telegram_ui.UPLOADS), so _queue_navigation gives it a thread of its own kind."""
         from .telegram_state import settle
 
         def run():
             try:
                 work()
             finally:
+                self._done_with(settled)
                 settle(self.db, *settled, "done")
+        run.uploads = uploads   # type: ignore[attr-defined]
         return run
 
     def _busy(self, cq, settled, msg=None) -> None:
         """An admitted update that could not be queued (every slot busy): its tap is answered that nothing was done,
         a typed command is told the same, and the inbox records it as refused, never pending (QF-178)."""
         from .telegram_state import settle
+        self._done_with(settled)
         settle(self.db, *settled, "refused")
         if cq is not None:
             self._say_refusal(cq, self.BUSY_TAP)
@@ -5237,7 +5311,9 @@ class TelegramApprovalBot:
     def _dispatch_tap(self, cq, settled, work) -> bool:
         """A tap's work on the navigation pool; when every slot is busy, the tap is answered so (QF-178). True: the
         update is settled by the work or the refusal."""
-        if self._queue_navigation(self._settling(settled, work)) is False:
+        from .telegram_ui import UPLOADS
+        uploads = self._named_action(str(cq.get("data") or "")) in UPLOADS   # ... from the pinned card
+        if self._queue_navigation(self._settling(settled, work, uploads)) is False:
             self._busy(cq, settled)
         return True
 
@@ -5297,6 +5373,45 @@ class TelegramApprovalBot:
         return {"run": run_id, "send": send, "panel": (panel, self._is_media(panel, is_media),
                           cq.get("_revision", self._panel_revisions.get(panel, 0)))}
 
+    def _working_on(self, cq: dict[str, Any], action: str, target: str, msg_id: int, is_media: bool) -> dict[str, Any]:
+        """rc102: a post, a retry or a Facebook finish begins: its run, and the panel its working card is drawn in, as
+        _short_sending has it for a Short."""
+        from .control import booking_run
+        ref = target.partition(":")[0]
+        run_id = booking_run(self.db, ref) if action in ("retrypost", "carredraw") else self.db.resolve_run(ref)
+        panel = self._current_panel(msg_id)
+        return {"run": run_id or "", "action": action, "before": self._went_or_booked(run_id), "panel": (
+            panel, self._is_media(panel, is_media), cq.get("_revision", self._panel_revisions.get(panel, 0)))}
+
+    def _went_or_booked(self, run_id: str | None) -> set[tuple]:
+        """The run's receipts of what went out, and its bookings that stand."""
+        if not run_id:
+            return set()
+        return {("out", p["id"]) for p in self.db.list_publications(run_id) if p.get("status") == "published"} | {
+            (p["id"], p["due_at"]) for p in self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)}
+
+    def _post_answered(self, sending: dict[str, Any], reply: Any, text: str, buttons: list) -> None:
+        """The answer of what _working_on began: on its card while that still stands, else as a message, never over the
+        page or review opened meanwhile. What did not go out rings, unless its own message rang already."""
+        if self.update_navigation_target(sending["panel"], text, buttons):
+            return
+        from . import notifications as notes
+        from .control import audit_action_name
+        run_id = sending["run"]
+        said = reply[0] if isinstance(reply, tuple) else reply
+        done = getattr(said, "done", None)
+        done = bool(self._went_or_booked(run_id) - sending["before"]) if done is None else done
+        rang = any(notes.has_open(self.db, start + run_id) for start in (notes.FAIL_PREFIX, notes.UNCONFIRMED_PREFIX))
+        about = {"section": "info" if done or rang else "needs", "run": run_id or None, "replace": True,
+                 "record_alert": False, "buttons": [[{"text": "🗓️ Posting", "callback_data": (
+                     f"cpost:{self.db.run_key(run_id)}" if run_id else "cposts:")}]]}
+        what = (f"<b>{html.escape(audit_action_name(sending['action'] + ':'))}: what came of it</b>\n\n"
+                + text.partition("\n\n")[0])
+        if done or rang:
+            notes.say(self.notify, f"📤 {what}", group="info", key=f"sent-result:{run_id}", **about)
+        else:
+            notes.say(self.notify, f"⚠️ {what}", group="needs", key=f"sent-not-done:{run_id}", **about)
+
     def _short_answered(self, sending: dict[str, Any], text: str, buttons: list) -> None:
         """The answer of a Short's send: in the panel while it still shows the sending card (its revision, as a job's
         result), else as a notice, never over the screen opened meanwhile and never lost."""
@@ -5330,8 +5445,13 @@ class TelegramApprovalBot:
             log.warning("A Short's cut-off send could not be said: %s", _MASKER.mask(str(e)))
 
     def _queue_navigation(self, work):
-        if not self._dispatch_slots.acquire(blocking=False):
-            log.warning("Telegram navigation queue is full; reopen the current command")
+        """Runs a tap's work on one of two threads, so that every page and decision answers at once. rc102: what may
+        wait for a platform (`work.uploads`) has two threads of its own, as many uploads at once as before, and never
+        takes one of these: two uploads made every button dead for up to 15 minutes, Approve and Undo too."""
+        uploads = getattr(work, "uploads", False)
+        slots = self._upload_slots if uploads else self._dispatch_slots
+        if not slots.acquire(blocking=False):
+            log.warning("Telegram %s queue is full; reopen the current command", "upload" if uploads else "navigation")
             return False
         def guarded():
             try:
@@ -5339,12 +5459,14 @@ class TelegramApprovalBot:
             except Exception as exc:
                 log.warning("Telegram navigation failed: %s", _MASKER.mask(str(exc)))
             finally:
-                self._dispatch_slots.release()
+                slots.release()
         import concurrent.futures
         with self._panel_lock:
-            if self._navigation_pool is None:
-                self._navigation_pool = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="tg-navigation")
-        self._navigation_pool.submit(guarded)
+            name = "_upload_pool" if uploads else "_navigation_pool"
+            if getattr(self, name, None) is None:
+                setattr(self, name, concurrent.futures.ThreadPoolExecutor(
+                    2, thread_name_prefix="tg-upload" if uploads else "tg-navigation"))
+            getattr(self, name).submit(guarded)
         return True
 
     LAST_POLL_KEY = "telegram_last_poll"
@@ -5667,6 +5789,10 @@ class TelegramApprovalBot:
                                  cq["data"].partition(":")[0])
                         self._answer_callback(cq["id"], JUST_MOVED)
                         continue
+                    if self._in_hand(cq, settled):
+                        from .telegram_ui import IN_HAND
+                        self._answer_callback(cq["id"], IN_HAND)
+                        continue
                     message = cq.get("message") or {}
                     if message.get("message_id"):
                         self._end_typed_wait(tapped=message["message_id"])   # rc86 A20
@@ -5723,7 +5849,9 @@ class TelegramApprovalBot:
                     self._submit_update(update, command_handler)
                 elif cq:
                     message = cq.get("message") or {}
-                    if not self._slot_free():   # nothing can run: said so, never a silent drop (QF-178)
+                    from .telegram_ui import UPLOADS
+                    uploads = action in UPLOADS
+                    if not self._slot_free(uploads):   # nothing can run: said so, never a silent drop (QF-178)
                         handed = True
                         self._busy(cq, settled)
                         continue
@@ -5733,7 +5861,7 @@ class TelegramApprovalBot:
                         self._answer_callback(cq["id"], "Request received")
                     handed = True
                     if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
-                            item, command_handler))) is False:
+                            item, command_handler), uploads)) is False:
                         self._busy(cq, settled)   # taken meanwhile: "Request received" was said, so a message says it
                 elif (msg.get("text") or "").split(" ",1)[0].split("@")[0].lower() in {"/start","/dashboard","/clear","/jobs"}:
                     handed = True
@@ -5748,6 +5876,7 @@ class TelegramApprovalBot:
                 # Keep processing the rest of the batch; admitted actions are never replayed.
             finally:
                 if settled is not None and not (outcome == "done" and handed):
+                    self._done_with(settled)
                     try:
                         settle(self.db, *settled, outcome)
                     except Exception as exc:  # noqa: BLE001 - its next process start says it was left unfinished
@@ -6033,6 +6162,16 @@ class TelegramApprovalBot:
                         said = False
                     if not said:
                         self._strip_buttons(msg_id)
+                elif msg_id and (":" in target if SENDS.get(action) else action in SENDS):   # rc102: said at once too
+                    from .posting_view import working_screen
+                    from .telegram_ui import nav
+                    sending = self._working_on(cq, action, target, msg_id, is_media)
+                    try:
+                        self.show_navigation_panel(msg_id, working_screen(self.db, action, sending["run"]),
+                                                   is_media=is_media,
+                                                   buttons=nav(self.answer_back(msg_id, f"{action}:{target}")))
+                    except Exception as e:  # noqa: BLE001 - the tap's own action still runs, once
+                        log.warning("The working card could not be shown: %s", _MASKER.mask(str(e)))
                 try:
                     self.send_chat_action("typing")  # the native "typing…" while the screen is built
                     panel = [self, msg_id, is_media, False]
@@ -6073,7 +6212,10 @@ class TelegramApprovalBot:
                             str(reply or "Done."), nav(self.answer_back(msg_id, f"{action}:{target}")))
                         if isinstance(reply, tuple) and action in SCREENS:
                             buttons = with_nav(buttons, self.back_for(msg_id, f"{action}:{target}"))
-                        self._short_answered(sending, text, buttons)
+                        if "action" in sending:
+                            self._post_answered(sending, reply, text, buttons)
+                        else:
+                            self._short_answered(sending, text, buttons)
                     elif isinstance(reply, tuple):
                         text, buttons = reply
                         from .telegram_ui import SCREENS, with_nav
@@ -6129,6 +6271,11 @@ class TelegramApprovalBot:
                     if _ITEM_ACTION.get() is not None:   # an item's action: the item stays open and says why
                         log.warning('The item action %s failed: %s', action, _MASKER.mask(str(e)))
                         self._item_outcome(False, f'it failed: {failure_words(e)[:150]}')
+                        if sending and "action" in sending:   # rc102: its working card does not stand for ever
+                            from .telegram_ui import nav
+                            self.update_navigation_target(
+                                sending["panel"], f"⚠️ It did not work: {html.escape(failure_words(e)[:300])}",
+                                nav(self.answer_back(msg_id, f"{action}:{target}")))
                         return
                     self._answer_callback(cq['id'], 'Failed')
                     if action in PANEL_ACTIONS:
@@ -6154,7 +6301,11 @@ class TelegramApprovalBot:
                                 f'⚠️ {html.escape(what)} did not work: {html.escape(failure_words(e)[:300])}')
                         if sending:
                             from .telegram_ui import nav
-                            self._short_answered(sending, text, nav(self.answer_back(msg_id, f"{action}:{target}")))
+                            back = nav(self.answer_back(msg_id, f"{action}:{target}"))
+                            if "action" in sending:
+                                self._post_answered(sending, text, text, back)
+                            else:
+                                self._short_answered(sending, text, back)
                         elif clean_chat() and msg_id and self._is_dashboard(msg_id):
                             # rc86 A10: an action refused on a screen answers on that screen, as its answer would
                             # (rc84 item 4), with a way on: it was left as it stood, and an Info item "That did not
@@ -6210,6 +6361,7 @@ class TelegramApprovalBot:
                 panel = self.notify('Preparing image upload…', record_alert=False, group="studio")
             self._audit_typed(msg, text, kind='command')   # rc86 A4: as every other command is written
             from .image_upload import TopicSwitch
+            self._end_typed_wait()   # the upload asks now
             try:
                 state = wizard.begin(chat, user, ref, panel)
                 self.show_upload(state)
@@ -6219,7 +6371,8 @@ class TelegramApprovalBot:
                 said = self._given_back(html.escape(str(exc)))
                 self._shown_or_on_the_card(self.show_navigation_panel(panel, said, [[DONE_BUTTON]]), said)
             return
-        if state and (image or (text and (not text.startswith('/')) and (not msg.get('reply_to_message')))):
+        if self._upload_takes(state, msg) and (
+                image or (text and (not text.startswith('/')) and (not msg.get('reply_to_message')))):
             if image and state['stage'] == 'file':
                 state['_navigation_revision'] = self._panel_revisions.get(self._current_panel(state['message_id']), 0)
                 self.jobs.submit(self._background(), 'Receiving image',
@@ -6757,6 +6910,8 @@ class TelegramApprovalBot:
         if not self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
             return
         said = str(msg.get("text") or msg.get("caption") or "").strip()
+        if hint and not stale and self._fb_text_asked_again(msg):
+            return
         if str(msg.get("text") or "").strip().startswith("/"):
             self._delete_soon(msg["message_id"])
         elif msg.get("text") or (msg.get("caption") and hint):

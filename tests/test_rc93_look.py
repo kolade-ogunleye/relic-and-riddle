@@ -1021,6 +1021,7 @@ def test_a_double_tap_on_move_to_the_front_starts_nothing(still):
     """The review's own case: the second tap landed on "Make ... now" of another topic."""
     other = topic_ref(still.db.list_all_topics()[4]["id"])
     for page in ("qrefresh:", f"v2.topic:{other}", f"v2.front:{other}"):
+        still.rest()  # rc102: Move to the front decides, so it waits too
         still.tap(page, still.home())
     make = next(d for d in codes(still.chat.rows(still.home())) if d.startswith("qrender"))
     assert still.tap(make, still.home()) == telegram_ui.JUST_MOVED

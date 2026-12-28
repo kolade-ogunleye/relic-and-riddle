@@ -178,7 +178,8 @@ def stopped(db: Any, now: datetime | None = None) -> dict[str, str] | None:
             "SELECT run_id FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND updated_at >= ? AND "
             "status IN ('failed', 'timed_out') ORDER BY updated_at DESC, rowid DESC LIMIT 30",
             (since.astimezone(UTC).isoformat() if since else "",))]
-    failures = [(str(run.get("updated_at")), recovery.cause_of(db, run), run) for i in ids if (run := db.get_run(i))]
+    failures = [(str(run.get("updated_at")), recovery.cause_of(db, run), run) for i in ids
+                if (run := db.get_run(i)) and not recovery.yours_to_send(db, run)]   # its video passed the checks
     failures += [(at, recovery.CRASH, {}) for at in died(db) if since is None or (
         when := recovery._at(at)) and when >= since]
     ours = sorted((f for f in failures if f[1] in (recovery.SCRIPT, recovery.CRASH)), key=lambda f: f[0], reverse=True)

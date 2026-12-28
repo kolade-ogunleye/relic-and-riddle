@@ -260,7 +260,7 @@ def page(
     undo: dict[str, str] | None = None,
 ) -> tuple[str, list[list[dict[str, str]]]]:
     """The queue. `busy`: the topic being made or started; `said`: what a tap just did, above the list."""
-    from .control import batch_remaining, end_expired_batch, offer_button, pager, render_offer
+    from .control import batch_remaining, batch_waits, end_expired_batch, offer_button, pager, render_offer
     from .telegram_images import topic_ref
 
     serial, queued, states, holds = _screen(db, assets_dir)
@@ -282,6 +282,8 @@ def page(
         end_expired_batch(db)
         if left := batch_remaining(db):
             lines.append(f"{left} more start{'s' if left == 1 else ''} after it, each after your decision")
+    if held := batch_waits(db):   # rc102
+        lines += ["", held]
     lines += [""] if shown else []
     waiting = waits(db, queued, states, holds, assets_dir)
     for t in shown:
@@ -293,6 +295,8 @@ def page(
     # Make stands under the numbers, never where a tap on this page's first row (Put it back) or on another page's
     # button was: the second half of a double tap started a run
     buttons: list[list[dict[str, str]]] = [[undo]] if undo else []
+    if held:
+        buttons.append([{"text": "▶️ Resume", "callback_data": "cresume:"}])
     if busy:
         buttons.append([{"text": "⏳ Show the progress", "callback_data": "cprog:"}])
     numbers = [

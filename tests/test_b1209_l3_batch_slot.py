@@ -589,4 +589,4 @@ def test_r3_a_wait_that_fails_while_acting_is_still_said(db, tmp_path, monkeypat
         d.jobs.clear()
         d.run(manual=True)
         said = d.said
-    assert any("Couldn't resume the review" in s and html.escape(str(error)) in s for s in said)
+    assert any(html.escape(str(error)) in s for s in said)   # rc102: in the words of where the run stands now

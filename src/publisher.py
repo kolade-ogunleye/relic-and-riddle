@@ -2622,9 +2622,11 @@ class MetaPublisher:
                                         first_comment=first_comment,
                                         **({"ai_generated": True} if flagged.get(key) else {}))
             except PublishFailed as e:
-                self.db.record_publication(topic_id, run_id, channel, "failed", {"error": str(e), "part": i})
+                self.db.record_publication(topic_id, run_id, channel, "failed",
+                                           {"error": str(e), "part": i, "platforms": batch_platforms})
                 status = "unknown" if done else "failed"  # an earlier request already went out
-                return {"status": status, "error": str(e), "posted_parts": len(done)}
+                return {"status": status, "error": str(e), "posted_parts": len(done),
+                        **({"failed": {p: str(e) for p in batch_platforms}} if done else {})}   # rc102: Retry's
             except PublishUnknown as e:
                 failed, ok = getattr(e, "failed", {}) or {}, getattr(e, "ok", {}) or {}
                 self.db.record_publication(topic_id, run_id, channel, "unknown",

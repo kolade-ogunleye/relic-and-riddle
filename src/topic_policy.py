@@ -245,6 +245,9 @@ def _sensitive(editorial_json: str | None) -> bool:
     return bool(json.loads(editorial_json or "{}").get("sensitivity"))
 
 
+_OPEN_RETRY = "p.channel = 'reel-retry' AND p.status = 'unknown'"
+
+
 def _said(row: Any) -> dict[str, Any]:
     try:
         said = json.loads(row["response_payload_json"] or "{}")
@@ -265,7 +268,7 @@ def _posted_on(conn: Any, run_id: str) -> list[str]:
     an earlier upload has that upload's date, from the attempt's own receipt: the same request when it names one, else
     the uncertain attempts of the same surface (rc100: confirming an old sensitive upload today refused tomorrow's
     sensitive Reel). Its own day counts where no such receipt is found, a named request with none included, and beside
-    the attempt's where that attempt had failed and a person says it is up: they may have posted it by hand since."""
+    the attempt's where you say a Short is on YouTube: you may have posted it by hand since."""
     rows = [(row, _said(row)) for row in conn.execute(
         "SELECT id, channel, status, response_payload_json, created_at FROM publications WHERE run_id = ? ORDER BY id",
         (run_id,)).fetchall() if row["channel"] not in UPKEEP_CHANNELS]
@@ -282,7 +285,7 @@ def _posted_on(conn: Any, run_id: str) -> list[str]:
                       ":" not in r["channel"] and r["channel"] != "youtube-shorts")]
         named = said.get("request_id")
         known = [r for r, s in tried if (s.get("request_id") == named if named else r["status"] == "unknown")]
-        by_hand = said.get("confirmed_by") in ("operator", "human") and any(r["status"] == "failed" for r in known)
+        by_hand = short and said.get("confirmed_by") == "operator"
         dates += ([str(said["attempted_at"])] if said.get("attempted_at") else
                   [r["created_at"] for r in known] + ([row["created_at"]] if by_hand or not known else []))
     return dates
@@ -300,11 +303,16 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
     for other in conn.execute(
             "SELECT r.run_id, r.status, r.updated_at, t.editorial_json FROM runs r JOIN topics t ON t.id = r.topic_id "
             "WHERE r.run_id <> ? AND r.topic_id <> ? AND (r.status IN ('published', 'publishing', 'publish_unknown') "
+            f"OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id = r.run_id AND {_OPEN_RETRY}) "
             "OR EXISTS (SELECT 1 FROM publications p WHERE p.run_id = r.run_id AND p.status = 'published'))",
             (run_id, topic_id)).fetchall():
         if not _sensitive(other[3]):
             continue
         if other[1] in ("publishing", "publish_unknown"):
+            return UNCONFIRMED
+        # rc100: a retry of a Reel that had failed was sent and nobody knows whether it is out
+        if other[1] != "published" and conn.execute(
+                f"SELECT 1 FROM publications p WHERE p.run_id = ? AND {_OPEN_RETRY}", (other[0],)).fetchone():
             return UNCONFIRMED
         # Every surface the audience saw it on: the Reel and its carousel each record a publication
         # (an uncertain one counts on the day it was tried); a run with none yet counts on its last update.

@@ -16,12 +16,12 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
-from typing import Any, Callable, ClassVar, Dict, Iterator, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal
@@ -172,6 +172,11 @@ def add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> 
             raise
 
 
+# The rows of llm_usage that CLAUDE_MONTHLY_BUDGET_USD is for: every other provider that costs money has its own cap
+CLAUDE_CAP_ROWS = ("COALESCE(task, '') NOT LIKE 'openai-fallback:%' AND COALESCE(task, '') NOT LIKE 'paid-fallback:%' "
+                   "AND model NOT LIKE 'gemini%'")
+
+
 class PipelineDatabase:
     def __init__(self, db_path: Path = DB_PATH, topic_bank_file: Optional[Path] = None):
         self.db_path = db_path
@@ -278,6 +283,11 @@ class PipelineDatabase:
             self._add_column(conn, "media_usage", "run_id", "TEXT")
             self._add_column(conn, "media_usage", "stage", "TEXT")
             self._add_column(conn, "media_usage", "units", "INTEGER")
+            # Whose bill a cost is on, "production/gemini-paid" (src/cost_ledger.py); older rows stay as they are
+            self._add_column(conn, "llm_usage", "account", "TEXT")
+            self._add_column(conn, "media_usage", "account", "TEXT")
+            from .cost_ledger import mark_start
+            mark_start(conn)
             # Reel, carousel and other posts waiting for their slot (due_at in UTC; NULL = next carousel slot).
             conn.execute("""
             CREATE TABLE IF NOT EXISTS scheduled_posts (
@@ -1702,7 +1712,17 @@ class PipelineDatabase:
         task: str | None = None,
         run_id: str | None = None,
         stage: str | None = None,
+        account: str | None = None,
     ):
+        self.record_llm_usages([(model, input_tokens, output_tokens, web_searches, cost_usd)], task=task,
+                               run_id=run_id, stage=stage, account=account)
+
+    def record_llm_usages(self, rows: list[tuple[str, int, int, int, float]], *, task: str | None = None,
+                          run_id: str | None = None, stage: str | None = None, account: str | None = None,
+                          ends: str = "") -> None:
+        """The rows of one call, (model, input tokens, output tokens, web searches, cost) each, all of them or none.
+        `ends`: the setting that held their cost (cost_ledger.hold), which goes in the same moment."""
+        from . import cost_ledger
         from .llm import current_task as current_llm_task
         from .run_cost import current_run_id, resolve_write_stage
 
@@ -1714,16 +1734,18 @@ class PipelineDatabase:
             task_hint=current_llm_task(),
         )
         with self._conn() as conn:
-            conn.execute(
+            conn.executemany(
                 """
                 INSERT INTO llm_usage (
-                    model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage
+                    model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage,
+                    account
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (model, input_tokens, output_tokens, web_searches, cost_usd, _now(), task,
-                 resolved_run_id, resolved_stage),
-            )
+                [(*row, _now(), task, resolved_run_id, resolved_stage, account or cost_ledger.account(row[0]))
+                 for row in rows])
+            if ends:
+                conn.execute("DELETE FROM settings WHERE key = ?", (ends,))
 
     def llm_spend(self, month: str) -> float:
         """Total estimated Claude spend (USD) for a month given as 'YYYY-MM' (UTC)."""
@@ -1733,13 +1755,12 @@ class PipelineDatabase:
         return float(row["s"])
 
     def claude_cap_spend(self, month: str) -> float:
-        """llm_spend without the OpenAI tier's rows (task "openai-fallback:<class>", rc-openai): what counts against
-        CLAUDE_MONTHLY_BUDGET_USD (llm.model_chain, through main.py's llm.configure_usage). OpenAI's spend has its own
-        cap (OPENAI_MONTHLY_BUDGET_USD, src/openai_llm.month_spend); llm_spend stays the whole ledger (run_cost)."""
+        """llm_spend without the rows of OpenAI (task "openai-fallback:<class>", rc-openai) and of billed Gemini (task
+        "paid-fallback:<class>"): what counts against CLAUDE_MONTHLY_BUDGET_USD (llm.model_chain, through main.py's
+        llm.configure_usage). Each of the others has a cap of its own; llm_spend stays the whole ledger (run_cost)."""
         with self._conn() as conn:
             row = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM llm_usage "
-                               "WHERE substr(created_at, 1, 7) = ? AND COALESCE(task, '') NOT LIKE 'openai-fallback:%'",
-                               (month,)).fetchone()
+                               f"WHERE substr(created_at, 1, 7) = ? AND {CLAUDE_CAP_ROWS}", (month,)).fetchone()
         return float(row["s"])
 
     def record_media_usage(
@@ -1751,6 +1772,7 @@ class PipelineDatabase:
         stage: str | None = None,
         units: int | None = None,
     ):
+        from .cost_ledger import account
         from .run_cost import current_run_id, resolve_write_stage
 
         resolved_run_id = (run_id if run_id is not None else current_run_id()) or None
@@ -1758,9 +1780,10 @@ class PipelineDatabase:
         norm_units = int(units) if units is not None else None
         with self._conn() as conn:
             conn.execute(
-                "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (provider, item, cost_usd, _now(), resolved_run_id, resolved_stage, norm_units),
+                "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units, account) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (provider, item, cost_usd, _now(), resolved_run_id, resolved_stage, norm_units,
+                 account(provider)),
             )
 
     def media_spend(

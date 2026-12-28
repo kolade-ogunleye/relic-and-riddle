@@ -90,11 +90,27 @@ def test_the_billed_key_notice_is_said_once_per_reason(db, monkeypatch, caplog):
     assert [r.levelno for r in notices] == [logging.INFO, logging.DEBUG, logging.DEBUG]
 
 
-def test_a_failed_improvement_cycle_is_said_in_telegram():
+def test_a_failed_improvement_cycle_is_said_in_telegram(db):
+    """Once, silently, and again only after a night that ended well (rc102: it was said every night)."""
     from pathlib import Path
+
+    from src import message_table
     source = Path(main.__file__).read_text(encoding="utf-8")  # the file, whatever other tests did to main.main
     cycle = source[source.index("def _improvement_cycle"):source.index("def weekly_digest")]
-    assert "The search for fixes stopped" in cycle[cycle.index("bot.notify("):]
+    assert "rules_tested(bot, coordinator.db, e)" in cycle and "rules_tested(bot, coordinator.db, None)" in cycle
+    said = []
+    bot = type("Bot", (), {"notify": staticmethod(lambda text, **kw: said.append((text, kw)))})
+    fault = RuntimeError("prompt_patches.json <is> locked")
+    main.rules_tested(bot, db, None)
+    assert said == []
+    main.rules_tested(bot, db, fault)
+    main.rules_tested(bot, db, fault)                               # the next night
+    [(text, how)] = said
+    assert "The test of writing rules stopped" in text and "&lt;is&gt; locked" in text
+    assert how["silent"] and message_table.find(how["key"]).where == message_table.WAITS   # on the card, never a ring
+    main.rules_tested(bot, db, None)
+    main.rules_tested(bot, db, fault)
+    assert len(said) == 2
 
 
 def test_a_message_known_to_be_gone_is_not_edited_again(db, monkeypatch, caplog):

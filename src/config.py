@@ -195,6 +195,10 @@ SECOND_CHECK_MODELS = [m.strip() for m in (os.getenv("SECOND_CHECK_MODELS") or "
 # When the second check disputes a claim the first passed, this model re-checks once and its
 # verdict stands, so the strongest reviewer decides contested facts ("" = no escalation).
 SECOND_CHECK_ESCALATION_MODEL = (os.getenv("SECOND_CHECK_ESCALATION_MODEL") or "claude-fable-5-1").strip()
+# The Claude models that compare sentences with their sources (src/check_call.py), best first; the writer is left out.
+SOURCE_CHECK_MODELS = [m.strip() for m in (os.getenv("SOURCE_CHECK_MODELS")
+                                           or "claude-opus-5-5,claude-sonnet-5-5,claude-fable-5-1").split(",")
+                       if m.strip()]
 # Simple text tasks (picture search queries, music mood) where a top model adds nothing.
 LIGHT_TASK_MODELS = [m.strip() for m in (os.getenv("LIGHT_TASK_MODELS") or "claude-sonnet-5-5,claude-opus-5-5").split(",")
                      if m.strip()]
@@ -312,7 +316,7 @@ CAROUSEL_PLAN_RETRY_SECONDS = max(0.0, float(os.getenv("CAROUSEL_PLAN_RETRY_SECO
 GROQ_API_KEY = (os.getenv("GROQ_API_KEY") or "").strip()
 GROQ_MODEL = (os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b").strip()
 GROQ_LIGHT_FALLBACK = (os.getenv("GROQ_LIGHT_FALLBACK") or "false").strip().lower() in ("1", "true", "yes")
-FREE_CHECKER_MODEL = (os.getenv("FREE_CHECKER_MODEL") or "gemini-3.7-flash").strip()  # a different model checks the writer's work
+FREE_CHECKER_MODEL = (os.getenv("FREE_CHECKER_MODEL") or "gemini-3.7-flash").strip()  # another than the writer's (llm.ROUTED_TO)
 GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 # When the free Gemini quota is used up, these task classes may use the billed GEMINI_API_KEY up to a
 # monthly cap in USD (0 = never): light = photo review and sound plan; heavy = writing and fact checks.

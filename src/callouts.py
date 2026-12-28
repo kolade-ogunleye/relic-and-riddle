@@ -3108,8 +3108,9 @@ def _audit(clip: Path, photo: Path, points: list[tuple], reveal: list[float], in
         loc_served += trust(p).get("locate_served") or []
         chk_served += [m or "unknown" for m in (trust(p).get("check_served") or {}).values()]
     served = {"locate": sorted(set(loc_served)), "check": sorted(set(chk_served))}
+    from .llm import same_model
     distinct = bool(served["locate"] and served["check"] and "unknown" not in served["locate"] + served["check"]
-                    and not set(served["locate"]) & set(served["check"]))
+                    and not same_model(served["locate"], served["check"]))   # two names of one model are one
     rec = {"clip": Path(clip).name, "photo": str(photo), "photo_sha256": _photo_sha(photo),
            "format": {"width": width, "height": height}, "models": mdl, "prompt_hashes": prompt_hashes(),
            "models_served": served, "models_distinct": distinct,

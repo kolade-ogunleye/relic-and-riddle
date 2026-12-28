@@ -81,6 +81,7 @@ def test_a_list_that_cannot_be_read_keeps_the_episodes_back_and_the_dates_go_on(
                                                                                 tmp_path):
     for name, text in (("held_facts.json", "[]"), ("feed_facts.json", "{broken")):
         (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "care_words.json").write_bytes((config.DATA_DIR / "care_words.json").read_bytes())
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     day._dates(day.ENTRY)

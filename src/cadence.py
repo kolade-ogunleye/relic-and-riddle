@@ -355,6 +355,7 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime, a_day: float = A
     """Why a second episode would leave too little for the first ones of the coming days ("" when it would not), from
     what the last RECORD_DAYS days cost for each episode reviewed, everything around them included but the checking of
     ideas, which is no episode's cost (rc93). None: not known. `a_day`: the episodes a day money is kept for."""
+    from .db import CLAUDE_CAP_ROWS
     from .free_llm import PRICE_RISE
     from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
     rise = PRICE_RISE.isoformat()   # Gemini's price doubles: what it cost before counts double after
@@ -367,7 +368,7 @@ def _too_dear(db: Any, quota: Callable[[], Any], now: datetime, a_day: float = A
             ("the billed AI cap for photos and sound", config.PAID_FALLBACK_LIGHT_MONTHLY_USD, "llm_usage", paid,
              "task = 'paid-fallback:light'", ()),
             ("the Claude cap", config.CLAUDE_MONTHLY_BUDGET_USD, "llm_usage", "SUM(cost_usd)",
-             "COALESCE(task, '') NOT LIKE 'openai-fallback:%'", ()),
+             CLAUDE_CAP_ROWS, ()),
             ("the OpenAI cap", config.OPENAI_MONTHLY_BUDGET_USD, "llm_usage", "SUM(cost_usd)",
              "task LIKE 'openai-fallback:%'", ()),
             ("the AI pictures and motion cap", config.MEDIA_MONTHLY_BUDGET_USD, "media_usage", "SUM(cost_usd)", media,

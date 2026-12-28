@@ -26,7 +26,7 @@ import json
 import logging
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -39,6 +39,7 @@ from . import graphics as g
 from .brand_system import role_sizes, tok
 from .config import VIDEO_FPS
 from .moving_text import Mask, Move, lay, mix
+from .safe_zones import caption_band_top
 from .typography import TextPlate, cap_height, fit_text, get_font, plan_text
 
 log = logging.getLogger(__name__)
@@ -53,6 +54,11 @@ DRIFT_RATE = 0.035      # of the view a second: a push the eye can see, to the l
 BASE_PER_PX = 1.18      # base px per frame px at rest (the push samples past 1:1)
 PIN_K = 1.3             # the pin against the locator's
 PIN_DROP = (40, 0.18, 0.6)      # px over the site it starts, s it falls, and its size then: it is never over other land
+LANDING_RING = (0.9, 40, 230, 8.0, 1.0)         # s; px across from, to; its line; how strong: as the pin touches down
+CALM_RING = (1.4, 40, 170, 5.0, 0.7)            # and the softer one that follows while the map stands,
+RING_EVERY_S = 1.6      # one each so many seconds, none the beat would cut off
+RING_CASE = 3.0         # px of INK each side of the landing ring's line: what shows it on the gold land
+RING_AIR = 10           # px a ring's edge keeps from words on the open sea and from the captions
 STACKED = 2             # sizes tried of a name of several words set on two rows, where it is narrower beside a coast
 WORDS_DROP = 14         # px the words come down as they land with the pin
 HOME_LIT = 0.50         # the lit country's fill, this far from the map's own tone to the brand's gold
@@ -654,10 +660,53 @@ def dropped(t: float, clock: beat_cues.MapClock) -> Any:
     high, fall_s, small = PIN_DROP
     left = (clock.pin - t) / fall_s
     if left <= 0:
-        return g.pin_motion(t, clock.pin - g.PIN_FALL_S)
+        return replace(g.pin_motion(t, clock.pin - g.PIN_FALL_S), ripple_d=0.0, ripple_a=0.0)       # its ring: rung()
     u = max(0.0, 1 - left)
     size = small + (1 - small) * u
     return g.PinPose(-high * (1 - u * u), size, size, 0.4 + 0.6 * u, 0.0, 0.0, left <= 1, min(1.0, 2 * u))
+
+
+def rung(t: float, clock: beat_cues.MapClock, last_s: float) -> tuple[float, float, float] | None:
+    """The ring that runs out from the site at `t`: (px across, its line's width, its opacity) or None. One clear ring
+    as the pin touches down, then a calm one each RING_EVERY_S while the map stands; each runs its whole way before the
+    last frame or is not begun."""
+    k = math.floor((t - clock.pin) / RING_EVERY_S)
+    if k < 0:
+        return None
+    dur, from_d, to_d, wide, strong = CALM_RING if k else LANDING_RING
+    began = clock.pin + k * RING_EVERY_S
+    v = (t - began) / dur
+    if v >= 1 or began + dur > last_s:
+        return None
+    return from_d + (to_d - from_d) * g._ease(v), wide, strong * (1 - v ** 3) * min(1.0, v / 0.12 if k else 1.0)
+
+
+def ring_room(title: Title, pin: tuple[float, float], on_plate: bool, width: int, height: int, k: float) -> float:
+    """How far (px) a ring may run from the pin's point: short of the words where they stand free on the sea (the plate
+    lies over it), and of the captions."""
+    x0, y0, x1, y1 = title.box
+    words = math.hypot(max(x0 - pin[0], 0.0, pin[0] - x1), max(y0 - pin[1], 0.0, pin[1] - y1))
+    return min(math.inf if on_plate else words, float(caption_band_top(width, height)) - pin[1]) - RING_AIR * k
+
+
+def draw_ring(im: Image.Image, at: tuple[float, float], k: float, ring: tuple[float, float, float], room: float
+              ) -> Image.Image:
+    """The ring in the brand's gold, cased in INK (gold alone is lost on the lit country), its run held to `room`."""
+    across, wide, alpha = ring
+    from_d, most = LANDING_RING[1], LANDING_RING[2] if wide == LANDING_RING[3] else CALM_RING[2]
+    held = min(1.0, max(0.0, 2 * room / k - from_d) / (most - from_d))
+    r = (from_d + (across - from_d) * held) * k / 2 - (wide + RING_CASE) * k * (held < 1)
+    if held < 0.25:
+        return im
+
+    def paint(d: Any, to: Any, ss: float) -> None:
+        (cx, cy), w, case = to(*at), wide * k * ss, RING_CASE * wide / LANDING_RING[3] * k * ss
+        for grown, tone, a in ((case, brand.INK, alpha), (0.0, brand.GOLD_LIGHT, alpha)):
+            out = r * ss + w / 2 + grown
+            d.ellipse([cx - out, cy - out, cx + out, cy + out], outline=(*tone, round(255 * a)),
+                      width=max(1, round(w + 2 * grown)))
+    reach = r + (wide + RING_CASE) * k + 3
+    return cast(Image.Image, g._ss_composite(im, (at[0] - reach, at[1] - reach, at[0] + reach, at[1] + reach), paint))
 
 
 def marked(t: float, clock: beat_cues.MapClock) -> tuple[float, tuple[float, float]]:
@@ -1004,6 +1053,8 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     def share(t: float, span: tuple[float, float]) -> float:
         return float(g._ease((t - span[0] + 1 / VIDEO_FPS) / (span[1] - span[0])))      # begun on its first frame
 
+    room = ring_room(title, pin, on_plate, width, height, k)
+
     def draw(i: int) -> Image.Image:
         t = i / VIDEO_FPS
         scale, site = camera(t, clock, wider), flown(t, clock, pin, width, height)
@@ -1019,6 +1070,9 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         before = camera(max(0, i - 1) / VIDEO_FPS, clock, wider)
         after = camera((i + 1) / VIDEO_FPS, clock, wider)
         im = g.shuttered(Image.fromarray(frame), after / before, site, STREAK_PX)
+        ring_now = rung(t, clock, last_s) if region is None and not whole else None
+        if ring_now:                # on the ground: under every name, the pin and the plate
+            im = draw_ring(im, site, k, ring_now, room)
         beside_in = share(t, clock.around) if t > clock.around[0] else 0.0
         for sea in waters if beside_in else ():
             sea.draw(im, scale, beside_in)

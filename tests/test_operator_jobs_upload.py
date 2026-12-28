@@ -119,11 +119,13 @@ def test_run_cancel_rejects_upload_and_acknowledges_at_boundary(db, monkeypatch)
 
 
 def test_public_menu_unifies_media_and_keeps_clear():
-    from src.telegram_commands import menu
+    from src.telegram_commands import menu, public
     names = [c["command"] for c in menu()]
     assert len(names) == len(set(names))
-    assert {"clear", "photos", "music", "jobs"} <= set(names)   # /images is an alias since 2026-10-25
-    assert "fetchimages" not in names and "image" not in names
+    assert {"clear", "photos", "jobs"} <= set(names)
+    # rc102: pictures are the menu's one entry for media; music and footage are typed, or opened by a button
+    assert not {"music", "footage", "covers", "images", "image", "fetchimages"} & set(names)
+    assert {"music", "footage"} <= public() and not {"images", "image", "fetchimages"} & public()
 
 
 def test_cancelled_progress_receipt_does_not_report_failure(db, monkeypatch):

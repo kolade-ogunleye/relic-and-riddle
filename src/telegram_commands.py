@@ -48,6 +48,9 @@ GROUPS = {
         ("claude", "Claude first or Gemini: turn on or off, spending limits · off · [off acts at once; turning on is a "
                    "button and asks first. The limits have buttons too. Typed, each acts at once: cap N, dollars a "
                    "billing cycle; brake N, dollars a day; day N, the day the cycle starts]"),
+        ("sources", "Compares an episode's sentences with their sources; it warns · on · off · [Both act at once. "
+                    "What may say more than its source stands on the review; no text changes. At most $1 a video. "
+                    "Button: Status, Sources]"),
     ],
     "Trouble": [
         ("alerts", "Every message of the last 90 days · clear · [clear empties the news on the pinned card; Undo for "
@@ -79,7 +82,8 @@ GROUPS = {
     ],
 }
 FIRST_LINE = {TYPED_ONLY: "These are not in the menu. Type them, or use the button named."}
-DEVELOPMENT_FORMS = {"claude": ("compare", "compare result")}   # they refuse anywhere else (src/claude_compare.py)
+# They refuse anywhere else
+DEVELOPMENT_FORMS = {"claude": ("compare", "compare result"), "sources": ("check dev opus",)}
 
 # Telegram's own first command (sent when the chat is opened) is the Dashboard. The others are the names the pages
 # carry (2026-12-26: /posting was unknown although the page is called Posting): a test types each page's own name.
@@ -104,10 +108,12 @@ RENDER_VERBS = ("fresh", "reuse")
 REVIEW_VERBS = {"history": "history"}
 MUSIC_VERBS = ("find", "library")
 CLAUDE_VERBS = ("cap", "brake", "day", "off")
+SOURCES_VERBS = ("on", "off")
 # Every word a command takes, those the handler reads itself included ("N": a number)
 WORDS = {
     "queue": (*QUEUE_VERBS, "N", "all", "full"), "footage": ("N", *FILM_VERBS), "render": ("N", *RENDER_VERBS),
     "reviews": ("N", *REVIEW_VERBS), "posts": ("N", *POSTS_VERBS, *POSTS_PAGES), "claude": (*CLAUDE_VERBS, "compare"),
+    "sources": (*SOURCES_VERBS, "check"),
     "photos": ("N", *PHOTO_VERBS), "ideas": tuple(IDEA_VERBS), "music": (*MUSIC_VERBS, "review", "N"),
     "analytics": ("ig", "fb", "yt", "ytlong", "carousels", "videos", "chart", "run", "N"),
     "alerts": ("clear", "restore"), "activity": ("N", "agent"), "clear": ("N", "all"), "produce": ("N",),
@@ -123,6 +129,7 @@ SILENT = {
     ("analytics", "run"): "the number on videos does it", ("alerts", "restore"): "a button's own form",
     ("clear", "N"): "how far back to look: 500 messages do", ("clear", "all"): "how far back to look",
     ("progress", "N"): "a card's own form", ("claude", "compare"): "in Help on the test bot, the only one it runs on",
+    ("sources", "check"): "in Help on the test bot, the only one it runs on",
     ("review", ""): "a slip of the finger for /reviews",
 }
 
@@ -204,6 +211,8 @@ def normalise_command(command, args):
             return FILM_VERBS[action], " ".join([words[0]] + words[2:])
         if len(words) == 1:
             return "filmlist", words[0]
+    elif command == "sources":   # /sources · /sources on · /sources check dev opus
+        return ("v2.srcset" if first in SOURCES_VERBS else "v2.sources"), args
     elif command == "render":
         if first in RENDER_VERBS:
             return "runopt", args

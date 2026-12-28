@@ -799,6 +799,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.slidedeck": "See the corrected slides", "v2.slideuse": "Use the corrected slides",
                "v2.slidekeep": "Keep the old slides",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
+               "v2.sources": "Source check", "v2.srcset": "Source check", "v2.srccheck": "Check a list's sources",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
                "v2.noflash": "I looked: no flashing",
@@ -904,6 +905,9 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     lines.append(f"AI motion this month: ${media:.2f} of ${MEDIA_MONTHLY_BUDGET_USD:.2f}")
     # Illustrations share the media cap with motion (QF-46): their own line, so the bill is legible.
     lines.append(f"AI images this month: ${images:.2f} (same ${MEDIA_MONTHLY_BUDGET_USD:.2f} media cap)")
+    from .cost_ledger import since_line
+    if since := since_line(db):
+        lines.append(since)
     return lines
 
 
@@ -4927,6 +4931,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = cadence.screen(db)
             if before and not cadence.two(db):
                 text += "\n\nBooked Reels keep their times." + cadence.moved(db)
+            return text, buttons + [[HOME]]
+        if command == "v2.srccheck" or (command == "v2.sources" and args.lower().startswith("check")):   # rc102
+            from . import source_eval   # the check measured on a list (development only)
+            said = source_eval.answer(db, command, args, (run_actions or {}).get("v2.srccheck"))
+            return said and (said[0], said[1] + [[HOME]])
+        if command in ("v2.sources", "v2.srcset"):   # rc102: the source check's page and switch
+            from .source_warn import answer as source_answer
+            text, buttons = source_answer(db, args)
             return text, buttons + [[HOME]]
         if command in ("v2.feed", "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan"):   # rc100: Facebook posts
             from .feed_switch import answer as feed_answer

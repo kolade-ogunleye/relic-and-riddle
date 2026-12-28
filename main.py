@@ -1064,6 +1064,27 @@ class PipelineCoordinator:
         except Exception as e:
             log.debug("Progress note not shown: %s", e)
 
+    def _compare_with_sources(self, run_id: str, title: str, payload: dict[str, Any], run_dir: Path) -> None:
+        """The episode's sentences against their sources, for the review card (src/source_warn.py; off until switched
+        on). While the run is still being made: a crash here is an interrupted run, resumed as after any other step.
+        It never costs the run its finished video: it ends well before the supervisor would stop the worker."""
+        from src import source_warn
+        if not source_warn.on(self.db):
+            return
+        room = ((config.RUN_DEADLINE_MINUTES + config.RUN_DEADLINE_GRACE_MINUTES) * 60
+                - (worker_deadline.production_seconds(run_id) or 0) - 300)
+        if room < 60:
+            log.warning("The sentences are not compared with their sources: the run's time is nearly over.")
+            return
+
+        def cancelled() -> bool:
+            try:
+                return bool(self.db.get_setting("cancel_run:" + run_id))
+            except sqlite3.Error:
+                return False
+        self._progress_note(run_id, title, 5, "comparing its sentences with their sources")
+        source_warn.look(self.db, payload, run_id, run_dir, stop=cancelled, seconds=room)
+
     def _hold_for_voice(self, run_id: str, tid: str, title: str, error: Exception, card: Any = None,
                         set_topic_aside: bool = True) -> dict[str, Any]:
         """A real run with no commercially licensed voice (QF-127: ElevenLabs on a paid plan, or Azure Speech on a
@@ -2145,6 +2166,7 @@ class PipelineCoordinator:
         thumb_916, thumb_1x1 = covers or (None, None)
         payload["thumbnail_youtube"] = str(thumb_yt) if thumb_yt else ""
         (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        self._compare_with_sources(run_id, topic.get("title", tid), payload, run_dir)
 
         self.db.update_run(
             run_id,
@@ -7044,6 +7066,7 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "producing", script_payload=payload)
             (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
                                                           encoding="utf-8")
+        self._compare_with_sources(run_id, topic.get("title", tid), payload, run_dir)
         # Production ends, then the last stage boundary: from the flip request_run_cancel refuses (the run is no longer
         # being made), so a cancel asked before it is honoured here and none is left to cancel the approved run at its
         # upload (_publish_run_locked); the deadline no longer applies (_stop_at_deadline acts only on a run being
@@ -10146,6 +10169,28 @@ def end_suggestions(db) -> None:
         log.warning("The old suggestions were not closed: %s", e)
 
 
+RULES_TEST_FAILED = "rules-test-failed"   # setting: since when the test of writing rules fails; "" once one ends well
+
+
+def rules_tested(bot, db, error: Exception | None) -> None:
+    """How the night's test of new writing rules ended. The first failure is said once, silently (2026-10-24: it failed
+    every night for days as a log line only); the nights after it only in the log, until one has ended well."""
+    failed = bool(db.get_setting(RULES_TEST_FAILED))
+    if error is None:
+        if failed:
+            db.set_setting(RULES_TEST_FAILED, "")
+        return
+    log.warning("The test of new writing rules failed: %s", error)
+    if failed:
+        return
+    from src.control import short_reason
+    bot.notify("🧭 <b>The test of writing rules stopped</b>\n\nVideos and posts go on as before. It tries "
+               "again each night; this is said once.\n"
+               f"<blockquote expandable>{html.escape(short_reason(str(error), 600))}</blockquote>", silent=True,
+               group="info", key="improvement-cycle")
+    db.set_setting(RULES_TEST_FAILED, datetime.now(UTC).isoformat())
+
+
 def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
     """A writing rule that won its test, for the operator's yes or no. The clean chat makes them one item (design
     §6.1.3: the 29 Oct three-card complaint); otherwise each is its own card with its buttons."""
@@ -11111,6 +11156,15 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     except (TypeError, ValueError):
         lease = {}
     return (lease.get("review") or None) if isinstance(lease, dict) else None
+
+
+def _source_checks(db, bot) -> Callable[[Any], None]:
+    """/sources check, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
+    def start(asked: Any) -> None:
+        from src import source_eval
+        bot.start_operator_job("Checking sources", lambda: source_eval.job(db, asked), resource=source_eval.RESOURCE,
+                               late=True, subject=f"{asked.name}, at most ${asked.limit:.2f}")
+    return start
 
 
 # What holds the run slot while the booked posts are rehearsed (src/rehearsal.py): no video is being made
@@ -12826,6 +12880,7 @@ def main(argv=None) -> int:
             run_actions={"pubok": coordinator.confirm_posted,
                          "pubno": coordinator.confirm_not_posted,
                          "resend": resend_for_review,
+                         "v2.srccheck": _source_checks(db, bot),
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
                          "v2.claudecmp": _script_comparison(coordinator, bot),
@@ -13778,8 +13833,9 @@ def main(argv=None) -> int:
                     for p in improve.update_gates(coordinator.db, rows):
                         if p["status"] == "ready":
                             proposal_notice(bot, coordinator.db, p)
-            except Exception as e:  # nothing of yours waits for it; the next night tries again
-                log.exception("The test of new writing rules failed: %s", e)
+                rules_tested(bot, coordinator.db, None)
+            except Exception as e:  # noqa: BLE001 - the next night tries again
+                rules_tested(bot, coordinator.db, e)
 
         def weekly_digest():
             from src import improve

@@ -24,6 +24,7 @@ import main as main_module
 from src import config, control, fact_evidence, free_llm, gemini, groq, llm, openai_llm, operator_jobs
 from src import db as db_module
 from src.operator_jobs import Refusal, final_refusal, refusal_of
+from src.second_check import StillMissing
 from src.telegram_bot import refusal_screen
 from tests.test_qf110_posting_survives_updates import _approved_run, _code_update, _mock_checkers
 from tests.test_rc86_a20_typed_wait_ends import _rig
@@ -93,6 +94,7 @@ def _all_subclasses(cls):
 
 
 def test_every_refusal_class_decides_whether_it_is_temporary():
+    assert issubclass(StillMissing, Refusal)   # its module loads late: without it the class was not counted
     found = {f"{c.__module__}.{c.__qualname__}": c for c in [Refusal, *_all_subclasses(Refusal)]
              if c.__module__.startswith("src.")}
     assert set(found) == set(DECIDED), "a Refusal class was added or removed: decide its `temporary` here"

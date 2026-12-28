@@ -399,7 +399,7 @@ def prover(world):
     w.monkeypatch.setattr(fact_sheet, "research_hold", lambda: None)
     w.verdicts = []
 
-    def second(_record, sheet, _news):
+    def second(_record, sheet, _news, _writers=()):
         w.paid.append("check")
         change = w.verdicts.pop(0) if w.verdicts else {}
         good = {"in_source": True, "too_certain": False, "correction": ""}
@@ -558,15 +558,13 @@ def _silent(**change):
 
 
 def test_the_second_check_never_runs_on_the_model_that_writes(monkeypatch):
+    """While another one can be asked; where none can: tests/test_rc102_ledger_review.py."""
     monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
-    monkeypatch.setattr(config, "FREE_WRITER_MODEL", "a")
-    monkeypatch.setattr(config, "GEMINI_MODEL", "b")
     for same in ("a", "b", ""):
         monkeypatch.setattr(config, "FREE_CHECKER_MODEL", same)
-        with pytest.raises(pool.NoSecondModel):
-            pool.second_model()
+        assert pool.second_models(["a", "b"]) == []
     monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "c")
-    assert pool.second_model() == "c"
+    assert pool.second_models(["a", "b"]) == [("gemini", ["c"])]
 
 
 def test_the_second_check_reads_the_quotes_and_searches_with_its_own_model(world, monkeypatch):
@@ -1021,9 +1019,11 @@ def test_over_the_claude_budget_the_check_waits_since_one_model_answers_every_ca
     monkeypatch.setattr(llm, "CLAUDE_BUDGET_MODEL", "claude-haiku-5-5")
     monkeypatch.setattr(llm, "_month_spend", lambda m: 6.0)
     with pytest.raises(pool.NoSecondModel):
-        pool.second_model()
+        pool._ask_second({}, {}, None, ["claude-haiku-5-5"])
     monkeypatch.setattr(llm, "_month_spend", lambda m: 1.0)
-    assert pool.second_model() not in (config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS)
+    wrote = [config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]
+    (who, models), = pool.second_models(wrote)
+    assert who == "claude" and models and not set(models) & set(wrote)
 
 
 def test_the_models_that_answer_a_search_are_known_to_the_ideas_alone():
@@ -1344,7 +1344,7 @@ def test_a_question_barer_than_its_corrected_fact_is_hedged_and_the_gate_takes_i
     said = "The Amber Kettle was made by about 40 smiths."
     second = pool._ask_second
 
-    def ask(record, sheet, news):
+    def ask(record, sheet, news, _writers=()):
         if record["title"] == "Amber Kettle" and not any(f["statement"] == said for f in sheet["facts"]):
             for f in sheet["facts"]:
                 if f["id"] == "F0":

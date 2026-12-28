@@ -1684,6 +1684,9 @@ DRAWN_FIGURE_PATHS = (
     ("reader", "src.multi_format:standalone_subject", "reader", "a subject word for the alt text"),
     ("reader", "src.end_card:end_card_record", "reader", "the composition record"),
     ("reader", "src.carousel_lazy:plan", "reader", "decides whether to draw; the generator gates"),
+    ("reader", "src.carousel_lazy:words_as_kept", "reader", "asks whether there are slides and writes their edited "
+     "words' digest into the plan; edited and corrected words are drawn by the same generator, whose deck gate reads "
+     "them"),
     ("reader", "src.script_engine:without_blocked_sentences", "reader", "copy editing before any render"),
     ("reader", "src.script_engine:normalize_copy", "reader", "copy editing before any render"),
     ("reader", "src.script_engine:ScriptEngine.shorten_slides", "reader", "copy editing before any render"),

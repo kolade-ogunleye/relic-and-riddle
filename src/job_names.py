@@ -21,13 +21,15 @@ KINDS = {
     "fbtextset": POST,
     "claude-compare": GIVEN,   # the topics compared (rc102)
     "mkeep": TRACK, "mdel": TRACK, "mnext": TRACK,
+    "source-check": GIVEN,   # the list that is checked (rc102)
     "add": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,
     # its starter knows: the idea's name or the field, the topic of a picture you send
     "topic-research": GIVEN, "guided-image": GIVEN, "telegram-upload": GIVEN,
     "caccounts": NOBODY, "accounts": NOBODY, "cstat": NOBODY, "status": NOBODY, "v2.figures": NOBODY, "cmusic": NOBODY,
     "music": NOBODY, "mreview": NOBODY, "mlibrary": NOBODY,
 }
-KEEPS = {"v2.slideset": "the carousel stays held, and its page on Posting shows which words are saved",
+KEEPS = {"source-check": "the groups that were finished are kept",
+         "v2.slideset": "the carousel stays held, and its page on Posting shows which words are saved",
          "claude-compare": "the scripts that were finished are kept",
          "fetchimages": "what was found is kept"}   # what a cancelled job leaves; the others leave nothing
 WORDS_SHOWN = 60

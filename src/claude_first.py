@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import config
-from .llm import LLMError
+from .llm import LLMError, same_model
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +79,7 @@ class Route:
     claude: bool = True
     pictures: bool = False            # Claude may take it with pictures in the prompt
     to_the_end: bool | None = None    # keeps Claude past RESERVE_AT; None: heavy tasks do, light ones do not
+    thinking: int | None = None       # tokens for thinking beside the visible answer; None: LIGHT or HEAVY_THINKING
     light: bool | None = None         # LIGHT_TASK_MODELS rather than CLAUDE_MODEL; None: as the caller's task class
     why: str = ""
 
@@ -92,8 +93,13 @@ ROUTES: dict[str, Route] = {
     # which photo goes with which sentence: it picks numbers, no limit is measured on it, and every pick is looked at
     # again by picture_check
     "scene_plan": Route(pictures=True, light=True),
+    # sentences against their sources before a review (src/source_warn.py): a warning, so the last of the cap is not
+    # its; with the visible answer 12,000 tokens in all, as it was measured, so that its own limit can hold each request
+    "own_quotes": Route(to_the_end=False, thinking=7_000),
     # who may give the second fact check depends on who wrote: trace_check.evidence_check asks them in its own order
     "evidence_check": Route(False, why="the second fact check has an order of its own"),
+    # the second look at an idea that Gemini wrote (idea_pool.second_models); episodes keep the last of the cap
+    "idea_check": Route(to_the_end=False),
     "topic_proposals": Route(False, why="the idea search has its own price and limit, set for Gemini"),
     "photo_callouts": Route(False, why="its three passes and spread limits were measured on Gemini"),
     "photo_callout_verify": Route(False, why="its agreement limits were measured on Gemini"),
@@ -232,7 +238,7 @@ def _spent_since(conn: sqlite3.Connection, since: datetime) -> float:
 
 
 def spent(db: Any = None, since: datetime | None = None) -> float:
-    """What Claude cost in this cycle, or since `since`: Claude's own rows (db.claude_cap_spend counts Gemini's too)."""
+    """What Claude cost in this cycle, or since `since`: Claude's own rows."""
     db = db or _db()
     with db._conn() as conn:
         return _spent_since(conn, since or cycle(db=db)[0])
@@ -260,9 +266,10 @@ def _held(conn: sqlite3.Connection, now: datetime) -> float:
         if until > now.isoformat():
             total += float(usd)
             continue
+        from .cost_ledger import account
         conn.execute("INSERT INTO llm_usage (model, input_tokens, output_tokens, web_searches, cost_usd, created_at, "
-                     "task) VALUES ('claude (never told its cost)', 0, 0, 0, ?, ?, 'other')",
-                     (float(usd), now.isoformat()))
+                     "task, account) VALUES ('claude (never told its cost)', 0, 0, 0, ?, ?, 'other', ?)",
+                     (float(usd), now.isoformat(), account("claude")))
         conn.execute("DELETE FROM settings WHERE key = ?", (key,))
     return total
 
@@ -723,7 +730,8 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
     if asked() or not on():
         return None
     task = current_task()
-    light = _light(ROUTES.get(task, DEFAULT), task_class)
+    route = ROUTES.get(task, DEFAULT)
+    light = _light(route, task_class)
     kind = WAITED_FOR if waited_for else LIGHT if light else HEAVY
     try:
         why = closed(task, task_class, has_pictures(prompt), kind)
@@ -734,7 +742,8 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
         return None
     if (call := _call.get()) is not None:
         call["asked"] = True
-    room = (max_tokens or (4_000 if light else 16_000)) + (LIGHT_THINKING if light else HEAVY_THINKING)
+    room = (max_tokens or (4_000 if light else 16_000)) + (
+        route.thinking or (LIGHT_THINKING if light else HEAVY_THINKING))
     chains = ([[m] for m in writers()] if task == "script_writing" and not light else
               [models or (config.LIGHT_TASK_MODELS if light else None)])
 
@@ -793,9 +802,12 @@ def card_line(models: dict[str, Any]) -> str:
         said += " (Claude was out for a part of it)"
     if one_provider(writer, [str(m) for m in models.get("second_check") or []]):
         said += STILL_MISSING
+    elif same_model(writer, [str(m) for m in models.get("second_check") or []]):
+        said += CHECKED_ITSELF
     return f"🧠 Models: {said}"
 
 
+CHECKED_ITSELF = ". ⚠️ The second check is by the model that wrote it: no other one could be asked"
 STILL_MISSING = (". ⏳ Second check still missing: only Claude has checked what Claude wrote. Gemini's check is made "
                  "up by itself; nothing of it posts before that")
 
@@ -811,7 +823,8 @@ def provider(model: str) -> str:
 def one_provider(writers: list[str], checkers: list[str]) -> bool:
     """Whether Claude wrote (or may have: a writer nobody recorded) and gave a part of the second check too. Each
     checker stands for the sentences it was asked about, so one of Claude's leaves some with nobody else's look.
-    Gemini's own two models check each other, as they always have."""
+    Where Gemini alone wrote and nobody else could be asked, its own check stands and the card says so
+    (CHECKED_ITSELF)."""
     wrote = {provider(m) for m in writers} or {"claude"}
     return "claude" in wrote and any(provider(m) == "claude" for m in checkers)
 

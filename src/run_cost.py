@@ -22,15 +22,17 @@ from typing import Any, TypeVar
 
 _T = TypeVar("_T")
 
-STAGES: tuple[str, ...] = ("writer", "checks", "voice", "media", "motion", "preview", "ideas", "rehearsal")
+STAGES: tuple[str, ...] = ("writer", "checks", "voice", "media", "motion", "preview", "ideas", "rehearsal",
+                         "sources")
 # A stage's name on the cost line where its key is not the words (D-08: the review's carousel preview is "carousel
 # preview", never "writer").
 STAGE_NAMES: dict[str, str] = {"preview": "carousel preview", "ideas": "checking ideas",
-                               "rehearsal": "rehearsing posts"}
+                               "rehearsal": "rehearsing posts", "sources": "comparing with sources"}
 # Stages that own every call made under them: review-time work (the carousel preview, drawn on a tap long after the
 # run) is that work's cost whatever its calls are labelled (its scene plan is a writer task when the run writes it).
 # rc93: so is the checking of ideas, which has a monthly limit of its own and is no episode's cost.
-OWNING_STAGES: frozenset[str] = frozenset({"preview", "ideas", "rehearsal"})
+# rc102: so is the source check before a review, whose limit is summed from the ledger, whoever answered.
+OWNING_STAGES: frozenset[str] = frozenset({"preview", "ideas", "rehearsal", "sources"})
 
 # Pricing estimates for usage channels that bill on character or credit meters rather than per-response API totals.
 # ElevenLabs public API pricing (documented in docs/sources.md and src/music.py): $0.08 per 1,000 v4 TTS characters
@@ -58,6 +60,7 @@ STAGE_MAP: dict[str, str] = {
     "deep_dive": "writer",
     "fact_sheet": "writer",
     "topic_proposals": "writer",
+    "idea_check": "checks",
     "scene_plan": "writer",
     "beat_queries": "writer",
     "beat_gap_queries": "writer",
@@ -80,6 +83,7 @@ STAGE_MAP: dict[str, str] = {
     "trace_check": "checks",
     "trace_check_act": "checks",
     "evidence_check": "checks",
+    "own_quotes": "sources",
     "verify_claims": "checks",
     "video_qa": "checks",
     "prevoice_check": "checks",

@@ -108,9 +108,9 @@ def decompose_topic_visuals(
     gemini_key = GEMINI_FREE_API_KEY if is_configured(GEMINI_FREE_API_KEY) else GEMINI_API_KEY
     if is_configured(gemini_key):
         try:
-            from . import gemini
-            res = gemini.structured(system_prompt, user_prompt, ShotDecomposition, key=gemini_key,
-                                    thinking="low")   # the effort the Claude path asks for (QF-99)
+            from . import free_llm
+            res = free_llm.direct(system_prompt, user_prompt, ShotDecomposition, "picture searches", key=gemini_key,
+                                  thinking="low")   # the effort the Claude path asks for (QF-99)
             queries = [
                 res.landscape_query.strip(),
                 res.interior_query.strip(),

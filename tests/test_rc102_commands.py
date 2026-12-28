@@ -49,10 +49,10 @@ def _said(reply):
 
 
 # ------------------------------------------------------------------ the menu and Help
-def test_the_menu_has_22_commands_and_each_description_fits():
+def test_the_menu_has_23_commands_and_each_description_fits():
     shown = tc.menu()
-    assert len(shown) == 22 and all(len(m["description"]) <= 60 and "·" not in m["description"] for m in shown)
-    assert len({m["command"] for m in shown}) == 22
+    assert len(shown) == 23 and all(len(m["description"]) <= 60 and "·" not in m["description"] for m in shown)
+    assert len({m["command"] for m in shown}) == 23
     for group in tc.GROUPS.values():
         for _, description in group:
             assert len(description.split(" · ")[0]) <= 60
@@ -120,9 +120,10 @@ def test_every_word_a_command_takes_is_in_help_or_named_as_silent():
         for word in words:
             form = r"\d" if word == "N" else rf"(\d+ )?{word}\b|\b{word} N"
             named = re.search(rf"/{command} {form}", block)
-            assert bool(named) != ((command, word) in tc.SILENT) or word in ("add", "drop", "compare"), (command, word)
+            assert bool(named) != ((command, word) in tc.SILENT) or word in (
+                "add", "drop", "compare", "check"), (command, word)
             assert named or (command, word) in tc.SILENT, f"/{command} {word} works and stands nowhere"
-    assert all(tc.SILENT.values()) and len(tc.SILENT) <= 16
+    assert all(tc.SILENT.values()) and len(tc.SILENT) <= 17
     for name in tc.ALIASES:   # the pages' other names stand in one line of Typed only
         assert name == "start" or f"/{name}" in text, name
 

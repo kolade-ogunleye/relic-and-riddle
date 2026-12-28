@@ -314,8 +314,7 @@ def test_before_its_slot_every_screen_says_instagram_only_for_the_two_and_not_fo
         if only:
             assert carousel.endswith(" · " + ONLY) and receipt.endswith(", " + ONLY)
             day = {"gol_gumbaz": "Friday", "colossi": "Saturday"}[name]
-            assert (f"  {ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS). Its gallery goes to "
-                    "Facebook on a later free day.") in episode.splitlines()
+            assert f"  {ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)." in episode.splitlines()
         assert "Retry" not in episode and "Facebook" not in carousel
     assert long_labels(buttons) == [] and not any("Retry" in b["text"] for row in buttons for b in row)
     # Status lists the next six posts: asked with one episode booked, its carousel's line says it too

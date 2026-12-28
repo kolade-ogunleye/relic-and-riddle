@@ -7031,45 +7031,63 @@ class PipelineCoordinator:
                 return
             self._post_tiktok(post, run, due, now)
         elif post["kind"] == "fb_gallery":
-            self._post_gallery(post, run)
+            self._post_gallery(post, run, now)
 
     def _facebook_galleries(self, now: datetime) -> None:
-        """The Facebook galleries of carousels that went to Instagram alone (src/fb_gallery.py): the booked ones keep a
-        free day, the owed ones get one. An error is logged and never stops the posting pass; a booked one is then not
-        posted in it (its day is not known to be free)."""
+        """The Facebook galleries of carousels that went to Instagram alone (src/fb_gallery.py): each has a day that is
+        still free, or gets one. An error is logged and never stops the posting pass; no gallery is then posted in it
+        (its day is not known to be free)."""
         from src import fb_gallery
-        self._galleries_ready = False
+        self._galleries_ready = set()
         try:
-            fb_gallery.replan(self, now)
-            self._galleries_ready = True
-            fb_gallery.book_owed(self, now)
+            self._galleries_ready = fb_gallery.arrange(self, now)
         except Exception:   # noqa: BLE001
             log.exception("The Facebook galleries could not be planned in this pass.")
 
-    _galleries_ready = True   # a rehearsal asks about its own slot, which was planned
+    _galleries_ready: set[int] | None = None   # None: a rehearsal, which asks about a slot that was planned
 
-    def _post_gallery(self, post: dict[str, Any], run: dict[str, Any]) -> None:
-        """A carousel's Facebook gallery at its slot: every check of a carousel, then Facebook alone, sent once."""
+    def _post_gallery(self, post: dict[str, Any], run: dict[str, Any], now: datetime) -> None:
+        """A carousel's Facebook gallery at its slot: every check of a carousel, then Facebook alone, sent once. What
+        may pass (its day taken since the plan, a database that cannot be read) leaves it booked for the next pass."""
         from src import fb_gallery
         from src.release import ReleaseBlocked
-        if post.get("status") != "pending" or not self._galleries_ready:
+        if post.get("status") != "pending" or (self._galleries_ready is not None
+                                               and post["id"] not in self._galleries_ready):
             return
-        if why := fb_gallery.refusal(self, post["run_id"], post["files"], post):
+        try:
+            why = fb_gallery.refusal(self, post["run_id"], post["files"], post)
+        except sqlite3.Error as e:
+            log.warning("Gallery %s of %s is not posted in this pass: %s", post["id"], post["run_id"], e)
+            return
+        if why:
             raise ReleaseBlocked(why)
         try:
             caption, comment = self._carousel_request(post["run_id"], run.get("script_payload") or {}, post["files"])
+        except sqlite3.Error as e:
+            log.warning("Gallery %s of %s is not posted in this pass: %s", post["id"], post["run_id"], e)
+            return
         except ValueError as e:   # its credits or its caption: a carousel is held for them; nothing to redraw here
             raise ReleaseBlocked(str(e)) from e
-        self._require_binding(post["run_id"])   # QF-114, once more just before the upload
         with self._photo_claim(post) as claimed:
             if not claimed:
                 log.info("Gallery %s of %s not posted: cancelled or changed since it was read.", post["id"],
                          post["run_id"])
                 return
-            if out := fb_gallery.on_facebook(self.db, post["run_id"], post):   # since the checks above
-                log.warning("Gallery %s of %s not posted: %s.", post["id"], post["run_id"], out)
-                _write_booking(self.db, post["id"], "expired", expect=PHOTO_POSTING, detail={
-                    **(post.get("detail") or {}), "reason": out, "expired_at": datetime.now(UTC).isoformat()})
+            final = ""
+            try:   # everything once more, right before the upload: the checks above and a Reel's upload take time
+                final = (fb_gallery.on_facebook(self.db, post["run_id"], post)
+                         or fb_gallery.changed(post["files"], post)
+                         or self._binding_problem(post["run_id"], require_approval=True, raising=True) or "")
+                wait = "" if final else fb_gallery.not_now(self.db, post, max(now, datetime.now(UTC)))
+            except sqlite3.Error as e:
+                wait = f"the database could not be read ({e})"
+            if final or wait:   # nothing was sent
+                log.warning("Gallery %s of %s not posted: %s.", post["id"], post["run_id"], final or wait)
+                kept = dict(post.get("detail") or {})
+                if final:
+                    kept.update(reason=final.rstrip("."), expired_at=datetime.now(UTC).isoformat())
+                _write_booking(self.db, post["id"], "expired" if final else "pending", expect=PHOTO_POSTING,
+                               detail=kept)
                 return
             res = self.publisher.publish_photos(
                 post["run_id"], run.get("topic_id"), "carousel", post["files"], caption=caption,
@@ -7841,7 +7859,7 @@ class PipelineCoordinator:
         only = ""
         if sent_to:
             from src.posting_view import instagram_why
-            only = f" {INSTAGRAM_ONLY}: {instagram_why(datetime.now(UTC), 'today')}."
+            only = f" {INSTAGRAM_ONLY}: {instagram_why(datetime.now(UTC), 'today', self.db)}."
             if res["status"] == "published":
                 only += self._gallery_words(post)
         if res["status"] == "published":
@@ -7859,19 +7877,18 @@ class PipelineCoordinator:
         return res["status"]
 
     def _gallery_words(self, post: dict[str, Any]) -> str:
-        """Books the Facebook gallery of a carousel that has just gone to Instagram alone, and says when it goes out, or
-        that none does."""
+        """Books the Facebook gallery of a carousel that has just gone to Instagram alone, and says when it goes out;
+        nothing while it is not booked."""
         from src import fb_gallery
         now = datetime.now(UTC)
         try:
-            slot, why = fb_gallery.book(self, post, now, now)
+            fb_gallery.arrange(self, now, quiet=post["run_id"])
+            slot = next((post_schedule._parse(p["due_at"]) for p in self.db.list_scheduled_posts(
+                ("pending",), run_id=post["run_id"]) if p["kind"] == fb_gallery.KIND), None)
         except Exception:   # noqa: BLE001 - the next pass books it
             log.exception("The Facebook gallery of %s could not be booked now.", post["run_id"])
             return ""
-        if slot:
-            return f" Its gallery goes to Facebook {html.escape(post_schedule.fmt(slot))}."
-        return f" Facebook gets no gallery: {html.escape(why.rstrip('.'))}." if why else (
-            " Its gallery goes to Facebook once a day there is free.")
+        return f" Its gallery goes to Facebook {html.escape(post_schedule.fmt(slot))}." if slot else ""
 
     def _photo_failure_actions(self, post: dict[str, Any], res: dict[str, Any]) -> list[dict[str, str]]:
         """A failed carousel booking's way on (QF-196): Retry only for a recorded failed platform and part
@@ -8552,15 +8569,18 @@ class PipelineCoordinator:
             return broken
         return f"{broken}, so it is not the carousel you approved" if broken else None
 
-    def _binding_problem(self, run_id: str, require_approval: bool = False) -> str | None:
+    def _binding_problem(self, run_id: str, require_approval: bool = False, raising: bool = False) -> str | None:
         """Why this run is no longer the review you approved (QF-114), or None. Checked before every real post (the
         Reel, its carousel, their retries, Post now, the booking, the Short and the Facebook finishing):
         one reader for all of them (telegram_state.publication_problem). A record that is missing is never taken
-        as permission; only an explicit command-line or auto-approve origin with no card is unbound."""
+        as permission; only an explicit command-line or auto-approve origin with no card is unbound. `raising`: a
+        database that cannot be read raises, for a caller that tries again."""
         from src.telegram_state import publication_problem
         try:
             return publication_problem(self.db, run_id, require_approval=require_approval)
         except sqlite3.Error:
+            if raising:
+                raise
             return CARD_RECORD_GONE
 
     def _require_binding(self, run_id: str) -> None:

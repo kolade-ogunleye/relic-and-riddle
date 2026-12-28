@@ -263,7 +263,7 @@ def _asked(twin: Any, post: dict[str, Any], at: datetime) -> Result:
             if refused:
                 twin._hold_carousel(post, refused[0], **refused[1])
             else:
-                reach = post_schedule.carousel_platforms(at)
+                reach = post_schedule.carousel_platforms(at, post_schedule.feed_posts_on(twin.db))
                 only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
                 twin._send_carousel(post, run, at, only)
         else:

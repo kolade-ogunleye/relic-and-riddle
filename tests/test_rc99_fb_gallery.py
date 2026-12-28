@@ -146,7 +146,7 @@ def test_the_older_ones_go_out_one_a_day_and_only_those_of_two_weeks(world):
     ages = {"a1": 1, "a3": 3, "a5": 5, "a10": 10, "a11": 11, "a15": 15, "a20": 20, "a30": 30}
     db, ids, coord = world(ages)
     coming = NOW + timedelta(days=2)
-    assert [p["run_id"] for p, _ in fg.owed(db, NOW)] == ["run_a11", "run_a10", "run_a5", "run_a3", "run_a1"]
+    assert [x["run_id"] for x in fg.owed(db, NOW)] == ["run_a11", "run_a10", "run_a5", "run_a3", "run_a1"]
     for _ in range(3):
         _pass(coord, NOW)
     got = {p["run_id"]: _at(p) for p in _galleries(db)}
@@ -256,16 +256,16 @@ def test_without_a_free_day_it_expires_quietly_and_comes_back_with_one(world, mo
     assert _needs(coord) == []
     monkeypatch.setattr(config, "CAROUSEL_DAYS", WEEK)
     _pass(coord, NOW - timedelta(hours=4))
-    assert [p["status"] for p in _galleries(db)] == ["expired", "pending"]
+    assert [(p["id"], p["status"]) for p in _galleries(db)] == [(post["id"], "pending")]
 
 
 # ------------------------------------------------------------------ 3. never twice
 
 def test_two_processes_book_it_once(world):
     db, ids, coord = world({"colossi": 0})
-    run = ids["colossi"]["run_id"]
+    [item] = fg.owed(db, NOW)
     at = NOW + timedelta(days=1)
-    assert fg._add(db, run, at, ["x"], at) and fg._add(db, run, at, ["x"], at) is None
+    assert fg._add(db, item, at) and fg._add(db, item, at) is None
 
 
 class _Killed(BaseException):
@@ -385,7 +385,8 @@ def test_a_kept_free_day_says_where_the_gallery_goes_and_books_it_at_once(world,
 def test_posting_shows_it_with_its_own_line_and_a_cancel(world):
     db, ids, coord = world({"colossi": 0})
     one = ids["colossi"]
-    assert "no gallery is booked there" in pv.posting_episode(db, one["run_id"])[0]
+    before = pv.posting_episode(db, one["run_id"])[0]
+    assert "Instagram only: Facebook was left out for its day.\n" in before + "\n" and "gallery" not in before
     _pass(coord, NOW)
     [post] = _galleries(db)
     page, _ = posting_page.panel(db)
@@ -423,6 +424,268 @@ def test_an_error_in_the_planning_never_stops_the_other_posts_nor_sends_a_galler
     db, ids, coord = world({"colossi": 0})
     _pass(coord, NOW)
     slot = _at(_galleries(db)[0])
-    monkeypatch.setattr(fg, "replan", lambda *a: 1 / 0)
+    monkeypatch.setattr(fg, "arrange", lambda *a, **k: 1 / 0)
     _pass(coord, slot)
     assert coord.sent == [] and _galleries(db)[0]["status"] == "pending"
+
+
+# ------------------------------------------------------------------ review of 27 December (rulings 1 to 7)
+
+def _raw(db, post_id):
+    with db._conn() as conn:
+        return conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()[0]
+
+
+def _older(path, name):
+    """`path` as the last release without galleries had it (v1.0.0-rc100), as a module."""
+    import subprocess
+    import types
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    got = subprocess.run(["git", "show", f"v1.0.0-rc100:{path}"], cwd=root, capture_output=True, check=False)
+    if got.returncode:
+        pytest.skip("the tag v1.0.0-rc100 is not in this checkout")
+    module = types.ModuleType(name)
+    exec(compile(got.stdout.decode("utf-8"), path, "exec"), module.__dict__)  # noqa: S102 - our own file of that tag
+    return module
+
+
+def test_after_a_rollback_a_booked_gallery_holds_no_install_and_is_not_posted(world):
+    """1: rc100's release gate counts every "pending" booking that is due as busy and never posts this kind, so one row
+    would have refused every later install."""
+    from scripts import release_gate
+    db, ids, coord = world({"colossi": 0})
+    _pass(coord, NOW)
+    [post] = _galleries(db)
+    slot = _at(post)
+    assert _raw(db, post["id"]) == "gallery" and post["status"] == "pending"
+    old = _older("scripts/release_gate.py", "old_gate")
+    for at in (slot - timedelta(minutes=30), slot + timedelta(minutes=5), slot + timedelta(days=30)):
+        assert old.check(str(db.db_path), at) == []
+    assert "Facebook gallery" in release_gate.check(str(db.db_path), slot - timedelta(minutes=30))[0]
+    assert release_gate.check(str(db.db_path), slot + timedelta(days=30)) == []
+    with db._conn() as conn:
+        listed = conn.execute("SELECT id FROM scheduled_posts WHERE status IN ('pending', 'waiting', 'blocked', "
+                              "'posting', 'unknown')").fetchall()       # what rc100's db.list_scheduled_posts reads
+    assert post["id"] not in [r[0] for r in listed]
+    old_main = _older("main.py", "old_main_source").__dict__["PipelineCoordinator"]
+    asked = []
+    stand_in = SimpleNamespace(_may_post=lambda run: True, db=db, _post_tiktok=lambda *a: asked.append(a),
+                               _publish_booking=lambda *a, **k: asked.append(a))
+    old_main._post_one_due(stand_in, post, slot)       # and even handed the row, it does nothing with it
+    assert asked == [] and _raw(db, post["id"]) == "gallery"
+    _pass(coord, slot + timedelta(days=30))            # the next release with galleries: it is over, said once
+    assert _galleries(db)[0]["status"] == "expired" and coord.sent == [] and _needs(coord) == []
+    assert "14 days are over" in coord.said[-1][1]
+
+
+def _reel_of(db, one, at, status="pending"):
+    with db._conn() as conn:
+        conn.execute("INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, created_at, updated_at) "
+                     "VALUES (?, 'reel', ?, ?, '[]', 'x', 'x')",
+                     (one["run_id"], at.astimezone(UTC).isoformat(), status))
+
+
+@pytest.mark.parametrize("what", ["promised", "held", "booked"])
+def test_a_gallery_never_costs_a_reel_its_slot(world, monkeypatch, what):
+    """2: also not one that an approval has named while its Undo still runs, or that is held."""
+    from src import publishable
+    db, ids, coord = world({"colossi": 0, "other": 40})
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ?", (json.dumps({"sensitivity": ["a burial"]}),))
+    _pass(coord, NOW)
+    slot = _at(_galleries(db)[0])
+    if what == "promised":
+        monkeypatch.setattr(publishable, "promised", lambda d, run_id="": [
+            {"kind": "reel", "due_at": (slot + timedelta(hours=2)).isoformat(), "run_id": ids["other"]["run_id"],
+             "status": "approved"}])
+    else:
+        _reel_of(db, ids["other"], slot + timedelta(hours=2), "blocked" if what == "held" else "pending")
+    _pass(coord, slot)
+    assert coord.sent == []
+    moved = _at(_galleries(db)[0])
+    assert (fg._day(moved) - fg._day(slot)).days > config.SENSITIVE_TOPIC_GAP_DAYS
+    assert f"goes to Facebook {post_schedule.fmt(moved)}" in coord.said[-1][1]       # 4: its notice names the new time
+
+
+@pytest.mark.parametrize("what", ["a day later", "a text post", "a promise"])
+def test_its_day_is_asked_again_inside_the_claim(world, monkeypatch, what):
+    """2: a Reel's long upload in the same pass, a pause or an approval lies between the plan and the upload."""
+    from src import publishable
+    db, ids, coord = world({"colossi": 0, "other": 40})
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ?", (json.dumps({"sensitivity": ["a burial"]}),))
+    _pass(coord, NOW)
+    slot = _at(_galleries(db)[0])
+
+    def request(run_id, payload, slides):       # the last thing before the claim: meanwhile...
+        if what == "a day later":
+            coord.bench.clock.at = slot + timedelta(hours=7)
+        elif what == "a text post":
+            db.add_scheduled_post(ids["other"]["run_id"], "fb_text", slot.astimezone(UTC).isoformat(), [],
+                                  status="published")
+        else:
+            monkeypatch.setattr(publishable, "promised", lambda d, run_id="": [
+                {"kind": "reel", "due_at": slot.isoformat(), "run_id": ids["other"]["run_id"], "status": "approved"}])
+        return plat.CAPTION, ""
+    coord._carousel_request = request
+    _pass(coord, slot)
+    [post] = _galleries(db)
+    assert coord.sent == [] and post["status"] == "pending" and "claim" not in post["detail"]
+    coord._carousel_request = lambda *a: (plat.CAPTION, "")
+    _pass(coord, max(slot, coord.bench.clock.at) + timedelta(minutes=1))
+    assert _at(_galleries(db)[0]) > slot and coord.sent == [] and _needs(coord) == []
+
+
+def test_all_of_them_are_planned_together_by_deadline(world, monkeypatch):
+    """3: with 11, 10, 5, 3 and 1 days left, the one with a day left has the first day; when that day is taken, or a
+    later one is, every one still goes out within its time."""
+    ages = {f"g{left}": 14 - left for left in (11, 10, 5, 3, 1)}
+    db, ids, coord = world({**ages, "text": 40})
+    _pass(coord, NOW - timedelta(hours=6))
+    order = ["run_g1", "run_g3", "run_g5", "run_g10", "run_g11"]
+
+    def got():
+        posts = _galleries(db)
+        assert {p["status"] for p in posts} == {"pending"} and len(posts) == 5
+        assert all(_at(p) <= post_schedule._parse(p["detail"]["until"]) for p in posts)
+        assert len({fg._day(_at(p)) for p in posts}) == 5
+        return [p["run_id"] for p in sorted(posts, key=_at)]
+    assert got() == order
+    second = sorted(_at(p) for p in _galleries(db))[1]
+    db.add_scheduled_post(ids["text"]["run_id"], "fb_text", second.astimezone(UTC).isoformat(), [], status="pending")
+    _pass(coord, NOW - timedelta(hours=5))
+    assert got() == order and fg._day(second) not in {fg._day(_at(p)) for p in _galleries(db)}
+    was = [p["due_at"] for p in _galleries(db)]
+    _pass(coord, NOW - timedelta(hours=4))
+    assert [p["due_at"] for p in _galleries(db)] == was         # and nothing moves without a reason
+
+
+def test_an_unconfirmed_sensitive_post_makes_it_wait_and_says_nothing(world):
+    """4: which day is safe is not known until that post is; that is no "no free day"."""
+    db, ids, coord = world({"colossi": 0, "other": 40})
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ?", (json.dumps({"sensitivity": ["a burial"]}),))
+    _pass(coord, NOW)
+    [post] = _galleries(db)
+    said = len(coord.said)
+    db.update_run(ids["other"]["run_id"], "publish_unknown")
+    for hours in (0, 1, 30):
+        _pass(coord, _at(post) + timedelta(hours=hours))
+    [post] = _galleries(db)
+    assert post["status"] == "pending" and coord.sent == [] and len(coord.said) == said
+    db.update_run(ids["other"]["run_id"], "failed")
+    with db._conn() as conn:
+        conn.execute("DELETE FROM publications WHERE run_id = ?", (ids["other"]["run_id"],))
+    later = _at(post) + timedelta(hours=31)
+    _pass(coord, later)
+    assert _at(_galleries(db)[0]) > later
+
+
+def test_nothing_is_promised_that_is_not_booked(world, monkeypatch):
+    db, ids, coord = world({"colossi": 0})
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", ["sun"])
+    monkeypatch.setattr(fg, "LIMIT", timedelta(days=2))
+    [car] = [p for p in db.list_scheduled_posts(("published",)) if p["kind"] == "carousel"]
+    assert coord._gallery_words(car) == "" and _galleries(db) == []
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_one_reading_of_the_switches_serves_a_whole_plan(bench, monkeypatch, kept):
+    """5: the one reader takes the database; a plan's slots keep its answer."""
+    plat._days(monkeypatch, WEEK, MIDWEEK)
+    _flags(monkeypatch)
+    db, ids = bench.build("reader", M.TODAY, M.TODAY_NOW)
+    asked = []
+    monkeypatch.setattr(post_schedule, "feed_posts_on", lambda d=None: asked.append(d) or kept)
+    plan = pv.carousel_outlook(db, M.TODAY_NOW)["plan"]
+    assert asked == [db]
+    for slot in plan.values():
+        reach = post_schedule.carousel_platforms(slot)
+        assert ("facebook" in reach) == (not kept or slot.strftime("%a").lower() in MIDWEEK)
+    assert asked == [db] and plan
+    fg.Days(db, M.TODAY_NOW)
+    assert asked[1:] and all(d is db for d in asked)
+
+
+@pytest.mark.parametrize("change", ["another picture", "gone"])
+def test_only_the_pictures_it_was_booked_with_go_out(world, change):
+    """6: Facebook's own copies, byte for byte; never Instagram's slides, whose text says "swipe"."""
+    from pathlib import Path
+    db, ids, coord = world({"colossi": 0})
+    _pass(coord, NOW)
+    [post] = _galleries(db)
+    assert len(post["detail"]["pictures"]) == 3
+    copy = Path(post["files"][0]).parent.parent / "carousel_fb" / Path(post["files"][0]).name
+    copy.write_bytes(b"other") if change == "another picture" else copy.unlink()
+    _pass(coord, _at(post))
+    [post] = _galleries(db)
+    assert coord.sent == [] and post["status"] == "expired" and _needs(coord) == []
+    assert ("no longer those" if change == "another picture" else "no longer on disk") in post["detail"]["reason"]
+
+
+def test_without_facebooks_copies_none_is_booked(world):
+    import shutil
+    from pathlib import Path
+    db, ids, coord = world({"colossi": 0})
+    [car] = [p for p in db.list_scheduled_posts(("published",)) if p["kind"] == "carousel"]
+    shutil.rmtree(Path(car["files"][0]).parent.parent / "carousel_fb")
+    _pass(coord, NOW)
+    assert _galleries(db) == [] and coord.sent == []
+
+
+def test_a_retried_one_keeps_its_count_and_key_when_it_is_booked_again(world, monkeypatch):
+    """7: it had lost both with its new booking, and its first key would have named the upload that failed."""
+    db, ids, coord = world({"colossi": 0})
+    _pass(coord, NOW)
+    [post] = _galleries(db)
+    db.update_scheduled_post(post["id"], "failed", detail=fg.failed({**post["detail"], "retries": 0}, "refused"))
+    assert "booked again" in coord.retry_post(post["id"])
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", [])
+    _pass(coord, NOW + timedelta(minutes=5))
+    assert _galleries(db)[0]["status"] == "expired"
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", WEEK)
+    _pass(coord, NOW + timedelta(minutes=10))
+    [post] = _galleries(db)
+    assert post["status"] == "pending" and post["detail"]["retries"] == 1 and "reason" not in post["detail"]
+    _pass(coord, _at(post))
+    assert [s["key"] for s in coord.sent] == [f"{post['run_id']}-carousel-1-owed-retry1"]
+
+
+@pytest.mark.parametrize("where", ["checks", "claim"])
+def test_a_database_that_cannot_be_read_at_its_slot_is_not_final(world, monkeypatch, where):
+    import sqlite3
+    db, ids, coord = world({"colossi": 0})
+    _pass(coord, NOW)
+    slot = _at(_galleries(db)[0])
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    with monkeypatch.context() as m:
+        if where == "checks":
+            m.setattr(coord, "_binding_problem", locked)
+        else:
+            m.setattr(fg, "not_now", locked)
+        _pass(coord, slot)
+    assert _galleries(db)[0]["status"] == "pending" and coord.sent == [] and _needs(coord) == []
+    _pass(coord, slot + timedelta(minutes=1))
+    assert len(coord.sent) == 1 and _galleries(db)[0]["status"] == "published"
+
+
+def test_a_gallerys_figures_say_nothing_of_a_carousels_time(world, monkeypatch):
+    from src import audience
+    db, ids, coord = world({f"e{i}": i for i in range(1, 9)})
+    with db._conn() as conn:        # four at one time of day, four at another
+        for i in range(5, 9):
+            conn.execute("UPDATE publications SET created_at = ? WHERE run_id = ?", (
+                (NOW - timedelta(days=i, hours=5)).astimezone(UTC).isoformat(), ids[f"e{i}"]["run_id"]))
+    rows = [(ids[f"e{i}"]["run_id"], "facebook_carousel", {
+        "measured": True, "views": 100 * i, "reach": 100 * i, "avg_s": None, "likes": 1, "comments": 0, "shares": 0,
+        "saves": 0}) for i in range(1, 9)]
+    monkeypatch.setattr(audience, "first_day", lambda d: rows)
+    assert audience.star_slots(db)["carousel"] == {"measured": 4}
+    for i in range(1, 5):
+        run = ids[f"e{i}"]["run_id"]
+        db.record_publication(f"e{i}", run, fg.CHANNEL, "published",
+                              {"platforms": ["facebook"], "request_id": f"{run}-carousel-1-owed"})
+    assert audience.star_slots(db)["carousel"] == {"measured": 0}

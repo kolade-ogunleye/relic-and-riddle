@@ -131,6 +131,20 @@ class InstagramSlot(datetime):
     """A carousel slot of a day whose Facebook grid an earlier carousel is: it goes to Instagram alone."""
 
 
+class FacebookSlot(datetime):
+    """A planned carousel slot whose carousel goes to Facebook as well: the plan's own answer, kept with the slot, so
+    every reader of one plan says the same (posting_view.carousel_outlook)."""
+
+
+def with_reach(slot: datetime, feed: bool) -> datetime:
+    """`slot` with the platforms its carousel goes to. `feed`: feed_posts_on, read once for the whole plan."""
+    if isinstance(slot, InstagramSlot):
+        return slot
+    reach = carousel_platforms(slot, feed)
+    kind = FacebookSlot if "facebook" in reach else InstagramSlot if reach else None
+    return kind.combine(slot.date(), slot.timetz()) if kind else slot
+
+
 def second_of_day(slot: datetime, mark: str | None, planned: Iterable[datetime]) -> datetime:
     """`slot`, as an InstagramSlot when an earlier carousel took a slot of its day (`mark`: carousel_mark) or is
     planned (`planned`) in one: Facebook takes one non-Reel feed post a day, the first carousel's, whatever its slot."""
@@ -152,24 +166,34 @@ def carousel_taken(mark: str | None, slot: datetime) -> bool:
     return mark == day or bool(mark and mark.startswith(day + " ") and mark >= carousel_mark(slot))
 
 
-def carousel_platforms(day: date | str) -> tuple[str, ...]:
+def feed_posts_on(db: Any = None) -> bool:
+    """Whether Facebook text posts or photo cards are on: the one read of it for the carousels' days
+    (carousel_platforms) and the galleries (src/fb_gallery.py). `db`: where the choice is kept."""
+    return bool(config.FB_TEXT_POSTS or config.FB_PHOTO_CARDS)
+
+
+def carousel_platforms(day: date | str, feed: bool | None = None) -> tuple[str, ...]:
     """The platforms a carousel posted on `day` goes to: the one answer for the slot loop (read at the slot), every
     screen, receipt and notice before it, and the Facebook text posts and photo cards, which keep off the days a
     carousel goes to Facebook. `day`: a date, a moment (its day in POST_TIMEZONE) or a weekday's name ("tue").
     () on a day that is not in CAROUSEL_DAYS; Instagram alone on a carousel day that is not in
     FACEBOOK_CAROUSEL_DAYS; both on the others, and on every carousel day while that setting is unset, or while neither
-    Facebook text posts nor photo cards are on (it keeps days free for them alone: rc99). Read from
+    Facebook text posts nor photo cards are on (it keeps days free for them alone: rc99). `feed`: whether they are
+    (feed_posts_on), read once by a caller that asks about several days; a planned slot carries its answer. Read from
     the settings each time: a booking keeps no platform of its own, so a change of the setting (a restart) applies
     to every carousel still waiting, and nothing is booked again or moved. A day's second carousel (second_of_day)
     goes to Instagram alone."""
     if isinstance(day, InstagramSlot):
         return ("instagram",)
+    if isinstance(day, FacebookSlot):
+        return CAROUSEL_PLATFORMS
     if isinstance(day, datetime):
         day = day.astimezone(tz()).date()
     name = day if isinstance(day, str) else WEEKDAYS[day.weekday()]
     if name not in config.CAROUSEL_DAYS:
         return ()
-    facebook = config.FACEBOOK_CAROUSEL_DAYS if config.FB_TEXT_POSTS or config.FB_PHOTO_CARDS else None
+    feed = feed_posts_on() if feed is None else feed
+    facebook = config.FACEBOOK_CAROUSEL_DAYS if feed else None
     if facebook is None or name in facebook:
         return CAROUSEL_PLATFORMS
     return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")

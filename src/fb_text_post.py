@@ -135,7 +135,7 @@ def slot_days() -> dict[str, str]:
             log.warning("FB_TEXT_POST_DAYS: %r is not a weekday:format (formats %s); it is not used.", item,
                         ", ".join(FORMATS))
             continue
-        if "facebook" in post_schedule.carousel_platforms(day):
+        if "facebook" in post_schedule.carousel_platforms(day, True):   # the days they have while they are on
             log.warning("FB_TEXT_POST_DAYS: %s is a carousel day, and Facebook gets one non-Reel feed post a day; "
                         "no text post is booked on it.", day)
             continue

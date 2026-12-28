@@ -5,31 +5,37 @@ The Facebook gallery of a carousel that went to Instagram alone because of its d
 day, or one whose one Facebook picture or text post was another): it is owed, and goes to Facebook alone on a later free
 Facebook day. Production, 27 December 2026: four days a week a carousel left Facebook out and nothing made up for it.
 
-- A booking of its own: scheduled_posts kind "fb_gallery" with its time, once per episode (`_add`, one transaction).
-  Cancelled, posted or failed, it is never booked by itself again. It never touches the carousel's own booking.
+- A booking of its own: scheduled_posts kind "fb_gallery" with its time, once per episode (`_add`, one transaction), in
+  a status an older release does not read as open (db.GALLERY_BOOKED). Cancelled, posted or failed, it is never booked
+  by itself again. It never touches the carousel's own booking.
 - Only for a carousel that is out on Instagram and whose record says it was sent there alone (posting_view.SENT_TO). An
   AI label, a failed platform and a cancelled carousel leave no such record, so none of those is owed.
-- Its day (`free_slot`): a Facebook carousel day at a carousel slot, with no carousel planned, no other non-Reel
-  Facebook post and no other gallery that day, and sensitive topics as far apart as ever. It takes no day away: when a
-  carousel or another Facebook post wants its day, it moves to the next free one (`replan`, before every posting pass).
+- Its day (`Days`): a Facebook carousel day at a carousel slot, with no carousel planned, no other non-Reel Facebook
+  post and no other gallery that day, and sensitive topics as far apart as ever, from the Reels that are booked, held
+  or promised by an approval whose Undo still runs: a gallery never costs a Reel its slot. It takes no day away: when a
+  carousel or another Facebook post wants its day, all galleries are planned again together, the one owed longest first
+  (`arrange`, before every posting pass). All of it is asked once more inside the claim (`not_now`).
 - LIMIT after the Instagram post it is no longer owed: later the picture post of an old episode stands alone, its Reel
   long out of the feed; two weeks hold a free day at any pace the bot posts at. One gallery a day, the oldest first.
 - Never twice: `on_facebook` reads every receipt and booking of the episode under the claim, just before the upload; the
   upload has its own idempotency key (TAG) and is sent once (publisher.UploadPostPublisher._send_once); one that never
   answered, or was cut off, is asked about and never sent again by itself. Instagram is in no request of it.
+- Its pictures are Facebook's own copies (carousel_fb/), byte for byte as they were when it was booked (`pictures`);
+  Instagram's slides, whose text says "swipe", are never sent instead.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
-from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from . import post_schedule
 from .fb_text_post import GALLERY as KIND, feed_day_taken
+from .topic_policy import UNCONFIRMED
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +44,7 @@ RETRIES = 2                      # how often you may send a failed one again, as
 TAG = "owed"                     # in its idempotency key: <run>-carousel-1-owed, a retry <run>-carousel-1-owed-retry1
 NO_DAY = "no_day"                # detail of one that expired for want of a free day: booked again when a day comes free
 CHANNEL = "upload-post:carousel"
-HOLDING = ("pending", "posting", "published", "unknown")   # a gallery in one of these has its day
+OUT = ("posting", "published", "unknown")   # a gallery in one of these has its day for good
 
 
 def key_tag(post: dict[str, Any]) -> str:
@@ -93,87 +99,144 @@ def sent_at(db: Any, carousel: dict[str, Any]) -> datetime | None:
     return max(times) if times else post_schedule._parse(carousel.get("updated_at"))
 
 
-def owed(db: Any, now: datetime) -> list[tuple[dict[str, Any], datetime]]:
-    """(the carousel's booking, when it went out) of each that Facebook is owed, the oldest first: posted within LIMIT,
-    to Instagram alone by its own record, and with no gallery booked, cancelled, failed or out."""
+def owed(db: Any, now: datetime) -> list[dict[str, Any]]:
+    """Each gallery Facebook is owed and that is not booked, the oldest first: {"run_id", "files", "until", "post": its
+    booking that expired for want of a day, or None}. Owed: the carousel went to Instagram alone by its own record,
+    less than LIMIT ago (a retried one: less than LIMIT after your Retry), and it has no gallery booked, cancelled,
+    failed or out."""
     from .posting_view import SENT_TO
+    lost = {p["run_id"]: p for p in db.list_scheduled_posts(("expired",))
+            if p["kind"] == KIND and (p.get("detail") or {}).get(NO_DAY)}
     with db._conn() as conn:
         ids = {r["id"] for r in conn.execute(
-            "SELECT id FROM scheduled_posts c WHERE kind = 'carousel' AND status = 'published' AND updated_at >= ? AND "
-            "detail_json LIKE ? AND NOT EXISTS (SELECT 1 FROM scheduled_posts g WHERE g.run_id = c.run_id AND "
-            "g.kind = ? AND NOT (g.status = 'expired' AND COALESCE(g.detail_json, '') LIKE ?))",
-            ((now - LIMIT).astimezone(UTC).isoformat(), f'%"{SENT_TO}"%', KIND, f'%"{NO_DAY}": true%')).fetchall()}
+            "SELECT id FROM scheduled_posts c WHERE kind = 'carousel' AND status = 'published' AND detail_json LIKE ? "
+            "AND (updated_at >= ? OR run_id IN (SELECT value FROM json_each(?))) AND NOT EXISTS (SELECT 1 FROM "
+            "scheduled_posts g WHERE g.run_id = c.run_id AND g.kind = ? AND NOT (g.status = 'expired' AND "
+            "COALESCE(g.detail_json, '') LIKE ?))",
+            (f'%"{SENT_TO}"%', (now - LIMIT).astimezone(UTC).isoformat(), json.dumps(list(lost)), KIND,
+             f'%"{NO_DAY}": true%')).fetchall()}
     if not ids:
         return []
     out = []
     for p in db.list_scheduled_posts(("published",)):
-        if p["id"] in ids and (p.get("detail") or {}).get(SENT_TO) == ["instagram"]:
-            at = sent_at(db, p)
-            if at and at + LIMIT > now and not on_facebook(db, p["run_id"]):
-                out.append((p, at))
-    return sorted(out, key=lambda x: (x[1], x[0]["id"]))
+        if p["id"] not in ids or (p.get("detail") or {}).get(SENT_TO) != ["instagram"]:
+            continue
+        went, post = sent_at(db, p), lost.get(p["run_id"])
+        again = post_schedule._parse(((post or {}).get("detail") or {}).get("until"))
+        until = max([t for t in (went and went + LIMIT, again) if t], default=None)
+        if until and until > now and not on_facebook(db, p["run_id"], post):
+            out.append({"run_id": p["run_id"], "files": (post or p)["files"], "until": until, "post": post})
+    return sorted(out, key=lambda x: (x["until"], x["run_id"]))
 
 
 # ------------------------------------------------------------------ its day
-def _sensitive(db: Any, topic_id: str | None) -> bool:
-    return bool(topic_id and (db.get_topic_by_id(topic_id) or {}).get("sensitivity"))
-
-
 def _day(at: datetime) -> date:
     return at.astimezone(post_schedule.tz()).date()
 
 
-def _holding(db: Any, own: int | None) -> list[tuple[str, date]]:
-    """(run, day) of every other gallery that has its day."""
-    from .fb_text_post import _day as day_of
-    return [(p["run_id"], day) for p in db.list_scheduled_posts(HOLDING)
-            if p["kind"] == KIND and p["id"] != own and (day := day_of(p.get("due_at")))]
+class Days:
+    """What takes a day from a gallery, read once for a whole pass. `taken` holds the galleries that have a day:
+    those out or on their way, and each one given a day here (`give`)."""
+
+    def __init__(self, db: Any, now: datetime, outlook: dict[str, Any] | None = None, own: int | None = None) -> None:
+        from .fb_text_post import _day as day_of
+        from .posting_view import carousel_outlook
+        from .publishable import promised
+        self.db, self.now, self.own, self.feed = db, now, own, post_schedule.feed_posts_on(db)
+        self._topics: dict[str, tuple[str, bool]] = {}
+        runs = {p["id"]: p["run_id"] for p in db.list_scheduled_posts(("waiting",))}
+        self.carousels = [(runs.get(pid, ""), _day(at))
+                          for pid, at in (outlook or carousel_outlook(db, now))["plan"].items()]
+        self.reels = [(p["run_id"], day) for p in [*db.list_scheduled_posts(("pending", "waiting", "blocked")),
+                                                   *promised(db)]
+                      if p["kind"] == "reel" and (day := day_of(p.get("due_at")))]
+        self.taken = {p["run_id"]: day for p in db.list_scheduled_posts(OUT)
+                      if p["kind"] == KIND and p["id"] != own and (day := day_of(p.get("due_at")))}
+
+    def give(self, run_id: str, at: datetime) -> None:
+        self.taken[run_id] = _day(at)
+
+    def _topic(self, run_id: str) -> tuple[str, bool]:
+        if run_id not in self._topics:
+            topic = str((self.db.get_run(run_id) or {}).get("topic_id") or "")
+            self._topics[run_id] = topic, bool(topic and (self.db.get_topic_by_id(topic) or {}).get("sensitivity"))
+        return self._topics[run_id]
+
+    def problem(self, run_id: str, at: datetime) -> str:
+        """Why this episode's gallery does not go to Facebook at `at`: "" when it can, UNCONFIRMED while that depends
+        on a sensitive post of unknown outcome, "no" for any other reason."""
+        from . import config
+        day, (topic, sensitive) = _day(at), self._topic(run_id)
+        if "facebook" not in post_schedule.carousel_platforms(day, self.feed) or day in [
+                d for run, d in [*self.carousels, *self.taken.items()] if run != run_id] or feed_day_taken(
+                self.db, day, exclude_id=self.own):
+            return "no"
+        if not sensitive:
+            return ""
+        for run, other in [*self.carousels, *self.reels, *self.taken.items()]:
+            if abs((day - other).days) <= config.SENSITIVE_TOPIC_GAP_DAYS and self._topic(run)[1] and (
+                    self._topic(run)[0] != topic):
+                return "no"
+        why = self.db.topic_problem(topic, at, run_id=run_id, spacing_only=True)
+        return UNCONFIRMED if why == UNCONFIRMED else "no" if why else ""
+
+    def first(self, run_id: str, until: datetime) -> tuple[datetime | None, bool]:
+        """(the first carousel slot up to `until` it can take, None when there is none; whether an unconfirmed post is
+        what keeps it from one)."""
+        from . import cadence
+        slots, unsure = cadence.carousel_slots(self.db), False
+        for n in range((_day(until) - _day(self.now)).days + 1):
+            for slot in slots(_day(self.now) + timedelta(days=n)):
+                if self.now + post_schedule.LEAD <= slot <= until:
+                    why = self.problem(run_id, slot)
+                    if not why:
+                        return slot, False
+                    unsure = unsure or why == UNCONFIRMED
+        return None, unsure
 
 
-def _fits(db: Any, run_id: str, now: datetime, until: datetime, own: dict[str, Any] | None,
-          outlook: dict[str, Any] | None) -> Callable[[datetime], bool]:
-    """Whether this episode's gallery may go to Facebook at a time up to `until`. `own`: its booking, left out of what
-    takes a day."""
-    from . import config
-    from .posting_view import carousel_outlook
-    outlook = outlook or carousel_outlook(db, now)
-    runs = {p["id"]: p["run_id"] for p in db.list_scheduled_posts(("waiting",))}
-    planned = [(runs.get(pid, ""), _day(at)) for pid, at in outlook["plan"].items()]
-    others = _holding(db, (own or {}).get("id"))
-    taken = {day for _, day in planned + others}
-    topic, near = (db.get_run(run_id) or {}).get("topic_id"), set()
-    if _sensitive(db, topic):   # the booked Reels and what is out: db.topic_problem; what is planned: here
-        near = {day for run, day in planned + others
-                if (other := (db.get_run(run) or {}).get("topic_id")) != topic and _sensitive(db, other)}
-
-    def fits(slot: datetime) -> bool:
-        day = _day(slot)
-        return (slot <= until and "facebook" in post_schedule.carousel_platforms(day) and day not in taken
-                and not any(abs((day - other).days) <= config.SENSITIVE_TOPIC_GAP_DAYS for other in near)
-                and not feed_day_taken(db, day, exclude_id=(own or {}).get("id"))
-                and not (topic and db.topic_problem(topic, slot, run_id=run_id, spacing_only=True)))
-    return fits
-
-
-def free_slot(db: Any, run_id: str, now: datetime, until: datetime, *, own: dict[str, Any] | None = None,
-              outlook: dict[str, Any] | None = None) -> datetime | None:
-    """The first carousel slot up to `until` that _fits, None when there is none."""
-    from . import cadence
-    fits, slots = _fits(db, run_id, now, until, own, outlook), cadence.carousel_slots(db)
-    days = (_day(now) + timedelta(days=n) for n in range((_day(until) - _day(now)).days + 1))
-    return next((s for day in days for s in slots(day) if s >= now + post_schedule.LEAD and fits(s)), None)
+def not_now(db: Any, post: dict[str, Any], now: datetime) -> str:
+    """Why a gallery whose slot has come does not go out at this moment, asked inside its claim, right before the
+    upload: its day was planned before the pass, and a Reel's long upload, a pause or an approval may have
+    changed it."""
+    from .posting_view import SLOT_GRACE
+    at = post_schedule._parse(post.get("due_at"))
+    if at is None or now >= at + SLOT_GRACE:
+        return "its slot has passed"
+    why = Days(db, now, own=post["id"]).problem(post["run_id"], now)
+    return "" if not why else why if why == UNCONFIRMED else "its day is no longer free"
 
 
 # ------------------------------------------------------------------ whether it may go
+def pictures(files: list[str]) -> dict[str, str]:
+    """{name: SHA-256} of Facebook's own copies of these slides, in the order they are sent. Raises ValueError when one
+    is missing: Instagram's slides are never sent in their place."""
+    from .publisher import facebook_slides
+    sent = facebook_slides(files) if files else []
+    if not sent or any(Path(f).parent.name != "carousel_fb" or not Path(f).is_file() for f in sent):
+        raise ValueError("Facebook's copies of its pictures are no longer on disk")
+    return {Path(f).name: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in sent}
+
+
+def changed(files: list[str], own: dict[str, Any] | None) -> str:
+    """Why its pictures are not those it was booked with; "" when they are. Read again just before the upload."""
+    try:
+        now = pictures(files)
+    except (OSError, ValueError) as e:
+        return str(e) if isinstance(e, ValueError) else "its pictures cannot be read"
+    if own is not None and list(((own.get("detail") or {}).get("pictures") or {}).items()) != list(now.items()):
+        return "its pictures are no longer those it was booked with"
+    return ""
+
+
 def refusal(coordinator: Any, run_id: str, files: list[str], own: dict[str, Any] | None = None) -> str:
-    """Why this gallery cannot go to Facebook, whatever its day; "" when nothing holds it."""
+    """Why this gallery cannot go to Facebook, whatever its day; "" when nothing holds it. A database that cannot be
+    read now raises: that passes, and is no answer."""
     from . import ai_label
     from .publisher import facebook_slides
-    if out := on_facebook(coordinator.db, run_id, own):
+    if out := on_facebook(coordinator.db, run_id, own) or changed(files, own):
         return out
-    if not files or any(not Path(f).is_file() for f in files):
-        return "its pictures are no longer on disk"
-    if broken := coordinator._binding_problem(run_id, require_approval=True):
+    if broken := coordinator._binding_problem(run_id, require_approval=True, raising=True):
         return broken
     label = ai_label.assess_photos(facebook_slides(files))
     if label["facebook_hold"]:
@@ -202,46 +265,25 @@ def _repeats(coordinator: Any, run_id: str) -> str:
 
 
 # ------------------------------------------------------------------ booking it
-def _add(db: Any, run_id: str, slot: datetime, files: list[str], until: datetime) -> int | None:
-    """Its booking, or None when the episode has one: asked and written in one transaction."""
-    at = datetime.now(UTC).isoformat()
+def _add(db: Any, item: dict[str, Any], slot: datetime) -> int | None:
+    """Its booking, or None when the episode has one: asked and written in one transaction. One that had expired for
+    want of a day is booked again with its count of retries, and so with its key."""
+    due, now = slot.astimezone(UTC).isoformat(), datetime.now(UTC).isoformat()
+    detail = {"until": item["until"].astimezone(UTC).isoformat(), "pictures": pictures(item["files"])}
+    if old := item.get("post"):
+        kept = {k: v for k, v in (old.get("detail") or {}).items() if k not in (NO_DAY, "reason", "expired_at")}
+        done = db.update_scheduled_post(old["id"], "pending", due_at=due, detail={**kept, **detail}, expect="expired")
+        return old["id"] if done else None
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = ? AND NOT (status = 'expired' AND "
-                        "COALESCE(detail_json, '') LIKE ?)", (run_id, KIND, f'%"{NO_DAY}": true%')).fetchone():
+        if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = ?",
+                        (item["run_id"], KIND)).fetchone():
             return None
         return conn.execute(
             "INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, "
-            "updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)",
-            (run_id, KIND, slot.astimezone(UTC).isoformat(), json.dumps(files),
-             json.dumps({"until": until.astimezone(UTC).isoformat()}), at, at)).lastrowid
-
-
-def book(coordinator: Any, carousel: dict[str, Any], out: datetime, now: datetime) -> tuple[datetime | None, str]:
-    """(the time its gallery is booked for, "") or (None, why Facebook gets none, "" while it is only not booked
-    yet)."""
-    from . import content_ledger
-    db, run_id, until = coordinator.db, carousel["run_id"], out + LIMIT
-    skipped = coordinator.__dict__.setdefault("_galleries_refused", {})   # asked again at each start, not each pass
-    if run_id in skipped:
-        return None, skipped[run_id]
-    slot = free_slot(db, run_id, now, until)
-    if slot is None:
-        return None, ""
-    if why := refusal(coordinator, run_id, carousel["files"]):
-        skipped[run_id] = why
-        log.info("The Facebook gallery of %s is not booked: %s", run_id, why)
-        return None, why
-    pid = _add(db, run_id, slot, carousel["files"], until)
-    if pid is None:
-        return None, ""
-    try:   # the facts and photos it shows are Facebook's from now on, as a booked carousel's
-        if plan := _plan(db, run_id):
-            content_ledger.record_booked(db, plan, pid)
-    except Exception as e:  # noqa: BLE001 - a record never stops a post
-        coordinator._ledger_error(run_id, "carousel", e)
-    log.info("The Facebook gallery of %s is booked for %s (booking %s).", run_id, slot, pid)
-    return slot, ""
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (item["run_id"], KIND, due, db.GALLERY_BOOKED, json.dumps(item["files"]), json.dumps(detail), now,
+             now)).lastrowid
 
 
 def _info(coordinator: Any, run_id: str, text: str) -> None:
@@ -250,48 +292,105 @@ def _info(coordinator: Any, run_id: str, text: str) -> None:
             actions=coordinator._episode_action(run_id))
 
 
-def book_owed(coordinator: Any, now: datetime) -> int:
-    """Books every gallery that is owed and has a free day: those from before this was so at the first pass after a
-    start, once each. Returns how many it booked."""
-    n = 0
-    for carousel, out in owed(coordinator.db, now):
-        if not coordinator._may_post(carousel["run_id"]):
-            continue
-        slot, _why = book(coordinator, carousel, out, now)
+def _hold_rows(coordinator: Any, run_id: str, pid: int) -> None:
+    """The facts and photos it shows are Facebook's from now on, as a booked carousel's."""
+    from . import content_ledger
+    try:
+        if plan := _plan(coordinator.db, run_id):
+            content_ledger.record_booked(coordinator.db, plan, pid)
+    except Exception as e:  # noqa: BLE001 - a record never stops a post
+        coordinator._ledger_error(run_id, "carousel", e)
+
+
+def _assign(days: Days, items: list[dict[str, Any]]) -> dict[str, tuple[datetime | None, bool]]:
+    """{run: (its slot, whether an unconfirmed post keeps it from one)}: the one whose time runs out first gets the
+    first day it can take. One whose slot is now keeps it."""
+    out: dict[str, tuple[datetime | None, bool]] = {}
+    for item in sorted(items, key=lambda x: (not x.get("due"), x["until"], x["run_id"])):
+        slot, unsure = (item["at"], False) if item.get("due") else days.first(item["run_id"], item["until"])
         if slot:
-            n += 1
-            _info(coordinator, carousel["run_id"],
-                  f"🖼 <b>{html.escape(coordinator.db.run_name(carousel['run_id']))}</b>: its gallery goes to Facebook "
-                  f"{html.escape(post_schedule.fmt(slot))}. It went to Instagram only, for its day.")
-    return n
+            days.give(item["run_id"], slot)
+        out[item["run_id"]] = slot, unsure
+    return out
 
 
-def replan(coordinator: Any, now: datetime) -> None:
-    """Before a posting pass: each booked gallery keeps its time while its day is still free, moves to the next free
-    day when it is not, and expires when none is left."""
+def arrange(coordinator: Any, now: datetime, quiet: str = "") -> set[int]:
+    """Before a posting pass: every booked gallery has a day that is still free, every owed one gets a day, and one
+    whose time is over expires. While all booked ones keep their days and none is owed, nothing moves; else all of
+    them are planned together (`_assign`). Returns the bookings whose day is free, the only ones that may go out in
+    this pass. `quiet`: the run whose carousel has just gone out: its own notice says the time."""
     from .posting_view import SLOT_GRACE, carousel_outlook
     db = coordinator.db
     booked = [p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == KIND]
-    if not booked:
-        return
+    skipped = coordinator.__dict__.setdefault("_galleries_refused", {})   # asked again at each start, not each pass
+    new = [x for x in owed(db, now) if x["run_id"] not in skipped and coordinator._may_post(x["run_id"])]
+    if not booked and not new:
+        return set()
     outlook = carousel_outlook(db, now, may_post=coordinator._may_post)
+    days, items, keep = Days(db, now, outlook), [], True
     for post in booked:
-        detail = post.get("detail") or {}
-        until = post_schedule._parse(detail.get("until")) or now
-        was, at = post.get("due_at"), post_schedule._parse(post.get("due_at"))
-        if at and now < at + SLOT_GRACE and _fits(db, post["run_id"], now, until, post, outlook)(at):
-            continue
-        slot = free_slot(db, post["run_id"], now, until, own=post, outlook=outlook)
-        if slot:
-            if db.update_scheduled_post(post["id"], "pending", due_at=slot.astimezone(UTC).isoformat(),
-                                        expect="pending", expect_due=was or ""):
-                log.info("The Facebook gallery of %s moved from %s to %s.", post["run_id"], was, slot)
-        elif db.update_scheduled_post(post["id"], "expired", expect="pending", detail={
-                **detail, NO_DAY: True, "expired_at": now.isoformat(),
-                "reason": f"no free Facebook day within {LIMIT.days} days of its carousel"}):
-            _info(coordinator, post["run_id"],
-                  f"⌛ <b>{html.escape(db.run_name(post['run_id']))}</b>: its Facebook gallery has no free day before "
-                  f"{html.escape(post_schedule.fmt(until))}, so it is not posted. Its carousel is on Instagram.")
+        at = post_schedule._parse(post.get("due_at"))
+        until = post_schedule._parse((post.get("detail") or {}).get("until")) or now
+        fits = bool(at and now < at + SLOT_GRACE and at <= until and not days.problem(post["run_id"], at))
+        if fits and at:
+            days.give(post["run_id"], at)
+        keep = keep and fits
+        items.append({"run_id": post["run_id"], "until": until, "at": at, "post": post,
+                      "due": fits and at is not None and at < now + post_schedule.LEAD})
+    if keep and not new:
+        return {p["id"] for p in booked}
+    while True:   # an owed one that cannot go out at all leaves its day to the others
+        plan = _assign(Days(db, now, outlook), items + new)
+        refused = {x["run_id"]: why for x in new if plan[x["run_id"]][0] and (
+            why := refusal(coordinator, x["run_id"], x["files"], x["post"]))}
+        if not refused:
+            break
+        skipped.update(refused)
+        log.info("Facebook galleries that are not booked: %s", refused)
+        new = [x for x in new if x["run_id"] not in refused]
+    ready = set()
+    for item in items:
+        slot, unsure = plan[item["run_id"]]
+        if slot and (slot == item["at"] or _move(coordinator, item, slot)):
+            ready.add(item["post"]["id"])
+        elif slot is None and not (unsure and now < item["until"]):   # unconfirmed: it stays as it is, and waits
+            _expire(coordinator, item, now)
+    for item in new:
+        slot = plan[item["run_id"]][0]
+        if slot and (pid := _add(db, item, slot)):
+            ready.add(pid)
+            _hold_rows(coordinator, item["run_id"], pid)
+            log.info("The Facebook gallery of %s is booked for %s (booking %s).", item["run_id"], slot, pid)
+            if item["run_id"] != quiet:
+                _say_when(coordinator, item["run_id"], slot)
+    return ready
+
+
+def _say_when(coordinator: Any, run_id: str, slot: datetime) -> None:
+    _info(coordinator, run_id, f"🖼 <b>{html.escape(coordinator.db.run_name(run_id))}</b>: its gallery goes to Facebook "
+                               f"{html.escape(post_schedule.fmt(slot))}. It went to Instagram only, for its day.")
+
+
+def _move(coordinator: Any, item: dict[str, Any], slot: datetime) -> bool:
+    post = item["post"]
+    if not coordinator.db.update_scheduled_post(post["id"], "pending", due_at=slot.astimezone(UTC).isoformat(),
+                                                expect="pending", expect_due=post.get("due_at") or ""):
+        return False
+    log.info("The Facebook gallery of %s moved from %s to %s.", item["run_id"], post.get("due_at"), slot)
+    _say_when(coordinator, item["run_id"], slot)   # in place of the notice that named the other time
+    return True
+
+
+def _expire(coordinator: Any, item: dict[str, Any], now: datetime) -> None:
+    db, run_id, over = coordinator.db, item["run_id"], now >= item["until"]
+    if not db.update_scheduled_post(item["post"]["id"], "expired", expect="pending", detail={
+            **(item["post"].get("detail") or {}), NO_DAY: True, "expired_at": now.isoformat(),
+            "reason": f"no free Facebook day within {LIMIT.days} days of its carousel"}):
+        return
+    why = (f"its {LIMIT.days} days are over" if over else
+           f"it has no free day before {html.escape(post_schedule.fmt(item['until']))}")
+    _info(coordinator, run_id, f"⌛ <b>{html.escape(db.run_name(run_id))}</b>: its gallery does not go to Facebook, "
+                               f"{why}. Its carousel is on Instagram.")
 
 
 # ------------------------------------------------------------------ after it
@@ -310,7 +409,11 @@ def retry_problem(post: dict[str, Any]) -> str:
 
 def retry_slot(db: Any, post: dict[str, Any], now: datetime) -> datetime | None:
     """When a failed one would go out again: within LIMIT of your Retry, as a new one of today."""
-    return free_slot(db, post["run_id"], now, now + LIMIT, own=post)
+    days = Days(db, now, own=post["id"])
+    for other in db.list_scheduled_posts(("pending",)):
+        if other["kind"] == KIND and (at := post_schedule._parse(other.get("due_at"))):
+            days.give(other["run_id"], at)
+    return days.first(post["run_id"], now + LIMIT)[0]
 
 
 def retry(coordinator: Any, post: dict[str, Any], now: datetime) -> str:

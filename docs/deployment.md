@@ -894,8 +894,13 @@ booked again. A carousel that still goes to Instagram alone (a day kept free, or
 or text post) is owed its Facebook gallery: a booking of its own (kind `fb_gallery`, src/fb_gallery.py) puts the same
 approved pictures on Facebook alone, at a carousel slot of the next free Facebook day, one a day, within 14 days of the
 Instagram post. It gives way to every carousel, text post and photo card, stands on Posting with its own Cancel, and is
-sent once. At the first start with this release the carousels of the last 14 days whose booking says
-`carousel_platforms: ["instagram"]` get theirs. A rollback leaves such a booking alone: an older release never posts it.
+sent once, and only with the Facebook copies it was booked with. At the first start with this release the carousels of
+the last 14 days whose booking says `carousel_platforms: ["instagram"]` get theirs.
+
+After a rollback nothing of it is posted, and nothing of it holds an install: a booked gallery is kept in the database
+under the status `gallery`, which older releases (up to v1.0.0-rc100) neither list nor count in
+`scripts/release_gate.py`. It is not on Posting there either. The next release with galleries finds it again: it gets a
+new day while its 14 days run, or expires with one quiet notice.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

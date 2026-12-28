@@ -249,7 +249,7 @@ def carousel_reach(post: dict[str, Any] | None = None, slot: datetime | None = N
 SET_ASIDE_CLIP = 40   # characters of a set-aside FACEBOOK_CAROUSEL_DAYS value Status quotes
 
 
-def facebook_days_line() -> str:
+def facebook_days_line(db: Any = None) -> str:
     """Status's one line about FACEBOOK_CAROUSEL_DAYS, plain text (Status escapes it: it may quote operator text).
     While the setting narrows Facebook (some carousel day is Instagram only, by post_schedule.carousel_platforms):
     the days a carousel also goes to Facebook, or that there is none. While its value was set aside because it could
@@ -260,7 +260,8 @@ def facebook_days_line() -> str:
     if config.FACEBOOK_CAROUSEL_DAYS is None and config.facebook_carousel_days_note:
         written = clip_words(" ".join(config.FACEBOOK_CAROUSEL_DAYS_RAW.split()), SET_ASIDE_CLIP)
         return f'FACEBOOK_CAROUSEL_DAYS "{written}" not used: carousels go to Facebook on every carousel day'
-    reach = {day: post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS}
+    feed = post_schedule.feed_posts_on(db)
+    reach = {day: post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS}
     if not any(sent and "facebook" not in sent for sent in reach.values()):
         return ""
     days = [day.capitalize() for day, sent in reach.items() if "facebook" in sent]
@@ -371,6 +372,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
                            "load": (0, 0), "own": set()}
     if not waiting:
         return out
+    feed_on = post_schedule.feed_posts_on(db)
     runs = {p["id"]: db.get_run(p["run_id"]) or {} for p in waiting}
     plan: dict[int, datetime] = out["plan"]
     for p in waiting:   # at your own time, or right after its late Reel, while spacing allows it
@@ -391,6 +393,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
             if at.date() in feed or (taken or "").startswith(at.date().isoformat()) or any(
                     s.date() == at.date() and s < at for s in [*plan.values(), *gone]):
                 plan[pid] = post_schedule.InstagramSlot.combine(at.date(), at.timetz())
+        for pid, at in plan.items():     # each slot keeps the platforms this plan gives it
+            plan[pid] = post_schedule.with_reach(at, feed_on)
     if not waiting:
         instagram_only()
         out["load"] = (len(everyone), len(plan))
@@ -416,7 +420,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         slot = post_schedule.second_of_day(slot, taken, [*plan.values(), *gone])
         eligible = []
         feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
-                    and "facebook" in post_schedule.carousel_platforms(slot))
+                    and "facebook" in post_schedule.carousel_platforms(slot, feed_on))
         for p in waiting:
             if p["id"] in plan or not post_schedule.carousel_may_take(slot, reels[p["id"]][1]):
                 continue
@@ -806,7 +810,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             if run.get("master_video_path") and planned(folder) and not no_real_photo(folder):
                 buttons.append([{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}])
         if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
-            lines.append("  " + e(reach_line(p, plan.get(p["id"]), any(x["kind"] == "fb_gallery" for x in posts))))
+            lines.append("  " + e(reach_line(p, plan.get(p["id"]), any(x["kind"] == "fb_gallery" for x in posts), db)))
         if p["kind"] == "fb_gallery" and p["status"] == "pending":
             lines.append("  Its carousel's pictures, on Facebook alone. It moves to a later day if a carousel needs "
                          "this one.")
@@ -930,24 +934,24 @@ def _own(post: dict[str, Any], outlook: dict[str, Any]) -> str:
     return ", your own time" if outlook["plan"].get(post["id"], at) == at else ", right after its late Reel"
 
 
-def instagram_why(slot: datetime, day: str = "") -> str:
+def instagram_why(slot: datetime, day: str = "", db: Any = None) -> str:
     """Why a carousel at `slot` goes to Instagram alone (post_schedule.carousel_platforms): its day is no Facebook
     carousel day, or Facebook has its one picture or text post that day. `day`: the word for it, else its name."""
     day = day or slot.astimezone(post_schedule.tz()).strftime("%A")
     plain = slot.astimezone(post_schedule.tz()).date()
-    if "facebook" in post_schedule.carousel_platforms(plain):
+    if "facebook" in post_schedule.carousel_platforms(plain, post_schedule.feed_posts_on(db)):
         return f"Facebook has its one picture or text post {day if day == 'today' else 'on ' + day}"
     return f"{day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)"
 
 
-def reach_line(post: dict[str, Any], slot: datetime | None = None, gallery: bool = False) -> str:
-    """The episode page's line under a carousel that goes or went to Instagram only (carousel_reach): why, and what
-    Facebook gets: its gallery on a later day (src/fb_gallery.py; `gallery`: the episode has one, below), or nothing. A
+def reach_line(post: dict[str, Any], slot: datetime | None = None, gallery: bool = False, db: Any = None) -> str:
+    """The episode page's line under a carousel that goes or went to Instagram only (carousel_reach): why, and that its
+    Facebook gallery is below when it has one (`gallery`: src/fb_gallery.py). One that is not booked is not promised. A
     waiting one names its slot's day; the day counts as the slot loop reads it there."""
     if post.get("status") == "waiting" and slot:
-        return f"{INSTAGRAM_ONLY}: {instagram_why(slot)}. Its gallery goes to Facebook on a later free day."
+        return f"{INSTAGRAM_ONLY}: {instagram_why(slot, db=db)}."
     return f"{INSTAGRAM_ONLY}: Facebook was left out for its day" + (
-        ". Its Facebook gallery is below." if gallery else ", and no gallery is booked there.")
+        ". Its Facebook gallery is below." if gallery else ".")
 
 
 def _post_now_followers(db, run_id: str, run: dict[str, Any]) -> set:
@@ -1250,9 +1254,10 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
         return None
     from .fb_text_post import feed_post_on
     today = (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date()
-    reach = post_schedule.carousel_platforms(today)
+    feed = post_schedule.feed_posts_on(db)
+    reach = post_schedule.carousel_platforms(today, feed)
     if reach and "facebook" not in reach:
-        left = any("facebook" in post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS)
+        left = any("facebook" in post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS)
         return (f"{today.strftime('%A')} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): "
                 + ("carousels go to Instagram only then. Retry the carousel on a Facebook carousel day." if left else
                    "the setting leaves none. To retry the carousel on Facebook, name a carousel day in it and "
@@ -1409,7 +1414,7 @@ def feed_also(db, slot: datetime) -> str:
     that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or "":
     also for a day whose carousel goes to Instagram only (it is no Facebook feed post)."""
     from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of
-    if carousel_reach(slot=slot):
+    if carousel_reach(slot=post_schedule.with_reach(slot, post_schedule.feed_posts_on(db))):
         return ""
     day = slot.astimezone(post_schedule.tz()).date()
     posts = [p for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day]
@@ -2129,9 +2134,9 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
                 else STATUS.get(booked["status"], booked["status"]))
             label = html.escape(db.run_name_within(booked["run_id"], 26))
             rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
-        slots = carousel_slots(day)
+        slots, feed = carousel_slots(day), post_schedule.feed_posts_on(db)
         own = [at for at in plan if at.date() == day and at not in slots]   # at your own time, beside the slots
-        for car in (post_schedule.second_of_day(c, mark, plan) for c in [*slots, *own]):
+        for car in (post_schedule.with_reach(post_schedule.second_of_day(c, mark, plan), feed) for c in [*slots, *own]):
             taken = waiting.get(plan.get(car))
             if not taken and any(abs(car - at) < post_schedule.APART for at in own):
                 continue

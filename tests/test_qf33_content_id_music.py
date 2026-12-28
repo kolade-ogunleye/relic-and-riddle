@@ -443,7 +443,9 @@ def test_main_passes_the_previous_music_only_for_a_regeneration_not_about_the_so
     assert pick(me, {"from_run": "run_a", "reason": "pictures"}) == {"source": "elevenlabs"}
     assert pick(me, {"from_run": "run_gone", "reason": "pictures"}) == {}     # unreadable: still no new score
     source = (ROOT / "main.py").read_text(encoding="utf-8")
-    assert source.count("dry_run=dry_run, previous=self._previous_music(self._feedback()))") == 2   # Reel and documentary
+    assert source.count("previous=self._previous_music(self._feedback())") == 2                # Reel and documentary
+    # rc100: a Reel whose script had one line reworded is scored from its own music instead (test_rc100_line_rewording)
+    assert source.count("previous=self._previous_music(self._feedback()) if own is None else own") == 1
 
 
 # ---------------------------------------------------------------- round 3: R2-3 (the run's own dry flag)

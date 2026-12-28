@@ -191,7 +191,9 @@ def test_render_fresh_and_reuse_start_a_run_with_those_options(db):
     started = []
     handle = make_command_handler(db, lambda: None, lambda content_format="reel", extra=None: started.append(extra) or "🎬 Starting")
     key = str(db.run_key("run_old"))
-    assert handle(*route("render", f"fresh voice reuse {key}")) == "🎬 Starting"
+    title = db.list_all_topics()[0]["title"]
+    # rc100: the answer names the topic whose work is reused
+    assert handle(*route("render", f"fresh voice reuse {key}")) == f"⚡ <b>Run: {title}</b>\n🎬 Starting"
     assert started == [["--fresh-from", "voice", "--reuse-from", "run_old"]]
     for wrong in ("fresh pictures", "reuse 99999", "fresh"):
         reply = handle(*route("render", wrong))

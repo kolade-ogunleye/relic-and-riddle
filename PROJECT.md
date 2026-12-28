@@ -80,6 +80,8 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
+| `src/line_rewording.py` | One sentence said again, once in a run, toward a photo the topic has, before the run is given up for that line; the same facts, or not taken (rc100). |
+| `src/opening_shot.py` | Whether a photo may open a Reel: it fills the 9:16 frame at its own resolution with its subject large (rc100). |
 | `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |

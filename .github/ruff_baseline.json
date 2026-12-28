@@ -1794,7 +1794,7 @@
    "E501": 1
   },
   "tests/test_qf33_content_id_music.py": {
-   "E501": 3
+   "E501": 2
   },
   "tests/test_qf34_compliance.py": {
    "E501": 4,

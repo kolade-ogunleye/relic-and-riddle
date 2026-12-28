@@ -317,4 +317,5 @@ def test_the_message_for_a_long_hold_alone_says_what_to_do():
 
 def test_the_main_run_raises_the_planners_message():
     source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
-    assert "raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held," in source
+    said = source.index("refused = MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held,")
+    assert "raise refused" in source[said:said + 600]

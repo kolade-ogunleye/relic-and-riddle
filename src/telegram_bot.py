@@ -1178,7 +1178,9 @@ def origin_label(origin: str, models: dict | None = None) -> str:
     production sends writing and checking to the billed key (FREE_TIER_HEAVY=false), and the card said
     "gemini-free" for a run billed on the paid key (operator, 2026-10-25). `models`, the run's llm_models: a writer
     that stood in for Gemini is named (rc-openai: "OpenAI (GPT-6.2 Astra)", or a Claude model), never "Gemini"."""
-    from . import config, openai_llm
+    from . import claude_first, config, openai_llm
+    if origin == "gemini-free" and (models or {}).get("order") == claude_first.ENGINE and models.get("writer"):
+        return " and ".join(str(m) for m in models.get("writer_named") or models["writer"])
     writers = [str(m) for m in (models or {}).get("writer") or []] if origin == "gemini-free" else []
     named_on = [str(m) for m in (models or {}).get("writer_named") or []] if origin == "gemini-free" else []
     if (models or {}).get("asked_for_draft") and writers:   # rc97: asked for a draft, not standing in for an outage

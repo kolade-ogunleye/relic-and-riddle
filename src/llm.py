@@ -29,7 +29,7 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar
 
 import anthropic
 from pydantic import BaseModel
@@ -56,14 +56,23 @@ _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _REFUSAL_FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-fable-5", "claude-sonnet-5-5")
 _MAX_CONTINUATIONS = 5
 
-# USD per million tokens (input, output); web search is $10 per 1,000 searches.
+# USD per million tokens (input, output); web search is $10 per 1,000 searches. With CACHE_READ and LONG_PROMPT from
+# platform.claude.com/docs/en/about-claude/pricing, read 2026-12-27. Writing the 5-minute cache costs 1.25 x the input.
 MODEL_PRICES = {
+    "claude-fable-5-2": (8.00, 40.00),
     "claude-fable-5-1": (10.00, 50.00),
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-opus-5": (5.00, 25.00),
+    "claude-opus-4-8": (5.00, 25.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-sonnet-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
 }
+CACHE_READ = {"claude-fable-5-2": 0.025, "claude-fable-5-1": 0.025, "claude-opus-5-6": 0.05, "claude-opus-5-5": 0.05,
+              "claude-sonnet-5-6": 0.05, "claude-sonnet-5-5": 0.05}   # of the input price; every other model 0.1
+LONG_PROMPT = {"claude-haiku-5-5": (100_000, 0.50, 2.50)}   # a longer prompt pays these prices for all its tokens
 WEB_SEARCH_PRICE = 0.01
 
 
@@ -258,24 +267,84 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, max_retries=0)
 
 
+def _prices(model: str, tokens_in: int = 0) -> tuple[float, float]:
+    model = base_model(model)
+    longer = LONG_PROMPT.get(model)
+    return longer[1:] if longer and tokens_in > longer[0] else MODEL_PRICES.get(model, MODEL_PRICES["claude-opus-5-5"])
+
+
+def _input_parts(usage) -> tuple[int, int, int]:
+    """(plain, written to the cache, read from it): together a request's whole input."""
+    return tuple(int(getattr(usage, f"{part}input_tokens", 0) or 0) for part in ("", "cache_creation_", "cache_read_"))
+
+
 def call_cost(model: str, usage) -> float:
-    in_price, out_price = MODEL_PRICES.get(model, MODEL_PRICES["claude-opus-5-5"])
-    inputs = (getattr(usage, "input_tokens", 0) or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) * 1.25 \
-        + (getattr(usage, "cache_read_input_tokens", 0) or 0) * 0.1
+    plain, written, read = _input_parts(usage)
+    in_price, out_price = _prices(model, plain + written + read)
+    inputs = plain + written * 1.25 + read * CACHE_READ.get(base_model(model), 0.1)
     searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
     return inputs / 1e6 * in_price + (getattr(usage, "output_tokens", 0) or 0) / 1e6 * out_price + searches * WEB_SEARCH_PRICE
 
 
+# "Claude first" (src/claude_first.py): what the request being answered may cost is held against the cap until _record
+# puts its real cost there.
+_hold: contextvars.ContextVar[str] = contextvars.ContextVar("llm_hold", default="")
+
+
+def _metered(send: Callable[[str], object], system, messages, max_tokens: int, searches: int = 0
+             ) -> Callable[[str], object]:
+    """`send`, with each request's most possible cost held against the cap before it goes out; as it is while Claude
+    first is off. `messages` is read at each send (a paused answer makes it longer)."""
+    from . import claude_first
+    if not claude_first.on():
+        return send
+
+    def metered(model: str):
+        tokens = claude_first.tokens_of(system, messages) + searches * 15_000   # what a search puts in the prompt
+        in_price, out_price = _prices(model, tokens)
+        read = tokens / 1e6 * in_price * 1.25 + searches * WEB_SEARCH_PRICE
+        most = read + max_tokens / 1e6 * out_price
+        key = claude_first.hold(most)
+        try:
+            response = send(model)
+        except anthropic.APITimeoutError:
+            claude_first.settle(key, model, tokens, read)
+            raise
+        except ValueError:   # answered, and not readable: most often an answer that ran on to its last token
+            claude_first.settle(key, model, tokens, most)
+            raise
+        except BaseException:
+            claude_first.release(key)
+            raise
+        _hold.set(key)
+        return response
+    return metered
+
+
 def _record(response) -> None:
+    try:
+        _record_answer(response)
+    finally:
+        if key := _hold.get():
+            from . import claude_first
+            _hold.set("")
+            claude_first.release(key)
+
+
+def _record_answer(response) -> None:
     usage = getattr(response, "usage", None)
-    if usage is None or _record_usage is None:
+    record = _record_usage
+    if record is None and _hold.get():   # a process that wired no ledger (a script): the cap still counts it
+        from .db import PipelineDatabase
+        record = PipelineDatabase().record_llm_usage
+    if usage is None or record is None:
         return
     model = getattr(response, "model", CLAUDE_MODEL)
     searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
     try:
-        _record_usage(model=model, input_tokens=getattr(usage, "input_tokens", 0) or 0,
-                      output_tokens=getattr(usage, "output_tokens", 0) or 0,
-                      web_searches=searches, cost_usd=round(call_cost(model, usage), 6), task=_task.get())
+        record(model=model, input_tokens=sum(_input_parts(usage)),
+               output_tokens=getattr(usage, "output_tokens", 0) or 0,
+               web_searches=searches, cost_usd=round(call_cost(model, usage), 6), task=_task.get())
     except Exception as e:  # accounting must never break a run
         log.warning("Could not record Claude usage: %s", e)
 
@@ -288,6 +357,10 @@ def month_spent() -> float:
 def model_chain(models: Optional[List[str]] = None) -> List[str]:
     """Models to try, best first (or `models` if given), honouring the monthly budget."""
     chain = list(models) if models else [CLAUDE_MODEL] + [m for m in CLAUDE_FALLBACK_MODELS if m != CLAUDE_MODEL]
+    from . import claude_first
+    if claude_first.on():   # its own cap and cycle; at the cap Gemini takes over, not another Claude model
+        claude_first.check_cap()
+        return chain
     if CLAUDE_MONTHLY_BUDGET_USD > 0 and _month_spend is not None:
         spent = month_spent()
         if spent >= CLAUDE_MONTHLY_BUDGET_USD:
@@ -347,7 +420,7 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
     """Sends the first request down the model chain. Returns (response, model used)."""
     last: Optional[Exception] = None
     failures: list[Exception] = []
-    from . import provider_status
+    from . import claude_first, provider_status
     chain = model_chain(models)
     for position, model in enumerate(chain):
         tries = PRIMARY_TRIES if position == 0 else FALLBACK_TRIES
@@ -379,6 +452,9 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
             except _CAPACITY_ERRORS as e:
                 last = e
                 failures.append(e)
+                if isinstance(e, anthropic.APITimeoutError) and claude_first.on():
+                    # Gemini stands behind it: a request that already waited its whole time is not sent again
+                    raise ProviderUnavailable(f"{model} did not answer in time.", providers=("Claude",)) from e
                 if attempt < tries:
                     log.warning("%s failed (%s); trying it once more.", model, type(e).__name__)
                     time.sleep(RETRY_PAUSE_SECONDS)
@@ -434,7 +510,7 @@ class _CallRecord:
 
     def add(self, response) -> None:
         usage = getattr(response, "usage", None)
-        self.tokens_in += int(getattr(usage, "input_tokens", 0) or 0)
+        self.tokens_in += sum(_input_parts(usage))
         self.tokens_out += int(getattr(usage, "output_tokens", 0) or 0)
         self.searches += int(getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0)
 
@@ -471,6 +547,7 @@ def research(system: str, prompt: str, *, web_search_uses: int, effort: str = "h
                 )
             raise
 
+    send = _metered(send, system, messages, max_tokens, web_search_uses)
     record, model = _CallRecord(), "claude"
     try:
         response, model = _first_request(send, models)
@@ -529,6 +606,7 @@ def research_with_evidence(system: str, prompt: str, *, web_search_uses: int, ef
                 )
             raise
 
+    send = _metered(send, system, messages, max_tokens, web_search_uses)
     record, model = _CallRecord(), "claude"
     try:
         response, model = _first_request(send, models)
@@ -578,10 +656,11 @@ def image_block(path, max_side: int = 512) -> dict:
                                         "data": base64.standard_b64encode(buf.getvalue()).decode("ascii")}}
 
 
-def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, effort: str = "high",
-                    max_tokens: int = 16000, models: Optional[List[str]] = None) -> T:
+def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, effort: str = "high",
+                    max_tokens: int = 16000, models: Optional[List[str]] = None,
+                    request_timeout: float | None = None) -> T:
     """One request whose answer must validate against `schema` (no tools).
-    `prompt` may be a string or a list of content blocks (e.g. images then text)."""
+    `prompt` may be a string or a list of content blocks (e.g. images then text), `system` too (a cache mark)."""
     client = _client()
 
     parse_fn = getattr(client.beta.messages, "parse", None)
@@ -593,6 +672,8 @@ def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, e
 
     def send(model: str):
         kw = _model_kwargs(model, effort)
+        if request_timeout:
+            kw["timeout"] = request_timeout
         try:
             return parse_fn(
                 model=model, max_tokens=max_tokens, system=system,
@@ -611,6 +692,7 @@ def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, e
 
     from .ops import record_llm_call
     import time as _time
+    send = _metered(send, system, prompt, max_tokens)
     started = _time.perf_counter()
     for attempt in (1, 2):
         try:
@@ -630,7 +712,7 @@ def structured_call(system: str, prompt: Union[str, list], schema: Type[T], *, e
             raise
     usage = getattr(response, "usage", None)
     record_llm_call(current_task(), model_used, _time.perf_counter() - started,
-                    tokens_in=int(getattr(usage, "input_tokens", 0) or 0), tokens_out=int(getattr(usage, "output_tokens", 0) or 0))
+                    tokens_in=sum(_input_parts(usage)), tokens_out=int(getattr(usage, "output_tokens", 0) or 0))
     _record(response)
     _check_stop(response)
     if response.parsed_output is None:

@@ -15,6 +15,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
+from . import claude_first, free_llm
 from .db import PipelineDatabase
 from .llm import claude_available, format_sources, research, structured_call, task as llm_task
 from .models import PolicyChange, PolicyDigest
@@ -42,6 +43,19 @@ def _key(change: PolicyChange) -> str:
     return hashlib.sha256(f"{change.area}|{change.source_url}|{change.summary[:120]}".encode()).hexdigest()[:16]
 
 
+def _searched(by_claude, prompt: str) -> tuple[str, list]:
+    """The search with Claude first on: Claude's, else Gemini's on the billed key inside its cap."""
+    from . import gemini
+    from .llm import LLMError
+    if not claude_first.closed("policy_watch"):
+        try:
+            return by_claude()
+        except LLMError as e:
+            log.warning("Claude could not search for policy changes (%s); Gemini does.", e)
+            claude_first.note_failure(e)
+    return free_llm.billed(lambda: gemini.research(RESEARCH_SYSTEM, prompt), "policy watch")
+
+
 @llm_task("policy_watch")
 def check(db: PipelineDatabase, now: Optional[datetime] = None) -> List[PolicyChange]:
     """Returns new, sourced policy changes since the last check (and records them as seen)."""
@@ -55,8 +69,16 @@ def check(db: PipelineDatabase, now: Optional[datetime] = None) -> List[PolicyCh
     prompt = (f"Window: {window}.\nCheck each area for changes in that window:\n"
               + "\n".join(f"- {a}" for a in AREAS)
               + "\nFor every change: date, area, what changed, the source URL.")
-    notes, retrieved = research(RESEARCH_SYSTEM, prompt, web_search_uses=8, effort="medium")
-    digest = structured_call(
+    def by_claude() -> tuple[str, list]:
+        return research(RESEARCH_SYSTEM, prompt, web_search_uses=8, effort="medium")
+
+    structure = structured_call
+    if not claude_first.on():
+        notes, retrieved = by_claude()
+    else:   # its search goes to Gemini too when Claude's cap is reached or it is out
+        notes, retrieved = _searched(by_claude, prompt)
+        structure = free_llm.call
+    digest = structure(
         STRUCTURE_SYSTEM,
         f"<findings>\n{notes}\n</findings>\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
         "List each change. source_url must be one of the retrieved sources. impact: what it means for this "

@@ -81,7 +81,7 @@ def stuck(db: Any, now: datetime) -> list[str]:
         why = html.escape(stop["why"], quote=False)
         out.insert(0, f"Only the daily run starts. {why} A finished video, the next version or "
                       "your tap ends this.")
-    elif why := autopilot.uncapped():
+    elif why := autopilot.uncapped(db):
         out.insert(0, f"Only the daily run starts by itself: {html.escape(why)}.")
     return out
 

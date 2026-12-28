@@ -65,6 +65,11 @@ these keys in this order ("the model chain" below):
 
 With `SCRIPT_ENGINE=claude` the calls that follow the engine go to Anthropic Claude first instead of Gemini.
 
+With Claude first on (off at install; switched in the bot, 📊 Status · 🧠 Claude first, or `SCRIPT_ENGINE=claude-first`),
+the text calls below go to Anthropic Claude first, `/ask` included, and then down the chain above
+(`src/claude_first.py`, `ROUTES`). Of the pictures only the scene plan's go to Claude. The second fact check and the
+topic proposals stay with Gemini.
+
 Google's terms for the unpaid tier (Gemini API Additional Terms of Service, effective 23 March 2026, read
 2026-12-11) say: "Google uses the content you submit to the Services and any generated responses to provide,
 improve, and develop" its products; "human reviewers may read, annotate, and process your API input and output";

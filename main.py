@@ -12047,8 +12047,10 @@ def main(argv=None) -> int:
 
             def sweep_reviews():
                 """Every 2 minutes: decided reviews nothing is acting on (a command-line decision, say)."""
+                from src import claude_first
                 while not services.wait(120):
                     try:
+                        claude_first.announce(db, bot)   # rc102: who writes now and why (the daemon has its own job)
                         if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
                             resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
                         drain_queue()   # a queue held by a pause or an install starts once that ends
@@ -12520,6 +12522,12 @@ def main(argv=None) -> int:
 
         scheduler.add_job(credits_token_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(UTC))
+
+        def say_claude_first():   # rc102: Gemini took over and why, or Claude is back; nothing to say while it is off
+            from src import claude_first
+            claude_first.announce(coordinator.db, bot)
+
+        scheduler.add_job(say_claude_first, "interval", minutes=1, max_instances=1, coalesce=True)
 
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and

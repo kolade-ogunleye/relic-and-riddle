@@ -125,10 +125,12 @@ def day_spend(db: Any, now: datetime) -> float:
                                       (since,)).fetchone()[0] for table in ("llm_usage", "media_usage")))
 
 
-def uncapped() -> str:
+def uncapped(db: Any = None) -> str:
     """Why nothing starts by itself while a paid key has no cap: for Claude 0 means "no cap", for every other one
     0 means "never called" (config)."""
-    if config.is_configured(config.ANTHROPIC_API_KEY) and config.CLAUDE_MONTHLY_BUDGET_USD <= 0:
+    from . import claude_first
+    if (config.is_configured(config.ANTHROPIC_API_KEY) and config.CLAUDE_MONTHLY_BUDGET_USD <= 0
+            and not claude_first.on(db)):   # it has a cap of its own
         return "Claude has no monthly limit (CLAUDE_MONTHLY_BUDGET_USD is 0)"
     return ""
 
@@ -137,9 +139,12 @@ def money(db: Any, now: datetime, quota: Callable[[], Any], room: float = EPISOD
     """Why no money may be spent by itself now, "" when it may. `quota`: as cadence.plan_second's. Until the day has
     its video its limit is lower: a day that ends without one stays cheap."""
     from . import cadence
-    if why := uncapped():
+    if why := uncapped(db):
         return why
+    from . import claude_first
     spent = day_spend(db, now)
+    if claude_first.on(db):   # its own cap, after which Gemini goes on: no reason to stop a day
+        spent -= claude_first.spent(db, _midnight(now))
     limit = config.AUTOPILOT_DAY_USD if made(db, now) else min(config.AUTOPILOT_NO_VIDEO_USD, config.AUTOPILOT_DAY_USD)
     if spent + room > limit:
         return f"today's limit of ${limit:g} is nearly used (${spent:.2f})"
@@ -376,18 +381,20 @@ def _tried_again(db: Any) -> list[tuple[str, str]]:
 
 
 def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[str, str]]]]:
+    from . import claude_first
     now, on = now or datetime.now(UTC), switched_on(db)
     lines = ["🤖 <b>Work by itself</b>", "", f"Now: <b>{'on' if on else 'off'}</b>", "",
              f"After a run that failed the next topic starts at once, at most {config.AUTOPILOT_STARTS_PER_DAY} runs a "
              "day. A topic that failed is tried again by itself: the next day, with more pictures, or after the next "
              "version.",
              "", f"Limit: ${config.AUTOPILOT_DAY_USD:g} a day for everything, "
-             f"${config.AUTOPILOT_NO_VIDEO_USD:g} while the day has no video; today ${day_spend(db, now):.2f}.",
+             f"${config.AUTOPILOT_NO_VIDEO_USD:g} while the day has no video; today ${day_spend(db, now):.2f}."
+             + (" Claude is not counted in it: it has its own cap." if claude_first.on(db) else ""),
              "You approve every video, as before. ⏸ Pause stops this too."]
     if on and active(db):
         from . import day_worker
         lines += ["", day_worker.line(db, now)]
-    if on and (why := uncapped()):
+    if on and (why := uncapped(db)):
         lines += ["", f"⚠️ Only the daily run starts: {html.escape(why)}."]
     stop = stopped(db, now) if on and active(db) else None
     if stop:

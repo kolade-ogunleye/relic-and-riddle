@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Literal, Tuple
 from pydantic import BaseModel
 
 from . import fact_sheet
-from . import free_llm, prompt_fence, unit_trace
+from . import claude_first, free_llm, prompt_fence, unit_trace
 from .llm import task as llm_task
 
 log = logging.getLogger(__name__)
@@ -164,7 +164,8 @@ def checker_models() -> dict[str, str]:
     """The models check() and evidence_check() run on, as configured: recorded only when no call reported the model
     that answered (llm.watch_served; card_fields.check_field and main._verify_final_copy record that one)."""
     from . import config
-    trace = config.FREE_CHECKER_MODEL if free_llm.enabled() else config.CLAUDE_MODEL
+    claude = not free_llm.enabled() or (claude_first.on() and not claude_first.closed("trace_check"))
+    trace = config.CLAUDE_MODEL if claude else config.FREE_CHECKER_MODEL
     evidence = config.FREE_CHECKER_MODEL if gemini_checker_available() else trace
     return {"trace_check": trace, "evidence_check": evidence}
 
@@ -1248,10 +1249,14 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
         prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
     if heading := heading_context(payload):
         prompt += "\n\n" + HEADING_CONTEXT_NOTE + "\n\n" + prompt_fence.fence("heading_context", heading, mark)
-    from .llm import ProviderUnavailable, writer_models
+    from .llm import LLMError, ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:
-        if gemini_checker_available():
+        if claude_first.on() and free_llm.config.FREE_CHECKER_MODEL in writer_models(payload):
+            # Gemini stood in as the writer on the very model that would check it: Claude checks
+            report, model = _evidence_on_claude(prompt, payload, LLMError("the Gemini checker wrote this draft"))
+            name = f"evidence re-check ({model})"
+        elif gemini_checker_available():
             # On Gemini whatever the writer engine: a different model family from a Claude writer, and a
             # fraction of a cent (the web-searching second opinion on the Claude engine cost $1.70 a call for
             # scripts that already had a verified fact sheet; writer trial, 2026-10-24).
@@ -1260,7 +1265,9 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
                 with free_llm.claude_behind(), free_llm.openai_behind(_openai_may_check(payload)):
                     report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker",
                                                  thinking="medium")
-            except ProviderUnavailable as e:
+            except (ProviderUnavailable, free_llm.FreeQuotaUnavailable) as e:
+                if not isinstance(e, ProviderUnavailable) and not claude_first.on():
+                    raise   # with Claude first on, Gemini's spent caps are no reason for the dear web search either
                 # round 3, N1: Claude may stand in where Claude may be spent (the Claude engine, or the free engine's
                 # capped fallback, as the Q4 gate); only the free engine with no fallback ready stops on the outage
                 if free_llm.claude_fallback_ready() or not free_llm.enabled():

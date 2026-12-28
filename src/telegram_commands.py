@@ -51,7 +51,7 @@ GROUPS = {
 ALIASES = {"start": "dashboard", "home": "dashboard", "pictures": "photos", "posting": "posts", "week": "posts slots",
            "history": "reviews history", "audience": "analytics", "improvements": "improve", "storage": "v2.storage",
            "figures": "v2.figures", "happened": "alerts", "aside": "v2.aside",
-           "autopilot": "v2.self"}
+           "autopilot": "v2.self", "claude": "v2.claude"}
 PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep",
                "upload": "upload", "restore": "restore", "subject": "photosubject"}
 
@@ -122,6 +122,8 @@ def normalise_command(command, args):
         return "history", rest
     elif command == "posts" and first == "slots":
         return "cslots", rest
+    elif command == "v2.claude" and first in ("cap", "day", "off"):   # /claude cap 160 · /claude day 14 · /claude off
+        return "v2.claudeset", args
     elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
         return ("v2.reelset" if rest else "v2.reels"), rest
     elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:

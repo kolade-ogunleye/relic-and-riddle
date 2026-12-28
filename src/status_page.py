@@ -195,7 +195,7 @@ def buttons(db, way_out: dict[str, str] | None) -> list[list[dict[str, str]]]:
             _button("🧰 Jobs", "jobs:"),
         ],
         [_button("🎵 Music", "cmusic:"), _button("📄 All figures", "v2.figures:")],
-        [_button("🤖 Work by itself", "v2.self:")],
+        [_button("🤖 Work by itself", "v2.self:"), _button("🧠 Claude first", "v2.claude:")],
     ]
 
 

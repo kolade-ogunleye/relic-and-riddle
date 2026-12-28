@@ -33,7 +33,7 @@ from typing import Type, TypeVar
 
 from pydantic import BaseModel
 
-from . import config, gemini, slowdown
+from . import claude_first, config, gemini, slowdown
 from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, note_served,
                   served_count)
 
@@ -79,7 +79,9 @@ class GeminiUnavailable(ProviderUnavailable):
 
 
 def enabled() -> bool:
-    return config.SCRIPT_ENGINE == "free"
+    """The free engine's way of working: Wikipedia and its cited pages as evidence, every call through this module.
+    Claude first (src/claude_first.py) is that too, with Claude asked before Gemini."""
+    return config.SCRIPT_ENGINE in ("free", claude_first.ENGINE) or claude_first.on()
 
 
 def available() -> bool:
@@ -467,6 +469,11 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     Every call is recorded in the current run's llm_calls.jsonl (src/ops.py) with its length and tokens."""
     from .llm import current_task
     from .ops import record_llm_call
+    with claude_first.one_call():   # Claude first, where the task is Claude's; call() asked it already
+        got = claude_first.ask(system, prompt, schema, task_class=task_class, effort=thinking,
+                               timeout=request_timeout or timeout)
+    if got is not None:
+        return got
     model = config.FREE_CHECKER_MODEL if role == "checker" else config.FREE_WRITER_MODEL
     if task_class == "light" and isinstance(prompt, str) and config.FREE_LIGHT_MODEL:
         model = config.FREE_LIGHT_MODEL  # its own free limits; photo review (images) stays on the main models
@@ -477,11 +484,11 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     tried = []
     attempts_token, waited_token = _attempts.set(tried), _waited.set(0.0)
     capacity_token = _capacity_waited.set(0.0)
-    noted = served_count()
+    noted, answered = served_count(), ""
     try:
         result = _structured_on(model, system, prompt, schema, role, attempts, task_class, timeout, thinking)
+        answered = next((a["key"] for a in reversed(tried) if a["status"] == "ok"), "")
         if served_count() == noted:   # a Gemini key answered (free, spare or billed: all on `model`)
-            answered = next((a["key"] for a in reversed(tried) if a["status"] == "ok"), "")
             note_served(model, answered)
     except Exception as e:
         record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
@@ -494,9 +501,22 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
         _waited.reset(waited_token)
         _capacity_waited.reset(capacity_token)
     tokens_in, tokens_out = gemini.last_usage()
+    if answered in ("free", "spare"):
+        _record_free(model, tokens_in, tokens_out, task_class)
     record_llm_call(current_task(), model, time.perf_counter() - started, tokens_in=tokens_in or 0,
                     tokens_out=tokens_out or 0, role=role, attempts=tried)
     return result
+
+
+def _record_free(model: str, tokens_in: int, tokens_out: int, task_class: str) -> None:
+    """A free call's tokens in the ledger, at no cost (operator, 2026-12-27: only the billed calls were known, so what
+    all the work would cost elsewhere could not be said). Never raises."""
+    try:
+        from .db import PipelineDatabase
+        PipelineDatabase().record_llm_usage(f"{model} (free tier)", tokens_in or 0, tokens_out or 0, 0, 0.0,
+                                            task=f"free:{task_class}")
+    except Exception as e:  # noqa: BLE001 - accounting never breaks a run
+        log.warning("Could not record a free call's tokens: %s", type(e).__name__)
 
 
 def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, attempts: int,
@@ -643,7 +663,22 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
     stalled free model gives way to the caller's fallback in about a minute instead of five. A timeout is
     not a quota error, so it never triggers the billed fallback. rc-openai: OpenAI, when ready, is the last tier
     behind Gemini and Claude (and behind Claude on the Claude engine); `openai_ok` False keeps it out of a call (a
-    check that must not run on the model that wrote what it checks)."""
+    check that must not run on the model that wrote what it checks). With Claude first on, Claude is asked before all of
+    them, for the tasks that are its (claude_first.ROUTES), and at most once."""
+    if not claude_first.on():
+        return _call(system, prompt, schema, role, task_class, interactive, openai_ok, claude_kwargs)
+    with claude_first.one_call():
+        got = claude_first.ask(system, prompt, schema, task_class=task_class, effort=claude_kwargs.get("effort"),
+                               max_tokens=claude_kwargs.get("max_tokens"), models=claude_kwargs.get("models"),
+                               timeout=INTERACTIVE_TIMEOUT if interactive else None)
+        if got is not None:
+            return got
+        return _call(system, prompt, schema, role, task_class, interactive, openai_ok, claude_kwargs)
+
+
+def _call(system: str, prompt, schema: type[T], role: str, task_class: str, interactive: bool, openai_ok: bool,
+          claude_kwargs: dict) -> T:
+    """call() from Gemini on."""
     from .llm import structured_call
     if enabled():
         if interactive:
@@ -759,7 +794,13 @@ def _openai_takes(system, prompt, schema: type[T], role: str, task_class: str, f
 
 def claude_fallback_ready() -> bool:
     """Claude may stand in for a failed Gemini call: switched on, a key, and a monthly cap above zero
-    (a cap of 0 means "no cap" to structured_call, so it never enables an uncapped fallback)."""
+    (a cap of 0 means "no cap" to structured_call, so it never enables an uncapped fallback). With Claude first on it
+    may whenever it is not out, under that mode's cap; for a task whose limits were measured on Gemini's answers
+    (claude_first.THRESHOLDS_ON_GEMINI) still only with CLAUDE_FALLBACK."""
+    if claude_first.on():
+        from .llm import current_task
+        return (paid_fallback_allowed() and claude_first.stands_in()
+                and (config.CLAUDE_FALLBACK or current_task() not in claude_first.THRESHOLDS_ON_GEMINI))
     if not (config.CLAUDE_FALLBACK and config.CLAUDE_MONTHLY_BUDGET_USD > 0 and paid_fallback_allowed()):
         return False
     from .llm import claude_available
@@ -778,6 +819,6 @@ def claude_engine() -> bool:
 def ready() -> bool:
     """Can script work run at all on the configured engine?"""
     if enabled():
-        return available()
+        return available() or (claude_first.on() and claude_first.stands_in())
     from .llm import claude_available
     return claude_available()

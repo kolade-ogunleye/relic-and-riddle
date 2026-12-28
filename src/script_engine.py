@@ -30,7 +30,7 @@ from .config import (CURATED_SCRIPTS_DIR, HARD_DURATION_CEILING, SECOND_CHECK_EN
                      WORD_COUNT_CEILING, WORD_COUNT_FLOOR)
 from . import audio_engine, config
 from .fact_checker import ClaimFactChecker
-from . import free_llm
+from . import claude_first, free_llm
 from .llm import LLMError, claude_available, format_sources, research, structured_call, task as llm_task
 from . import fact_sheet, improve, llm, prompt_fence, script_edits, trace_check, unit_trace
 from .models import (ActDraft, ActPlan, CarouselSlide, DeepDivePackage, DocumentaryAct, DocumentaryOutline,
@@ -159,7 +159,7 @@ _sleep = time.sleep
 
 
 def _structured(system, prompt, schema, **claude_kwargs):
-    """The free writer model when SCRIPT_ENGINE=free, otherwise Claude."""
+    """The writer: free_llm's order on the free engine and with Claude first, otherwise Claude."""
     if free_llm.enabled():
         return free_llm.call(system, prompt, schema, role="writer", task_class="heavy", **claude_kwargs)
     return structured_call(system, prompt, schema, **claude_kwargs)
@@ -173,8 +173,12 @@ def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]
     ladder's third step (rc97). `drafts_by`: the models that wrote this script's drafts. On the free engine it is
     Claude, only with CLAUDE_FALLBACK on and a monthly cap above zero and not spent (0 means "no cap" to Claude's own
     calls, so here it means never); on the Claude engine it is Gemini, on the free tier where heavy work may use it or
-    on the billed key under its cap."""
-    if free_llm.enabled():
+    on the billed key under its cap. With Claude first on (src/claude_first.py) it is whichever of the two has not
+    written: Gemini, or Claude when Gemini stood in for it."""
+    if claude_first.on() and not any(m.startswith("claude") for m in drafts_by):
+        why = claude_first.closed("script_writing")
+        return (None, why) if why else (structured_call, config.CLAUDE_MODEL)
+    if free_llm.enabled() and not claude_first.on():
         if any(m.startswith("claude") for m in drafts_by):
             return None, "Claude already wrote a draft (Gemini was unavailable)"
         if not config.CLAUDE_FALLBACK:
@@ -194,13 +198,14 @@ def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]
                       else "Gemini is not configured for writing")
 
     def ask(system, prompt, schema, effort: str = "high", **_kwargs):
-        return free_llm.structured(system, prompt, schema, role="writer", task_class="heavy", thinking=effort)
+        with claude_first.gemini():   # the other provider's draft, whoever is first
+            return free_llm.structured(system, prompt, schema, role="writer", task_class="heavy", thinking=effort)
     return ask, config.FREE_WRITER_MODEL
 
 
 def writer_name() -> str:
     """The configured writer as a message names it: its model, "(billed)" where heavy work never uses the free tier."""
-    if not free_llm.enabled():
+    if not free_llm.enabled() or (claude_first.on() and not claude_first.closed("script_writing")):
         return config.CLAUDE_MODEL
     return config.FREE_WRITER_MODEL + ("" if config.FREE_TIER_HEAVY else " (billed)")
 
@@ -225,6 +230,8 @@ def _record_writer(payload: dict[str, Any], served: list[str], earlier: list[str
     models = list(dict.fromkeys(str(m) for m in [*earlier, *served] if m))
     if models:
         payload["llm_models"] = {"writer": models}   # a new draft: its check is recorded when it runs
+        if claude_first.on():   # the card says who wrote and who checked, and nobody "stood in" for the wrong one
+            payload["llm_models"]["order"] = claude_first.ENGINE
 
 
 def _record_named(payload: dict[str, Any], named: list[str], other: str, previous: dict[str, Any] | None) -> None:
@@ -247,6 +254,8 @@ def models_note(models: dict[str, Any]) -> str:
     wrote, who checked), e.g. "🧠 Models: written by claude-sonnet-5-5; second check by claude-fable-5-1"; an OpenAI
     model by its name, "OpenAI (GPT-6.2 Astra)" (rc-openai); "" otherwise."""
     from . import openai_llm
+    if (models or {}).get("order") == claude_first.ENGINE:
+        return claude_first.card_line(models)
     writer = [str(m) for m in (models or {}).get("writer") or []]
     checker = [str(m) for m in (models or {}).get("second_check") or []]
     stood_in = [name for name, here in (("Claude", any(m.startswith("claude") for m in writer + checker)),
@@ -5002,7 +5011,11 @@ class ScriptEngine:
             return False, script_payload, "REJECTED: " + " ".join(problems)
 
         if sheet is not None:  # written from verified facts: trace every claim to them (same evidence each time)
-            passed, confidence, audits, msg = trace_check.check(script_payload, sheet)
+            with llm.watch_served() as traced:
+                passed, confidence, audits, msg = trace_check.check(script_payload, sheet)
+            if traced and (script_payload.get("llm_models") or {}).get("order") == claude_first.ENGINE:
+                script_payload["llm_models"] = {**script_payload["llm_models"],
+                                                "first_check": list(dict.fromkeys(traced))}
             script_payload["copy_check_note"] = trace_check.copy_check_note(script_payload, sheet)   # advisory
             disputed = sum(f["disputed"] for f in sheet["facts"])
             script_payload["fact_sheet_note"] = (f"🧾 Written from a verified fact sheet: {len(sheet['facts'])} facts with quoted "

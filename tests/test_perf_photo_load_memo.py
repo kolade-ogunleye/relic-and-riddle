@@ -178,8 +178,8 @@ def test_the_carousel_draw_drops_what_its_deck_kept(tmp_path, monkeypatch):
             pf.load(p)
             seen.append(len(pf._loaded))
             raise RuntimeError("stop after the load")
-    monkeypatch.setattr(carousel_lazy, "_checked_stills", lambda run_dir, payload: [p])
-    monkeypatch.setattr(carousel_lazy, "digest", lambda run_dir, payload: "d")
+    monkeypatch.setattr(carousel_lazy, "_checked_stills", lambda run_dir, payload, home=None: [p])
+    monkeypatch.setattr(carousel_lazy, "digest", lambda run_dir, payload, home=None: "d")
     rec = carousel_lazy.draw(tmp_path / "run", {}, Gen(), auditor=None, reuse=False)
     assert seen == [1] and rec["held"]
     assert not pf._loaded

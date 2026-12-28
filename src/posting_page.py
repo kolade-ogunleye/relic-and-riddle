@@ -19,6 +19,7 @@ from .posting_view import (
     no_slot_told,
     post_error,
     reel_failed_platforms,
+    reel_unsure,
     reel_targets,
     short_state,
     _skipped,
@@ -60,7 +61,7 @@ def trouble(db, run_id: str, posts: list[dict[str, Any]], outlook: dict[str, Any
             p["kind"] == "reel"
             and p["status"] in ("unknown", "failed")
             and run.get("status") == "published"
-            and not (reel_failed_platforms(db, run_id)[0])
+            and not (reel_failed_platforms(db, run_id)[0] or reel_unsure(db, run_id))
         ):
             continue  # a retry took it out since
         if partly and p["status"] in ("unknown", "failed") and _fresh(p):

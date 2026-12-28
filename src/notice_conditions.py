@@ -322,6 +322,7 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
     with db._conn() as conn:
         runs = [r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'publish_unknown' ORDER BY rowid")]
     out = []
+    from .posting_view import where_unsure
     for run_id in runs:
         if notes.has_open(db, notes.UNCONFIRMED_PREFIX + run_id) or notes.has_open(db, notes.FAIL_PREFIX + run_id):
             continue
@@ -329,8 +330,8 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + notes.UNCONFIRMED_PREFIX + run_id, "section": notes.NEEDS, "emoji": "⚠️",
                     "title": "Did it post?", "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "Its upload started and no confirmation came, so it may be live. Nothing is retried and "
-                            "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
-                            "or It didn't post.",
+                            f"its topic stays held until you answer. Check {where_unsure(db, run_id)}, then tap "
+                            "It posted or It didn't post.",
                     "actions": notes.upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]})
     # Lander ruling on QF-166: after "It didn't post" the choice stays one item until made (Retry Reel or Back to
     # queue), its topic held out of the queue meanwhile; a retry under way or of unknown outcome says so

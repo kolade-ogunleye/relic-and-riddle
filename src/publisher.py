@@ -202,28 +202,19 @@ class UploadPostPublisher:
         if self.facebook_page_id:
             data.append(("facebook_page_id", self.facebook_page_id))
 
-        response = None
-        for attempt in (1, 2):  # the Idempotency-Key makes a retry after a timeout safe
-            try:
-                with open(media["video_path"], "rb") as vf, open(media["thumbnail_path"], "rb") as tf:
-                    _goes_out()
-                    response = requests.post(
-                        f"{self.base_url}/upload",
-                        headers=self._headers(envelope.get("request_id") or envelope["run_id"]),
-                        data=data,
-                        files={"video": (Path(media["video_path"]).name, vf, "video/mp4"),
-                               "cover_image": (Path(media["thumbnail_path"]).name, tf, "image/jpeg")},
-                        timeout=UPLOAD_TIMEOUT,
-                    )
-                break
-            except requests.ConnectionError as e:
-                if attempt == 2:
-                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
-            except requests.Timeout as e:
-                if attempt == 2:
-                    raise PublishUnknown(f"Upload-Post timed out after upload started: {e}") from e
-            log.warning("Upload-Post request failed (attempt %d); retrying with the same idempotency key.", attempt)
-
+        def send() -> requests.Response:
+            with open(media["video_path"], "rb") as vf, open(media["thumbnail_path"], "rb") as tf:
+                _goes_out()
+                return requests.post(
+                    f"{self.base_url}/upload",
+                    headers=self._headers(envelope.get("request_id") or envelope["run_id"]),
+                    data=data,
+                    files={"video": (Path(media["video_path"]).name, vf, "video/mp4"),
+                           "cover_image": (Path(media["thumbnail_path"]).name, tf, "image/jpeg")},
+                    timeout=UPLOAD_TIMEOUT,
+                )
+        # rc100: a connection that broke on the way counted as "failed", and the direct publishers posted it again
+        response = self._send_once(send, "Reel")
         body = self._json(response)
         if response.status_code >= 500:
             raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
@@ -270,10 +261,10 @@ class UploadPostPublisher:
                 log.warning("YouTube thumbnail missing or over 2 MB (%s); YouTube will pick a frame.", thumb.name)
             response = requests.post(f"{self.base_url}/upload", headers=self._headers(envelope["run_id"]),
                                      data=data, files=files, timeout=1800)
-        except requests.ConnectionError as e:
-            raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
-        except requests.Timeout as e:
-            raise PublishUnknown(f"Upload-Post timed out after the YouTube upload started: {e}") from e
+        except requests.RequestException as e:
+            if _never_sent(e):
+                raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
+            raise PublishUnknown(f"Upload-Post gave no answer after the YouTube upload was sent: {e}") from e
         finally:
             for handle in handles:
                 handle.close()

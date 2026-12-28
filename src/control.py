@@ -5316,9 +5316,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             "now.", [[HOME]])
                 if unanswered:   # QF-187: the question that settles it, never a second post of the topic
                     from .notifications import upload_question
+                    from .posting_view import where_unsure
                     return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} may already be live "
-                            "(its upload's outcome is unknown). Check Facebook and Instagram, then answer; if it did "
-                            "not post, you then choose Retry Reel or Back to queue.",
+                            f"(its upload's outcome is unknown). Check {where_unsure(db, unanswered)}, then answer; "
+                            "if it did not post, you then choose Retry Reel or Back to queue.",
                             [upload_question(db.run_key(unanswered)), [HOME]])
                 return "This item cannot be requeued from its current state.", [[HOME]]
             waits = intake_note(db, match["id"], assets_dir)

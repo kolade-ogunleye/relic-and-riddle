@@ -5,9 +5,10 @@ import re
 from types import SimpleNamespace
 
 import pytest
+import requests
 
-from src import config, control, publisher
-from src.posting_view import posting_episode, reel_failed_platforms
+from src import config, control, notice_conditions, publisher
+from src.posting_view import posting_episode, reel_failed_platforms, reel_unsure, where_unsure
 from tests import test_reel_followers_kept
 
 co = test_reel_followers_kept.co   # its fixture
@@ -229,3 +230,124 @@ def test_there_is_no_answer_while_the_retry_is_under_way(unknown):
     from src.publication_lock import publication_lock
     with publication_lock(unknown.db.db_path, unknown.run_id):
         assert _answers(unknown)[1] == [f"retryreelask:{unknown.key}"]
+
+
+# ---------------------------------------------------------------- a platform whose answer never came is never offered
+def _first_post(desk):
+    """The first upload through the real publishers, its outcome on the run as publish_run writes it."""
+    status = desk.co.publisher.publish_reel(desk.envelope(desk.run_id))["status"]
+    desk.db.update_run(desk.run_id, {"unknown": "publish_unknown"}.get(status, status))
+    if status == "unknown":
+        desk.db.update_scheduled_post(desk.co.reel, "unknown", detail={"error": "502"})
+    return status
+
+
+def _direct(facebook):
+    """The direct publishers' last requests: Instagram takes it, Facebook answers `facebook`."""
+    answers = iter([(200, {"id": "ig-1"}), facebook])
+    return lambda: next(answers)
+
+
+def _takes_all(platforms):
+    return 200, {"success": True, "results": {p: {"success": True, "post_url": f"https://x/{p}"} for p in platforms}}
+
+
+def _partly(platforms):
+    return 200, {"success": True, "results": {
+        "instagram": {"success": True, "post_url": "https://i/1"}, "facebook": {"success": False, "error": "no"}}}
+
+
+def test_facebook_is_not_offered_while_its_direct_post_is_unanswered(desk):
+    """Upload-Post answers 400, Instagram's own API posts, Facebook's finish answers 502."""
+    desk.web.finish = _direct((502, {"error": {"message": "gateway"}}))
+    assert _first_post(desk) == "unknown"
+    assert reel_failed_platforms(desk.db, desk.run_id) == ([], 0) and reel_unsure(desk.db, desk.run_id) == ["facebook"]
+    sent = list(desk.web.sent)
+    said = desk.co.retry_reel(desk.run_id)
+    assert "not known whether Facebook has this Reel" in said and desk.web.sent == sent
+    item = next(c for c in notice_conditions.unanswered_uploads(desk.db) if c["run"] == desk.run_id)
+    assert "Check Facebook, then" in item["body"]                                       # only what is open is asked
+    assert desk.db.settle_upload_answer(desk.run_id, posted=False)["settled"]
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["facebook"], 0)             # Instagram has it
+    desk.web.upload_post = _takes_all
+    desk.co.retry_reel(desk.run_id)
+    assert desk.web.sent[len(sent):] == [("upload-post", "facebook")]
+    assert reel_failed_platforms(desk.db, desk.run_id)[0] == reel_unsure(desk.db, desk.run_id) == []
+
+
+def test_a_partial_first_post_keeps_the_retry_of_the_one_that_refused_whatever_you_answer(desk):
+    desk.web.upload_post = _partly
+    assert _first_post(desk) == "unknown"
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["facebook"], 0) and reel_unsure(desk.db, desk.run_id) == []
+    assert desk.db.settle_upload_answer(desk.run_id, posted=False)["settled"]
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["facebook"], 0)             # Instagram's address is proof
+
+
+def test_a_platform_named_without_an_address_is_given_back_by_your_answer(desk):
+    desk.web.upload_post = lambda platforms: (200, {"success": True, "results": {
+        "instagram": {"success": True}, "facebook": {"success": False, "error": "no"}}})
+    _first_post(desk)
+    assert reel_failed_platforms(desk.db, desk.run_id)[0] == ["facebook"]
+    desk.db.settle_upload_answer(desk.run_id, posted=False)
+    assert reel_failed_platforms(desk.db, desk.run_id)[0] == ["facebook", "instagram"]
+
+
+def test_a_retry_of_the_refused_one_leaves_the_open_question_standing(desk):
+    """Instagram refused by both, Facebook unanswered: Instagram may go again; the run still asks about Facebook."""
+    answers = iter([(400, {"error": {"message": "no"}}), (502, {"error": {"message": "gateway"}})])
+    desk.web.finish = lambda: next(answers)
+    _first_post(desk)
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["instagram"], 0)
+    desk.web.upload_post = _takes_all
+    said = desk.co.retry_reel(desk.run_id)
+    assert desk.web.sent[-1] == ("upload-post", "instagram") and "not known whether Facebook has it" in said
+    assert desk.db.get_run(desk.run_id)["status"] == "publish_unknown"
+    assert where_unsure(desk.db, desk.run_id) == "Facebook"
+    assert "not known whether Facebook" in desk.co.retry_reel(desk.run_id)
+    desk.db.settle_upload_answer(desk.run_id, posted=False)
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["facebook"], 1)
+
+
+def test_an_unknown_direct_post_in_a_retry_is_given_back_only_by_your_answer_to_it(desk):
+    _failed(desk, ["facebook"])
+    desk.web.finish = lambda: (502, {"error": {"message": "gateway"}})
+    assert "outcome is not known" in desk.co.retry_reel(desk.run_id)
+    assert reel_failed_platforms(desk.db, desk.run_id) == ([], 1) and reel_unsure(desk.db, desk.run_id) == ["facebook"]
+    assert _answers(desk)[1] == [f"rpok:{desk.key}:1", f"rpno:{desk.key}:1"]
+    desk.handle("rpno", f"{desk.key}:1")
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["facebook"], 1)
+    desk.db.record_publication(desk.topic, desk.run_id, "facebook-page", "unknown", {"platforms": ["facebook"]})
+    assert reel_failed_platforms(desk.db, desk.run_id) == ([], 1)                       # a later upload is not answered
+
+
+def test_an_upload_that_raised_after_a_refusal_is_unanswered_everywhere(desk):
+    _failed(desk)
+    desk.db.record_publication(desk.topic, desk.run_id, "coordinator", "unknown", {"error_type": "RuntimeError"})
+    assert reel_failed_platforms(desk.db, desk.run_id)[0] == []
+    assert reel_unsure(desk.db, desk.run_id) == ["facebook", "instagram"]
+
+
+def test_the_video_of_an_unanswered_retry_is_kept(unknown):
+    from src.retention import still_postable
+    assert unknown.run_id in still_postable(unknown.db)
+
+
+# -------------------------------------------------------------------------- a connection that broke on the way
+@pytest.mark.parametrize("error", [
+    requests.ReadTimeout("read timed out"),
+    requests.ConnectionError("('Connection aborted.', ConnectionResetError(10054, 'reset by peer'))"),
+    requests.ConnectionError("('Connection aborted.', BrokenPipeError(32, 'Broken pipe'))")])
+def test_a_connection_that_broke_after_the_request_began_is_asked_about_and_not_sent_again(desk, error):
+    def breaks(platforms):
+        raise error
+    desk.web.upload_post = breaks
+    assert _first_post(desk) == "unknown"
+    assert desk.web.sent == [("upload-post", "facebook", "instagram")] and desk.web.posted == []
+    assert reel_failed_platforms(desk.db, desk.run_id)[0] == []
+
+
+def test_a_connection_that_was_never_made_goes_to_the_direct_publishers(desk):
+    def refuses(platforms):
+        raise requests.ConnectionError("Caused by NewConnectionError('Failed to establish a new connection')")
+    desk.web.upload_post = refuses
+    assert _first_post(desk) == "published" and sorted(desk.web.posted) == ["facebook", "instagram"]

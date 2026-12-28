@@ -2214,7 +2214,8 @@ class PipelineCoordinator:
         """A partial receipt corrected to full success (Retry Reel or Post Short now reached what it missed) leaves
         Needs you for Info and says so (QF-198: it stayed in Needs you as "posted with problems")."""
         try:
-            if self._reel_failed_platforms(run_id)[0]:
+            from src.posting_view import reel_unsure
+            if self._reel_failed_platforms(run_id)[0] or reel_unsure(self.db, run_id):
                 return
             run = self.db.get_run(run_id) or {}
             payload = run.get("script_payload") or {}
@@ -2928,9 +2929,10 @@ class PipelineCoordinator:
             if (self.db.get_run(run_id) or {}).get("status") != "publish_unknown":
                 return f"⚡ Not posted: {html.escape(_error_words(e))}"
             self._unknown_booking(booking, e)
+            from src.posting_view import where_unsure
             return ("⚡ <b>Outcome unknown</b>: the upload started and no answer came "
-                    f"({html.escape(_error_words(e))}). Check Facebook and Instagram before trying again, so nothing "
-                    "posts twice; then answer It posted or It didn't post.")
+                    f"({html.escape(_error_words(e))}). Check {where_unsure(self.db, run_id)} before trying again, so "
+                    "nothing posts twice; then answer It posted or It didn't post.")
         now = datetime.now(timezone.utc)
         self.db.update_scheduled_post(booking["id"], res["status"], detail={
             "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat()})
@@ -4064,19 +4066,19 @@ class PipelineCoordinator:
         if answered == self.db.NOT_POSTED and choice != self.db.CHOICE_OPEN:
             from src.posting_view import choice_words
             return "🔁 " + choice_words(self.db, run_id, choice)
+        from src.posting_view import nothing_to_retry, reel_targets, reel_unsure, where_unsure
         platforms, retries = self._reel_failed_platforms(run_id)
-        if not platforms:
-            from src.posting_view import reel_targets
-            return ("🔁 Every platform has this Reel; nothing to retry." if reel_targets()
-                    else "🔁 No posting account is set up, so nothing was sent.")
-        if retries >= 2:
-            return "🔁 This Reel has been retried twice; check the platforms by hand."
         # rc100: a Reel retry's own receipt only: a later cover, thumbnail or Short receipt with "retry" in its words hid
         # a retry of unknown outcome, and the next tap sent the Reel again
         last = next((p for p in reversed(self.db.list_publications(run_id)) if p.get("channel") == "reel-retry"), None)
         if last and last.get("status") == "unknown":
             return ("🔁 The last Reel retry's outcome is unknown: check the platform before another, so nothing "
                     "posts twice. Its page in Posting has the two answers, It posted and It didn't post.")
+        if not platforms:
+            return "🔁 " + (nothing_to_retry(self.db, run_id) if reel_targets()
+                           else "No posting account is set up, so nothing was sent.")
+        if retries >= 2:
+            return "🔁 This Reel has been retried twice; check the platforms by hand."
         try:   # a tap tries the fact re-check once more even after its automatic tries ran out
             self._require_release(run, dry_run=False, retry_now=True)
         except ValueError as e:
@@ -4129,7 +4131,10 @@ class PipelineCoordinator:
                                          if res.get(k)}})
         label = html.escape(self.db.run_label(run_id))
         if res.get("status") == "published":
-            if choice is None and run.get("status") in ("publish_unknown", "failed", "scheduled", "approved"):
+            # another platform of its first upload may have it: the run stays unconfirmed, and so its question
+            unsure = where_unsure(self.db, run_id) if reel_unsure(self.db, run_id) else ""
+            if choice is None and not unsure and run.get("status") in (
+                    "publish_unknown", "failed", "scheduled", "approved"):
                 # (after "It didn't post" the choice's move to posted settled run, topic and booking: F3)
                 self.db.update_run(run_id, "published")
                 self.topic_engine.record_status(run["topic_id"], "published", run_id=run_id)
@@ -4137,8 +4142,9 @@ class PipelineCoordinator:
             # Its booking says it posted, and the carousel cancelled when the Reel failed is booked again after it
             # (production, 2026-10-26: a failed slot, then a retry, left it cancelled for good)
             for booking in self.db.list_scheduled_posts(("failed", "unknown"), run_id=run_id):
-                if booking["kind"] == "reel":
-                    self.db.update_scheduled_post(booking["id"], "published", detail={"posted_at": now.isoformat(), "retry": tag})
+                if booking["kind"] == "reel" and not unsure:
+                    self.db.update_scheduled_post(booking["id"], "published",
+                                                  detail={"posted_at": now.isoformat(), "retry": tag})
             from src.posting_view import carousel_standing  # the one rule: Retry Reel's confirmation reads it too
             booked, stands = [], carousel_standing(self.db, run_id)
             if stands != "live" and POST_SCHEDULING:
@@ -4158,6 +4164,8 @@ class PipelineCoordinator:
             posted_on = ", ".join(p for p in platforms if p not in missed)
             if missed:
                 said = f" Not on {', '.join(missed)}: {html.escape(str(res.get('error') or '')[:200])}{said}"
+            if unsure:
+                said = f" It is still not known whether {unsure} has it: look, then answer its question.{said}"
             return f"🔁 Reel re-sent to {posted_on} for {label}: posted. {links}{then}{said}{short}"
         if res.get("status") == "unknown" and not partly and choice is None:
             why = html.escape(str(res.get("error") or "")[:200])
@@ -7500,10 +7508,11 @@ class PipelineCoordinator:
             if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
                 self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"},
                                               expect=other["status"])
+        from src.posting_view import where_unsure
         key = self.db.run_key(post["run_id"])
         text = (f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(post['run_id']))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(_error_words(exc))}). I won't retry automatically, "
-                "to avoid a duplicate post. Check Facebook and Instagram, then tell me:")
+                f"to avoid a duplicate post. Check {where_unsure(self.db, post['run_id'])}, then tell me:")
         # UI-01g: one Needs-you item per run's unconfirmed Reel (the same key as publish_run's), through _notice
         _notice(self, text, buttons=notifications.upload_question(key), group="needs", section="needs",
                 key=notifications.UNCONFIRMED_PREFIX + post["run_id"],
@@ -9345,12 +9354,14 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "publish_unknown", error=pub.get("error"))
             self.topic_engine.record_status(tid, "publish_unknown", run_id=run_id)
             log.error("Publish outcome UNKNOWN for %s. Check the accounts, then `topic requeue %s` if it did not post.", run_id, tid)
+            from src.posting_view import where_unsure
             key = self.db.run_key(run_id)
             _notice(
                 self,
                 f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(str(pub.get('error') or 'no confirmation received')[:200])}). "
-                "I won't retry automatically, to avoid a duplicate post. Check Facebook and Instagram, then tell me:",
+                f"I won't retry automatically, to avoid a duplicate post. Check {where_unsure(self.db, run_id)}, then "
+                "tell me:",
                 buttons=notifications.upload_question(key),
                 group="needs", section="needs", key=notifications.UNCONFIRMED_PREFIX + run_id, run=run_id,
                 replace=True,   # UI-01g

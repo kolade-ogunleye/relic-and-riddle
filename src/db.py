@@ -1065,8 +1065,7 @@ class PipelineDatabase:
             return row["value"] if row else "none"
         if n is None or waiting["n"] != n:
             return self.RETRY_SUPERSEDED
-        conn.execute("UPDATE publications SET status = ? WHERE id = ?",
-                     ("published" if posted else "failed", waiting["id"]))
+        self._answer_receipt(conn, run_id, waiting["id"], posted)
         if posted:
             self._settle_posted(conn, run_id, now)
             for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' "
@@ -1075,6 +1074,20 @@ class PipelineDatabase:
                 conn.execute("UPDATE scheduled_posts SET status = 'published', detail_json = ?, updated_at = ? "
                              "WHERE id = ?", (json.dumps(detail, default=str), now, row["id"]))
         return None
+
+    @staticmethod
+    def _answer_receipt(conn: sqlite3.Connection, run_id: str, receipt: int, posted: bool) -> None:
+        """Your answer on a retry's own receipt. Not posted: it says up to which receipt (not_posted_to), so the unknown
+        ones its publishers wrote after it are answered too, and no later upload's."""
+        row = conn.execute("SELECT response_payload_json, (SELECT MAX(id) FROM publications WHERE run_id = ?) AS last "
+                           "FROM publications WHERE id = ?", (run_id, receipt)).fetchone()
+        try:
+            said = json.loads(row["response_payload_json"] or "{}")
+        except ValueError:
+            said = {}
+        conn.execute("UPDATE publications SET status = ?, response_payload_json = ? WHERE id = ?",
+                     ("published" if posted else "failed",
+                      json.dumps(said if posted else {**said, "not_posted_to": row["last"]}), receipt))
 
     def _settle_posted(self, conn: sqlite3.Connection, run_id: str, now: str) -> None:
         """The run and its topic, posted: counted once, whatever settles it."""
@@ -1123,7 +1136,7 @@ class PipelineDatabase:
                                           "answered": "by you after the process ended",
                                           "attempted_at": claimed["updated_at"] if claimed else None}), now))
             elif mine["status"] == "unknown":
-                conn.execute("UPDATE publications SET status = ? WHERE id = ?", (status, mine["id"]))
+                self._answer_receipt(conn, run_id, mine["id"], posted)
             self._move_choice(conn, run_id, self.CHOICE_POSTED if posted else self.CHOICE_OPEN,
                               (self.CHOICE_RETRYING,), now)
             return None

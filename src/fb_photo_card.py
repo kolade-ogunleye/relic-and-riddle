@@ -49,7 +49,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from . import config, fb_text_post as ft, post_schedule
+from . import config, fb_text_post as ft, feed_switch, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -65,17 +65,17 @@ CARD_DIR = "fb_photo"
 PLATFORM = "facebook"
 
 
-def enabled() -> bool:
-    return bool(config.FB_PHOTO_CARDS)
+def enabled(db: Any) -> bool:
+    return feed_switch.on(db, feed_switch.PHOTO)
 
 
 # ------------------------------------------------------------------ slots
-def slot_days() -> list[str]:
+def slot_days(db: Any = None) -> list[str]:
     """The weekdays from FB_PHOTO_CARD_DAYS, without a day a carousel goes to Facebook
     (post_schedule.carousel_platforms) or a text post day (one non-Reel Facebook feed post a day, by construction)
-    and without an unknown day (logged)."""
-    taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d)}
-    taken |= set(ft.slot_days()) if config.FB_TEXT_POSTS else set()
+    and without an unknown day (logged). `db`: where the text posts' switch is kept (feed_switch.on)."""
+    taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d, True)}
+    taken |= set(ft.slot_days()) if feed_switch.on(db, feed_switch.TEXT) else set()
     out = []
     for item in config.FB_PHOTO_CARD_DAYS:
         day = item.strip()[:3]
@@ -89,23 +89,23 @@ def slot_days() -> list[str]:
     return out
 
 
-def slot_on(day: date) -> datetime | None:
+def slot_on(day: date, db: Any = None) -> datetime | None:
     """The card's slot on `day`: the Reel's other time that day (the carousel's rule), on a card day."""
-    if post_schedule.WEEKDAYS[day.weekday()] not in slot_days():
+    if post_schedule.WEEKDAYS[day.weekday()] not in slot_days(db):
         return None
     times = post_schedule._times()
     return datetime.combine(day, times[(day.toordinal() + 1) % len(times)] if times else time(12), post_schedule.tz())
 
 
-def slots_between(start: datetime, end: datetime) -> list[datetime]:
-    return ft.slots_between(start, end, on=slot_on)
+def slots_between(start: datetime, end: datetime, db: Any = None) -> list[datetime]:
+    return ft.slots_between(start, end, on=lambda day: slot_on(day, db))
 
 
 def slot_for(db: Any, post: dict[str, Any], now: datetime | None = None) -> datetime | None:
     """The slot a draft books: its own while it is ahead and its day is free, else the next free card slot."""
     now = now or datetime.now(UTC)
     own = post_schedule.booking_time(post["detail"].get("slot") or post.get("due_at"))
-    later = slots_between(now + post_schedule.LEAD, now + timedelta(days=28))
+    later = slots_between(now + post_schedule.LEAD, now + timedelta(days=28), db)
     for slot in ([own] if own else []) + later:
         if slot >= now + post_schedule.LEAD and not ft.feed_day_taken(
                 db, slot.astimezone(post_schedule.tz()).date(), exclude_id=post["id"]):

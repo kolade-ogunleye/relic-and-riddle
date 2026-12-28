@@ -49,7 +49,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import config, post_schedule
+from . import config, feed_switch, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ PLATFORM = "facebook"
 CHANNEL = "upload-post:fb_text"
 DRAFT, SKIPPED = "draft", "skipped"          # scheduled_posts statuses of a text post before it is booked
 FEED_KINDS = ("fb_text", "fb_photo")         # non-Reel Facebook feed posts held to one a day (carousels by their days)
+GALLERY = "fb_gallery"                       # an Instagram carousel's own Facebook post, later (src/fb_gallery.py)
 LIVE = ("pending", "posting", "published", "unknown")
 PLAN_AHEAD = timedelta(days=4)               # a slot's draft is made from when its run's Reel is booked, this far out
 EDIT_OPEN_KEY = "fb_text_edit_open"          # {"post", "rev", "at"}: the post whose new text the next message is
@@ -134,7 +135,7 @@ def slot_days() -> dict[str, str]:
             log.warning("FB_TEXT_POST_DAYS: %r is not a weekday:format (formats %s); it is not used.", item,
                         ", ".join(FORMATS))
             continue
-        if "facebook" in post_schedule.carousel_platforms(day):
+        if "facebook" in post_schedule.carousel_platforms(day, True):   # the days they have while they are on
             log.warning("FB_TEXT_POST_DAYS: %s is a carousel day, and Facebook gets one non-Reel feed post a day; "
                         "no text post is booked on it.", day)
             continue
@@ -149,7 +150,7 @@ def _time() -> tuple[int, int] | None:
     return int(found[1]), int(found[2])
 
 
-def slot_on(day: date) -> datetime | None:
+def slot_on(day: date, db: Any = None) -> datetime | None:
     if post_schedule.WEEKDAYS[day.weekday()] not in slot_days():
         return None
     hour, minute = _time() or (0, 0)
@@ -160,8 +161,8 @@ def format_for(slot: datetime) -> Format:
     return FORMATS[slot_days()[post_schedule.WEEKDAYS[slot.astimezone(post_schedule.tz()).weekday()]]]
 
 
-def slots_between(start: datetime, end: datetime, on: Callable[[date], datetime | None] | None = None
-                  ) -> list[datetime]:
+def slots_between(start: datetime, end: datetime, db: Any = None,
+                  on: Callable[[date], datetime | None] | None = None) -> list[datetime]:
     """The slots from `start` to `end`: the text post's, or those `on` gives a day (the photo card's)."""
     on = on or slot_on
     out, day = [], start.astimezone(post_schedule.tz()).date()
@@ -185,13 +186,19 @@ def _day(iso: Any) -> date | None:
     return moment.astimezone(post_schedule.tz()).date() if moment else None
 
 
+def _in_feed(p: dict[str, Any]) -> bool:
+    """A non-Reel Facebook feed post that has its day. A gallery has it once it goes out: until then it moves out of
+    the way of a carousel, a text post or a photo card (fb_gallery.replan)."""
+    return p["kind"] in FEED_KINDS or (p["kind"] == GALLERY and p["status"] != "pending")
+
+
 def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | None:
     """Why `day` already has its one non-Reel Facebook feed post (a booked or posted text post or photo card), or
     None."""
     from .posting_view import carousel_reach
     for p in db.list_scheduled_posts(LIVE):
-        if p["kind"] in FEED_KINDS + ("carousel",) and p["id"] != exclude_id and _day(p.get("due_at")) == day:
-            if p["kind"] == "carousel" and carousel_reach(p):
+        if (_in_feed(p) or p["kind"] == "carousel") and p["id"] != exclude_id and _day(p.get("due_at")) == day:
+            if p["kind"] == "carousel" and carousel_reach(db, p):
                 continue   # it went to Instagram alone
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
             return f"{db.run_label(p['run_id'])} has a {what} booked or posted that day"
@@ -213,14 +220,16 @@ def feed_post_on(db: Any, day: date) -> str | None:
     """Why a carousel's Facebook post may not go out on `day` (cand14 review S5, the carousel side of the one
     non-Reel Facebook feed post a day): a text post or photo card booked or posted that day, in words, or None."""
     for p in db.list_scheduled_posts(LIVE):
-        if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day:
-            return f"{db.run_label(p['run_id'])} has a {lane_of(p['kind']).noun} booked or posted that day"
+        if _in_feed(p) and _day(p.get("due_at")) == day:
+            noun = "gallery" if p["kind"] == GALLERY else lane_of(p["kind"]).noun
+            return f"{db.run_label(p['run_id'])} has a {noun} booked or posted that day"
     return None
 
 
 def feed_days(db: Any) -> set[date]:
-    """The days (POST_TIMEZONE) that hold a booked or posted text post or photo card (feed_post_on, for a plan)."""
-    return {d for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and (d := _day(p.get("due_at")))}
+    """The days (POST_TIMEZONE) that hold a booked or posted text post or photo card (feed_post_on, for a plan), or a
+    gallery that went out."""
+    return {d for p in db.list_scheduled_posts(LIVE) if _in_feed(p) and (d := _day(p.get("due_at")))}
 
 
 def source_run(db: Any, slot: datetime) -> str | None:
@@ -945,8 +954,8 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     return get(db, post_id)
 
 
-def enabled() -> bool:
-    return bool(config.FB_TEXT_POSTS)
+def enabled(db: Any) -> bool:
+    return feed_switch.on(db, feed_switch.TEXT)
 
 
 def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | None = None,
@@ -954,11 +963,13 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     """Drafts each coming slot's post of `lane` (within PLAN_AHEAD) whose source run is known, and puts each on a
     Needs-you card (`say`: notifications.say's sender). Returns the drafts made. A slot is drafted once."""
     h = _hooks(lane)
-    if not h.enabled():
+    if not h.enabled(db):
         return []
     now = now or datetime.now(UTC)
     made = []
-    for slot in h.slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD):
+    for slot in h.slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD, db):
+        if not h.enabled(db):   # switched off while this pass was writing: no further draft
+            break
         if _for_slot(db, slot, lane.kind) or feed_day_taken(db, slot.astimezone(post_schedule.tz()).date()):
             continue
         run_id = source_run(db, slot)

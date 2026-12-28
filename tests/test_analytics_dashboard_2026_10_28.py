@@ -165,18 +165,15 @@ def test_a_platform_screen_lists_its_videos_newest_first_with_retention(producti
 
 def test_the_video_screen_sets_the_platforms_side_by_side(production):
     text, rows = conventions(control.analytics_video(production, production.run_key("run_kailasa"), NOW))
-    table = re.search(r"<pre>(.*?)</pre>", text, re.S).group(1).splitlines()
-    assert table[0].split() == ["IG", "FB", "YT"]
-    assert table[1].split() == ["1d", "121", "·", "·"] and table[2].split() == ["3d", "·", "339", "899"]
     body = plain(text)
+    assert "1d: IG 121 · FB not yet · YT not yet\n3d: IG not yet · FB 339 · YT 899" in body and "<pre>" not in text
     assert "📸 Instagram (1d): 121 views, 3 shares, 2 saves, 11 likes, 52% watched, avg 7.9 s, skip 38%" in body
     assert "▶️ YouTube Shorts (3d): 899 views, 0 shares" not in body and "899 views, 17 likes" in body
     assert "Facebook story 1 (story): not measurable" in body
     assert "Every snapshot" in body and "Meta keeps story insights 24 h" in text
     assert {"text": "📸 Instagram", "callback_data": "caplat:ig"} in rows[0]
     text, _ = conventions(control.analytics_video(production, "run_gobekli", NOW))
-    table = re.search(r"<pre>(.*?)</pre>", text, re.S).group(1).splitlines()
-    assert table[1].split() == ["1d", "×", "×", "1.2k"]
+    assert "1d: IG not measurable · FB not measurable · YT 1.2k" in plain(text)
 
 
 def test_the_picker_numbers_videos_as_analytics_n_opens_them(production):

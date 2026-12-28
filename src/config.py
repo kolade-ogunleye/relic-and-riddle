@@ -629,7 +629,9 @@ def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[l
 
 
 # The carousel days on which the carousel also goes to Facebook; on the other CAROUSEL_DAYS days it posts to
-# Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. Facebook
+# Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. It counts
+# only while FB_TEXT_POSTS or FB_PHOTO_CARDS is on (rc99: it keeps days free for them, and with neither on it left four
+# days a week without a Facebook post for nothing). Facebook
 # text posts and photo cards (below) keep off these days only, so with carousels on all seven days they still have
 # days of their own. What the value's reading set aside, and why, is kept beside it ("" when nothing): the settings
 # are read before the log's file exists, so the daemon says it after it has set logging up, once per start. The value
@@ -647,8 +649,9 @@ CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 # writer call and the two fact-check calls per draft). FB_TEXT_POST_DAYS names each slot's weekday and format (F1 "The
 # Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day on which the carousel goes to Facebook
 # (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) is not used: Facebook gets at most one non-Reel feed post a
-# day. A post you already approved still posts if FB_TEXT_POSTS is turned off later: ⏹ Cancel text post on its card
-# withdraws it.
+# day. FB_TEXT_POSTS and FB_PHOTO_CARDS (below) are only the starting values: they are switched in the bot, on The week,
+# and that choice wins (src/feed_switch.py, the one place that reads them). A post you already approved still
+# posts after a switch-off: ⏹ Cancel text post on its card withdraws it.
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
 FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
 FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")

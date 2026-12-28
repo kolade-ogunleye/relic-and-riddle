@@ -179,7 +179,7 @@ def _others(db: Any, run_id: str, before: dict[str, Any], after: dict[str, Any],
     said = []
     for post in db.list_scheduled_posts(("waiting",)):
         was, then = before["plan"].get(post["id"]), after["plan"].get(post["id"])
-        alone, before_alone = bool(carousel_reach(slot=then)), bool(carousel_reach(slot=was))
+        alone, before_alone = bool(carousel_reach(db, slot=then)), bool(carousel_reach(db, slot=was))
         if post["run_id"] == run_id or (was == then and alone == before_alone):
             continue
         name = f"{db.run_name(post['run_id'])} carousel"
@@ -365,7 +365,7 @@ def _carousel_choices(db: Any, target: dict[str, Any], now: datetime) -> list[da
     from .fb_text_post import feed_days
     from .posting_view import carousel_outlook
     post = target["post"]
-    outlook, feed = carousel_outlook(db, now), feed_days(db)
+    outlook, feed, on = carousel_outlook(db, now), feed_days(db), post_schedule.feed_posts_on(db)
     held = post["id"] in outlook["refused"] or bool((post.get("detail") or {}).get("waiting_for"))
     others = [at for pid, at in outlook["plan"].items() if pid != post["id"]]
     slots, reel_at = cadence.carousel_slots(db), post_schedule.carousel_reel(db, post)[1]
@@ -373,7 +373,7 @@ def _carousel_choices(db: Any, target: dict[str, Any], now: datetime) -> list[da
     day = start.astimezone(post_schedule.tz()).date()
     return [s for n in range(FARTHEST.days) for s in slots(day + timedelta(days=n))
             if s >= start and s != outlook["plan"].get(post["id"]) and not any(abs(s - t) < APART for t in others)
-            and not (s.date() in feed and "facebook" in post_schedule.carousel_platforms(s))
+            and not (s.date() in feed and "facebook" in post_schedule.carousel_platforms(s, on))
             and (held or not _spacing(db, target["run"], s))]
 
 
@@ -489,7 +489,7 @@ def _as_carousel(db: Any, target: dict[str, Any], at: datetime, after: dict[str,
     if since < post_schedule.carousel_gap():
         lines.append(f"It follows its Reel after {int(since.total_seconds() // 3600)} h; the plan waits "
                      f"{config.CAROUSEL_GAP_HOURS:g} h.")
-    if carousel_reach(slot=after["plan"].get(target["post"]["id"])):
+    if carousel_reach(db, slot=after["plan"].get(target["post"]["id"])):
         lines.append(f"{INSTAGRAM_ONLY}: Facebook takes one picture post a day, on its own days.")
     if why := _spacing(db, target["run"], at):
         lines.append(f"⚠️ Sensitive topics need a free day between them, and here is none: {why.rstrip('.')}.")

@@ -126,6 +126,8 @@ def normalise_command(command, args):
         return "cslots", rest
     elif command == "claude":   # /claude · /claude cap 160 · /claude compare
         return ("v2.claudeset" if first in ("cap", "brake", "day", "off") else "v2.claude"), args
+    elif command == "posts" and first == "facebook":   # /posts facebook
+        return "v2.feed", rest
     elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
         return ("v2.reelset" if rest else "v2.reels"), rest
     elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:

@@ -1177,7 +1177,7 @@ def card(p: Dict[str, Any]) -> Tuple[str, List[List[Dict[str, str]]]]:
     import html
     e = html.escape
     ev = p.get("evidence") or {}
-    lines = [f"🧭 <b>Improvement proposal</b> · <code>{e(p['id'])}</code>", f"<b>{e(p['title'])}</b>", ""]
+    lines = [f"🧭 <b>Improvement proposal</b> · {e(p['id'])}", f"<b>{e(p['title'])}</b>", ""]
     if p.get("change"):
         lines.append(f"Proposed writing rule: <i>{e(p['change']['rule'])}</i>")
         lines.append(provenance_line(p["change"].get("provenance")))

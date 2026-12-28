@@ -34,7 +34,8 @@ ACTS = {
     # posting: post, book, retry, cancel and move a booking, the platform fixes, a new version
     "pubok", "pubno", "simpub", "promote", "postnow", "resend", "rerender", "newversion", "rebook", "fbcaptions",
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
-    "upd", "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
+    "upd", "v2.feedon", "v2.feedoff",
+    "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
     "v2.claudeon", "v2.claudeset", "v2.claudecmp",
     # the queue and the run slot
     "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume", "cpause",
@@ -57,7 +58,7 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.timeat",
+           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.timeat",
            "v2.timetype"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]

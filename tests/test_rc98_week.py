@@ -232,30 +232,20 @@ def test_reviews_a_check_blocks_and_lost_approvals_are_no_stock(play):
     assert stock.count(db) == 2
 
 
-def test_a_finished_video_that_no_longer_passes_rings_once(play):
+def test_a_finished_video_that_no_longer_passes_is_no_video_ahead(play):
+    """What it needs is on the pinned card (rc99: src/review_state.py, one line); the stock only stops counting it."""
     from src import notifications, stock
     sim = play(ORDER, stock=3, days=0)
-    db, said = sim.db, []
+    db = sim.db
     for n in range(2):
         db.create_run(f"run_{n}", f"t0{n}")
         db.update_run(f"run_{n}", "pending_approval")
         db.record_approval(f"run_{n}", f"t0{n}")
-    sim.holds["run_1"] = "A check blocks this version: Facts"   # blocked from the start: its own message says so
-
-    def look():
-        stock.say_blocked(db, lambda text, **k: said.append((text, k)))
-    look()
-    assert not said
+    stock.look(db)
+    assert stock.count(db) == 2
     sim.holds["run_0"] = "A check blocks this version: Facts"
-    look()
-    look()
-    [(text, kw)] = said
-    assert "Topic 00: A check blocks this version: Facts." in text
-    assert kw["key"] == "review-blocked:run_0" and kw["actions"][0]["text"] == "🔄 Make a new version"
-    notifications.post(db, "needs", kw["key"], "a", "b")
-    db.update_approval_decision("run_0", "rejected")
-    look()
-    assert not notifications.has_open(db, kw["key"])
+    stock.look(db)
+    assert stock.count(db) == 1 and not [i for i in notifications.open_items(db) if "review-blocked" in i["dedupe_key"]]
 
 
 def test_a_full_stock_rests_and_says_so_and_no_day_is_called_lost(play):
@@ -295,7 +285,7 @@ def test_a_renewal_waits_for_your_words_and_is_tried_again_only_after_a_while(pl
     sim = play(ORDER, stock=3, days=0)
     asked, page = [], {"run": "run_x", "face": "edit"}
     monkeypatch.setattr(stock, "to_renew", lambda db: ["run_x"])
-    monkeypatch.setattr(stock, "say_blocked", lambda *a: None)
+    monkeypatch.setattr(stock, "look", lambda *a: None)
     sim.coord.request_approval = lambda run_id, **k: asked.append(run_id) or {}
     sim.coord.telegram_bot.review = SimpleNamespace(view=lambda: page)
     monkeypatch.setattr(sim.main.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))

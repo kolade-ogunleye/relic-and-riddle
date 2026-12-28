@@ -284,7 +284,7 @@ def _deterministic(ev: Dict[str, Any]) -> str:
         if last:
             lines.append(f"Last video run: {e(last['name'])} · {e(str(last['status']))}" + (f" — {e(last['reason'])}" if last.get("reason") else ""))
         for line in ev.get("AI model (free tier) recent notes", [])[-2:]:
-            lines.append(f"<code>{e(line[:160])}</code>")
+            lines.append(e(line[:160]))
         return "\n".join(lines)
     run = ev.get("run") or {}
     if not run and "replied card (quoted text, not independent evidence)" in ev:
@@ -305,7 +305,7 @@ def _deterministic(ev: Dict[str, Any]) -> str:
         lines.append("<b>Release gate:</b> " + ("all checks pass" if not open_checks else
                                                  "; ".join(f"{e(c['name'])} {e(c['status'])}" for c in open_checks)))
     for line in (ev.get("log warnings/errors during the run") or [])[-5:]:
-        lines.append(f"<code>{e(line[24:184])}</code>")
+        lines.append(e(line[24:184]))
     return "\n".join(lines) or "Nothing is recorded for this run yet."
 
 

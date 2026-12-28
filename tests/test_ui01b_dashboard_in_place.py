@@ -66,7 +66,11 @@ def conditions():
 
 
 def a_pending_review(db, tmp_path, run_id="rv1", expires=None):
-    topic = db.list_all_topics()[0]["id"]
+    """Each of a topic of its own while there is one: an older version of a topic is overtaken by the newer (rc99)."""
+    topics = [t["id"] for t in db.list_all_topics()]
+    with db._conn() as conn:
+        made = {r[0] for r in conn.execute("SELECT topic_id FROM runs")}
+    topic = next((t for t in topics if t not in made), topics[0])
     db.create_run(run_id, topic)
     (tmp_path / f"{run_id}.mp4").write_bytes(b"x")
     db.update_run(run_id, "pending_approval", master_video_path=tmp_path / f"{run_id}.mp4",

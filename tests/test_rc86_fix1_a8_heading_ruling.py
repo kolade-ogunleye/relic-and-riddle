@@ -35,8 +35,8 @@ NOW = _at(0, 15, 56)
 ZONE = label(local(NOW))
 DUE = {"today 23:40": _at(0, 23, 40), "tomorrow 15:29": _at(1, 15, 29), "tomorrow 00:00": _at(1, 0, 0),
        "in 3 days 19:00": _at(3, 19, 0), "yesterday 15:29 (closed)": _at(-1, 15, 29), "in 7 days 15:29": _at(7, 15, 29)}
-KINDS = {"review": ("🎬", "Review waiting"), "no slot": ("⏳", "Carousel without a slot"),
-         "spacing": ("⏳", f"Carousel waiting: {SPACING}")}
+KINDS = {"review": ("🎬", "Review waiting"), "no slot": ("🖼", "Carousel without a slot"),
+         "spacing": ("🖼", f"Carousel waiting: {SPACING}")}
 
 
 def _subjects() -> list[tuple[str, str]]:

@@ -727,7 +727,7 @@ class PipelineCoordinator:
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
-                              "no-video", RESEARCH_WAIT, *version_wait_items(self.db, tid))
+                              "no-video", RESEARCH_WAIT, f"research-named:{tid}", *version_wait_items(self.db, tid))
         # Where the topic goes after a simulated publish: back to the queue unless it has really been
         # published (as resume_run already did). Inheriting the pre-run status sent an approved regeneration's
         # topic back to "rejected" (2026-10-24).
@@ -952,7 +952,8 @@ class PipelineCoordinator:
                 now = self.topic_engine.get_topic_by_id((topic or {}).get("id") or "") or {}
                 self.db.set_setting(notifications.VERSION_WAIT_TOPIC + again, str(now.get("status") or ""))
             _notice(self, f"🔁 <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
-                    key=notifications.VERSION_WAIT + again if again else RESEARCH_WAIT,
+                    key=notifications.VERSION_WAIT + again if again else   # rc99: a topic you named has its own
+                    f"research-named:{topic['id']}" if topic else RESEARCH_WAIT,
                     matter=when if again or topic else _day_matter([when]),   # rc92: another day without a video rings
                     **({"run": again} if again else {}),
                     actions=([{"text": "🔁 Re-render" if resumed else "🔁 Make the new version",
@@ -8704,6 +8705,11 @@ class PipelineCoordinator:
         post = next((p for p in self.db.list_scheduled_posts(("failed",)) if str(p["id"]) == str(post_id)), None)
         if post is None or post["kind"] != "carousel" or not (post.get("detail") or {}).get("held"):
             return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)
+        from src.posting_view import carousel_elsewhere
+        if other := carousel_elsewhere(self.db, post):   # rc99: another booking of it is booked or out; never twice
+            self._close_booking_item(post)
+            return Outcome(f"🖼 Not redrawn: the carousel of {html.escape(self.db.run_label(post['run_id']))} "
+                           f"{other}. Nothing was changed.", done=False)
         with run_context(post["run_id"]), stage_context("media"):
             run = self.db.get_run(post["run_id"]) or {}
             if not run.get("master_video_path"):
@@ -11122,6 +11128,7 @@ def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
             else " Check Posting before you do anything with its run.") + f"\n<i>{exit_words}</i>"
     notifications.say(bot.notify, head + said, group="needs", key="worker-crash",
                       matter=str(time.time()),   # rc92: each crash rings
+                      run=cleared[0] if len(cleared) == 1 else None,   # rc99: it goes when that run is settled
                       actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
 
@@ -12559,7 +12566,8 @@ def main(argv=None) -> int:
 
         def keep_reviews_open():
             """rc98: a review of the stock that would close, or that an earlier version recorded, is recorded anew with
-            today's checks, silently; one that no longer passes them rings (src/stock.py). Also beside a run."""
+            today's checks, silently; one that no longer passes them is on the pinned card
+            (src/review_state.py). Also beside a run."""
             from src import stock
             try:
                 for run_id in stock.to_renew(coordinator.db):
@@ -12571,7 +12579,7 @@ def main(argv=None) -> int:
                     renewing[run_id] = time.time()
                     log.info("The review of %s is recorded anew.", run_id)
                     follow_review(run_id, resend=True)
-                stock.say_blocked(coordinator.db, bot.notify)
+                stock.look(coordinator.db)
             except Exception as e:  # noqa: BLE001 - asked again in ten minutes
                 log.exception("The reviews of the stock were not looked after: %s", e)
 

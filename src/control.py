@@ -2327,16 +2327,16 @@ def analytics_video(db: PipelineDatabase, ref: str, now: Optional[datetime] = No
     if present:
         short = {"ig": "IG", "fb": "FB", "yt": "YT", "ytlong": "YT-L"}
         snaps = sorted({s for k, _, _ in present for s in v["channels"][k]}, key=lambda s: audience.SNAPSHOT_ORDER.get(s, 9))
-        table = ["      " + "".join(f"{short[k]:>7}" for k, _, _ in present)]
+        table = []
         for s in snaps:
             cells = []
             for k, _, _ in present:
                 m = v["channels"][k].get(s)
-                cells.append("·" if m is None else "×" if not m.get("measured") else
-                             audience.compact(m["views"]) if m.get("views") is not None else "✓")
-            table.append(f"{s:<6}" + "".join(f"{c:>7}" for c in cells))
-        blocks.append("<b>Views by snapshot</b>\n<pre>" + html.escape("\n".join(table)) + "</pre>\n"
-                      "<i>× not measurable, · not taken yet</i>")
+                said = "not yet" if m is None else "not measurable" if not m.get("measured") else (
+                    audience.compact(m["views"]) if m.get("views") is not None else "✓")
+                cells.append(f"{short[k]} {said}")
+            table.append(f"{s}: " + " · ".join(cells))
+        blocks.append("<b>Views by snapshot</b>\n" + html.escape("\n".join(table)))
         latest_lines = []
         for k, n, i in present:
             snap, m = audience.latest(v["channels"][k]) or audience.latest(v["channels"][k], measured=False)
@@ -2531,7 +2531,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
     cost_line = format_run_cost_line(db, run_id)
     lines = [f"📄 <b>{e(db.run_label(run_id))}</b>",        # the label carries the time, in your zone
-             f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>"]
+             f"{e(word[:1].upper() + word[1:])} · Run ID: {e(run_id)}"]
     if cost_line:
         lines.append(cost_line)
     lines.append("")
@@ -4094,7 +4094,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                        "callback_data": f"ccov:{key}:grid"})
                 buttons.extend(back)
                 label = (html.escape(db.run_label(run_dir.name)) if run_rec
-                         else f"<code>{html.escape(run_dir.name)}</code>")
+                         else html.escape(run_dir.name))
                 surface = "Profile-grid tile" if cover_view == "grid" else "Final cover"
                 caption = (f"🎨 <b>{surface}</b> · {label}\n\n"
                            "The cover style is fixed while cover tests are paused. They resume once a "
@@ -4124,7 +4124,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if reviewable:
                 buttons.append([{"text": f"🔒 Lock Variant {selected.upper()}", "callback_data": f"covlock:{run_ref}:{selected}"}])
             buttons.append([HOME])
-            label = html.escape(db.run_label(run_dir.name)) if run_rec else f"<code>{html.escape(run_dir.name)}</code>"
+            label = html.escape(db.run_label(run_dir.name)) if run_rec else html.escape(run_dir.name)
             caption = (
                 f"🎨 <b>Cover Studio</b> · {label}\n\n"
                 f"Previewing: <b>Variant {selected.upper()}</b>\n"
@@ -4189,7 +4189,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             return f"{locked}. The review shows it when you open it next."
                         except Exception as e:
                             log.warning("Review card not re-sent after the cover lock for %s: %s", r_name, e)
-                    return (f"{locked} for <code>{html.escape(r_name)}</code>. Its review card no longer matches it, so it cannot "
+                    return (f"{locked} for {html.escape(r_name)}. Its review card no longer matches it, so it cannot "
                             "be approved until the review is sent again.")
             return "Cover was not changed: the requested variant is missing or invalid."
         if command == "audit" and args.split()[:1] == ["agent"]:
@@ -4217,14 +4217,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
 
                 act = str(l.get("action") or l.get("event_type") or "").strip()
                 raw_pl = str(l.get("payload") or "").strip()
-                header = f"{st_icon} <code>{ts}</code> • <b>{html.escape(actor)}</b>"
+                header = f"{st_icon} {ts} • <b>{html.escape(actor)}</b>"
                 if act:
                     header += f" (<i>{html.escape({'callback_query': 'button'}.get(act, act))}</i>)"
 
                 if len(raw_pl) <= 35 and "\n" not in raw_pl:
                     # What was done, then the raw record as evidence (it showed only "cdash:", "rsn:16:other").
                     name = audit_action_name(raw_pl)
-                    lines.append(f"{header} → " + (f"{html.escape(name)} " if name else "") + f"<code>{html.escape(raw_pl)}</code>")
+                    lines.append(f"{header} → " + (f"{html.escape(name)} " if name else "") + html.escape(raw_pl))
                 else:
                     lines.append(f"{header}:\n<blockquote expandable>{html.escape(raw_pl)}</blockquote>")
             return "\n".join(lines)
@@ -4372,13 +4372,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append("")
             for w in shown:
                 run_id = w.run_id
-                from . import stock
-                from .notice_conditions import not_approvable
+                from . import review_state
                 from .review_evidence import MADE_BEFORE_NOTE, made_before_release
                 stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, run_id) else ""   # r5: as its card says
-                passes, why = stock.counts(db, run_id)
-                blocked = "" if passes else f" · {not_approvable(why)}"
-                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{blocked or stale}")
+                found = review_state.state(db, run_id)
+                yet = " yet" if found.yours else ""
+                blocked = f" · cannot be approved{yet}: {found.words}" if found.words else ""
+                lines.append(f"{w.number}. {html.escape(db.run_label(run_id))}{stale or blocked}")
             buttons = number_buttons([f"rvshow:{db.run_key(w.run_id)}" for w in shown], page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons

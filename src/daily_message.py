@@ -61,7 +61,9 @@ def made(db: Any, now: datetime, since: datetime | None = None) -> list[str]:
 
 
 def waits(db: Any) -> list[str]:
-    return [_name(db, str((db.get_run(r["run_id"]) or {}).get("topic_id") or "")) for r in db.list_pending_approvals()]
+    """The videos that are yours to decide on (review_state), as every other screen counts them."""
+    from .review_state import yours
+    return [_name(db, str((db.get_run(run) or {}).get("topic_id") or "")) for run in yours(db)]
 
 
 def stuck(db: Any, now: datetime) -> list[str]:

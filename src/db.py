@@ -91,11 +91,14 @@ def name_within(name: str, room: int, place: str = "") -> str:
     options = [name, place if place and place.casefold() in name.casefold() else "",
                (head if re.fullmatch(r"[\d,]+( (BC|AD|BCE|CE))?", tail) else tail) if of else "",
                rest if first[:1].isdigit() or first.casefold() in ("ancient", "unsolved", "lost", "mysterious") else ""]
-    fitting = next((o for o in options if o and len(o) <= room), None)
+    from .topic_names import units
+    fitting = next((o for o in options if o and units(o) <= room), None)
     if fitting:
         return fitting
-    shortest = min((o for o in options if o), key=len, default="")
-    kept = shortest[:max(1, room - 1)]
+    shortest = min((o for o in options if o), key=units, default="")
+    kept = shortest
+    while kept and units(kept) > max(1, room - 1):   # as Telegram counts it: a sign may be two units
+        kept = kept[:-1]
     whole = kept.rsplit(" ", 1)[0] if " " in kept and shortest[len(kept):len(kept) + 1] != " " else kept
     return (whole if len(kept) - len(whole) < 6 else kept).rstrip(" ,;:&-") + "…"
 

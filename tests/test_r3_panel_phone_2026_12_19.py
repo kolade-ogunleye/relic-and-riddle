@@ -732,7 +732,8 @@ def test_m1_a_deadline_is_never_dropped_from_a_line_the_subject_is_cut_first(db)
     n.post(db, n.NEEDS, "c", "Run failed", "x", subject="Top", now=T0 + 6, due_at=T0 + HOUR)
     line = also_waiting(render(db, T0)[0])[0]
     # R1: "closes <time>" kept whole with its verb; the kind and the subject's tail words go first
-    assert line == f"1. 🖼 The Roman · {n.due_text(T0 + 3 * HOUR, T0)}"
+    # rc99: the words kept say which topic it is ("The Roman" names two of them)
+    assert line == f"1. 🖼 Roman Cup · {n.due_text(T0 + 3 * HOUR, T0)}"
     assert n.tg_len(line) <= n.LIST_LINE
 
 
@@ -857,7 +858,7 @@ def test_r1_a_deadline_line_says_closes_with_its_mark_and_never_a_bare_time(db, 
     closes = n.due_text(T0 + 11 * HOUR, T0)
     shown = {"": "review", "Petra": "Petra", "Nazca Lines": "Nazca Lines"}.get(subject, "Derinkuyu")
     if subject.startswith("Super"):
-        assert re.fullmatch(rf"1\. 🎬 Supercalif\w+… · by {closes.split(' ', 1)[1]}", line), line
+        assert line == f"1. 🎬 Expialidocious · by {closes.split(' ', 1)[1]}", line   # the word of it that fits
     else:
         assert line.startswith(f"1. 🎬 {shown} · ") and line.endswith(f" · {closes}"), line
     assert n.tg_len(line) <= n.LIST_LINE and "⏰" not in line
@@ -1278,8 +1279,7 @@ def test_m1_resending_a_replaced_review_then_approving_the_newer_run_keeps_the_r
     """The reviewer's reachable sequence (E9): run 72's review timed out and run 73, newer, waits for review, so
     72's item is in Info. The operator resends 72 from that page, then approves 73. The reviews condition now names
     72, the only review waiting, with its deadline: it is in Needs you, on top, never in Info."""
-    from src import notice_conditions, stock
-    monkeypatch.setattr(stock, "counts", lambda *a: (True, ""))   # rc99: one that cannot be approved needs nobody
+    from src import notice_conditions
     n = notes()
     now = time.time()
     [topic] = _topics(db, 1)

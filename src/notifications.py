@@ -98,6 +98,7 @@ RESTORED, PANEL_FULL, SUPERSEDED, ALREADY_OPEN, NOT_RESTORABLE = "restored", "fu
 ANSWERS = frozenset({"pubok", "pubno", "rpok", "rpno", "ttok", "ttno", "fbtok", "fbtno", "fbpok", "fbpno", "shlive",
                      "shnot"})
 CONDITION_PREFIX = "cond:"  # a condition item's key (notice_conditions): derived from the state, not sent
+NOT_APPROVABLE = "review-not-approvable:"   # + run, a condition: only a new version, or its later run, settles it
 REVIEWS_KEY = CONDITION_PREFIX + "reviews"   # reviews waiting: a live decision, never replaced by a newer run (M1)
 
 _ready: set = set()
@@ -671,7 +672,8 @@ def dismiss_all_info(db, now: float | None = None, token: str | None = None) -> 
     now = time.time() if now is None else now
     with db._conn() as conn:
         rows = [dict(r) for r in conn.execute(
-            "SELECT id, updated_at, count FROM notifications WHERE state = 'open' AND section = 'info'")]
+            "SELECT id, updated_at, count FROM notifications WHERE state = 'open' AND section = 'info' AND "
+            "dedupe_key NOT LIKE ?", (CONDITION_PREFIX + NOT_APPROVABLE + "%",))]   # rc99: it waits until it is decided
         if token is not None and info_token(rows) != token:
             return None
         ids = sorted(r["id"] for r in rows)
@@ -952,7 +954,7 @@ def usable_run_states() -> tuple[str, ...]:
     return USABLE_RUNS + (() if config.RELIC_ENVIRONMENT == "production" else ("simulated",))
 
 
-FAILURE_KEYS = (FAIL_PREFIX, LATE_PREFIX, "gate:", "fact-starved:", "regen-limit:", "rerender-refused")
+FAILURE_KEYS = (FAIL_PREFIX, LATE_PREFIX, "gate:", "fact-starved:", "regen-limit:", "rerender-refused", "worker-crash")
 # what went wrong with one run of a topic that is over (_replaced, `made`: never one whose review still waits)
 
 
@@ -985,6 +987,9 @@ POSTING_RUNS = ("approved", "scheduled", "publishing", "published", "publish_unk
 # unknown outcome), never about its render, so no newer run replaces them
 
 
+_LONG = "COALESCE({}.content_format, '') IN ('deep_dive', 'deep-dive')"
+
+
 def _replaced(conn, run_ids, made: bool = False) -> dict[str, str]:
     """replaced_runs on an open connection (_retain's, within its write). A run in a posting state (POSTING_RUNS)
     is never replaced (N1)."""
@@ -996,6 +1001,8 @@ def _replaced(conn, run_ids, made: bool = False) -> dict[str, str]:
             chunk = ids[k:k + 500]
             rows = conn.execute(
                 "SELECT o.run_id, o.status, (SELECT n.run_id FROM runs n WHERE n.topic_id = o.topic_id AND "
+                # a documentary says nothing of a Reel that failed, nor a Reel of a documentary
+                f"({_LONG.format('n')}) = ({_LONG.format('o')}) AND "
                 f"n.created_at > o.created_at AND n.status {'NOT ' if made else ''}IN "
                 f"({','.join('?' * len(states))}) ORDER BY "
                 f"n.created_at DESC, n.run_id DESC LIMIT 1) FROM runs o WHERE o.run_id IN "
@@ -1541,24 +1548,19 @@ def mark(item: dict[str, Any]) -> str:
 
 
 def short_name(item: dict[str, Any], room: int, whole: bool = False) -> str:
-    """The item's subject in `room` units: as it is; else the short name its pages use ("Whispering Gallery of Gol
-    Gumbaz": "Gol Gumbaz"); else, unless `whole`, cut at a word; else cut with an ellipsis. "" only for an item without
-    a subject: a line never loses what it is about."""
+    """The item's subject in `room` units, still saying which topic it is (topic_names.within): as it is; its place;
+    else its longest part that no other topic's title holds. "" when no part of that length does: the line then gives
+    its other words up first. Unless `whole`, one that fits nowhere is cut with an ellipsis: a line never loses its
+    topic."""
     from .db import name_within
+    from .topic_names import within
     subject = " ".join(str(item.get("subject") or "").split())
     if not subject or tg_len(subject) <= room:
         return subject
     if room < 3:
         return ""
-    name = name_within(subject, room, str(item.get("place") or ""))
-    if not name.endswith("…"):
-        return name
-    if whole:
-        return ""
-    cut = words_within(subject, lambda t: tg_len(t) <= room)
-    while cut and cut.split()[-1].casefold() in SMALL_WORDS:
-        cut = cut.rpartition(" ")[0]
-    return cut if cut and (" " in cut or cut.casefold() not in SMALL_WORDS) else name
+    name = within(subject, room, str(item.get("place") or ""), item.get("titles") or ())
+    return name or ("" if whole else name_within(subject, room, str(item.get("place") or "")))
 
 
 KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review ready": "review",
@@ -1569,7 +1571,9 @@ KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review 
               "blocked at the release gate": "blocked", "carousel without a slot": "no slot",
               "carousel held": "held", "photo sets not ready": "photos", "photos not ready": "photos",
               "run interrupted": "interrupted", "run not started": "not started",
-              "regeneration limit reached": "no new version"}
+              "regeneration limit reached": "no new version",
+              "cannot be approved: needs a new version": "can't approve",
+              "cannot be approved: its topic was made again": "made again"}
 
 
 def kind_word(item: dict[str, Any]) -> str:
@@ -1638,7 +1642,7 @@ def _heading_tail(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) 
         return tg_len(" · ".join([lead + title, *[t for t in tail if t]])) <= room
     left = room - tg_len(lead + title) - 3
     options = ([subject, run], [subject], [words_within(subject, fits, least=2)], [place],
-               [short_name(item, left, whole=True)])
+               [_whole_name(item, left)])
     at = next((k for k, t in enumerate(options) if any(t) and fits(*t)), None)
     return ([] if at is None else options[at]), at is not None and at < 3 and bool(subject.strip())
 
@@ -1691,7 +1695,6 @@ def _fit(room: int, whole: Sequence[str], cut: Sequence[str]) -> str:
     return text.rstrip(" ,;:·(—-")
 
 
-SMALL_WORDS = {"of", "the", "and", "in", "at", "to", "for", "on", "a", "de", "la", "&"}
 
 
 def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None) -> str:
@@ -1714,34 +1717,45 @@ def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None
     kind = kind_word(first)
     if due:
         closes, width = due_text(due, now), LIST_LINE - tg_len(lead)
-        by = " · " + (f"by {due_text(due, now, short=True)}" if float(due) > now else closes)
-        forms = (f" · {kind} · {closes}{tail}", f" · {kind} · {closes}", f" · {closes}", by)
-        for end in forms:
+        at = due_text(due, now, short=True)
+        by = f" · by {at}" if float(due) > now else f" · {closes}"
+        forms = [f" · {kind} · {closes}{tail}", f" · {kind} · {closes}", f" · {closes}", by]
+        for end in forms:   # the whole name, or its place, with as much as stands beside it
+            if subject and (name := _whole_name(first, width - tg_len(end))):
+                return html.escape(lead + name + end)
+        for end in forms[2:]:   # else the part of it that says which topic this is: the other words give way
             if name := short_name(first, width - tg_len(end), whole=True):
                 return html.escape(lead + name + end)
-        for end in forms[2:]:   # at a word, not within one
-            name = short_name(first, width - tg_len(end))
-            if name and not name.endswith("…"):
-                return html.escape(lead + name + end)
-        if name := short_name(first, width - tg_len(by)):
-            return html.escape(lead + name + by)
+        if subject:   # its first letters, where no other title begins so; else the day alone, with its word (R1)
+            from .topic_names import begins
+            titles = first.get("titles") or ()
+            past = float(due) <= now
+            for end in (by, *([" · closed"] if past else [f" · by {at.split(' ')[0]}"] if " " in at else [])):
+                if name := begins(subject, width - tg_len(end), titles) or (
+                        short_name(first, width - tg_len(end), whole=True)):
+                    return html.escape(lead + name + end)
+            return html.escape(lead + short_name(first, width - tg_len(by)) + by)
         return html.escape(lead + _fit(width, [f"{kind} · {closes}", closes], [closes]))
     if subject:
-        # every line says its kind: a long name gives way first, to its place or two words at least; then the kind
-        # goes; and the name only shortens, never goes
+        # every line says its kind: a long name gives way first, to a part that still says which topic it is, of two
+        # words where it can; then the kind goes; and the name only shortens, never goes
         left = room - tg_len(f" · {kind}")
-        cut = words_within(subject, lambda t: tg_len(f"{t} · {kind}") <= room, least=2)
-        while cut and cut.split()[-1].casefold() in SMALL_WORDS:
-            cut = cut.rpartition(" ")[0]
-        place = str(first.get("place") or "")
-        place = place if place and place.casefold() in subject.casefold() else ""
-        two = words_within(subject, lambda t: tg_len(t) <= room, least=2)
-        said = [f"{name} · {kind}" for name in (subject, place, cut if " " in cut else "") if name] + [subject, two] + [
-            f"{name} · {kind}" for name in (short_name(first, left, whole=True), short_name(first, left)) if name]
-        text = next((t for t in said if t and tg_len(t) <= room), "") or short_name(first, room)
+        named, alone = short_name(first, left, whole=True), short_name(first, room, whole=True)
+        if named and (named == subject or " " in named or " " not in alone):
+            text = f"{named} · {kind}"
+        else:
+            text = alone or (f"{named} · {kind}" if named else short_name(first, room))
     else:
         text = _fit(room, [title], [title])
     return html.escape(lead + text + tail)
+
+
+def _whole_name(item: dict[str, Any], room: int) -> str:
+    """A name its topic goes by (topic_names.usual) that fits in `room` units; else ""."""
+    from .topic_names import usual
+    subject = " ".join(str(item.get("subject") or "").split())
+    names = usual(subject, str(item.get("place") or ""), item.get("titles") or ())
+    return next((name for name in names if tg_len(name) <= room), "")
 
 
 def rivals(subject: Any, subjects) -> tuple[str, ...]:
@@ -1919,7 +1933,15 @@ def _named(db, item: dict[str, Any], seen: dict) -> dict[str, Any]:
 def shown_items(db) -> list[dict[str, Any]]:
     """The open items as the panel heads them (_named), in open_items' order."""
     seen: dict = {}
-    return [_named(db, i, seen) for i in open_items(db)]
+    items = [_named(db, i, seen) for i in open_items(db)]
+    if any(i.get("subject") for i in items):   # what a short name must not be read as (topic_names)
+        from .db import short_title
+        with db._conn() as conn:
+            rows = conn.execute("SELECT title FROM topics ORDER BY id").fetchall()
+        titles = tuple(dict.fromkeys(short_title(r[0]) for r in rows))
+        for i in items:
+            i["titles"] = titles
+    return items
 
 
 def weight(items: Sequence[dict[str, Any]]) -> int:
@@ -1928,18 +1950,49 @@ def weight(items: Sequence[dict[str, Any]]) -> int:
     return sum(max(1, int(i.get("cond_count") or 1)) if i.get("dedupe_key") == REVIEWS_KEY else 1 for i in items)
 
 
-BLOCKED_REVIEWS = "reviews-blocked"   # setting: the waiting reviews that cannot be approved, as last looked at
-
-
 def reviews_to_decide(db) -> int:
-    """How many waiting reviews could be approved: those the release's checks block are none of them (they stand on a
-    line of their own, notice_conditions._blocked). Read without opening one, so the renderer can ask every second."""
+    """How many waiting reviews are yours to decide (review_state.stored): read without opening one, so the renderer can
+    ask every second."""
+    from .review_state import stored
+    return stored(db)
+
+
+RUNG_KEY = "reviews-rung"   # setting: the reviews that have rung
+
+
+def _rung(db) -> list[str]:
     try:
-        blocked = set(json.loads(db.get_setting(BLOCKED_REVIEWS) or "[]"))
-    except (AttributeError, TypeError, ValueError):
-        blocked = set()
-    waiting = int(db.count_reviews_waiting())
-    return waiting - sum(run in blocked for run, _ in db.waiting_reviews()) if blocked and waiting else waiting
+        return [str(r) for r in json.loads(db.get_setting(RUNG_KEY) or "[]")]
+    except (TypeError, ValueError):
+        return []
+
+
+def not_rung(db, runs: Sequence[str]) -> list[str]:
+    """Those of these reviews that have not rung yet, but for one whose run is being made anew: its video is to come."""
+    rung = _rung(db)
+    return [r for r in runs if r not in rung and (db.get_run(r) or {}).get("status") != "producing"]
+
+
+def adopt_rung(db, matter: str) -> None:
+    """The first look of this release: what stood on the card then has rung."""
+    if db.get_setting(RUNG_KEY) is None:
+        db.set_setting(RUNG_KEY, json.dumps([r for r in matter.split("\n") if r]))
+
+
+def ring_anew(db) -> None:
+    """A run that is being made anew will have a new video to show: its review rings again when that one is ready."""
+    rung = _rung(db)
+    if not rung:
+        return
+    with db._conn() as conn:
+        making = {r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'producing'")}
+    if making & set(rung):
+        db.set_setting(RUNG_KEY, json.dumps([r for r in rung if r not in making]))
+
+
+def rang_for(db, runs: Sequence[str]) -> None:
+    if runs := [r for r in runs if r]:
+        db.set_setting(RUNG_KEY, json.dumps([*_rung(db), *runs][-200:]))
 
 
 def need_you(db, now: float | None = None) -> tuple[int, int]:
@@ -2423,7 +2476,8 @@ def _info_page(db, st, state, now):
     pager = arrows(page, last, lambda p: f"np:i{p}")
     if pager:
         rows.append(pager)
-    real = [i for i in info if i["section"] == INFO]   # a replaced Needs-you item is never dismissed in bulk
+    real = [i for i in info if i["section"] == INFO and not str(i.get("dedupe_key") or "").startswith(
+        CONDITION_PREFIX + NOT_APPROVABLE)]   # a replaced Needs-you item is never dismissed in bulk
     rows.append(([{"text": "Clear them all", "callback_data": f"nall:{info_token(real)}"}] if real else [])
                 + [{"text": "← Back", "callback_data": "np:1"}])
     return text, rows

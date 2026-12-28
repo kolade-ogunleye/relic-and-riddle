@@ -1,13 +1,16 @@
 """rc99: the pinned card as the operator read it on 27 December 2026, 15:10: "7 need you", and under Also waiting
 "⏳ carousel · closes Tue 11:00" (which carousel?), "California Island · failed" (it was being made again), "Singing
 Colossi · held" (its second booking had gone out) and a review that nobody could approve, counted as theirs."""
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src import control, message_table, notice_conditions, notifications as n, stock, telegram_layout
+from src import control, daily_message, message_table, notice_conditions, notifications as n, publishable, release
+from src import review_card, review_evidence, review_state, standstill, telegram_layout, today, topic_names
+from src.db import name_within
 from tests.test_r3_panel_phone_2026_12_19 import also_waiting, clean_chat as clean_chat, lines_of
-from tests.test_ui01e_review_panel import a_review
+from tests.test_ui01e_review_panel import a_review, deliver, make_bot
 
 T0 = datetime(2026, 12, 27, 21, 10, tzinfo=UTC).timestamp()
 HOUR = 3600.0
@@ -52,18 +55,32 @@ def test_the_operators_line_names_gol_gumbaz_and_when_it_closes(subject, place):
     assert line == f"1. 🖼 Gol Gumbaz · by {n.due_text(TUESDAY, T0, short=True)}"
 
 
-@pytest.mark.parametrize("due", [None, T0 + 2 * HOUR, TUESDAY])
+@pytest.mark.parametrize("due", [None, T0 + 2 * HOUR, TUESDAY, TUESDAY + 9 * 86400, T0 - 3 * HOUR])
 @pytest.mark.parametrize("more", [1, 3])
-def test_no_line_loses_its_topic(db, due, more):
+def test_every_topics_line_says_which_topic_it_is(due, more):
+    """The drawn line of every topic of the catalogue: its name, or a part of it that no other topic's title holds
+    ("King", "first", "Great" and "Montezuma" named none, or two)."""
     from src import ideas
     from src.db import short_title
-    names = [short_title(i["title"]) for i in ideas.catalogue()] + ["Supercalifragilisticexpialidocious", "Ur"]
-    for title in ("Carousel waiting: a clear day between sensitive topics", "Production failed", "Carousel held",
-                  "The new version did not start", "Did it post?"):
-        for name in names:
-            said = _line(name, title, due, more=more).partition(" ❌ ")[2]
-            first = said.split(" · ")[0].removesuffix(f" ({more})").rstrip("…")
-            assert len(first) >= 2 and first.casefold() in name.casefold(), (name, said)
+    names = list(dict.fromkeys(short_title(i["title"]) for i in ideas.catalogue()))
+    said = {}
+    for name in names:
+        line = _line(name, "Production failed", due, more=more)
+        first = line.removeprefix("1. ❌ ").split(" · ")[0].removesuffix(f" ({more})")
+        assert first.removesuffix("…").casefold() in name.casefold(), (name, line)
+        assert topic_names.distinct(first, name) or topic_names.begins(name, n.tg_len(first)), (name, line)
+        assert not due or ("clos" in line or " · by " in line), line            # its deadline, never a bare time
+        assert said.setdefault(first.casefold(), name) == name, (line, said[first.casefold()])
+    assert len(names) > 400
+
+
+def test_a_name_no_part_of_which_tells_it_apart_gives_its_other_words_up_first():
+    others = ("Roman Self-Healing Concrete",)
+    item = {"subject": "Roman Dodecahedra", "titles": others}
+    assert n.short_name(item, 12, whole=True) == "Dodecahedra" and n.short_name(item, 6, whole=True) == ""
+    assert _line("Supercalifragilisticexpialidocious", "Run failed", TUESDAY).startswith("1. ❌ Supercali")
+    for room in range(3, 30):                                       # a sign of two units counts as two, as in Telegram
+        assert n.tg_len(name_within("𒀭𒂗𒍪𒀭𒂗𒍪𒀭𒂗𒍪 𒀭𒂗𒍪𒀭𒂗𒍪𒀭𒂗𒍪", room)) <= room
 
 
 def test_the_kind_is_said_where_there_is_room():
@@ -76,7 +93,7 @@ def test_the_kind_is_said_where_there_is_room():
 
 def test_the_quiet_line_and_the_ring_keep_the_name_too():
     item = {"id": 1, "subject": "Whispering Gallery of Gol Gumbaz", "emoji": "🖼", "updated_at": 1.0,
-            "title": "A finished video can no longer be posted"}
+            "title": "Cannot be approved: needs a new version"}
     assert "Gol Gumbaz" in n.plain(n._wait_line(item))
     for more in (0, 1):
         said = telegram_layout.alert_text([item], more)
@@ -187,27 +204,65 @@ def test_a_post_that_may_be_live_or_is_open_keeps_its_question(db, own):
     assert n.has_open(db, f"post-failed:{post}")
 
 
+@pytest.mark.parametrize("same", [True, False])
+def test_a_text_post_is_booked_again_only_in_its_own_slot(db, same):
+    """A run has several text posts, each with other words: another day's says nothing of the one that failed."""
+    _run(db, "r", "published")
+    own, later = _post(db, "r", "fb_text", "failed"), _post(db, "r", "fb_text", "pending")
+    with db._conn() as conn:
+        for post, slot in ((own, "mon"), (later, "mon" if same else "fri")):
+            conn.execute("UPDATE scheduled_posts SET detail_json = ? WHERE id = ?", (json.dumps({"slot": slot}), post))
+    n.post(db, n.NEEDS, f"post-failed:{own}", "Text post not posted", "x", run="r", now=T0)
+    notice_conditions.resolve_events(db)
+    assert n.has_open(db, f"post-failed:{own}") != same
+
+
+@pytest.mark.parametrize("other, own", [("deep_dive", "reel"), ("reel", "deep_dive")])
+def test_a_documentary_and_a_reel_say_nothing_of_each_other(db, other, own):
+    _run(db, "night", "failed")
+    _run(db, "again", "producing", made=HOUR)
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET content_format = ? WHERE run_id = 'night'", (own,))
+        conn.execute("UPDATE runs SET content_format = ? WHERE run_id = 'again'", (other,))
+    n.post(db, n.NEEDS, "fail:night", "Production failed", "x", subject="California Island", run="night", now=T0)
+    assert _needs(db) == {"fail:night"}
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET content_format = ?", (own,))
+    assert _needs(db) == set()
+
+
 # ------------------------------------------------------------------ the rest of the class
-@pytest.mark.parametrize("key", ["preflight", "worker-crash", "batch-failed", "research-wait"])
-def test_what_was_said_of_a_failed_start_closes_once_a_run_began_after_it(db, key):
-    _run(db, "before", "failed", made=-HOUR)
-    n.post(db, n.NEEDS, key, "No run could start", "x", now=T0)
+@pytest.mark.parametrize("key", ["preflight", "worker-crash", "batch-failed", "research-named:t9", "research-wait:"])
+def test_what_another_run_does_says_nothing_of_a_start_that_failed(db, key):
+    """Each has its own end: a pre-flight that passes, that run settled, the next batch, that topic's own start."""
+    _run(db, "crashed", "failed", made=-HOUR)
+    key = key + "crashed" if key.endswith("wait:") else key
+    n.post(db, n.NEEDS, key, "It did not start", "x", now=T0, run="crashed" if key == "worker-crash" else None)
+    _run(db, "other", "producing", topic=1, made=HOUR)
     notice_conditions.resolve_events(db)
     assert n.has_open(db, key)
-    _run(db, "after", "producing", made=HOUR)
-    notice_conditions.resolve_events(db)
-    assert not n.has_open(db, key)
+
+
+def test_a_crash_goes_when_its_own_run_is_settled(db):
+    _run(db, "crashed", "failed")
+    n.post(db, n.NEEDS, "worker-crash", "A run crashed", "x", now=T0, run="crashed")
+    for status, there in (("failed", True), ("approved", True), ("published", False)):
+        db.update_run("crashed", status)
+        notice_conditions.resolve_events(db)
+        assert n.has_open(db, "worker-crash") == there, status
 
 
 @pytest.mark.parametrize("key", ["undelivered:", "review-lost:"])
-def test_a_review_that_could_not_be_sent_closes_once_it_waits_no_more(db, key):
-    _run(db, "lost", "pending_approval")
-    n.post(db, n.NEEDS, f"{key}lost", "Review not ready", "x", run="lost", now=T0)
-    notice_conditions.resolve_events(db)
-    assert n.has_open(db, f"{key}lost")
-    db.update_run("lost", "rejected")
-    notice_conditions.resolve_events(db)
-    assert not n.has_open(db, f"{key}lost")
+def test_a_review_that_could_not_be_resumed_stays_until_its_run_is_settled(db, key):
+    """The approval itself can be what failed: the run is then `approved` or `failed`, and this is all that says so."""
+    for status, there in (("pending_approval", True), ("approved", True), ("failed", True), ("timed_out", True),
+                          ("rejected", False), ("regenerate", False), ("scheduled", False), ("publishing", False),
+                          ("published", False)):
+        run = f"lost-{status}"
+        _run(db, run, status)
+        n.post(db, n.NEEDS, f"{key}{run}", "Review not resumed", "x", run=run, now=T0)
+        notice_conditions.resolve_events(db)
+        assert n.has_open(db, f"{key}{run}") == there, status
 
 
 def test_a_tiktok_that_was_not_booked_closes_once_it_is(db):
@@ -225,10 +280,11 @@ def test_every_kind_that_needs_you_was_looked_at():
     """A new kind of message says here how it ends when a newer run, booking or post overtakes it."""
     overtaken = {"fail:", "cond:late:", "gate:", "fact-starved:", "regen-limit:", "rerender-refused",   # by a newer run
                  "post-failed:", "post-held:", "missed:", "rehearsal:", "carousel-expired:", "tiktok-not-booked:",
-                 "preflight", "worker-crash", "batch-failed", "research-wait", "undelivered:", "review-lost:"}
+                 "worker-crash", "undelivered:", "review-lost:",
+                 "preflight", "batch-failed", "research-wait", "research-named:"}   # each by its own next start
     itself = {"cond:reviews", "cond:low-queue", "cond:empty-queue", "cond:disk", "cond:providers", "cond:unconfirmed:",
               "cond:notposted:", "cond:booking-unknown:", "cond:queued:", "cond:accounts",   # by their state
-              "unlicensed:", "research-wait:", "no-video", "queue-empty", "run-skipped", "review-blocked:",
+              "unlicensed:", "research-wait:", "no-video", "queue-empty", "run-skipped",
               "standstill", "autopilot-stopped", "documentary-space-short", "posting-error", "accounts",
               "voice-gate-off", "narrator-identity",
               "graph-dates", "gemini-models", "monetised-platforms", "ideas-low", "short:",
@@ -241,33 +297,213 @@ def test_every_kind_that_needs_you_was_looked_at():
     assert not overtaken & itself and not overtaken & yours
 
 
-# ------------------------------------------------------------------ 5: a review nobody can approve
-def test_a_blocked_review_is_no_decision_of_yours_and_is_not_hidden(db, tmp_path, monkeypatch):
-    for run in ("one", "two"):
-        root, payload = a_review(db, tmp_path / run, monkeypatch, run)
-        db.record_approval(run, db.get_run(run)["topic_id"], window_seconds=6 * 3600)
-    monkeypatch.setattr(notice_conditions, "_queue", lambda db_: [])   # only the reviews are counted here
-    why = {}
-    monkeypatch.setattr(stock, "counts", lambda db_, run, *a: (run not in why, why.get(run, "")))
+# ------------------------------------------------------------------ 5: where a review stands
+@pytest.fixture
+def waiting(db, tmp_path, monkeypatch, clean_chat):
+    """Two real reviews, delivered, of two topics; `hold(run, *checks)` records one anew with these blocking checks."""
+    bot, chat = make_bot(db, monkeypatch)
+    monkeypatch.setattr(notice_conditions, "current", notice_conditions._reviews)   # make_bot leaves none
+    topics, made = [t["id"] for t in db.list_all_topics()], {}
+    for k, run in enumerate(("one", "two")):
+        root, payload = a_review(db, tmp_path, monkeypatch, run, topic=topics[k])
+        made[run] = (root, payload)
+        deliver(bot, db, root, payload, run, open_=False)
+
+    def hold(run, *checks):
+        root, payload = made[run]
+        report = json.loads(json.dumps(release._ui01e_reports[str(root)]))
+        report["checks"] = [c for c in report["checks"] if c["name"] not in {x["name"] for x in checks}] + list(checks)
+        report["status"] = "fail" if any(c["status"] == "fail" for c in checks) else "needs_review"
+        release._ui01e_reports[str(root)] = report
+        (root / "release_report.json").write_text(json.dumps(report), encoding="utf-8")
+        assert bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, run)
+    return hold, made, bot
+
+
+BLACK = {"name": "picture_black", "status": "fail", "detail": "Black from 3.2 s to 4.1 s"}
+CAPTION = {"name": "caption_length", "status": "fail", "detail": "The caption has 2,310 characters, 2,200 fit"}
+MAYBE = {"name": "picture_flash", "status": "needs_review", "hold": True, "held": [{"start": 4.0, "end": 4.4}],
+         "detail": "Possible flash at 0:04-0:04"}
+FACTS = {"name": "facts", "status": "fail", "detail": "made under earlier rules"}
+CASES = [((BLACK,), "new", "needs a new version"), ((CAPTION,), "edit", "shorten the caption"),
+         ((MAYBE,), "flash", "look at a possible flash"), ((FACTS,), "look", "a check stops it"),
+         ((CAPTION, BLACK), "new", "needs a new version"), ("no report", "checks", "run its checks again"),
+         ("no text", "open", "open it again")]
+
+
+@pytest.mark.parametrize("found, way, words", CASES, ids=[f"{w}-{k}" for k, (_, w, _) in enumerate(CASES)])
+def test_what_you_can_mend_stays_yours_with_its_real_way_out(db, waiting, found, way, words):
+    """The words are the review card's own verdict; only what needs a new version leaves "need you"."""
+    hold, made, _ = waiting
     notice_conditions.sync(db)
     assert n.need_you(db) == (2, 2)
-    why["one"] = "A check blocks this version: Video check"
+    if found == "no report":
+        (made["one"][0] / "release_report.json").unlink()
+    elif found == "no text":
+        from src.telegram_state import get, put
+        put(db, publishable.REVIEW_COPY, "one", {**get(db, publishable.REVIEW_COPY, "one"), "copy_digest": "other"})
+    else:
+        hold("one", *found)
+    state = review_state.state(db, "one")
+    card = review_card.blocked(review_evidence.ReviewEvidence.load(db, "one"), db.run_key("one"))
+    assert (state.way, state.words, card.way) == (way, words, way) and state.why in card.short
     notice_conditions.sync(db)
-    assert n.need_you(db) == (1, 1) and n.reviews_to_decide(db) == 1 and not n.reviews_moved(db)
-    assert n.open_item(db, n.REVIEWS_KEY)["run_id"] == "two"
-    item = n.open_item(db, "cond:reviews-blocked")
-    assert item["section"] == n.INFO and item["title"] == "Cannot be approved: make a new version"
-    assert item["run_id"] == "one" and "Video check" in item["body"] and not item["push_pending"]
+    yours = way != "new"
+    assert n.need_you(db) == ((2, 2) if yours else (1, 1)) and not n.reviews_moved(db)
     page = control.make_command_handler(db, lambda: None, lambda *a, **k: "")("creviews", "")[0]
-    lines = [ln for ln in page.splitlines() if "cannot be approved: make a new version" in ln]
-    assert len(lines) == 1 and db.count_reviews_waiting() == 2   # it is still among the reviews
-    why["two"] = "Its topic was made again since: scheduled"
+    assert f"cannot be approved{' yet' if yours else ''}: {words}" in page
+    if yours:
+        assert not n.has_open(db, "cond:review-not-approvable:one")
+        body = n.open_item(db, n.REVIEWS_KEY)["body"]
+        assert f"cannot be approved yet: {words}" in body and "new version" not in body
+    else:
+        item = n.open_item(db, "cond:review-not-approvable:one")
+        assert item["section"] == n.INFO and item["title"] == f"Cannot be approved: {words}" and item["due_at"]
+        assert n.open_item(db, n.REVIEWS_KEY)["run_id"] == "two"
+
+
+def test_the_drawn_lines_on_both_cards(db, waiting):
+    """What the phone shows: the folded line of the pinned card, and the list under Can wait."""
+    hold, _, _ = waiting
+    hold("one", BLACK)
     notice_conditions.sync(db)
-    assert n.need_you(db) == (0, 0) and not n.has_open(db, n.REVIEWS_KEY)
-    assert "2 reviews cannot be approved" == n.open_item(db, "cond:reviews-blocked")["title"]
-    why.clear()
+    name = n.short_name({"subject": db.run_name("one")}, 16, whole=True)
+    item = n.open_item(db, "cond:review-not-approvable:one")
+    line = n.plain(n.entry_line(1, [i for i in n.shown_items(db) if i["id"] == item["id"]]))
+    assert line.startswith("1. 🚫 ") and name.split()[0] in line and n.tg_len(line) <= n.LIST_LINE
+    undated = {**next(i for i in n.shown_items(db) if i["id"] == item["id"]), "due_at": None}
+    assert n.plain(n.entry_line(1, [undated])).endswith(" · can't approve")
+    listed = n.plain(n._info_page(db, n.panel_items(db, T0), {"page": 1}, T0)[0])
+    assert "🕘 Can wait · 1" in listed and "1. 🚫 " in listed
+    hold("two", BLACK)
     notice_conditions.sync(db)
-    assert n.need_you(db) == (2, 2) and not n.has_open(db, "cond:reviews-blocked")
+    whole = n.plain(n.render(db)[0]).split("Can wait\n")[1].splitlines()       # the card, with nothing that needs you
+    assert [ln.startswith("🚫 ") and ln.endswith("can't approve") for ln in whole[:2]] == [True, True], whole
+
+
+def test_a_later_run_overtakes_it_only_once_it_has_a_video_and_each_rings_once(db, waiting):
+    hold, _, _ = waiting
+    notice_conditions.sync(db)
+    n.clear_pushes(db, [i["id"] for i in n.pending_pushes(db)])
+    topic = db.get_run("one")["topic_id"]
+    db.create_run("later", topic)
+    db.update_run("later", "producing")
+    notice_conditions.sync(db)
+    assert n.need_you(db) == (2, 2)                                            # being made: nothing is overtaken
+    db.update_run("later", "producing", master_video_path="later/m.mp4")
+    notice_conditions.sync(db)
+    assert n.need_you(db) == (1, 1)
+    assert n.open_item(db, "cond:review-not-approvable:one")["title"].endswith("its topic was made again")
+    db.update_run("later", "cancelled")
+    notice_conditions.sync(db)
+    assert n.need_you(db) == (2, 2) and n.pending_pushes(db) == []             # back, and it has rung before
+    db.update_run("two", "rejected")
+    db.update_approval_decision("two", "rejected")
+    db.update_approval_decision("one", "timeout")
+    notice_conditions.sync(db)
+    db.reopen_approval("one")
+    notice_conditions.sync(db)
+    assert n.need_you(db) == (1, 1) and n.pending_pushes(db) == []             # also after its item had closed
+    db.update_run("one", "producing")
+    notice_conditions.sync(db)
+    db.update_run("one", "pending_approval")
+    notice_conditions.sync(db)
+    assert len(n.pending_pushes(db)) == 1                                      # made anew: a new video to look at
+
+
+def test_it_is_not_cleared_in_bulk_and_keeps_its_closing_time(db, waiting):
+    hold, _, _ = waiting
+    hold("one", BLACK)
+    notice_conditions.sync(db)
+    n.post(db, n.INFO, "job:1", "Fetching images done", "x")
+    item = n.open_item(db, "cond:review-not-approvable:one")
+    assert item["due_at"] == pytest.approx(float(db.get_approval("one")["expires_at"]))
+    n.dismiss_all_info(db)
+    assert not n.has_open(db, "job:1") and n.has_open(db, "cond:review-not-approvable:one")
+
+
+def test_one_item_and_no_second_message(db, waiting):
+    hold, _, _ = waiting
+    n.post(db, n.NEEDS, "review-blocked:one", "A finished video can no longer be posted", "x", run="one")
+    hold("one", BLACK)
+    notice_conditions.sync(db)
+    assert [i["dedupe_key"] for i in n.open_items(db) if i.get("run_id") == "one"] == ["cond:review-not-approvable:one"]
+
+
+def test_every_screen_has_the_one_count(db, waiting):
+    hold, _, _ = waiting
+    later = datetime.now(UTC) + timedelta(days=2)
+
+    def counts():
+        notice_conditions.sync(db)
+        return (n.need_you(db)[1], n.reviews_to_decide(db), len(standstill.waiting(db, later)),
+                len(daily_message.waits(db)))
+    assert counts() == (2, 2, 2, 2)
+    hold("one", CAPTION)
+    assert counts() == (2, 2, 2, 2) and "waits for you" in today.line(db)
+    hold("one", BLACK)
+    assert counts() == (1, 1, 1, 1) and "waits for you" in today.line(db)
+    hold("two", BLACK)
+    assert counts() == (0, 0, 0, 0)
+    assert "waits for you" not in today.line(db) and "needs a new version" in today.line(db)
+
+
+def test_a_reviews_files_are_read_once_for_each_version_of_them(db, waiting, monkeypatch):
+    hold, _, _ = waiting
+    read, load = [], review_evidence.ReviewEvidence.load.__func__
+    monkeypatch.setattr(review_evidence.ReviewEvidence, "load",
+                        classmethod(lambda cls, db_, run, *a: read.append(run) or load(cls, db_, run, *a)))
+    review_state._seen.clear()
+    review_evidence._MADE_BEFORE.clear()
+    notice_conditions.sync(db)
+    first = len(read)
+    for _ in range(5):
+        notice_conditions.sync(db)
+        n.need_you(db)
+        standstill.waiting(db, datetime.now(UTC))
+    assert len(read) == first and set(read) == {"one", "two"}
+    read.clear()
+    hold("one", BLACK)
+    assert not review_state.state(db, "one").yours and "one" in read           # recorded anew: read anew
+
+
+# ------------------------------------------------------------------ a held carousel that went out after all
+@pytest.mark.parametrize("later, says", [("published", "is posted already"), ("waiting", "is booked again already"),
+                                         ("posting", "is being posted now"), ("unknown", "may be posted already"),
+                                         ("cancelled", ""), ("receipt", "is posted already")])
+def test_a_held_carousel_is_never_redrawn_beside_another_booking_of_it(db, monkeypatch, later, says):
+    import main
+    from src import posting_view as pv
+    _run(db, "memnon", "published")
+    held = _post(db, "memnon", "carousel", "failed")
+    db.update_scheduled_post(held, "failed", detail={"held": True, "error": "a credit is missing"})
+    if later == "receipt":
+        db.record_publication("t", "memnon", "upload-post:carousel", "published", {"platforms": ["instagram"]})
+    else:
+        _post(db, "memnon", "carousel", later)
+    n.post(db, n.NEEDS, f"post-failed:{held}", "Carousel held", "x", run="memnon", now=T0)
+    what, why = pv._ask_consequence(db, "carredraw", str(held))[1:]
+    assert (says in (why or "")) if says else (why is None and what)
+    if says:
+        coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+        coord.db = db
+        said = coord.redraw_carousel(held)
+        assert says in str(said) and "Not redrawn" in str(said)
+        assert [p["status"] for p in db.list_scheduled_posts(("failed",)) if p["id"] == held] == ["failed"]
+
+
+# ------------------------------------------------------------------ one typeface
+def test_a_heading_is_a_bold_line_and_only_what_is_copied_is_code():
+    import re
+    from pathlib import Path
+    assert review_card.head("Posts") == {"type": "paragraph", "text": {"type": "bold", "text": "Posts"}}
+    root = Path(n.__file__).parents[1]
+    for path in [*(root / "src").glob("*.py"), root / "main.py"]:
+        text = path.read_text(encoding="utf-8")
+        assert '"type": "heading"' not in text, path.name
+        # a run's id, a time, a stored record or a log line is read, never typed
+        assert not re.search(r"<code>\{(?:html\.escape|e)\((?:run_id|run_dir\.name|run_name|r_name|run\['run_id'\]"
+                             r"|raw_pl|line)|<code>\{ts\}", text), path.name
 
 
 # ------------------------------------------------------------------ the operator's panel, whole

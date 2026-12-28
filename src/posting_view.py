@@ -1222,6 +1222,19 @@ def carousel_standing(db, run_id: str) -> str | None:
     return None
 
 
+def carousel_elsewhere(db, post: dict[str, Any]) -> str:
+    """Where a held carousel already is under another booking, in words, or "": one that is booked, being sent, out, or
+    may be out is never drawn and posted again (production, 27 December: a carousel held on the 26th and posted on the
+    27th still offered "Redraw and post next slot")."""
+    said = {"published": "is posted already", "posting": "is being posted now", "waiting": "is booked again already",
+            "pending": "is booked again already", "unknown": "may be posted already: look at the accounts first"}
+    others = [p["status"] for p in db.list_scheduled_posts(tuple(said), run_id=post["run_id"])
+              if p["kind"] == "carousel" and p["id"] != post["id"]]
+    others += [p["status"] for p in db.list_publications(post["run_id"])
+               if p.get("channel") == "upload-post:carousel" and p.get("status") in ("published", "unknown")]
+    return next((words for status, words in said.items() if status in others), "")
+
+
 def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None) -> str | None:
     """Why a carousel's retry may not go to Facebook today, or None (cand14 review S5): a text post or photo card holds
     today's one non-Reel Facebook feed post, or today's carousels go to Instagram only
@@ -1373,6 +1386,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
     detail = post.get("detail") or {}
     if post["status"] != "failed" or not detail.get("held"):
         return "Redraw carousel", "", "That carousel is not held any more."
+    if other := carousel_elsewhere(db, post):
+        return "Redraw carousel", "", f"That carousel {other}."
     return ("Redraw carousel", "Its held slides are discarded and it is drawn again for its next carousel slot, "
             "ahead of the other waiting carousels; the new drawing is checked again there before it posts.", None)
 

@@ -61,8 +61,6 @@ def open_by_key(db, prefix):
 @pytest.mark.parametrize("deadline", [1_900_000_000.0, None], ids=["tied", "absent"])
 def test_qf188_two_reviews_with_the_same_or_no_deadline_are_both_listed_on_a_fresh_pin(db, tmp_path, monkeypatch,
                                                                                        deadline):
-    from src import stock
-    monkeypatch.setattr(stock, "counts", lambda db_, run_id: (True, ""))   # of one topic here: both can be approved
     a_pending_review(db, tmp_path, "rvA", expires=deadline)
     a_pending_review(db, tmp_path, "rvB", expires=deadline)
     if deadline is None:   # review: record_approval writes a deadline; [absent] means none at all
@@ -84,13 +82,14 @@ def test_qf188_a_failed_first_scan_says_checks_incomplete_never_all_clear(db, tm
     a_pending_review(db, tmp_path, "rvA")
     bot, chat = real_bot(db, monkeypatch)
 
-    real, broken = db.list_pending_approvals, {"now": True}
+    from src import review_state
+    real, broken = review_state.states, {"now": True}
 
-    def reads():
+    def reads(db_):
         if broken["now"]:
             raise RuntimeError("database is locked")
-        return real()
-    monkeypatch.setattr(db, "list_pending_approvals", reads)
+        return real(db_)
+    monkeypatch.setattr(review_state, "states", reads)
     text = pin(bot, chat)
     assert "All clear" not in text and "Nothing needs you, and there is nothing new" not in text
     # an empty panel says "Checks incomplete"; one with another condition (photo sets) says it beside the counts

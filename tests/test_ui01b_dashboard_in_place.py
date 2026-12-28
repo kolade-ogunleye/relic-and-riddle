@@ -66,7 +66,11 @@ def conditions():
 
 
 def a_pending_review(db, tmp_path, run_id="rv1", expires=None):
-    topic = db.list_all_topics()[0]["id"]
+    """Each of a topic of its own while there is one: an older version of a topic is overtaken by the newer (rc99)."""
+    topics = [t["id"] for t in db.list_all_topics()]
+    with db._conn() as conn:
+        made = {r[0] for r in conn.execute("SELECT topic_id FROM runs")}
+    topic = next((t for t in topics if t not in made), topics[0])
     db.create_run(run_id, topic)
     (tmp_path / f"{run_id}.mp4").write_bytes(b"x")
     db.update_run(run_id, "pending_approval", master_video_path=tmp_path / f"{run_id}.mp4",
@@ -144,9 +148,7 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     assert open_by_key(db, "cond:reviews") == [] and notes().get(db, item["id"])["state"] == "resolved"
 
 
-def test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again(db, tmp_path, monkeypatch):
-    from src import stock
-    monkeypatch.setattr(stock, "counts", lambda db_, run_id: (True, ""))   # of one topic here: both can be approved
+def test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again(db, tmp_path):
     assert counted_now(db) == 0   # no count finishes between the syncs and changes the panel (QF-137)
     a_pending_review(db, tmp_path, "rv1", expires=1_900_000_000.0)
     conditions().sync(db)

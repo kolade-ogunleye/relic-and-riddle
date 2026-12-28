@@ -217,9 +217,13 @@ def video(db, now: float | None = None) -> Today:
 
     def name(run: dict[str, Any]) -> str:
         return html.escape(db.run_name(run["run_id"]))
-    waits = next((r for r in runs if r["status"] == "pending_approval"), None)
-    if waits:
-        return Today(True, f"Today: {name(waits)} was made and waits for you", "✅")
+    if waiting_ := [r for r in runs if r["status"] == "pending_approval"]:
+        from .review_state import state
+        waits = next((r for r in waiting_ if state(db, r["run_id"]).yours), None)
+        if waits:
+            return Today(True, f"Today: {name(waits)} was made and waits for you", "✅")
+        first = waiting_[0]
+        return Today(True, f"Today: {name(first)} was made; {state(db, first['run_id']).words}", "🚫")
     made = next((r for r in runs if r["status"] in MADE), None)
     if made:
         return Today(True, f"Today: {name(made)} {MADE[made['status']]}", "✅")

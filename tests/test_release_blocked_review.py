@@ -80,5 +80,6 @@ def test_proposal_examples_are_whole_and_folded():
     from src.improve import card
     long = "The script writer made 3 attempts and each failed its checks (last: Narration runs 35.8s when spoken " \
            "(minimum 42s); add about 18 words) " + "x" * 150 + " END"
-    text, _ = card({"id": "imp_1", "title": "Recurring failure", "tier": "code", "evidence": {"examples": [long]}})
+    text, _ = card({"id": "imp_1", "title": "Recurring failure", "tier": "prompt",   # rc102: a rule's card alone
+                    "change": {"rule": "Never end early."}, "evidence": {"examples": [long]}})
     assert "<blockquote expandable>• " in text and text.count("END") == 1

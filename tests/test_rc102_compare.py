@@ -1,7 +1,6 @@
 """rc102: /claude compare (src/claude_compare.py), the scripts of Gemini and of two Claude models scored blind, as a
 job of the development bot. No model and no network: the writer and the judges are stubs; a run's own step 1 is the
 real one."""
-import csv
 import json
 import threading
 import time
@@ -90,13 +89,13 @@ def _where():
 
 # ------------------------------------------------------------------ the command and its question
 def test_it_asks_first_and_acts_once(world):
-    text, rows = world.handle("claude", "compare a, b max 9")
+    text, rows = world.handle("claude", "compare a, b max 12")
     costs = compare.estimate(2)
     assert "The A" in text and "The B" in text and f"{costs['calls']:.0f} calls" in text
-    assert f"${costs['usd']:.0f}" in text and "It stops before $9" in text and world.started == []
+    assert f"${costs['usd']:.0f}" in text and "It stops before $12" in text and world.started == []
     code, _, token = rows[0][0]["callback_data"].partition(":")
     assert code in telegram_ui.STARTS and code in telegram_ui.NOT_REPLAYABLE and telegram_ui.long_labels(rows) == []
-    assert world.handle(code, token) is None and world.started == [(["a", "b"], 9)]
+    assert world.handle(code, token) is None and world.started == [(["a", "b"], 12)]
     with pytest.raises(Refusal, match="used or ran out"):
         world.handle(code, token)
 
@@ -122,7 +121,8 @@ def test_production_refuses_the_command_and_an_old_button(world, monkeypatch, en
 
 
 @pytest.mark.parametrize("typed, why", [("compare zz", "No usable fact sheet here for: zz"),
-                                        ("compare a max 99", "limit"),
+                                        ("compare a max 99", "limit is \\$4 to \\$40"),
+                                        ("compare a b max 5", "limit is \\$6 to \\$40"),
                                         ("compare a b c d e f g", "At most 6")])
 def test_what_cannot_be_compared_is_refused_in_words(world, typed, why):
     with pytest.raises(Refusal, match=why):
@@ -169,8 +169,7 @@ def test_each_topic_is_written_by_every_arm_and_judged_blind(world):
     assert text in world.handle("claude", "compare result")[0]
     assert "It opens on a number." in (where / "result.md").read_text(encoding="utf-8")
     key = json.loads((where / "key.json").read_text(encoding="utf-8"))
-    with (where / "scores.csv").open(encoding="utf-8", newline="") as f:
-        assert [row[:2] for row in csv.reader(f)][1:] == [[t, n] for t in "ab" for n in "ABC"]
+    assert not (where / "scores.csv").exists()
     assert {frozenset(k.values()) for k in key.values()} == {frozenset(compare.ARMS)}
     sheet = (where / "sheet.md").read_text(encoding="utf-8").lower()
     assert "**c**" in sheet and not any(word in sheet for word in ("opus", "gemini", "claude"))
@@ -228,6 +227,40 @@ def test_it_needs_the_free_engine(world, monkeypatch):
     monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude-first")
     with pytest.raises(Refusal, match="SCRIPT_ENGINE=free"):
         world.handle("claude", "compare a")
+
+
+@pytest.mark.parametrize("arm, model", [("gemini", "gemini-3.8-flash"), ("opus-5-5", "claude-opus-5-5")])
+@pytest.mark.parametrize("error", [
+    llm.ProviderUnavailable("both keys refused", providers=("Gemini",)),
+    free_llm.FreeQuotaUnavailable("the monthly cap is spent"),
+    RuntimeError("Script rejected by guardrail: REJECTED by second fact check, which could not run: quota")])
+def test_a_providers_outage_sets_the_script_aside_for_every_arm(world, arm, model, error):
+    def out():
+        if (claude_first._writer.get() or "gemini-3.8-flash") == model:
+            if not isinstance(error, llm.LLMError):
+                raise error
+            raise script_engine.ScriptUnavailableError("the writer failed") from error
+    world.on_write = out
+    text, _ = compare.job(world.coordinator, TOPICS[:1], 15)
+    row = next(r for r in json.loads((_where() / "rows.json").read_text(encoding="utf-8")) if r["arm"] == arm)
+    assert "a provider was out" in row["mixed"] and "1 set aside" in text and "lost The A" not in text
+
+
+def test_a_video_goes_first_and_the_wait_is_no_scripts_time(world, monkeypatch):
+    waits, slept = [{"run_id": "r"}] * 3, []
+    monkeypatch.setattr(PipelineDatabase, "get_active_progress", lambda self: waits.pop() if waits else None)
+    monkeypatch.setattr(compare.time, "sleep", slept.append)
+    compare.job(world.coordinator, TOPICS[:1], 15)
+    assert slept == [compare.LOOK_AGAIN] * 3
+    assert all(r["minutes"] == 0 for r in json.loads((_where() / "rows.json").read_text(encoding="utf-8")))
+
+
+def test_every_reading_has_a_patience_of_its_own(world, monkeypatch):
+    from src.run_cost import current_run_id
+    runs, real = [], compare._judge
+    monkeypatch.setattr(compare, "_judge", lambda *a: runs.append(current_run_id()) or real(*a))
+    compare.job(world.coordinator, TOPICS[:1], 15)
+    assert len(set(runs)) == 4 and all(r.startswith(f"compare_{_where().name}_") for r in runs)
 
 
 def test_a_judge_that_wrote_a_text_is_left_out(world, monkeypatch):

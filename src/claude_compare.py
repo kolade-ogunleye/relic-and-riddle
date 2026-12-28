@@ -6,25 +6,25 @@ development bot, asked for before it is switched on.
 
 Each topic's script is written once by each of ARMS through a run's own step 1 (PipelineCoordinator.
 _write_and_check_script: the drafts, both fact checks, the revisions), from the same saved fact sheet and the same
-seeds, so nothing is researched. A script another provider had a hand in is no script of its arm and is set aside; one
-that failed its checks has lost. Then two models that wrote nothing score the texts against the facts, each twice, the
-second time in the reverse order. They, and the step that asks them, see letters only: whose a letter is stands in
-key.json, which is read after the last verdict.
+seeds, so nothing is researched. A script another provider had a hand in is no script of its arm and is set aside, and
+so is one a provider's outage ended, whoever's; one that failed its checks has lost. Then two models that wrote nothing
+score the texts against the facts, each twice, the second time in the reverse order. They, and the step that asks them,
+see letters only: whose a letter is stands in key.json, which is read after the last verdict.
 
 It asks first, with the calls, the price and the minutes. It is refused in production, one runs at a time, Cancel stops
 it before the next request, and no request is sent that could pass the limit of money shown. No run, topic, queue or
 sheet changes: besides the ledger of what was spent it writes only its own folder, FOLDER/<UTC>:
 - result.md the outcome and every judge's reasons; rows.json each script with its writers, checks, price and time
-- sheet.md and scores.csv the same texts for a person to score blind; texts.json what the judges get; key.json whose
+- sheet.md the same texts for a person to read blind; texts.json what the judges get; key.json whose each letter is
 """
 from __future__ import annotations
 
 import contextvars
 import copy
-import csv
 import html
 import json
 import logging
+import math
 import random
 import re
 import secrets
@@ -48,7 +48,9 @@ CONFIRM = "v2.claudecmp"
 ASKED = "claude-compare"       # telegram_state: the comparisons a confirmation stands for
 CONSENT_SECONDS = 300
 MOST_TOPICS = 6
-LIMIT_USD, LIMIT_RANGE = 15, (2, 40)
+LIMIT_USD, MOST_USD = 15, 40
+SPARE_USD = 2.0                # the last request before the limit is held at the most it may cost
+LOOK_AGAIN = 20.0              # seconds between two looks whether the video that goes first is finished
 # Six kinds, each with a sheet of ten facts or more in the development checkout (looked at 2026-12-28): a person, a
 # place, an object, engineering, a mystery, science.
 SUGGESTED = ("toxic_rivers_first_emperor", "derinkuyu_underground_city", "roman_dodecahedra",
@@ -130,11 +132,12 @@ def parse(args: str) -> tuple[list[str], int]:
     limit = LIMIT_USD
     if found := re.search(r"\bmax\s+\$?(\d+)\s*$", args, re.IGNORECASE):
         args, limit = args[:found.start()], int(found[1])
-    if not LIMIT_RANGE[0] <= limit <= LIMIT_RANGE[1]:
-        raise Refusal(f"The limit is ${LIMIT_RANGE[0]} to ${LIMIT_RANGE[1]}")
     ids = list(dict.fromkeys(args.replace(",", " ").split())) or list(SUGGESTED)
     if len(ids) > MOST_TOPICS:
         raise Refusal(f"At most {MOST_TOPICS} topics")
+    least = math.ceil(estimate(len(ids))["usd"] + SPARE_USD)   # with less, some scripts would never be written
+    if not least <= limit <= MOST_USD:
+        raise Refusal(f"For {len(ids)} topic{'s' * (len(ids) != 1)} the limit is ${least} to ${MOST_USD}: max {least}")
     return ids, limit
 
 
@@ -158,7 +161,8 @@ def screen(db: Any, args: str) -> tuple[str, list[list[dict[str, str]]]]:
             f"{', '.join(a.name for a in ARMS.values())}. Then two other models score them without knowing whose they "
             f"are.\n\nAbout {costs['calls']:.0f} calls, <b>${costs['usd']:.0f}</b>, "
             f"{f'{hours} h ' if hours else ''}{minutes} min. It stops before ${limit}.\n\n"
-            "Only scripts: no voice, no video, no topic changes. You can cancel it in Jobs. "
+            "Only scripts: no voice, no video, no topic changes. A video being made goes first, and it waits. You can "
+            "cancel it in Jobs. "
             + claude_first.counts_here(),
             [[{"text": f"✅ Start, at most ${limit}", "callback_data": f"{CONFIRM}:{token}"}],
              [{"text": "✖ Not now", "callback_data": "v2.claude:"}]])
@@ -200,6 +204,7 @@ class Purse:
     def __init__(self, db: Any, stamp: str, limit: float):
         self.db, self.like, self.limit = db, f"compare_{stamp}_%", limit
         self.why: Exception | None = None   # kept: a writer that swallows it is stopped again at once
+        self.waited = 0.0                   # seconds a video went first
 
     def used(self) -> float:
         with self.db._conn() as conn:
@@ -215,6 +220,14 @@ class Purse:
         except (JobCancelled, Spent) as e:
             self.why = e
             raise
+
+    def between(self) -> None:
+        """Asked between two scripts, drafts or readings, never inside a request: a video being made goes first."""
+        while self.db.get_active_progress() is not None:
+            self.before()
+            time.sleep(LOOK_AGAIN)
+            self.waited += LOOK_AGAIN
+        self.before()
 
     @contextmanager
     def watched(self):
@@ -254,6 +267,18 @@ def _price(db: Any, run_id: str) -> tuple[float, float]:
     return billed, listed
 
 
+def _provider_out(error: BaseException | None, words: str) -> bool:
+    """Whether a script ended because a provider could not serve it, not because of what was written."""
+    from .llm import LLMError
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, LLMError):
+            return True
+        seen.add(id(error))
+        error = error.__cause__
+    return bool(re.search(r"could not be reached|could not run", words))
+
+
 def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, purse: Purse) -> dict[str, Any]:
     """One script by one arm, and what it took. A script that failed its checks is a result too."""
     from .fact_sheet import load, on_subject
@@ -264,21 +289,22 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
     run_dir.mkdir(parents=True)
     worker = copy.copy(coordinator)   # its own writer, stop and database: nothing of the bot's is touched
     worker.db, worker.script_engine, worker.progress_msg_id = _Unrecorded(coordinator.db), ScriptEngine(), None
-    worker._check_cancel = lambda run_id: purse.before()
+    worker._check_cancel = lambda run_id: purse.between()
     worker.script_engine._sheets[topic["id"]] = on_subject(load(topic["id"]) or {}, topic)   # the same for every arm
     run_id = f"compare_{where.name}_{name}_{topic['id']}"
-    began, failed = time.perf_counter(), ""
+    began, waited, failed, out = time.perf_counter(), purse.waited, "", False
     with claude_first.forced(arm.claude, arm.writer), run_context(run_id), purse.watched():
         try:   # the same seed for every arm: the hook's form is drawn from it
             worker._write_and_check_script(topic, f"compare_{topic['id']}", run_dir, True)
         except Exception as e:  # noqa: BLE001 - said in its row
-            failed = str(e)[:400] or type(e).__name__
+            failed, out = str(e)[:400] or type(e).__name__, _provider_out(e, str(e))
     if purse.why is not None:
         raise purse.why
     made = run_dir / "script_metadata.json"
     payload = json.loads(made.read_text(encoding="utf-8")) if made.is_file() else {}
     writers = [str(m) for m in (payload.get("llm_models") or {}).get("writer") or []]
     if payload.get("origin") == "curated":
+        out = out or _provider_out(None, str(payload.get("writer_failure") or ""))
         failed = "its drafts failed; the hand-made script stood in"
     mixed = ""
     if payload and payload.get("origin") != "curated":
@@ -287,10 +313,13 @@ def write_one(coordinator: Any, topic: dict[str, Any], name: str, where: Path, p
             mixed = f"not written by {arm.name} alone: {', '.join(writers) or 'nobody recorded who'}"
     elif not payload:
         mixed = "" if failed else "nothing was written"
+    if out:
+        mixed = f"a provider was out: {failed}"
     billed, listed = _price(coordinator.db, run_id)
+    seconds = time.perf_counter() - began - (purse.waited - waited)
     return {"topic": topic["id"], "title": topic.get("title"), "arm": name, "failed": failed, "mixed": mixed,
             "writers": writers, "checkers": (payload.get("llm_models") or {}).get("second_check"),
-            "drafts": payload.get("script_rounds"), "minutes": round((time.perf_counter() - began) / 60, 1),
+            "drafts": payload.get("script_rounds"), "minutes": round(seconds / 60, 1),
             "usd": round(billed, 4), "list_usd": round(listed, 4), "narration": payload.get("narration_script", "")}
 
 
@@ -333,8 +362,9 @@ def judge(texts: dict[str, dict[str, str]], judges: dict[str, list[str]], where:
             for order in (sorted(by_letter), sorted(by_letter, reverse=True)):
                 prompt = f"<facts>\n{facts}\n</facts>\n\n" + "\n\n".join(
                     f"<script_{n}>\n{by_letter[n]}\n</script_{n}>" for n in order)
-                try:
-                    with run_context(f"compare_{where.name}_judges"), purse.watched():
+                purse.between()
+                try:   # a run of its own for each reading: one slow answer never silences the next judge
+                    with run_context(f"compare_{where.name}_judges_{tid}_{who}_{order[0]}"), purse.watched():
                         got = _judge(who, prompt)
                 except LLMError as e:
                     log.warning("The judge %s gave no verdict on %s (%s).", who, tid, e)
@@ -357,22 +387,19 @@ def _write(path: Path, value: Any) -> None:
 
 def blind(where: Path, rows: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     """The scripts that are read as A, B and C, drawn anew for each topic: {topic: {letter: words}}, also for a person
-    (sheet.md and the empty score list). Whose each letter is goes into key.json and nowhere else."""
+    (sheet.md). Whose each letter is goes into key.json and nowhere else."""
     key: dict[str, dict[str, str]] = {}
     texts: dict[str, dict[str, str]] = {}
-    sheet, blank = ["# Score each text from 1 to 10 in scores.csv; key.json says whose it is\n"], []
+    sheet = ["# The same texts without a name; key.json says whose each is\n"]
     for tid in dict.fromkeys(r["topic"] for r in rows):
         play = _in_play(rows, tid)
         random.shuffle(play)
         key[tid] = {n: r["arm"] for n, r in zip(LETTERS, play, strict=False)}
         texts[tid] = {n: r["narration"] for n, r in zip(LETTERS, play, strict=False)}
         sheet += [f"## {tid}\n", *(f"**{n}**\n\n{words}\n" for n, words in texts[tid].items())]
-        blank += [[tid, n, *([""] * len(SCORES))] for n in texts[tid]]
     _write(where / "key.json", key)
     _write(where / "texts.json", texts)
     _write(where / "sheet.md", "\n".join(sheet))
-    with (where / "scores.csv").open("w", encoding="utf-8", newline="") as f:
-        csv.writer(f, lineterminator="\n").writerows([["topic", "text", *SCORES], *blank])
     return texts
 
 
@@ -471,7 +498,7 @@ def _job(coordinator: Any, topics: list[dict[str, Any]], limit: float) -> tuple[
     try:
         for topic in topics:
             for name in random.sample(list(ARMS), len(ARMS)):   # no arm is always first, when a provider is freshest
-                purse.before()
+                purse.between()
                 rows.append(write_one(coordinator, topic, name, where, purse))
                 _write(where / "rows.json", rows)
                 log.info("Comparison: %s by %s, $%.2f, %.1f min%s", topic["id"], name, rows[-1]["usd"],

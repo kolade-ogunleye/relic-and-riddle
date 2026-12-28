@@ -5,6 +5,7 @@ database. Gemini's one request function is a stub; nothing reaches a network."""
 import json
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -189,10 +190,38 @@ def test_an_error_in_the_middle_of_an_answer_is_a_failure_and_is_booked(world, k
     assert _ask().by == "gemini" and claude_first.resting() == cause and claude_first.spent() > 0.6
 
 
-def test_a_stream_that_never_ends_in_time_is_left(world, monkeypatch):
-    clock = iter(range(0, 100_000, 200))
-    monkeypatch.setattr(llm.time, "monotonic", lambda: next(clock))
-    assert _ask().by == "gemini" and world.models() == [OPUS] and claude_first.resting() == "outage"
+def test_a_stream_kept_open_by_pings_is_left_when_its_time_is_over(world, monkeypatch):
+    """The limit is the clock's, not the silence's: a ping every few moments is no answer."""
+    def pings():
+        yield _sse(end=False)
+        for _ in range(200):
+            time.sleep(0.05)
+            yield b'event: ping\ndata: {"type": "ping"}\n\n'
+    world.answer = lambda request, body: httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                                                         content=pings())
+    monkeypatch.setattr(claude_first, "HEAVY_TIMEOUT", 0.4)
+    started = time.monotonic()
+    assert _ask().by == "gemini" and time.monotonic() - started < 5
+    assert world.models() == [OPUS] and claude_first.resting() == "outage" and claude_first.spent() > 0.6
+
+
+def test_an_answer_that_ends_without_saying_why_broke_off(world):
+    world.answer = _stream(end=False)   # its words are whole JSON by chance
+    assert _ask().by == "gemini" and world.models() == [OPUS]
+    assert claude_first.resting() == "outage" and claude_first.spent() > 0.6 and _holds(world) == 0
+
+
+@pytest.mark.parametrize("reply, kind", [(_error(402, "billing_error"), llm.CreditExhausted),
+                                         (_error(403, "permission_error"), llm.LLMRefusal),
+                                         (_error(413, "request_too_large"), llm.LLMError),
+                                         (_error(504, "timeout_error"), llm.ProviderUnavailable)])
+def test_no_caller_meets_an_error_of_the_sdks_own(world, reply, kind):
+    world.answer = lambda request, body: reply
+    with pytest.raises(kind):
+        llm.structured_call("s", "p", Out)
+    world.answer = _stream(error="overloaded_error")
+    with pytest.raises(llm.ProviderUnavailable):
+        llm.structured_call("s", "p", Out, request_timeout=30.0, stream=True)
 
 
 def test_a_rejection_that_was_cut_off_is_no_acceptance(world):
@@ -464,62 +493,179 @@ def test_the_text_post_and_the_cards_say_who_wrote_them(world, monkeypatch):
 # ------------------------------------------------------------------ the check that is made up
 @pytest.fixture
 def episode(world, monkeypatch, tmp_path):
-    """A finished run whose second check only Claude gave, and what posting it asks."""
+    """A finished run whose second check only Claude gave, on a real database, and what posting it asks."""
     sheet = tmp_path / "sheet.json"
     sheet.write_text(json.dumps(SHEET), encoding="utf-8")
     monkeypatch.setattr(fact_evidence, "recheck_sheet", lambda payload: sheet)
-    folder = tmp_path / "run"
-    folder.mkdir()
-    payload = {**_payload([OPUS], [OPUS]), "caption": "", "topic_id": "t"}
-    payload["llm_models"]["second_check"] = [FABLE]
-    payload["fact_review"] = {"check": {"evidence": {"model": FABLE}}}
-    said = []
-    run = {"run_id": "r1", "topic_id": "t", "status": "pending_approval", "script_payload": payload,
-           "master_video_path": str(folder / "a_master.mp4")}
-    db = SimpleNamespace(get_active_progress=lambda: None, list_recent_runs=lambda limit: [run], run_label=lambda r: r,
-                         get_run=lambda r: run)
-    owner = SimpleNamespace(db=db, _alert=lambda text, **kw: said.append(text) or True)
-    owner.need = lambda: main.PipelineCoordinator._need_second_check(owner, run)
-    owner.sweep = lambda: main.PipelineCoordinator.make_up_second_checks(owner)
-    return SimpleNamespace(run=run, payload=payload, folder=folder, owner=owner, said=said)
+    e = SimpleNamespace(said=[], folder=tmp_path / "r1")
+    with world.db._conn() as conn:
+        conn.execute("INSERT INTO topics (id, title, status) VALUES ('t', 'The Tunnel', 'in_production')")
+
+    def make(run_id="r1", status="pending_approval", words="The tunnel is 85 m deep.", **fields):
+        folder = tmp_path / run_id
+        folder.mkdir()
+        payload = {**_payload([OPUS], [OPUS]), "narration_script": words, "caption": "", "topic_id": "t"}
+        payload["llm_models"]["second_check"] = [FABLE]
+        payload["fact_review"] = {"check": {"evidence": {"model": FABLE}}}
+        world.db.create_run(run_id, "t")
+        world.db.update_run(run_id, status, script_payload=payload, master_video_path=str(folder / "a_master.mp4"),
+                            **fields)
+        return payload
+    e.make = make
+    e.payload = make()
+    e.owner = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    e.owner.db, e.owner.schedule_posts = world.db, True
+    e.owner._alert = lambda text, **kw: e.said.append(text) or True
+    e.owner._episode_action = lambda run_id: []
+    e.run = lambda run_id="r1": world.db.get_run(run_id)
+    e.sweep = e.owner.make_up_second_checks
+    e.due = lambda run_id="r1": world.db.set_setting(second_check.KEPT + run_id, "")   # its wait is over
+    return e
 
 
 def test_it_is_marked_on_the_card_and_never_approved_by_itself(world, episode):
     assert second_check.needed(episode.payload) and second_check.state(episode.payload, episode.folder) == "missing"
-    assert "Second check still missing" in claude_first.card_line(episode.payload["llm_models"])
-    allowed = main.PipelineCoordinator._auto_approve_allowed
-    owner = SimpleNamespace(_alert=lambda *a, **k: True, db=SimpleNamespace(run_label=lambda r: r))
-    assert allowed(owner, "r1", episode.payload, True) is False
+    said = claude_first.card_line(episode.payload["llm_models"])
+    assert "Second check still missing" in said
+    assert episode.owner._auto_approve_allowed("r1", episode.payload, True) is False
     for models in ({"writer": [OPUS], "second_check": [CHECKER]}, {"writer": [WRITER], "second_check": [CHECKER]}):
         assert "missing" not in claude_first.card_line({**models, "order": "claude-first"})
         assert not second_check.needed({"llm_models": {**models, "order": "claude-first"}})
+    world.gemini = lambda model: YES
+    episode.sweep()
+    now = second_check.card_note(said, episode.payload, episode.folder)
+    assert "missing" not in now and f"made up since by {CHECKER}: it passed" in now
+
+
+def test_a_part_only_claude_checked_keeps_it_missing(world, episode):
+    """The review of an edit names everybody who checked a part: Gemini's look at one sentence hides nobody's rest."""
+    for model in (f"{FABLE} + {CHECKER}", f"{CHECKER} + {FABLE}", f"no checker ran (the earlier review's: {FABLE})"):
+        episode.payload["fact_review"]["check"]["evidence"]["model"] = model
+        assert second_check.needed(episode.payload), model
+    episode.payload["fact_review"]["check"]["evidence"]["model"] = CHECKER
+    assert not second_check.needed(episode.payload)
+
+
+@pytest.mark.parametrize("before", ["missing", "failed"])
+def test_an_edit_of_such_a_copy_is_checked_whole(world, episode, monkeypatch, before):
+    if before == "failed":
+        world.gemini = lambda model: NO
+        episode.sweep()
+        assert second_check.state(episode.payload, episode.folder) == "failed"
+    monkeypatch.setattr("src.fact_evidence.checked_fact_review", lambda payload: (True, ""))
+    monkeypatch.setattr(trace_check, "edit_scope", lambda *a: pytest.fail("only the edited sentences would be checked"))
+    assert main._edit_review(episode.payload, {**episode.payload, "caption": "New."}, episode.folder) == (None, None)
 
 
 def test_nothing_posts_before_another_provider_checked_it_and_the_sweep_makes_it_up(world, episode):
     world.gemini = lambda model: gemini.QuotaExhausted("429")
     with pytest.raises(RecheckUnavailable, match="still missing"):
-        episode.owner.need()
-    assert episode.owner.sweep() == [] and world.sent == []   # Claude is not asked again for it
+        episode.owner._ask_second_check(episode.run())
+    asked = len(world.gemini_asked)
+    with pytest.raises(RecheckUnavailable):                     # the next pass of the slot: it waits, nobody is asked
+        episode.owner._ask_second_check(episode.run())
+    assert len(world.gemini_asked) == asked and world.sent == []   # nor Claude
+    episode.owner._need_second_check(episode.run(), posting=False)   # booked it may be
     world.gemini = lambda model: YES
     world.db.set_setting(claude_first.SWITCH, "off")            # switched off since: the order stays
-    assert episode.owner.sweep() == ["r1"] and "made up" in episode.said[0]
+    assert episode.sweep() == []                                # its wait is not over
+    episode.due()
+    assert episode.sweep() == ["r1"] and "made up" in episode.said[0]
     world.gemini_asked.clear()
-    episode.owner.need()                                        # kept: not asked twice
-    assert world.gemini_asked == [] and second_check.state(episode.payload, episode.folder) == "passed"
+    episode.owner._ask_second_check(episode.run())              # kept: not asked twice
+    assert world.gemini_asked == [] and episode.sweep() == [] and len(episode.said) == 1
 
 
-def test_at_the_post_it_is_asked_for_and_a_no_blocks_it(world, episode):
+def test_the_wait_doubles_to_six_hours_and_your_own_tap_does_not_wait(world, episode):
+    world.gemini = lambda model: gemini.QuotaExhausted("429")
+    waits = []
+    for _ in range(9):
+        with pytest.raises(second_check.StillMissing):
+            episode.owner._ask_second_check(episode.run(), at_once=True)
+        waits.append(round((second_check._waiting(world.db, "r1")["next_at"] - time.time()) / 60))
+    assert waits == [5, 10, 20, 40, 80, 160, 320, 360, 360]
+
+
+def test_a_no_is_final_said_once_not_booked_and_never_asked_again(world, episode):
     world.gemini = lambda model: NO
-    with pytest.raises(ReleaseBlocked, match="did not pass"):
-        episode.owner.need()
-    with pytest.raises(ReleaseBlocked):
-        episode.owner.need()
-    assert len(world.gemini_asked) == 1
+    assert episode.sweep() == ["r1"] and "did not pass" in episode.said[0] and "new version" in episode.said[0]
+    for posting in (True, False):
+        with pytest.raises(ReleaseBlocked) as e:
+            episode.owner._need_second_check(episode.run(), posting)
+        assert main.PipelineCoordinator._refused_for_good(e.value)   # an Approve of it is settled, not tried for ever
+    assert episode.sweep() == [] and len(world.gemini_asked) == 1 and len(episode.said) == 1
+
+
+def test_an_approve_that_posts_at_once_waits_for_the_check_instead_of_failing_every_two_minutes(world, episode):
+    from src.telegram_state import initialize
+    initialize(world.db)
+    world.db.update_run("r1", "pending_approval", content_format="deep-dive")
+    with world.db._conn() as conn:
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(approvals)")]
+        row = {"run_id": "r1", "topic_id": "t", "decision": "approved", "created_at": "2026-12-28T00:00:00+00:00"}
+        row = {k: v for k, v in row.items() if k in columns}
+        conn.execute(f"INSERT INTO approvals ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                     tuple(row.values()))
+    followed = []
+
+    def sweep():
+        main.resume_reviews(episode.owner, lambda run_id, resend: followed.append(run_id), set(), decided_only=True)
+        return followed
+    assert sweep() == []
+    world.gemini = lambda model: NO
+    episode.sweep()
+    assert sweep() == ["r1"]   # there is an answer now: the Approve is acted on, and refused for good
+
+
+def test_the_sweep_goes_on_after_one_runs_own_fault_and_stops_when_nobody_answers(world, episode, monkeypatch):
+    episode.make("r2", words="The tunnel is 86 m deep.")
+    episode.make("r3", status="published")
+    monkeypatch.setattr(fact_evidence, "recheck_sheet", lambda payload: (
+        None if "85" in payload["narration_script"] else episode.folder.parent / "sheet.json"))
+    world.gemini = lambda model: YES
+    assert episode.sweep() == ["r2"]   # r1's sheet is gone; r3 has posted
+    monkeypatch.setattr(fact_evidence, "recheck_sheet", lambda payload: episode.folder.parent / "sheet.json")
+    episode.make("r4", words="The tunnel is 87 m deep.")
+    episode.due()
+    world.gemini = lambda model: gemini.QuotaExhausted("429")
+    world.gemini_asked.clear()
+    assert episode.sweep() == [] and second_check._waiting(world.db, "r4") == {}   # one was asked, the rest left
+
+
+def test_the_sweep_leaves_the_checkers_to_a_video_and_is_one_process_at_a_time(world, episode, monkeypatch):
+    from src.publication_lock import publication_lock
+    world.gemini = lambda model: YES
+    monkeypatch.setattr(PipelineDatabase, "get_active_progress", lambda self: {"run_id": "x"})
+    assert episode.sweep() == []
+    monkeypatch.setattr(PipelineDatabase, "get_active_progress", lambda self: None)
+    with publication_lock(world.db.db_path, "second-checks"):
+        assert episode.sweep() == []
+    with publication_lock(world.db.db_path, "second-check:r1"), pytest.raises(second_check.StillMissing, match="now"):
+        episode.owner._ask_second_check(episode.run())
+    assert world.gemini_asked == [] and episode.sweep() == ["r1"]
+
+
+def test_without_the_signing_key_nothing_is_paid_for_and_it_is_said(world, episode, monkeypatch):
+    monkeypatch.setattr(config, "FACT_RECORD_KEY", "")
+    world.gemini = lambda model: pytest.fail("asked")
+    assert episode.sweep() == []
+    with pytest.raises(second_check.StillMissing, match="FACT_RECORD_KEY is missing"):
+        episode.owner._ask_second_check(episode.run())
+
+
+def test_at_the_slot_a_request_has_a_minute(world, episode, monkeypatch):
+    seen = []
+    real = gemini.structured
+    monkeypatch.setattr(gemini, "structured", lambda *a, **k: seen.append(k.get("timeout")) or real(
+        *a, **{n: v for n, v in k.items() if n != "timeout"}))
+    world.gemini = lambda model: YES
+    episode.owner._ask_second_check(episode.run())
+    assert seen == [second_check.AT_THE_SLOT]
 
 
 def test_a_check_for_other_words_or_a_forged_one_counts_for_nothing(world, episode):
     world.gemini = lambda model: YES
-    episode.owner.need()
+    episode.sweep()
     other = {**episode.payload, "narration_script": "The tunnel is 90 m deep."}
     assert second_check.state(other, episode.folder) == "missing"
     path = episode.folder / second_check.FILE
@@ -529,9 +675,18 @@ def test_a_check_for_other_words_or_a_forged_one_counts_for_nothing(world, episo
 
 def test_what_was_made_without_claude_first_is_left_as_it_was(world, episode):
     del episode.payload["llm_models"]["order"]
+    world.db.update_run("r1", "scheduled", script_payload=episode.payload)
     world.gemini = lambda model: pytest.fail("asked")
-    episode.owner.need()
-    assert episode.owner.sweep() == []
+    episode.owner._ask_second_check(episode.run())
+    assert episode.sweep() == []
+
+
+def test_a_model_is_named_once(world):
+    with llm.watch_named() as named, llm.watch_served() as served:
+        with llm.watch_served() as inner:
+            llm.note_served(OPUS)
+        llm.pass_on(inner)
+    assert named == [OPUS] and served == [OPUS]
 
 
 def test_a_hold_outlives_the_longest_a_request_may_take():

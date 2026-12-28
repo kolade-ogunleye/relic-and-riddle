@@ -27,7 +27,7 @@ import contextvars
 import logging
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from typing import Any, Callable, List, Optional, Tuple, Type, TypeVar
 
@@ -242,6 +242,13 @@ def note_served(model: str | None, key: str = "") -> None:
         named.append(f"{model} ({'billed' if key == 'billed' else 'free tier'})" if key else str(model))
 
 
+def pass_on(models: list[str]) -> None:
+    """Tells an outer watch_served what an inner one saw. watch_named saw each of them already."""
+    got = _served.get()
+    if got is not None:
+        got.extend(models)
+
+
 @contextmanager
 def watch_named():
     """Collects, in order, every model that answered inside the block as a person should read it: with the key that
@@ -442,7 +449,8 @@ RETRY_PAUSE_SECONDS = 5
 # unreachable: the next model is tried, and when every one failed this way the call is a ProviderUnavailable.
 _CAPACITY_ERRORS: tuple[type, ...] = tuple(
     c for c in (anthropic.InternalServerError, anthropic.RateLimitError, anthropic.APIConnectionError,
-                getattr(anthropic, "OverloadedError", None), getattr(anthropic, "ServiceUnavailableError", None))
+                getattr(anthropic, "OverloadedError", None), getattr(anthropic, "ServiceUnavailableError", None),
+                getattr(anthropic, "DeadlineExceededError", None))
     if isinstance(c, type))
 
 
@@ -460,6 +468,22 @@ def _send_again(send: Callable[[str], object], model: str):
     except _CAPACITY_ERRORS as e:
         raise ProviderUnavailable(f"{model} failed twice continuing its answer; last error: {e}",
                                   providers=("Claude",)) from e
+
+
+_IN_THE_MIDDLE = ("overloaded_error", "api_error", "timeout_error", "rate_limit_error")   # of an answer that had begun
+
+
+def _own_error(e: Exception, model: str) -> LLMError:
+    """An SDK error nobody else names: no caller meets the SDK's own classes (a 403 or a broken stream passed every
+    `except LLMError` and ended the run)."""
+    status = int(getattr(e, "status_code", 0) or 0)
+    if status == 402:
+        return CreditExhausted("Anthropic refused the call for billing reasons (HTTP 402); see the Claude Console.")
+    if status == 403:
+        return LLMRefusal("ANTHROPIC_API_KEY may not use this model (HTTP 403).")
+    if status >= 500 or (status < 400 and str(getattr(e, "type", "") or "") in _IN_THE_MIDDLE):
+        return ProviderUnavailable(f"{model} failed ({type(e).__name__}).", providers=("Claude",))
+    return LLMError(f"Claude refused the request ({type(e).__name__}, HTTP {status or '-'}): {str(e)[:200]}")
 
 
 def _first_request(send: Callable[[str], object], models: Optional[List[str]] = None) -> Tuple[object, str]:
@@ -509,6 +533,8 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
                 log.warning("%s unavailable (%s); trying the next model.", model, type(e).__name__)
             except anthropic.AuthenticationError as e:
                 raise LLMRefusal("ANTHROPIC_API_KEY was rejected.") from e
+            except anthropic.AnthropicError as e:   # every other error of the SDK, as this pipeline's own
+                raise _own_error(e, model) from e
     if failures and all(isinstance(f, _CAPACITY_ERRORS) for f in failures):
         # every model was overloaded, rate-limited, failing on its side or unreachable: an outage (L-3)
         raise ProviderUnavailable(f"All Claude models failed; last error: {last}", providers=("Claude",)) from last
@@ -705,22 +731,41 @@ def image_block(path, max_side: int = 512) -> dict:
 
 
 def _streamed(endpoint, within: float, **kw):
-    """One request as a stream, read to its end within `within` seconds in all: a long answer never looks like a dead
-    connection, and a dead one is known in a minute and a half. Raises the SDK's own errors, also for what breaks off
-    in the middle of an answer."""
+    """One request as a stream, whole within `within` seconds or not at all: the clock is outside the stream, so neither
+    pings nor a trickle of words keep it open. An answer that ends without saying why it ended broke off. Raises the
+    SDK's own errors, also for what breaks off in the middle of an answer."""
+    import threading
+
     import httpx2
-    until = time.monotonic() + within
     request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")   # what the SDK's errors name
-    try:
-        with endpoint.stream(**{**kw, "timeout": anthropic.Timeout(min(90.0, within), connect=10.0)}) as stream:
-            for _ in stream:
-                if time.monotonic() > until:
-                    raise anthropic.APITimeoutError(request=request)
-            return stream.get_final_message()
-    except httpx2.TimeoutException as e:
-        raise anthropic.APITimeoutError(request=request) from e
-    except httpx2.HTTPError as e:
-        raise anthropic.APIConnectionError(request=request) from e
+    box: dict[str, Any] = {}
+    over = threading.Event()
+
+    def read() -> None:
+        try:
+            with endpoint.stream(**{**kw, "timeout": anthropic.Timeout(min(90.0, within), connect=10.0)}) as stream:
+                box["stream"] = stream
+                box["answer"] = stream.get_final_message()
+        except BaseException as e:  # noqa: BLE001 - raised again on the caller's thread
+            box["error"] = e
+        finally:
+            over.set()
+    threading.Thread(target=read, name="claude-stream", daemon=True).start()
+    if not over.wait(within):
+        if (stream := box.get("stream")) is not None:
+            with suppress(Exception):   # the thread ends with it
+                stream.close()
+        raise anthropic.APITimeoutError(request=request)
+    error = box.get("error")
+    if isinstance(error, httpx2.TimeoutException):
+        raise anthropic.APITimeoutError(request=request) from error
+    if isinstance(error, httpx2.HTTPError):
+        raise anthropic.APIConnectionError(request=request) from error
+    if error is not None:
+        raise error
+    if box["answer"].stop_reason is None:
+        raise anthropic.APIConnectionError(message="The answer broke off before its end.", request=request)
+    return box["answer"]
 
 
 def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, effort: str = "high",

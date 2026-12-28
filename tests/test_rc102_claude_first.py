@@ -260,6 +260,31 @@ def test_a_credit_empty_before_the_cap_says_so(world):
     assert "credit is empty before your cap: $41.20 of $170" in world.said[0]
 
 
+def test_a_line_the_bot_did_not_send_waits(world):
+    world.claude = lambda model: _status(529, "overloaded")
+    _write()
+    assert claude_first.announce(world.db, SimpleNamespace(notify=lambda *a, **k: False)) == 0
+    assert claude_first.announce(world.db, world.bot) == 1 and claude_first.announce(world.db, world.bot) == 0
+
+
+def test_a_request_that_might_not_fit_goes_to_gemini_and_claude_goes_on(world):
+    world.put(168.8)   # $1.20 are left: a large request may cost more, a small one does not
+    assert _write().by == "gemini" and claude_first.resting() == "" and world.asked == []
+    with claude_first._changing(world.db) as (_, lines):
+        assert lines == []   # nothing to say: the cap is not used up
+
+
+def test_a_ledger_that_cannot_be_read_is_geminis_call_not_the_runs_end(world, monkeypatch):
+    import sqlite3
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("locked")
+    monkeypatch.setattr(claude_first, "spent", locked)
+    assert _write("beat_queries", task_class="light").by == "gemini"
+    monkeypatch.setattr(claude_first, "hold", locked)
+    assert _write().by == "gemini" and world.asked == []
+
+
 def test_a_line_that_could_not_be_sent_waits(world):
     world.claude = lambda model: _status(529, "overloaded")
     _write()
@@ -305,7 +330,7 @@ def test_parallel_calls_cannot_pass_the_cap_together(world):
     def one(_):
         try:
             return claude_first.hold(3.0)
-        except llm.BudgetExceeded:
+        except claude_first.DoesNotFit:   # three of these requests fit, and $1 is left: the cap is not used up
             return ""
     with ThreadPoolExecutor(8) as pool:
         held = [k for k in pool.map(one, range(8)) if k]
@@ -502,6 +527,9 @@ def test_the_screen_turns_it_on_and_off_and_sets_the_cap_and_the_day(world, monk
 
 def test_it_is_not_turned_on_without_a_key_or_without_gemini(world, monkeypatch):
     world.db.set_setting(claude_first.SWITCH, "off")
+    monkeypatch.setattr(config, "FACT_RECORD_KEY", "")
+    assert "FACT_RECORD_KEY" in claude_first.answer(world.db, "v2.claudeon", "")[0] and not claude_first.on()
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "billed-key")   # the billed key alone writes nothing here
     monkeypatch.setattr(config, "GEMINI_FREE_API_KEY", "")
     assert "nothing could take over" in claude_first.answer(world.db, "v2.claudeon", "")[0]
     monkeypatch.setattr(llm, "ANTHROPIC_API_KEY", "")

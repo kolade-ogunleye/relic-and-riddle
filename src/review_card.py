@@ -657,7 +657,9 @@ def notes(r: Review) -> list[str]:
 
     drawn = (slides(r.run_dir) if r.run_dir is not None else None) or {}
     done = bool(drawn.get("slides")) and not drawn.get("held")   # a later Preview drew it: that note is answered
-    kept = [plain_text(p[k]) for k in NOTE_KEYS
+    from .second_check import card_note   # rc102: what was missing when the video was made may be made up since
+
+    kept = [plain_text(card_note(str(p[k]), p, r.run_dir) if k == "models_note" else p[k]) for k in NOTE_KEYS
             if p.get(k) and not (flag and k == "voice_note") and not (done and k == "carousel_review_note")]
     out += [n for n in kept if SENSITIVE_CHIP in n] + [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])

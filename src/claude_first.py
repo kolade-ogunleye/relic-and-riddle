@@ -42,6 +42,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import config
+from .llm import LLMError
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ ELSEWHERE_CAP = 20.0
 CAP_RANGE = (5, 1000)
 DEFAULT_BRAKE, BRAKE_RANGE = 12.0, (1, 200)   # dollars a day
 RESERVE_AT = 0.70                     # of the cap: from here on the small tasks go to Gemini
+NOTICES_KEPT = 10                     # lines kept while none can be sent
+USED_UP = 1.0                         # dollars: with less than this left, a limit counts as reached
 HOLD_MINUTES = 25                     # a hold outlives any request; one older belongs to a process that died
 LIGHT_TIMEOUT, HEAVY_TIMEOUT = 90.0, 300.0   # seconds a request may take before Gemini is asked
 RUN_PATIENCE = 600.0                  # seconds a slow or silent Claude may cost one run in all
@@ -250,6 +253,8 @@ def _held(conn: sqlite3.Connection, now: datetime) -> float:
 
 def _full(used: float, limit: float, of: str = "cap for this billing cycle") -> Exception:
     from .llm import BudgetExceeded
+    if used < limit - min(USED_UP, limit / 10):   # a large request beside others under way: the next one may fit
+        return DoesNotFit(f"This request might pass Claude's {of} (${used:.2f} of ${limit:.2f}).")
     return BudgetExceeded(f"Claude's {of} is reached (${used:.2f} of ${limit:.2f}).")
 
 
@@ -280,6 +285,10 @@ def hold(usd: float) -> str:
     if braked:
         raise _full(today, day_limit, OF_THE_DAY)
     return key
+
+
+class DoesNotFit(LLMError):
+    """What is left covers not the most this one request may cost: Gemini takes this call, and Claude the next."""
 
 
 def release(key: str) -> None:
@@ -525,13 +534,19 @@ def _patience() -> float:
 
 def announce(db: Any, bot: Any) -> int:
     """Sends the lines that wait (daemon and bot, every two minutes). What could not be sent stays for next time."""
-    waiting = json.loads(_read(NOTICES, db) or "[]")
-    if waiting:   # one item, the newest line last: a switch to Gemini and back in between reads as both
-        bot.notify("🧠 <b>Claude first</b>\n" + "\n".join(html.escape(x, quote=False) for x in waiting), group="info",
-                   key="claude-first")
-        with _changing(db) as (_, lines):
-            del lines[:len(waiting)]
-    return len(waiting)
+    if not json.loads(_read(NOTICES, db) or "[]"):
+        return 0
+    with _changing(db) as (_, lines):   # taken in one step: two processes never send the same line
+        waiting, lines[:] = list(lines), []
+    sent = False
+    try:   # one item, the newest line last: a switch to Gemini and back in between reads as both
+        sent = bot.notify("🧠 <b>Claude first</b>\n" + "\n".join(html.escape(x, quote=False) for x in waiting),
+                          group="info", key="claude-first") is not False
+    finally:
+        if not sent:
+            with _changing(db) as (_, lines):
+                lines[:] = [*waiting, *lines][-NOTICES_KEPT:]
+    return len(waiting) if sent else 0
 
 
 # ------------------------------------------------------------------ one call
@@ -633,13 +648,17 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
     """Claude's answer, or None when Gemini takes this call: not Claude's task, or Claude could not (why is kept)."""
     import anthropic
 
-    from .llm import LLMError, current_task, structured_call
+    from .llm import current_task, structured_call
     if asked() or not on():
         return None
     task = current_task()
     light = _light(ROUTES.get(task, DEFAULT), task_class)
     kind = WAITED_FOR if waited_for else LIGHT if light else HEAVY
-    if why := closed(task, task_class, has_pictures(prompt), kind):
+    try:
+        why = closed(task, task_class, has_pictures(prompt), kind)
+    except sqlite3.Error as e:   # what Claude has cost cannot be read: it is not asked
+        why = f"its ledger cannot be read ({e})"
+    if why:
         log.debug("Claude first: %s goes to Gemini (%s).", task, why)
         return None
     if (call := _call.get()) is not None:
@@ -654,15 +673,27 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
                               models=models or (config.LIGHT_TASK_MODELS if light else None),
                               request_timeout=min(timeout or (LIGHT_TIMEOUT if light else HEAVY_TIMEOUT), _patience()),
                               stream=kind == HEAVY)
+    except sqlite3.Error as e:   # before the request: no hold, no request
+        log.warning("Claude is not asked for %s: its ledger cannot be written (%s).", task, e)
+        return None
     except (LLMError, anthropic.AnthropicError) as e:
         _count_waiting(time.time() - started, False)
-        cause = note_failure(e, kind)
+        cause = _quietly(note_failure, e, kind) or ""
         log.warning("Claude could not take %s (%s); Gemini takes it.%s", task, e,
                     f" Claude rests: {cause}." if cause else "")
         return None
     _count_waiting(time.time() - started, True)
-    note_success(started, kind)
+    _quietly(note_success, started, kind)
     return got
+
+
+def _quietly(note: Any, *args: Any) -> Any:
+    """What is noted beside an answer never costs it."""
+    try:
+        return note(*args)
+    except sqlite3.Error as e:
+        log.warning("Claude first: could not be noted (%s).", e)
+        return None
 
 
 # ------------------------------------------------------------------ the review card
@@ -680,9 +711,12 @@ def card_line(models: dict[str, Any]) -> str:
     elif len(claude) < len(writer):
         said += " (Claude was out for a part of it)"
     if one_provider(writer, [str(m) for m in models.get("second_check") or []]):
-        said += (". ⏳ Second check still missing: only Claude has checked what Claude wrote. Gemini's check is made "
-                 "up by itself; nothing of it posts before that")
+        said += STILL_MISSING
     return f"🧠 Models: {said}"
+
+
+STILL_MISSING = (". ⏳ Second check still missing: only Claude has checked what Claude wrote. Gemini's check is made "
+                 "up by itself; nothing of it posts before that")
 
 
 def provider(model: str) -> str:
@@ -694,10 +728,11 @@ def provider(model: str) -> str:
 
 
 def one_provider(writers: list[str], checkers: list[str]) -> bool:
-    """Whether Claude wrote (or may have: a writer nobody recorded) and nobody else has checked it. Gemini's own two
-    models check each other, as they always have."""
+    """Whether Claude wrote (or may have: a writer nobody recorded) and gave a part of the second check too. Each
+    checker stands for the sentences it was asked about, so one of Claude's leaves some with nobody else's look.
+    Gemini's own two models check each other, as they always have."""
     wrote = {provider(m) for m in writers} or {"claude"}
-    return "claude" in wrote and bool(checkers) and all(provider(m) == "claude" for m in checkers)
+    return "claude" in wrote and any(provider(m) == "claude" for m in checkers)
 
 
 # ------------------------------------------------------------------ the screen
@@ -723,9 +758,17 @@ def missing() -> str:
     from .llm import claude_available
     if not claude_available():
         return "There is no Claude key in the settings (ANTHROPIC_API_KEY)."
-    if not (config.is_configured(config.GEMINI_FREE_API_KEY) or config.is_configured(config.GEMINI_API_KEY)):
-        return "There is no Gemini key in the settings, so nothing could take over."
+    if not config.is_configured(config.GEMINI_FREE_API_KEY):   # without it nothing writes here (free_llm.available)
+        return "There is no free Gemini key in the settings (GEMINI_FREE_API_KEY), so nothing could take over."
     return ""
+
+
+def not_ready() -> str:
+    """Why it cannot be switched on, "" when it can: missing(), or no key to sign the checks with. What Claude wrote and
+    only Claude checked waits for a signed check of another provider, which would then never count."""
+    from .record_signing import key_problem
+    return missing() or ("There is no key to sign the fact checks with (FACT_RECORD_KEY), so what Claude writes could "
+                         "never post." if key_problem() else "")
 
 
 def _spent_day(db: Any, now: datetime) -> float:
@@ -767,7 +810,8 @@ def screen(db: Any, note: str = "", now: datetime | None = None) -> tuple[str, l
         f"${brake(db):.0f} a day"]
     lines += ["", counts_here()]
     lines += ["", f"<i>From {RESERVE_AT:.0%} of the cap on, small tasks go to Gemini. Looks at pictures stay with "
-                  "Gemini. Credit you do not use ends with the cycle: set the day your plan is billed.</i>"]
+                  "Gemini; which photo goes with which sentence is Claude's. Credit you do not use ends "
+                  "with the cycle: set the day your plan is billed.</i>"]
     rows = [[{"text": "⏹ Turn it off", "callback_data": "v2.claudeset:off"} if is_on else
              {"text": "▶️ Turn it on", "callback_data": "v2.claudeask:"}],
             [{"text": f"{'➖' if n < limit else '➕'} Cap ${n}", "callback_data": f"v2.claudeset:cap {n}"}
@@ -804,7 +848,7 @@ def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, s
     if command in ("v2.claudeask", "v2.claudeon"):
         if on(db):
             return screen(db, "Already on. Nothing changed.")
-        if why := missing():
+        if why := not_ready():
             return screen(db, f"⚠️ Not turned on. {why}")
         if command == "v2.claudeask":
             other = ("" if cycle_day(db) == config.CLAUDE_CREDIT_DAY else

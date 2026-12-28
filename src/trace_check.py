@@ -20,6 +20,7 @@ The independent web-searching second check (fact_checker.second_opinion) still r
 import contextvars
 import logging
 import re
+import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from itertools import product
@@ -1007,11 +1008,10 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
             prompt += f"\n\n{note}"
         if context := heading_context(payload):
             prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
-        from .llm import note_served, watch_served
+        from .llm import pass_on, watch_served
         with watch_served() as traced:
             report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
-        for m in traced:
-            note_served(m)   # the caller's own watch sees it too
+        pass_on(traced)   # the caller's own watch sees it too
         if claude_first.on() and traced:   # who traced it does not give the second check either
             payload["llm_models"] = {**(payload.get("llm_models") or {}), "first_check": list(dict.fromkeys(traced))}
         report = _validate_trace(report, sheet)
@@ -1277,6 +1277,19 @@ def may_be_missing() -> Iterator[None]:
         _may_be_missing.reset(token)
 
 
+_within: contextvars.ContextVar[float | None] = contextvars.ContextVar("second_check_within", default=None)
+
+
+@contextmanager
+def within(seconds: float | None) -> Iterator[None]:
+    """The seconds one request of the second check may take inside (at a post's slot: src/second_check.py)."""
+    token = _within.set(seconds)
+    try:
+        yield
+    finally:
+        _within.reset(token)
+
+
 def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport, str]:
     """(the evidence check, the model that gave it) with Claude first on, by whoever did not write. After Claude, or a
     writer nobody recorded: Gemini on the free key, on the billed key, then OpenAI, and only where may_be_missing
@@ -1288,7 +1301,7 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
         ProviderUnavailable,
         base_model,
         may_have_written,
-        note_served,
+        pass_on,
         second_check_pool,
         structured_call,
         watch_served,
@@ -1302,7 +1315,8 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
 
     def gemini() -> EvidenceReport:
         with claude_first.gemini():
-            return free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium")
+            return free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium",
+                                       request_timeout=_within.get())
 
     def claude() -> EvidenceReport:
         try:
@@ -1328,12 +1342,11 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
         try:
             with watch_served() as got:
                 report = ask()
-        except LLMError as e:
+        except (LLMError, sqlite3.Error) as e:
             log.warning("%s could not give the second fact check (%s).", name, e)
             failed.append(name)
             continue
-        for m in got:
-            note_served(m)   # the caller's own watch sees it too
+        pass_on(got)   # the caller's own watch sees it too
         return report, got[-1] if got else name
     raise ProviderUnavailable("Nobody but the writer's own provider could give the second fact check now.",
                               providers=tuple(failed) or ("Gemini",))

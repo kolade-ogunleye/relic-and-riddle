@@ -1404,6 +1404,9 @@ def _evidence_sources(script_payload: Dict[str, Any]) -> list:
             disputed = bool(fact.get("disputed")) and str(fact.get("hedge") or "").strip()
             out += ([(str(fact.get("hedge") or ""), True)] if disputed
                     else [(str(fact.get("statement") or ""), False), (str(fact.get("hedge") or ""), False)])
+    # rc102: a corrected slide's own sentences that both checkers supported, given for that slide alone
+    # (slide_evidence.for_gate); no run's payload holds them
+    out += [(str(t), False) for t in script_payload.get("signed_words") or []]
     return [(t, d) for t, d in out if t and t.strip()]
 
 

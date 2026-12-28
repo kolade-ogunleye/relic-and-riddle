@@ -933,6 +933,11 @@ words are sent the carousel's booking is held (`failed`, its detail `held` and `
 check, and takes no slot. It ends with the operator's tap on Use the corrected slides or Keep the old slides. Cancel
 carousel takes it off the plan and keeps the correction: booked again, the carousel comes back held for it.
 
+A corrected slide is drawn word for word (src/slide_evidence.py). A sentence both checkers supported signs its own
+figures on its own slide; the correction keeps who checked it, on which facts, and their sources. A figure the slide
+would still lose is refused before anything is saved ("Not saved: ..."), and a drawing whose words differ from the saved
+ones is held.
+
 **Before a rollback to rc101 or older**, open every carousel that is held for a correction (Posting names them) and tap
 one of the three. After the rollback an undecided one is a dead end: that release shows it as held, posts nothing of it
 and offers no button that takes it further, until it expires with its last slot (about 7 days after its Reel). Its Reel

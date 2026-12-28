@@ -49,7 +49,6 @@ from .typography import (
     plan_text,
     probe_text,
     record_contrast,
-    spoken_units,
     text_size,
     tracked_width,
     wrap_text,
@@ -99,19 +98,22 @@ def gate_deck(slides: list[dict[str, Any]], poll: dict[str, Any] | None, script_
     figure_gate.evidence; carousel_lazy.draw holds it), never drawn with the figure or without its words.
     `hedged` (lane B c3c): when given, a figure that lacks only its signed hedge is drawn with it and appended there
     ({"slide": i or None for the poll, "plain": the plain gate's form}); the caller reverts a slide that does not fit
-    (revert_hedges) and records the rest (visual_engine.record_hedged)."""
+    (revert_hedges) and records the rest (visual_engine.record_hedged). A slide corrected after its approval is held to
+    its own checked sentences too (rc102, slide_evidence.for_gate)."""
+    from .slide_evidence import for_gate
     from .visual_engine import gate_drawn, headline_refused, record_withheld
     out, rows = [], []
     for i, slide in enumerate(slides, 1):
         name = f"{surface} {label} {i}"
         texts = {k: slide[k] for k in fields if isinstance(slide.get(k), str)}
         order = [k for k in fields if k in texts]
-        gated, r = gate_drawn(texts, script_payload, name, order)
+        held_to = for_gate(script_payload, slide)
+        gated, r = gate_drawn(texts, held_to, name, order)
         if hedged is not None:
             # lane B c3c: a figure that lacks only its signed hedge is drawn with it; the plain gate's form (the figure
             # withheld) is kept on each row for the caller, which draws it where the hedged slide does not fit
             found: list[dict[str, Any]] = []
-            h_gated, h_r = gate_drawn(texts, script_payload, name, order, hedged=found)
+            h_gated, h_r = gate_drawn(texts, held_to, name, order, hedged=found)
             if found:
                 plain = {"fields": gated, "rows": r, "refused": _deck_emptied(texts, gated, r, title)}
                 hedged += [dict(h, slide=i, plain=plain) for h in found]
@@ -205,15 +207,17 @@ def emptied_slides(cards: list[dict[str, Any]], script_payload: dict[str, Any], 
     """The slides (1-based "slide", "emptied", "rows") the figure gate would leave with nothing readable (gate_deck's
     refusal), each judged on its drawn form: the hedged form where a figure lacks only its signed hedge. Nothing is
     recorded on the run's ledger (a probe; gate_deck records)."""
+    from .slide_evidence import for_gate
     from .visual_engine import gate_drawn
     out = []
     for i, slide in enumerate(cards, 1):
         name = f"{surface} {label} {i}"
         texts = {k: slide[k] for k in fields if isinstance(slide.get(k), str)}
         order = [k for k in fields if k in texts]
-        gated, rows = gate_drawn(texts, script_payload, name, order)
+        held_to = for_gate(script_payload, slide)
+        gated, rows = gate_drawn(texts, held_to, name, order)
         found: list[dict[str, Any]] = []
-        h_gated, h_rows = gate_drawn(texts, script_payload, name, order, hedged=found)
+        h_gated, h_rows = gate_drawn(texts, held_to, name, order, hedged=found)
         if found:
             gated, rows = h_gated, h_rows
         why = _deck_emptied(texts, gated, rows, title)
@@ -3341,7 +3345,8 @@ class MultiFormatGenerator:
             stills, left_out = real_stills([p for p in scene_images if not is_video(p)])
             if not stills:
                 raise NoRealPhotos(no_real_photo_reason(left_out, "carousel"))
-            cards = script_payload["carousel_slides"]
+            from .slide_evidence import in_units, marked   # rc102: a corrected slide is drawn word for word
+            cards = marked(script_payload)
             # lander ruling 3 (third review, 2026-11-28): the palette's INK shortfall on the run's record, once per run
             from . import plate_form as _plate_form
             _plate_form.record_palette_finding(script_payload)
@@ -3367,9 +3372,7 @@ class MultiFormatGenerator:
             # gate_deck refuses the deck below, as before. Decided on the copy as drawn, the same on both copies.
             from .figures import deck_lead
             lead0 = deck_lead(script_payload)
-            drop = slides_to_drop([dict(card, **{k: spoken_units(card[k], narration, lead0) for k in ("heading", "body")
-                                                 if isinstance(card.get(k), str)}) for card in cards],
-                                  script_payload, gate_surface)
+            drop = slides_to_drop(in_units(cards, narration, lead0), script_payload, gate_surface)
             dropped_rows: list[dict[str, Any]] = []
             if drop:
                 gone = {e["slide"] - 1 for e in drop}
@@ -3421,8 +3424,7 @@ class MultiFormatGenerator:
             # in it, so every other slide states it first: figures.deck_lead).
             from .figures import deck_lead
             lead = deck_lead(script_payload)
-            cards = [dict(card, **{k: spoken_units(card[k], narration, lead) for k in ("heading", "body")
-                                   if isinstance(card.get(k), str)}) for card in cards]
+            cards = in_units(cards, narration, lead)
             # Lane B c3b: every slide's heading and body (the colossal stat's figure row is read from the body) and the
             # closing slide's poll question through the one pre-draw figure gate (visual_engine.gate_drawn), as drawn
             # Lane B c3c: a figure that lacks only its signed hedge is drawn with it ("RESTING PLACE OF ABOUT 7,000")
@@ -4354,10 +4356,9 @@ def slides_that_do_not_fit(payload: dict[str, Any]) -> dict[int, str]:
     (production, 27 December 2026: one long body held a finished deck). Nothing is kept of the drawing."""
     from .figures import deck_lead
     from .refusal import LayoutError
-    cards = payload.get("carousel_slides") or []
     narration, lead = str(payload.get("narration_script") or ""), deck_lead(payload)
-    said = [dict(c, **{k: spoken_units(c[k], narration, lead) for k in ("heading", "body")
-                       if isinstance(c.get(k), str)}) for c in cards]
+    from .slide_evidence import in_units, marked
+    said = in_units(marked(payload), narration, lead)
     long = [i for i, c in enumerate(said) if len(f"{c.get('heading', '')} {c.get('body', '')}") > SLIDE_FIT_SURE]
     out: dict[int, str] = {}
     if not long:

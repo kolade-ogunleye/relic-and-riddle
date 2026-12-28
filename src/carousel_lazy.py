@@ -524,6 +524,10 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     if record["held_by"]:
         record["held"] = "its audit found " + "; ".join(str(i.get("issue") or i.get("type"))
                                                         for i in record["held_by"][:3])
+    if home is not None and not record["held"]:   # rc102: a corrected slide says what was checked, or it does not post
+        from .slide_evidence import differs
+        if why := differs(stage, payload, COPIES):
+            record.update(held=why, words_differ=True)   # drawn again it would come out the same
     try:
         _sheet(stage)
     except OSError as e:

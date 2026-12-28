@@ -102,13 +102,109 @@ def test_an_unknown_point_keeps_what_the_line_says(tmp_path):
         assert graphics.render_map(nowhere, tmp_path / "graphic_map.mp4") is None
 
 
-def test_a_name_with_no_time_to_be_read_gives_way_to_the_part_the_sentence_names_never_to_the_country():
-    long = {**ANGKOR, "label": "Temple Mountain of the Western Baray Reservoir"}
-    text = "It was in Siem Reap, Cambodia. Canals ran there."
-    short = beat(text, 3, 8, step=0.56)
-    plan = beat_cues.plan("map", long, short)
-    assert plan.holds and plan.place == {"name": "Siem Reap", "level": "region"}
-    assert not beat_cues.plan("map", {**long, "region": ""}, short).holds
+ELLORA = {"label": "Kailasa Temple, Ellora Caves", "city": "Aurangabad", "region": "Maharashtra", "country": "India",
+          "lat": 20.0239, "lon": 75.1792, "matched": "name", "approximate": False}
+
+
+def shown(place, seconds, text, hook=""):
+    """(the map's name, the line under it) on a beat of `seconds` that says `text`, or None."""
+    said = text.split()
+    on = beat_cues.Beat(seconds, tuple((w, k * seconds / len(said)) for k, w in enumerate(said)), hook=hook)
+    plan = beat_cues.plan("map", place, on)
+    return (plan.place["name"], beat_cues.map_line(place, plan.place)) if plan.holds else None
+
+
+@pytest.mark.parametrize(("seconds", "words_"), [
+    (3.5, ("Kailasa Temple, Ellora Caves", "Aurangabad, India")), (3.0, ("Kailasa Temple, Ellora Caves", "India")),
+    (2.6, ("Kailasa Temple, Ellora Caves", ""))])
+def test_ellora_word_for_word(seconds, words_):
+    """At 3.0 s the map was titled MAHARASHTRA, with its pin on the temple: the line goes before the name does."""
+    assert shown(ELLORA, seconds, "At the Ellora Caves in Maharashtra, India,") == words_
+
+
+def test_a_name_with_no_time_to_be_read_gives_way_to_a_part_of_its_own_then_to_its_city_never_to_a_region():
+    long = {**ELLORA, "label": "Great Rock Temple of the Lord of Mount Kailasa, Ellora Caves"}
+    assert shown(long, 2.6, "At the Ellora Caves in Maharashtra, India,") == ("Ellora Caves", "Aurangabad, India")
+    town = {**ANGKOR, "label": "Temple Mountain of the Western Baray Reservoir", "region": "", "city": "Siem Reap"}
+    text = "It was in Siem Reap, Cambodia then."
+    assert shown(town, 2.6, text) == ("Siem Reap", "Cambodia")
+    assert shown({**town, "city": "", "region": "Siem Reap"}, 2.6, text) is None
+    assert shown({**town, "region": "Siem Reap"}, 2.6, text) is None            # recorded as both: which, nobody knows
+
+
+BANK = json.loads((Path(__file__).parent / "fixtures" / "rc92_map_places.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("seconds", [2.6, 3.0, 3.5])
+def test_every_place_of_the_bank_is_named_whole_on_a_short_beat(seconds):
+    none = []
+    for key, place in BANK.items():
+        got = shown({"matched": "name", "approximate": False, **place}, seconds,
+                    f"It stands in {place['label']} and was built there by many people")
+        if got is None:
+            none.append(key)
+        else:
+            assert got[0] == place["label"], key
+    assert none == (["brontosaurus_wrong_head"] if seconds == 2.6 else [])      # 33 letters: read by 2.7 s
+
+
+ROME = {**ANGKOR, "label": "Pantheon", "city": "Rome", "region": "Lazio", "country": "Italy"}
+PARIS = {**ANGKOR, "label": "Notre-Dame de Paris", "city": "Paris", "region": "", "country": "France"}
+NUREMBERG = {**ANGKOR, "label": "Nuremberg", "city": "Nuremberg", "region": "Bavaria", "country": "Germany"}
+QUARRY = {**ANGKOR, "label": "Aswan Granite Quarries", "city": "Aswan", "region": "Upper Egypt", "country": "Egypt"}
+GOBEKLI = {**ANGKOR, "label": "Gobekli Tepe", "region": "Southeastern Anatolia", "country": "Turkey"}
+
+
+@pytest.mark.parametrize(("place", "text"), [
+    (ANGKOR, "The prince was crowned near Phnom Penh, Cambodia"), (NUREMBERG, "He was born in Frankfurt, Germany"),
+    (PARIS, "The Pantheon in Paris is older"), (ROME, "The Pantheon in Paris is older"),
+    (GOBEKLI, "the narrow sea between Greece and Turkey"),
+    ({**GOBEKLI, "country": "Greece"}, "between Greece and Turkey"),
+    (ROME, "The aqueducts deliver water to Rome today"), (QUARRY, "the blocks were shipped from Aswan by river"),
+    ({**MACHU, "country": "Mexico"}, "found in New Mexico last year")])
+def test_a_line_about_another_place_there_gets_no_map_of_ours(place, text):
+    assert shown(place, 4.0, text) is None
+    assert shown(place, 4.0, "The workers cut it by hand over many years.", hook=text) is None
+
+
+@pytest.mark.parametrize(("place", "text"), [
+    (ANGKOR, "Across Cambodia, builders cut stone"), (ANGKOR, "Angkor in Cambodia was a city"),
+    (ROME, "a dome in Rome, still whole"), (ROME, "In ancient Rome, builders poured concrete"),
+    (ROME, "The Pantheon in Rome is older"), (MACHU, "Machu Picchu in South America stands"),
+    (MACHU, "Machu Picchu in July is dry"), (QUARRY, "Deep inside an ancient quarry in Aswan, the largest"),
+    (QUARRY, "In Upper Egypt, workers cut granite"), (NUREMBERG, "Workers in Germany built it")])
+def test_a_line_about_our_place_keeps_its_map(place, text):
+    assert shown(place, 4.0, text)[0] == place["label"]
+
+
+def test_a_site_whose_name_cannot_be_drawn_keeps_a_photograph_and_holds_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(map_card, "title_sizes", lambda *a: [])
+    monkeypatch.setattr(map_card, "plate_words", lambda *a: [])
+    said = {"name": "Angkor", "level": "site"}
+    assert map_card.drawable(ANGKOR, said, 1080, 1920) is None
+    assert map_card.render(dict(ANGKOR), tmp_path / "graphic_map.mp4", 1080, 1920) is None          # and nothing raised
+    monkeypatch.setattr(map_card, "title_sizes", lambda name, *a: [1] if name == "Siem Reap" else [])
+    town = {"name": "Siem Reap", "level": "city"}
+    assert map_card.drawable({**ANGKOR, "city": "Siem Reap"}, said, 1080, 1920) == town
+    assert map_card.drawable(ANGKOR, said, 1080, 1920) is None                                      # its region: never
+
+
+def test_a_polygons_distance_is_reckoned_once_for_each_centre(monkeypatch):
+    asked = []
+    real = geo._nearest_vertex
+    monkeypatch.setattr(geo, "_nearest_vertex", lambda *a: asked.append(1) or real(*a))
+    ring, other = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], [(50.0, 0.0), (60.0, 0.0), (60.0, 10.0)]
+    for _ in range(3):
+        assert geo.nearest_vertex(ring, 0.0, 5.0) == pytest.approx(5.0) and geo.nearest_vertex(other, 0.0, 5.0) > 49
+    assert len(asked) == 2
+    assert geo.nearest_vertex(ring, 10.0, 12.0) == pytest.approx(2.0) and len(asked) == 3
+
+
+def test_a_long_name_is_also_tried_on_two_rows():
+    """Beside Peru's coast the one row of MACHU PICCHU had no sea, and the name went small onto the plate."""
+    rows = {(tuple(w[0]), len(w[2])) for w in map_card.title_sizes("Machu Picchu", "Cusco, Peru", 1080, 1920)}
+    assert {(("MACHU PICCHU",), 1), (("MACHU", "PICCHU"), 1)} <= rows
+    assert all(len(w[0]) == 1 for w in map_card.title_sizes("Borobudur", "Java, Indonesia", 1080, 1920))
 
 
 # ------------------------------------------------------------------------------------- and every other graphic's names
@@ -180,6 +276,17 @@ def test_it_opens_on_the_continent(span, across):
     assert span * map_card.opening(span, beat_cues.map_clock(4.5)) == pytest.approx(across)
 
 
+def test_the_pin_falls_a_short_way_onto_its_site():
+    """From 156 px up it hung over Thailand on its way to Angkor: now no more than a tenth of a second clear of its
+    site."""
+    clock = beat_cues.map_clock(4.4)
+    poses = [map_card.dropped(clock.pin + k / 1000, clock) for k in range(-600, 1000)]
+    high = [p for p in poses if p.visible and p.alpha >= 0.5 and -p.drop * map_card.PIN_K > 20]
+    assert 0 < len(high) <= 100 and min(p.drop for p in poses if p.visible) * map_card.PIN_K >= -52
+    assert poses[600].drop == 0 and all(p.drop == 0 and p.alpha == 1 for p in poses[600:])
+    assert all(b.drop >= a.drop for a, b in zip(poses, poses[1:], strict=False) if a.visible)
+
+
 def test_the_site_glides_from_the_middle_of_the_first_frame_and_is_there_as_the_pin_lands():
     """Borobudur's layout holds it high in the frame, over its name: the flight opened on Australia and Antarctica."""
     clock, pin = beat_cues.map_clock(4.4), (480.0, 480.0)
@@ -243,6 +350,8 @@ def flown(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     mp.setattr(graphics, "_encode", lambda images, path, *a, **k: frames.extend(images) or path)
     mp.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    pins, draw = [], graphics._draw_pin
+    mp.setattr(graphics, "_draw_pin", lambda im, tip, k, pose: pins.append((tip, pose)) or draw(im, tip, k, pose))
     for module in (graphics, map_card):
         mp.setattr(module, "VIDEO_FPS", 10)
     plan = beat_cues.plan("map", ANGKOR, beat(SAID, 8, 14, step=0.5))
@@ -251,7 +360,9 @@ def flown(tmp_path_factory):
             graphics.render_map(dict(ANGKOR), out)
     finally:
         mp.undo()
-    return frames, json.loads(Path(f"{out}.layout.json").read_text("utf-8")), out
+    layout = json.loads(Path(f"{out}.layout.json").read_text("utf-8"))
+    layout["pins"] = pins
+    return frames, layout, out
 
 
 def test_angkors_map_has_its_pin_and_its_name(flown):
@@ -260,6 +371,15 @@ def test_angkors_map_has_its_pin_and_its_name(flown):
     assert len(frames) == 30 and layout["opens"] > 3.5 * layout["span_close"]
     read = {i["text"] for i in graphic_timing.read(out)["items"] if not i["ambient"]}
     assert read == {"ANGKOR", "Siem Reap, Cambodia"}
+
+
+def test_the_pins_tip_lands_on_the_site(flown):
+    """On the ground's own point: where the frame's projection puts the coordinates."""
+    _frames, layout, _out = flown
+    at = graphics.PolarProjection(*layout["anchor_lonlat"], *layout["anchor"], 1080 / layout["span_close"])
+    for k, (tip, pose) in enumerate(layout["pins"]):
+        if k / 10 >= layout["pin_s"]:
+            assert pose.visible and pose.drop == 0 and tip == pytest.approx(at(ANGKOR["lon"], ANGKOR["lat"]), abs=0.5)
 
 
 def test_nothing_is_named_before_the_view_is_there_and_nothing_stands_still_after(flown):

@@ -39,7 +39,7 @@ from . import graphics as g
 from .brand_system import role_sizes, tok
 from .config import VIDEO_FPS
 from .moving_text import Mask, Move, lay, mix
-from .typography import TextPlate, cap_height, fit_text, plan_text
+from .typography import TextPlate, cap_height, fit_text, get_font, plan_text
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,8 @@ OPEN_MOST = 90.0        # degrees: and never so wide that the frame's height run
 DRIFT_RATE = 0.035      # of the view a second: a push the eye can see, to the last frame
 BASE_PER_PX = 1.18      # base px per frame px at rest (the push samples past 1:1)
 PIN_K = 1.3             # the pin against the locator's
+PIN_DROP = (40, 0.18, 0.6)      # px over the site it starts, s it falls, and its size then: it is never over other land
+STACKED = 2             # sizes tried of a name of several words set on two rows, where it is narrower beside a coast
 WORDS_DROP = 14         # px the words come down as they land with the pin
 HOME_LIT = 0.50         # the lit country's fill, this far from the map's own tone to the brand's gold
 SMALL_RING = 24         # px: a ring of border smaller than this is not drawn (Baikonur's lease: a stray circle)
@@ -184,12 +186,18 @@ def set_title(name: str, line: str, width: int, height: int, smaller: int = 0) -
         lines = [text]
     if not line:
         return lines, font, [], None
+    under = line_under(line, font, room)
+    if under is None:
+        raise g.refuse_map("map_title_refused", f"the line {line!r} does not fit under the name")
+    return lines, font, [line], under[1]
+
+
+def line_under(line: str, font: Any, room: float) -> tuple[str, Any] | None:
+    """The line under a name in `font` and its face, at the largest size `room` px hold; None: at none."""
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     most = max(LINE_PX[1], min(LINE_PX[0], round(font.size * LINE_SHARE)))
-    for px in range(most, LINE_PX[1] - 1, -2):
-        f_line = g.place_font(px)
-        if probe.textlength(line, font=f_line) <= room:
-            return lines, font, [line], f_line
-    raise g.refuse_map("map_title_refused", f"the line {line!r} does not fit under the name")
+    faces = (g.place_font(px) for px in range(most, LINE_PX[1] - 1, -2))
+    return next(((line, face) for face in faces if probe.textlength(line, font=face) <= room), None)
 
 
 def line_forms(line: str) -> list[str]:
@@ -198,6 +206,11 @@ def line_forms(line: str) -> list[str]:
     parts = line.split(", ")
     halves = [[p.split(" / ")[k].strip() if " / " in p else p for p in parts] for k in (-1, 0)]
     return list(dict.fromkeys([line, *(", ".join(dict.fromkeys(h)) for h in halves if " / " in line), parts[-1]]))
+
+
+def said_line(line: str, said: Mapping[str, str]) -> str:
+    """The line under the name as much as its beat has time for (beat_cues.map_plan): full, its country, or none."""
+    return {"country": line_forms(line)[-1], "none": ""}.get(said.get("line", ""), line)
 
 
 def plate_words(name: str, line: str, width: int, height: int) -> list[tuple[list[str], Any, list[str], Any]]:
@@ -236,10 +249,33 @@ def title_sizes(name: str, line: str, width: int, height: int) -> list[tuple[lis
         if all((words[0], words[1].size) != (w[0], w[1].size) for w in out):
             out.append(words)
         if len(out) > 1 and words[1].size < TITLE_LEAST:
-            return out[:-1]
+            out.pop()
+            break
         if len(out) == 3:
             break
-    return out
+    return [*out, *stacked(name, line, width, height, out)]
+
+
+def stacked(name: str, line: str, width: int, height: int, tried: Sequence[tuple[list[str], Any, list[str], Any]]
+            ) -> list[tuple[list[str], Any, list[str], Any]]:
+    """The name on two rows of like width ("MACHU / PICCHU") in the display face, at its largest sizes, where `tried`
+    sets it on one row alone: beside a coast the narrower block may stand at sea where the long row cannot."""
+    words = name.upper().replace("'", "\u2019").split()
+    if len(words) < 2 or not tried or any(len(w[0]) > 1 for w in tried):
+        return []
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    x0, _y0, x1, _y1 = g.get_text_box(width, height)
+    out: list[tuple[list[str], Any, list[str], Any]] = []
+    for px in role_sizes("display_m", "tall", width):
+        font = get_font(cast(str, brand.DISPLAY_FONT), round(px), role="display_m")
+
+        def across(rows: list[str], font: Any = font) -> float:
+            return max(probe.textlength(row, font=font) for row in rows)
+        rows = min(([" ".join(words[:k]), " ".join(words[k:])] for k in range(1, len(words))), key=across)
+        under = line_under(line, font, x1 - x0) if line else ("", None)
+        if px >= TITLE_LEAST and across(rows) <= x1 - x0 and under is not None:
+            out.append((rows, font, [under[0]] if line else [], under[1]))
+    return out[:STACKED]
 
 
 def title_at(lines: Sequence[str], font: Any, line: Sequence[str], f_line: Any, x: float, top: float, anchor: str
@@ -611,6 +647,19 @@ class Sea:
                             frame)
 
 
+def dropped(t: float, clock: beat_cues.MapClock) -> Any:
+    """The pin's pose: it falls PIN_DROP px onto the site, small at first, and lands at clock.pin with its squash, its
+    bounce and its ripple (graphics.pin_motion). A short fall: from 156 px up it hung over Thailand on its way to
+    Angkor."""
+    high, fall_s, small = PIN_DROP
+    left = (clock.pin - t) / fall_s
+    if left <= 0:
+        return g.pin_motion(t, clock.pin - g.PIN_FALL_S)
+    u = max(0.0, 1 - left)
+    size = small + (1 - small) * u
+    return g.PinPose(-high * (1 - u * u), size, size, 0.4 + 0.6 * u, 0.0, 0.0, left <= 1, min(1.0, 2 * u))
+
+
 def marked(t: float, clock: beat_cues.MapClock) -> tuple[float, tuple[float, float]]:
     """The site's mark while the view flies in on it: (its opacity, its ring (diameter, opacity)): one ring runs out
     from it, and it gives way as the pin meets the ground."""
@@ -819,7 +868,11 @@ def render(place: dict[str, Any], out: Path, width: int, height: int) -> Path | 
         return None
     plan = beat_cues.current()
     said = plan.place if plan is not None and plan.place else {"name": str(place.get("label") or ""), "level": "site"}
-    said = drawable(place, said, width, height)
+    drawn = drawable(place, said, width, height)
+    if drawn is None:
+        log.warning("Map: no name of %r can be drawn; no map, its beat keeps a photograph.", place.get("label"))
+        return None
+    said = drawn
     with geo.detail_view():
         return _render(*g.resolved_site(place), said, kind, Path(out), width, height)
 
@@ -827,19 +880,19 @@ def render(place: dict[str, Any], out: Path, width: int, height: int) -> Path | 
 LEVELS = {"site": "label", "city": "city", "region": "region", "country": "country"}     # narrowest first
 
 
-def drawable(place: Mapping[str, Any], said: Mapping[str, str], width: int, height: int) -> dict[str, str]:
-    """`said` where the display face can draw its name and the frame can hold it, else the place by the next wider of
-    its names that they can (a label in another script, or of nine words); a site never by its country alone."""
+def drawable(place: Mapping[str, Any], said: Mapping[str, str], width: int, height: int) -> dict[str, str] | None:
+    """`said` where the display face can draw its name and the frame can hold it, else the site by its city (a label in
+    another script, or of nine words). None: neither; a site is never named by its region or its country."""
     from .font_engine import GlyphRefused
-    wider = list(LEVELS)[list(LEVELS).index(said["level"]) + 1:-1]
-    for level, name in ((said["level"], said["name"]), *((v, str(place.get(LEVELS[v]) or "")) for v in wider)):
+    city = [("city", str(place.get("city") or ""))] if said["level"] == "site" else []
+    for level, name in ((said["level"], said["name"]), *city):
         try:
             if name.strip() and (title_sizes(name, "", width, height) or plate_words(name, "", width, height)):
-                return {"name": name, "level": level}
+                return {**said, "name": name, "level": level}
         except GlyphRefused:
             pass
-        log.info("Map: the name %r cannot be drawn; the place is named more widely.", name)
-    raise g.refuse_map("map_title_refused", f"no name of {place.get('label')!r} can be drawn")
+        log.info("Map: the name %r cannot be drawn.", name)
+    return None
 
 
 def as_said(place: Mapping[str, Any], said: Mapping[str, str]) -> dict[str, Any]:
@@ -861,7 +914,7 @@ def chosen(name: str, line: str, lat: float, lon: float, home: Any, contested: b
     near = home_near(lat, lon, frame_home)
     settings = [(FORM_PRICE * f + SIZE_PRICE * (1 - words[1].size / largest), words)
                 for f, form in enumerate(line_forms(line)) for sizes in (title_sizes(name, form, width, height),)
-                for largest in (sizes[0][1].size if sizes else 1.0,) for words in sizes]
+                for largest in (max((w[1].size for w in sizes), default=1.0),) for words in sizes]
     main = None if near is None else main_box(near)
     if main is not None and not in_frame(main, span, pin_x(near, span, width), None, end, width, height):
         main = None                         # a country too wide for the frame: no view holds it whole
@@ -928,6 +981,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
         lon, lat = g.PolarProjection(lon, lat, 0.0, 0.0, 1.0).inverse(middle.x, middle.y)
     n = g.clip_frames()
     name, line = place_lines(as_said(place, said), home, contested)
+    line = said_line(line, said)
     best, ground, lat, lon = chosen(name, line, lat, lon, home, contested, whole, n, width, height)
     last_s, clock = (n - 1) / VIDEO_FPS, clock_now()
     title, pin, wider = best.view.title, best.view.pin, opening(best.span, clock)
@@ -972,7 +1026,7 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
             there, ring = marked(t, clock)
             if there > 0:
                 im = g._draw_target(im, site, k, there, ring)
-            im = g._draw_pin(im, site, PIN_K * k, g.pin_motion(t, clock.pin - g.PIN_FALL_S))
+            im = g._draw_pin(im, site, PIN_K * k, dropped(t, clock))
         if t < clock.name[0]:
             return im
         down = -WORDS_DROP * k * (1 - share(t, clock.name))

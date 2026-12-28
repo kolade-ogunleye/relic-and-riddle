@@ -6,6 +6,7 @@ nothing (post 52, Singing Colossi, that day), and the bot said that nothing was 
 
 The bench, its real upload path and its HTTP stand-in are tests/test_rc86_carousel_platforms.py's."""
 import json
+import types
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 
@@ -460,17 +461,14 @@ def _raw(db, post_id):
         return conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()[0]
 
 
-def _older(path, name):
-    """`path` as the last release without galleries had it (v1.0.0-rc100), as a module."""
-    import subprocess
-    import types
+def _older(name, into=None):
+    """A piece of the last release without galleries (v1.0.0-rc100), kept beside the tests: a checkout without that tag
+    (the CI's) runs this too. `into`: the names it is run with."""
     from pathlib import Path
-    root = Path(__file__).resolve().parents[1]
-    got = subprocess.run(["git", "show", f"v1.0.0-rc100:{path}"], cwd=root, capture_output=True, check=False)
-    if got.returncode:
-        pytest.skip("the tag v1.0.0-rc100 is not in this checkout")
-    module = types.ModuleType(name)
-    exec(compile(got.stdout.decode("utf-8"), path, "exec"), module.__dict__)  # noqa: S102 - our own file of that tag
+    kept = Path(__file__).resolve().parent / "fixtures" / "rc100" / f"{name}.py.txt"
+    module = types.ModuleType(f"old_{name}")
+    module.__dict__.update(into or {})
+    exec(compile(kept.read_text(encoding="utf-8"), kept.name, "exec"), module.__dict__)  # noqa: S102 - our own file
     return module
 
 
@@ -483,7 +481,7 @@ def test_after_a_rollback_a_booked_gallery_holds_no_install_and_is_not_posted(wo
     [post] = _galleries(db)
     slot = _at(post)
     assert _raw(db, post["id"]) == "gallery" and post["status"] == "pending"
-    old = _older("scripts/release_gate.py", "old_gate")
+    old = _older("release_gate")
     for at in (slot - timedelta(minutes=30), slot + timedelta(minutes=5), slot + timedelta(days=30)):
         assert old.check(str(db.db_path), at) == []
     assert "Facebook gallery" in release_gate.check(str(db.db_path), slot - timedelta(minutes=30))[0]
@@ -492,7 +490,8 @@ def test_after_a_rollback_a_booked_gallery_holds_no_install_and_is_not_posted(wo
         listed = conn.execute("SELECT id FROM scheduled_posts WHERE status IN ('pending', 'waiting', 'blocked', "
                               "'posting', 'unknown')").fetchall()       # what rc100's db.list_scheduled_posts reads
     assert post["id"] not in [r[0] for r in listed]
-    old_main = _older("main.py", "old_main_source").__dict__["PipelineCoordinator"]
+    import main
+    old_main = _older("post_one_due", vars(main))
     asked = []
     stand_in = SimpleNamespace(_may_post=lambda run: True, db=db, _post_tiktok=lambda *a: asked.append(a),
                                _publish_booking=lambda *a, **k: asked.append(a))

@@ -66,12 +66,13 @@ class Arm:
     usd: float = 0.0      # of one script, from the tokens of 18 development runs (December 2026), at the billed prices
 
 
-ARMS = {"gemini": Arm("Gemini", False, usd=0.12),
+ARMS = {"gemini": Arm("Gemini", False, usd=0.27),
         "opus-5-5": Arm("Claude Opus 5.5", True, "claude-opus-5-5", 0.60),
         "opus-5-6": Arm("Claude Opus 5.6", True, "claude-opus-5-6", 0.60)}
 CALLS, MINUTES = 17, 11       # of one script, from the same runs
 CLAUDE_JUDGE = "claude-fable-5-2"
-JUDGING_USD, JUDGES = 0.45, 4   # of one topic: two judges, twice each; the other one is config.FREE_CHECKER_MODEL
+# Of one topic: two judges, twice each; the other one is config.FREE_CHECKER_MODEL, where it wrote none (judges_for)
+JUDGING_USD, JUDGES = 0.45, 4
 JUDGE = """You compare scripts for the same short history video, all written from the same verified facts. Judge each \
 on its own, from 1 (poor) to 10 (excellent):
 - facts: everything it says is in the facts, with their hedges; nothing is stretched or left misleading.
@@ -339,10 +340,11 @@ def _in_play(rows: list[dict[str, Any]], tid: str) -> list[dict[str, Any]]:
 
 def judges_for(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
     """Which of the judges may read each topic: never one that wrote a line of it."""
+    from .llm import base_model
     out = {}
     for tid in dict.fromkeys(r["topic"] for r in rows):
-        wrote = {m for r in _in_play(rows, tid) for m in r["writers"]}
-        out[tid] = [m for m in (CLAUDE_JUDGE, config.FREE_CHECKER_MODEL) if m not in wrote]
+        wrote = {base_model(m) for r in _in_play(rows, tid) for m in r["writers"]}
+        out[tid] = [m for m in (CLAUDE_JUDGE, config.FREE_CHECKER_MODEL) if base_model(m) not in wrote]
     return out
 
 
@@ -415,8 +417,9 @@ def _wins(rows: list[dict[str, Any]], scored: list[dict[str, Any]]) -> tuple[dic
         mine = [v for v in scored if v["topic"] == tid]
         play = _in_play(rows, tid)
         if not mine and len(play) == 1 and any(r["failed"] for r in rows if r["topic"] == tid):
-            firsts[play[0]["arm"]] += JUDGES
-            count += JUDGES
+            unread = 2 * len(judges_for(play)[tid])   # each judge that may read it reads twice
+            firsts[play[0]["arm"]] += unread
+            count += unread
         for reading in dict.fromkeys((v["judge"], v["order"]) for v in mine):
             sums = {v["arm"]: sum(v[k] for k in SCORES) for v in mine if (v["judge"], v["order"]) == reading}
             best = [a for a, total in sums.items() if total == max(sums.values())]

@@ -11,9 +11,10 @@ Docs: ai.google.dev/gemini-api/docs/google-search, .../structured-output, ai.goo
 """
 
 import json
-import threading
 import logging
-from typing import Any, Dict, List, Tuple, Type, TypeVar, Union
+import threading
+import time
+from typing import Any, Dict, List, NamedTuple, Tuple, Type, TypeVar, Union
 
 import requests
 from pydantic import BaseModel
@@ -115,16 +116,130 @@ def _no_output_reason(body: Dict[str, Any]) -> str:
     return ", ".join(s for s in said if s) or "no reason given"
 
 
+# ------------------------------------------------------------------ what a request used, as Google bills it
+# (ai.google.dev/gemini-api/docs: /thinking, /billing "Am I charged for failed, blocked, or canceled requests?",
+# /google-search "Counting billed search queries" and the Interactions reference's Usage, all read 2026-12-28)
+_CHARS_A_TOKEN, _IMAGE_TOKENS = 4, 1_120
+_FIRST_WORD_SECONDS, _TOKENS_A_SECOND = 5.0, 175   # measured on the answers whose thinking was booked, December 2026
+MOST_OUTPUT_TOKENS = 65_536   # the output limit of the Flash models, their thinking included
+
+
+class Used(NamedTuple):
+    """What the requests of one call used. `tokens_out` includes the thinking, which is billed as output; `cached` is
+    the part of `tokens_in` read from Google's cache. The last two are an estimate of the requests that were cut off
+    without an answer (Google's pages do not say whether those are billed)."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cached: int = 0
+    searches: int = 0
+    unanswered_in: int = 0
+    unanswered_out: int = 0
+
+
+_usage = threading.local()
+
+
+def used() -> Used:
+    """What this thread's last call (structured or research) used, all its requests together."""
+    return getattr(_usage, "value", Used())
+
+
+def _set_usage(input_tokens: int, output_tokens: int) -> None:
+    _usage.value = Used(int(input_tokens or 0), int(output_tokens or 0))
+
+
+def _add_usage(more: Used) -> None:
+    _usage.value = Used(*(a + b for a, b in zip(used(), more, strict=True)))
+
+
+def last_usage() -> tuple:
+    """(input tokens, output tokens with the thinking) of this thread's last call, for cost accounting."""
+    return used()[:2]
+
+
+def _n(value: Any) -> int:
+    return int(value or 0)
+
+
+def _with_thinking(prompt: int, answer: int, thinking: int, other: int, total: int) -> int:
+    """The billed output: the answer and the thinking, which both interfaces report apart. Should a reply's total show
+    that the answer's count already holds the thinking, it is not counted twice."""
+    return answer if total and total == prompt + answer + other and thinking else answer + thinking
+
+
+def _interaction_used(data: dict[str, Any]) -> Used:
+    """An Interactions reply's usage. What a search put into the prompt (total_tool_use_tokens) is not billed
+    ("Search Grounding (retrieved tokens excluded)", /pricing); each search query is."""
+    said = data.get("usage") or {}
+    prompt = _n(said.get("total_input_tokens"))
+    counted = sum(_n(c.get("count")) for c in said.get("grounding_tool_count") or []
+                  if isinstance(c, dict) and c.get("type") == "google_search")
+    named = {q.strip() for step in data.get("steps") or [] if isinstance(step, dict)
+             and step.get("type") == "google_search_call"
+             for q in (step.get("arguments") or {}).get("queries") or [] if isinstance(q, str) and q.strip()}
+    return Used(prompt, _with_thinking(prompt, _n(said.get("total_output_tokens")),
+                                       _n(said.get("total_thought_tokens")), _n(said.get("total_tool_use_tokens")),
+                                       _n(said.get("total_tokens"))),
+                _n(said.get("total_cached_tokens")), max(counted, len(named)))
+
+
+# The finish reasons whose answer is billed; SAFETY pays for the prompt only, every other one for nothing
+_BILLED_ENDS = ("STOP", "MAX_TOKENS", "CONTINUATION", "FINISH_REASON_UNSPECIFIED", "")
+
+
+def _content_used(body: dict[str, Any]) -> Used:
+    """A generateContent reply's usage, as far as it is billed: a blocked prompt costs nothing, although the reply
+    still counts its tokens."""
+    said, candidates = body.get("usageMetadata") or {}, body.get("candidates") or []
+    if not candidates and (body.get("promptFeedback") or {}).get("blockReason"):
+        return Used()
+    first = (candidates[0] if candidates else {}) or {}
+    end = str(first.get("finishReason") or "")
+    if end not in (*_BILLED_ENDS, "SAFETY"):
+        return Used()
+    prompt = _n(said.get("promptTokenCount"))
+    out = 0 if end == "SAFETY" else _with_thinking(
+        prompt, _n(said.get("candidatesTokenCount")), _n(said.get("thoughtsTokenCount")),
+        _n(said.get("toolUsePromptTokenCount")), _n(said.get("totalTokenCount")))
+    queries = {q.strip() for q in (first.get("groundingMetadata") or {}).get("webSearchQueries") or [] if q.strip()}
+    return Used(prompt, out, _n(said.get("cachedContentTokenCount")), len(queries))
+
+
+def _rough_tokens(part: Any) -> int:
+    """About how many tokens a request's body is: four characters each, and a fixed number for a picture."""
+    if isinstance(part, dict):
+        return _IMAGE_TOKENS if "mime_type" in part and "data" in part else sum(map(_rough_tokens, part.values()))
+    if isinstance(part, list):
+        return sum(map(_rough_tokens, part))
+    return len(part) // _CHARS_A_TOKEN if isinstance(part, str) else 0
+
+
+def _note_unanswered(body: dict[str, Any], error: Exception, seconds: float, limit: float) -> None:
+    """A request that was sent and cut off without an answer may be billed: its prompt, and what the model can have
+    written in the time it had. One that never reached Google, or broke off at once, was not."""
+    if isinstance(error, requests.ConnectTimeout):
+        return
+    had = max(seconds, limit) if isinstance(error, requests.Timeout) else seconds
+    if had < _FIRST_WORD_SECONDS:
+        return
+    wrote = min(MOST_OUTPUT_TOKENS, int((had - _FIRST_WORD_SECONDS) * _TOKENS_A_SECOND))
+    _add_usage(Used(unanswered_in=_rough_tokens(body), unanswered_out=wrote))
+
+
 def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[str, Any]:
     key = key if key is not None else GEMINI_API_KEY
     if not is_configured(key):
         raise GeminiRefusal("No Gemini API key is configured for this call.")
+    started = time.perf_counter()
     try:
         resp = requests.post(URL, headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                              json=body, timeout=timeout)
     except requests.Timeout as e:  # the caller's own limit, not a dropped line
+        _note_unanswered(body, e, time.perf_counter() - started, timeout)
         raise RequestTimedOut(f"Gemini request failed: {e}") from e
     except requests.ConnectionError as e:
+        _note_unanswered(body, e, time.perf_counter() - started, timeout)
         raise ConnectionDropped(f"Gemini request failed: {e}") from e
     except requests.RequestException as e:
         raise GeminiError(f"Gemini request failed: {e}") from e
@@ -150,20 +265,9 @@ def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[s
     if not resp.ok or data.get("errors"):
         raise GeminiError(f"Gemini error HTTP {resp.status_code}: {data.get('errors') or data.get('error') or data}")
     if data.get("status") not in ("completed",):
+        _add_usage(_interaction_used(data))   # cut off at its limit, say: what it used is billed all the same
         raise GeminiError(f"Gemini interaction ended with status '{data.get('status')}'.")
     return data
-
-
-_usage = threading.local()
-
-
-def _set_usage(input_tokens: int, output_tokens: int) -> None:
-    _usage.value = (int(input_tokens or 0), int(output_tokens or 0))
-
-
-def last_usage() -> tuple:
-    """(input tokens, output tokens) of this thread's last structured call, for cost accounting."""
-    return getattr(_usage, "value", (0, 0))
 
 
 def _text_blocks(data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -174,20 +278,13 @@ def _text_blocks(data: Dict[str, Any]) -> List[Dict[str, Any]]:
 def research(system: str, prompt: str, model: str = "") -> Tuple[str, List[Source]]:
     """Search-grounded answer, by GEMINI_MODEL or the `model` named (a check by another one than the writer's);
     sources come from the response's url_citation annotations or grounded text.
-    last_usage() then holds the tokens of every request it made, also when it fails."""
+    used() then holds the tokens and searches of every request it made, also when it fails."""
     model = model or GEMINI_MODEL
-    spent = [0, 0]
     _set_usage(0, 0)
-
-    def count(tokens_in: Any, tokens_out: Any) -> None:
-        spent[0] += int(tokens_in or 0)
-        spent[1] += int(tokens_out or 0)
-        _set_usage(*spent)
     for attempt in (1, 2):  # a grounded answer occasionally comes back without citations: ask once more
         data = _post({"model": model, "system_instruction": system, "input": prompt,
                       "tools": [{"type": "google_search"}]})
-        used = data.get("usage") or {}
-        count(used.get("total_input_tokens"), used.get("total_output_tokens"))
+        _add_usage(_interaction_used(data))
         blocks = _text_blocks(data)
         text = "".join(b.get("text", "") for b in blocks).strip()
         seen, sources = set(), []
@@ -219,12 +316,15 @@ def research(system: str, prompt: str, model: str = "") -> Tuple[str, List[Sourc
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "tools": [{"googleSearch": {}}]
             }
-            gc_resp = requests.post(gc_url, headers={"x-goog-api-key": GEMINI_API_KEY}, json=gc_body, timeout=60)
+            started = time.perf_counter()
+            try:
+                gc_resp = requests.post(gc_url, headers={"x-goog-api-key": GEMINI_API_KEY}, json=gc_body, timeout=60)
+            except (requests.Timeout, requests.ConnectionError) as e:
+                _note_unanswered(gc_body, e, time.perf_counter() - started, 60)
+                raise
             if gc_resp.ok:
                 gc_data = gc_resp.json()
-                used = gc_data.get("usageMetadata") or {}
-                count(used.get("promptTokenCount"),
-                      (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0))
+                _add_usage(_content_used(gc_data))
                 cands = gc_data.get("candidates", [])
                 if cands:
                     cand = cands[0]
@@ -299,7 +399,8 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
     """`thinking`: the caller's effort ("low"/"medium"); it becomes generationConfig.thinkingConfig.thinkingLevel on
     the vision call and generation_config.thinking_level on the text call (QF-99), since by default the model thinks
     at length (a 10-beat scene plan spent 20,000 output tokens and 2.5 minutes thinking, 2026-10-24). A model that
-    rejects the field is called again without it."""
+    rejects the field is called again without it. used() then holds what it used, also when it fails."""
+    _set_usage(0, 0)
     if isinstance(prompt, list):
         parts = []
         for b in prompt:
@@ -337,12 +438,15 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
         n_images = sum(1 for part in parts if "inline_data" in part)
 
         def post(payload):
+            started, limit = time.perf_counter(), timeout or vision_timeout(n_images)
             try:
                 return requests.post(url, headers={"x-goog-api-key": target_key, "Content-Type": "application/json"},
-                                     json=payload, timeout=timeout or vision_timeout(n_images))
+                                     json=payload, timeout=limit)
             except requests.Timeout as e:
+                _note_unanswered(payload, e, time.perf_counter() - started, limit)
                 raise RequestTimedOut(f"Gemini vision request failed: {e}") from e
             except requests.ConnectionError as e:  # a dropped line, not a slow answer: safe to send again
+                _note_unanswered(payload, e, time.perf_counter() - started, limit)
                 raise ConnectionDropped(f"Gemini vision request failed: {e}") from e
             except requests.RequestException as e:
                 raise GeminiError(f"Gemini vision request failed: {e}") from e
@@ -360,9 +464,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
             raise GeminiError(f"Gemini vision call failed (HTTP {resp.status_code}): {resp.text[:200]}")
         try:
             body_json = resp.json()
-            meta = body_json.get("usageMetadata") or {}
-            _set_usage(meta.get("promptTokenCount", 0),
-                       meta.get("candidatesTokenCount", 0) + meta.get("thoughtsTokenCount", 0))
+            _add_usage(_content_used(body_json))
         except (AttributeError, ValueError) as e:
             raise GeminiError(f"Gemini vision reply was not JSON: {e}") from e
         # The answer's text parts, a thought part aside; a reply with none says why (it was logged only as
@@ -400,8 +502,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
                     model or GEMINI_MODEL, level)
         del body["generation_config"]
         data = _post(body, key=key, timeout=timeout or 300)
-    usage = data.get("usage") or {}
-    _set_usage(usage.get("total_input_tokens", 0), usage.get("total_output_tokens", 0))
+    _add_usage(_interaction_used(data))
     text = "".join(b.get("text", "") for b in _text_blocks(data)).strip()
     if not text:   # completed, but no text step: said as such, not as a schema mismatch
         steps = ", ".join(sorted({str(s.get("type")) for s in data.get("steps", []) if isinstance(s, dict)})) or "none"

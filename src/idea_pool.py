@@ -215,7 +215,7 @@ def gate(db: Any, record: dict[str, Any], allow: tuple[str, ...] = (), known: Ta
     `allow`: the open questions you answered on its card; nothing else can be passed over. `known`: what it must not
     repeat, when already read."""
     from . import topic_intake
-    from .llm import base_model
+    from .llm import undated
     from .topic_proposer import bank_topic
     if record.get("stage") == "short":
         return "it waits for the short Reel"
@@ -236,7 +236,9 @@ def gate(db: Any, record: dict[str, Any], allow: tuple[str, ...] = (), known: Ta
     sheet = topic_intake.sheet_on_file(topic)
     if why := facts_problem(sheet, tuple(proof.get("weak") or ())):
         return why
-    by, writers = ({base_model(m) for m in proof.get(k) or []} for k in ("by", "writers"))
+    # By the names as they were recorded: a proof is only kept when two models made it (_check), and one from before two
+    # names became one model (llm.ROUTED_TO) is not taken back
+    by, writers = ({undated(m) for m in proof.get(k) or []} for k in ("by", "writers"))
     if not by or not writers or by & writers:
         return "no second model checked it"
     if proof.get("saw") != _digest(sheet or {}, record):
@@ -337,9 +339,17 @@ def second_model() -> str:
     from . import free_llm
     from .llm import base_model, model_chain, second_check_pool
     if free_llm.enabled():
-        model = config.FREE_CHECKER_MODEL
-        if model and model not in (config.FREE_WRITER_MODEL, config.GEMINI_MODEL):
+        model, gemini = config.FREE_CHECKER_MODEL, (config.FREE_WRITER_MODEL, config.GEMINI_MODEL)
+        if model and base_model(model) not in {base_model(m) for m in gemini}:
             return model
+        if model and model not in gemini and free_llm.claude_fallback_ready():
+            # Google answers its name with the writer's model (llm.ROUTED_TO): Claude checks, where it may be spent
+            wrote = {"llm_models": {"writer": [config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]}}
+            for other in second_check_pool(config.SECOND_CHECK_MODELS, wrote):
+                return other
+        if model and model not in gemini:
+            raise NoSecondModel(f"no second model is there for the check: Google answers {model} with "
+                                f"{base_model(model)}, the one that writes, and Claude cannot be asked")
     else:
         writers = {base_model(m) for m in model_chain()}   # over the monthly budget every call goes to one model
         for model in second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": [
@@ -356,7 +366,8 @@ def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None
     from . import claude_first, free_llm, gemini, prompt_fence
     from .llm import research, structured_call, watch_answered
     from .topic_proposer import NotChecked, _billed
-    model, free = second_model(), free_llm.enabled()
+    model = second_model()
+    free = free_llm.enabled() and not model.startswith("claude")
     facts = "\n".join(f"{f['id']}: {_said(f)}\n" + "\n".join(
         f"  [{e['url']}] {e['quote'][:600]}" for e in f["evidence"]) for f in sheet["facts"])
     told = f"Title: {record['title']}\nOpening question: {record['hook']}\nAnswer: {record.get('answer') or ''}"
@@ -367,7 +378,8 @@ def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None
                      "what experts dispute, and for what most people know this subject for. Give each with its page; "
                      "say so when you find none.")
             system = "You look for newer research against claims about history. Report only what the pages say."
-            news, pages = (_billed(lambda: gemini.research(system, ask, model=model), model) if free else
+            news, pages = (_billed(lambda: gemini.research(system, ask, model=model), model,
+                                   free_llm.SEARCH_REQUESTS) if free else
                            research(system, ask, web_search_uses=5, effort="medium", models=[model]))
             if not pages:   # an answer from memory is no search
                 raise NotChecked("the search for newer research named no pages")

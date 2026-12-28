@@ -873,6 +873,9 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     lines.append(f"AI motion this month: ${media:.2f} of ${MEDIA_MONTHLY_BUDGET_USD:.2f}")
     # Illustrations share the media cap with motion (QF-46): their own line, so the bill is legible.
     lines.append(f"AI images this month: ${images:.2f} (same ${MEDIA_MONTHLY_BUDGET_USD:.2f} media cap)")
+    from .cost_ledger import since_line
+    if since := since_line(db):
+        lines.append(since)
     return lines
 
 

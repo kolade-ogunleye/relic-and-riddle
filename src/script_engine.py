@@ -265,7 +265,8 @@ def models_note(models: dict[str, Any]) -> str:
     stood_in = [name for name, here in (("Claude", any(m.startswith("claude") for m in writer + checker)),
                                         ("OpenAI", any(openai_llm.is_openai_model(m) for m in writer + checker)))
                 if here]
-    if not free_llm.enabled() or not stood_in:
+    own = claude_first.CHECKED_ITSELF if llm.same_model(writer, checker) else ""
+    if not free_llm.enabled() or not (stood_in or own):
         return ""
 
     def named(ms: list[str]) -> str:
@@ -274,8 +275,10 @@ def models_note(models: dict[str, Any]) -> str:
     if checker:
         said += ("; " if said else "") + "second check by " + named(checker)
     if (models or {}).get("asked_for_draft"):   # the ladder's third step: asked, not standing in
-        return f"🧠 Models: {said} (asked for a draft when the first writer's did not pass)"
-    return f"🧠 Models: {said} ({' and '.join(stood_in)} stood in while Gemini was unavailable)"
+        return f"🧠 Models: {said} (asked for a draft when the first writer's did not pass){own}"
+    if not stood_in:
+        return f"🧠 Models: {said}{own}"
+    return f"🧠 Models: {said} ({' and '.join(stood_in)} stood in while Gemini was unavailable){own}"
 
 
 def _ready() -> bool:

@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import config
-from .llm import LLMError
+from .llm import LLMError, same_model
 
 log = logging.getLogger(__name__)
 
@@ -260,9 +260,10 @@ def _held(conn: sqlite3.Connection, now: datetime) -> float:
         if until > now.isoformat():
             total += float(usd)
             continue
+        from .cost_ledger import account
         conn.execute("INSERT INTO llm_usage (model, input_tokens, output_tokens, web_searches, cost_usd, created_at, "
-                     "task) VALUES ('claude (never told its cost)', 0, 0, 0, ?, ?, 'other')",
-                     (float(usd), now.isoformat()))
+                     "task, account) VALUES ('claude (never told its cost)', 0, 0, 0, ?, ?, 'other', ?)",
+                     (float(usd), now.isoformat(), account("claude")))
         conn.execute("DELETE FROM settings WHERE key = ?", (key,))
     return total
 
@@ -793,9 +794,12 @@ def card_line(models: dict[str, Any]) -> str:
         said += " (Claude was out for a part of it)"
     if one_provider(writer, [str(m) for m in models.get("second_check") or []]):
         said += STILL_MISSING
+    elif same_model(writer, [str(m) for m in models.get("second_check") or []]):
+        said += CHECKED_ITSELF
     return f"🧠 Models: {said}"
 
 
+CHECKED_ITSELF = ". ⚠️ The second check is by the model that wrote it: no other one could be asked"
 STILL_MISSING = (". ⏳ Second check still missing: only Claude has checked what Claude wrote. Gemini's check is made "
                  "up by itself; nothing of it posts before that")
 
@@ -811,7 +815,8 @@ def provider(model: str) -> str:
 def one_provider(writers: list[str], checkers: list[str]) -> bool:
     """Whether Claude wrote (or may have: a writer nobody recorded) and gave a part of the second check too. Each
     checker stands for the sentences it was asked about, so one of Claude's leaves some with nobody else's look.
-    Gemini's own two models check each other, as they always have."""
+    Where Gemini alone wrote and nobody else could be asked, its own check stands and the card says so
+    (CHECKED_ITSELF)."""
     wrote = {provider(m) for m in writers} or {"claude"}
     return "claude" in wrote and any(provider(m) == "claude" for m in checkers)
 

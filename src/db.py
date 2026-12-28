@@ -278,6 +278,11 @@ class PipelineDatabase:
             self._add_column(conn, "media_usage", "run_id", "TEXT")
             self._add_column(conn, "media_usage", "stage", "TEXT")
             self._add_column(conn, "media_usage", "units", "INTEGER")
+            # Whose bill a cost is on, "production/gemini-paid" (src/cost_ledger.py); older rows stay as they are
+            self._add_column(conn, "llm_usage", "account", "TEXT")
+            self._add_column(conn, "media_usage", "account", "TEXT")
+            from .cost_ledger import mark_start
+            mark_start(conn)
             # Reel, carousel and other posts waiting for their slot (due_at in UTC; NULL = next carousel slot).
             conn.execute("""
             CREATE TABLE IF NOT EXISTS scheduled_posts (
@@ -1624,7 +1629,9 @@ class PipelineDatabase:
         task: str | None = None,
         run_id: str | None = None,
         stage: str | None = None,
+        account: str | None = None,
     ):
+        from . import cost_ledger
         from .llm import current_task as current_llm_task
         from .run_cost import current_run_id, resolve_write_stage
 
@@ -1639,12 +1646,13 @@ class PipelineDatabase:
             conn.execute(
                 """
                 INSERT INTO llm_usage (
-                    model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage
+                    model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage,
+                    account
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (model, input_tokens, output_tokens, web_searches, cost_usd, _now(), task,
-                 resolved_run_id, resolved_stage),
+                 resolved_run_id, resolved_stage, account or cost_ledger.account(model)),
             )
 
     def llm_spend(self, month: str) -> float:
@@ -1673,6 +1681,7 @@ class PipelineDatabase:
         stage: str | None = None,
         units: int | None = None,
     ):
+        from .cost_ledger import account
         from .run_cost import current_run_id, resolve_write_stage
 
         resolved_run_id = (run_id if run_id is not None else current_run_id()) or None
@@ -1680,9 +1689,10 @@ class PipelineDatabase:
         norm_units = int(units) if units is not None else None
         with self._conn() as conn:
             conn.execute(
-                "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (provider, item, cost_usd, _now(), resolved_run_id, resolved_stage, norm_units),
+                "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units, account) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (provider, item, cost_usd, _now(), resolved_run_id, resolved_stage, norm_units,
+                 account(provider)),
             )
 
     def media_spend(

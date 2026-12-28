@@ -53,8 +53,13 @@ def candidate(spec: str):
     if spec == "groq":
         return groq.structured, groq.GroqError
     model = spec.split(":", 1)[1]
-    return (lambda system, prompt, schema: gemini.structured(system, prompt, schema, model=model,
-                                                             key=config.GEMINI_FREE_API_KEY)), gemini.GeminiError
+
+    def ask(system, prompt, schema):
+        try:
+            return gemini.structured(system, prompt, schema, model=model, key=config.GEMINI_FREE_API_KEY)
+        finally:
+            free_llm._record_free(model, *gemini.last_usage(), "light")
+    return ask, gemini.GeminiError
 
 
 def agreement(a, b) -> float:

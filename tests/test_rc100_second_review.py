@@ -271,7 +271,9 @@ def test_another_time_of_the_day_never_drafts_again_what_you_turned_down(desk, m
 
 # ------------------------------------------------------------------ 9: two a week until you choose more
 @pytest.mark.parametrize("wrote, free, claude, again", [
-    (["gemini-3.8-flash"], "gemini-3.7-flash", True, False), (["gemini-3.7-flash"], "gemini-3.7-flash", True, True),
+    (["gemini-3.8-flash"], "gemini-3.6-flash", True, False),
+    (["gemini-3.8-flash"], "gemini-3.7-flash", True, True),   # one model under two names (rc102)
+    (["gemini-3.7-flash"], "gemini-3.7-flash", True, True),
     (["gemini-3.7-flash"], "gemini-3.7-flash", False, False), (["claude-opus-5-5"], "claude-fable-5-1", True, False),
 ])
 def test_the_second_reader_is_not_the_writer_where_another_can_be_asked(monkeypatch, wrote, free, claude, again):

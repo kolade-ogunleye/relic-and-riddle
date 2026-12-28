@@ -4191,15 +4191,115 @@ class PipelineCoordinator:
         return key if isinstance(key, str) else None
 
     def _produce_and_publish(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status) -> Dict[str, Any]:
+        """The run's stages. rc100: given up for one line without a photo, that line is said again once toward a photo
+        the topic has, and the stages run again on the script with that one other sentence (a new take, every check)."""
+        from src.visual_engine import MissingAssetsError
+        try:
+            return self._run_stages(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+        except MissingAssetsError as refused:
+            if refused.line is None or not self._reword_line(topic, run_id, run_dir, dry_run, refused.line):
+                raise
+        return self._run_stages(topic, run_id, run_dir, auto_approve, dry_run, previous_status, again=True)
+
+    @staticmethod
+    def _script_inputs(topic, sheet: Path | None = None) -> dict[str, Any]:
+        """What the script is made from, as it is now: the writer builds a missing fact sheet, so a record made from the
+        state before it named no sheet, and every resume of a topic's first run wrote and voiced its script again
+        (rc98; dev, 26 December 2026)."""
+        from src.checkpoints import file_inputs, topic_inputs
+        return {"topic": topic_inputs(topic), "engine": config.SCRIPT_ENGINE,
+                "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
+
+    def _reword_line(self, topic, run_id, run_dir, dry_run, line: dict[str, Any]) -> bool:
+        """One sentence of the run's verified script said again toward an unused photo (src/line_rewording.py), through
+        the writer, both fact checks and the length rules. True when the script now has it, with the run's record;
+        False, and the script as it was, when it may not be tried, was tried in this run, or is not taken. Never
+        raises, except a cancel."""
+        import copy
+
+        from src import improve
+        from src import line_rewording as lw
+        from src import prevoice_lines as pl
+        from src.checkpoints import Checkpoints
+        from src.fact_evidence import current_fact_review
+        saved_script, feedback = run_dir / "verified_script.json", self._feedback()
+
+        def not_tried(why: str) -> bool:
+            log.info("Beat %s has no photo; its line is not said again: %s.", line["beat"], why)
+            return False
+        if lw.tried(run_dir):
+            return not_tried("this run did that once")
+        if not pl.enabled() or (feedback.get("from_run") and not pl.rewords_for(feedback)):
+            return not_tried("the script is kept word for word")
+        try:
+            payload = json.loads(saved_script.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return not_tried("there is no saved script")
+        if payload.get("human_reviewed") or payload.get("origin") not in ("claude", "gemini-free"):
+            return not_tried("the script is not the writer's")
+        sentence = lw.sentence_of(payload.get("narration_script") or "", line["text"])
+        if not sentence or sentence in pl.protected_sentences(payload):
+            return not_tried("it is the opening, the payoff, the closing line or one with a figure the cover shows"
+                             if sentence else "the script does not have it")
+        left = config.RUN_DEADLINE_MINUTES * 60 - (worker_deadline.production_seconds(run_id) or 0)
+        if left < self.ROOM_TO_RENDER + lw.ROOM_SECONDS:
+            return not_tried(f"the run has {left / 60:.0f} minutes left")
+        photos = pl.pool_descriptions(self.visual_engine.assets_dir / topic["id"], line["unused"])
+        if not photos:
+            return not_tried("no unused photo has a description")
+        title, new, why, photo = topic.get("title", run_id), "", "", ""
+        log.info("Beat %s has no photo: its line is said again once, toward one of %d unused photo(s): “%s”",
+                 line["beat"], len(photos), sentence)
+        self._progress_note(run_id, title, 1, "Rewording the one line no photo shows")
+        lw.record(run_dir, sentence=sentence, outcome="started")
+        revised: dict[str, Any] = {}
+        try:
+            draft = copy.deepcopy(payload)   # its credits are added again after the checks, never twice
+            draft["caption"] = beat_images.credit_caption(draft.get("caption") or "", {"images": []}, [])
+            revised = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=draft,
+                                                   initial_notes=lw.brief(sentence, photos), keep_opening=True)
+            new, why = lw.problem(payload, revised, sentence)
+            photo = lw.shown_by(pl.judge(revised["narration_script"], photos, title), new, photos) if new else ""
+            if new and not photo:
+                new, why = "", "no unused photo shows it as it is said now"
+            if new and not current_fact_review(revised):
+                self._verify_final_copy(revised, topic)
+        except JobCancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 - a repair: the run ends as it would have
+            new, why = "", f"it did not pass its checks: {pl.clip(str(e), 160)}"
+        if not new:
+            log.info("Beat %s: the reworded line is not taken: %s.", line["beat"], why)
+            lw.record(run_dir, sentence=sentence, outcome="not taken", why=why)
+            improve.note("video.picture_relevance", f"before the run was given up, the line “{pl.clip(sentence, 120)}” "
+                         f"was said again once and not taken: {why}", source="line_rewording")
+            (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
+                                                         encoding="utf-8")
+            self.db.update_run(run_id, "producing", script_payload=payload)
+            return False
+        log.info("Beat %s: said again as “%s” (%s shows it); the voice is made for it.", line["beat"], new, photo)
+        lw.record(run_dir, sentence=sentence, outcome="taken", now=new, photo=photo)
+        revised["hook_plan"] = payload.get("hook_plan")
+        revised["picture_lines_note"] = "\n".join(n for n in (
+            payload.get("picture_lines_note"),
+            f"{pl.NOTE_LABEL}: one line was reworded so that a photo shows it, with the same facts: “{new}” "
+            f"(it was “{sentence}”).") if n)
+        saved_script.write_text(json.dumps(revised, indent=2, ensure_ascii=False), encoding="utf-8")
+        Checkpoints(run_dir).complete("script", self._script_inputs(topic), [saved_script])
+        return True
+
+    def _run_stages(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status,
+                    again: bool = False) -> dict[str, Any]:
+        """The stages from the photos to the review. `again`: a second pass of the same run, on the same card."""
         from src.audio_engine import run_voice
         with run_context(run_id), run_voice(self._run_voice_key(dry_run)):
             self._check_cancel(run_id)
-            self.progress_msg_id = None
+            card, self.progress_msg_id = (getattr(self, "progress_msg_id", None) if again else None), None
             feedback = self._feedback()
             if feedback.get("reason"):  # the progress card says this is a regeneration, and why
                 self.db.set_setting("regenerating:" + run_id, regeneration_note(feedback))
             try:
-                self.progress_msg_id = self.telegram_bot.send_progress_card(run_id, topic["title"])
+                self.progress_msg_id = card or self.telegram_bot.send_progress_card(run_id, topic["title"])
             except Exception:
                 pass
 
@@ -4223,8 +4323,7 @@ class PipelineCoordinator:
             hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
             log.info("Scene media: %d items.", len(scene_media))
 
-            from src.checkpoints import Checkpoints, file_inputs, topic_inputs
-            from src import config as pipeline_config
+            from src.checkpoints import Checkpoints, file_inputs
             # rc98: a process that died in a repair left the best pass aside, with its bed and its stage records: back
             # in place before any stage reads them
             from src import best_pass
@@ -4232,12 +4331,7 @@ class PipelineCoordinator:
             checkpoints = Checkpoints(run_dir)
             timer, t0 = StageTimer(run_dir), time.perf_counter()
 
-            def script_inputs(sheet: Path | None = None) -> dict[str, Any]:
-                """What the script is made from, as it is now: the writer builds a missing fact sheet, so a record made
-                from the state before it named no sheet, and every resume of a topic's first run wrote and voiced
-                its script again (rc98; dev, 26 December 2026)."""
-                return {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
-                        "fact_sheet": file_inputs([sheet or fact_sheet_path(topic["id"])])}
+            script_inputs = functools.partial(self._script_inputs, topic)
             saved_script = run_dir / "verified_script.json"
             saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
             keeps = bool(saved.get("guardrail_passed")) and self._keeps_script(checkpoints, script_inputs, saved,
@@ -4735,8 +4829,10 @@ class PipelineCoordinator:
                                             vo_path, bed_path, words, vo_dur, auto_approve, dry_run, previous_status,
                                             prepared, bed_for_cuts)
 
-    def _write_and_check_script(self, topic, run_id, run_dir, dry_run,
-                                initial_payload=None, initial_notes="") -> Dict[str, Any]:
+    def _write_and_check_script(self, topic, run_id, run_dir, dry_run, initial_payload=None, initial_notes="",
+                                keep_opening: bool = False) -> Dict[str, Any]:
+        """The writer and both fact checks, until a draft passes or the run's drafts are used up. `keep_opening`: a
+        passed draft is not revised for the form of its first sentence (only another line was asked for)."""
         tid = topic["id"]
         revision_notes, payload = initial_notes, initial_payload
         # The hook's form, learned from how earlier Reels' first three seconds did (src/hook_learning.py). The
@@ -4837,7 +4933,7 @@ class PipelineCoordinator:
         # passed draft does (PR review, 2026-11-02: it lost guardrail_passed and failed the fact record).
         written = hook_learning.classify(payload.get("hook_sentence", ""))
         revised = None
-        if (passed and hook_form and written and written != hook_form
+        if (passed and hook_form and not keep_opening and written and written != hook_form
                 and payload.get("origin") in ("claude", "gemini-free")):
             revised = False
             show("Revising the opening line to the asked hook form")
@@ -6201,8 +6297,12 @@ class PipelineCoordinator:
                     payload["refused_crop_check"] = fit_report.get("crop_check") or []
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     from src.scene_planner import coverage_refusal
-                    raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held,
-                                                              storyboard=plan_notes == STORYBOARD_NOTES))
+                    refused = MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held,
+                                                                  storyboard=plan_notes == STORYBOARD_NOTES))
+                    if plan_notes != STORYBOARD_NOTES:
+                        from src.line_rewording import asked_line
+                        refused.line = asked_line(coverage_gate, beats, scenes, scene_media)
+                    raise refused
             if holds_repaired:   # beside the other repairs (no card section lists them)
                 payload.setdefault("self_healing_actions", []).append({"attempt": attempt,
                                                                        "holds_repaired": holds_repaired})

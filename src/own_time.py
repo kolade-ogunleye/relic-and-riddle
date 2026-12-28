@@ -179,7 +179,7 @@ def _others(db: Any, run_id: str, before: dict[str, Any], after: dict[str, Any],
     said = []
     for post in db.list_scheduled_posts(("waiting",)):
         was, then = before["plan"].get(post["id"]), after["plan"].get(post["id"])
-        alone, before_alone = bool(carousel_reach(slot=then)), bool(carousel_reach(slot=was))
+        alone, before_alone = bool(carousel_reach(db, slot=then)), bool(carousel_reach(db, slot=was))
         if post["run_id"] == run_id or (was == then and alone == before_alone):
             continue
         name = f"{db.run_name(post['run_id'])} carousel"
@@ -489,7 +489,7 @@ def _as_carousel(db: Any, target: dict[str, Any], at: datetime, after: dict[str,
     if since < post_schedule.carousel_gap():
         lines.append(f"It follows its Reel after {int(since.total_seconds() // 3600)} h; the plan waits "
                      f"{config.CAROUSEL_GAP_HOURS:g} h.")
-    if carousel_reach(slot=after["plan"].get(target["post"]["id"])):
+    if carousel_reach(db, slot=after["plan"].get(target["post"]["id"])):
         lines.append(f"{INSTAGRAM_ONLY}: Facebook takes one picture post a day, on its own days.")
     if why := _spacing(db, target["run"], at):
         lines.append(f"⚠️ Sensitive topics need a free day between them, and here is none: {why.rstrip('.')}.")

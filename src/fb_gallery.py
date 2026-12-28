@@ -29,6 +29,8 @@ import hashlib
 import html
 import json
 import logging
+import sqlite3
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,8 @@ RETRIES = 2                      # how often you may send a failed one again, as
 TAG = "owed"                     # in its idempotency key: <run>-carousel-1-owed, a retry <run>-carousel-1-owed-retry1
 NO_DAY = "no_day"                # detail of one that expired for want of a free day: booked again when a day comes free
 CHANNEL = "upload-post:carousel"
+PASSING = (sqlite3.Error, OSError)   # a locked database or file: tried again at the next pass, never final
+REFUSED = "galleries-refused"      # setting: {run: why}, what you were told of galleries that go nowhere: once each
 OUT = ("posting", "published", "unknown")   # a gallery in one of these has its day for good
 
 
@@ -99,11 +103,11 @@ def sent_at(db: Any, carousel: dict[str, Any]) -> datetime | None:
     return max(times) if times else post_schedule._parse(carousel.get("updated_at"))
 
 
-def owed(db: Any, now: datetime) -> list[dict[str, Any]]:
+def owed(db: Any, now: datetime, broken: Callable[[str, Exception], None] | None = None) -> list[dict[str, Any]]:
     """Each gallery Facebook is owed and that is not booked, the oldest first: {"run_id", "files", "until", "post": its
     booking that expired for want of a day, or None}. Owed: the carousel went to Instagram alone by its own record,
     less than LIMIT ago (a retried one: less than LIMIT after your Retry), and it has no gallery booked, cancelled,
-    failed or out."""
+    failed or out. `broken`: told of an episode whose records cannot be read, which stops none of the others."""
     from .posting_view import SENT_TO
     lost = {p["run_id"]: p for p in db.list_scheduled_posts(("expired",))
             if p["kind"] == KIND and (p.get("detail") or {}).get(NO_DAY)}
@@ -121,11 +125,18 @@ def owed(db: Any, now: datetime) -> list[dict[str, Any]]:
     for p in db.list_scheduled_posts(("published",)):
         if p["id"] not in ids or (p.get("detail") or {}).get(SENT_TO) != ["instagram"]:
             continue
-        went, post = sent_at(db, p), lost.get(p["run_id"])
-        again = post_schedule._parse(((post or {}).get("detail") or {}).get("until"))
-        until = max([t for t in (went and went + LIMIT, again) if t], default=None)
-        if until and until > now and not on_facebook(db, p["run_id"], post):
-            out.append({"run_id": p["run_id"], "files": (post or p)["files"], "until": until, "post": post})
+        try:
+            went, post = sent_at(db, p), lost.get(p["run_id"])
+            again = post_schedule._parse(((post or {}).get("detail") or {}).get("until"))
+            until = max([t for t in (went and went + LIMIT, again) if t], default=None)
+            if until and until > now and not on_facebook(db, p["run_id"], post):
+                out.append({"run_id": p["run_id"], "files": (post or p)["files"], "until": until, "post": post})
+        except PASSING:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if broken is None:
+                raise
+            broken(p["run_id"], e)
     return sorted(out, key=lambda x: (x["until"], x["run_id"]))
 
 
@@ -218,20 +229,25 @@ def pictures(files: list[str]) -> dict[str, str]:
     return {Path(f).name: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in sent}
 
 
+class Told(str):
+    """A refusal you are told of when it keeps an owed gallery from being booked (`arrange`)."""
+
+
 def changed(files: list[str], own: dict[str, Any] | None) -> str:
-    """Why its pictures are not those it was booked with; "" when they are. Read again just before the upload."""
+    """Why its pictures are not those it was booked with; "" when they are. Read again just before the upload. A file
+    that cannot be read now (another program has it open) raises OSError: that passes."""
     try:
         now = pictures(files)
-    except (OSError, ValueError) as e:
-        return str(e) if isinstance(e, ValueError) else "its pictures cannot be read"
+    except ValueError as e:
+        return str(e)
     if own is not None and list(((own.get("detail") or {}).get("pictures") or {}).items()) != list(now.items()):
         return "its pictures are no longer those it was booked with"
     return ""
 
 
 def refusal(coordinator: Any, run_id: str, files: list[str], own: dict[str, Any] | None = None) -> str:
-    """Why this gallery cannot go to Facebook, whatever its day; "" when nothing holds it. A database that cannot be
-    read now raises: that passes, and is no answer."""
+    """Why this gallery cannot go to Facebook, whatever its day; "" when nothing holds it. A database or a file that
+    cannot be read now raises (PASSING): that is no answer."""
     from . import ai_label
     from .publisher import facebook_slides
     if out := on_facebook(coordinator.db, run_id, own) or changed(files, own):
@@ -240,8 +256,8 @@ def refusal(coordinator: Any, run_id: str, files: list[str], own: dict[str, Any]
         return broken
     label = ai_label.assess_photos(facebook_slides(files))
     if label["facebook_hold"]:
-        return "Facebook has no AI label for picture posts: " + "; ".join(label["facebook_reasons"][:3])
-    return _repeats(coordinator, run_id)
+        return Told("Facebook has no AI label for picture posts: " + "; ".join(label["facebook_reasons"][:3]))
+    return Told(_repeats(coordinator, run_id))
 
 
 def _plan(db: Any, run_id: str) -> Any:
@@ -323,7 +339,14 @@ def arrange(coordinator: Any, now: datetime, quiet: str = "") -> set[int]:
     db = coordinator.db
     booked = [p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == KIND]
     skipped = coordinator.__dict__.setdefault("_galleries_refused", {})   # asked again at each start, not each pass
-    new = [x for x in owed(db, now) if x["run_id"] not in skipped and coordinator._may_post(x["run_id"])]
+
+    def broken(run_id: str, e: Exception) -> None:
+        """One episode's fault is said once, and the others go on."""
+        log.error("The Facebook gallery of %s could not be planned.", run_id, exc_info=e)
+        skipped[run_id] = f"it could not be planned ({type(e).__name__})"
+        _refused(coordinator, run_id, skipped[run_id])
+    new = [x for x in owed(db, now, broken) if x["run_id"] not in skipped and coordinator._may_post(x["run_id"])]
+    booked = [p for p in booked if p["run_id"] not in skipped]
     if not booked and not new:
         return set()
     outlook = carousel_outlook(db, now, may_post=coordinator._may_post)
@@ -331,23 +354,42 @@ def arrange(coordinator: Any, now: datetime, quiet: str = "") -> set[int]:
     for post in booked:
         at = post_schedule._parse(post.get("due_at"))
         until = post_schedule._parse((post.get("detail") or {}).get("until")) or now
-        fits = bool(at and now < at + SLOT_GRACE and at <= until and not days.problem(post["run_id"], at))
+        try:
+            fits = bool(at and now < at + SLOT_GRACE and at <= until and not days.problem(post["run_id"], at))
+        except PASSING:
+            raise
+        except Exception as e:  # noqa: BLE001
+            broken(post["run_id"], e)
+            continue
         if fits and at:
             days.give(post["run_id"], at)
         keep = keep and fits
         items.append({"run_id": post["run_id"], "until": until, "at": at, "post": post,
                       "due": fits and at is not None and at < now + post_schedule.LEAD})
     if keep and not new:
-        return {p["id"] for p in booked}
+        return {x["post"]["id"] for x in items}
     while True:   # an owed one that cannot go out at all leaves its day to the others
-        plan = _assign(Days(db, now, outlook), items + new)
-        refused = {x["run_id"]: why for x in new if plan[x["run_id"]][0] and (
-            why := refusal(coordinator, x["run_id"], x["files"], x["post"]))}
-        if not refused:
+        plan, known = _assign(Days(db, now, outlook), items + new), len(new)
+        for item in [x for x in new if plan[x["run_id"]][0]]:
+            run_id = item["run_id"]
+            try:
+                why = refusal(coordinator, run_id, item["files"], item["post"])
+            except PASSING as e:
+                log.warning("The Facebook gallery of %s is not planned in this pass: %s", run_id, e)
+                new.remove(item)
+                continue
+            except Exception as e:  # noqa: BLE001
+                broken(run_id, e)
+                new.remove(item)
+                continue
+            if why:
+                skipped[run_id] = str(why)
+                log.info("The Facebook gallery of %s is not booked: %s", run_id, why)
+                new.remove(item)
+                if isinstance(why, Told):
+                    _refused(coordinator, run_id, str(why))
+        if len(new) == known:
             break
-        skipped.update(refused)
-        log.info("Facebook galleries that are not booked: %s", refused)
-        new = [x for x in new if x["run_id"] not in refused]
     ready = set()
     for item in items:
         slot, unsure = plan[item["run_id"]]
@@ -357,13 +399,32 @@ def arrange(coordinator: Any, now: datetime, quiet: str = "") -> set[int]:
             _expire(coordinator, item, now)
     for item in new:
         slot = plan[item["run_id"]][0]
-        if slot and (pid := _add(db, item, slot)):
+        try:
+            pid = _add(db, item, slot) if slot else None
+        except (OSError, ValueError) as e:     # its pictures, read a moment ago: asked again at the next pass
+            log.warning("The Facebook gallery of %s is not booked in this pass: %s", item["run_id"], e)
+            continue
+        if slot and pid:
             ready.add(pid)
             _hold_rows(coordinator, item["run_id"], pid)
             log.info("The Facebook gallery of %s is booked for %s (booking %s).", item["run_id"], slot, pid)
             if item["run_id"] != quiet:
                 _say_when(coordinator, item["run_id"], slot)
     return ready
+
+
+def _refused(coordinator: Any, run_id: str, why: str) -> None:
+    """Says once, also across restarts, that Facebook gets no gallery of an episode, and why."""
+    db = coordinator.db
+    try:
+        said = json.loads(db.get_setting(REFUSED) or "{}")
+    except ValueError:
+        said = {}
+    if said.get(run_id) == why:
+        return
+    db.set_setting(REFUSED, json.dumps(dict([*((r, w) for r, w in said.items() if r != run_id), (run_id, why)][-50:])))
+    _info(coordinator, run_id, f"🖼 <b>{html.escape(db.run_name(run_id))}</b>: Facebook gets no gallery: "
+                               f"{html.escape(why.rstrip('.')[:300])}. Its carousel is on Instagram.")
 
 
 def _say_when(coordinator: Any, run_id: str, slot: datetime) -> None:

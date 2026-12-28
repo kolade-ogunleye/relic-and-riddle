@@ -79,6 +79,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
+| `src/fb_gallery.py` | A carousel's Facebook gallery on a later free day (rc99), when the carousel went to Instagram alone for its day: which are owed, their days planned together, the checks and the claim before the one upload. |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
 | `src/line_rewording.py` | One sentence said again, once in a run, toward a photo the topic has, before the run is given up for that line; the same facts, or not taken (rc100). |
 | `src/opening_shot.py` | Whether a photo may open a Reel: it fills the 9:16 frame at its own resolution with its subject large (rc100). |
@@ -125,7 +126,6 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
 | `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): the stored choice wins over `FB_TEXT_POSTS` and `FB_PHOTO_CARDS`, the starting values; the one reader of all three |
 | `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
-| `src/fb_gallery.py` | The photo grid on Facebook of a carousel that went to Instagram alone because of its day: owed, and posted alone on a later free Facebook day, once, never at a booked Reel's cost |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |

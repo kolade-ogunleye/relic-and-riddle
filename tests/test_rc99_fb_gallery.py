@@ -6,6 +6,7 @@ nothing (post 52, Singing Colossi, that day), and the bot said that nothing was 
 
 The bench, its real upload path and its HTTP stand-in are tests/test_rc86_carousel_platforms.py's."""
 import json
+import types
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 
@@ -94,7 +95,7 @@ def test_the_facebook_days_narrow_only_while_text_posts_or_cards_are_on(world, m
     for day in WEEK:
         both = not on or day in MIDWEEK
         assert ("facebook" in post_schedule.carousel_platforms(day)) == both, day
-    assert bool(pv.facebook_days_line()) == on                                   # Status follows the same answer
+    assert bool(pv.facebook_days_line(None)) == on                                   # Status follows the same answer
 
 
 def test_a_waiting_carousel_follows_without_being_booked_again(bench, monkeypatch):
@@ -233,6 +234,10 @@ def test_what_is_not_owed_gets_no_gallery(world, monkeypatch, case):
     _pass(coord, NOW)
     _pass(coord, NOW + timedelta(days=1))
     assert _galleries(db) == [] and coord.sent == [] and _needs(coord) == []
+    del coord.__dict__["_galleries_refused"]            # a restart asks again, and says nothing twice
+    _pass(coord, NOW + timedelta(days=2))
+    told = [t for _, t, _, _ in coord.said]
+    assert len(told) == (case == "ai") and all("Facebook gets no gallery" in t and "AI label" in t for t in told)
 
 
 def test_a_cancelled_gallery_never_comes_back(world):
@@ -436,17 +441,14 @@ def _raw(db, post_id):
         return conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()[0]
 
 
-def _older(path, name):
-    """`path` as the last release without galleries had it (v1.0.0-rc100), as a module."""
-    import subprocess
-    import types
+def _older(name, into=None):
+    """A piece of the last release without galleries (v1.0.0-rc100), kept beside the tests: a checkout without that tag
+    (the CI's) runs this too. `into`: the names it is run with."""
     from pathlib import Path
-    root = Path(__file__).resolve().parents[1]
-    got = subprocess.run(["git", "show", f"v1.0.0-rc100:{path}"], cwd=root, capture_output=True, check=False)
-    if got.returncode:
-        pytest.skip("the tag v1.0.0-rc100 is not in this checkout")
-    module = types.ModuleType(name)
-    exec(compile(got.stdout.decode("utf-8"), path, "exec"), module.__dict__)  # noqa: S102 - our own file of that tag
+    kept = Path(__file__).resolve().parent / "fixtures" / "rc100" / f"{name}.py.txt"
+    module = types.ModuleType(f"old_{name}")
+    module.__dict__.update(into or {})
+    exec(compile(kept.read_text(encoding="utf-8"), kept.name, "exec"), module.__dict__)  # noqa: S102 - our own file
     return module
 
 
@@ -459,7 +461,7 @@ def test_after_a_rollback_a_booked_gallery_holds_no_install_and_is_not_posted(wo
     [post] = _galleries(db)
     slot = _at(post)
     assert _raw(db, post["id"]) == "gallery" and post["status"] == "pending"
-    old = _older("scripts/release_gate.py", "old_gate")
+    old = _older("release_gate")
     for at in (slot - timedelta(minutes=30), slot + timedelta(minutes=5), slot + timedelta(days=30)):
         assert old.check(str(db.db_path), at) == []
     assert "Facebook gallery" in release_gate.check(str(db.db_path), slot - timedelta(minutes=30))[0]
@@ -468,7 +470,8 @@ def test_after_a_rollback_a_booked_gallery_holds_no_install_and_is_not_posted(wo
         listed = conn.execute("SELECT id FROM scheduled_posts WHERE status IN ('pending', 'waiting', 'blocked', "
                               "'posting', 'unknown')").fetchall()       # what rc100's db.list_scheduled_posts reads
     assert post["id"] not in [r[0] for r in listed]
-    old_main = _older("main.py", "old_main_source").__dict__["PipelineCoordinator"]
+    import main
+    old_main = _older("post_one_due", vars(main))
     asked = []
     stand_in = SimpleNamespace(_may_post=lambda run: True, db=db, _post_tiktok=lambda *a: asked.append(a),
                                _publish_booking=lambda *a, **k: asked.append(a))
@@ -689,3 +692,91 @@ def test_a_gallerys_figures_say_nothing_of_a_carousels_time(world, monkeypatch):
         db.record_publication(f"e{i}", run, fg.CHANNEL, "published",
                               {"platforms": ["facebook"], "request_id": f"{run}-carousel-1-owed"})
     assert audience.star_slots(db)["carousel"] == {"measured": 0}
+
+
+# ------------------------------------------------------------------ second review: what passes, and what is one's own
+
+@pytest.mark.parametrize("where", ["checks", "claim", "planning"])
+def test_a_picture_another_program_has_open_is_not_final(world, monkeypatch, where):
+    from pathlib import Path
+    db, ids, coord = world({"colossi": 0})
+    if where != "planning":
+        _pass(coord, NOW)
+    real, reads = Path.read_bytes, []
+
+    def locked(self):
+        if self.parent.name == "carousel_fb":
+            reads.append(self)
+            if where != "claim" or len(reads) > 3:      # its three pictures are read for the checks, then once more
+                raise PermissionError(13, "in use by another process")
+        return real(self)
+    slot = NOW if where == "planning" else _at(_galleries(db)[0])
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", locked)
+        _pass(coord, slot)
+    assert reads and coord.sent == [] and coord.said[1:] == [] and _needs(coord) == []
+    assert [p["status"] for p in _galleries(db)] == ([] if where == "planning" else ["pending"])
+    _pass(coord, slot + timedelta(minutes=1))
+    assert [p["status"] for p in _galleries(db)] == ["pending" if where == "planning" else "published"]
+
+
+@pytest.mark.parametrize("fault", ["records", "checks"])
+def test_one_broken_episode_stops_no_other_and_is_said_once(world, monkeypatch, fault):
+    db, ids, coord = world({"bad": 2, "good": 1})
+    bad = ids["bad"]["run_id"]
+    name, real = ("sent_at", fg.sent_at) if fault == "records" else ("refusal", fg.refusal)
+
+    def broken(first, second, *a, **k):
+        if bad in (second, second.get("run_id") if isinstance(second, dict) else ""):
+            raise KeyError("a field that is missing")
+        return real(first, second, *a, **k)
+    monkeypatch.setattr(fg, name, broken)
+    for minutes in range(3):
+        _pass(coord, NOW + timedelta(minutes=minutes))
+    del coord.__dict__["_galleries_refused"]
+    _pass(coord, NOW + timedelta(minutes=9))
+    assert [p["run_id"] for p in _galleries(db)] == [ids["good"]["run_id"]]
+    told = [t for _, t, _, _ in coord.said if "Facebook gets no gallery" in t]
+    assert len(told) == 1 and "could not be planned" in told[0] and _needs(coord) == []
+
+
+def test_photos_that_repeat_another_post_are_said_once(world, monkeypatch):
+    db, ids, coord = world({"colossi": 0})
+    monkeypatch.setattr(fg, "_repeats", lambda c, run: "its photo of the hall was in another Facebook post")
+    for minutes in range(3):
+        _pass(coord, NOW + timedelta(minutes=minutes))
+    [told] = [t for _, t, _, _ in coord.said]
+    assert "Facebook gets no gallery: its photo of the hall" in told and _galleries(db) == []
+
+
+def test_after_a_pause_an_overdue_reel_moved_in_the_same_pass_keeps_its_new_slot(world, monkeypatch):
+    """Posting was paused over a sensitive Reel's slot and into the gallery's. The first pass afterwards plans the
+    gallery while the Reel still stands on its old day, then moves that Reel to today, and comes to the gallery."""
+    db, ids, coord = world({"colossi": 4, "other": 40})
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ?", (json.dumps({"sensitivity": ["a burial"]}),))
+    _pass(coord, NOW)
+    slot = _at(_galleries(db)[0])
+    gap = timedelta(days=config.SENSITIVE_TOPIC_GAP_DAYS + 1)
+    run = ids["other"]["run_id"]
+    db.update_run(run, "scheduled")
+    _reel_of(db, ids["other"], slot - gap)
+    with db._conn() as conn:       # nothing of it is out: it has not posted yet
+        conn.execute("DELETE FROM scheduled_posts WHERE run_id = ? AND NOT (kind = 'reel' AND status = 'pending')",
+                     (run,))
+        conn.execute("DELETE FROM publications WHERE run_id = ?", (run,))
+    new, seen = slot + timedelta(hours=1), []
+
+    def moved(post, _run, now):
+        seen.append(set(coord._galleries_ready))
+        with db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET due_at = ? WHERE id = ?", (new.astimezone(UTC).isoformat(),
+                                                                               post["id"]))
+    monkeypatch.setattr(coord, "_reschedule", moved)
+    _pass(coord, slot)
+    [post] = _galleries(db)
+    assert seen == [{post["id"]}]                        # it was planned for this pass before the Reel moved
+    assert coord.sent == [] and post["status"] == "pending" and _at(post) == slot
+    assert db.topic_problem(db.get_run(run)["topic_id"], new, run_id=run, spacing_only=True) == ""
+    _pass(coord, slot + timedelta(minutes=1))
+    assert (fg._day(_at(_galleries(db)[0])) - fg._day(new)).days > config.SENSITIVE_TOPIC_GAP_DAYS

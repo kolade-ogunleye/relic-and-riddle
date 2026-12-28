@@ -90,7 +90,7 @@ def _short(text: str) -> str:
     return clip(text, 90)
 
 
-def _what(p: dict[str, Any], slot: datetime | None, short: bool) -> str:
+def _what(db: Any, p: dict[str, Any], slot: datetime | None, short: bool) -> str:
     """The post and where it goes: "Reel and Short on Facebook, Instagram, YouTube"."""
     name = _kind(p)
     if p["kind"] == "reel":
@@ -98,7 +98,7 @@ def _what(p: dict[str, Any], slot: datetime | None, short: bool) -> str:
         name = "Reel and Short" if short else "Reel"
         return name + (" on " + ", ".join(targets) if targets else "")
     if p["kind"] == "carousel":
-        only = carousel_reach(p, slot)
+        only = carousel_reach(db, p, slot)
         return f"{name} on " + ("Instagram" if only else "Instagram, Facebook")
     return name
 
@@ -143,7 +143,7 @@ def _brief(db, at: datetime | None, p: dict[str, Any], outlook: dict[str, Any]) 
 
 def _line(db, at: datetime | None, run_id: str, p: dict[str, Any], outlook: dict[str, Any]) -> str:
     """One post that is still to go out: when, whose and what."""
-    only = " · Instagram only" if p["kind"] == "carousel" and carousel_reach(p, at) else ""
+    only = " · Instagram only" if p["kind"] == "carousel" and carousel_reach(db, p, at) else ""
     return f"{_brief(db, at, p, outlook)} · {html.escape(_name(db, run_id, 20))} · {_kind(p)}{only}"
 
 
@@ -162,7 +162,7 @@ def _next_out(db, at, run_id, p) -> list[str]:
         when = "<b>No time yet</b>: " + (
             "a carousel follows its Reel" if p["status"] == "waiting" else "its time cannot be read"
         )
-    return [when, who, _what(p, at, short)]
+    return [when, who, _what(db, p, at, short)]
 
 
 def _is_over(posts) -> bool:

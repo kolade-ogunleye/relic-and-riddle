@@ -1771,6 +1771,13 @@ class PipelineDatabase:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def newest_run(self, topic_id: str) -> dict[str, Any] | None:
+        """The topic's newest run (run_id, status), however many runs of other topics came after it."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ? "
+                               "ORDER BY created_at DESC, rowid DESC LIMIT 1", (topic_id,)).fetchone()
+        return dict(row) if row else None
+
     def reopen_approval(self, run_id: str) -> bool:
         """Puts a timed-out approval back to pending so the run can be reviewed again."""
         with self._conn() as conn:

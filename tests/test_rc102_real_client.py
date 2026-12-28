@@ -175,12 +175,24 @@ def test_every_refusal_of_the_api_ends_with_geminis_answer_and_costs_nothing(wor
     assert claude_first.resting(kind=how) == cause and claude_first.spent() == 0 and _holds(world) == 0
 
 
-@pytest.mark.parametrize("error", [httpx2.ReadTimeout("slow"), httpx2.ConnectTimeout("slow"),
-                                   httpx2.RemoteProtocolError("dropped"), httpx2.ConnectError("no route")])
+@pytest.mark.parametrize("error", [
+    httpx2.ReadTimeout("slow"), httpx2.WriteTimeout("slow"), httpx2.RemoteProtocolError("dropped"),
+    httpx2.ReadError("reset"), httpx2.WriteError("reset")], ids=lambda e: type(e).__name__)
 def test_no_answer_or_a_dropped_connection_is_sent_once_and_booked_at_the_most(world, error):
     world.answer = lambda request, body: error
     assert _ask().by == "gemini" and world.models() == [OPUS]
     assert claude_first.spent() > 0.6 and _holds(world) == 0   # 32,000 tokens of answer at $20
+    assert claude_first.resting() == "outage"
+
+
+@pytest.mark.parametrize("error", [httpx2.ConnectTimeout("slow"), httpx2.ConnectError("no route"),
+                                   httpx2.PoolTimeout("full")], ids=lambda e: type(e).__name__)
+def test_a_connection_that_was_never_made_is_an_outage_that_costs_nothing(world, error):
+    """The request never left, so there is nothing to bill. The SDK says a timeout or a connection error as for a
+    request that went out; only the cause tells them apart (llm._never_sent)."""
+    world.answer = lambda request, body: error
+    assert _ask().by == "gemini" and world.models() == [OPUS]
+    assert claude_first.spent() == 0 and _holds(world) == 0
     assert claude_first.resting() == "outage"
 
 

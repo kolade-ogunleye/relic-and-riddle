@@ -8,7 +8,7 @@ DEADLINE = datetime(2026, 12, 24, 18, 0).timestamp()
 
 NEEDS = [
     # (key, emoji, title, subject, body, actions, extra)
-    ("post-failed:7", "⏳", "Carousel without a slot", "Lycurgus Cup",
+    ("post-failed:7", "🖼", "Carousel without a slot", "Lycurgus Cup",
      "<b>\"The Roman Cup That Shifts from Green to Red\"</b>\n\nIts carousel has no slot before its deadline, Thu 24 "
      "Dec 6:00 PM: the carousel days are full.\n\n▶️ Post anyway: it posts at Tue 22 Dec 6:00 PM, after the checks "
      "every carousel passes.\n⏹ Let it expire: nothing is posted. If you do nothing, it expires at its deadline.",

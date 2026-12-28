@@ -2,8 +2,8 @@
 
 The open item's heading was first tried whole in the room the "(+k)" count left. In that room `_heading` gave the
 event alone, the whole form then fitted with the deadline and the count, and the subject went to zero words while the
-count stayed: "⏳ Carousel without a slot · closes Tue 00:40 (+1)" where the same item with no count reads
-"⏳ Antikythera · no slot · closes Tue 00:40" (the second review: 24 of the grid's 3,462 headings). An item with no
+count stayed: "🖼 Carousel without a slot · closes Tue 00:40 (+1)" where the same item with no count reads
+"🖼 Antikythera · no slot · closes Tue 00:40" (the second review: 24 of the grid's 3,462 headings). An item with no
 deadline lost its subject to the count the same way ("⛔ Blocked at the release gate (+2)"). The whole form is now
 taken only while it names the subject; else the compact form, or a shorter count, keeps the subject's words.
 
@@ -14,7 +14,7 @@ from src import notifications as n
 from src.local_time import local
 from tests.test_rc86_fix1_a8_heading_ruling import DUE, KINDS, NOW, _head, _subjects
 
-UNTIMED = [("🎬", "Review waiting"), ("⏳", "Carousel without a slot"), ("⛔", "Blocked at the release gate"),
+UNTIMED = [("🎬", "Review waiting"), ("🖼", "Carousel without a slot"), ("⛔", "Blocked at the release gate"),
            ("🔁", "Regeneration limit reached"), ("⚠️", "Run failed"), ("🖼", "Photo sets not ready"),
            ("❌", "Rejected, can be made again")]
 COUNTS = (1, 2, 12)
@@ -68,13 +68,13 @@ def test_an_untimed_heading_never_loses_its_subject_to_the_count():
 
 @pytest.mark.parametrize("subject, more, head", [
     # the review's two subjects, kind "no slot": one word and the count, where the tip showed the event alone
-    ("Antikythera Mechanism", 0, "⏳ Antikythera · no slot · closes {d} 15:29"),
-    ("Antikythera Mechanism", 1, "⏳ Antikythera · no slot · closes {d} 15:29 (+1)"),
-    ("Antikythera Mechanism", 2, "⏳ Antikythera · no slot · closes {d} 15:29 (+2)"),
-    ("Unfinished Obelisk of Aswan", 0, "⏳ Unfinished Obelisk · no slot · closes {d} 15:29"),
-    ("Unfinished Obelisk of Aswan", 2, "⏳ Unfinished Obelisk · no slot · closes {d} 15:29"),
+    ("Antikythera Mechanism", 0, "🖼 Antikythera · no slot · closes {d} 15:29"),
+    ("Antikythera Mechanism", 1, "🖼 Antikythera · no slot · closes {d} 15:29 (+1)"),
+    ("Antikythera Mechanism", 2, "🖼 Antikythera · no slot · closes {d} 15:29 (+2)"),
+    ("Unfinished Obelisk of Aswan", 0, "🖼 Unfinished Obelisk · no slot · closes {d} 15:29"),
+    ("Unfinished Obelisk of Aswan", 2, "🖼 Unfinished Obelisk · no slot · closes {d} 15:29"),
     # unchanged: a subject the whole form names keeps its heading and its count
-    ("Red Snake", 2, "⏳ Red Snake · no slot · closes {d} 15:29 (+2)"),
+    ("Red Snake", 2, "🖼 Red Snake · no slot · closes {d} 15:29 (+2)"),
 ])
 def test_the_review_s_headings(subject, more, head):
     due = DUE["tomorrow 15:29"]

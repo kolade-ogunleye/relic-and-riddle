@@ -867,7 +867,9 @@ the text posts and photo cards keep off the named days alone. Unset means every 
 release changes nothing: production's booked carousels keep their days and both platforms. Production runs
 carousels on all seven days, where the text posts and photo cards have no day left: **set
 `FACEBOOK_CAROUSEL_DAYS=tue,wed,thu` in production's `.env`, and restart with the block above, before switching on
-`FB_TEXT_POSTS` or `FB_PHOTO_CARDS`.** Since rc87 the template carries that line: development (carousels on
+text posts or photo cards in the bot (Posting, The week).** The bot refuses to switch on a kind that has no free day
+and says why. `FB_TEXT_POSTS` and `FB_PHOTO_CARDS` in `.env` are only the starting values: what was chosen in the bot
+is stored in the database and wins (`src/feed_switch.py`). Since rc87 the template carries that line: development (carousels on
 `tue,wed,thu`) has it written in at its next start, changing nothing; production is offered it under "Yours to
 decide" (template `tue,wed,thu`, now every day), and `python scripts/env_reconcile.py --apply --include-changes
 FACEBOOK_CAROUSEL_DAYS`, run as the account that may write production's `.env`, writes it in after
@@ -886,6 +888,22 @@ Facebook on every carousel day`). Setting or narrowing it moves no booking. Remo
 `FACEBOOK_CAROUSEL_DAYS` later can move a waiting carousel: a day that becomes a Facebook carousel day again and
 already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
 for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
+
+**When it counts, and the galleries it leaves owed (rc99).** `FACEBOOK_CAROUSEL_DAYS` keeps days free for the Facebook
+text posts and photo cards, so it counts only while `FB_TEXT_POSTS` or `FB_PHOTO_CARDS` is on. With both off every
+carousel goes to Instagram and Facebook, whatever the setting says; one already waiting follows at once, without being
+booked again. A carousel that still goes to Instagram alone (a day kept free, or a day that has its one Facebook picture
+or text post) is owed its Facebook gallery: a booking of its own (kind `fb_gallery`, src/fb_gallery.py) puts the same
+approved pictures on Facebook alone, at a carousel slot of the next free Facebook day, one a day, within 14 days of the
+Instagram post. It gives way to every carousel, text post and photo card, stands on Posting with its own Cancel, and is
+sent once, and only with the Facebook copies it was booked with. At the first start with this release the carousels of
+the last 14 days whose booking says `carousel_platforms: ["instagram"]` get theirs.
+
+After a rollback nothing of it is posted, and nothing of it holds an install: a booked gallery is kept in the database
+under the status `gallery`, which older releases (up to v1.0.0-rc100) neither list nor count in
+`scripts/release_gate.py`. It is not on Posting there either, and the ⏹ Cancel gallery button of an earlier message
+does nothing there. The next release with galleries finds it again: it gets a
+new day while its 14 days run, or expires with one quiet notice.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

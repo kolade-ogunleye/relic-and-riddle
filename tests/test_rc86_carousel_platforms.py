@@ -37,7 +37,9 @@ ONLY = "Instagram only"
 
 
 def _days(monkeypatch, carousel, facebook):
-    """CAROUSEL_DAYS and FACEBOOK_CAROUSEL_DAYS as src/config.py holds them (None: unset)."""
+    """CAROUSEL_DAYS and FACEBOOK_CAROUSEL_DAYS as src/config.py holds them (None: unset). The photo cards are on: the
+    setting keeps days free for them and counts for nothing without them (rc99)."""
+    monkeypatch.setattr(config, "FB_PHOTO_CARDS", True)
     monkeypatch.setattr(config, "CAROUSEL_DAYS", list(carousel))
     monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", facebook, raising=False)
 
@@ -312,8 +314,7 @@ def test_before_its_slot_every_screen_says_instagram_only_for_the_two_and_not_fo
         if only:
             assert carousel.endswith(" · " + ONLY) and receipt.endswith(", " + ONLY)
             day = {"gol_gumbaz": "Friday", "colossi": "Saturday"}[name]
-            assert (f"  {ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing goes to "
-                    "Facebook, and nothing is owed there.") in episode.splitlines()
+            assert f"  {ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)." in episode.splitlines()
         assert "Retry" not in episode and "Facebook" not in carousel
     assert long_labels(buttons) == [] and not any("Retry" in b["text"] for row in buttons for b in row)
     # Status lists the next six posts: asked with one episode booked, its carousel's line says it too
@@ -342,7 +343,7 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
         assert booking["status"] == "published" and pv.SENT_TO not in booking["detail"]
         assert [(s, r["platforms"]) for s, r in _carousel_receipts(db, one)] == [
             ("published", ["instagram"]), ("published", ["facebook"])]
-        assert pv.carousel_reach(booking) == ""
+        assert pv.carousel_reach(db, booking) == ""
     for name in ("gol_gumbaz", "colossi"):
         one = ids[name]
         assert _requests(coord, one) == _both(one)[:1], name                 # 1 request: Instagram's, unchanged
@@ -361,13 +362,13 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
         assert "Nothing to retry" in coord.retry_post(one["car"])
         episode, buttons = pv.posting_episode(db, one["run_id"])
         assert "🖼 <b>Carousel</b> · posted" in episode and "Retry" not in episode + json.dumps(buttons)
-        assert (f"  {ONLY}: its slot was not on a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
-                "sent to Facebook, and nothing is owed there.") in episode.splitlines()
+        assert f"  {ONLY}: Facebook was left out for its day. Its Facebook gallery is below." in episode.splitlines()
     assert len(coord.sent) == 6                               # the refused retries sent nothing
     # the episode is all posted either way: the same statuses for a both-platform episode and an Instagram-only one
     states = {n: sorted((p["kind"], p["status"]) for p in db.list_scheduled_posts(M.EVERY, run_id=one["run_id"]))
               for n, one in ids.items()}
-    assert states["gol_gumbaz"] == states["richat"] == [("carousel", "published"), ("reel", "published")]
+    assert states["richat"] == [("carousel", "published"), ("reel", "published")]
+    assert states["gol_gumbaz"] == [("carousel", "published"), ("fb_gallery", "pending"), ("reel", "published")]
     # what was said: one Info notice a carousel; the two say Instagram only, the others read as they always did
     done = {n: [t for _, t, _, g in coord.said if "Carousel posted" in t and pv.html.escape(
         db.run_label(one["run_id"])) in t] for n, one in ids.items()}
@@ -375,8 +376,8 @@ def test_at_its_slot_each_carousel_goes_where_the_days_say_and_the_requests_are_
     for name in ("richat", "voynich"):
         assert done[name][0] == f"✅ Carousel posted for {pv.html.escape(db.run_label(ids[name]['run_id']))}"
     for name in ("gol_gumbaz", "colossi"):
-        assert done[name][0].endswith(f". {ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so "
-                                      "nothing was sent to Facebook.")
+        assert (f". {ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS). Its gallery goes to "
+                "Facebook ") in done[name][0]
     assert not [t for _, t, _, g in coord.said if g == "needs"]              # nothing failed, nothing is asked
     # nothing was booked again or moved: every Reel row is where it was
     assert bench.due_rows(db) == sorted((i, k, d) for i, _, k, _, d, _, _ in before["rows"] if k == "reel")

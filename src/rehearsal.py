@@ -263,7 +263,7 @@ def _asked(twin: Any, post: dict[str, Any], at: datetime) -> Result:
             if refused:
                 twin._hold_carousel(post, refused[0], **refused[1])
             else:
-                reach = post_schedule.carousel_platforms(at)
+                reach = post_schedule.carousel_platforms(at, post_schedule.feed_posts_on(twin.db))
                 only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
                 twin._send_carousel(post, run, at, only)
         else:
@@ -449,10 +449,13 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
     if not db.booking_open(post["id"]):
         return False
     redrawn, key = int(before.get("redrawn") or 0) + result.redrawn, db.run_key(post["run_id"])
+    # a Facebook gallery that would not go out asks nothing of you: its carousel is out, and this waits (rc99)
+    quiet = post["kind"] == "fb_gallery"
+    item = f"gallery-booked:{post['run_id']}" if quiet else f"{KEY}{post['id']}"
     if not result.problem:
         _keep(db, post["id"], {"redrawn": redrawn})
         if before.get("said"):
-            notifications.close_key(db, f"{KEY}{post['id']}")
+            notifications.close_key(db, item)
         if result.redrawn:   # other slides than were seen: said once, quietly
             _notice(coordinator, f"🖼 <b>{html.escape(db.run_name(post['run_id']))}</b>: its carousel was drawn again "
                     "and now passes.", section="info", key=f"rehearsal-redrawn:{post['id']}", run=post["run_id"],
@@ -475,8 +478,10 @@ def _file(coordinator: Any, post: dict[str, Any], at: datetime, result: Result) 
         if post["kind"] == "carousel" and not post["files"]:
             rows = [[{"text": "🔁 Redraw" if result.look else "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]]
         said = _notice(coordinator, f"⚠️ <b>{html.escape(db.run_name(post['run_id']))}: its {_name(post['kind'])} "
-                       f"({html.escape(show(at, '%a %d %b %H:%M %Z'))}) would not post</b>\n\n{text}", section="needs",
-                       key=f"rehearsal:{post['id']}", run=post["run_id"], replace=True,
+                       f"({html.escape(show(at, '%a %d %b %H:%M %Z'))}) would not post</b>\n\n{text}",
+                       section="info" if quiet else "needs",
+                       key=f"gallery-booked:{post['run_id']}" if quiet else f"rehearsal:{post['id']}",
+                       run=post["run_id"], replace=True,
                        buttons=[*rows, [{"text": "📋 Episode", "callback_data": f"cpost:{key}"}]])
     _keep(db, post["id"], {"problem": result.problem, "final": result.final, "at": at.isoformat(),
                            "said": text if said else "", "redrawn": redrawn})

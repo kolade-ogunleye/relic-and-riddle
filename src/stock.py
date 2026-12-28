@@ -9,10 +9,8 @@ which also puts it to the release's checks again, until it is KEEP old.
 Nothing here decides, books or posts: every video waits for your approval (tests/test_rc98_autopilot_guard.py)."""
 from __future__ import annotations
 
-import html
 import json
 import logging
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -28,7 +26,6 @@ BOOKED_IN = timedelta(hours=1)   # an approval is booked after its Undo time: un
 PASSED = "stock-passed"     # {run: {"ok": could it be approved at the last look, "since": when no answer began}}
 NO_ANSWER = ("Release checks unavailable", "Posting held")   # review_evidence.hold, also while it is recorded anew
 UNKNOWN_FOR = timedelta(minutes=30)
-BLOCKED = "review-blocked:"   # + run: its message
 
 
 def target(db: Any) -> int:
@@ -74,7 +71,7 @@ def _not_known(why: str) -> bool:
 
 def counts(db: Any, run_id: str, now: datetime | None = None, kept: dict[str, Any] | None = None) -> tuple[bool, str]:
     """(whether this review could be approved, why not). Without an answer the last known one stands for UNKNOWN_FOR
-    from when say_blocked first saw none; a review not looked at yet passed when it was made."""
+    from when `look` first saw none; a review not looked at yet passed when it was made."""
     why = hold(db, run_id)
     if not _not_known(why):
         return not why or _of_before(why), why
@@ -152,36 +149,20 @@ def to_renew(db: Any, now: datetime | None = None) -> list[str]:
     return out
 
 
-def say_blocked(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
-    """Rings once for a finished video that could be approved and no longer can: the release's checks said yes when it
-    was made and say no now, or have had no answer for UNKNOWN_FOR. One that was blocked from the start has its own
-    message. It goes when it passes or is decided."""
-    from . import notifications
+def look(db: Any, now: datetime | None = None) -> None:
+    """Keeps what each waiting review's checks said, and since when they give no answer (`counts`). Nothing is sent: how
+    a review stands is on the pinned card (review_state, notice_conditions), in one line (rc99)."""
     if not target(db):
         return
     now = now or datetime.now(UTC)
     before, after = recovery._load(db, PASSED), {}
     for run_id, _ in db.waiting_reviews():
         passes, why = counts(db, run_id, now, before)
-        was = before.get(run_id) if isinstance(before.get(run_id), dict) else None
         after[run_id] = {"ok": passes}
         if _not_known(why):
-            since = (was or {}).get("since") or now.isoformat()
-            after[run_id] = {"ok": passes, "since": since}
-            passes = passes or not (was or {}).get("ok")
-        elif why.startswith("Its topic was made again"):   # its place is taken: nothing to do about it
-            notifications.resolve(db, BLOCKED + run_id)
-            continue
-        if not why:
-            notifications.resolve(db, BLOCKED + run_id)
-        elif was and was.get("ok") and not passes:
-            notifications.say(
-                notify, f"🚫 <b>A finished video can no longer be posted</b>\n\n{html.escape(db.run_name(run_id))}: "
-                f"{html.escape(why, quote=False)}. Open it and tap New version, or reject it.", group="needs",
-                section="needs", key=BLOCKED + run_id, run=run_id, matter=why,
-                actions=[{"text": "🔄 Make a new version", "callback_data": f"rvshow:{db.run_key(run_id)}"}])
-    for run_id in set(before) - set(after):
-        notifications.resolve(db, BLOCKED + run_id)
+            was = before.get(run_id)
+            since = was.get("since") if isinstance(was, dict) else None
+            after[run_id]["since"] = since or now.isoformat()
     if after != before:
         db.set_setting(PASSED, json.dumps(after))
 

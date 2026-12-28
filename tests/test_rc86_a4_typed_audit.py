@@ -92,4 +92,4 @@ def test_activity_names_a_typed_decision_in_plain_words(db, tmp_path, monkeypatc
     tap(bot, callback_for(fake, mid, "In my words"), mid)
     _say(bot, db, WORDS)
     activity = control.make_command_handler(db, lambda **k: "", lambda: None, assets_dir=tmp_path)("audit", "")
-    assert f"(<i>typed</i>) → In my words <code>rvtw:{key}:rejected</code>" in activity
+    assert f"(<i>typed</i>) → In my words rvtw:{key}:rejected" in activity

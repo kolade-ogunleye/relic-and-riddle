@@ -2929,7 +2929,7 @@ class TelegramApprovalBot:
             self._review_undelivered(run_id, e, revision=delivery_revision)
             return None
         if done and not clean_chat():   # the earlier chat has no pinned card: one line says it, with the button
-            self.notify(f"⏳ <b>Review ready</b> · {html.escape(self.db.run_label(run_id))}",
+            self.notify(f"⏰ <b>Review ready</b> · {html.escape(self.db.run_label(run_id))}",
                         buttons=[{"text": "🎬 Open the review", "callback_data": f"rvshow:{self.db.run_key(run_id)}"}],
                         group="needs", record_alert=False)
         return done or None
@@ -4055,7 +4055,7 @@ class TelegramApprovalBot:
             self.db.clear_active_progress(run_id)
         if not self.is_configured() or not message_id:
             return
-        line = f"⏳ {html.escape(title)} waits: {html.escape(why)}"
+        line = f"🗓 {html.escape(title)} waits: {html.escape(why)}"
         if clean_chat():
             self._show_outcome(message_id, run_id, line)
             self.layout.kick()
@@ -4081,7 +4081,7 @@ class TelegramApprovalBot:
                 # The label once (it was printed twice: once as the title, once in a code line; 2026-10-24),
                 # and the run id in the receipt's form.
                 text = (f"⏹ <b>Render cancelled:</b> {html.escape(self.db.run_label(run_id))}\n"
-                        f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
+                        f"<i>Run ID: {html.escape(run_id)}</i>\n\n"
                         "Stopped at a stage boundary. Work already made is kept. "
                         + html.escape(topic_disposition(self.db, run_id)))   # its committed topic state (QF-194)
                 from .card_ledger import record as record_card
@@ -4103,7 +4103,7 @@ class TelegramApprovalBot:
             if outage:   # L-3: a provider outage is not the topic's problem: it stays queued, Try again
                 capped = notes.outage_capped(self.db, run_id)   # M4: or set aside, after 3 in a row
                 text = (f"❌ <b>{failed_heading(self.db, run_id)}:</b> {html.escape(self.db.run_label(run_id))}\n"
-                        f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
+                        f"<i>Run ID: {html.escape(run_id)}</i>\n\n"
                         f"<blockquote expandable>{html.escape(short_reason(error, 1200))}</blockquote>\n\n"
                         f"{html.escape(notes.outage_body(outage, late, kept, capped))}\n\n"
                         "<i>Reply to this card with a question to ask about this run.</i>")
@@ -4112,7 +4112,7 @@ class TelegramApprovalBot:
                 record_card(run_id, "failure", text, buttons, message_id)
                 return self.edit_message_text(message_id, text, buttons=buttons)
             text = (f"❌ <b>{failed_heading(self.db, run_id)}:</b> {html.escape(self.db.run_label(run_id))}\n"
-                    f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
+                    f"<i>Run ID: {html.escape(run_id)}</i>\n\n"
                     f"<blockquote expandable>{html.escape(short_reason(error, 1200))}</blockquote>\n\n"
                     + (f"Nothing was posted. Re-render continues from where it stopped, keeping {html.escape(kept)} "
                        "(anything whose inputs changed is made again; a voiceover outside the length limits is made again, "
@@ -4988,7 +4988,7 @@ class TelegramApprovalBot:
             [back or DONE_BUTTON],  # keep the way back the panel was opened with (Close or Dashboard)
         ]
         caption = (
-            f"🎨 <b>Thumbnail Cover Studio</b> • <code>{html.escape(run_name)}</code>\n\n"
+            f"🎨 <b>Thumbnail Cover Studio</b> • {html.escape(run_name)}\n\n"
             f"Previewing: <b>Variant {var_letter.upper()} ({style_name})</b>\n"
             f"Tap A, B, or C to flip preview in-place, or Lock to finalize:"
         )

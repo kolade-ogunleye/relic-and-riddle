@@ -35,6 +35,7 @@ from typing import List, Optional
 BUSY_RUN_STATUSES = ("producing", "approved", "publishing")
 PRODUCTION_LEASE = "the production run"   # main.busy_lease of the daemon's production worker
 POST_HORIZON = timedelta(hours=1)
+GALLERY_GRACE = timedelta(hours=3)     # a missed gallery moves to another day after this (posting_view.SLOT_GRACE)
 # An install takes about 8 minutes end to end (2026-10-24: 3-7 min measured), so 15 minutes keeps a release
 # clear of the daily run; 45 held rc20 for half an hour before the run had even started.
 BEFORE_DAILY = timedelta(minutes=15)
@@ -105,6 +106,12 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
                                "with Change time or Cancel booking")
             elif due - now <= POST_HORIZON:
                 reasons.append(f"a {row['kind']} post is due at {row['due_at']}")
+        # A booked Facebook gallery (status "gallery", src/fb_gallery.py): busy around its time only. One long overdue
+        # was left by a rollback to a release that never posts it, and holds no install.
+        for row in db.execute("SELECT due_at FROM scheduled_posts WHERE status = 'gallery'"):
+            due = _parse(row["due_at"]) if isinstance(row["due_at"], str) else None
+            if due is not None and -GALLERY_GRACE <= due - now <= POST_HORIZON:
+                reasons.append(f"a Facebook gallery is due at {row['due_at']}")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'short_uploads'").fetchone():
             for row in db.execute("SELECT state, created_at, detail_json FROM short_uploads "
                                   "WHERE state IN ('sending', 'releasing')"):

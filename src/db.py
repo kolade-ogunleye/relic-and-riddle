@@ -91,11 +91,14 @@ def name_within(name: str, room: int, place: str = "") -> str:
     options = [name, place if place and place.casefold() in name.casefold() else "",
                (head if re.fullmatch(r"[\d,]+( (BC|AD|BCE|CE))?", tail) else tail) if of else "",
                rest if first[:1].isdigit() or first.casefold() in ("ancient", "unsolved", "lost", "mysterious") else ""]
-    fitting = next((o for o in options if o and len(o) <= room), None)
+    from .topic_names import units
+    fitting = next((o for o in options if o and units(o) <= room), None)
     if fitting:
         return fitting
-    shortest = min((o for o in options if o), key=len, default="")
-    kept = shortest[:max(1, room - 1)]
+    shortest = min((o for o in options if o), key=units, default="")
+    kept = shortest
+    while kept and units(kept) > max(1, room - 1):   # as Telegram counts it: a sign may be two units
+        kept = kept[:-1]
     whole = kept.rsplit(" ", 1)[0] if " " in kept and shortest[len(kept):len(kept) + 1] != " " else kept
     return (whole if len(kept) - len(whole) < 6 else kept).rstrip(" ,;:&-") + "…"
 
@@ -155,6 +158,17 @@ _TIMED_OUT_REVIEWS = (
 def _timed_out_params() -> tuple[str, str, str]:
     since = (datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat()
     return REVIEW_STALE_PREFIX, since, since
+
+
+def add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    """An additive column, once: another thread or process that adds it at the same moment is not an error."""
+    if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
 
 
 class PipelineDatabase:
@@ -375,9 +389,7 @@ class PipelineDatabase:
 
     @staticmethod
     def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str):
-        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        if column not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        add_column(conn, table, column, decl)
 
     def _seed_topics_from_json(self):
         """
@@ -699,22 +711,25 @@ class PipelineDatabase:
                 (run_id,)).fetchone()
         return row["run_id"] if row else None
 
-    def made_again(self, run_id: str, posting: bool = False) -> str | None:
+    def made_again(self, run_id: str, posting: bool = False, video: bool = False) -> str | None:
         """Another run of the same topic that this one must not go out beside, or None: one made after it that is being
         made, waits, is booked or went out (one that ended with nothing does not count), one that is booked now, or one
         that went out since this one was made. A remake of an episode posted before it was made is no such case.
         One that closed undecided and can no longer be opened (TIMEOUT_HOLD_DAYS) does not count either.
         `posting`: a booking at its slot, which only one booked later or posted since may stop: a newer version that
-        still waits for you is refused by its own approval, never the other way round."""
+        still waits for you is refused by its own approval, never the other way round.
+        `video`: only one that is made; while the later one is being made it may still end without a video, also once
+        its file is written (main.run_cycle saves it minutes before the run is over)."""
         out = "'scheduled', 'publishing', 'published', 'publish_unknown'"
         alive = out if posting else out + ", 'producing', 'pending_approval', 'approved', 'simulated'"
         older = "'publishing', 'publish_unknown'" + ("" if posting else ", 'scheduled'")
         gone = ("(n.status = 'pending_approval' AND EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || n.run_id "
                 "AND s.value < ?))")
+        film = "AND n.status <> 'producing' " if video else ""
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.run_id <> o.run_id "
-                f"WHERE o.run_id = ? AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
+                f"WHERE o.run_id = ? {film}AND ((n.rowid > o.rowid AND n.status IN ({alive}) AND NOT {gone}) "
                 f"OR n.status IN ({older}) OR "
                 "(SELECT MIN(p.created_at) FROM publications p WHERE p.run_id = n.run_id "
                 "AND p.status IN ('published', 'unknown')) > o.created_at) ORDER BY n.rowid DESC LIMIT 1",
@@ -900,10 +915,10 @@ class PipelineDatabase:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
             if booking is not None:
-                marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+                marks = ",".join("?" * len(self._OPEN_KEPT))
                 if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
                                 "AND due_at = COALESCE(?, due_at)",
-                                (int(booking), *self.OPEN_BOOKING_STATUSES, due)).fetchone() is None:
+                                (int(booking), *self._OPEN_KEPT, due)).fetchone() is None:
                     return False
             from .topic_policy import topic_problem
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -1382,7 +1397,8 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
-                                AND status IN ('pending', 'waiting', 'blocked', 'posting', 'published', 'unknown'))
+                                AND status IN ('pending', 'gallery', 'waiting', 'blocked', 'posting', 'published',
+                                               'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, revision, revision,
@@ -1879,7 +1895,7 @@ class PipelineDatabase:
             self._check_topic_booking(conn, run_id, kind, due_at, status)
             cur = conn.execute("""
             INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, status, json.dumps(files),
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, kind, due_at, self._as_kept(kind, status), json.dumps(files),
                                                  json.dumps(detail) if detail else None, now, now))
             return cur.lastrowid
 
@@ -1894,7 +1910,7 @@ class PipelineDatabase:
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
-            if row is None or (expect is not None and row["status"] != expect):
+            if row is None or (expect is not None and self._as_read(row["status"]) != expect):
                 return False if expect is not None else None
             if expect_due is not None and (row["due_at"] or "") != expect_due:   # QF-197: moved since it was read
                 return False
@@ -1904,11 +1920,26 @@ class PipelineDatabase:
             UPDATE scheduled_posts SET status = ?, due_at = COALESCE(?, due_at),
                    detail_json = COALESCE(?, detail_json), files_json = COALESCE(?, files_json),
                    updated_at = ? WHERE id = ? AND status = ?""",
-                         (status, due_at, json.dumps(detail, default=str) if detail is not None else None,
+                         (self._as_kept(row["kind"], status), due_at,
+                          json.dumps(detail, default=str) if detail is not None else None,
                           json.dumps(files) if files is not None else None, _now(), post_id, row["status"]))
             return cur.rowcount == 1 if expect is not None else None
 
-    OPEN_BOOKING_STATUSES = ("pending", "waiting", "blocked")   # a booking nothing has posted yet
+    # A booked Facebook gallery (src/fb_gallery.py) is kept under a status of its own and read and written as
+    # "pending". A release without galleries never posts one, and after a rollback its release gate counts every due
+    # "pending" booking as busy, so one such row would have refused every later install.
+    GALLERY_KIND, GALLERY_BOOKED = "fb_gallery", "gallery"
+
+    @classmethod
+    def _as_kept(cls, kind: str, status: str) -> str:
+        return cls.GALLERY_BOOKED if kind == cls.GALLERY_KIND and status == "pending" else status
+
+    @classmethod
+    def _as_read(cls, status: str) -> str:
+        return "pending" if status == cls.GALLERY_BOOKED else status
+
+    OPEN_BOOKING_STATUSES = ("pending", "waiting", "blocked")   # a booking nothing has posted yet, as it is read
+    _OPEN_KEPT = (*OPEN_BOOKING_STATUSES, GALLERY_BOOKED)       # the same, as the table keeps them
     POSTING_RUN_STATUSES = ("publishing", "published", "publish_unknown")   # an upload has begun, or has ended
 
     def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator",
@@ -1922,7 +1953,7 @@ class PipelineDatabase:
         wrote "cancelled by the operator" on the TikTok too, and Post for real never booked the approved TikTok).
         A cancel that read the booking and then wrote "cancelled" over it marked a Reel that was being posted as
         cancelled and "a post candidate again"."""
-        open_marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        open_marks = ",".join("?" * len(self._OPEN_KEPT))
         posting_marks = ",".join("?" * len(self.POSTING_RUN_STATUSES))
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1942,7 +1973,7 @@ class PipelineDatabase:
                 detail_json = CASE WHEN kind = 'reel' THEN ? ELSE ? END, updated_at = ?
                 WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'carousel', 'tiktok')""",
                                (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
-                                _now(), run_id, *self.OPEN_BOOKING_STATUSES))
+                                _now(), run_id, *self._OPEN_KEPT))
             if run is not None and run["status"] == "scheduled":
                 conn.execute(f"UPDATE runs SET status = 'simulated', updated_at = ? WHERE run_id = ? "
                              f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))
@@ -1958,7 +1989,7 @@ class PipelineDatabase:
         database: a cancel before the claim wins and nothing is uploaded; a cancel after it is refused. QF-69b: the
         cancel wrote "cancelled" unconditionally, so a booking cancelled during the pass or while its frames were
         being uploaded still posted, was recorded "published", and the operator had been told "cancelled"."""
-        open_marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        open_marks = ",".join("?" * len(self._OPEN_KEPT))
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (int(post_id),)).fetchone()
@@ -1968,21 +1999,21 @@ class PipelineDatabase:
                 return None
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
                 WHERE id = ? AND status IN ({open_marks})""",
-                               (json.dumps({"reason": reason}), _now(), int(post_id), *self.OPEN_BOOKING_STATUSES))
+                               (json.dumps({"reason": reason}), _now(), int(post_id), *self._OPEN_KEPT))
             return cur.rowcount == 1
 
     def booking_open(self, post_id: int, due: str | None = None) -> bool:
         """True while the booking has not been cancelled, posted or settled (QF-69: the poster checks it under the
         run's upload lock, so a booking cancelled after the pass read it is never posted), nor moved from `due`."""
-        marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        marks = ",".join("?" * len(self._OPEN_KEPT))
         with self._conn() as conn:
             return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks}) "
                                 "AND (? IS NULL OR due_at = ?)",
-                                (int(post_id), *self.OPEN_BOOKING_STATUSES, due, due)).fetchone() is not None
+                                (int(post_id), *self._OPEN_KEPT, due, due)).fetchone() is not None
 
     def list_scheduled_posts(self, statuses: tuple = ("pending", "waiting"), run_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        q = f"SELECT * FROM scheduled_posts WHERE status IN ({','.join('?' * len(statuses))})"
-        args: List[Any] = list(statuses)
+        args: List[Any] = [*statuses, *([self.GALLERY_BOOKED] if "pending" in statuses else [])]
+        q = f"SELECT * FROM scheduled_posts WHERE status IN ({','.join('?' * len(args))})"
         if run_id:
             q += " AND run_id = ?"
             args.append(run_id)
@@ -1991,6 +2022,7 @@ class PipelineDatabase:
         out = []
         for r in rows:
             d = dict(r)
+            d["status"] = self._as_read(d["status"])
             d["files"] = json.loads(d.pop("files_json") or "[]")
             d["detail"] = json.loads(d.pop("detail_json") or "{}")
             out.append(d)

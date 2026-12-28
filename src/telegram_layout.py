@@ -636,7 +636,9 @@ class Layout:
         if not ids:
             return []
         snap, opened = snap or notes.snapshot(self.db), self._opened()
-        return [i for i in notes.open_items(self.db) if i["id"] in ids and i["section"] == notes.NEEDS
+        return [i for i in notes.open_items(self.db) if i["id"] in ids and (
+                    i["section"] == notes.NEEDS
+                    or i["dedupe_key"].startswith(notes.CONDITION_PREFIX + notes.NOT_APPROVABLE))
                 and not float(i.get("parked_until") or 0) > now and not notes.replaced_by(i, snap)
                 and opened.get(str(i["id"])) != i["pushed_at"]]
 
@@ -845,4 +847,7 @@ def alert_text(waiting: list[dict[str, Any]], more: int = 0, rang: float | None 
     room = ALERT_LIMIT - len(lead) - len(tail)
     if dot and len(line) > room > len(head) + 11:   # rc93: the name is what tells it apart: shortened, never cut away
         line = head + dot + name_within(name, room - len(head) - 3)
+    elif dot and len(line) > room and newest.get("subject") and not rang:   # its short kind, so that the name stays
+        kind = notes.kind_word(newest)
+        line = f"{kind[:1].upper()}{kind[1:]} · {name_within(name, max(8, room - len(kind) - 3))}"
     return lead + notes.clip(line, ALERT_LIMIT - len(lead) - len(tail)) + tail

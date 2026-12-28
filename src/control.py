@@ -3649,11 +3649,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         # A topic stays "in_production" while its video waits for review, so the mark alone is not a run being
         # made: the queue said "Rendering #8 · progress" all day for a run waiting for review (operator,
         # 2026-10-25). Marked counts only while its newest run is still being made, or none has begun.
-        recent = db.list_recent_runs(limit=40)
+        # Its newest run is asked for by topic: among the last 40 runs, a review that had waited for ten days was not
+        # found, and every Make was refused with "is being made" (production, 28 December 2026).
         for t in db.list_all_topics():
             if t.get("status") != "in_production":
                 continue
-            newest = next((r for r in recent if r.get("topic_id") == t["id"]), None)
+            newest = db.newest_run(t["id"])
             if newest is None or newest.get("status") in ("producing", "pending", "started"):
                 return t["id"]
         # A run started from the queue whose worker has not yet marked its topic (a second Render tap on

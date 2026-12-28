@@ -59,6 +59,22 @@ def test_a_topic_waiting_for_review_is_not_shown_as_rendering(db):
     assert any(l == "⏳ Show the progress" for l in labels) or not db.get_next_topic()
 
 
+def test_a_review_older_than_many_runs_never_blocks_a_new_video(db):
+    # 28 December 2026: Hal Saflieni's review had waited since the 18th; its run was no longer among the last 40, so
+    # it was "being made" and every Make was refused.
+    waiting, other = [t["id"] for t in db.list_all_topics()[:2]]
+    db.create_run("run_old", waiting)
+    db.record_topic_status(waiting, "in_production", run_id="run_old")
+    db.update_run("run_old", "pending_approval")
+    for n in range(45):
+        db.create_run(f"run_{n}", other)
+        db.update_run(f"run_{n}", "failed")
+    db.record_topic_status(other, "queued")
+    assert db.newest_run(waiting) == {"run_id": "run_old", "status": "pending_approval"}
+    text, _ = make_command_handler(db, lambda: None, lambda: "")("qrefresh", "")
+    assert "is being made" not in text
+
+
 def test_alerts_from_status_are_a_screen_not_a_pair_in_a_pair(db):
     db.record_alert("⏰ <b>Still waiting for your review</b> of a very long title that would once have been cut "
                     "off at ninety characters, mid-word, in the alert list")

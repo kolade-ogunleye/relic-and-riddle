@@ -161,7 +161,7 @@ def test_graph_first_then_upload_post_with_the_apis_own_message_logged(db, meta,
     assert got[("instagram", "1d")] == ("upload-post", {"source": "upload-post", "views": 121, "likes": 9})
     assert got[("facebook", "1d")][0] == "facebook-graph"
     text = caplog.text
-    assert "Instagram Graph failed: HTTP 400: Error validating access token: Session has expired (code 190)" in text
+    assert "Instagram Graph failed: HTTP 400, code 190" in text and "Session has expired" not in text
     assert "Upload-Post answered" in text and "Facebook Graph answered" in text
     assert IG_TOKEN not in text and PAGE_TOKEN not in text
 
@@ -178,7 +178,7 @@ def test_the_sources_health_says_who_answered_for_each_platform(db, meta, monkey
     health = audience.sources_health(db)
     assert health["collected_at"] == NOW.isoformat()
     ig, fb = health["platforms"]["instagram"], health["platforms"]["facebook"]
-    assert ig["instagram-graph"]["failed"] == 1 and "Unsupported get request" in ig["instagram-graph"]["last_error"]
+    assert ig["instagram-graph"]["failed"] == 1 and ig["instagram-graph"]["last_error"] == "HTTP 400, code 100"
     assert ig["upload-post"]["ok"] == 1 and fb["facebook-graph"]["ok"] == 1 and "upload-post" not in fb
     assert any(line.startswith("Instagram: instagram-graph: 1 failed") for line in health["lines"])
 

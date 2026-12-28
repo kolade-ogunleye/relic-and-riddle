@@ -81,6 +81,7 @@ DECIDED = {
     "src.gemini.GeminiOverloaded": True,            # HTTP 503: overloaded for now
     "src.groq.GroqQuota": True,                     # the free plan's limit for now
     "src.fact_evidence.RecheckUnavailable": True,   # the re-check is tried again later
+    "src.second_check.StillMissing": True,          # another provider's check is asked for again by itself (rc102)
     "src.operator_jobs.NotNow": True,               # a busy or holding service, a run that holds the topic (rc97)
 }
 

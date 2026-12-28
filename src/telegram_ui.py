@@ -38,11 +38,19 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "The week", "cposts:"),
     "v2.older": ("🕘", "Older reviews", "creviews:"),
     "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
-    "v2.feed": ("📘", "Facebook posts", "cslots:"), "v2.feedask": ("📘", "Facebook posts", "cslots:"),   # rc100
-    "v2.feedon": ("📘", "Facebook posts", "cslots:"), "v2.feedoff": ("📘", "Facebook posts", "cslots:"),
+    "v2.week": ("📝", "Facebook week", "cposts:"), "v2.weekask": ("📝", "Approve all?", "v2.week:"),   # rc100
+    "v2.weekgo": ("📝", "Approve all Facebook posts", "cposts:"), "v2.weekskip": ("📝", "Skip a post", "cposts:"),
+    "v2.weekswap": ("📝", "Swap a post", "cposts:"), "v2.weekrep": ("📊", "How they do", "v2.week:"),
+    "v2.feed": ("📘", "Facebook posts", "cslots:"), "v2.feedask": ("📘", "Turn on?", "v2.feed:"),   # rc100
+    "v2.feedon": ("📘", "Turn Facebook posts on", "cslots:"),
+    "v2.feedoff": ("📘", "Turn Facebook posts off", "cslots:"),
+    "v2.feedplan": ("📘", "Facebook posts a week", "cslots:"),
     "v2.self": ("🤖", "Work by itself", "cstat:"), "v2.selfset": ("🤖", "Work by itself", "cstat:"),   # rc98
     "v2.selfgo": ("🤖", "Work by itself", "cstat:"), "v2.selfleave": ("🤖", "Work by itself", "cstat:"),
     "v2.selfstock": ("🤖", "Work by itself", "cstat:"),
+    "v2.claude": ("🧠", "Claude first", "cstat:"), "v2.claudeask": ("🧠", "Claude first", "cstat:"),   # rc102
+    "v2.claudeon": ("🧠", "Claude first", "cstat:"), "v2.claudeset": ("🧠", "Claude first", "cstat:"),
+    "v2.claudecmp": ("⚖️", "Compare", "v2.claude:"),
     # rc93: a post at your own day and time (src/own_time.py)
     "v2.time": ("🕐", "Change time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
     "v2.timeat": ("🕐", "Post it then?", "cposts:"),
@@ -157,7 +165,9 @@ STARTS = frozenset({
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
     "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
     "v2.ideaadd", "v2.ideago", "v2.ideaseek", "propose", "cpropose",                         # paid work on ideas
+    "v2.claudeon", "v2.claudecmp",   # paid work, and each stands where its question was
     "v2.feedon", "v2.feedoff",   # each stands where the other, or its question, was
+    "v2.weekgo",   # it stands where Approve all was
     "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
 START_STILL_SECONDS = 1.5
 JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
@@ -171,9 +181,11 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
-                  "v2.feedask", "v2.feedon", "v2.feedoff",
+                  "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
+                  "v2.weekswap",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
                   "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
+                  "v2.claudeask", "v2.claudeon", "v2.claudeset", "v2.claudecmp",
                   "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",
                   "v2.ideago", "v2.idealimit"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
@@ -186,7 +198,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 # the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
 OPENS_ONLY = {"runstop", "edit", "upload", "mreview", "mfmenu", "mnext",
               "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind",
-              "v2.timetype", "v2.timeat", "v2.feedask"}
+              "v2.timetype", "v2.timeat", "v2.feedask", "v2.weekask", "v2.claudeask"}
 # Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
 # cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
 # open until the question is answered.

@@ -671,6 +671,7 @@ def test_r2_f2_the_retry_goes_to_the_accounts_set_up(desk, monkeypatch):
     from src import publisher
     run_id, topic, key, _ = _not_posted(desk, monkeypatch)
     monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: False)
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     monkeypatch.setattr(publisher.InstagramGraphPublisher, "configured", lambda self: True)   # Instagram only
     asked = desk.tap(f"retryreelask:{key}")
     assert "sent again now to Instagram (retry 1 of 2)" in _said(asked)
@@ -707,6 +708,7 @@ def test_r2_f4_a_retry_reel_confirmation_is_bound_to_what_follows_it(live, monke
 def _accounts(monkeypatch, *covered):
     """Which publishers are set up: "upload-post" (Facebook and Instagram), "instagram", "facebook"."""
     from src import publisher
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     for cls, name in ((publisher.UploadPostPublisher, "upload-post"), (publisher.InstagramGraphPublisher, "instagram"),
                       (publisher.FacebookPageReelsPublisher, "facebook")):
         monkeypatch.setattr(cls, "configured", lambda self, on=name in covered: on)
@@ -718,7 +720,8 @@ def test_r3_r2_1_an_older_receipts_platform_without_an_account_is_never_named_or
     run_id, topic, key, _ = _not_posted(desk, monkeypatch)
     _accounts(monkeypatch, "facebook")
     asked = desk.tap(f"retryreelask:{key}")
-    assert "sent again now to Facebook (retry 1 of 2)" in _said(asked) and "Instagram" not in _said(asked)
+    assert "sent again now to Facebook (retry 1 of 2)" in _said(asked)
+    assert "Instagram" not in _said(asked).split("⚠️")[0]                       # what it does; then: look there first
     desk.tap(_yes_in(asked, "retryreel"))
     assert desk.co.publisher.calls == [("reel", ["facebook"], False)]
 

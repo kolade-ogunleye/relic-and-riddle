@@ -92,7 +92,8 @@ def used(provider: str) -> bool:
         return (config.is_configured(config.GEMINI_API_KEY) and config.GEMINI_API_KEY != config.GEMINI_FREE_API_KEY
                 and max(config.PAID_FALLBACK_LIGHT_MONTHLY_USD, config.PAID_FALLBACK_HEAVY_MONTHLY_USD) > 0)
     if provider == "claude":
-        return config.is_configured(config.ANTHROPIC_API_KEY) and (_writes() or (
+        from . import claude_first
+        return config.is_configured(config.ANTHROPIC_API_KEY) and (_writes() or claude_first.on() or (
             config.CLAUDE_FALLBACK and config.CLAUDE_MONTHLY_BUDGET_USD > 0))
     if provider == "openai":
         return (config.OPENAI_FALLBACK and config.is_configured(config.OPENAI_API_KEY)
@@ -101,13 +102,17 @@ def used(provider: str) -> bool:
 
 
 def _writes() -> bool:
-    return config.SCRIPT_ENGINE == "claude"
+    from . import claude_first
+    return config.SCRIPT_ENGINE == "claude" and not claude_first.on()   # with it on, Gemini stands in by itself
 
 
 def matters(provider: str, shut: dict[str, dict]) -> bool:
     """Whether a shut provider needs you (rc93: a card rang for motion clips that were switched off). Not one nobody
     asks, nor one another service stands in for; the one that writes the scripts always does."""
     if not used(provider) or provider == "kling":   # a clip is an extra: the picture moves without it
+        return False
+    from . import claude_first
+    if provider == "claude" and claude_first.on():   # Gemini takes over by itself, and says so once
         return False
     if provider == "claude" and _writes():
         return True

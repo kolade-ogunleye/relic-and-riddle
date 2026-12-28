@@ -11,6 +11,7 @@ fact checks, the content ledger's gate, the Needs-you card's decisions (one-use 
 card, caption and slot; Skip and Undo skip; It posted / It didn't post), the slot rules, the posting claim and the
 receipts are that module's. What is the card's own:
 
+  episode      any published one whose sheet and photographs give a card, the topics in turn (src/fb_text_supply.py)
   slots        each FB_PHOTO_CARD_DAYS weekday (default Saturday and Sunday) at the Reel's other time (as a carousel
                day: post_schedule.carousel_time's rule); a weekday that is also a carousel day or a text post day is
                not used, and a day already holding a non-Reel Facebook feed post is not booked
@@ -49,7 +50,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from . import config, fb_text_post as ft, feed_switch, post_schedule
+from . import config, fb_text_post as ft, feed_budget, feed_faults, feed_switch, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +76,7 @@ def slot_days(db: Any = None) -> list[str]:
     (post_schedule.carousel_platforms) or a text post day (one non-Reel Facebook feed post a day, by construction)
     and without an unknown day (logged). `db`: where the text posts' switch is kept (feed_switch.on)."""
     taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d, True)}
-    taken |= set(ft.slot_days()) if feed_switch.on(db, feed_switch.TEXT) else set()
+    taken |= set(ft.slot_days(db)) if feed_switch.on(db, feed_switch.TEXT) else set()
     out = []
     for item in config.FB_PHOTO_CARD_DAYS:
         day = item.strip()[:3]
@@ -108,7 +109,7 @@ def slot_for(db: Any, post: dict[str, Any], now: datetime | None = None) -> date
     later = slots_between(now + post_schedule.LEAD, now + timedelta(days=28), db)
     for slot in ([own] if own else []) + later:
         if slot >= now + post_schedule.LEAD and not ft.feed_day_taken(
-                db, slot.astimezone(post_schedule.tz()).date(), exclude_id=post["id"]):
+                db, slot.astimezone(post_schedule.tz()).date(), exclude_id=ft.itself(post), at=slot):
             return slot
     return None
 
@@ -313,25 +314,29 @@ class Choice:
     others: list[dict[str, Any]] = field(default_factory=list)   # the next-ranked photos of the same subject
 
 
-def select(db: Any, run: dict[str, Any], sheet: dict[str, Any]) -> tuple[Choice | None, str]:
-    """(the card's facts and photo, "") or (None, why there is no card)."""
+def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], used: set[str] | None = None
+           ) -> tuple[Choice | None, str]:
+    """(the card's facts and photo, "") or (None, why there is no card). `used`: the facts told already
+    (fb_text_supply.used_ids; without it those the run's own Reel and carousel state)."""
     from .content_ledger import unused_facts
     topic_id = run.get("topic_id") or (run.get("script_payload") or {}).get("topic_id") or ""
     photos, left = fitting_photos(db, run, topic_id)
     if len(photos) < MIN_PHOTOS:
         why = f"its topic has {len(photos)} fitting photo(s); a photo card needs at least {MIN_PHOTOS}"
         return None, why + (f" ({'; '.join(left[:3])})" if left else "")
-    used = ft.run_used(run, sheet)
+    used = ft.run_used(run, sheet) if used is None else used
     spare = [f for f in unused_facts(db, topic_id, PLATFORM, sheet=sheet)
              if f.get("id") not in used and ft.source_names(f, sheet) and not is_tentative(f)]
+    leads = [f for f in spare if ft.well_sourced(f)]
+    leads.sort(key=ft.is_flat)   # what a thing is comes after what is surprising about it
     common = common_words(sheet, topic_id)
-    for lead in spare:
+    for lead in leads:
         found = ranked_photos(lead, photos, common)
         if found:
             context = [f for f in spare if f is not lead][:1]
             return Choice(ft.Selection(FORMAT, run["run_id"], topic_id, lead, context), found[0], found[1:]), ""
-    if not spare:
-        return None, "its run's fact sheet has no spare verified fact not yet stated on Facebook"
+    if not leads:
+        return None, "its run's fact sheet has no spare, well sourced fact not yet stated on Facebook"
     return None, "no spare verified fact has a fitting photo of its subject"
 
 
@@ -409,32 +414,38 @@ def ledger_plan(sel: ft.Selection, text: str, post_key: str, photo: str):
                     facts=[f["statement"] for f in sel.facts], caption=text, photos=[photo], post_key=post_key)
 
 
-def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, Any], post_key: str
-               ) -> tuple[str | None, str | None, list[dict[str, Any]], list[str]]:
-    """(the overlay, the caption's full text, its trace, []) once a draft passes every rule, the ledger's gate (fact,
-    caption and photo) and both fact checks; else (None, None, trace, the last draft's problems). One revision."""
+def write_copy(db: Any, choice: Choice, sheet: dict[str, Any], run: dict[str, Any], post_key: str,
+               held: dict[str, Any] | None = None
+               ) -> tuple[str | None, str | None, list[dict[str, Any]], list[str], dict[str, Any]]:
+    """(the overlay, the caption's full text, its trace, [], the second reader's scores) once a draft passes every rule,
+    the ledger's gate (fact, caption and photo), both fact checks and the second reader; else (None, None, trace, the
+    last draft's problems, scores). One rewrite each (fb_text_post.written)."""
+    from .content_ledger import check as ledger_check
     sel = choice.sel
     payload = run.get("script_payload") or {}
     title = str(payload.get("title") or run.get("topic_id") or "")
-    problems: list[str] = []
-    trace: list[dict[str, Any]] = []
-    for _ in range(ft.MAX_ATTEMPTS):
-        draft = ft._write(WRITER_SYSTEM, ft._prompt(sel, title, problems), PhotoCardDraft, "fb_photo_card")
-        body, trace = ft.assemble(ft.TextPostDraft(paragraphs=draft.paragraphs))
-        overlay = " ".join(draft.overlay.text.split())
+    wrote: list[str] = []
+
+    def caption(draft: PhotoCardDraft) -> tuple[str, list[dict[str, Any]]]:
+        return ft.assemble(ft.TextPostDraft(paragraphs=draft.paragraphs))
+
+    def check(draft: PhotoCardDraft, done: set[str]) -> ft.Checked:
+        body, trace = caption(draft)
+        overlay, ids = " ".join(draft.overlay.text.split()), list(draft.overlay.fact_ids)
         text = ft.full_text(body, sel.sources(sheet))
-        problems = (overlay_problems(overlay, list(draft.overlay.fact_ids), sel, body, payload)
-                    + ft.copy_problems(body, trace, sel, sheet, payload))
-        if not problems:
-            from .content_ledger import check
-            problems = list(check(db, ledger_plan(sel, text, post_key, choice.photo["path"]),
-                                  label=getattr(db, "run_label", None)).reasons)
-        if not problems:
-            both = [{"sentence": overlay, "fact_ids": list(draft.overlay.fact_ids), "trace_type": "domain_fact"}]
-            problems = ft.fact_check(f"{overlay}\n\n{body}", both + trace, sheet)
-        if not problems:
-            return overlay, text, trace, []
-    return None, None, trace, problems
+        problems = overlay_problems(overlay, ids, sel, body, payload)
+        problems += ft.copy_problems(body, trace, sel, sheet, payload)
+        problems = problems or list(ledger_check(db, ledger_plan(sel, text, post_key, choice.photo["path"]),
+                                                 label=getattr(db, "run_label", None)).reasons)
+        both = [{"sentence": overlay, "fact_ids": ids, "trace_type": "domain_fact"}, *trace]
+        return (problems or ft.fact_check(f"{overlay}\n\n{body}", both, sheet, done=done, writers=wrote), body,
+                trace)
+    draft, trace, problems, scores = ft.written(
+        sel, lambda found: ft._write(WRITER_SYSTEM, ft._prompt(sel, title, found), PhotoCardDraft, "fb_photo_card"),
+        check, PhotoCardDraft, held, wrote)
+    if draft is None:
+        return None, None, trace, problems, scores
+    return " ".join(draft.overlay.text.split()), ft.full_text(caption(draft)[0], sel.sources(sheet)), trace, [], scores
 
 
 # ------------------------------------------------------------------ the card
@@ -626,28 +637,76 @@ def file_sha(path: str | Path) -> str:
 
 
 # ------------------------------------------------------------------ drafts
-def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """Drafts the photo card of `slot` from `run_id`: the scheduled_posts row (status "draft" when drawn and checked,
-    "skipped" with its reason when nothing fits, the copy failed or the card could not be drawn to its record), or
-    None when the slot already has one."""
-    if ft._for_slot(db, slot, KIND):
+Offer = tuple[Choice, dict[str, Any], dict[str, Any], str]
+
+
+def find(db: Any, slot: datetime, later: list[Any] | None = None) -> tuple[Offer | None, str]:
+    """((the facts and photo, their run, their sheet, ""), "") from the first episode in turn that gives a card for
+    `slot`, or (None, why none does: the first episode's reason). `later`: what other days are planned to carry."""
+    from . import fb_text_supply as supply
+    day, made, reason = slot.astimezone(post_schedule.tz()).date(), [*supply.told(db), *(later or [])], ""
+    for e in supply.rotation(db, day, made):
+        try:
+            sheet = supply.sheet_of(e.topic_id)
+            if not sheet.get("facts") or supply.kept_off(db, e, slot, made):
+                continue
+            choice, why = select(db, e.run, sheet, supply.used_ids(db, e, sheet, made, day))
+            if choice:
+                supply.mark_care(db, choice.sel)
+                return (choice, e.run, sheet, ""), ""
+            reason = reason or why
+        except Exception as error:   # noqa: BLE001 - one bad sheet or photo pool costs its topic
+            feed_faults.note(f"the facts or photos of {e.topic_id}", error)
+    return None, reason or "no episode has a spare fact with a photo of its subject"
+
+
+def offers(db: Any, now: datetime, end: datetime) -> list[tuple[datetime, Offer | None]]:
+    """[(slot, what its card is made from or None)] for each card slot from now to `end` whose day has no post yet."""
+    from . import fb_text_supply as supply
+    out: list[tuple[datetime, Offer | None]] = []
+    for slot in slots_between(now + post_schedule.LEAD, end, db):
+        day = slot.astimezone(post_schedule.tz()).date()
+        if ft.slot_open(db, slot, KIND) and not ft.day_drafted(db, day) and not ft.feed_day_taken(
+                db, day, at=slot, now=now):
+            begun = feed_budget.kept(db, feed_budget.what(KIND, slot))   # what an outage left half checked goes on
+            out.append((slot, begun[0] if begun else find(db, slot, [supply.virtual(o, s) for s, o in out if o])[0]))
+    return out
+
+
+def another(db: Any, slot: datetime, failed: Any, later: list[Any]) -> Offer | None:
+    """Another card for a slot whose draft did not pass its checks."""
+    return find(db, slot, later)[0]
+
+
+def make_other(db: Any, post: dict[str, Any]) -> dict[str, Any] | None:
+    """Another card for the day of `post` (Swap), or None when no other episode gives one."""
+    slot = post_schedule.booking_time(post["detail"].get("slot") or post.get("due_at"))
+    if slot is None:
         return None
-    run = db.get_run(run_id) or {}
-    if sheet is None:
-        from . import fact_sheet
-        sheet = fact_sheet.used_sheet(run.get("topic_id") or "") or {}   # its on-subject facts (L2)
-    detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": FORMAT.code, "run_id": run_id,
-                              "topic_id": run.get("topic_id") or "", "revision": 1,
-                              "made_at": datetime.now(UTC).isoformat()}
-    choice, why = select(db, run, sheet) if run and sheet.get("facts") else (None, "its run's fact sheet cannot "
-                                                                                   "be read")
-    post_id = db.add_scheduled_post(run_id, KIND, detail["slot"], [], status=ft.DRAFT if choice else ft.SKIPPED)
-    if choice is None:
-        db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason=why))
-        return ft.get(db, post_id, KIND)
+    begun = feed_budget.kept(db, feed_budget.what(KIND, slot, ft.stands_for(post)))
+    offer = begun[0] if begun else find(db, slot)[0]
+    return make_draft(db, slot, offer, replaces=ft.stands_for(post)) if offer else None
+
+
+def make_draft(db: Any, slot: datetime, offer: Offer, replaces: int | None = None) -> dict[str, Any] | None:
+    """Drafts the photo card of `slot` from what `find` gave it: the scheduled_posts row (status "draft" when drawn and
+    checked, "skipped" with its reason when the photo was not confirmed, the copy failed or the card could not be drawn
+    to its record), or None when the slot is closed (fb_text_post.slot_open). `replaces`: the card it is offered instead
+    of (Swap)."""
+    if replaces is None and not ft.slot_open(db, slot, KIND):
+        return None
+    choice, run, sheet, _ = offer
+    name = feed_budget.what(KIND, slot, replaces)
+    held = feed_budget.take(db, name, offer) or {}
+    detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": FORMAT.code, "run_id": run["run_id"],
+                              "topic_id": choice.sel.topic_id, "revision": 1, "made_at": datetime.now(UTC).isoformat(),
+                              "care": choice.sel.care, "sensitive": choice.sel.sensitive,
+                              **({"replaces": replaces} if replaces is not None else {})}
+    post_id = db.add_scheduled_post(run["run_id"], KIND, detail["slot"], [], status=ft.DRAFT)
     try:
-        checks = []
-        for photo in [choice.photo, *choice.others][:SUBJECT_LOOKS]:   # on a "no", the next photo, once
+        checks = list(held.get("looks") or [])
+        shown, seen = (checks[-1]["shows"], checks[-1]["why"]) if checks else (False, "")
+        for photo in [] if checks else [choice.photo, *choice.others][:SUBJECT_LOOKS]:   # on a "no", the next one, once
             shown, seen = confirm_subject(photo, choice.sel.lead)
             checks.append({"photo": Path(photo["path"]).name, "shows": shown, "why": seen})
             if shown or "says no" not in seen:
@@ -671,15 +730,17 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     detail["sources"] = sel.sources(sheet)
     detail["photo"] = choice.photo["path"]
     try:
-        overlay, text, trace, problems = write_copy(db, choice, sheet, run, f"fbphoto:{post_id}")
-    except Exception:
+        overlay, text, trace, problems, scores = write_copy(db, choice, sheet, run, f"fbphoto:{post_id}", held)
+    except Exception as e:
+        feed_budget.keep(db, name, offer, {**(getattr(e, "state", None) or {}), "looks": checks})
         # the writer or a checker could not run: the slot is not drafted, so the next planning pass tries it again
         with db._conn() as conn:
             conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = ?", (post_id, ft.DRAFT))
         raise
     if text is None or overlay is None:   # write_copy returns both or neither
         db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason="the writer's drafts failed the "
-                                                                                 "checks", problems=problems[:8]))
+                                                                                 "checks", problems=problems[:8],
+                                                                  reader=scores))
         return ft.get(db, post_id, KIND)
     path = card_path(run, post_id)
     subject = _subject(run)
@@ -701,6 +762,8 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
                                                                   reason=f"the card could not be drawn: {e}"[:400]))
         return ft.get(db, post_id, KIND)
     ratios = [e.get("contrast") for e in entry["elements"] if isinstance(e.get("contrast"), (int, float))]
+    body = ft.body_of(text)
+    detail.update(reader=scores, hook=overlay, words=ft.words(body))
     detail.update(overlay=overlay, text=text, trace=trace, checked=True, card=str(path), card_sha=file_sha(path),
                   credit=entry["recipe"]["credit"], credit_place=entry["recipe"]["credit_place"],
                   license=entry["recipe"]["license"],
@@ -802,6 +865,7 @@ def card(db: Any, post: dict[str, Any], note: str = "", photo: bool = False) -> 
             label = "AI label: none (a real photo)" if not (d.get("ai_label") or {}).get("on") else "AI label: on"
             lines.append(f"{ft.words(caption_body(d))} words ({FORMAT.min_words}-{FORMAT.max_words}) · bait "
                          f"check passed · fact checks passed · contrast {d.get('contrast_min')}:1 at least · {label}")
+            lines += ft.read_lines(d)
     check = d.get("subject_check") or {}
     if check.get("why"):   # round 6 (N1): what the vision look saw, for the human who approves the image
         lines.append(f"🔎 <b>Subject check</b> ({html.escape(str(check.get('photo') or ''))}): "
@@ -869,6 +933,10 @@ def publish_post(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -
         why = "the card changed since you approved it, so it was held and not posted"
         db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": why})
         return {"status": "failed", "error": why}
+    changed = ft.not_as_approved(post, content_sha(post))
+    if changed:
+        db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": changed})
+        return {"status": "failed", "error": changed}
     repeat = photo_repeat(db, post)   # round 6 (N4): another post showed its photo since it was drafted
     if repeat:
         why = f"held and not posted: {repeat}"

@@ -365,9 +365,9 @@ def _held(db):
      "evidence check unavailable: QuotaExhausted"),
 ], ids=["a run is being made", "every try used", "waiting for the next try"])
 def test_post_for_real_says_why_the_fact_re_check_waits(promoting, db, state, words):
-    """main.py _recheck_facts: its three reasons left promote_run (which catches a ValueError only) as a
-    RuntimeError, so "Yes, post it" said the general line. Only the words change: the same class under the same
-    name leaves promote_run as before, and nothing of the run, its bookings or its publications is touched."""
+    """main.py _recheck_facts: its three reasons are RuntimeErrors, which left promote_run once, so "Yes, post it" said
+    the general line. rc102: promote_run says them itself and never raises, and nothing of the run, its bookings, its
+    publications or its mark is touched. What a booking's own slot gets is still the error, with its class."""
     c = promoting
     if state is None:
         db.create_run("run_live", "02_topic")   # one of its own topic stops the post for good (db.made_again, rc93)
@@ -376,7 +376,9 @@ def test_post_for_real_says_why_the_fact_re_check_waits(promoting, db, state, wo
     else:
         db.set_setting(c.RECHECK_WAIT_PREFIX + "run_x", json.dumps(state))
     before = _held(db)
-    error = _raised(lambda: c.promote_run("run_x"))
+    assert c.promote_run("run_x") == f"🚀 Not posted: {words}" and _held(db) == before
+    assert not db.get_setting(main.PROMOTED_PREFIX + "run_x")
+    error = _raised(lambda: c._require_release(db.get_run("run_x")))
     assert str(error) == words and _shown(error)                # the tip: failure_words(error) == NOT_SAID
     assert type(error) is fe.RecheckUnavailable and type(error).__name__ == "RecheckUnavailable"
     assert isinstance(error, RuntimeError) and not isinstance(error, ValueError)

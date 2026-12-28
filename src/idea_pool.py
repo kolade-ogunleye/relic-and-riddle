@@ -353,7 +353,7 @@ def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None
                 ) -> tuple[IdeaVerdict, str, list[str]]:
     """(the verdict, what the search for newer research found, the models that answered). `news`: that search's text,
     when made."""
-    from . import free_llm, gemini, prompt_fence
+    from . import claude_first, free_llm, gemini, prompt_fence
     from .llm import research, structured_call, watch_answered
     from .topic_proposer import NotChecked, _billed
     model, free = second_model(), free_llm.enabled()
@@ -375,8 +375,9 @@ def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None
         prompt = prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
             prompt_fence.fence("idea", told, mark), prompt_fence.fence("facts_and_their_quotes", facts, mark),
             prompt_fence.fence("search_for_newer_research", news, mark))) + "\n\nJudge every fact by its id."
-        verdict = (free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium") if free
-                   else structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", models=[model]))
+        with claude_first.gemini():   # `model` checks, whoever is asked first elsewhere: Claude may have written it
+            verdict = (free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium") if free
+                       else structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", models=[model]))
         prompt_fence.check_reply(verdict, mark)
     return verdict, news, sorted(set(by))
 

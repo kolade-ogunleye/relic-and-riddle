@@ -111,7 +111,10 @@ def findings(today: date | None = None) -> list[dict[str, Any]]:
         out.append({"group": item, "item": item, "what": "expires", "when": None, "days": None, "stage": None,
                     "unknown": f"its expiration date is not on record (see {CHANGELOG})"})
     seen: set[str] = set()
+    from . import meta_token
     for name, label in TOKENS:
+        if name == "META_PAGE_ACCESS_TOKEN" and meta_token.old_idle():
+            continue   # nothing needs the old app's token any more: its end stops nothing (rc99)
         token = str(getattr(config, name, "") or "").strip()
         if not config.is_configured(token) or token in seen:
             continue
@@ -157,6 +160,8 @@ def notify_due(db, bot, *, today: date | None = None) -> list[str]:
     """Sends one Needs-you notice with every date newly due (14 days, then 3 days, or unknown) and returns the
     lines said. Never raises and never blocks anything: a failed delivery is retried at the next check."""
     try:
+        from . import meta_token
+        meta_token.keep_in(db)
         found = findings(today)
         due = [(sig, f) for f in found for sig in [_signature(f)] if sig]
         try:

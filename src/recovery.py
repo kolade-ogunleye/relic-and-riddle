@@ -20,6 +20,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from . import config
+
 log = logging.getLogger(__name__)
 
 SHORT_FOR_A_LINE = "short-for-a-line:"   # + topic id: a line no picture could be had for; more are looked for at night
@@ -178,7 +180,7 @@ def note(db: Any, run_id: str, now: datetime | None = None) -> dict[str, Any] | 
     run = db.get_run(run_id) or {}
     tid = str(run.get("topic_id") or "")
     if run.get("status") not in ("failed", "timed_out") or not tid or not run.get("error") or (
-            run.get("content_format") == "deep-dive"):
+            run.get("content_format") == config.LONG_RUN):
         return None
     before = record(db, tid)
     if before.get("run") == run_id and before.get("at") == run.get("updated_at"):
@@ -257,7 +259,7 @@ def sweep(db: Any, now: datetime | None = None) -> None:
     with db._conn() as conn:
         rows = [tuple(r) for r in conn.execute(
             "SELECT r.run_id, t.status, r.updated_at FROM runs r JOIN topics t ON t.last_run_id = r.run_id WHERE "
-            "r.status IN ('failed', 'timed_out') AND COALESCE(r.content_format, '') <> 'deep-dive' AND "
+            "r.status IN ('failed', 'timed_out') AND COALESCE(r.content_format, '') <> 'deep_dive' AND "
             "t.status IN ('failed', 'fact_starved', 'queued') AND r.updated_at >= ?",
             ((now - timedelta(days=OLD_DAYS)).isoformat(),))]
     for run_id, status, _ in rows:

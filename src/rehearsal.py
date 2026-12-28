@@ -77,6 +77,11 @@ def place(path: Path | str) -> Path:
     return Path(path) if side is None else side / Path(path).name
 
 
+def under_way() -> bool:
+    """Whether what runs here is a rehearsal: it ends before anything is sent."""
+    return _SIDE.get() is not None
+
+
 def _plain(text: str, limit: int = 500) -> str:
     from .control import clip_words
     said = html.unescape(re.sub(r"<[^>]+>", "", str(text)))
@@ -141,6 +146,15 @@ def _stand_in(coordinator: Any, folder: Path, may_draw: bool = True, drawn: bool
 
         def _may_post(self, run_id: str) -> bool:
             return True
+
+        def _need_second_check(self, run: dict[str, Any], posting: bool = True) -> None:
+            """A second fact check still missing (rc102) is made up by itself before the slot, so it is no problem of
+            the post: said, and the rest is looked at. One that said no is."""
+            from .second_check import WAITS, StillMissing
+            try:
+                super()._need_second_check(run, posting)
+            except StillMissing:
+                self.note = f"{WAITS}; it is asked for by itself"
 
         def _timed_upload(self, run: Any, upload: Callable[[], Any]) -> Any:
             return upload()
@@ -286,7 +300,7 @@ def _asked(twin: Any, post: dict[str, Any], at: datetime) -> Result:
     if twin.refused:
         return next((r for r in twin.refused if r.sure), twin.refused[0])
     if sent:
-        return Result(note=twin.note, redrawn=twin.redrawn)
+        return Result(note=twin.note, redrawn=twin.redrawn)   # its own words, or the missing second check
     if twin.said:
         return Result(twin.said[-1])
     return Result("it was not posted, and nothing said why", sure=False)

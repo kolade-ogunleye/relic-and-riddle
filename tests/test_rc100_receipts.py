@@ -233,6 +233,33 @@ def test_every_receipt_is_a_post_or_upkeep_by_name():
     assert not POSTS & set(UPKEEP_CHANNELS)
 
 
+# What each file writes about a post that is already out, and how many times it does
+UPKEEP_FILES = {"main.py": 5, "short_cover.py": 1}
+
+
+@pytest.mark.parametrize("path", [ROOT / "main.py", *sorted((ROOT / "src").glob("*.py"))], ids=lambda p: p.name)
+def test_no_file_writes_upkeep_as_a_publication(path):
+    """The Facebook captions and cover, the Short's cover: each through db.record_upkeep."""
+    from src import short_cover
+    names = {"COVER_CHANNEL": short_cover.COVER_CHANNEL}
+    calls = [node for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(node, ast.Call)
+             and getattr(node.func, "attr", "") in ("record_publication", "record_upkeep")]
+    wrong = [node.lineno for node in calls if node.func.attr == "record_publication" and any(
+        (arg.value if isinstance(arg, ast.Constant) else names.get(ast.unparse(arg).rpartition(".")[2]))
+        in UPKEEP_CHANNELS for arg in [*node.args, *(k.value for k in node.keywords)])]
+    assert wrong == [] and sum(n.func.attr == "record_upkeep" for n in calls) == UPKEEP_FILES.get(path.name, 0)
+
+
+def test_a_cover_youtube_has_not_taken_yet_is_upkeep_too_and_no_receipt_keeps_a_token(sensitive_db):
+    db, token = sensitive_db, "EAA" + "b7Zq" * 12
+    db.record_upkeep("0", "r0", "youtube:thumbnail", "pending", {"error": f"it said {token}"})
+    receipt = db.record_publication("0", "r0", "reel-retry", "unknown", {"error": f"it said {token}"})
+    db.settle_receipt(receipt, "failed", {"error": f"then {token}"})
+    rows = db.list_publications("r0")
+    assert [r["status"] for r in rows] == ["pending", "failed"]
+    assert not any("EAA" in r["response_payload_json"] for r in rows)
+
+
 def test_upkeep_is_written_only_with_a_channel_the_others_leave_out(sensitive_db):
     with pytest.raises(ValueError, match="UPKEEP_CHANNELS"):
         sensitive_db.record_upkeep("0", "r0", "youtube:cover", "published", {})

@@ -8,6 +8,7 @@ waiting carousel will actually take (one posts in a carousel slot: the one whose
 """
 import html
 import json
+import logging
 import re
 import time as clock
 from datetime import UTC, datetime, timedelta, timezone
@@ -18,6 +19,8 @@ from . import post_schedule
 from .control import (POST_ICON, POST_NAME, _episode_bookings, _post_links, _when, clip_words, is_paused)
 from .hold_advice import BOOKED, for_surface
 from .notifications import QUOTE_LIMIT
+
+log = logging.getLogger(__name__)
 
 STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "posted", "failed": "didn't post",
           "unknown": "not sure it posted: check the platform", "cancelled": "cancelled", "posting": "posting now",
@@ -84,13 +87,15 @@ def blocked_buttons(db, post: dict[str, Any]) -> list[list[dict[str, str]]]:
 
 
 def _short_thumbnail(pubs, shorts) -> str:
-    """Whether the posted Short has its thumbnail: set by the try after posting (until QF-83) or by the button since;
-    "frame" when none was ever asked for (QF-83: no request follows the upload; the Shorts feed takes a frame)."""
+    """Whether the posted Short has its cover: "set" (by the bot itself, the button, or the try after posting until
+    QF-83), else "not set", with what YouTube asks for when it said so."""
     tries = [x for x in pubs if x.get("channel") == "youtube:thumbnail"]
     if any(x.get("status") == "published" for x in tries):
         return "set"
+    if tries and max(tries, key=lambda x: x["id"]).get("status") == "pending":
+        return "not set yet, YouTube is still processing the video"
     if not tries and not any('"thumbnail"' in (x.get("response_payload_json") or "") for x in shorts):
-        return "frame"
+        return "not set"
     error = ""
     for x in shorts:  # the try made right after the Short posted
         try:
@@ -340,9 +345,10 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     carousel whose Reel is still to post (booked, late or held) cannot take a slot sooner than 48 h from now, so a
     slot whose posting window is open takes only a carousel whose Reel has posted (QF-73b: the slot loop posts the
     plan's pick). `may_post` is the daemon's own run filter (its
-    _may_post); the screens use the settings it keeps (_skipped). A day that holds a Facebook text post or photo
-    card (fb_text_post.feed_days) takes no carousel, one non-Reel Facebook feed post a day (cand14 review S5), unless
-    you chose Post anyway for it or the day's carousel goes to Instagram only (post_schedule.carousel_platforms);
+    _may_post); the screens use the settings it keeps (_skipped). A day on which a Facebook text post or photo
+    card went out takes no carousel (one still booked gives way), unless the two may share it
+    (fb_text_post.shares_the_day: midweek, 4 hours apart), you chose Post anyway for it, or the day's carousel goes
+    to Instagram only (post_schedule.carousel_platforms);
     `feed_rule=False` asks where they would go without that rule (the daemon's notice). A carousel at the operator's
     own time (src/own_time.py) is in the plan at that time and competes for no slot; no other takes a slot within
     post_schedule.APART of it.
@@ -383,14 +389,14 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     out["own"] = set(own)
     waiting = [p for p in waiting if p["id"] not in own]
     gone = _carousels_out(db, now)
-    from .fb_text_post import feed_days
-    feed = feed_days(db) if feed_rule else set()
+    from .fb_text_post import feed_moments, grid_kept_off
+    feed = feed_moments(db) if feed_rule else []
     taken = db.get_setting("carousel_posted_on")
 
     def instagram_only() -> None:
         """An own time on a day whose one Facebook picture or text post is another: Instagram alone."""
         for pid, at in own.items():
-            if at.date() in feed or (taken or "").startswith(at.date().isoformat()) or any(
+            if grid_kept_off(at, feed) or (taken or "").startswith(at.date().isoformat()) or any(
                     s.date() == at.date() and s < at for s in [*plan.values(), *gone]):
                 plan[pid] = post_schedule.InstagramSlot.combine(at.date(), at.timetz())
         for pid, at in plan.items():     # each slot keeps the platforms this plan gives it
@@ -419,8 +425,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
             continue   # beside one at your own time, or used: a carousel really went out near it, or while it was open
         slot = post_schedule.second_of_day(slot, taken, [*plan.values(), *gone])
         eligible = []
-        feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
-                    and "facebook" in post_schedule.carousel_platforms(slot, feed_on))
+        feed_day = "facebook" in post_schedule.carousel_platforms(slot, feed_on) and grid_kept_off(slot, feed)
         for p in waiting:
             if p["id"] in plan or not post_schedule.carousel_may_take(slot, reels[p["id"]][1]):
                 continue
@@ -905,11 +910,12 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 if not _short_link(shorts):   # its link is with the Reel's above; one posted without says so
                     lines.append("  YouTube Short: posted (no link was kept)")
                 thumb = _short_thumbnail(pubs, shorts)
-                # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
-                # that only the YouTube app can change (operator, 2026-10-28: "set" while the Shorts tab showed frames)
-                frame = "a frame of the video, changed only in the YouTube app: the Short, ✏️ Edit, Thumbnail"
+                # One image for search, the page and the Shorts tab since 3 Nov 2026 (src/short_cover.py)
                 if thumb != "set":
-                    lines.append("  YouTube thumbnail: " + (frame if thumb == "frame" else thumb))
+                    from . import short_cover
+                    lines.append(f"  YouTube thumbnail: {thumb}" + (
+                        "; the bot sets it by itself" if short_cover.pending(db, run_id) else
+                        "; you gave its link, so the button below sets it" if short_cover.yours(db, run_id) else ""))
                 if thumb != "set":
                     row.append({"text": "▶️ YouTube thumbnail", "callback_data": f"ytthumb:{key}"})
             if row:
@@ -1157,6 +1163,7 @@ def _reel_standing(db, run_id: str) -> tuple[list[str], list[str], int]:
         missing |= set(payload.get("missing_platforms") or [])
     if broke:
         unsure |= set(reel_targets()) - refused
+    posted |= set(on_record(db, run_id))     # Upload-Post's own record, where its answer had said "failed"
     unsure -= posted | named
     targets = set(reel_targets())
     return sorted((missing - posted - named - unsure) & targets), sorted(unsure & targets), retries
@@ -1233,7 +1240,8 @@ def open_retry_line(db, run_id: str) -> str:
     waiting = db.open_retry(run_id)
     if not waiting or not db.retry_unanswered(run_id):
         return ""
-    where = where_unsure(db, run_id)
+    where = " and ".join(PLATFORM_WORDS.get(p, p) for p in reel_unsure(db, run_id) or waiting["platforms"]) or (
+        "the platforms")
     return (f"⚠️ Retry {waiting['n']} of this Reel was sent and its answer is not known. Look at {where}, then say "
             "whether it posted.")
 
@@ -1287,6 +1295,7 @@ def action_binding(db, verb: str, ref: str) -> dict[str, Any] | None:
         run_id=run_id)]
     from . import config
     return {"verb": verb, "status": run.get("status"), "receipts": pubs, "bookings": posts,
+            "to": reel_failed_platforms(db, run_id)[0] if verb == "retryreel" else [],
             "choice": db.not_posted_choice(run_id) if hasattr(db, "not_posted_choice") else None,
             # what follows it and where it goes, as its question names them (review F4)
             "short": _short_follows(db, run_id), "followers": bool(config.POST_SCHEDULING), "targets": reel_targets(),
@@ -1346,7 +1355,8 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
     if post.get("kind") != "carousel" or "facebook" not in photo_failed_platforms(post.get("detail") or {}):
         return None
     from .fb_text_post import feed_post_on
-    today = (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date()
+    at = now or datetime.now(UTC)
+    today = at.astimezone(post_schedule.tz()).date()
     feed = post_schedule.feed_posts_on(db)
     reach = post_schedule.carousel_platforms(today, feed)
     if reach and "facebook" not in reach:
@@ -1355,7 +1365,7 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
                 + ("carousels go to Instagram only then. Retry the carousel on a Facebook carousel day." if left else
                    "the setting leaves none. To retry the carousel on Facebook, name a carousel day in it and "
                    "restart."))
-    held = feed_post_on(db, today)
+    held = feed_post_on(db, at)
     return (f"{held}, and the Facebook Page takes one non-Reel feed post a day. Retry the carousel on another day."
             if held else None)
 
@@ -1511,17 +1521,103 @@ def feed_also(db, slot: datetime) -> str:
     """One line naming the text posts and photo cards booked or posted on `slot`'s day (POST_TIMEZONE), for a carousel
     that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or "":
     also for a day whose carousel goes to Instagram only (it is no Facebook feed post)."""
-    from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of
+    from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of, post_label, shares_the_day
     if carousel_reach(db, slot=slot):
         return ""
     day = slot.astimezone(post_schedule.tz()).date()
     posts = [p for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day]
     if not posts:
         return ""
-    named = " and ".join(
-        f"the {lane_of(p['kind']).noun} of {db.run_label(p['run_id'])} at "
-        f"{_clock(post_schedule.booking_time(p['due_at']))}" for p in posts)
-    return f"That day also has {named}: {len(posts) + 1} Facebook feed posts that day."
+
+    def named(some: list[dict[str, Any]]) -> str:
+        return " and ".join(f"the {lane_of(p['kind']).noun} of {post_label(db, p)} at "
+                            f"{_clock(post_schedule.booking_time(p['due_at']))}" for p in some)
+    out = [p for p in posts if p["status"] == "pending" and not shares_the_day(
+        day, slot, post_schedule._parse(p["due_at"]))]   # not posted: it gives way (fb_text_post.slot_problem)
+    stay = [p for p in posts if p not in out]
+    said = [f"That day also has {named(stay)}: {len(stay) + 1} Facebook feed posts that day."] if stay else []
+    return " ".join(said + ([f"Its Facebook post takes the place of {named(out)}."] if out else []))
+
+
+LOOK_FIRST = "Upload-Post says it failed. Look at the Page and Instagram first: it has said so of posts that were up."
+HISTORY_SECONDS = 12     # what the look at Upload-Post's record may take before a Retry Reel's question is asked
+
+
+RECORDED = "reel-on-record:"   # setting per run: {platform: link or ""} that Upload-Post's own record shows as posted
+
+
+def on_record(db, run_id: str) -> dict[str, str]:
+    """The platforms Upload-Post's own record has shown to have this Reel (reel_record): never sent it again."""
+    try:
+        found = json.loads(db.get_setting(RECORDED + run_id) or "{}")
+    except (AttributeError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def reel_record(db, run_id: str) -> tuple[str, set[str]]:
+    """(what Upload-Post's own upload history says of this run's Reel, for the question before it is sent again: each
+    platform posted, with its link, or failed; those it is still being uploaded to). A post it shows is kept
+    (on_record): neither the question nor the retry itself then names that platform. ("", nothing) while no uploader is
+    set up. It never uploads."""
+    from .publisher import UploadPostPublisher
+    asker = UploadPostPublisher()
+    if not asker.configured():
+        return "", set()
+    rows = [p for p in db.list_publications(run_id) if p.get("channel") in ("upload-post", "reel-retry")]
+    ids, sent = [run_id], None
+    for row in sorted(rows, key=lambda p: p["id"]):
+        try:
+            said = json.loads(row.get("response_payload_json") or "{}")
+        except ValueError:
+            said = {}
+        sent = sent or post_schedule._parse(row.get("created_at"))
+        ids += [str(said["request_id"])] if said.get("request_id") else []
+        ids += [f"{run_id}-{said['retry']}"] if said.get("retry") else []
+    posted, going, failed = dict(on_record(db, run_id)), set(), set()
+    unread, until = False, clock.monotonic() + HISTORY_SECONDS
+    for rid in dict.fromkeys(ids):
+        answer = asker.upload_history(rid, sent, timeout=(4, 6)) if clock.monotonic() < until else None
+        unread = unread or answer is None
+        for part in ("history", "in_progress"):
+            for item in (answer or {}).get(part) or []:
+                platform = str(item.get("platform") or "").lower()
+                if platform not in ("facebook", "instagram") or str(item.get("request_id") or rid) != rid:
+                    continue
+                if part == "in_progress":
+                    going.add(platform)
+                elif item.get("success") is True:
+                    link = str(item.get("post_url") or "")
+                    posted[platform] = link if link.startswith("https://") else posted.get(platform, "")
+                else:
+                    failed.add(platform)
+    if posted != on_record(db, run_id):
+        db.set_setting(RECORDED + run_id, json.dumps(posted))
+    going -= set(posted)
+    said = {**dict.fromkeys(failed, "failed"), **dict.fromkeys(going, "still being uploaded"),
+            **{p: "posted" + (f", {link}" if link else ", no link given") for p, link in posted.items()}}
+    lines = [f"• {PLATFORM_WORDS.get(p, p)}: {words}" for p, words in sorted(said.items())]
+    if not lines:
+        return "Upload-Post's record " + ("could not be read now." if unread else "names no post of it."), going
+    return ("Upload-Post's record:\n" + "\n".join(lines)
+            + ("\nPart of it could not be read now." if unread else "")), going
+
+
+def _look_before_retry(db, run_id: str) -> tuple[str, str]:
+    """(Upload-Post's record for the Retry Reel question, why the retry is not offered now or "")."""
+    try:
+        said, going = reel_record(db, run_id)
+    except Exception as e:  # noqa: BLE001 - the look at the record never keeps the question from being asked
+        log.warning("Upload-Post's record of %s could not be looked up: %s", run_id, type(e).__name__)
+        return "Upload-Post's record could not be read now.", ""
+    left = reel_failed_platforms(db, run_id)[0]
+    if going & set(left):
+        names = " and ".join(PLATFORM_WORDS.get(p, p) for p in sorted(going & set(left)))
+        return said, f"Upload-Post is still uploading it to {names}. Look again in a few minutes."
+    if not left and (posted := on_record(db, run_id)):
+        names = " and ".join(PLATFORM_WORDS.get(p, p) for p in sorted(posted))
+        return said, f"Upload-Post's record shows it posted on {names}, so nothing is left to retry. Look there."
+    return said, ""
 
 
 RUN_VERBS = ("retryreel", "rebook", "npqueue")   # ASKED_ACTIONS addressed by run key; the rest by booking id
@@ -1538,19 +1634,27 @@ def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, st
     back = [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}" if run_id else "cposts:"}]
     label = html.escape(db.run_label(run_id)) if run_id else ""
     title, what, why = _ask_consequence(db, verb, ref)
+    record, yes = "", "✅ Yes, do it"
+    if verb == "retryreel" and run_id and not why:     # what the record shows as posted is not offered (below: what is)
+        said, why = _look_before_retry(db, run_id)
+        record = f"\n\n⚠️ {LOOK_FIRST}" + (f"\n{html.escape(said)}" if said else "")
+        if not why:
+            title, what, why = _ask_consequence(db, verb, ref)
+            left = [PLATFORM_WORDS.get(p, p) for p in reel_failed_platforms(db, run_id)[0]]
+            yes = f"✅ Yes, to {left[0]}" if len(left) == 1 else "✅ Yes, to both"
     icon = {"rebook": "📱", "carspace": "▶️"}.get(verb, "🔁")
     token = None if why else issue_consent(db, ACTION_CONSENT, f"{verb}:{ref}", action_binding(db, verb, ref))
     if not token:
         return (f"{icon} <b>{html.escape(title)}: not offered</b>\n{label}\n\n"
-                f"{html.escape(why or 'It cannot be read now, so nothing is offered.')}", [back])
+                f"{html.escape(why or 'It cannot be read now, so nothing is offered.')}{record}", [back])
     final = " You can cancel the bookings on Posting." if verb == "rebook" else " This can't be undone."
     text_post, cancels = "", []
     if verb == "npqueue" and run_id:   # cand14 review S6 (QF-151 C2): its text post and photo card stay booked
         from .fb_text_post import stays
         text_post, cancels = stays(db, run_id)
-    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}"
+    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}{record}"
             + (f"\n\n{html.escape(text_post)}" if text_post else ""),
-            [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], *[[c] for c in cancels], back])
+            [[{"text": yes, "callback_data": f"{verb}:{ref}:{token}"}], *[[c] for c in cancels], back])
 
 
 SHORT_CHECK = "🔎 Check YouTube Short"
@@ -2118,7 +2222,8 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}."
             + (f"\n\n{html.escape(text_post)}" if text_post else ""),
             [[{"text": "✅ Yes, cancel it", "callback_data": f"cancelpost:{post_id}"}], *[[c] for c in cancels],
-             [{"text": "✖ Keep it", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]])
+             [{"text": "✖ Keep it", "callback_data": (
+                 f"cpost:{db.run_key(post['run_id'])}" if db.get_run(post["run_id"]) else "v2.week:")}]])
 
 
 def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> list[tuple[datetime, str]]:
@@ -2141,10 +2246,12 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
             continue
         name = f"{KIND_ICON[kind]} {_first_upper(noun)} {_clock(at)}"
         if kind == ft.KIND:
-            fmt = ft.format_for(at)
-            name += f" · {fmt.code} “{fmt.name}”"
+            fmt = ft.format_for(at, db)
         made = ft._for_slot(db, at, kind)
-        taken = ft.feed_day_taken(db, day)
+        if kind == ft.KIND:   # what was written for the day, else what the day is for
+            fmt = ft.ALL_FORMATS.get((made or {}).get("detail", {}).get("format") or "", fmt)
+            name += f" · {fmt.code} “{fmt.name}”"
+        taken = ft.feed_day_taken(db, day, at=at)
         if made and made["status"] == ft.DRAFT:
             state = f"draft waiting for your review · {html.escape(db.run_label(made['run_id']))}"
         elif made and made["status"] == ft.SKIPPED:

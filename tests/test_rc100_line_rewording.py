@@ -151,6 +151,25 @@ def test_a_name_that_opens_the_sentence_and_a_hedge_are_kept(old, new, why):
     assert why in lw.problem(_payload(old), _payload(new), old, SHEET)[1]
 
 
+CLAUDE, GEMINI = "claude-opus-5-6", "gemini-3-pro"
+
+
+@pytest.mark.parametrize("wrote, said_again, checked, missing", [
+    (GEMINI, CLAUDE, CLAUDE, True),         # Claude's sentence, checked by Claude alone: nothing posts yet
+    (CLAUDE, GEMINI, CLAUDE, True),         # nor does the rest, which is Claude's
+    (GEMINI, CLAUDE, GEMINI, False), (GEMINI, GEMINI, CLAUDE, False)])
+def test_who_said_the_line_again_is_a_writer_too_and_another_checks_it(wrote, said_again, checked, missing):
+    """rc102: with Claude first, whoever wrote is never the only provider that checked, a new sentence included."""
+    from src import second_check
+    before = _payload(llm_models={"writer": [wrote], "order": "claude-first", "second_check": [GEMINI]})
+    after = _payload(NEW, llm_models={"writer": [said_again], "order": "claude-first"})
+    script = lw.with_sentence(before, after, OLD, NEW)
+    assert script["llm_models"]["writer"] == list(dict.fromkeys([wrote, said_again]))
+    assert "fact_review" not in script and said_again in script["models_note"]
+    script["fact_review"] = {"check": {"evidence": {"model": checked}}}        # as main._verify_final_copy signs it
+    assert second_check.needed(script) is missing
+
+
 def test_the_credits_and_the_share_line_of_the_pipeline_are_no_change():
     credit = "\U0001F4F7 Images via Wikimedia Commons and partner archives: A. Person (CC BY 4.0)"
     before = _payload(caption=f"Angkor.\n\nSend it to a friend.\n\n{credit}", caption_share="Send it to a friend.")

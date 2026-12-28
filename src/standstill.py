@@ -108,7 +108,7 @@ def _fault(db: Any, now: datetime, last: datetime | None) -> tuple[str, list[dic
     since = (last or now - timedelta(days=30)).astimezone(UTC).isoformat()
     with db._conn() as conn:
         rows = [r[0] for r in conn.execute(
-            "SELECT run_id FROM runs WHERE COALESCE(content_format, '') <> 'deep-dive' AND updated_at >= ? AND "
+            "SELECT run_id FROM runs WHERE COALESCE(content_format, '') <> 'deep_dive' AND updated_at >= ? AND "
             "status IN ('failed', 'timed_out') ORDER BY updated_at DESC, rowid DESC", (since,))]
     failed = [run for i in rows if (run := db.get_run(i))]
     latest = recovery._at(failed[0].get("updated_at")) if failed else None

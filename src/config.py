@@ -140,8 +140,15 @@ ANTHROPIC_API_KEY = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
 CLAUDE_MODEL = (os.getenv("CLAUDE_MODEL") or "claude-opus-5-5").strip()
 # Tried in order when CLAUDE_MODEL is overloaded/unavailable (same account credit).
 CLAUDE_FALLBACK_MODELS = [m.strip() for m in (os.getenv("CLAUDE_FALLBACK_MODELS") or "claude-sonnet-5-5").split(",") if m.strip()]
+# Who writes the scripts while Claude first is on (src/claude_first.py), in order, before Gemini: won the comparison of
+# 2026-12-28. CLAUDE_MODEL keeps every other task, and with Claude first off this is not read.
+CLAUDE_FIRST_WRITER = [m.strip() for m in (os.getenv("CLAUDE_FIRST_WRITER") or "claude-opus-5-6,claude-opus-5-5"
+                                           ).split(",") if m.strip()]
 # Optional monthly spend cap in USD (0 = no cap). When reached: use CLAUDE_BUDGET_MODEL, or stop if empty.
 CLAUDE_MONTHLY_BUDGET_USD = float(os.getenv("CLAUDE_MONTHLY_BUDGET_USD") or 0)
+# The day of the month the plan's API credit is renewed: what 🧠 Claude first suggests as its cycle's start (the
+# Console shows each grant with its end; read 2026-12-28: the 3rd). Only suggested: what is chosen in the bot counts.
+CLAUDE_CREDIT_DAY = min(31, max(1, int(os.getenv("CLAUDE_CREDIT_DAY") or 3)))
 
 
 def plate_form_setting() -> str:
@@ -207,6 +214,11 @@ VIDEO_FORMATS = [f for f in (x.strip().lower() for x in (os.getenv("VIDEO_FORMAT
                  if f in ("reel", "documentary")] or ["reel"]
 
 
+# A documentary's runs.content_format, as produce_deep_dive writes it. The format asked for on the command line is
+# spelled "deep-dive"; the two were taken for each other in eight places (rc102), so a run is compared with this only.
+LONG_RUN = "deep_dive"
+
+
 def documentary_enabled() -> bool:
     return "documentary" in VIDEO_FORMATS
 
@@ -267,7 +279,8 @@ MOTION_MAX_CLIPS = int(os.getenv("MOTION_MAX_CLIPS") or 1)  # the opening still;
 KLING_API_KEY = (os.getenv("KLING_API_KEY") or "").strip()
 # Script research, writing and fact checks: "free" = Gemini free tier on GEMINI_FREE_API_KEY (a key from a
 # Google project WITHOUT billing, so it can never be charged) with Wikipedia + cited pages as evidence;
-# "claude" = the paid Claude pipeline with web search. The free path never falls back to a paid key.
+# "claude" = the paid Claude pipeline with web search; "claude-first" = the free engine's evidence with Claude asked
+# before Gemini (src/claude_first.py; also switched on, off and capped in the bot, which wins over this).
 SCRIPT_ENGINE = (os.getenv("SCRIPT_ENGINE") or "free").strip().lower()
 GEMINI_FREE_API_KEY = (os.getenv("GEMINI_FREE_API_KEY") or "").strip()
 # A spare free key from another Google project. Google's API terms (developers.google.com/terms, 2d) say
@@ -425,14 +438,17 @@ UPLOAD_POST_USER = os.getenv("UPLOAD_POST_USER", "")
 UPLOAD_POST_BASE_URL = os.getenv("UPLOAD_POST_BASE_URL", "https://api.upload-post.com/api")
 UPLOAD_POST_FACEBOOK_PAGE_ID = os.getenv("UPLOAD_POST_FACEBOOK_PAGE_ID", "")
 
-# Publisher 2: Direct Instagram Graph API (Reels, resumable upload)
+# The one Meta token (a system user's): the channel's figures, the Facebook covers and captions. The Page's own token
+# comes from it (src/meta_token.py). It posts nothing by itself: META_DIRECT_FALLBACK does.
 META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
 META_IG_ACCOUNT_ID = os.getenv("META_IG_ACCOUNT_ID", "")
-# Publisher 3: Facebook Page Reels direct (fallback, Facebook only). Page token with
-# pages_show_list, pages_read_engagement, pages_manage_posts; defaults to META_ACCESS_TOKEN.
-# The same Page Upload-Post posts to, so its id is the default: only the Page token is ours to add (2026-10-27)
+# The same Page Upload-Post posts to, so its id is the default (2026-10-27). META_PAGE_ACCESS_TOKEN: an older app's Page
+# token, used only while the one token gives none for this Page.
 META_PAGE_ID = os.getenv("META_PAGE_ID", "") or UPLOAD_POST_FACEBOOK_PAGE_ID
 META_PAGE_ACCESS_TOKEN = os.getenv("META_PAGE_ACCESS_TOKEN", "")
+# Post a Reel straight to Instagram and Facebook with the one token when Upload-Post says it failed. Off: Upload-Post
+# has said "failed" of posts that were up, and a second post of the same Reel cannot be taken back (rc99).
+META_DIRECT_FALLBACK = os.getenv("META_DIRECT_FALLBACK", "false").lower() in ("true", "1", "yes")
 META_GRAPH_VERSION = os.getenv("META_GRAPH_VERSION", "v26.0")
 
 # Telegram HITL approval
@@ -641,19 +657,21 @@ FACEBOOK_CAROUSEL_DAYS, facebook_carousel_days_note = facebook_carousel_days(FAC
 CAROUSEL_GAP_HOURS = float(os.getenv("CAROUSEL_GAP_HOURS", "48"))
 CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 # Facebook text posts (QF-151, src/fb_text_post.py; decisions FB-TEXT-POSTS-SPEC and POSTING-STRATEGY 2026-12-05):
-# FB_TEXT_POSTS on drafts one text post per slot from the run whose Reel posts the day before, for your review (one
-# writer call and the two fact-check calls per draft). FB_TEXT_POST_DAYS names each slot's weekday and format (F1 "The
-# Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day on which the carousel goes to Facebook
-# (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) is not used: Facebook gets at most one non-Reel feed post a
-# day. FB_TEXT_POSTS and FB_PHOTO_CARDS (below) are only the starting values: they are switched in the bot, on The week,
-# and that choice wins (src/feed_switch.py, the one place that reads them). A post you already approved still
-# posts after a switch-off: ⏹ Cancel text post on its card withdraws it.
+# one text post or photo card a day. While they are on, the drafts of the next week are written on Sunday for review
+# (per draft one writer call, the two fact checks and a second reader; one rewrite each). FB_TEXT_POST_DAYS names each
+# weekday's format: F1 "The Detail", F2 "Myth vs evidence", F3 "A story with a turn", F4 "Your call", F5 "Today in
+# history", at FB_TEXT_POST_TIME (POST_TIMEZONE); two a week unless you choose Every day in the bot. From Tuesday to
+# Thursday the carousel's photo grid may go to Facebook the same day, 4 hours apart; on any other day on which it goes
+# to Facebook (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) no text post is written.
+# FB_TEXT_POSTS, FB_TEXT_POST_DAYS and FB_PHOTO_CARDS (below) are only starting values: they are chosen in the bot
+# (on or off; Two a week or Every day), and that choice wins (src/feed_switch.py, their one reader). A post you
+# already approved still posts after a switch-off: ⏹ Cancel text post on its card withdraws it.
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
 FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
 FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
 # QF-151 P1: FB_PHOTO_CARDS on drafts one Facebook photo fact card per FB_PHOTO_CARD_DAYS weekday (default Saturday
-# and Sunday) at the Reel's other time, from the run whose Reel posts the day before, for your review (one writer call,
-# the two fact-check calls and one card drawing per draft): a licensed real photo the vision review kept, one fact
+# and Sunday) at the Reel's other time, from a published episode, for your review (one writer call, the two fact-check
+# calls, a second reader and one card drawing per draft): a licensed real photo the vision review kept, one fact
 # drawn on it with the photo's credit, and its caption. A day that is also a Facebook carousel day or a text post day
 # is not used.
 FB_PHOTO_CARDS = os.getenv("FB_PHOTO_CARDS", "false").lower() in ("true", "1", "yes")

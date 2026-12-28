@@ -11,7 +11,8 @@ Facebook day. Production, 27 December 2026: four days a week a carousel left Fac
 - Only for a carousel that is out on Instagram and whose record says it was sent there alone (posting_view.SENT_TO). An
   AI label, a failed platform and a cancelled carousel leave no such record, so none of those is owed.
 - Its day (`Days`): a Facebook carousel day at a carousel slot, with no carousel planned, no other non-Reel Facebook
-  post and no other gallery that day, and sensitive topics as far apart as ever, from the Reels that are booked, held
+  post and no other gallery that day (from Tuesday to Thursday a text post or photo card may share it, four hours
+  apart: fb_text_post.shares_the_day), and sensitive topics as far apart as ever, from the Reels that are booked, held
   or promised by an approval whose Undo still runs: a gallery never costs a Reel its slot. It takes no day away: when a
   carousel or another Facebook post wants its day, all galleries are planned again together, the one owed longest first
   (`arrange`, before every posting pass). All of it is asked once more inside the claim (`not_now`).
@@ -180,7 +181,7 @@ class Days:
         day, (topic, sensitive) = _day(at), self._topic(run_id)
         if "facebook" not in post_schedule.carousel_platforms(day, self.feed) or day in [
                 d for run, d in [*self.carousels, *self.taken.items()] if run != run_id] or feed_day_taken(
-                self.db, day, exclude_id=self.own):
+                self.db, day, exclude_id=self.own, at=at, grid=True):
             return "no"
         if not sensitive:
             return ""
@@ -188,7 +189,7 @@ class Days:
             if abs((day - other).days) <= config.SENSITIVE_TOPIC_GAP_DAYS and self._topic(run)[1] and (
                     self._topic(run)[0] != topic):
                 return "no"
-        why = self.db.topic_problem(topic, at, run_id=run_id, spacing_only=True)
+        why = self.db.topic_problem(topic, at, run_id=run_id, spacing_only=True, daily=True)
         return UNCONFIRMED if why == UNCONFIRMED else "no" if why else ""
 
     def first(self, run_id: str, until: datetime) -> tuple[datetime | None, bool]:

@@ -174,6 +174,7 @@ class PostPlan:
     captions: dict[str, str] = field(default_factory=dict)
     photos: list[str] = field(default_factory=list)      # hero / cover / card photographs (paths)
     post_key: str = ""
+    fact_days: int | None = None                         # its facts may be told again after (None: the setting)
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -325,7 +326,8 @@ def check(db: Any, plan: PostPlan, now: datetime | None = None,
     conflicts: list[dict[str, Any]] = []
 
     if plan.kind in FACT_GATED_KINDS and plan.facts:
-        since = _since(_cfg("CONTENT_FACT_REUSE_DAYS", 0), now)
+        days = plan.fact_days if plan.fact_days is not None else _cfg("CONTENT_FACT_REUSE_DAYS", 0)
+        since = _since(days, now)
         for statement in dict.fromkeys(plan.facts):
             h = fact_hash(statement)
             hit = [r for r in _live_rows(db, "fact", since=since, topic_id=plan.topic_id, item_hash=h)

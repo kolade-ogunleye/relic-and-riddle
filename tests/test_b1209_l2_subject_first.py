@@ -703,10 +703,11 @@ def test_r3_the_facebook_posts_and_the_ledger_read_the_on_subject_sheet(monkeypa
     """Should-fix 1: the Facebook text post, its photo card and the content ledger state no left-out fact."""
     import inspect
 
-    from src import content_ledger, fb_photo_card, fb_text_post
-    for module in (fb_text_post, fb_photo_card, content_ledger):
+    from src import content_ledger, fb_photo_card, fb_text_post, fb_text_supply
+    for module in (fb_text_post, fb_text_supply, content_ledger, fb_photo_card):   # the posts' come from the supply
         source = inspect.getsource(module)
-        assert "fact_sheet.load(" not in source and "fact_sheet.used_sheet(" in source
+        assert "fact_sheet.load(" not in source
+        assert "sheet_of(" in source if module in (fb_text_post, fb_photo_card) else "fact_sheet.used_sheet(" in source
     monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: _sheet("odessa_catacombs"))
     assert [f["id"] for f in fact_sheet.used_sheet("odessa_catacombs")["facts"]] == [
         f"fact_{i}" for i in range(1, 8)]

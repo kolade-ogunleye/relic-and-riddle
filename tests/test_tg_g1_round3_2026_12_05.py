@@ -330,6 +330,7 @@ def _tokens(chat):
 @pytest.mark.parametrize("held", [True, False], ids=["held-run", "postable-run"])
 def test_f8_post_now_writes_a_confirmation_only_when_it_can_post(chat, monkeypatch, held):
     from src import publisher
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     for cls in (publisher.InstagramGraphPublisher, publisher.FacebookPageReelsPublisher):
         monkeypatch.setattr(cls, "configured", lambda self: True)   # accounts set up: Post now can be offered
     root, _ = _approved(chat)
@@ -502,6 +503,7 @@ def test_f2r_a_held_dry_run_is_not_offered_post_for_real_and_its_screen_has_a_wo
 
 def test_f2r_post_now_of_a_held_dry_run_names_only_what_is_on_its_screen(chat, monkeypatch):
     from src import publisher
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     for cls in (publisher.InstagramGraphPublisher, publisher.FacebookPageReelsPublisher):
         monkeypatch.setattr(cls, "configured", lambda self: True)
     _held_dry_run(chat)

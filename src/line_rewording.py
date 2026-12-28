@@ -183,8 +183,9 @@ def problem(before: Mapping[str, Any], after: Mapping[str, Any], sentence: str,
 
 def with_sentence(before: Mapping[str, Any], after: Mapping[str, Any], sentence: str, new: str) -> dict[str, Any]:
     """The old script with that one sentence, its trace and the script stage's audits from the revision; every other
-    field is the old one's own. It carries no fact review: that is made for this copy (main._verify_final_copy)."""
-    from .script_engine import caption_break_record
+    field is the old one's own. It carries no fact review: that is made for this copy (main._verify_final_copy), by a
+    provider that wrote neither the old script nor the sentence: both are its writers now."""
+    from .script_engine import caption_break_record, models_note
     out = copy.deepcopy(dict(before))
     out["narration_script"] = str(after["narration_script"])
     rows = _trace(after, new)
@@ -196,6 +197,15 @@ def with_sentence(before: Mapping[str, Any], after: Mapping[str, Any], sentence:
     out["caption_lint"] = {**caption_break_record(out["narration_script"], out.get("emphasis_words")),
                            "edit": (before.get("caption_lint") or {}).get("edit")}
     out.pop("fact_review", None)
+    was, now = before.get("llm_models") or {}, after.get("llm_models") or {}
+    if was or now:
+        out["llm_models"] = {**copy.deepcopy(was), **copy.deepcopy(now)}
+        for key in ("writer", "writer_named"):
+            if both := list(dict.fromkeys([*(was.get(key) or []), *(now.get(key) or [])])):
+                out["llm_models"][key] = both
+        out.pop("models_note", None)
+        if note := models_note(out["llm_models"]):
+            out["models_note"] = note
     return out
 
 

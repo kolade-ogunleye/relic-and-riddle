@@ -11,7 +11,11 @@ nothing. `on` is the one reader of all of it, asked at each use: a change holds 
 Switching on asks once more and starts drafts for your review: nothing posts without your approval. Switching off holds
 at once: no new draft is written; what you approved stays booked and is cancelled on its own card. A kind whose every
 day is a Facebook carousel day (or, for the photo cards, a text post day) is not switched on: it says which days are
-taken. The weekdays and formats stay in the settings (FB_TEXT_POST_DAYS, FB_PHOTO_CARD_DAYS).
+taken.
+
+How many text posts a week is chosen on the same screen (PLANS): two, or one every weekday with a photo card at the
+weekend. That choice is stored too and wins; FB_TEXT_POST_DAYS is the starting value (`text_days`, its one reader). The
+photo cards' days stay in the settings (FB_PHOTO_CARD_DAYS).
 """
 from __future__ import annotations
 
@@ -30,6 +34,34 @@ KINDS = (TEXT, PHOTO)
 NAMES = {TEXT: "Text posts", PHOTO: "Photo cards"}
 ICONS = {TEXT: "📝", PHOTO: "🏞"}
 _DAYS = dict(zip(config.WEEKDAYS, ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), strict=True))
+
+
+PLAN = STATE + "plan"
+TWO, EVERY = "two", "every"
+PLANS = {TWO: ["mon:f1", "fri:f2"], EVERY: ["mon:f1", "tue:f5", "wed:f3", "thu:f4", "fri:f2"]}
+PLAN_NAMES = {TWO: "Two a week", EVERY: "Every day"}
+
+
+def text_days(db: Any = None) -> list[str]:
+    """The text posts' weekdays with their formats ("mon:f1"): your plan, else the setting's."""
+    chosen = db.get_setting(PLAN) if db is not None else None
+    return PLANS.get(chosen or "", config.FB_TEXT_POST_DAYS)
+
+
+def plan(db: Any) -> str:
+    """The plan that holds now, TWO or EVERY, or "" when the setting names other days."""
+    days = [d.strip().lower() for d in text_days(db)]
+    return next((p for p, names in PLANS.items() if days == names), "")
+
+
+def choose_plan(db: Any, name: str) -> bool:
+    """Stores your plan and writes it to the activity log. False when it was already so."""
+    if name not in PLANS or db.get_setting(PLAN) == name:
+        return False
+    db.set_setting(PLAN, name)
+    db.record_audit_event("", username="", action="setting", payload=f"Facebook posts: {PLAN_NAMES[name].lower()}")
+    log.info("Facebook posts: %s.", PLAN_NAMES[name].lower())
+    return True
 
 
 def _chosen(db: Any, kind: str) -> bool | None:
@@ -52,7 +84,7 @@ def _lane(kind: str) -> Any:
 def free_days(db: Any, kind: str) -> list[str]:
     """The weekdays ("mon") this kind really posts on."""
     from . import fb_photo_card, fb_text_post
-    return list(fb_text_post.slot_days() if kind == TEXT else fb_photo_card.slot_days(db))
+    return list(fb_text_post.slot_days(db) if kind == TEXT else fb_photo_card.slot_days(db))
 
 
 def _days(names: list[str]) -> str:
@@ -60,15 +92,15 @@ def _days(names: list[str]) -> str:
     return " and ".join([", ".join(said[:-1]), said[-1]] if len(said) > 1 else said)
 
 
-def wanted_days(kind: str) -> list[str]:
-    raw = config.FB_TEXT_POST_DAYS if kind == TEXT else config.FB_PHOTO_CARD_DAYS
+def wanted_days(db: Any, kind: str) -> list[str]:
+    raw = text_days(db) if kind == TEXT else config.FB_PHOTO_CARD_DAYS
     return list(dict.fromkeys(d for item in raw if (d := item.strip()[:3]) in _DAYS))
 
 
 def taken_words(db: Any, kind: str) -> str:
     """Why some of its days are not used, or ""."""
     free = free_days(db, kind)
-    left = [d for d in wanted_days(kind) if d not in free]
+    left = [d for d in wanted_days(db, kind) if d not in free]
     # read from the settings themselves, as if this kind were on: whether they narrow the carousels' days while both
     # kinds are off is post_schedule's own matter, and must never stand in the way of turning one on
     named = config.FACEBOOK_CAROUSEL_DAYS
@@ -86,7 +118,7 @@ def no_day(db: Any, kind: str) -> str:
     """Why switching this kind on would do nothing, or ""."""
     if free_days(db, kind):
         return ""
-    if kind == TEXT and wanted_days(kind) and not taken_words(db, kind):
+    if kind == TEXT and wanted_days(db, kind) and not taken_words(db, kind):
         return "Its time or its formats in the settings cannot be read (FB_TEXT_POST_TIME, FB_TEXT_POST_DAYS)."
     why = taken_words(db, kind) or "The settings name no day for it."
     if "carousel" in why:
@@ -119,20 +151,21 @@ def _when(db: Any, kind: str) -> str:
     if not free:
         return "no free day"
     if kind == TEXT:
-        days, slot = fb_text_post.slot_days(), _next_slot()
+        days, slot = fb_text_post.slot_days(db), _next_slot(db)
         said = ", ".join(f"{_DAYS[d]} “{fb_text_post.FORMATS[days[d]].name}”" for d in config.WEEKDAYS if d in days)
         return f"{said}\nThe next one: {post_schedule.fmt(slot)}" if slot else said
     return f"{_days(free)}, at that day's other Reel time"
 
 
-def _next_slot() -> datetime | None:
+def _next_slot(db: Any = None) -> datetime | None:
     """The next text post slot, for its time: yours first, the audience's in brackets (post_schedule.fmt)."""
     from .fb_text_post import slots_between
     now = datetime.now(UTC)
-    return next(iter(slots_between(now, now + timedelta(days=8))), None)
+    return next(iter(slots_between(now, now + timedelta(days=8), db)), None)
 
 
-MEANS = {TEXT: "A short post in words from an episode's checked facts that no Reel or post has told yet.",
+MEANS = {TEXT: "A short post in words from an episode's checked facts that no Reel or post has told yet, or a "
+               "date in history.",
          PHOTO: "One real photo with one checked fact on it, and a caption."}
 
 
@@ -179,21 +212,34 @@ def screen(db: Any, kind: str = "", note: str = "") -> tuple[str, list[list[dict
             lines.append("Drafts come to you for review. Nothing posts without your approval.")
         rows.append([{"text": f"⏹ Turn {NAMES[k].lower()} off", "callback_data": f"v2.feedoff:{k}"} if is_on else
                      {"text": f"▶️ Turn {NAMES[k].lower()} on", "callback_data": f"v2.feedask:{k}"}])
+    if kind != PHOTO:
+        held = plan(db)
+        said = PLAN_NAMES[held].lower() if held else "as in the settings"
+        lines += ["", f"Text posts a week: <b>{said}</b>. Every day is one each weekday, with a photo card on Saturday "
+                      "and Sunday while those are on."]
+        rows.append([{"text": ("✅ " if held == p else "") + PLAN_NAMES[p], "callback_data": f"v2.feedplan:{p}"}
+                     for p in PLANS])
     if kind in KINDS:
         other = PHOTO if kind == TEXT else TEXT
         rows.append([next(b for b in slot_buttons(db) if b["callback_data"] == f"v2.feed:{other}")])
+    rows.append([{"text": "📝 Facebook week", "callback_data": "v2.week:"}])
     return "\n".join(lines), rows
 
 
 def _starts(db: Any) -> str:
     from .control import is_paused
-    return (("The bot is paused: drafts are written after you resume it, " if is_paused(db) else
-             "Drafts are written from the next half hour on, ") + "when a post's day is near.")
+    when = "after you resume the bot, which is paused" if is_paused(db) else "within half an hour"
+    return f"The drafts for the rest of this week are written {when}, and each Sunday those of the next week."
 
 
 def answer(db: Any, command: str, args: str) -> tuple[str, list[list[dict[str, str]]]]:
     """The screen, its question and its two switches (control.make_command_handler)."""
     kind = args.strip().lower()
+    if command == "v2.feedplan":
+        changed = choose_plan(db, kind)
+        return screen(db, TEXT, "" if kind not in PLANS else (
+            f"✅ {PLAN_NAMES[kind]}. It holds from the next drafts on; those already written stay." if changed else
+            "Already so. Nothing changed."))
     if kind not in KINDS or command == "v2.feed":
         return screen(db, kind)
     name = NAMES[kind].lower()

@@ -147,6 +147,9 @@ PAGE_ABOVE = 4000  # displayed UTF-16 units; Telegram's 4,096 counts the text af
 PAGE_ROOM = 3100   # displayed units a page holds under its "Page n of m" line
 
 
+LAST_PAGE = ("v2.weekask:",)   # a button that acts on all of a text stands on its last page only: read, then act
+
+
 def panel(db, text, buttons):
     if shown_len(text) <= PAGE_ABOVE:
         return text, buttons
@@ -164,5 +167,9 @@ def render(db, key, number):
     pages = value["pages"]
     from .control import pager
     from .telegram_bot import format_responsive_keyboard
+    rows = value.get("buttons") or []
+    if number < len(pages) - 1:
+        rows = [kept for row in rows if (kept := [b for b in row if not str(b.get("callback_data") or "").startswith(
+            LAST_PAGE)])]
     return (f"<b>Page {number+1} of {len(pages)}</b>\n\n" + pages[number],
-            pager(f"page:{key}:", number, len(pages)) + format_responsive_keyboard(value.get("buttons")))
+            pager(f"page:{key}:", number, len(pages)) + format_responsive_keyboard(rows))

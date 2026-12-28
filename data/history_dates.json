@@ -1,0 +1,3669 @@
+[
+ {
+  "month_day": "01-01",
+  "year": 1801,
+  "calendar": "gregorian",
+  "event": "On New Year's Day 1801 the astronomer Giuseppe Piazzi, working in Palermo, noted a faint point of light he took for a star: Ceres, the first asteroid ever found.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Piazzi first took the object for a fixed star and only later saw that it moved.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Giuseppe_Piazzi",
+     "https://mathshistory.st-andrews.ac.uk/Biographies/Piazzi/",
+     "https://www.space.com/31840-ceres-still-stuns-215-years-later.html"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "He played safe and announced it as a comet, while telling a colleague he suspected something better.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Giuseppe_Piazzi",
+     "https://www.encyclopedia.com/people/science-and-technology/astronomy-biographies/giuseppe-piazzi",
+     "https://www.space.com/31840-ceres-still-stuns-215-years-later.html"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Astronomers then lost it, and the young mathematician Carl Friedrich Gauss worked out a new method that let them find it again.",
+    "sources": [
+     "https://mathshistory.st-andrews.ac.uk/HistTopics/Missing_Planet/",
+     "https://www.encyclopedia.com/people/science-and-technology/astronomy-biographies/giuseppe-piazzi",
+     "https://www.space.com/31840-ceres-still-stuns-215-years-later.html"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "An organised search for a missing planet was being set up, and Piazzi found Ceres before his invitation arrived.",
+    "sources": [
+     "https://mathshistory.st-andrews.ac.uk/HistTopics/Missing_Planet/",
+     "https://www.skyatnightmagazine.com/space-science/asteroid-vesta-discovery-celestial-police/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.encyclopedia.com/people/science-and-technology/astronomy-biographies/giuseppe-piazzi",
+   "https://mathshistory.st-andrews.ac.uk/Biographies/Piazzi/",
+   "https://www.space.com/31840-ceres-still-stuns-215-years-later.html",
+   "https://en.wikipedia.org/wiki/Giuseppe_Piazzi"
+  ],
+  "conflict": "",
+  "wording": [
+   "Do not say that he saw it move that night: he saw that on later nights."
+  ],
+  "subject": "Ceres",
+  "fit": "other",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "University of St Andrews",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "01-07",
+  "year": 1610,
+  "calendar": "gregorian",
+  "event": "On January 7, 1610, Galileo pointed his homemade telescope at Jupiter and saw three small points of light beside it that turned out to be moons.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "At first he believed the three points were ordinary distant stars.",
+    "sources": [
+     "https://www.nasa.gov/history/410-years-ago-galileo-discovers-jupiters-moons",
+     "https://www.astronomy.com/today-in-the-history-of-astronomy/jan-7-1610-galileo-sees-four-moons-of-jupiter"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "His telescope was homemade and magnified about 20 times.",
+    "sources": [
+     "https://www.nasa.gov/history/410-years-ago-galileo-discovers-jupiters-moons",
+     "https://www.astronomy.com/today-in-the-history-of-astronomy/jan-7-1610-galileo-sees-four-moons-of-jupiter",
+     "https://en.wikipedia.org/wiki/Galilean_moons"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "He proposed naming the moons after his patrons, the Medici family.",
+    "sources": [
+     "https://www.nasa.gov/history/410-years-ago-galileo-discovers-jupiters-moons",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/galileo-galilei-2/",
+     "https://www.astronomy.com/today-in-the-history-of-astronomy/jan-7-1610-galileo-sees-four-moons-of-jupiter"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.nasa.gov/history/410-years-ago-galileo-discovers-jupiters-moons",
+   "https://www.lindahall.org/about/news/scientist-of-the-day/galileo-galilei-2/",
+   "https://www.astronomy.com/today-in-the-history-of-astronomy/jan-7-1610-galileo-sees-four-moons-of-jupiter"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Galileo",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "NASA",
+   "Astronomy Magazine"
+  ]
+ },
+ {
+  "month_day": "01-07",
+  "year": 1785,
+  "calendar": "gregorian",
+  "event": "A hydrogen balloon carried Jean-Pierre Blanchard and John Jeffries over the English Channel on January 7, 1785, the first crossing by air.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The balloon kept sinking, so the two men threw almost everything overboard, including most of their clothes.",
+    "sources": [
+     "https://www.smithsonianmag.com/smart-news/on-this-day-in-1785-two-men-braved-death-when-they-flew-across-the-english-channel-in-a-balloon-180985724/",
+     "https://www.thisdayinaviation.com/7-january-1785/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "They had carried silk-covered oars, hoping to row through the air; those went over the side too.",
+    "sources": [
+     "https://www.smithsonianmag.com/smart-news/on-this-day-in-1785-two-men-braved-death-when-they-flew-across-the-english-channel-in-a-balloon-180985724/",
+     "https://www.harvardmagazine.com/2021/04/treasure-clothes-overboard"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Near the end Jeffries even dropped bladders of urine to lose weight, by his own account.",
+    "sources": [
+     "https://www.harvardmagazine.com/2021/04/treasure-clothes-overboard",
+     "https://www.smithsonianmag.com/smart-news/on-this-day-in-1785-two-men-braved-death-when-they-flew-across-the-english-channel-in-a-balloon-180985724/"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "They came down safely in France, at Guines near Calais.",
+    "sources": [
+     "https://www.thisdayinaviation.com/7-january-1785/",
+     "https://www.smithsonianmag.com/smart-news/on-this-day-in-1785-two-men-braved-death-when-they-flew-across-the-english-channel-in-a-balloon-180985724/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.smithsonianmag.com/smart-news/on-this-day-in-1785-two-men-braved-death-when-they-flew-across-the-english-channel-in-a-balloon-180985724/",
+   "https://www.thisdayinaviation.com/7-january-1785/",
+   "https://www.harvardmagazine.com/2021/04/treasure-clothes-overboard"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Channel balloon crossing",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "Harvard Magazine"
+  ]
+ },
+ {
+  "month_day": "01-08",
+  "year": 1963,
+  "calendar": "gregorian",
+  "event": "On January 8, 1963, the National Gallery of Art showed Washington a guest from the Louvre: the Mona Lisa.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The unveiling was an evening event for invited guests; the public was let in the next day.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-8/mona-lisa-exhibited-in-washington",
+     "https://en.wikipedia.org/wiki/Mona_Lisa_exhibition,_United_States",
+     "https://www.tate.org.uk/tate-etc/issue-6-spring-2006/jackie-jfk-and-art-diplomacy"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "About half a million people came to see the painting in Washington in roughly three weeks.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-8/mona-lisa-exhibited-in-washington",
+     "https://www.life.com/arts-entertainment/the-mona-lisas-one-and-only-visit-to-america/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "It then went to the Metropolitan Museum in New York, where about another million people saw it.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-8/mona-lisa-exhibited-in-washington",
+     "https://en.wikipedia.org/wiki/Mona_Lisa_exhibition,_United_States"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.history.com/this-day-in-history/january-8/mona-lisa-exhibited-in-washington",
+   "https://www.tate.org.uk/tate-etc/issue-6-spring-2006/jackie-jfk-and-art-diplomacy",
+   "https://www.life.com/arts-entertainment/the-mona-lisas-one-and-only-visit-to-america/"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Mona Lisa",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Tate"
+  ]
+ },
+ {
+  "month_day": "01-10",
+  "year": 1863,
+  "calendar": "gregorian",
+  "event": "On January 10, 1863, the Metropolitan Railway in London opened to the public: the first underground passenger railway in the world.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The trains ran underground behind steam locomotives, with wooden carriages lit by gas.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Metropolitan_Railway",
+     "https://sg.news.yahoo.com/london-underground-turns-150-005423044.html"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "More than 30,000 people rode it on the first day.",
+    "sources": [
+     "https://ebsco.com/research-starters/history/first-underground-railroad-opens-london",
+     "https://en.wikipedia.org/wiki/Metropolitan_Railway"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Shareholders and invited guests had their own ride first, followed by a banquet.",
+    "sources": [
+     "https://londonist.com/london/history/a-brief-history-of-the-metropolitan-line",
+     "https://ebsco.com/research-starters/history/first-underground-railroad-opens-london",
+     "https://en.wikipedia.org/wiki/Metropolitan_Railway"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://en.wikipedia.org/wiki/Metropolitan_Railway",
+   "https://ebsco.com/research-starters/history/first-underground-railroad-opens-london",
+   "https://londonist.com/london/history/a-brief-history-of-the-metropolitan-line"
+  ],
+  "conflict": "First-day passengers: over 30,000 (EBSCO) or 38,000 (Wikipedia); the text says \"more than 30,000\".",
+  "wording": [
+   "The number of passengers is \"more than 30,000\"."
+  ],
+  "subject": "Metropolitan Underground",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "EBSCO",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "01-14",
+  "year": 1506,
+  "calendar": "julian",
+  "gregorian_equivalent": "01-24",
+  "event": "On January 14, 1506, by the usual account, men digging in a Roman vineyard broke into a buried chamber and found the ancient marble group of Laocoon and his sons.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Pope Julius II sent experts to look, and Michelangelo was one of those present.",
+    "sources": [
+     "https://understandingrome.substack.com/p/the-discovery-of-the-laocoon-group",
+     "https://www.nationalgeographic.com/history/history-magazine/article/laocoon-and-his-sons-michelangelo",
+     "https://greekreporter.com/2026/12/25/laocoon-sons-ancient-greek-sculpture/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The architect Giuliano da Sangallo recognised it at once from a description written by Pliny about 1,400 years earlier.",
+    "sources": [
+     "https://www.nationalgeographic.com/history/history-magazine/article/laocoon-and-his-sons-michelangelo",
+     "https://understandingrome.substack.com/p/the-discovery-of-the-laocoon-group"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The main figure was found without his right arm.",
+    "sources": [
+     "https://www.nationalgeographic.com/history/history-magazine/article/laocoon-and-his-sons-michelangelo",
+     "https://en.wikipedia.org/wiki/Laoco%C3%B6n_and_His_Sons"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Sangallo's young son was there and described the scene in a letter about sixty years later.",
+    "sources": [
+     "https://understandingrome.substack.com/p/the-discovery-of-the-laocoon-group",
+     "https://en.wikipedia.org/wiki/Francesco_da_Sangallo"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.nationalgeographic.com/history/history-magazine/article/laocoon-and-his-sons-michelangelo",
+   "https://understandingrome.substack.com/p/the-discovery-of-the-laocoon-group",
+   "https://www.digitalsculpture.org/laocoon/chronology/index.html"
+  ],
+  "conflict": "The day is the date in the Julian calendar then used in Rome (January 24 in today's calendar); it has not been moved. Wikipedia's main Laocoon article was reported in search as saying February 1506.",
+  "wording": [
+   "The day is \"by the usual account\"."
+  ],
+  "subject": "Laocoon",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "must_say": [
+   "by the usual account"
+  ],
+  "source_names": [
+   "National Geographic",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "01-15",
+  "year": 1759,
+  "calendar": "gregorian",
+  "event": "On January 15, 1759, the British Museum opened its doors to the public in a converted mansion in London.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It is often called the first truly public national museum in the world.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/hans-sloane-and-the-british-museum/",
+     "https://www.historyhit.com/1759-opening-british-museum/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "It grew out of the private collection of one man, the doctor Sir Hans Sloane.",
+    "sources": [
+     "https://www.historyhit.com/1759-opening-british-museum/",
+     "https://goodhumour.laurencesternetrust.org.uk/exhibition/year-1759/opening-of-the-british-museum/",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/hans-sloane-and-the-british-museum/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Early visitors had to give their names to the porter and wait to be approved for a ticket; one later guide lists fifteen people per time slot.",
+    "sources": [
+     "https://goodhumour.laurencesternetrust.org.uk/exhibition/year-1759/opening-of-the-british-museum/",
+     "https://www.regencyhistory.net/blog/british-museum-regency-history-guide"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.lindahall.org/about/news/scientist-of-the-day/hans-sloane-and-the-british-museum/",
+   "https://www.historyhit.com/1759-opening-british-museum/",
+   "https://www.regencyhistory.net/blog/british-museum-regency-history-guide"
+  ],
+  "conflict": "",
+  "wording": [
+   "Say \"often called\", never as a bare fact."
+  ],
+  "subject": "British Museum opening",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Linda Hall Library",
+   "Laurence Sterne Trust"
+  ]
+ },
+ {
+  "month_day": "01-15",
+  "year": 1919,
+  "calendar": "gregorian",
+  "event": "On January 15, 1919, a giant storage tank burst in Boston's North End and sent a wave of molasses through the streets.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The wave was perhaps 25 feet high at its peak (accounts start at 15 feet) and moved at about 35 miles per hour.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Great_Molasses_Flood",
+     "https://www.nbcnews.com/news/us-news/great-boston-molasses-flood-1919-killed-21-after-2-million-n958326",
+     "https://www.history.com/articles/the-great-molasses-flood-of-1919"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Twenty-one people died and about 150 were injured.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Great_Molasses_Flood",
+     "https://www.nbcnews.com/news/us-news/great-boston-molasses-flood-1919-killed-21-after-2-million-n958326"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The harbor stayed brown for months.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Great_Molasses_Flood",
+     "https://www.boston.com/news/history/2019/01/14/great-molasses-flood-cleanup-aftermath/"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "On hot days, people said for decades, you could still smell the molasses.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Great_Molasses_Flood",
+     "https://www.npr.org/2019/01/15/685154620/a-deadly-tsunami-of-molasses-in-bostons-north-end"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "accident with 21 deaths: respectful tone, no jokes about the victims"
+  ],
+  "sources": [
+   "https://www.history.com/articles/the-great-molasses-flood-of-1919",
+   "https://en.wikipedia.org/wiki/Great_Molasses_Flood"
+  ],
+  "conflict": "",
+  "wording": [
+   "The height of the wave is an estimate: \"perhaps 25 feet\".",
+   "The smell of molasses is what people said, not a fact."
+  ],
+  "subject": "Boston molasses",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "History Channel"
+  ]
+ },
+ {
+  "month_day": "01-18",
+  "year": 1778,
+  "calendar": "gregorian",
+  "event": "On January 18, 1778, James Cook's ships sighted Oahu, the first recorded European sighting of the Hawaiian Islands.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "They landed two days later, at Waimea on Kauai.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-18/cook-discovers-hawaii",
+     "https://www.nps.gov/places/cook-landing-site.htm"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Cook called the group the Sandwich Islands after one of his patrons, the Earl of Sandwich.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-18/cook-discovers-hawaii",
+     "https://www.captaincooksociety.com/cooks-voyages/third-pacific-voyage/january-march-1778"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Islanders traded pigs and potatoes for nails and small pieces of iron.",
+    "sources": [
+     "https://www.captaincooksociety.com/cooks-voyages/third-pacific-voyage/january-march-1778",
+     "https://sacred-texts.com/pac/hhl/hhl15.htm",
+     "https://imagesofoldhawaii.com/fifteen-days-in-the-islands/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "colonial contact: Hawaiians had lived there for centuries; do not write \"discovered\" without that",
+   "an islander was killed by the crew just before the first landing"
+  ],
+  "sources": [
+   "https://www.history.com/this-day-in-history/january-18/cook-discovers-hawaii",
+   "https://www.nps.gov/places/cook-landing-site.htm",
+   "https://www.captaincooksociety.com/cooks-voyages/third-pacific-voyage/january-march-1778"
+  ],
+  "conflict": "",
+  "wording": [
+   "Never write \"discovered\": Hawaiians had lived there for centuries."
+  ],
+  "subject": "Cook Hawaii",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Captain Cook Society"
+  ]
+ },
+ {
+  "month_day": "01-23",
+  "year": 1960,
+  "calendar": "gregorian",
+  "event": "On January 23, 1960, Jacques Piccard and Don Walsh reached the bottom of the Challenger Deep, the deepest known place in the ocean, in the Trieste.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "On the way down a window cracked with a loud bang; they carried on.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Trieste_(bathyscaphe)",
+     "https://www.scientificamerican.com/article/diving-deeper-than-any-human-ever-dove/",
+     "https://spectrum.ieee.org/don-walsh-describes-the-trip-to-the-bottom-of-the-mariana-trench"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The descent took almost five hours, and they stayed on the bottom for only about twenty minutes.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Trieste_(bathyscaphe)",
+     "https://spectrum.ieee.org/don-walsh-describes-the-trip-to-the-bottom-of-the-mariana-trench",
+     "https://www.scientificamerican.com/article/diving-deeper-than-any-human-ever-dove/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Landing stirred up so much mud that they saw almost nothing and brought back no photographs from the bottom.",
+    "sources": [
+     "https://spectrum.ieee.org/don-walsh-describes-the-trip-to-the-bottom-of-the-mariana-trench",
+     "https://www.scientificamerican.com/article/diving-deeper-than-any-human-ever-dove/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://spectrum.ieee.org/don-walsh-describes-the-trip-to-the-bottom-of-the-mariana-trench",
+   "https://www.scientificamerican.com/article/diving-deeper-than-any-human-ever-dove/",
+   "https://en.wikipedia.org/wiki/Trieste_(bathyscaphe)"
+  ],
+  "conflict": "",
+  "wording": [
+   "Never say they saw nothing: say \"almost nothing\"."
+  ],
+  "subject": "Challenger Deep",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "IEEE Spectrum",
+   "Scientific American"
+  ]
+ },
+ {
+  "month_day": "01-24",
+  "year": 1848,
+  "calendar": "gregorian",
+  "event": "On January 24, 1848, the carpenter James Marshall spotted gold in the channel below a sawmill he was building at Coloma, California.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "He was building a sawmill, not looking for gold; the metal lay in the mill's tailrace.",
+    "sources": [
+     "https://www.conservation.ca.gov/cgs/pages/program-minerals/golddiscovery.aspx",
+     "https://www.smithsonianmag.com/smart-news/the-discovery-of-gold-on-this-date-in-1848-at-sutters-creek-kicked-off-the-california-gold-rush-and-transformed-america-180985858/",
+     "https://www.history.com/this-day-in-history/january-24/gold-discovered-at-sutters-creek"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Marshall was not the first: gold had turned up near Los Angeles in 1842.",
+    "sources": [
+     "https://www.conservation.ca.gov/cgs/pages/program-minerals/golddiscovery.aspx",
+     "https://historynet.com/james-marshall-californias-gold-discoverer/",
+     "https://www.parks.ca.gov/?page_id=622",
+     "https://en.wikipedia.org/wiki/California_gold_rush"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The man who set off the gold rush ended his life poor, in a small cabin.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/James_W._Marshall",
+     "https://ebsco.com/research-starters/history/sutters-mill",
+     "https://legendsofamerica.com/ca-jamesmarshall"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "the gold rush brought the mass killing of Native Californians"
+  ],
+  "sources": [
+   "https://www.conservation.ca.gov/cgs/pages/program-minerals/golddiscovery.aspx",
+   "https://www.smithsonianmag.com/smart-news/the-discovery-of-gold-on-this-date-in-1848-at-sutters-creek-kicked-off-the-california-gold-rush-and-transformed-america-180985858/",
+   "https://www.history.com/this-day-in-history/january-24/gold-discovered-at-sutters-creek"
+  ],
+  "conflict": "Wikipedia notes that some older sources give other days; a co-worker's diary supports January 24.",
+  "wording": [
+   "Do not tell it as a cheerful story only: the gold rush brought the killing of Native Californians."
+  ],
+  "subject": "California gold",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "California Department of Conservation",
+   "Legends of America"
+  ]
+ },
+ {
+  "month_day": "01-24",
+  "year": 1972,
+  "calendar": "gregorian",
+  "event": "On January 24, 1972, hunters on Guam found Shoichi Yokoi, a Japanese sergeant who had been hiding in the jungle since World War II.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "He was found almost 28 years after American forces had retaken the island.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Shoichi_Yokoi",
+     "https://www.smithsonianmag.com/history/the-japanese-wwii-soldier-who-refused-to-surrender-for-27-years-180979431/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Before the army he had been a tailor's apprentice.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Shoichi_Yokoi",
+     "https://www.guampedia.com/wwii-sgt-shoichi-yokoi-last-straggler-on-guam/",
+     "https://www.smithsonianmag.com/history/the-japanese-wwii-soldier-who-refused-to-surrender-for-27-years-180979431/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Two local men checking their fish traps came across him by a river in the evening.",
+    "sources": [
+     "https://www.guampedia.com/wwii-sgt-shoichi-yokoi-last-straggler-on-guam/",
+     "https://en.wikipedia.org/wiki/Shoichi_Yokoi"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "He had been trained to believe that capture was worse than death.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-24/japanese-soldier-found-hiding-on-guam",
+     "https://www.smithsonianmag.com/history/the-japanese-wwii-soldier-who-refused-to-surrender-for-27-years-180979431/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "World War II: neutral tone, no heroising"
+  ],
+  "sources": [
+   "https://en.wikipedia.org/wiki/Shoichi_Yokoi",
+   "https://www.guampedia.com/wwii-sgt-shoichi-yokoi-last-straggler-on-guam/",
+   "https://www.smithsonianmag.com/history/the-japanese-wwii-soldier-who-refused-to-surrender-for-27-years-180979431/"
+  ],
+  "conflict": "",
+  "wording": [
+   "Never call him the last soldier to be found: another came out in 1974."
+  ],
+  "subject": "Yokoi Guam",
+  "fit": "other",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "Guampedia"
+  ]
+ },
+ {
+  "month_day": "01-26",
+  "year": 1700,
+  "calendar": "gregorian",
+  "event": "On the evening of January 26, 1700, a huge earthquake struck the Pacific Northwest coast; the exact date was worked out almost 300 years later.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The date comes from Japan, where a tsunami arrived without any earthquake being felt.",
+    "sources": [
+     "https://opb.org/news/series/unprepared/jan-26-1700-how-scientists-know-when-the-last-big-earthquake-happened-here/",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/kenji-satake-and-brian-atwater/",
+     "https://en.wikipedia.org/wiki/1700_Cascadia_earthquake"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The break ran for about 600 miles and the quake is put at around magnitude 9.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/1700_Cascadia_earthquake",
+     "https://opb.org/news/series/unprepared/jan-26-1700-how-scientists-know-when-the-last-big-earthquake-happened-here/",
+     "https://pnsn.org/outreach/earthquakesources/csz"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Native American oral history in the region told of great floods from the sea.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/kenji-satake-and-brian-atwater/",
+     "https://opb.org/news/series/unprepared/jan-26-1700-how-scientists-know-when-the-last-big-earthquake-happened-here/",
+     "https://en.wikipedia.org/wiki/1700_Cascadia_earthquake"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "natural disaster; people died, number unknown"
+  ],
+  "sources": [
+   "https://opb.org/news/series/unprepared/jan-26-1700-how-scientists-know-when-the-last-big-earthquake-happened-here/",
+   "https://www.lindahall.org/about/news/scientist-of-the-day/kenji-satake-and-brian-atwater/",
+   "https://pnsn.org/outreach/earthquakesources/csz",
+   "https://en.wikipedia.org/wiki/1700_Cascadia_earthquake"
+  ],
+  "conflict": "",
+  "wording": [
+   "The size is an estimate: \"around magnitude 9\"."
+  ],
+  "subject": "Cascadia earthquake",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Oregon Public Broadcasting",
+   "Linda Hall Library"
+  ]
+ },
+ {
+  "month_day": "01-28",
+  "year": 1393,
+  "calendar": "julian",
+  "gregorian_equivalent": "02-05",
+  "event": "On January 28, 1393, a costume dance at the French court turned into a fire that nearly killed King Charles VI.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The king and five nobles danced as hairy wild men in costumes soaked in a flammable coating.",
+    "sources": [
+     "https://www.medievalists.net/2023/06/bal-des-ardents/",
+     "https://en.wikipedia.org/wiki/Bal_des_Ardents"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Torches had been banned near the dancers, but the king's own brother came in with one.",
+    "sources": [
+     "https://www.medievalists.net/2023/06/bal-des-ardents/",
+     "https://en.wikipedia.org/wiki/Bal_des_Ardents",
+     "https://www.newworldencyclopedia.org/entry/Charles_VI_of_France"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The Duchess of Berry saved the king by covering him with her skirts.",
+    "sources": [
+     "https://www.newworldencyclopedia.org/entry/Charles_VI_of_France",
+     "https://en.wikipedia.org/wiki/Bal_des_Ardents"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "One dancer survived by jumping into a big vat; four men died.",
+    "sources": [
+     "https://www.medievalists.net/2023/06/bal-des-ardents/",
+     "https://en.wikipedia.org/wiki/Bal_des_Ardents"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "deaths by fire (four people), long ago"
+  ],
+  "sources": [
+   "https://www.medievalists.net/2023/06/bal-des-ardents/",
+   "https://en.wikipedia.org/wiki/Bal_des_Ardents"
+  ],
+  "conflict": "The day is the Julian date used in France at the time; it has not been moved. Some accounts put one or two of the deaths a day or more later.",
+  "wording": [
+   "Everything rests on a few medieval chronicles: \"chronicles say\"."
+  ],
+  "subject": "Charles ball fire",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Medievalists",
+   "New World Encyclopedia"
+  ]
+ },
+ {
+  "month_day": "01-28",
+  "year": 1754,
+  "calendar": "gregorian",
+  "event": "On January 28, 1754, the English writer Horace Walpole used the word \"serendipity\" for the first time known, in a letter to a friend.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "He made it from a fairy tale, The Three Princes of Serendip, whose heroes keep finding things they were not looking for.",
+    "sources": [
+     "https://www.theparisreview.org/blog/2016/01/28/the-invention-of-serendipity/",
+     "https://www.dictionary.com/browse/serendipity"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Serendip is an old name for Sri Lanka.",
+    "sources": [
+     "https://www.dictionary.com/browse/serendipity",
+     "https://en.wikipedia.org/wiki/Serendipity"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Walpole coined it to describe a small lucky find of his own, about a link between families.",
+    "sources": [
+     "https://www.theparisreview.org/blog/2016/01/28/the-invention-of-serendipity/",
+     "https://en.wikipedia.org/wiki/Serendipity"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.theparisreview.org/blog/2016/01/28/the-invention-of-serendipity/",
+   "https://www.dictionary.com/browse/serendipity"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "serendipity Walpole",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "The Paris Review",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "02-04",
+  "year": 2013,
+  "calendar": "gregorian",
+  "event": "On February 4, 2013, the University of Leicester announced that a skeleton dug up under a parking lot was that of King Richard III.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "DNA matched two living relatives in the female line, one of them a Canadian-born furniture maker.",
+    "sources": [
+     "https://sciencedaily.com/releases/2013/02/130204094610.htm",
+     "https://www.bbc.com/news/uk-england-leicestershire-21063882",
+     "https://www.nationalgeographic.com/science/article/130204-king-richard-iii-skeleton-bones-science-archeology-world",
+     "https://en.wikipedia.org/wiki/Exhumation_and_reburial_of_Richard_III_of_England"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The skeleton had a strongly curved spine, but no sign of the withered arm that Shakespeare gave him.",
+    "sources": [
+     "https://sciencedaily.com/releases/2013/02/130204094610.htm",
+     "https://www.bbc.com/news/uk-england-leicestershire-21063882"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The grave had been dug in a hurry and was too short for him, with no coffin.",
+    "sources": [
+     "https://sciencedaily.com/releases/2013/02/130204094610.htm",
+     "https://www.bbc.com/news/uk-england-leicestershire-21063882",
+     "https://www.nbcnews.com/news/all/battle-bruised-king-richard-iii-hastily-buried-flna6c10059171",
+     "https://www.smithsonianmag.com/legacy_blog/new-study-finds-that-king-richard-iii-was-buried-in-a-hurry/",
+     "https://www.eurekalert.org/news-releases/609144"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "human remains"
+  ],
+  "sources": [
+   "https://sciencedaily.com/releases/2013/02/130204094610.htm",
+   "https://www.bbc.com/news/uk-england-leicestershire-21063882"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Richard Leicester",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "BBC",
+   "National Geographic"
+  ]
+ },
+ {
+  "month_day": "02-08",
+  "year": 1913,
+  "calendar": "gregorian",
+  "event": "On February 8, 1913, the explorer Douglas Mawson staggered back alone to his Antarctic base, only hours after his ship had left without him.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Both of his companions had died on the journey.",
+    "sources": [
+     "https://mawsonshuts.antarctica.gov.au/cape-denison/mawsons-fatal-journey/last-gasp/",
+     "https://www.smithsonianmag.com/history/the-most-terrible-polar-exploration-ever-douglas-mawsons-antarctic-journey-82192685/",
+     "https://en.wikipedia.org/wiki/Far_Eastern_Party"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The skin on the soles of his feet had come off in one layer; he put on ointment and extra socks and walked on.",
+    "sources": [
+     "https://www.smithsonianmag.com/history/the-most-terrible-polar-exploration-ever-douglas-mawsons-antarctic-journey-82192685/",
+     "https://www.nationalgeographic.com/magazine/article/mawson-trek"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "A small party had stayed behind to look for him.",
+    "sources": [
+     "https://mawsonshuts.antarctica.gov.au/cape-denison/mawsons-fatal-journey/last-gasp/",
+     "https://www.smithsonianmag.com/history/the-most-terrible-polar-exploration-ever-douglas-mawsons-antarctic-journey-82192685/",
+     "https://en.wikipedia.org/wiki/Far_Eastern_Party"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "A wireless message reached the ship at sea, but he had to spend another winter in Antarctica.",
+    "sources": [
+     "https://mawsonshuts.antarctica.gov.au/cape-denison/another-winter/a-difficult-parting/",
+     "https://mawsonshuts.antarctica.gov.au/cape-denison/mawsons-fatal-journey/last-gasp/",
+     "https://en.wikipedia.org/wiki/Far_Eastern_Party"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "two deaths on the expedition"
+  ],
+  "sources": [
+   "https://mawsonshuts.antarctica.gov.au/cape-denison/mawsons-fatal-journey/last-gasp/",
+   "https://australian.museum/learn/collections/museum-archives-library/historic-expeditions/heading-south",
+   "https://en.wikipedia.org/wiki/Far_Eastern_Party",
+   "https://www.smithsonianmag.com/history/the-most-terrible-polar-exploration-ever-douglas-mawsons-antarctic-journey-82192685/"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Mawson Antarctica",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Australian Antarctic Program",
+   "Smithsonian Magazine"
+  ]
+ },
+ {
+  "month_day": "02-12",
+  "year": 1924,
+  "calendar": "gregorian",
+  "event": "On February 12, 1924, the cracked stone lid of Tutankhamun's sarcophagus was lifted, and the king's golden face looked up from the coffin below.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The lid was cracked, which made lifting it with pulleys especially risky.",
+    "sources": [
+     "https://www.griffith.ox.ac.uk/discoveringTut/journals-and-diaries/season-2/journal.html",
+     "https://en.wikipedia.org/wiki/Discovery_of_the_tomb_of_Tutankhamun"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Under a cloth lay a gilded coffin in human shape, the outermost of a nested set.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Discovery_of_the_tomb_of_Tutankhamun",
+     "https://time.com/archive/6663488/science-carter-vs-egypt"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The triumph turned at once into a dispute: a planned visit by the excavators' wives and families was forbidden.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Discovery_of_the_tomb_of_Tutankhamun",
+     "https://wikipedia.com/wiki/Tutankhamun%27s_mummy",
+     "https://time.com/archive/6663488/science-carter-vs-egypt",
+     "https://apollo-magazine.com/tutankhamun-discovery-howard-carter/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "human remains (coffin only)"
+  ],
+  "sources": [
+   "https://tutankhamun.griffith.ox.ac.uk/miscellaneous/taa-i21149-58-maces-account-lifting-sarcophagus-lid-and-notes-some-objects/taa-i21153",
+   "https://wikipedia.com/wiki/Tutankhamun%27s_mummy",
+   "https://en.wikipedia.org/wiki/Discovery_of_the_tomb_of_Tutankhamun"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Tutankhamun",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Griffith Institute, Oxford",
+   "Time"
+  ]
+ },
+ {
+  "month_day": "02-14",
+  "year": 1779,
+  "calendar": "gregorian",
+  "event": "On February 14, 1779, Captain James Cook was killed at Kealakekua Bay in Hawaii, after he tried to take the Hawaiian king hostage to get a stolen boat back.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "His ships had already left; a storm-damaged mast forced them back after about a week.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/february-14/captain-cook-killed-in-hawaii",
+     "https://www.captaincooksociety.com/cooks-voyages/third-pacific-voyage/january-march-1779",
+     "https://en.wikipedia.org/wiki/James_Cook"
+    ]
+   },
+   {
+    "id": "f9",
+    "statement": "Cook went ashore with armed men to take King Kalaniopuu hostage until a stolen boat was returned; a fight broke out and he was killed at the edge of the water.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/James_Cook",
+     "https://bulletin.punahou.edu/arrival-of-foreigners/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "His ships had first sighted the islands only about a year earlier.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/january-18/cook-discovers-hawaii",
+     "https://www.nps.gov/places/cook-landing-site.htm"
+    ]
+   }
+  ],
+  "must": [
+   "f9"
+  ],
+  "sensitivity": [
+   "violent death",
+   "colonial contact: Hawaiians were also killed; avoid a one-sided account"
+  ],
+  "sources": [
+   "https://www.history.com/this-day-in-history/february-14/captain-cook-killed-in-hawaii",
+   "https://en.wikipedia.org/wiki/James_Cook"
+  ],
+  "conflict": "",
+  "wording": [
+   "Say that he tried to take the king hostage: never tell it as an attack out of nothing."
+  ],
+  "subject": "Cook Hawaii",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f9": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Punahou School"
+  ]
+ },
+ {
+  "month_day": "02-17",
+  "year": 1864,
+  "calendar": "gregorian",
+  "event": "On the night of February 17, 1864, the hand-cranked H. L. Hunley became the first submarine to sink an enemy warship, off Charleston, South Carolina.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Seven men turned a crank to drive the propeller while an eighth steered.",
+    "sources": [
+     "https://www.history.com/articles/the-hunleys-daring-submarine-mission-150-years-ago",
+     "https://today.duke.edu/2017/08/confederate-submarine-crew-killed-their-own-weapon"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The submarine never came back; all eight of its crew died, as did five men on the warship.",
+    "sources": [
+     "https://today.duke.edu/2017/08/confederate-submarine-crew-killed-their-own-weapon",
+     "https://www.hunley.org/crew/",
+     "https://en.wikipedia.org/wiki/H._L._Hunley_(submarine)"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "It was raised in 2000, and the crew were found still seated at their stations.",
+    "sources": [
+     "https://today.duke.edu/2017/08/confederate-submarine-crew-killed-their-own-weapon",
+     "https://www.livescience.com/60239-confederate-submarine-torpedo-may-have-killed-crew.html",
+     "https://www.hunley.org/?p=6195"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "Civil War, Confederate vessel: neutral wording",
+   "deaths and human remains"
+  ],
+  "sources": [
+   "https://today.duke.edu/2017/08/confederate-submarine-crew-killed-their-own-weapon",
+   "https://www.history.com/articles/the-hunleys-daring-submarine-mission-150-years-ago",
+   "https://en.wikipedia.org/wiki/H._L._Hunley_(submarine)"
+  ],
+  "conflict": "",
+  "wording": [
+   "Leave out the legend of the sweetheart's coin."
+  ],
+  "subject": "Hunley submarine",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Duke University",
+   "History Channel"
+  ]
+ },
+ {
+  "month_day": "02-18",
+  "year": 1930,
+  "calendar": "gregorian",
+  "event": "On February 18, 1930, Clyde Tombaugh, a young man from a farming family, found Pluto by comparing photographs of the sky.",
+  "facts": [
+   {
+    "id": "f2",
+    "statement": "He used a machine that flipped between two photographs so that anything moving stood out.",
+    "sources": [
+     "https://www.skyatnightmagazine.com/space-science/clyde-tombaugh-astronomer-discovered-pluto",
+     "https://www.saturdayeveningpost.com/2026/08/twenty-years-after-plutos-demotion-the-story-of-the-farm-boy-who-found-it/",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/clyde-tombaugh/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Some of his ashes flew past Pluto aboard the New Horizons spacecraft.",
+    "sources": [
+     "https://www.skyatnightmagazine.com/space-science/clyde-tombaugh-astronomer-discovered-pluto",
+     "https://www.saturdayeveningpost.com/2026/08/twenty-years-after-plutos-demotion-the-story-of-the-farm-boy-who-found-it/"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "A hailstorm had ruined the family's crops, and with them the money for his studies.",
+    "sources": [
+     "https://www.skyatnightmagazine.com/space-science/clyde-tombaugh-astronomer-discovered-pluto",
+     "https://www.saturdayeveningpost.com/2026/08/twenty-years-after-plutos-demotion-the-story-of-the-farm-boy-who-found-it/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.skyatnightmagazine.com/space-science/clyde-tombaugh-astronomer-discovered-pluto",
+   "https://www.saturdayeveningpost.com/2026/08/twenty-years-after-plutos-demotion-the-story-of-the-farm-boy-who-found-it/",
+   "https://www.lindahall.org/about/news/scientist-of-the-day/clyde-tombaugh/"
+  ],
+  "conflict": "",
+  "wording": [
+   "If you call Pluto a planet, say that it has been classed as a dwarf planet since 2006."
+  ],
+  "subject": "Pluto",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "BBC Sky at Night Magazine",
+   "The Saturday Evening Post"
+  ]
+ },
+ {
+  "month_day": "02-21",
+  "year": 1804,
+  "calendar": "gregorian",
+  "event": "On February 21, 1804, Richard Trevithick's steam engine hauled ten tons of iron and about 70 men along rails in south Wales, often called the first railway journey behind a steam locomotive.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It ran about nine miles from the Penydarren ironworks.",
+    "sources": [
+     "https://www.guinnessworldrecords.com/world-records/454107-first-steam-locomotive-to-run-on-rails",
+     "https://www.gracesguide.co.uk/Life_of_Richard_Trevithick_by_F._Trevithick:_Volume_1:_Chapter_9"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Behind the trip was a large bet: could the engine haul ten tons of iron?",
+    "sources": [
+     "https://www.gracesguide.co.uk/Life_of_Richard_Trevithick_by_F._Trevithick:_Volume_1:_Chapter_9",
+     "https://peoplescollection.wales/content/richard-trevithicks-steam-locomotive",
+     "https://www.gracesguide.co.uk/Richard_Trevithick:_Merthyr_Tramroad_Trial"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The engine was too heavy for the rails and ended up driving a hammer.",
+    "sources": [
+     "https://www.guinnessworldrecords.com/world-records/454107-first-steam-locomotive-to-run-on-rails",
+     "https://peoplescollection.wales/content/richard-trevithicks-steam-locomotive",
+     "https://www.gracesguide.co.uk/Richard_Trevithick:_Merthyr_Tramroad_Trial"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.gracesguide.co.uk/Life_of_Richard_Trevithick_by_F._Trevithick:_Volume_1:_Chapter_9",
+   "https://www.guinnessworldrecords.com/world-records/454107-first-steam-locomotive-to-run-on-rails"
+  ],
+  "conflict": "",
+  "wording": [
+   "Say \"often called the first\", never \"the first\" as a bare fact.",
+   "Do not say who won the bet or how large it was."
+  ],
+  "subject": "Trevithick locomotive",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Grace's Guide",
+   "Guinness World Records"
+  ]
+ },
+ {
+  "month_day": "02-21",
+  "year": 1978,
+  "calendar": "gregorian",
+  "event": "On February 21, 1978, electric company workers digging in central Mexico City struck a huge carved stone disk of the Aztec goddess Coyolxauhqui.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The stone is more than ten feet across.",
+    "sources": [
+     "https://www.nmas.com.mx/cultura/a-48-anos-del-renacimiento-de-coyolxauhqui-el-monolito-que-confirmo-el-templo-mayor-en-cdmx/",
+     "https://en.wikipedia.org/wiki/Coyolxauhqui_Stone",
+     "https://human.libretexts.org/Bookshelves/Art/Art_History_and_Theory/SmartHistory_of_Art_2e/SmartHistory_of_Art_XIa_-_The_Americas_before_1500/03%3A_Mesoamerica/3.14%3A_Aztec_(Mexica)_art/3.14.04%3A_The_Templo_Mayor_and_the_Coyolxauhqui_Stone"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The find confirmed the exact site of the Great Temple of the Aztec capital and set off its full excavation.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Templo_Mayor",
+     "https://www.nmas.com.mx/cultura/a-48-anos-del-renacimiento-de-coyolxauhqui-el-monolito-que-confirmo-el-templo-mayor-en-cdmx/",
+     "https://vitalmatters.fowler.ucla.edu/perspectives/v0164",
+     "https://journals.iai.spk-berlin.de/index.php/indiana/article/download/1762/1400/3720"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The carving shows the goddess after her defeat in a mythical battle.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Coyolxauhqui_Stone",
+     "https://vitalmatters.fowler.ucla.edu/perspectives/v0131"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "It was once brightly painted.",
+    "sources": [
+     "https://www.nmas.com.mx/cultura/a-48-anos-del-renacimiento-de-coyolxauhqui-el-monolito-que-confirmo-el-templo-mayor-en-cdmx/",
+     "https://en.wikipedia.org/wiki/Coyolxauhqui_Stone",
+     "https://human.libretexts.org/Bookshelves/Art/Art_History_and_Theory/SmartHistory_of_Art_2e/SmartHistory_of_Art_XIa_-_The_Americas_before_1500/03%3A_Mesoamerica/3.14%3A_Aztec_(Mexica)_art/3.14.04%3A_The_Templo_Mayor_and_the_Coyolxauhqui_Stone"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "a goddess killed in the story, and a place of sacrifice"
+  ],
+  "sources": [
+   "https://www.nmas.com.mx/cultura/a-48-anos-del-renacimiento-de-coyolxauhqui-el-monolito-que-confirmo-el-templo-mayor-en-cdmx/",
+   "https://en.wikipedia.org/wiki/Coyolxauhqui_Stone",
+   "https://en.wikipedia.org/wiki/Templo_Mayor"
+  ],
+  "conflict": "",
+  "wording": [
+   "The site was known: the stone confirmed it, it did not reveal it."
+  ],
+  "subject": "Aztec Coyolxauhqui Tenochtitlan",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "N+",
+   "Fowler Museum at UCLA"
+  ]
+ },
+ {
+  "month_day": "02-22",
+  "year": 1632,
+  "calendar": "gregorian",
+  "event": "On February 22, 1632, the Grand Duke of Tuscany received the first copy of Galileo's new book comparing the Sun-centered and Earth-centered systems.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The first printing sold out within months.",
+    "sources": [
+     "https://erenow.org/biographies/galileos-daughter/20.php",
+     "https://openbook.lib.utah.edu/book-of-the-week-dialogo-di-galileo-galilei/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The book is written as a conversation; the man defending the old view is called Simplicio.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Dialogue_Concerning_the_Two_Chief_World_Systems",
+     "https://plato.stanford.edu/entries/galileo/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "It was then banned, and stayed on the list of forbidden books until 1835.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Dialogue_Concerning_the_Two_Chief_World_Systems",
+     "https://openbook.lib.utah.edu/book-of-the-week-dialogo-di-galileo-galilei/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://erenow.org/biographies/galileos-daughter/20.php",
+   "https://en.wikipedia.org/wiki/Dialogue_Concerning_the_Two_Chief_World_Systems"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Galileo",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "University of Utah"
+  ]
+ },
+ {
+  "month_day": "02-24",
+  "year": 1582,
+  "calendar": "julian",
+  "gregorian_equivalent": "03-06",
+  "event": "On February 24, 1582, Pope Gregory XIII issued the order that created the calendar we use today.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "To catch up with the seasons, ten days were simply cut out of October 1582.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/pope-gregory-xiii/",
+     "https://www.ebsco.com/research-starters/history/gregory-xiii-reforms-calendar",
+     "https://en.wikipedia.org/wiki/Inter_gravissimas"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The new average year is 365.2425 days long.",
+    "sources": [
+     "https://www.ebsco.com/research-starters/history/gregory-xiii-reforms-calendar",
+     "https://en.wikipedia.org/wiki/Gregorian_calendar"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Catholic countries changed first; Protestant ones held out.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/pope-gregory-xiii/",
+     "https://www.ebsco.com/research-starters/history/gregory-xiii-reforms-calendar"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.lindahall.org/about/news/scientist-of-the-day/pope-gregory-xiii/",
+   "https://www.ebsco.com/research-starters/history/gregory-xiii-reforms-calendar",
+   "https://en.wikipedia.org/wiki/Inter_gravissimas"
+  ],
+  "conflict": "The bull carries this date in the old (Julian) calendar it replaced; the day has not been moved.",
+  "wording": [],
+  "subject": "Gregorian calendar",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "EBSCO",
+   "Linda Hall Library"
+  ]
+ },
+ {
+  "month_day": "02-27",
+  "year": 1940,
+  "calendar": "gregorian",
+  "event": "On February 27, 1940, Martin Kamen and Sam Ruben in Berkeley confirmed carbon-14, the atom that later let archaeologists date the past.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "After working through the night Kamen looked so wild that police stopped him as a possible escaped killer.",
+    "sources": [
+     "https://chemistry.berkeley.edu/node/1538",
+     "https://st.llnl.gov/news/look-back/discovery-carbon-14-and-cams",
+     "https://www.livescience.com/chemistry/science-history-carbon-14-is-discovered-opening-a-window-into-past-civilizations-feb-27-1940"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Half of any amount of carbon-14 is gone after about 5,730 years.",
+    "sources": [
+     "https://www.livescience.com/chemistry/science-history-carbon-14-is-discovered-opening-a-window-into-past-civilizations-feb-27-1940",
+     "https://st.llnl.gov/news/look-back/discovery-carbon-14-and-cams"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Only in 1949 did Willard Libby and a colleague show it could be used to date old objects.",
+    "sources": [
+     "https://www.livescience.com/chemistry/science-history-carbon-14-is-discovered-opening-a-window-into-past-civilizations-feb-27-1940",
+     "https://st.llnl.gov/news/look-back/discovery-carbon-14-and-cams"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://st.llnl.gov/news/look-back/discovery-carbon-14-and-cams",
+   "https://www.livescience.com/chemistry/science-history-carbon-14-is-discovered-opening-a-window-into-past-civilizations-feb-27-1940",
+   "https://en.wikipedia.org/wiki/Martin_Kamen"
+  ],
+  "conflict": "Kamen's side of the work ended in the early hours of this day; accounts differ slightly on when the chemistry was considered proof.",
+  "wording": [],
+  "subject": "radiocarbon",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Lawrence Livermore National Laboratory",
+   "Live Science"
+  ]
+ },
+ {
+  "month_day": "03-07",
+  "year": 1912,
+  "calendar": "gregorian",
+  "event": "On March 7, 1912, Roald Amundsen reached Hobart in Tasmania and cabled the news that he had been to the South Pole, almost three months after standing there.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "He had reached the Pole on December 14, 1911.",
+    "sources": [
+     "https://www.scientificamerican.com/article/south-pole-discovered-december-14-1911/",
+     "https://en.wikipedia.org/wiki/Amundsen%27s_South_Pole_expedition",
+     "https://www.south-pole.com/p0000101.htm"
+    ]
+   },
+   {
+    "id": "f9",
+    "statement": "Amundsen had kept his real goal secret: when he sailed in 1910, most of his crew believed the ship was going to the Arctic.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Amundsen%27s_South_Pole_expedition",
+     "https://www.ebsco.com/research-starters/history/amundsen-reaches-south-pole"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "In Hobart he learned that there was still no news from his rival Scott.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Amundsen%27s_South_Pole_expedition",
+     "https://www.gutenberg.org/cache/epub/4229/pg4229.txt"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.scientificamerican.com/article/south-pole-discovered-december-14-1911/",
+   "https://en.wikipedia.org/wiki/Amundsen%27s_South_Pole_expedition"
+  ],
+  "conflict": "",
+  "wording": [
+   "Say \"most of his crew\", not all of it."
+  ],
+  "subject": "Amundsen Pole",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f9": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "Scientific American"
+  ]
+ },
+ {
+  "month_day": "03-09",
+  "year": 1974,
+  "calendar": "gregorian",
+  "event": "On March 9, 1974, a former Japanese officer met Lieutenant Hiroo Onoda in the Philippine jungle and formally ordered him to stop fighting World War II.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Onoda had refused to give up unless his old commander told him to; that man had since become a bookseller.",
+    "sources": [
+     "https://www.historyhit.com/hiroo-onoda-the-japanese-soldier-who-refused-to-surrender/",
+     "https://en.wikipedia.org/wiki/Hiroo_Onoda",
+     "https://www.bbc.com/news/world-asia-25772192"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The young traveler who found him had set out to look for Onoda, a panda and the Abominable Snowman.",
+    "sources": [
+     "https://www.damninteresting.com/?p=253",
+     "https://en.wikipedia.org/wiki/Hiroo_Onoda"
+    ]
+   },
+   {
+    "id": "f9",
+    "statement": "Onoda and his men killed about 30 people on the island over the years.",
+    "sources": [
+     "https://www.bbc.com/news/world-asia-25772192",
+     "https://www.historyhit.com/hiroo-onoda-the-japanese-soldier-who-refused-to-surrender/",
+     "https://historynet.com/hiroo-onoda-the-japanese-officer-who-refused-to-surrender-decades-after-wwiis-end/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "He still had a working rifle, 500 rounds and a dagger from his mother.",
+    "sources": [
+     "https://www.historyhit.com/hiroo-onoda-the-japanese-soldier-who-refused-to-surrender/",
+     "https://www.damninteresting.com/?p=253",
+     "https://en.wikipedia.org/wiki/Hiroo_Onoda"
+    ]
+   }
+  ],
+  "must": [
+   "f9"
+  ],
+  "sensitivity": [
+   "World War II; he and his men killed people on the island: do not present him as a hero",
+   "he and his men killed about 30 islanders"
+  ],
+  "sources": [
+   "https://en.wikipedia.org/wiki/Hiroo_Onoda",
+   "https://www.historyhit.com/hiroo-onoda-the-japanese-soldier-who-refused-to-surrender/"
+  ],
+  "conflict": "March 9 is the day he was relieved of duty; his formal surrender is given as March 9, 10 or 11 in different accounts.",
+  "wording": [
+   "Never tell it as a charming adventure: the people he and his men killed must be in the post."
+  ],
+  "subject": "Onoda",
+  "fit": "other",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f9": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Hit",
+   "BBC"
+  ]
+ },
+ {
+  "month_day": "03-12",
+  "year": 1928,
+  "calendar": "gregorian",
+  "event": "The St. Francis Dam north of Los Angeles gave way late on March 12, 1928, hours after its builder had looked at a leak and seen no danger.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The dam keeper had reported muddy water leaking out.",
+    "sources": [
+     "https://www.smithsonianmag.com/history/occasions-i-envy-dead-st-francis-dam-disaster-180954543/",
+     "https://www.enr.com/articles/61151-total-failure-of-st-francis-dam-renewed-calls-for-oversight",
+     "https://www.history.com/articles/st-francis-dam-disaster-los-angeles-ruins"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "William Mulholland inspected the dam for about two hours and blamed the mud on road building nearby.",
+    "sources": [
+     "https://www.history.com/articles/st-francis-dam-disaster-los-angeles-ruins",
+     "https://www.enr.com/articles/61151-total-failure-of-st-francis-dam-renewed-calls-for-oversight"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "At least 431 people died in the flood.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/St._Francis_Dam",
+     "https://www.enr.com/articles/61151-total-failure-of-st-francis-dam-renewed-calls-for-oversight"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "The dam was only about two years old.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/St._Francis_Dam",
+     "https://www.enr.com/articles/61151-total-failure-of-st-francis-dam-renewed-calls-for-oversight",
+     "https://www.smithsonianmag.com/history/occasions-i-envy-dead-st-francis-dam-disaster-180954543/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "disaster with more than 400 deaths: respectful tone"
+  ],
+  "sources": [
+   "https://www.smithsonianmag.com/history/occasions-i-envy-dead-st-francis-dam-disaster-180954543/",
+   "https://www.history.com/articles/st-francis-dam-disaster-los-angeles-ruins",
+   "https://laist.com/news/st-francis-dam-disaster",
+   "https://en.wikipedia.org/wiki/St._Francis_Dam"
+  ],
+  "conflict": "",
+  "wording": [
+   "The number of deaths is a least number: \"at least\"."
+  ],
+  "subject": "Francis dam",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "History Channel"
+  ]
+ },
+ {
+  "month_day": "03-13",
+  "year": 1781,
+  "calendar": "gregorian",
+  "event": "On the night of March 13, 1781, William Herschel, a musician who built his own telescopes, spotted the planet Uranus from England.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It was the first new planet found since ancient times.",
+    "sources": [
+     "https://www.rmg.co.uk/stories/space-astronomy/astronomy/discovery-uranus",
+     "https://en.wikipedia.org/wiki/William_Herschel"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "He wanted to call it George's Star, after the king.",
+    "sources": [
+     "https://www.rmg.co.uk/stories/space-astronomy/astronomy/discovery-uranus",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/william-herschel/",
+     "https://en.wikipedia.org/wiki/William_Herschel"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "At first it was taken for a star or a comet.",
+    "sources": [
+     "https://www.rmg.co.uk/stories/space-astronomy/astronomy/discovery-uranus",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/william-herschel/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.rmg.co.uk/stories/space-astronomy/astronomy/discovery-uranus",
+   "https://www.lindahall.org/about/news/scientist-of-the-day/william-herschel/",
+   "https://herschelmuseum.org.uk/",
+   "https://en.wikipedia.org/wiki/William_Herschel"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Uranus",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Royal Museums Greenwich",
+   "Linda Hall Library"
+  ]
+ },
+ {
+  "month_day": "03-16",
+  "year": 1926,
+  "calendar": "gregorian",
+  "event": "On March 16, 1926, Robert Goddard launched the first liquid-fueled rocket from a farm in Auburn, Massachusetts.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It stayed up for two and a half seconds and climbed 41 feet.",
+    "sources": [
+     "https://www.nps.gov/articles/goddard-rocket-launching-site.htm",
+     "https://www.nasa.gov/history/95-years-ago-goddards-first-liquid-fueled-rocket/",
+     "https://airandspace.si.edu/stories/editorial/robert-goddard-and-first-liquid-propellant-rocket"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "It came down 184 feet away in a cabbage field.",
+    "sources": [
+     "https://www.nasa.gov/history/95-years-ago-goddards-first-liquid-fueled-rocket/",
+     "https://www.nps.gov/articles/goddard-rocket-launching-site.htm",
+     "https://airandspace.si.edu/stories/editorial/robert-goddard-and-first-liquid-propellant-rocket",
+     "https://astraeus.ufl.edu/?p=4209"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Six years earlier the New York Times had mocked him, saying a rocket could not work in space.",
+    "sources": [
+     "https://www.nasa.gov/history/95-years-ago-goddards-first-liquid-fueled-rocket/",
+     "https://www.history.com/this-day-in-history/march-16/first-liquid-fueled-rocket"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.nps.gov/articles/goddard-rocket-launching-site.htm",
+   "https://www.nasa.gov/history/95-years-ago-goddards-first-liquid-fueled-rocket/"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Goddard rocket",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "NASA",
+   "National Park Service"
+  ]
+ },
+ {
+  "month_day": "03-18",
+  "year": 1990,
+  "calendar": "gregorian",
+  "event": "Before dawn on March 18, 1990, two men posing as police robbed Boston's Isabella Stewart Gardner Museum; the art is still missing.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "A guard let them in although the rules forbade it.",
+    "sources": [
+     "https://www.gardnermuseum.org/theft",
+     "https://www.pbs.org/newshour/arts/what-to-know-about-the-worlds-largest-art-heist-from-a-boston-museum"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "They stayed for 81 minutes and took works by Rembrandt and Vermeer.",
+    "sources": [
+     "https://www.history.com/articles/historys-biggest-art-heist-remains-unsolved",
+     "https://www.gardnermuseum.org/theft"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "They also took a bronze-colored eagle from the top of a flagpole.",
+    "sources": [
+     "https://www.history.com/articles/historys-biggest-art-heist-remains-unsolved",
+     "https://www.gardnermuseum.org/theft",
+     "https://www.pbs.org/newshour/arts/what-to-know-about-the-worlds-largest-art-heist-from-a-boston-museum"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "unsolved crime: name no suspects"
+  ],
+  "sources": [
+   "https://www.gardnermuseum.org/theft",
+   "https://www.history.com/articles/historys-biggest-art-heist-remains-unsolved",
+   "https://www.pbs.org/newshour/arts/what-to-know-about-the-worlds-largest-art-heist-from-a-boston-museum"
+  ],
+  "conflict": "",
+  "wording": [
+   "Name no suspect."
+  ],
+  "recheck": "has any of the stolen art been found? The post says it is still missing.",
+  "subject": "Gardner robbery",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Isabella Stewart Gardner Museum",
+   "History Channel"
+  ]
+ },
+ {
+  "month_day": "03-23",
+  "year": 1900,
+  "calendar": "gregorian",
+  "event": "On March 23, 1900, Arthur Evans began digging at Knossos on Crete, where the local merchant Minos Kalokairinos had found the first ruins in 1878, and soon uncovered a palace of a forgotten civilization.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Within about a week, clay tablets in an unknown script came out of the ground.",
+    "sources": [
+     "https://www.ebsco.com/research-starters/anthropology/evans-discovers-cretes-minoan-civilization",
+     "https://en.wikipedia.org/wiki/Knossos_(modern_history)"
+    ]
+   },
+   {
+    "id": "f9",
+    "statement": "Minos Kalokairinos, a merchant from Crete, had dug at the site in 1878, before Evans.",
+    "sources": [
+     "https://www.classics.cam.ac.uk/system/files/documents/process.pdf",
+     "https://ebsco.com/research-starters/history/arthur-evans",
+     "https://en.wikipedia.org/wiki/Minos_Kalokairinos"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "An early find was a room with an elaborate chair; it is now called the Throne Room.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/arthur-john-evans/",
+     "https://en.wikipedia.org/wiki/Knossos_(modern_history)"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.ebsco.com/research-starters/anthropology/evans-discovers-cretes-minoan-civilization",
+   "https://ebsco.com/research-starters/history/arthur-evans",
+   "https://en.wikipedia.org/wiki/Knossos_(modern_history)"
+  ],
+  "conflict": "The Wikipedia text gives the first tablet as \"a few days later\", EBSCO as exactly one week.",
+  "wording": [
+   "Never say that Evans found the site: Kalokairinos had dug there before him."
+  ],
+  "subject": "Knossos",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f9": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "University of Cambridge"
+  ]
+ },
+ {
+  "month_day": "03-26",
+  "year": 2015,
+  "calendar": "gregorian",
+  "event": "On March 26, 2015, King Richard III was buried in Leicester Cathedral, 530 years after he was killed in battle.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "His oak coffin was made by a Canadian cabinetmaker whose DNA had helped identify him.",
+    "sources": [
+     "https://www.pbs.org/newshour/nation/king-richard-iii-england-re-interred-530-years-death",
+     "https://www.heraldnet.com/?p=56463",
+     "https://www.foxnews.com/science/530-years-after-death-richard-iii-finally-getting-a-coffin"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The actor Benedict Cumberbatch, a distant relative of the king, read a poem at the service.",
+    "sources": [
+     "https://www.pbs.org/newshour/nation/king-richard-iii-england-re-interred-530-years-death",
+     "https://www.bbc.com/news/uk-england-leicestershire-32052800",
+     "https://en.wikipedia.org/wiki/Exhumation_and_reburial_of_Richard_III_of_England"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Richard died at the Battle of Bosworth on August 22, 1485.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Exhumation_and_reburial_of_Richard_III_of_England",
+     "https://www.bbc.com/news/uk-england-leicestershire-32052800",
+     "https://www.history.com/this-day-in-history/august-22/battle-of-bosworth-field"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "human remains"
+  ],
+  "sources": [
+   "https://www.pbs.org/newshour/nation/king-richard-iii-england-re-interred-530-years-death",
+   "https://www.bbc.com/news/uk-england-leicestershire-32052800",
+   "https://en.wikipedia.org/wiki/Exhumation_and_reburial_of_Richard_III_of_England"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Richard Leicester",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "PBS",
+   "BBC"
+  ]
+ },
+ {
+  "month_day": "03-31",
+  "year": 1889,
+  "calendar": "gregorian",
+  "event": "Gustave Eiffel celebrated his finished tower in Paris on March 31, 1889: he raised a large French flag at its top.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The elevators were not working yet, so the party had to walk up; it took over an hour.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/march-31/eiffel-tower-opens",
+     "https://en.wikipedia.org/wiki/Eiffel_Tower"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The tower was meant to stand for only 20 years.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/march-31/eiffel-tower-opens",
+     "https://en.wikipedia.org/wiki/Eiffel_Tower",
+     "https://www.livescience.com/29391-eiffel-tower.html"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "It was saved because it was useful as a radio antenna.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/march-31/eiffel-tower-opens",
+     "https://en.wikipedia.org/wiki/Eiffel_Tower"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "It was built in two years, two months and five days.",
+    "sources": [
+     "https://artsandculture.google.com/exhibit/the-construction-of-the-eiffel-tower/AQIqOkVv",
+     "https://www.mentalfloss.com/article/70991/15-monumental-facts-about-eiffel-tower"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.history.com/this-day-in-history/march-31/eiffel-tower-opens",
+   "https://en.wikipedia.org/wiki/Eiffel_Tower",
+   "https://artsandculture.google.com/exhibit/the-construction-of-the-eiffel-tower/AQIqOkVv"
+  ],
+  "conflict": "March 31 is the completion ceremony; the public opening followed in May.",
+  "wording": [
+   "This was the completion ceremony: the public came in later, in May."
+  ],
+  "subject": "Eiffel",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Mental Floss"
+  ]
+ },
+ {
+  "month_day": "04-01",
+  "year": 1957,
+  "calendar": "gregorian",
+  "event": "On April 1, 1957, the BBC's serious news program Panorama showed a Swiss family harvesting spaghetti from trees.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Hundreds of viewers called in, some to ask how to grow a spaghetti tree.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Spaghetti-tree_hoax",
+     "http://news.bbc.co.uk/onthisday/hi/dates/stories/april/1/newsid_2819000/2819261.stm",
+     "https://hoaxes.org/archive/permalink/the_swiss_spaghetti_harvest/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The reported advice to callers: stick some spaghetti into a tin of tomato sauce.",
+    "sources": [
+     "https://hoaxes.org/archive/permalink/the_swiss_spaghetti_harvest/",
+     "https://gizmodo.com/how-the-bbc-fooled-viewers-into-thinking-spaghetti-grow-1685202841"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The cameraman got the idea from a school teacher who used to say his class would believe spaghetti grew on trees.",
+    "sources": [
+     "https://hoaxes.org/archive/permalink/the_swiss_spaghetti_harvest/",
+     "https://en.wikipedia.org/wiki/Spaghetti-tree_hoax"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "http://news.bbc.co.uk/onthisday/hi/dates/stories/april/1/newsid_2819000/2819261.stm",
+   "https://hoaxes.org/archive/permalink/the_swiss_spaghetti_harvest/",
+   "https://en.wikipedia.org/wiki/Spaghetti-tree_hoax"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "spaghetti hoax",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Museum of Hoaxes",
+   "BBC"
+  ]
+ },
+ {
+  "month_day": "04-08",
+  "year": 1820,
+  "calendar": "gregorian",
+  "event": "On April 8, 1820, by the usual account, a farmer on the Greek island of Milos who was digging for stones he could use found the statue now called the Venus de Milo.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "She was in two pieces, half-buried in old ruins on his land.",
+    "sources": [
+     "https://greekreporter.com/2024/04/08/the-discovery-of-the-venus-de-milo-statue/",
+     "https://www.history.com/articles/what-happened-to-the-venus-de-milos-arms"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "A French sailor who liked antiquities happened to be there and saw the find.",
+    "sources": [
+     "https://www.history.com/articles/what-happened-to-the-venus-de-milos-arms",
+     "https://en.wikipedia.org/wiki/Venus_de_Milo"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "She reached France in 1821, and the king gave her to the Louvre.",
+    "sources": [
+     "https://www.louvre.fr/en/explore/the-palace/ideal-greek-beauty",
+     "https://collections.louvre.fr/en/ark:/53355/cl010277627"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "She is about 6 feet 8 inches tall.",
+    "sources": [
+     "https://collections.louvre.fr/en/ark:/53355/cl010277627",
+     "https://en.wikipedia.org/wiki/Venus_de_Milo"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "taken from Greece under Ottoman rule"
+  ],
+  "sources": [
+   "https://greekreporter.com/2024/04/08/the-discovery-of-the-venus-de-milo-statue/",
+   "https://en.wikipedia.org/wiki/Venus_de_Milo"
+  ],
+  "conflict": "",
+  "wording": [
+   "Tell the find \"by the usual account\"."
+  ],
+  "subject": "Venus Milo",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "must_say": [
+   "by the usual account"
+  ],
+  "source_names": [
+   "Wikipedia",
+   "History Channel"
+  ]
+ },
+ {
+  "month_day": "04-15",
+  "year": 1755,
+  "calendar": "gregorian",
+  "event": "On April 15, 1755, Samuel Johnson published his great dictionary of the English language, after more than eight years of work.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "He defined his own job, the maker of dictionaries, as \"a harmless drudge\".",
+    "sources": [
+     "https://moneyweek.com/387781/15-april-1755-samuel-johnson-publishes-his-dictionary",
+     "https://www.ebsco.com/research-starters/literature-and-writing/samuel-johnsons-dictionary-published",
+     "https://en.wikipedia.org/wiki/A_Dictionary_of_the_English_Language"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Oats, he wrote, feed horses in England but people in Scotland.",
+    "sources": [
+     "https://moneyweek.com/387781/15-april-1755-samuel-johnson-publishes-his-dictionary",
+     "https://www.ebsco.com/research-starters/literature-and-writing/samuel-johnsons-dictionary-published"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "He had been given three years to do it.",
+    "sources": [
+     "https://moneyweek.com/387781/15-april-1755-samuel-johnson-publishes-his-dictionary",
+     "https://en.wikipedia.org/wiki/A_Dictionary_of_the_English_Language"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://moneyweek.com/387781/15-april-1755-samuel-johnson-publishes-his-dictionary",
+   "https://www.ebsco.com/research-starters/literature-and-writing/samuel-johnsons-dictionary-published",
+   "https://en.wikipedia.org/wiki/A_Dictionary_of_the_English_Language",
+   "https://johnsonsdictionaryonline.com/blog/guide-to-dictionary"
+  ],
+  "conflict": "",
+  "wording": [
+   "Do not say the dictionary is full of jokes."
+  ],
+  "subject": "Johnson dictionary",
+  "fit": "other",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "MoneyWeek",
+   "Johnson's Dictionary Online"
+  ]
+ },
+ {
+  "month_day": "04-24",
+  "year": 1961,
+  "calendar": "gregorian",
+  "event": "On April 24, 1961, the Swedish warship Vasa broke the surface of Stockholm harbor, 333 years after sinking on her first voyage.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "She had sailed less than a mile when she sank in 1628.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Vasa_(ship)",
+     "https://www.abc.se/~pa/publ/vasa.htm"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The cold, brackish Baltic is free from the worm that eats wooden ships, so she survived.",
+    "sources": [
+     "https://guinnessworldrecords.com/world-records/724007-most-intact-sailing-warship-salvaged",
+     "https://www.taipeitimes.com/News/world/archives/2011/04/24/2003501588",
+     "https://maryrose.org/a-tale-of-two-ships-vasa-and-the-mary-rose/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "More than nine-tenths of the ship is original.",
+    "sources": [
+     "https://guinnessworldrecords.com/world-records/724007-most-intact-sailing-warship-salvaged",
+     "https://www.abc.se/~pa/publ/vasa.htm"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "The holes left by rusted iron bolts had to be plugged before the final lift.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Vasa_(ship)",
+     "https://www.abc.se/~pa/publ/vasa.htm"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "people died in the 1628 sinking"
+  ],
+  "sources": [
+   "https://guinnessworldrecords.com/world-records/724007-most-intact-sailing-warship-salvaged",
+   "https://www.taipeitimes.com/News/world/archives/2011/04/24/2003501588"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Vasa warship",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Guinness World Records",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "04-25",
+  "year": 1859,
+  "calendar": "gregorian",
+  "event": "On April 25, 1859, work began on the Suez Canal when Ferdinand de Lesseps swung the first pickaxe.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Canals had been dug in the same region since ancient times.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/april-25/ground-broken-for-suez-canal",
+     "https://www.smithsonianmag.com/smart-news/how-the-groundbreaking-suez-canal-forever-transformed-the-worlds-shipping-routes-180985273/",
+     "https://en.wikipedia.org/wiki/Suez_Canal"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "At first forced laborers dug by hand with picks and shovels.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/april-25/ground-broken-for-suez-canal",
+     "https://www.smithsonianmag.com/smart-news/how-the-groundbreaking-suez-canal-forever-transformed-the-worlds-shipping-routes-180985273/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "It opened in 1869, after ten years of digging.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/april-25/ground-broken-for-suez-canal",
+     "https://en.wikipedia.org/wiki/Suez_Canal",
+     "https://heritage.bnf.fr/bibliothequesorient/en/suez-canal",
+     "https://www.smithsonianmag.com/smart-news/how-the-groundbreaking-suez-canal-forever-transformed-the-worlds-shipping-routes-180985273/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "forced labor of Egyptian workers: mention it, do not only celebrate"
+  ],
+  "sources": [
+   "https://www.history.com/this-day-in-history/april-25/ground-broken-for-suez-canal",
+   "https://www.globalsecurity.org/military/world/egypt/suez-canal-04.htm",
+   "https://en.wikipedia.org/wiki/Suez_Canal"
+  ],
+  "conflict": "",
+  "wording": [
+   "Mention the forced laborers with respect: do not only celebrate."
+  ],
+  "subject": "Suez canal",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Smithsonian Magazine"
+  ]
+ },
+ {
+  "month_day": "04-28",
+  "year": 1947,
+  "calendar": "gregorian",
+  "event": "On April 28, 1947, Thor Heyerdahl, five other men and a parrot left Peru on a balsa wood raft, heading for Polynesia.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Heyerdahl wanted to show that ancient South Americans could have made the trip.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/august-7/wood-raft-makes-4300-mile-voyage",
+     "https://www.kon-tiki.no/en/heyerdahls-expeditions/kon-tiki"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The raft crossed about 4,300 miles in 101 days.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/august-7/wood-raft-makes-4300-mile-voyage",
+     "https://en.wikipedia.org/wiki/Kon-Tiki_expedition",
+     "https://www.ebsco.com/research-starters/history/heyerdahls-kon-tiki-expedition"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The voyage ended with a crash on a reef.",
+    "sources": [
+     "https://www.kon-tiki.no/en/heyerdahls-expeditions/kon-tiki",
+     "https://en.wikipedia.org/wiki/Kon-Tiki_expedition"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "The parrot, Lorita, did not survive the trip.",
+    "sources": [
+     "https://foxnews.com/lifestyle/this-day-history-august-7-1947-thor-heyerdahl-kon-tiki-raft-make-polynesia",
+     "https://en.wikipedia.org/wiki/Kon-Tiki_expedition"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.kon-tiki.no/en/heyerdahls-expeditions/kon-tiki",
+   "https://www.history.com/this-day-in-history/august-7/wood-raft-makes-4300-mile-voyage",
+   "https://en.wikipedia.org/wiki/Kon-Tiki_expedition"
+  ],
+  "conflict": "The voyage showed it was possible, not that it happened; do not present the theory as accepted.",
+  "wording": [
+   "Say that the voyage proved only that the trip was possible: most scholars hold that Polynesia was settled from the west."
+  ],
+  "subject": "Tiki Heyerdahl",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "05-01",
+  "year": 1999,
+  "calendar": "gregorian",
+  "event": "On May 1, 1999, the climber Conrad Anker found the body of George Mallory high on Mount Everest, 75 years after he disappeared.",
+  "facts": [
+   {
+    "id": "f2",
+    "statement": "A laundry label in the shirt gave the name; the climbers had expected to find his partner Irvine.",
+    "sources": [
+     "https://www.outsideonline.com/outdoor-adventure/climbing/ghosts-everest/",
+     "https://www.pbs.org/wgbh/nova/everest/lost/dispatches/990504.html"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "His snow goggles were in a pocket, unbroken.",
+    "sources": [
+     "https://www.outsideonline.com/outdoor-adventure/climbing/ghosts-everest/",
+     "https://www.pbs.org/wgbh/nova/everest/lost/dispatches/990504.html",
+     "https://www.csmonitor.com/1999/1230/p17s1.html"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "His daughter said he meant to leave a photograph of his wife on the summit.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/George_Mallory",
+     "https://www.nationalgeographic.com/magazine/2020/07/our-team-climbed-everest-to-try-to-solve-its-greatest-mystery-feature/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "human remains: no photo of the body",
+   "death by accident"
+  ],
+  "sources": [
+   "https://www.nationalgeographic.com/adventure/article/everest-mallory-anker1",
+   "https://en.wikipedia.org/wiki/George_Mallory"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Everest Mallory",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "National Geographic",
+   "Outside"
+  ]
+ },
+ {
+  "month_day": "05-19",
+  "year": 1780,
+  "calendar": "gregorian",
+  "event": "On May 19, 1780, the sky over New England turned so dark before noon that people lit candles, and many feared it was Judgment Day.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "Birds stopped singing and hens went to roost.",
+    "sources": [
+     "https://www.wgbh.org/news/local/2015-05-26/new-englands-dark-day-that-time-in-1780-when-it-was-night-before-noon",
+     "https://en.wikipedia.org/wiki/New_England%27s_Dark_Day"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "When Connecticut lawmakers wanted to go home, Abraham Davenport refused to stop work.",
+    "sources": [
+     "https://www.wgbh.org/news/local/2015-05-26/new-englands-dark-day-that-time-in-1780-when-it-was-night-before-noon",
+     "https://en.wikipedia.org/wiki/New_England%27s_Dark_Day"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Tree rings in Canada point to the main cause: smoke from an enormous forest fire in Ontario, together with fog and cloud.",
+    "sources": [
+     "https://phys.org/news/2008-06-mystery-infamous-england-dark-day.html",
+     "https://www.wgbh.org/news/local/2015-05-26/new-englands-dark-day-that-time-in-1780-when-it-was-night-before-noon",
+     "https://en.wikipedia.org/wiki/New_England%27s_Dark_Day"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://en.wikipedia.org/wiki/New_England%27s_Dark_Day",
+   "https://www.yahoo.com/news/englands-dark-day-eerie-thought-085057333.html"
+  ],
+  "conflict": "",
+  "wording": [
+   "The cause is smoke together with fog and cloud, never smoke alone, and \"tree rings point to\" it."
+  ],
+  "subject": "England darkness",
+  "fit": "other",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "GBH"
+  ]
+ },
+ {
+  "month_day": "06-08",
+  "year": 1924,
+  "calendar": "gregorian",
+  "event": "On June 8, 1924, George Mallory and Andrew Irvine were seen climbing towards the top of Mount Everest; they were never seen alive again.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The last man to see them alive was their teammate Noel Odell.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/George_Mallory",
+     "https://www.nationalgeographic.com/magazine/2020/07/our-team-climbed-everest-to-try-to-solve-its-greatest-mystery-feature/"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Nobody knows whether they reached the summit.",
+    "sources": [
+     "https://www.nationalgeographic.com/magazine/2020/07/our-team-climbed-everest-to-try-to-solve-its-greatest-mystery-feature/",
+     "https://www.smithsonianmag.com/smart-news/famous-explorers-remains-discovered-on-mount-everest-offer-clues-in-a-century-long-mystery-180985267/"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Mallory's body was found in 1999; a boot and foot believed to be Irvine's were found in 2024.",
+    "sources": [
+     "https://www.smithsonianmag.com/smart-news/famous-explorers-remains-discovered-on-mount-everest-offer-clues-in-a-century-long-mystery-180985267/",
+     "https://en.wikipedia.org/wiki/George_Mallory"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "two deaths"
+  ],
+  "sources": [
+   "https://en.wikipedia.org/wiki/George_Mallory",
+   "https://www.nationalgeographic.com/magazine/2020/07/our-team-climbed-everest-to-try-to-solve-its-greatest-mystery-feature/"
+  ],
+  "conflict": "",
+  "wording": [
+   "Keep \"is said to\" for his famous answer.",
+   "Never say they were never seen again."
+  ],
+  "subject": "Everest Mallory",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "National Geographic",
+   "Smithsonian Magazine"
+  ]
+ },
+ {
+  "month_day": "06-30",
+  "year": 1908,
+  "calendar": "gregorian",
+  "event": "On the morning of June 30, 1908, something from space exploded over Siberia and flattened about 830 square miles of forest.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "No crater has been found, so the object probably blew up in the air.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/leonid-kulik/",
+     "https://www.scientificamerican.com/blog/history-of-geology/june-30-1908-the-tunguska-event/",
+     "https://en.wikipedia.org/wiki/Tunguska_event"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The first scientist reached the spot only in 1927.",
+    "sources": [
+     "https://www.nasa.gov/history/115-years-ago-the-tunguska-asteroid-impact-event/",
+     "https://en.wikipedia.org/wiki/Tunguska_event",
+     "https://www.history.com/articles/tunguska-event-cause-asteroid"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Afterwards the night sky was so bright far away that people could read a newspaper around midnight.",
+    "sources": [
+     "https://www.rmg.co.uk/stories/space-astronomy/tunguska-event",
+     "https://en.wikipedia.org/wiki/Tunguska_event"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "possible deaths, among them Indigenous reindeer herders"
+  ],
+  "sources": [
+   "https://www.nasa.gov/history/115-years-ago-the-tunguska-asteroid-impact-event/",
+   "https://www.history.com/articles/tunguska-event-cause-asteroid",
+   "https://en.wikipedia.org/wiki/Tunguska_event"
+  ],
+  "conflict": "June 30 is the modern date; in Russia's calendar of the time it was June 17.",
+  "wording": [
+   "In Russia's calendar of the time the day was June 17: give no Russian date."
+  ],
+  "subject": "Tunguska",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "NASA"
+  ]
+ },
+ {
+  "month_day": "07-01",
+  "year": 1952,
+  "calendar": "gregorian",
+  "event": "On July 1, 1952, a young architect named Michael Ventris said on BBC radio that he had read Linear B, a script more than 3,000 years old, and that it was Greek.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "He had seen the tablets as a schoolboy, when the excavator Arthur Evans himself happened to show them to his class.",
+    "sources": [
+     "https://www.classics.cam.ac.uk/research/projects/mycep/decipherment/ventris",
+     "https://the-past.com/minerva/196/people/michael-ventris/",
+     "https://www.cam.ac.uk/research/news/cracking-the-code-the-decipherment-of-linear-b-60-years-on"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "He published his first article about the script in 1940, while still in his teens.",
+    "sources": [
+     "https://www.classics.cam.ac.uk/research/projects/mycep/decipherment/ventris",
+     "https://the-past.com/minerva/196/people/michael-ventris/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "A Cambridge scholar, John Chadwick, heard the talk and joined him.",
+    "sources": [
+     "https://www.classics.cam.ac.uk/research/projects/mycep/decipherment/ventris",
+     "https://en.wikipedia.org/wiki/Michael_Ventris"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.classics.cam.ac.uk/research/projects/mycep/decipherment/ventris",
+   "https://en.wikipedia.org/wiki/Michael_Ventris",
+   "https://en.wikipedia.org/wiki/Linear_B"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Linear Ventris",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "University of Cambridge",
+   "The Past"
+  ]
+ },
+ {
+  "month_day": "07-17",
+  "year": 1959,
+  "calendar": "gregorian",
+  "event": "On July 17, 1959, Mary Leakey, out walking while her husband lay ill in camp, spotted a skull almost two million years old in Olduvai Gorge, Tanzania.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "She was out with her two Dalmatian dogs when she saw two large teeth in the slope.",
+    "sources": [
+     "https://leakeyfoundation.org/the-discovery-of-zinj/",
+     "https://content.time.com/time/specials/packages/article/0,28804,1977881_1977887_1978231,00.html"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Louis Leakey had first searched the gorge in 1931, and Mary had first joined him there in 1935.",
+    "sources": [
+     "https://leakeyfoundation.org/the-discovery-of-zinj/",
+     "https://en.wikipedia.org/wiki/Olduvai_Gorge",
+     "https://www.ebsco.com/research-starters/history/leakeys-find-175-million-year-old-fossil-hominid"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Louis had stayed behind because he was ill that morning.",
+    "sources": [
+     "https://content.time.com/time/specials/packages/article/0,28804,1977881_1977887_1978231,00.html",
+     "https://leakeyfoundation.org/the-discovery-of-zinj/",
+     "https://en.wikipedia.org/wiki/Paranthropus_boisei"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "The fossil is about 1.8 million years old and was nicknamed Zinj.",
+    "sources": [
+     "https://leakeyfoundation.org/the-discovery-of-zinj/",
+     "https://content.time.com/time/specials/packages/article/0,28804,1977881_1977887_1978231,00.html",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/zinj/"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://content.time.com/time/specials/packages/article/0,28804,1977881_1977887_1978231,00.html",
+   "https://leakeyfoundation.org/the-discovery-of-zinj/",
+   "https://en.wikipedia.org/wiki/Paranthropus_boisei"
+  ],
+  "conflict": "",
+  "wording": [
+   "The age is \"almost two million years\"."
+  ],
+  "subject": "Olduvai Leakey",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "The Leakey Foundation",
+   "Time"
+  ]
+ },
+ {
+  "month_day": "07-19",
+  "year": 1545,
+  "calendar": "julian",
+  "gregorian_equivalent": "07-29",
+  "event": "On July 19, 1545, Henry VIII was watching as his warship Mary Rose sank off Portsmouth in the middle of a battle.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "She was 34 years old and one of his favorite ships.",
+    "sources": [
+     "https://maryrose.org/the-history-of-the-mary-rose/",
+     "https://www.rmg.co.uk/stories/maritime-history/mary-rose"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Why she sank is still not certain.",
+    "sources": [
+     "https://www.mentalfloss.com/history/mary-rose-tudor-warship-facts",
+     "https://en.wikipedia.org/wiki/Mary_Rose"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Divers later found the skeleton of a small dog on board.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Mary_Rose",
+     "https://maryrose.org/meet-the-crew/"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "hundreds of deaths"
+  ],
+  "sources": [
+   "https://www.rmg.co.uk/stories/maritime-history/mary-rose",
+   "https://www.mentalfloss.com/history/mary-rose-tudor-warship-facts",
+   "https://en.wikipedia.org/wiki/Mary_Rose"
+  ],
+  "conflict": "Julian date then used in England; not moved.",
+  "wording": [
+   "Say that the cause is still not certain."
+  ],
+  "subject": "Mary Rose",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Mental Floss",
+   "Mary Rose Trust"
+  ]
+ },
+ {
+  "month_day": "07-20",
+  "year": 1985,
+  "calendar": "gregorian",
+  "event": "On July 20, 1985, divers off the Florida Keys found the main treasure of the Spanish galleon Atocha, which Mel Fisher had been hunting for 16 years.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The radio message said that the charts could be put away: the main pile was found.",
+    "sources": [
+     "https://www.melfisher.org/copy-of-1622-galleons",
+     "https://interestingengineering.com/culture/an-engineer-found-the-most-valuable-underwater-treasure-ever-discovered"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Fisher's son and daughter-in-law had died during the search exactly ten years earlier, to the day.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Mel_Fisher",
+     "https://indianrivermagazine.com/emags/Summer18OnlineEdition/page_94.html"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "The ship had gone down in a hurricane in 1622.",
+    "sources": [
+     "https://archive.dartmouthalumnimagazine.com/article/1987/5/1/a-spanish-galleons-real-treasure",
+     "https://www.melfisher.org/copy-of-1622-galleons"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "three people died during the search in 1975"
+  ],
+  "sources": [
+   "https://www.melfisher.org/copy-of-1622-galleons",
+   "https://interestingengineering.com/culture/an-engineer-found-the-most-valuable-underwater-treasure-ever-discovered",
+   "https://indianrivermagazine.com/emags/Summer18OnlineEdition/page_94.html"
+  ],
+  "conflict": "",
+  "wording": [],
+  "subject": "Atocha",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Mel Fisher Maritime Museum",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "07-24",
+  "year": 1911,
+  "calendar": "gregorian",
+  "event": "On July 24, 1911, the Yale lecturer Hiram Bingham was led by local people to Machu Picchu, a mountain city almost unknown to the outside world.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "An eleven-year-old boy took him along the ridge to the main ruins.",
+    "sources": [
+     "https://www.history.com/this-day-in-history/july-24/machu-picchu-discovered",
+     "https://en.wikipedia.org/wiki/Machu_Picchu"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Farmers were already living there and using the old terraces.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Machu_Picchu",
+     "https://www.history.com/this-day-in-history/july-24/machu-picchu-discovered"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "Bingham was not a trained archaeologist.",
+    "sources": [
+     "https://www.ebsco.com/research-starters/history/bingham-discovers-machu-picchu",
+     "https://en.wikipedia.org/wiki/Machu_Picchu"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "do not write that he \"discovered\" it: local people knew it, and objects taken to Yale were later disputed"
+  ],
+  "sources": [
+   "https://www.smithsonianmag.com/history/who-discovered-machu-picchu-52654657/",
+   "https://www.history.com/this-day-in-history/july-24/machu-picchu-discovered",
+   "https://www.ebsco.com/research-starters/history/bingham-discovers-machu-picchu"
+  ],
+  "conflict": "",
+  "wording": [
+   "Local people knew the place: never say it was unknown."
+  ],
+  "subject": "Machu Picchu",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "Wikipedia"
+  ]
+ },
+ {
+  "month_day": "08-12",
+  "year": 1990,
+  "calendar": "gregorian",
+  "event": "On August 12, 1990, Sue Hendrickson went for a walk in South Dakota while her team dealt with a flat tire, and found one of the most complete T. rex skeletons ever.",
+  "facts": [
+   {
+    "id": "f2",
+    "statement": "The FBI later seized the bones in a dispute over who owned them.",
+    "sources": [
+     "https://www.discoverwildlife.com/prehistoric-life/sue-trex-discovery",
+     "https://www.history.com/articles/sue-tyrannosaurus-rex-facts"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "It sold at auction for more than 8 million dollars, with McDonald's and Disney helping to pay.",
+    "sources": [
+     "https://www.history.com/articles/sue-tyrannosaurus-rex-facts",
+     "https://www.fieldmuseum.org/blog/sue-t-rex"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "The skeleton is about 67 million years old.",
+    "sources": [
+     "https://www.discoverwildlife.com/prehistoric-life/sue-trex-discovery",
+     "https://www.fieldmuseum.org/blog/sue-t-rex"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "bones from land inside a reservation, their ownership contested"
+  ],
+  "sources": [
+   "https://www.history.com/articles/sue-tyrannosaurus-rex-facts",
+   "https://en.wikipedia.org/wiki/Sue_(dinosaur)",
+   "https://www.discoverwildlife.com/prehistoric-life/sue-trex-discovery"
+  ],
+  "conflict": "",
+  "wording": [
+   "The bones came from land inside the Cheyenne River Indian Reservation and their owner was disputed: no joke about that."
+  ],
+  "subject": "Tyrannosaurus dinosaur",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "History Channel",
+   "BBC Wildlife"
+  ]
+ },
+ {
+  "month_day": "08-18",
+  "year": 1590,
+  "calendar": "julian",
+  "gregorian_equivalent": "08-28",
+  "event": "On August 18, 1590, Governor John White came back to Roanoke Island after three years and found the English colony empty.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The word CROATOAN was carved on a post; three letters, CRO, were cut into a tree.",
+    "sources": [
+     "https://www.nps.gov/people/johnwhite.htm",
+     "https://en.wikipedia.org/wiki/Roanoke_Colony"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "It was the third birthday of his granddaughter Virginia Dare, one of the missing.",
+    "sources": [
+     "https://www.nps.gov/people/johnwhite.htm",
+     "https://www.history.com/this-day-in-history/august-18/roanoke-colony-deserted",
+     "https://en.wikipedia.org/wiki/Roanoke_Colony"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "No distress mark had been left, so he hoped they were alive.",
+    "sources": [
+     "https://www.dncr.nc.gov/blog/2016/08/18/origins-lost-colony-mystery",
+     "https://www.nationalgeographic.com/magazine/article/lost-colony-roanoke-history-theories-croatoan"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "War with Spain had kept him from returning sooner.",
+    "sources": [
+     "https://www.dncr.nc.gov/blog/2016/08/18/origins-lost-colony-mystery",
+     "https://www.history.com/this-day-in-history/august-18/roanoke-colony-deserted",
+     "https://www.nationalgeographic.com/magazine/article/lost-colony-roanoke-history-theories-croatoan"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "a colony that vanished, on the land of the Croatoan people"
+  ],
+  "sources": [
+   "https://www.nps.gov/people/johnwhite.htm",
+   "https://www.dncr.nc.gov/blog/2016/08/18/origins-lost-colony-mystery",
+   "https://www.nationalgeographic.com/magazine/article/lost-colony-roanoke-history-theories-croatoan"
+  ],
+  "conflict": "Old-style (Julian) date used by the English; not moved.",
+  "wording": [
+   "Croatoan was the name of a nearby island and its people: never make the word a riddle."
+  ],
+  "subject": "Roanoke",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "National Park Service",
+   "North Carolina Department of Natural and Cultural Resources"
+  ]
+ },
+ {
+  "month_day": "08-21",
+  "year": 1911,
+  "calendar": "gregorian",
+  "event": "On August 21, 1911, a man who had once worked at the Louvre stole the Mona Lisa from it.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It was a Monday, when the museum was closed to visitors.",
+    "sources": [
+     "https://www.smithsonianmag.com/arts-culture/stolen-how-the-mona-lisa-became-the-worlds-most-famous-painting-16406234/",
+     "https://en.wikipedia.org/wiki/Vincenzo_Peruggia"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The police questioned Pablo Picasso.",
+    "sources": [
+     "https://www.npr.org/2011/07/30/138800110/the-theft-that-made-the-mona-lisa-a-masterpiece",
+     "https://www.history.com/articles/the-heist-that-made-the-mona-lisa-famous",
+     "https://www.smithsonianmag.com/arts-culture/stolen-how-the-mona-lisa-became-the-worlds-most-famous-painting-16406234/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "For two years the painting lay in a trunk in the thief's apartment.",
+    "sources": [
+     "https://www.smithsonianmag.com/arts-culture/stolen-how-the-mona-lisa-became-the-worlds-most-famous-painting-16406234/",
+     "https://www.history.com/articles/the-heist-that-made-the-mona-lisa-famous",
+     "https://en.wikipedia.org/wiki/Vincenzo_Peruggia"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.smithsonianmag.com/arts-culture/stolen-how-the-mona-lisa-became-the-worlds-most-famous-painting-16406234/",
+   "https://www.npr.org/2011/07/30/138800110/the-theft-that-made-the-mona-lisa-a-masterpiece",
+   "https://en.wikipedia.org/wiki/Vincenzo_Peruggia"
+  ],
+  "conflict": "The Smithsonian text says three men; most accounts name only Vincenzo Peruggia. Sources differ on whether Picasso was arrested or only questioned.",
+  "wording": [
+   "Say that Picasso was questioned, not arrested."
+  ],
+  "subject": "Mona Lisa",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Smithsonian Magazine",
+   "NPR"
+  ]
+ },
+ {
+  "month_day": "09-01",
+  "year": 1985,
+  "calendar": "gregorian",
+  "event": "Just after 1 a.m. on September 1, 1985, a camera towed by a French-American expedition deep under the North Atlantic passed over a ship's boiler: the Titanic had been found.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "The search grew out of a secret US Navy mission to study two wrecked nuclear submarines.",
+    "sources": [
+     "https://www.nationalgeographic.com/history/article/titanic-nuclear-submarine-scorpion-thresher-ballard",
+     "https://en.wikipedia.org/wiki/Wreck_of_the_Titanic"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "The team followed a trail of debris on the seafloor to the ship.",
+    "sources": [
+     "https://www.whoi.edu/know-your-ocean/ocean-topics/ocean-human-lives/underwater-archaeology/rms-titanic/1985-discovery-of-rms-titanic/",
+     "https://en.wikipedia.org/wiki/Wreck_of_the_Titanic"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The ship lies in two pieces, about 12,500 feet down.",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Wreck_of_the_Titanic",
+     "https://www.history.com/this-day-in-history/september-1/wreck-of-the-titanic-found"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "grave site of about 1,500 people"
+  ],
+  "sources": [
+   "https://www.whoi.edu/know-your-ocean/ocean-topics/ocean-human-lives/underwater-archaeology/rms-titanic/1985-discovery-of-rms-titanic/",
+   "https://www.history.com/this-day-in-history/september-1/wreck-of-the-titanic-found",
+   "https://en.wikipedia.org/wiki/Wreck_of_the_Titanic"
+  ],
+  "conflict": "",
+  "wording": [
+   "The find was made by an American and French team together."
+  ],
+  "subject": "Titanic",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "Woods Hole Oceanographic Institution"
+  ]
+ },
+ {
+  "month_day": "09-12",
+  "year": 1940,
+  "calendar": "gregorian",
+  "event": "On September 12, 1940, four teenagers in southwest France climbed into a hole in the ground and found the painted cave of Lascaux.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "They hoped it was a secret tunnel to a nearby manor house.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/lascaux-cave/",
+     "https://www.euronews.com/culture/2023/09/12/culture-re-view-a-dog-called-robot-discovers-one-of-the-most-impressive-examples-of-prehis"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "As they told it later, a dog named Robot found the hole.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/lascaux-cave/",
+     "https://www.euronews.com/culture/2023/09/12/culture-re-view-a-dog-called-robot-discovers-one-of-the-most-impressive-examples-of-prehis"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "So many visitors came that the paintings suffered, and the cave was closed in 1963.",
+    "sources": [
+     "https://www.euronews.com/culture/2023/09/12/culture-re-view-a-dog-called-robot-discovers-one-of-the-most-impressive-examples-of-prehis",
+     "https://www.lindahall.org/about/news/scientist-of-the-day/lascaux-cave/",
+     "https://en.wikipedia.org/wiki/Lascaux"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Visitors today see replicas.",
+    "sources": [
+     "https://www.lindahall.org/about/news/scientist-of-the-day/lascaux-cave/",
+     "https://www.euronews.com/culture/2023/09/12/culture-re-view-a-dog-called-robot-discovers-one-of-the-most-impressive-examples-of-prehis",
+     "https://en.wikipedia.org/wiki/Lascaux"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.lindahall.org/about/news/scientist-of-the-day/lascaux-cave/",
+   "https://www.euronews.com/culture/2023/09/12/culture-re-view-a-dog-called-robot-discovers-one-of-the-most-impressive-examples-of-prehis",
+   "https://www.history.com/this-day-in-history/september-12/lascaux-cave-paintings-discovered",
+   "https://en.wikipedia.org/wiki/Lascaux"
+  ],
+  "conflict": "The story of the dog varies, and some accounts say one boy saw the hole on September 8; use \"as they told it later\".",
+  "wording": [
+   "The story of the dog is \"as they told it later\"."
+  ],
+  "subject": "Lascaux",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Linda Hall Library",
+   "Euronews"
+  ]
+ },
+ {
+  "month_day": "10-11",
+  "year": 1982,
+  "calendar": "gregorian",
+  "event": "On October 11, 1982, what was left of Henry VIII's warship Mary Rose was lifted from the seabed on live television, 437 years after she sank.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "More than 60 million people watched.",
+    "sources": [
+     "https://www.imca-int.com/news-events/commentary/40-years-since-the-salvage-of-the-mary-rose/",
+     "https://www.mentalfloss.com/history/mary-rose-tudor-warship-facts"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Near the end part of the lifting frame slipped with a loud crunch and nearly crushed the hull.",
+    "sources": [
+     "https://www.imca-int.com/news-events/commentary/40-years-since-the-salvage-of-the-mary-rose/",
+     "https://en.wikipedia.org/wiki/Mary_Rose"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The wreck had been located in 1971.",
+    "sources": [
+     "https://ingenia.org.uk/articles/raising-and-conserving-the-mary-rose/",
+     "https://maryrose.org/40/",
+     "https://en.wikipedia.org/wiki/Mary_Rose"
+    ]
+   },
+   {
+    "id": "f4",
+    "statement": "Nineteen thousand objects have been recovered from her.",
+    "sources": [
+     "https://ingenia.org.uk/articles/raising-and-conserving-the-mary-rose/",
+     "https://www.mentalfloss.com/history/mary-rose-tudor-warship-facts"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "a ship on which hundreds died"
+  ],
+  "sources": [
+   "https://www.imca-int.com/news-events/commentary/40-years-since-the-salvage-of-the-mary-rose/",
+   "https://maryrose.org/40/",
+   "https://en.wikipedia.org/wiki/Mary_Rose"
+  ],
+  "conflict": "",
+  "wording": [
+   "Only a part of the ship survived: say \"what was left of\" the hull."
+  ],
+  "subject": "Mary Rose",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two",
+    "f4": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Wikipedia",
+   "Mental Floss"
+  ]
+ },
+ {
+  "month_day": "10-16",
+  "year": 1869,
+  "calendar": "gregorian",
+  "event": "On October 16, 1869, workers digging a well in Cardiff, New York, hit a ten-foot stone man; crowds came to see the \"petrified giant\".",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It was a fake, planted there almost a year earlier by the farmer's cousin.",
+    "sources": [
+     "https://www.masshist.org/beehiveblog/2017/02/a-remarkable-deception-the-cardiff-giant-hoax/",
+     "https://www.history.com/articles/the-cardiff-giant-fools-the-nation-145-years-ago",
+     "https://en.wikipedia.org/wiki/Cardiff_Giant"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "Visitors paid 25 cents to look; after two days the price was doubled to 50.",
+    "sources": [
+     "https://www.masshist.org/beehiveblog/2017/02/a-remarkable-deception-the-cardiff-giant-hoax/",
+     "https://www.legendsofamerica.com/ny-cardiffgiant/"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The stone was bought with a lie: it was said to be for a statue of Abraham Lincoln.",
+    "sources": [
+     "https://www.history.com/articles/the-cardiff-giant-fools-the-nation-145-years-ago",
+     "https://www.legendsofamerica.com/ny-cardiffgiant/",
+     "https://en.wikipedia.org/wiki/Cardiff_Giant"
+    ]
+   }
+  ],
+  "sensitivity": [],
+  "sources": [
+   "https://www.masshist.org/beehiveblog/2017/02/a-remarkable-deception-the-cardiff-giant-hoax/",
+   "https://www.history.com/articles/the-cardiff-giant-fools-the-nation-145-years-ago",
+   "https://en.wikipedia.org/wiki/Cardiff_Giant"
+  ],
+  "conflict": "",
+  "wording": [
+   "The price was 25 cents, later 50."
+  ],
+  "subject": "Cardiff Giant",
+  "fit": "core",
+  "check": {
+   "verdict": "FIX",
+   "applied": true,
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Massachusetts Historical Society",
+   "History Channel"
+  ]
+ },
+ {
+  "month_day": "12-17",
+  "year": 1790,
+  "calendar": "gregorian",
+  "event": "On December 17, 1790, workers in the main square of Mexico City uncovered the huge Aztec Sun Stone, buried since after the Spanish conquest.",
+  "facts": [
+   {
+    "id": "f1",
+    "statement": "It weighs more than 24 tons and is over 11 feet across.",
+    "sources": [
+     "https://blogs.loc.gov/maps/2021/02/excavating-early-archaeology-preserving-the-calendar-stone/",
+     "https://en.wikipedia.org/wiki/Aztec_sun_stone"
+    ]
+   },
+   {
+    "id": "f2",
+    "statement": "It was then fixed to the outside wall of the cathedral and stayed there until 1885.",
+    "sources": [
+     "https://getty.edu/research/exhibitions_events/exhibitions/obsidian_mirror/aztec_calendar_stone.html",
+     "https://en.wikipedia.org/wiki/Aztec_sun_stone"
+    ]
+   },
+   {
+    "id": "f3",
+    "statement": "The square was being repaved at the time.",
+    "sources": [
+     "https://blogs.loc.gov/maps/2021/02/excavating-early-archaeology-preserving-the-calendar-stone/",
+     "https://en.wikipedia.org/wiki/Aztec_sun_stone"
+    ]
+   }
+  ],
+  "sensitivity": [
+   "a sacred stone of a conquered people"
+  ],
+  "sources": [
+   "https://blogs.loc.gov/maps/2021/02/excavating-early-archaeology-preserving-the-calendar-stone/",
+   "https://en.wikipedia.org/wiki/Aztec_sun_stone"
+  ],
+  "conflict": "Sources differ on the reason for the digging: paving the square or work at the cathedral.",
+  "wording": [
+   "Tell only that the square was being repaved."
+  ],
+  "subject": "Aztec Stone Tenochtitlan",
+  "fit": "core",
+  "check": {
+   "verdict": "OK",
+   "date": "2026-12-27",
+   "day": "confirmed",
+   "facts": {
+    "f1": "confirmed_by_two",
+    "f2": "confirmed_by_two",
+    "f3": "confirmed_by_two"
+   }
+  },
+  "source_names": [
+   "Library of Congress",
+   "Getty"
+  ]
+ }
+]

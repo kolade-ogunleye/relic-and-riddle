@@ -34,8 +34,9 @@ ACTS = {
     # posting: post, book, retry, cancel and move a booking, the platform fixes, a new version
     "pubok", "pubno", "simpub", "promote", "postnow", "resend", "rerender", "newversion", "rebook", "fbcaptions",
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
-    "upd", "v2.feedon", "v2.feedoff",
+    "upd", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekgo", "v2.weekskip", "v2.weekswap",
     "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
+    "v2.claudeon", "v2.claudeset", "v2.claudecmp",
     # the queue and the run slot
     "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume", "cpause",
     # rc93: Make, Next to be made, Take it out and Put it back on a topic's page
@@ -57,8 +58,8 @@ ACTS = {
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "postreal", "runstop", "shfind", "upload", "v2.feedask", "v2.timeat",
-           "v2.timetype"]
+           "postreal", "runstop", "shfind", "upload", "v2.claudeask", "v2.feedask", "v2.timeat",
+           "v2.timetype", "v2.weekask"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
@@ -209,7 +210,7 @@ def test_edit_text_on_a_facebook_text_drafts_item_keeps_it_open_while_it_is_a_dr
     from src import fb_text_post as ft
     from tests import test_qf151_fb_text_posts as qf151
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)   # as test_qf151_fb_text_posts's setup fixture
-    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1"])   # one topic gives one post a week (rc100)
     monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
     monkeypatch.setattr(config, "TIMEZONE", config.POST_TIMEZONE)
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])

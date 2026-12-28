@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from src import config, control, notice_conditions, publisher
+from src import config, control, notice_conditions, posting_view, publisher
 from src.posting_view import posting_episode, reel_failed_platforms, reel_unsure, where_unsure
 from tests import test_reel_followers_kept
 
@@ -351,3 +351,47 @@ def test_a_connection_that_was_never_made_goes_to_the_direct_publishers(desk):
         raise requests.ConnectionError("Caused by NewConnectionError('Failed to establish a new connection')")
     desk.web.upload_post = refuses
     assert _first_post(desk) == "published" and sorted(desk.web.posted) == ["facebook", "instagram"]
+
+
+# ----------------------------------------------------------------------------- beside the daily posts and Claude first
+def test_what_upload_posts_record_shows_answers_an_open_platform(desk):
+    _failed(desk, ["facebook"])
+    desk.web.upload_post = lambda platforms: (502, {"message": "gateway"})
+    desk.co.retry_reel(desk.run_id)
+    assert reel_unsure(desk.db, desk.run_id) == ["facebook"]
+    desk.db.set_setting(posting_view.RECORDED + desk.run_id, json.dumps({"facebook": "https://f/1"}))
+    assert reel_unsure(desk.db, desk.run_id) == [] and reel_failed_platforms(desk.db, desk.run_id) == ([], 1)
+
+
+@pytest.mark.parametrize("channel", ["upload-post:fb_text", "upload-post:fb_photo", "upload-post:fb_gallery"])
+@pytest.mark.parametrize("status", ["published", "failed", "unknown"])
+def test_a_feed_post_is_never_the_reels(desk, channel, status):
+    _failed(desk, ["instagram"])
+    desk.db.record_publication(desk.topic, desk.run_id, channel, status, {
+        "platforms": ["facebook"], "retry": "", "post_urls": {"instagram": "https://i/1"}})
+    assert reel_failed_platforms(desk.db, desk.run_id) == (["instagram"], 0) and reel_unsure(desk.db, desk.run_id) == []
+
+
+def test_nothing_is_sent_again_while_the_second_fact_check_is_missing(desk, monkeypatch):
+    from src import second_check
+    _failed(desk)
+    monkeypatch.setattr(second_check, "needed", lambda payload: True)
+    monkeypatch.setattr(second_check, "state", lambda payload, run_dir: second_check.MISSING)
+    said = desk.co.retry_reel(desk.run_id)
+    assert "second fact check" in said and desk.web.sent == []
+    assert not any(p["channel"] == "reel-retry" for p in desk.db.list_publications(desk.run_id))
+
+
+def test_a_rehearsal_says_that_it_rehearses(desk, monkeypatch, caplog):
+    from src import rehearsal
+    monkeypatch.setattr(publisher.UploadPostPublisher, "publish", lambda self, envelope: {"post_urls": {
+        p: f"https://x/{p}" for p in envelope["platforms"]}})
+    with caplog.at_level("INFO", logger="src.publisher"):
+        desk.co.publisher.publish_reel(desk.envelope(desk.run_id))
+        token = rehearsal._SIDE.set(desk.video.parent)
+        try:
+            desk.co.publisher.publish_reel(desk.envelope(desk.run_id))
+        finally:
+            rehearsal._SIDE.reset(token)
+    said = [r.getMessage() for r in caplog.records if " via upload-post..." in r.getMessage()]
+    assert said == [f"{word} facebook+instagram via upload-post..." for word in ("Publishing", "Rehearsing")]

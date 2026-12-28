@@ -38,6 +38,8 @@ GROUPS = {
                       "/analytics videos, /analytics N]"),
         ("improve", "Improvement proposals"), ("digest", "This week's digest"),
         ("accounts", "Check the publishing connections"),
+        ("claude", "Claude first, with Gemini behind it: on or off, its cap, cycle and brake · cap 170 · day 3 · brake 12 · off · "
+                   "[development: compare · compare result]"),
         ("ask", "Ask a question of a run's records · [reply to its card with /ask and the question]"),
         ("issue", "Report a problem · [reply to a card to attach it]"),
         ("clear", "Tidy the chat; reviews stay"),
@@ -122,7 +124,7 @@ def normalise_command(command, args):
         return "history", rest
     elif command == "posts" and first == "slots":
         return "cslots", rest
-    elif command == "v2.claude" and first in ("cap", "day", "off"):   # /claude cap 160 · /claude day 14 · /claude off
+    elif command == "v2.claude" and first in ("cap", "brake", "day", "off"):   # /claude cap 160 · /claude day 14
         return "v2.claudeset", args
     elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
         return ("v2.reelset" if rest else "v2.reels"), rest

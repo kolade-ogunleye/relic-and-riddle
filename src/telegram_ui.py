@@ -43,6 +43,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.selfstock": ("🤖", "Work by itself", "cstat:"),
     "v2.claude": ("🧠", "Claude first", "cstat:"), "v2.claudeask": ("🧠", "Claude first", "cstat:"),   # rc102
     "v2.claudeon": ("🧠", "Claude first", "cstat:"), "v2.claudeset": ("🧠", "Claude first", "cstat:"),
+    "v2.claudecmp": ("⚖️", "Compare", "v2.claude:"),
     # rc93: a post at your own day and time (src/own_time.py)
     "v2.time": ("🕐", "Change time", "cposts:"), "v2.timetype": ("⌨️", "Own time", "cposts:"),
     "v2.timeat": ("🕐", "Post it then?", "cposts:"),
@@ -157,7 +158,7 @@ STARTS = frozenset({
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
     "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
     "v2.ideaadd", "v2.ideago", "v2.ideaseek", "propose", "cpropose",                         # paid work on ideas
-    "v2.claudeon",   # paid work, and it stands where its question was
+    "v2.claudeon", "v2.claudecmp",   # paid work, and each stands where its question was
     "v2.ideaundo"})   # it stands where Add was: the second half of a double tap took the topics out again
 START_STILL_SECONDS = 1.5
 JUST_MOVED = "The page had just changed, so nothing was started. Tap again."
@@ -173,7 +174,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
                   "v2.selfset", "v2.selfgo", "v2.selfleave", "v2.selfstock",
-                  "v2.claudeask", "v2.claudeon", "v2.claudeset",
+                  "v2.claudeask", "v2.claudeon", "v2.claudeset", "v2.claudecmp",
                   "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill",
                   "v2.ideago", "v2.idealimit"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an

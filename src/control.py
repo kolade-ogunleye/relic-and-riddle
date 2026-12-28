@@ -782,6 +782,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
                "v2.claude": "Claude first", "v2.claudeask": "Turn Claude first on?",
                "v2.claudeon": "Turn Claude first on", "v2.claudeset": "Claude first",
+               "v2.claudecmp": "Compare Claude and Gemini",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
@@ -847,7 +848,7 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     from . import claude_first
     if claude_first.on():
         lines.append(f"Claude this billing cycle: ${claude_first.spent(db):.2f} of ${claude_first.cap(db):.2f} "
-                     "(🧠 Claude first)")
+                     f"(🧠 Claude first). {claude_first.counts_here()}")
     elif claude or config.SCRIPT_ENGINE == "claude":
         lines.append(f"Claude this month: ${claude:.2f}" + (f" of ${CLAUDE_MONTHLY_BUDGET_USD:.2f}" if CLAUDE_MONTHLY_BUDGET_USD > 0 else ""))
     # rc-openai: the OpenAI tier against its own cap, once switched on or once it has spent
@@ -4793,6 +4794,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = autopilot.screen(db)
             text = f"{said}\n\n{text}" if said else text
             return text, buttons + [[HOME]]
+        if command == "v2.claudecmp" or (command == "v2.claude" and args.lower().startswith("compare")):   # rc102
+            from . import claude_compare   # the scripts of both, scored blind (development only)
+            typed = args if command == "v2.claudecmp" else args[len("compare"):]
+            said = claude_compare.answer(db, command, typed, (run_actions or {}).get("v2.claudecmp"))
+            return said and (said[0], said[1] + [[HOME]])
         if command in ("v2.claude", "v2.claudeask", "v2.claudeon", "v2.claudeset"):   # rc102: Claude first
             from .claude_first import answer as claude_answer
             text, buttons = claude_answer(db, command, args)

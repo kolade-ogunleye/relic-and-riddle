@@ -35,7 +35,7 @@ ACTS = {
     "pubok", "pubno", "simpub", "promote", "postnow", "resend", "rerender", "newversion", "rebook", "fbcaptions",
     "fbcover", "ytshort", "ytthumb", "cancelpost", "movepost", "rpok", "rpno", "carexpire", "carredraw", "carspace",
     "upd", "v2.reelset", "v2.selfgo", "v2.selfset", "v2.selfleave", "v2.selfstock", "v2.timeok", "v2.timeundo",
-    "v2.claudeon", "v2.claudeset",
+    "v2.claudeon", "v2.claudeset", "v2.claudecmp",
     # the queue and the run slot
     "qrender", "qdoc", "qretry", "requeue", "unqueue", "runstopok", "cresume", "cpause",
     # rc93: Make, Next to be made, Take it out and Put it back on a topic's page

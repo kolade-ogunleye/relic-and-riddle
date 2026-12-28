@@ -12527,7 +12527,7 @@ def main(argv=None) -> int:
             from src import claude_first
             claude_first.announce(coordinator.db, bot)
 
-        scheduler.add_job(say_claude_first, "interval", minutes=1, max_instances=1, coalesce=True)
+        scheduler.add_job(say_claude_first, "interval", minutes=2, max_instances=1, coalesce=True)
 
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and

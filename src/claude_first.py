@@ -389,9 +389,9 @@ def note_success(started: float) -> None:
 
 
 def announce(db: Any, bot: Any) -> int:
-    """Sends the lines that wait (main's daemon, each minute). What could not be sent waits for the next time."""
+    """Sends the lines that wait (daemon and bot, every two minutes). What could not be sent stays for next time."""
     waiting = json.loads(_read(NOTICES, db) or "[]")
-    if waiting:   # one item, the newest line last: a switch to Gemini and back within the minute reads as both
+    if waiting:   # one item, the newest line last: a switch to Gemini and back in between reads as both
         bot.notify("🧠 <b>Claude first</b>\n" + "\n".join(html.escape(x, quote=False) for x in waiting), group="info",
                    key="claude-first")
         with _changing(db) as (_, lines):

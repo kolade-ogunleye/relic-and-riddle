@@ -1202,7 +1202,8 @@ class PipelineDatabase:
         """Human-readable name for a run: "Title" (topic) · date."""
         run = self.get_run(run_id)
         if not run:
-            return run_id
+            from .history_dates import label as date_label   # rc100: a text post of a date in history has no run
+            return date_label(run_id) or run_id
         topic = self.get_topic_by_id(run["topic_id"]) or {}
         title = run["script_payload"].get("title") or topic.get("title") or run["topic_id"]
         place = (topic.get("location") or {}).get("name") or topic.get("title", "")
@@ -1236,7 +1237,8 @@ class PipelineDatabase:
     def run_name_within(self, run_id: str, room: int) -> str:
         """A run's short name where it must fit (a button, the lock screen): name_within."""
         names = self.run_names(run_id)
-        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else run_id[:room]
+        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else (
+            self.run_label(run_id)[:room])
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

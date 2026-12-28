@@ -245,12 +245,14 @@ def _sensitive(editorial_json: str | None) -> bool:
     return bool(json.loads(editorial_json or "{}").get("sensitivity"))
 
 
-def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "") -> str:
+def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "", sensitive: bool | None = None
+                    ) -> str:
     """Why the topic cannot be published on `at`'s audience day (now by default): "" unless it is sensitive and
     another sensitive topic is published, publishing, unconfirmed or booked within SENSITIVE_TOPIC_GAP_DAYS of it.
-    Runs of the same topic (a regeneration, a documentary) never space each other. Uses the caller's connection."""
+    Runs of the same topic (a regeneration, a documentary) never space each other. Uses the caller's connection.
+    `sensitive`: said by the caller for a post that is no topic's (a date in history: src/history_dates.py)."""
     row = conn.execute("SELECT editorial_json FROM topics WHERE id = ?", (topic_id,)).fetchone()
-    if not row or not _sensitive(row[0]):
+    if not (sensitive if sensitive is not None else row and _sensitive(row[0])):
         return ""
     day, gap = _day(at or datetime.now(UTC)), config.SENSITIVE_TOPIC_GAP_DAYS
     # A publication counts once any platform published it, even when its run later failed.
@@ -271,6 +273,15 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
                                             (other[0], *UPKEEP_CHANNELS)).fetchall()]
         if any(abs((day - _day(when)).days) <= gap for when in shown or [other[2]]):
             return TOO_CLOSE
+    # rc100: a sensitive date in history that went out as a text post belongs to no run
+    for date_post in conn.execute(
+            "SELECT due_at FROM scheduled_posts WHERE kind = 'fb_text' AND status = 'published' AND "
+            "json_array_length(detail_json, '$.sensitivity') > 0 AND run_id <> ?", (run_id,)).fetchall():
+        try:
+            if abs((day - _day(date_post[0])).days) <= gap:
+                return TOO_CLOSE
+        except (ValueError, OverflowError, TypeError):
+            continue
     for booked in conn.execute(
             "SELECT p.due_at, p.status, t.editorial_json FROM scheduled_posts p JOIN runs r ON r.run_id = p.run_id "
             "JOIN topics t ON t.id = r.topic_id WHERE p.run_id <> ? AND r.topic_id <> ? AND p.kind = 'reel' "

@@ -205,12 +205,13 @@ def rate_limit_holds_per_test():
     yield
     if (commons := sys.modules.get("src.commons")) is not None:
         commons._held_until.clear()
+        commons._search_rests_until.clear()   # rc100: a run a later test starts waited out ten real minutes of it
     if (film := sys.modules.get("src.archive_film")) is not None:
         film._held_until = 0.0
     if (evidence := sys.modules.get("src.free_evidence")) is not None:
         evidence._openalex_held_until, evidence._openalex_waited = None, False
     if (pool := sys.modules.get("src.asset_pipeline")) is not None:
-        pool._held_until = None
+        pool._held_until = pool._search_rests_until = None
 
 
 @pytest.fixture(autouse=True)

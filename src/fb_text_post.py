@@ -645,6 +645,8 @@ WHAT IS TRUE
   the facts do not give, and never make a fact bigger, surer or more precise than it is. Add no colour of your own: no
   hurry, mood, gesture or thought, no place somebody stood, no likeness to a thing at home ("in a hurry", "where they
   stood", "like the one on your table"). "Most of" stays "most of".
+- A legend, a belief or a theory is told as one in the very sentence that tells it ("Legend says ..."), wherever it
+  stands in the post.
 - At most two lines cite no fact: the line of feeling, and the question.
 - Hold nothing back: whatever you tease, you tell. Never write "you won't believe", "wait for it", "read to the end".
 - Never ask readers to comment, like, react, share, tag, follow or vote, and never write "let us know" or "in the
@@ -1038,6 +1040,9 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
             problems.append(f"\"{sentence}\" calls a contested question settled")
     if fmt.code == "F2" and not _TOLD_AS_BELIEF.search(first_sentence):
         problems.append("line 1 must say that this is a legend, a belief or an earlier view, never state it as fact")
+    cites = [(t["sentence"], set(t.get("fact_ids") or [])) for t in trace or []]
+    problems += unmarked_beliefs(cites if trace is not None else [
+        (s.group(0).strip(), set()) for s in _SENTENCE.finditer(body.replace("\n", " "))], sel)
     if fmt.code == "F4" and not (DISPUTE_MARKERS.search(body) or _NOT_SETTLED.search(body)):
         problems.append("it does not say that the question is still open")
     if sel.entry:
@@ -1083,12 +1088,39 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     return list(dict.fromkeys(problems))
 
 
-# What tells the reader that a statement is a story or a view, not a fact
+# What tells the reader that a statement is a story or a view, not a fact: a word that means only that ("legend",
+# "theory"), or an everyday one ("idea", "story", "claim", "thought") where it can mean nothing else.
 _TOLD_AS_BELIEF = re.compile(
-    r"\b(?:legends?|legendary|myths?|mythical|folklore|tales?|traditions?|traditionally|stor(?:y|ies)|rumou?rs?"
-    r"|theor(?:y|ies)|beliefs?|believed|believe|thought|assumed|assumptions?|supposed(?:ly)?|claimed|claims?|idea"
-    r"|(?:is|are|was|were)\s+said\s+to|(?:people|some|many|they|it\s+is)\s+(?:say|said)|once\s+taken\s+for)\b",
-    re.IGNORECASE)
+    r"\b(?:legends?|legendary|myths?|mythical|folklore|folk\s*tales?|fables?|rumou?rs?|rumou?red|superstitions?"
+    r"|theor(?:y|ies)|beliefs?|misconceptions?|supposedly|allegedly|reputedly|reportedly|traditionally\s+\w+ed"
+    r"|(?:old|older|local|popular|common|famous|ancient|another|long-held|early)\s+(?:stor(?:y|ies)|tales?|ideas?|views?"
+    r"|traditions?|claims?)"
+    r"|(?:the|one|a|some)\s+(?:stor(?:y|ies)|tales?|traditions?|claims?|ideas?)\s+(?:says?|said|goes|went|has\s+it|holds?"
+    r"|held|that|puts?|tells?\s+of)"
+    r"|(?:stor(?:y|ies)|traditions?)\s+(?:says?|has\s+it|holds?|tells?\s+of)|according\s+to\s+(?:\w+\s+)?traditions?"
+    r"|(?:is|are|was|were|been)\s+(?:\w+\s+)?(?:thought|believed|assumed|supposed|presumed|said\s+(?:to|that)"
+    r"|claimed\s+(?:to|that)|taken\s+for|mistaken\s+for)"
+    r"|(?:once|long|widely|initially|originally|first|formerly|previously|wrongly)\s+(?:thought|believed|assumed"
+    r"|considered|identified|interpreted|described|taken\s+for|mistaken\s+for)"
+    r"|(?:people|some|many|they|locals|villagers|scholars|historians|experts|archaeologists|visitors|travell?ers|sailors"
+    r"|everyone)\s+(?:\w+\s+)?(?:say|said\s+(?:that|it|the|a)|believed?\s+(?:that|it|the|a|this)|thought\s+(?:that|it|the|a|this)"
+    r"|assumed|claim(?:ed)?\s+that))\b", re.IGNORECASE)
+
+
+def unmarked_beliefs(sentences: list[tuple[str, set[str]]], sel: Selection) -> list[str]:
+    """The chosen facts that record a legend, a belief or a theory and are first told without saying so, in any format.
+    `sentences`: each with the ids it cites; one that cites none counts for the facts its words state."""
+    out = []
+    for f in sel.facts:
+        if not _TOLD_AS_BELIEF.search(str(f["statement"])):
+            continue
+        first = next((s for s, ids in sentences if not s.endswith("?") and (f["id"] in ids if ids else states(
+            s, f, sel))), "")
+        if first and not (_TOLD_AS_BELIEF.search(first) or DISPUTE_MARKERS.search(first)):
+            out.append(f"\"{first}\" tells a legend or a belief ({f['id']}) as a fact: that sentence must say so")
+    return out
+
+
 _NOT_SETTLED = re.compile(
     r"\b(?:no\s*(?:one|body)\s+(?:\w+\s+)?knows?|not\s+settled|unsettled|still\s+open|open\s+question"
     r"|never\s+(?:been\s+)?(?:settled|explained|identified|deciphered|answered)|no\s+agreement|disagree"

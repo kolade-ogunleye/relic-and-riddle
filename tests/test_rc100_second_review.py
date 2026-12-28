@@ -196,3 +196,38 @@ def test_a_day_lost_after_the_card_was_sent_comes_onto_it(desk, models, clock, m
         week.offer(desk, say, SUNDAY + timedelta(hours=1), [])
     cards = [t for t, _, i in said if i["key"] == ft.item_key(monday["id"])]
     assert len(cards) == 1 and "Friday: no draft, because the AI service did not answer" in cards[0]
+
+# ------------------------------------------------------------------ 6: a legend is told as one
+@pytest.mark.parametrize("line, told", [
+    ("The idea was simple.", False), ("He claimed the throne.", False), ("She thought of a better plan.", False),
+    ("The story begins in a quarry.", False), ("Many believed in him.", False), ("Spain claimed the island.", False),
+    ("They claimed the throne.", False),
+    ("The tale of the tape: 40 meters.", False),
+    ("Legend says a bell rings under the lake.", True), ("The tower was once thought to be a tomb.", True),
+    ("People say the well has no bottom.", True), ("An old story puts a giant under the hill.", True),
+    ("Tradition holds that a shepherd found it.", True), ("One theory puts Atlantis here.", True),
+    ("Early travelers believed that a queen slept here.", True), ("It was long believed to be a fort.", True),
+    ("The stone is said to sing.", True), ("For centuries it was taken for a fort.", True),
+    ("The myth is older than the wall.", True), ("Some claimed that it moved at night.", True),
+])
+def test_only_words_that_mark_a_belief_mark_one(line, told):
+    assert bool(ft._TOLD_AS_BELIEF.search(line)) is told
+
+
+@pytest.mark.parametrize("code", ["F1", "F3"])
+def test_a_legend_in_a_detail_or_a_story_is_marked_as_one_too(code):
+    legend = day._fact("one", "According to legend, a giant carried the cedar beams up the cliff path.")
+    plain = day._fact("two", "Shepherds burned the cedar beams from the cliff path in 1890.")
+    third = day._fact("three", "The cliff path has 40 steps.")
+    facts = [legend, plain] if code == "F1" else [plain, legend, third]
+    sel = ft.Selection(ft.FORMATS[code], "r", "t", facts[0], facts[1:])
+
+    def found(sentence, traced=True):
+        said = [(sentence, "one"), ("Shepherds burned the beams in 1890.", "two")]
+        said = said if code == "F1" else [said[1], said[0]]
+        trace = [{"sentence": t, "fact_ids": [i]} for t, i in said]
+        return [p for p in ft.copy_problems("\n\n".join(t for t, _ in said), trace if traced else None, sel,
+                                            {"facts": facts}, {}) if "legend" in p]
+    bare, marked = "A giant carried the cedar beams up the path.", "Legend says a giant carried the cedar beams."
+    for traced in (True, False):
+        assert found(bare, traced) and found(marked, traced) == [], traced

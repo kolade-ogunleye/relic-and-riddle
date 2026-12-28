@@ -1346,7 +1346,18 @@ def may_write(db: Any, lane: Lane, now: datetime) -> str:
     return "the bot is paused" if is_paused(db) else feed_budget.braked(db, now)
 
 
-_planning = threading.Lock()   # the two lanes' jobs, never at once: one post a day between them
+_planning = threading.Lock()   # whoever writes drafts, one at a time: the two lanes' passes and the swaps
+
+
+def drop_unwritten(db: Any) -> None:
+    """Removes the drafts without a text. Only a process that stopped while it wrote one leaves such a row, and it would
+    fill its day in silence. Called with `_planning` held: nobody is writing one now."""
+    with db._conn() as conn:
+        gone = conn.execute("DELETE FROM scheduled_posts WHERE kind IN (?, ?) AND status = ? AND (detail_json IS NULL "
+                            "OR json_valid(detail_json) AND COALESCE(json_extract(detail_json, '$.text'), '') = '')",
+                            (*FEED_KINDS, DRAFT)).rowcount
+    if gone:
+        log.warning("%s Facebook draft(s) without a text, left by a process that stopped, removed.", gone)
 
 
 def day_drafted(db: Any, day: date) -> bool:
@@ -1399,6 +1410,7 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
         return []
     made: list[int] = []
     with _planning:
+        drop_unwritten(db)
         planned = [] if (held_up := may_write(db, lane, now)) else list(h.offers(db, now, week.week_end(now)))
         for n, (slot, offer) in enumerate(planned):
             name = feed_budget.what(lane.kind, slot)

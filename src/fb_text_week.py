@@ -376,6 +376,19 @@ def do_swaps(db: Any, say: Any, now: datetime | None = None) -> list[int]:
     for stays as it was; an outage leaves it for the next minutes."""
     now = now or datetime.now(UTC)
     expire(db, now)
+    if not _swapping(db) or not ft._planning.acquire(blocking=False):
+        return []   # nothing asked for, or a planning pass is writing: the next minute
+    try:
+        ft.drop_unwritten(db)
+        made = _write_swaps(db, say, now)
+    finally:
+        ft._planning.release()
+    if made and say:
+        offer(db, say, now, made)
+    return made
+
+
+def _write_swaps(db: Any, say: Any, now: datetime) -> list[int]:
     made = []
     for pid in _swapping(db):
         post = next((p for p in posts(db, now) if p["id"] == pid), None)
@@ -408,8 +421,6 @@ def do_swaps(db: Any, say: Any, now: datetime | None = None) -> list[int]:
                         f"{html.escape(why[:1].upper() + why[1:])}. The one there now stays.", section="info",
                         key=f"fbweek-swap:{pid}", replace=True, buttons=[[OPEN]])
         db.set_setting(SWAPS, json.dumps([i for i in _swapping(db) if i != pid]))
-    if made and say:
-        offer(db, say, now, made)
     return made
 
 

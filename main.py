@@ -13080,12 +13080,6 @@ def main(argv=None) -> int:
 
         scheduler.add_job(second_checks, "interval", minutes=10, max_instances=1, coalesce=True)
 
-        def slide_fixes():   # rc102: corrected slides still to be drawn or said, also while posting is paused
-            from src import slide_fix
-            slide_fix.resume(coordinator)
-
-        scheduler.add_job(slide_fixes, "interval", minutes=1, max_instances=1, coalesce=True)
-
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and
             # as an ops notice; every platform then counts as monetised (fail closed; QF-33 review F4).
@@ -13235,6 +13229,12 @@ def main(argv=None) -> int:
             coordinator.only_promoted = bool(args.dry_run)  # a dry-run daemon posts only runs promoted with "Post for real"
             record_posting_mode(coordinator)
             scheduler.add_job(post_due, "interval", minutes=1, max_instances=1, coalesce=True)
+
+            def slide_fixes():   # rc102: corrected slides still to be drawn or said, also while posting is paused
+                from src import slide_fix
+                slide_fix.resume(coordinator)
+
+            scheduler.add_job(slide_fixes, "interval", minutes=1, max_instances=1, coalesce=True)
 
             def plan_fb_text_posts():
                 # QF-151: each coming Facebook text post slot's draft, on its review card, while they are on

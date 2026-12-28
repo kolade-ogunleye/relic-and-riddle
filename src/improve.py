@@ -1291,7 +1291,8 @@ def digest_text(db) -> str:
         lines += digest_lines(db)
     except Exception as e:
         log.info("Audience section unavailable: %s", e)
-    return "\n".join(lines)
+    # A saved record may hold half a character, which Telegram takes in no way: "?" stands there, never no page
+    return "\n".join(lines).encode("utf-8", "replace").decode("utf-8")
 
 
 def digest_page(db, said: str = "", undo: str = "") -> tuple[str, list[list[dict[str, str]]]]:

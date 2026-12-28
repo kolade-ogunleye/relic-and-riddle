@@ -10119,6 +10119,28 @@ def end_suggestions(db) -> None:
         log.warning("The old suggestions were not closed: %s", e)
 
 
+RULES_TEST_FAILED = "rules-test-failed"   # setting: since when the test of writing rules fails; "" once one ends well
+
+
+def rules_tested(bot, db, error: Exception | None) -> None:
+    """How the night's test of new writing rules ended. The first failure is said once, silently (2026-10-24: it failed
+    every night for days as a log line only); the nights after it only in the log, until one has ended well."""
+    failed = bool(db.get_setting(RULES_TEST_FAILED))
+    if error is None:
+        if failed:
+            db.set_setting(RULES_TEST_FAILED, "")
+        return
+    log.warning("The test of new writing rules failed: %s", error)
+    if failed:
+        return
+    from src.control import short_reason
+    bot.notify("🧭 <b>The test of writing rules stopped</b>\n\nVideos and posts go on as before. It tries "
+               "again each night; this is said once.\n"
+               f"<blockquote expandable>{html.escape(short_reason(str(error), 600))}</blockquote>", silent=True,
+               group="info", key="improvement-cycle")
+    db.set_setting(RULES_TEST_FAILED, datetime.now(UTC).isoformat())
+
+
 def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
     """A writing rule that won its test, for the operator's yes or no. The clean chat makes them one item (design
     §6.1.3: the 29 Oct three-card complaint); otherwise each is its own card with its buttons."""
@@ -13716,8 +13738,9 @@ def main(argv=None) -> int:
                     for p in improve.update_gates(coordinator.db, rows):
                         if p["status"] == "ready":
                             proposal_notice(bot, coordinator.db, p)
-            except Exception as e:  # nothing of yours waits for it; the next night tries again
-                log.exception("The test of new writing rules failed: %s", e)
+                rules_tested(bot, coordinator.db, None)
+            except Exception as e:  # noqa: BLE001 - the next night tries again
+                rules_tested(bot, coordinator.db, e)
 
         def weekly_digest():
             from src import improve

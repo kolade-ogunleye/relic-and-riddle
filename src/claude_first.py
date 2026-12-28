@@ -362,7 +362,8 @@ def _cause(e: BaseException) -> str:
     if status == 402:
         return "credit"
     if status == 429:   # the usage tier's monthly spend cap comes as a 429 too
-        return "limit" if "enforced_spend_limit_reached" in json.dumps(at.body, default=str) else "busy"
+        said = json.dumps(getattr(at, "body", None), default=str)
+        return "limit" if "enforced_spend_limit_reached" in said else "busy"
     if isinstance(e, CreditExhausted):
         return "limit" if "usage limit" in str(e) else "credit"
     if status == 400 and re.search(r"\b(?:usage|spend(?:ing)?) limits?\b", str(at), re.IGNORECASE):

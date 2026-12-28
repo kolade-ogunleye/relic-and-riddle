@@ -456,15 +456,20 @@ def fields_screen(db: Any) -> Screen:
                   *[cells[k:k + 2] for k in range(0, len(cells), 2)], search]
 
 
-def decide_screen(db: Any, args: str = "", said: str = "") -> Screen:
+WORD = "word"   # the "field" of a Bring it back on Decide
+
+
+def decide_screen(db: Any, args: str = "", said: str = "", undo: str = "") -> Screen:
     """The proven ideas only you can decide on, one on a card that names the open question; the next takes its place.
-    `args`: an idea's slug. Add stands there only while everything else holds."""
+    `args`: an idea's slug; `undo`: the one that tap put away. Add stands there only while everything else holds."""
     from . import idea_pool, topic_intake, topic_proposer
     from .models import TopicProposal
     waiting = idea_pool.undecided(db)
+    back = [[_button("↩️ Bring it back", f"v2.ideaback:{WORD}:{_mark(undo)}")]] if undo else []
     if not waiting:
         return _joined(said, "❓ <b>Nothing waits for your word</b>",
-                       "A proven idea waits here only when it is sensitive, or when a doubt stayed."), _undo_rows(db)
+                       "A proven idea waits here only when it is sensitive, or when a doubt stayed."), [
+                           *back, *_undo_rows(db)]
     slug = args if args in waiting else next(iter(waiting))
     record = waiting[slug]
     questions = idea_pool.open_questions(record)
@@ -479,7 +484,7 @@ def decide_screen(db: Any, args: str = "", said: str = "") -> Screen:
     return _joined(said, f"❓ <b>Your word is needed</b>\n<i>{_count(len(waiting), 'idea waits', 'ideas wait')}</i>",
                    "\n".join(f"❓ {html.escape(q)}" for q in questions.values()),
                    topic_proposer.proposal_text(TopicProposal.model_validate(record)), checks), [
-        *add, [_button("✖ Not for us", f"ptskip:0:{slug}")], *_undo_rows(db)]
+        *add, [_button("✖ Not for us", f"ptskip:0:{slug}")], *back, *_undo_rows(db)]
 
 
 # ------------------------------------------------------------------ taps
@@ -524,6 +529,11 @@ def answer(db: Any, command: str, args: str, research: Callable[..., Any] | None
             topic_proposer.leave_out(db, slug, out == "1")
         return list_screen(db, page)
     field, _, number = args.strip().partition(":")
+    if command == "v2.ideaback" and field == WORD:
+        slug = str(topic_proposer._put_away(db).get("slug") or "")
+        title = topic_proposer.bring_back(db, slug) if slug and _mark(slug) == number else ""
+        return decide_screen(db, slug if title else "", f"↩️ Back on this page: {html.escape(title)}" if title else
+                             "It cannot be brought back any more. Nothing was changed.")
     field = field if field in FIELDS else ALL
     if command == "v2.ideaf":
         return fields_screen(db)

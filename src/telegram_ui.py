@@ -103,13 +103,13 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "crev": ("🎬", "Review", None),
     # QF-151: a Facebook text post's card (from its Needs-you item or Posting), its Approve & post confirmation, its
     # Edit text prompt, and the decisions taken on it (each answers with the card again)
-    "fbt": ("📝", "Text post", "cposts:"), "fbtask": ("📝", "Post this text?", "cposts:"),
-    "fbtedit": ("✏️", "Edit text post", "cposts:"), "fbtgo": ("📝", "Text post", "cposts:"),
+    "fbt": ("📝", "Text post", "cposts:"), "fbtask": ("📝", "Post this text?", "v2.week:"),
+    "fbtedit": ("✏️", "Edit text post", "v2.week:"), "fbtgo": ("📝", "Text post", "cposts:"),
     "fbtskip": ("📝", "Text post", "cposts:"), "fbtundo": ("📝", "Text post", "cposts:"),
     "fbtok": ("📝", "Text post", "cposts:"), "fbtno": ("📝", "Text post", "cposts:"),
     # QF-151 P1: a Facebook photo card's card (its image with the review), its Approve & post confirmation and the
     # decisions taken on it
-    "fbp": ("🏞", "Photo card", "cposts:"), "fbpask": ("🏞", "Post this photo card?", "cposts:"),
+    "fbp": ("🏞", "Photo card", "cposts:"), "fbpask": ("🏞", "Post this photo card?", "v2.week:"),
     "fbpgo": ("🏞", "Photo card", "cposts:"), "fbpskip": ("🏞", "Photo card", "cposts:"),
     "fbpundo": ("🏞", "Photo card", "cposts:"), "fbpok": ("🏞", "Photo card", "cposts:"),
     "fbpno": ("🏞", "Photo card", "cposts:"),

@@ -459,9 +459,18 @@ def test_s2_3_an_unpaired_surrogate_never_disables_the_dashboard(db, tmp_path, m
     assert f"digest is ready ({show(at, '%a %d %b')})" in dashboard
     dashboard.encode("utf-8")
     db.set_setting(control.DIGEST_KEY, json.dumps({"at": at.isoformat(), "text": "bad \ud800 body"}))
+    dashboard, _ = control.dashboard_text_and_buttons(db, assets_dir=tmp_path)
+    assert "Saved text unreadable" in dashboard
+    # rc102: the digest is drawn live and reads no saved text; what it does read from saved JSON may be as damaged
+    from src import improve
+    improve.ensure_schema(db)
+    with db._conn() as conn:
+        conn.execute("INSERT INTO proposals (id, klass, tier, title, change_json, status, created_at) VALUES "
+                     "('p1', 'script.poll', 'prompt', 't', ?, 'ready', '2026-12-28')",
+                     (json.dumps({"rule": "Never say \ud800 twice."}),))
     text, rows = control.make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)("cdigest", "")
-    assert "Saved text unreadable" in text
-    text.encode("utf-8")
+    assert text.startswith("📰 <b>Digest</b>") and "Never say ? twice." in text
+    json.dumps([text, rows], ensure_ascii=False).encode("utf-8")
 
 
 # ---------------------------------------------------------------- S3: one booking parser, narrow photo errors

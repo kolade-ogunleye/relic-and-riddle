@@ -604,6 +604,7 @@ class PipelineCoordinator:
         _regenerations: int = 0,
         run_id: Optional[str] = None,
         named: bool = False,
+        offered: bool = False,   # ... by a bare /render, not by you: another may be made in its place
         advancing: bool = False,   # the topic is the next one after a topic that could not be made, nobody's choice
     ) -> Dict[str, Any]:
         # freeze cycle 7 round 4 (re-review note): each run starts with no other run's name numbers (figures.names_from)
@@ -799,7 +800,8 @@ class PipelineCoordinator:
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
             try:   # the next topic is named only once it is selected (QF-194); the day's second episode has none (rc92)
                 # rc100: a Render that named its topic makes that one or none
-                next_t = None if named or cadence.is_second(self.db, tid) else self.topic_engine.get_next_topic()
+                next_t = (None if (named and not offered) or cadence.is_second(self.db, tid)
+                          else self.topic_engine.get_next_topic())
             except QueueEmpty:
                 next_t = None
             held = research_hold()   # rc89: then the next is one that needs no research, chosen when it starts
@@ -809,7 +811,7 @@ class PipelineCoordinator:
             second = cadence.is_second(self.db, tid)
             then = ("The day's second episode is not made; the next one starts with tomorrow's daily run."
                     if second else
-                    "You asked for this topic, so no other is made instead." if named else
+                    "You asked for this topic, so no other is made instead." if named and not offered else
                     "The next topic that can be made without research starts now." if held and next_t else
                     "The next topic whose pictures can be made ready starts now." if choose and next_t else
                     f"The next topic, {html.escape(short_title(next_t.get('title') or next_t['id']))}, starts now."
@@ -9877,7 +9879,8 @@ def render_options_words(extra: list[str] | None) -> str:
         if skip or word == "--topic-id":
             skip = not skip
             continue
-        words.append(word)
+        if word != "--offered":
+            words.append(word)
     return " ".join(words)
 
 
@@ -11620,6 +11623,8 @@ def main(argv=None) -> int:
 
     run_p = sub.add_parser("run", help="Produce (and, once approved, publish) one Reel")
     run_p.add_argument("--topic-id")
+    run_p.add_argument("--offered", action="store_true",
+                       help="The topic was offered to a Render that named none: another may be made in its place")
     run_p.add_argument("--auto-approve", action="store_true", help="Skip human review (records who approved)")
     run_p.add_argument("--dry-run", action="store_true", help="Do everything except publish")
     run_p.add_argument(
@@ -11766,7 +11771,7 @@ def main(argv=None) -> int:
             named = bool(args.topic_id) and not previous and coordinator.reuse_from is None
             res = coordinator.run_cycle(args.topic_id, args.auto_approve, args.dry_run, require_live=getattr(args, "require_live", False),
                                         content_format=args.format, _regenerations=regenerations, run_id=getattr(args, "run_id", None),
-                                        named=named)
+                                        named=named, offered=bool(getattr(args, "offered", False)))
         except QueueEmpty as e:
             not_started(coordinator, "Run", str(e))
             _write_result(getattr(args, "result_file", None), {"status": "queue_empty", "detail": str(e)})

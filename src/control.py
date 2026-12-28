@@ -1887,8 +1887,7 @@ def split_render_words(words: str) -> tuple[str, str]:
     while left:
         word = left.pop(0)
         value = left[0].lower() if left else ""
-        if (word.lower() == "fresh" and (value in STEPS or not topic)) or (word.lower() == "reuse" and (
-                value.isdigit() or not topic)):
+        if word.lower() == "reuse" or (word.lower() == "fresh" and (value in STEPS or not topic)):
             options += [word, *left[:1]]
             left = left[1:]
         else:
@@ -1896,11 +1895,16 @@ def split_render_words(words: str) -> tuple[str, str]:
     return " ".join(topic), " ".join(options)
 
 
+_COMMON_WORDS = {"now", "new", "next", "one", "it", "this", "please", "make", "video", "reel", "topic", "again",
+                 "today", "first", "last", "best", "any", "all", "me", "my", "do", "go", "start", "run", "render",
+                 "world", "city"}
+
+
 def topic_by_words(topics: list[dict[str, Any]], words: str) -> tuple[dict[str, Any] | None, str]:
     """(the topic the words name, "") for a typed /render: its number in the queue, its ID as it is or with other
-    capitals, spaces or hyphens, its title, or words that only one topic's title has. (None, why) when they name none
-    or more than one."""
-    from .topic_proposer import _slugify
+    capitals, spaces or hyphens, its title, or two telling words or more that only one topic's title has. (None, why)
+    when they name none or more than one; one word of a title only asks back: a run is paid for."""
+    from .topic_proposer import _STOP, _slugify
     words = words.strip()
     if words.isdigit():
         n = int(words)
@@ -1914,6 +1918,9 @@ def topic_by_words(topics: list[dict[str, Any]], words: str) -> tuple[dict[str, 
         said = set(slug.split("_")) - {""}
         found = [t for t in topics if said and said <= set(
             f"{_slugify(t['id'])}_{_slugify(str(t.get('title') or ''))}".split("_"))]
+        if len(found) == 1 and len(said - _STOP - _COMMON_WORDS) < 2:
+            n = next(i for i, t in enumerate(topics, 1) if t["id"] == found[0]["id"])
+            return None, f"did you mean “{found[0]['title']}”? Then send /render {n}"
     if len(found) == 1:
         return found[0], ""
     if not found:
@@ -3875,7 +3882,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             accepted = db.request_run_cancel(db.resolve_run(args))
             text = "Cancellation requested; the worker will acknowledge at its next stage boundary." if accepted else "This run is no longer producing. Inspect its current status; no upload was cancelled."
             return text, [[{"text": "Jobs", "callback_data": "jobs:"}], [HOME]]
-        if command in ("qrender", "qdoc", "qretry"):
+        if command in ("qrender", "qoffered", "qdoc", "qretry"):   # qoffered: a bare /render's own (below)
             from . import config as app_config
             if command == "qdoc" and not app_config.documentary_enabled():  # a button left on an older message
                 q_text, q_buttons = render_queue_text_and_buttons()
@@ -3960,7 +3967,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if (db.get_run(reused) or {}).get("topic_id") != current["id"]:
                     return refused(f"Run {html.escape(db.run_label(reused))} was made for another topic: only the same "
                                    "topic's work is reused. Nothing was started.")
-            extra = ["--topic-id", current["id"]] + extra
+            extra = ["--topic-id", current["id"], *(["--offered"] if command == "qoffered" else [])] + extra
             # The documentary is made after the Reel and reviewed separately; approving it uploads it to YouTube.
             with start_lock:   # two taps handled at once start one run: the second finds the first starting
                 if busy_topic():
@@ -3981,7 +3988,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             log.info("Render of %s (asked for as %r): %s.", current["id"], args,
                      "started" if started else "not started")
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
-            said = f"⚡ <b>Run: {html.escape(current['title'])}</b>\n{html.escape(res)}\n\n{q_text}"
+            head = f"⚡ <b>Run: {html.escape(current['title'])}</b>\n" if started else ""   # only of a run that starts
+            said = f"{head}{html.escape(res)}\n\n{q_text}"
             if command == "qretry":   # Try again says whether it started the topic: its item closes only then
                 from .notifications import Outcome
                 return Outcome(said, done=bool(started)), q_buttons
@@ -5482,7 +5490,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return _with_words(trigger_run(extra=extra), said, "")
             offered, _ = render_offer(db, assets_dir)
             if offered and not busy_topic() and not render_blocker(db, offered, assets_dir):
-                return handle("qrender", f"{topic_ref(offered['id'])} {options}".strip())
+                return handle("qoffered", f"{topic_ref(offered['id'])} {options}".strip())
             first = _next_topic_or_none(db, assets_dir)
             res = trigger_run(extra=extra) if extra else trigger_run()
             log.info("Render of the next topic: none is ready; the run looks from %s on.", (first or {}).get("id"))

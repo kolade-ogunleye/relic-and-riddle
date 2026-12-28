@@ -294,7 +294,7 @@ def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = Non
     from .meta_token import with_page_token
     body = with_page_token(lambda token: _get(
         f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_PAGE_ID}/video_reels",
-        {"fields": "id,created_time,permalink_url", "limit": 25, "access_token": token}))
+        {"fields": "id,created_time,permalink_url", "limit": 25, "access_token": token}), "reels")
     hit = _nearest(body.get("data") or [], posted, MATCH_WINDOW, taken or set(), "created_time")
     return (str(hit["id"]), "graph timestamp") if hit else (None, "no Page reel matched")
 
@@ -343,11 +343,23 @@ def facebook_insights(video_id: str) -> Dict[str, Any]:
         return {}
     from .meta_token import with_page_token
     out, errors = with_page_token(lambda token: _insights(
-        f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS, token, "FB"))
+        f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS, token, "FB"), "insights")
+    if isinstance(graph := out.get(RETENTION), dict):
+        out[RETENTION] = _shares(graph)
     if not out:
         raise RuntimeError(errors[0] if errors else "no video insights returned yet (Meta can lag up to 48 hours)")
     out["video_id"] = video_id
     return out
+
+
+def _shares(graph: dict[str, Any]) -> dict[str, Any]:
+    """Meta's retention graph as shares (1.0: everybody), whichever way it answers: its page names no unit, and a graph
+    that begins near 100 is in percent. Above 1 stays: a Reel that loops is watched more than once."""
+    try:
+        top = max((float(v) for v in graph.values()), default=0.0)
+        return {k: float(v) / 100 for k, v in graph.items()} if top > 5 else graph
+    except (TypeError, ValueError):
+        return graph
 
 
 def upload_post_analytics(request_id: str, platform: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
@@ -599,23 +611,46 @@ def collect(db, now: Optional[datetime] = None) -> int:
 
 RETENTION = "post_video_retention_graph"
 RETENTION_PASS = 5                   # posts asked in one pass (it runs hourly)
-RETENTION_TRIES = 3                  # and how often one post is asked in all
+RETENTION_TRIES = 3                  # how often one post is asked with one token, at least RETENTION_AGAIN apart
+RETENTION_AGAIN = timedelta(hours=23)
 RETENTION_PAUSE = 2.0                # seconds between two of them
-RETENTION_STATE = "fb_retention:"    # setting per run: how often it was asked
-# What refuses every post alike (the token, a permission, a limit): the pass ends, and the post is not counted as asked
-_NOT_THIS_POST = {"4", "10", "17", "32", "102", "190", "200", "613", "80001"}
+RETENTION_STATE = "fb_retention:"    # setting per run: {"n", "at", "print"}
+# What meets every post alike (the token, a permission, a limit): the pass ends, and nobody's try is used up
+_NOT_THIS_POST = frozenset({4, 10, 17, 32, 102, 190, 283, 341, 613, 80001})
+
+
+def _asked_before(db, run_id: str, of: str, now: datetime) -> int | None:
+    """How often this post was asked with the token of today; None while its last time is too near."""
+    try:
+        state = json.loads(db.get_setting(RETENTION_STATE + run_id) or "{}")
+    except ValueError:
+        state = {}
+    if not isinstance(state, dict) or state.get("print") != of:      # another token may be told what the last was not
+        return 0
+    last = _when(state.get("at"))
+    return None if last and now - last < RETENTION_AGAIN else int(state.get("n") or 0)
 
 
 def fill_retention(db, now: datetime | None = None, pause: Any = time.sleep) -> int:
     """The retention graph of the Facebook Reels that are out and were measured without one: the old token could not
     read it, so Upload-Post's counts stand alone (production until 27 December 2026). It is a figure over the post's
     whole life, so it is added to the newest snapshot with the day it was read (`retention_at`), and nothing measured is
-    changed. The newest posts first, RETENTION_PASS a pass, each asked RETENTION_TRIES times at most. Returns how many
-    it filled."""
+    changed. The newest posts first, RETENTION_PASS a pass. A post Meta has no figures of, or answers with a fault of
+    its own, has used up a try and the next one follows. Never raises. Returns how many it filled."""
+    try:
+        return _fill_retention(db, now or datetime.now(UTC), pause)
+    except Exception as e:  # noqa: BLE001 - what stands behind it in the hourly pass still runs
+        log.warning("Facebook's retention graphs could not be filled: %s", _redact(f"{type(e).__name__}: {e}"))
+        return 0
+
+
+def _fill_retention(db, now: datetime, pause: Any) -> int:
+    from . import meta_token
+    from .token_mask import number
     if not _fb_ready():
         return 0
     ensure_schema(db)
-    now = now or datetime.now(UTC)
+    of = meta_token.fingerprint(db)
     with db._conn() as conn:
         rows = conn.execute(
             "SELECT m.run_id, m.snapshot, m.metrics_json, p.response_payload_json, p.created_at "
@@ -629,8 +664,10 @@ def fill_retention(db, now: datetime | None = None, pause: Any = time.sleep) -> 
             (f'%"{RETENTION}": {{%',))}
     filled = asked = 0
     for r in rows:
-        tries = int(db.get_setting(RETENTION_STATE + r["run_id"]) or 0)
-        if r["run_id"] in done or tries >= RETENTION_TRIES or now - _posted_at(r["created_at"]) < timedelta(days=2):
+        if r["run_id"] in done or now - _posted_at(r["created_at"]) < timedelta(days=2):
+            continue
+        tries = _asked_before(db, r["run_id"], of, now)
+        if tries is None or tries >= RETENTION_TRIES:
             continue
         if asked == RETENTION_PASS:
             break
@@ -639,16 +676,18 @@ def fill_retention(db, now: datetime | None = None, pause: Any = time.sleep) -> 
         asked += 1
         res = json.loads(r["response_payload_json"] or "{}")
         item = {"run_id": r["run_id"], "response": res, "posted_at": r["created_at"]}
+        got: dict[str, Any] = {}
         try:
             video, _how = _graph_id(db, "facebook", item, res.get("request_id") or r["run_id"])
             got = facebook_insights(video) if video else {}
         except (RuntimeError, requests.RequestException) as e:
-            if not isinstance(e, ApiError) or str(e.code) in _NOT_THIS_POST or (e.status or 0) >= 500:
+            code = number(getattr(e, "code", None))
+            if isinstance(e, (requests.RequestException, meta_token.NoAnswer, meta_token.Refused)) or (
+                    getattr(e, "status", None) == 429 or code in _NOT_THIS_POST or code and 200 <= code < 300):
                 log.info("Facebook's retention graphs: this pass ends (%s).", _redact(e))
                 break
-            got = {}
             log.info("Facebook's retention graph of %s could not be read: %s", r["run_id"], _redact(e))
-        db.set_setting(RETENTION_STATE + r["run_id"], str(tries + 1))
+        db.set_setting(RETENTION_STATE + r["run_id"], json.dumps({"n": tries + 1, "at": now.isoformat(), "print": of}))
         if not isinstance(got.get(RETENTION), dict) or not got[RETENTION]:
             continue
         data = json.loads(r["metrics_json"] or "{}")

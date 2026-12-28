@@ -153,6 +153,11 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     wrong = wrong_lines(db) + (voice or [])
     if low := storage.warning(db):
         wrong.append(low)
+    from . import notifications
+    meta = meta_token.line(db)
+    if meta.startswith("⚠️"):      # a fault never stands under "All in order"; its open message says it already
+        wrong += [] if notifications.has_open(db, meta_token.KEY) else [meta]
+        meta = ""
     lines = ["📊 <b>Status</b>"]
     if wrong:
         more = len(wrong) - SHOWN
@@ -164,7 +169,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     fine = [
         today.line(db) if not today.not_in_order(db) else "",
         _accounts(db),
-        meta_token.line(db),
+        meta,
         ""
         if voice or _writing_fault(db)
         else "⏳ Voice: being asked"

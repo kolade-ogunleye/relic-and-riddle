@@ -544,6 +544,8 @@ class PipelineCoordinator:
         from src.visual_engine import VisualEngine
 
         self.db = db or PipelineDatabase()
+        from src import meta_token
+        meta_token.keep_in(self.db)      # which token a cover, captions and figures worked with is kept here
         llm.configure_usage(self.db.record_llm_usage, self.db.claude_cap_spend)
         self.health_checker = PreFlightHealthChecker()
         self.lifecycle_manager = AssetLifecycleManager(db=self.db)   # never a pending run's files (QF-110)
@@ -11172,14 +11174,19 @@ def recheck_accounts(db) -> bool:
         return False
 
 
-def start_account_rechecks(db, stop: threading.Event | None = None) -> threading.Thread:
-    """The bot-only process has no scheduler: a thread asks recheck_accounts every RECHECK_POLL_MINUTES (P-04)."""
-    from src import accounts
+def start_account_rechecks(db, stop: threading.Event | None = None, tell: Callable[..., Any] | None = None
+                           ) -> threading.Thread:
+    """The bot-only process has no scheduler: a thread asks recheck_accounts every RECHECK_POLL_MINUTES (P-04), and what
+    the one Meta token may do (`tell`: how that is said) at its start and then once a day."""
+    from src import accounts, meta_token
     stop = stop or threading.Event()
 
     def loop() -> None:
+        starts = 5                 # without an answer the token is asked about again, a few turns long
         while True:
             recheck_accounts(db)
+            if tell is not None:
+                starts = 0 if meta_token.check(db, tell, start=starts > 0) else max(0, starts - 1)
             if stop.wait(accounts.RECHECK_POLL_MINUTES * 60):
                 return
     thread = threading.Thread(target=loop, name="account-rechecks", daemon=True)
@@ -12229,7 +12236,7 @@ def main(argv=None) -> int:
                     except Exception as e:
                         log.debug("Review sweep failed: %s", e)
             threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
-            start_account_rechecks(db, services)   # P-04: an old account check is redone, never an alarm of its own
+            start_account_rechecks(db, services, bot.notify)   # P-04: an old account check is redone, no alarm
             from src.control import startup_dashboard_card, when_pools_counted
             # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card
             # is built again by this builder (its started line kept) once they are
@@ -12690,9 +12697,12 @@ def main(argv=None) -> int:
         scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(timezone.utc))
 
-        def meta_token_check():   # what the one Meta token reaches: once a day, one notice while something is missing
+        meta_asked: list[bool] = []
+
+        def meta_token_check():   # what the one Meta token may do: at each start, then once a day (src/meta_token.py)
             from src import meta_token
-            meta_token.check(coordinator.db, bot.notify)
+            if meta_token.check(coordinator.db, bot.notify, start=not meta_asked):   # without an answer: asked again
+                meta_asked.append(True)
 
         scheduler.add_job(meta_token_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(UTC))

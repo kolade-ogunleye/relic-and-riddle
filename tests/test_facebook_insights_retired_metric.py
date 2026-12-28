@@ -114,7 +114,9 @@ def test_any_other_refusal_fails_as_one_request(refusing, body, status, platform
             audience.facebook_insights(VIDEO)
         else:
             audience.instagram_insights("17900000000000001")
-    assert len(calls) == 1
+    # never metric by metric; a refusal for want of a permission once more with the other token (src/meta_token.py)
+    both = platform == "facebook" and (body["error"]["code"] in (10, 190) or body["error"].get("error_subcode") == 33)
+    assert [len(asked) > 1 for asked in calls] == [True] * (1 + both)
     assert str(raised.value).startswith(f"HTTP {status}, code {body['error']['code']}")
     assert body["error"]["message"] not in str(raised.value)
 

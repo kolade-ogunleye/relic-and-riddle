@@ -1027,18 +1027,17 @@ class FacebookPageReelsPublisher:
         ready = is_configured(self._token) if self._token is not None else meta_token.available()
         return ready and is_configured(self.page_id)
 
-    def _once_more(self, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-        """A captions or cover call; once more with a new Page token when Meta says that this one is not valid (nothing
-        was done then)."""
+    def _page_call(self, kind: str, call: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
+        """A captions or cover call with the token that may make it (src/meta_token.py with_page_token), and in its
+        result whose token that was."""
         from . import meta_token
-        used = self.token
+        if self._token is not None:
+            return call(self._token)
         try:
-            return call()
-        except PublishFailed as e:
-            if self._token is not None or str(e.code) != meta_token.INVALID or meta_token.page_token(renew=used) in (
-                    "", used):
-                raise
-            return call()
+            return {**meta_token.with_page_token(call, kind), "token": meta_token.used(kind)}
+        except (meta_token.Refused, meta_token.NoAnswer) as e:
+            raise PublishFailed(f"No token for the Facebook Page: {e}", status=getattr(e, "status", None),
+                                code=getattr(e, "code", None), subcode=getattr(e, "subcode", None)) from e
 
     def _call(self, method: str, url: str, timeout: float = 60, **kwargs) -> Dict[str, Any]:
         resp = requests.request(method, url, timeout=timeout, **kwargs)
@@ -1064,18 +1063,20 @@ class FacebookPageReelsPublisher:
             raise PublishFailed(f"No caption file at {srt_path.name}")
         url = f"{self.graph}/{video_id}/captions"
 
-        def send() -> Dict[str, Any]:
+        def send(token: str) -> dict[str, Any]:
             with open(srt_path, "rb") as fh:
-                return self._call("POST", url, timeout=120, data={"access_token": self.token, "default_locale": locale},
+                return self._call("POST", url, timeout=120, data={"access_token": token, "default_locale": locale},
                                   files={"captions_file": (f"captions.{locale}.srt", fh, "text/plain")})  # Graph refuses application/x-subrip (400 #100, 2026-10-27)
-        try:
-            return {"status": "published", "video_id": str(video_id), "locale": locale,
-                    "result": self._once_more(send)}
-        except PublishFailed as e:
-            if 482 not in (e.code, e.subcode):  # anything but "this locale is already on the video"
-                raise
-        self._call("POST", url, timeout=60, data={"access_token": self.token, "locales_to_delete": json.dumps([locale])})
-        return {"status": "published", "video_id": str(video_id), "locale": locale, "replaced": True, "result": send()}
+        def put(token: str) -> dict[str, Any]:
+            done = {"status": "published", "video_id": str(video_id), "locale": locale}
+            try:
+                return {**done, "result": send(token)}
+            except PublishFailed as e:
+                if 482 not in (e.code, e.subcode):  # anything but "this locale is already on the video"
+                    raise
+            self._call("POST", url, timeout=60, data={"access_token": token, "locales_to_delete": json.dumps([locale])})
+            return {**done, "replaced": True, "result": send(token)}
+        return self._page_call("captions", put)
 
     def set_cover(self, video_id: str, image_path: Path) -> Dict[str, Any]:
         """The cover of a posted Facebook video: POST /{video-id}/thumbnails with the image as `source` and
@@ -1089,12 +1090,13 @@ class FacebookPageReelsPublisher:
         if image_path.stat().st_size > 10 * 1024 * 1024:
             raise PublishFailed(f"The cover is {image_path.stat().st_size // 1048576} MB; Facebook takes at most 10 MB")
 
-        def send() -> dict[str, Any]:
+        def put(token: str) -> dict[str, Any]:
             with open(image_path, "rb") as fh:
-                return self._call("POST", f"{self.graph}/{video_id}/thumbnails", timeout=120,
-                                  data={"access_token": self.token, "is_preferred": "true"},
-                                  files={"source": (image_path.name, fh, "image/jpeg")})
-        return {"status": "published", "video_id": str(video_id), "result": self._once_more(send)}
+                result = self._call("POST", f"{self.graph}/{video_id}/thumbnails", timeout=120,
+                                    data={"access_token": token, "is_preferred": "true"},
+                                    files={"source": (image_path.name, fh, "image/jpeg")})
+            return {"status": "published", "video_id": str(video_id), "result": result}
+        return self._page_call("cover", put)
 
     def publish(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         if not self.configured():

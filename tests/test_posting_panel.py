@@ -204,6 +204,7 @@ def test_captions_can_be_added_to_a_posted_facebook_reel(db, tmp_path, monkeypat
         return r
     monkeypatch.setattr(publisher.requests, "request", request)
     monkeypatch.setattr(publisher.FacebookPageReelsPublisher, "configured", lambda self: True)
+    monkeypatch.setattr(publisher.config, "META_PAGE_ACCESS_TOKEN", "t" * 20)       # what it is sent with
     c = _coordinator(db)
     msg = c.add_facebook_captions(run_id)
     assert "Captions added" in msg and "replaced" in msg
@@ -277,6 +278,7 @@ def test_a_cover_can_be_set_on_a_posted_facebook_reel(db, tmp_path, monkeypatch)
         return FakeResp()
     monkeypatch.setattr(publisher.requests, "request", request)
     monkeypatch.setattr(publisher.FacebookPageReelsPublisher, "configured", lambda self: True)
+    monkeypatch.setattr(publisher.config, "META_PAGE_ACCESS_TOKEN", "t" * 20)       # what it is sent with
     c = _coordinator(db)
     assert c.set_facebook_cover(run_id).startswith("🖼 Cover set")
     assert sent[0][0] == ["1419040693748996", "thumbnails"] and sent[0][1]["is_preferred"] == "true"

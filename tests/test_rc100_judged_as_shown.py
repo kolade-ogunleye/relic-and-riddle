@@ -101,3 +101,16 @@ def test_a_record_that_does_not_belong_to_the_video_hides_nothing(run, broken):
         master.unlink()
     colour, contrast, figures = _found(run)
     assert colour == ["fail"] and contrast and figures
+
+
+@pytest.mark.parametrize("folder", ["graphics", "graphics/retimed"])
+@pytest.mark.parametrize("gone, why", [(".mp4.contrast.json", "no layout record"), (".jpg", "no poster")])
+def test_a_shown_graphic_that_cannot_be_judged_is_not_passed(run, folder, gone, why):
+    """Review of rc100: a drawing made again for its beat, with no record of its text, was judged by nobody."""
+    clip = _graphic(run / folder, "graphic_numbers.beat2" if "retimed" in folder else "graphic_numbers", "100 FEET")
+    _master(run, [clip])
+    said = {"narration_script": "It is 100 feet tall."}
+    assert figure_gate.release_check(run, said)[0] == "pass"
+    clip.with_name(clip.name.removesuffix(".mp4") + gone).unlink()
+    status, rows = figure_gate.release_check(run, said)
+    assert status == "needs_review" and len(rows) == 1 and folder in rows[0] and why in rows[0]

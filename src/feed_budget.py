@@ -47,8 +47,9 @@ _kept: dict[tuple[str, str], tuple[Any, dict[str, Any]]] = {}   # (database, wha
 
 
 def what(kind: str, slot: datetime, replaces: int | None = None) -> str:
-    """The name of one draft to write: its slot's, or its swap's."""
-    return f"swap:{replaces}" if replaces is not None else f"{kind}|{slot.astimezone(UTC).isoformat()}"
+    """The name of one draft to write: its day's, or its swap's."""
+    return f"swap:{replaces}" if replaces is not None else (
+        f"{kind}|{slot.astimezone(post_schedule.tz()).date().isoformat()}")
 
 
 def keep(db: Any, name: str, offer: Any, state: dict[str, Any] | None) -> None:

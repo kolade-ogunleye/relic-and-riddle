@@ -251,3 +251,20 @@ def test_a_model_that_is_away_is_still_said_so(desk, models, clock, monkeypatch)
     said, say = _said()
     ft.plan_drafts(desk, SUNDAY, say=say)
     assert "Monday: no draft, because the AI service did not answer" in said[0][0]
+
+# ------------------------------------------------------------------ 8: a day you decided stays decided
+@pytest.mark.parametrize("how", ["skipped", "cancelled"])
+def test_another_time_of_the_day_never_drafts_again_what_you_turned_down(desk, models, clock, monkeypatch, how):
+    _two(monkeypatch)
+    ft.plan_drafts(desk, SUNDAY)
+    post = _by_day(desk)[MONDAY]
+    if how == "skipped":
+        ft.handle(desk, "fbtskip", str(post["id"]))
+    else:
+        desk.update_scheduled_post(post["id"], "pending")
+        desk.update_scheduled_post(post["id"], "cancelled", expect="pending")
+    before = len(models.prompts)
+    for time in ("08:00", "10:30"):
+        monkeypatch.setattr(config, "FB_TEXT_POST_TIME", time)
+        assert ft.plan_drafts(desk, SUNDAY) == [] and len(models.prompts) == before, time
+    assert ft._for_slot(desk, _at(MONDAY, 10))["id"] == post["id"]     # The week still says what became of it

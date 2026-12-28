@@ -1292,13 +1292,20 @@ def get(db: Any, post_id: int | str, kind: str = KIND) -> dict[str, Any] | None:
     return d
 
 
-def _for_slot(db: Any, slot: datetime, kind: str = KIND) -> dict[str, Any] | None:
-    """The post of `kind` made for this slot, whatever its status (one that could not be written is kept as skipped,
-    with its reason), so a slot is drafted once. Of several (one you took another for), the one that stands."""
-    iso = slot.astimezone(UTC).isoformat()
+def _of_the_day(db: Any, slot: datetime, kind: str) -> list[Any]:
+    """The posts of `kind` made or booked for the day of `slot`, at whatever time: its slot may have moved since."""
+    day = slot.astimezone(post_schedule.tz()).date()
     with db._conn() as conn:
-        rows = conn.execute("SELECT id, status FROM scheduled_posts WHERE kind = ? AND json_valid(detail_json) AND "
-                            "json_extract(detail_json, '$.slot') = ?", (kind, iso)).fetchall()
+        rows = conn.execute("SELECT id, status, due_at, json_extract(detail_json, '$.slot') AS slot, json_extract("
+                            "detail_json, '$.skipped_by') AS by FROM scheduled_posts WHERE kind = ? AND "
+                            "json_valid(detail_json)", (kind,)).fetchall()
+    return [r for r in rows if day in (_day(r["slot"]), _day(r["due_at"]) if r["status"] != DRAFT else None)]
+
+
+def _for_slot(db: Any, slot: datetime, kind: str = KIND) -> dict[str, Any] | None:
+    """The post of `kind` made for this day, whatever its status (one that could not be written is kept as skipped, with
+    its reason), so a day is drafted once. Of several (one you took another for), the one that stands."""
+    rows = _of_the_day(db, slot, kind)
     if not rows:
         return None
     return get(db, max(rows, key=lambda r: (r["status"] in LIVE, r["status"] == DRAFT, r["id"]))["id"], kind)
@@ -1326,13 +1333,9 @@ def feed_rows(db: Any, statuses: tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 def slot_open(db: Any, slot: datetime, kind: str = KIND) -> bool:
-    """Whether the slot may still be drafted: nothing was written for it, or only drafts that failed the checks, fewer
-    than TRIES of them. One you skipped or that stands closes it."""
-    iso = slot.astimezone(UTC).isoformat()
-    with db._conn() as conn:
-        rows = conn.execute("SELECT status, json_extract(detail_json, '$.skipped_by') AS by FROM scheduled_posts WHERE "
-                            "kind = ? AND json_valid(detail_json) AND json_extract(detail_json, '$.slot') = ?",
-                            (kind, iso)).fetchall()
+    """Whether the slot's day may still be drafted: nothing was written for it, or only drafts that failed the checks,
+    fewer than TRIES of them. One you skipped or cancelled, or that stands, closes the day, also when its time moved."""
+    rows = _of_the_day(db, slot, kind)
     return len(rows) < TRIES and all(r["status"] == SKIPPED and not r["by"] for r in rows)
 
 

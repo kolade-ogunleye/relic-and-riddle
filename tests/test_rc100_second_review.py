@@ -268,3 +268,17 @@ def test_another_time_of_the_day_never_drafts_again_what_you_turned_down(desk, m
         monkeypatch.setattr(config, "FB_TEXT_POST_TIME", time)
         assert ft.plan_drafts(desk, SUNDAY) == [] and len(models.prompts) == before, time
     assert ft._for_slot(desk, _at(MONDAY, 10))["id"] == post["id"]     # The week still says what became of it
+
+# ------------------------------------------------------------------ 9: two a week until you choose more
+def test_the_starting_plan_is_two_a_week():
+    import re
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(config.__file__).resolve().parent.parent
+    code = ("import os; os.environ.pop('FB_TEXT_POST_DAYS', None); import dotenv; dotenv.load_dotenv = lambda *a, **k: "
+            "False; from src import config, feed_switch; print(feed_switch.plan(None), config.FB_TEXT_POST_DAYS)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
+    assert "two" in out.stdout.split() and "mon:f1" in out.stdout, out.stdout + out.stderr[-400:]
+    template = (root / ".env.example").read_text(encoding="utf-8")
+    assert re.search(r"^FB_TEXT_POST_DAYS=mon:F1,fri:F2$", template, re.M)

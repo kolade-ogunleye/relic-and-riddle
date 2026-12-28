@@ -66,7 +66,7 @@ def service_message(msg: dict[str, Any] | None) -> bool:
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
-                 "filmfind", "fbtextset", "photosubject"}
+                 "filmfind", "fbtextset", "photosubject", "v2.slideset"}
 
 from . import progress_page
 from .telegram_ui import HOME as DONE_BUTTON
@@ -96,7 +96,7 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"v2.figures", "ccar", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+PANEL_ACTIONS = {"v2.figures", "ccar", "v2.slidedeck", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
                  "v2.idea", "v2.ideaf", "v2.ideaadd", "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.idealist",
                  "v2.idealeave", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "ptadd", "ptskip",   # rc93
                  "v2.ideago", "v2.idealimit",
@@ -154,6 +154,7 @@ JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "fil
               "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
               "status": "Status", "accounts": "Checking accounts",
               "propose": "Searching for ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic",
+              "v2.slideset": "Checking your slides",
               "fbtextset": "Checking your text post", "photosubject": "Setting the subject page"}
 
 # The screen a background job was started from, by its resource (the part before ":"): its card
@@ -2007,17 +2008,20 @@ class TelegramApprovalBot:
         # An old marker cannot prove which revision of an actual approval was shown.
         return None if self.db.get_approval(self.db.resolve_run(key)) else key
 
-    def _own_time_wait(self, reply: dict | None) -> str | None:
-        """The post whose ⌨️ Own time page waits for a typed time (own_time.WAIT), taken by this message; None
-        when none waits, or the message replies to another card than the dashboard."""
+    def _page_wait(self, reply: dict | None) -> tuple[str, str] | None:
+        """(the command that takes this message, what its page is about) while a page waits for typed words: a post's ⌨️
+        Own time (own_time.WAIT), a carousel's corrected slides (slide_fix.WAIT); None when none waits, or the message
+        replies to another card than the dashboard."""
         from .own_time import WAIT
+        from .slide_fix import WAIT as SLIDES
+        taken_by = {WAIT: "v2.timeat", SLIDES: "v2.slideset"}
         with self._panel_lock:
             waiting = self._awaiting
-            if not waiting or waiting[0] != WAIT or waiting[1] <= time.time() or (
+            if not waiting or waiting[0] not in taken_by or waiting[1] <= time.time() or (
                     reply and not self._is_dashboard(reply.get("message_id"))):
                 return None
             self._awaiting = None
-        return waiting[2]
+        return taken_by[waiting[0]], waiting[2]
 
     def _fb_text_edit(self, reply: dict | None) -> str | None:
         """The "<post>@<revision>" of the Facebook text post whose open Edit text prompt `reply` answers
@@ -6394,8 +6398,8 @@ class TelegramApprovalBot:
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
         remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
-        own_time_of = None if text.startswith('/') else self._own_time_wait(reply_to)
-        if not text.startswith('/') and not reply_to and own_time_of is None:
+        page_wait = None if text.startswith('/') else self._page_wait(reply_to)
+        if not text.startswith('/') and not reply_to and page_wait is None:
             from .review_panel import INPUT
             with self._panel_lock:
                 waiting = self._awaiting
@@ -6442,9 +6446,9 @@ class TelegramApprovalBot:
                     self._say_conflict(conflict)
                     return
             audit_payload = text
-        elif own_time_of is not None:   # rc93: the day and time a post is to go out (src/own_time.py)
-            command, args = 'v2.timeat', f'{own_time_of}:{text}'
-            audit_payload = f'v2.timeat:{own_time_of}:{text[:80]}'
+        elif page_wait is not None:   # rc93: a post's day and time (src/own_time.py); rc102: a slide's words
+            command, args = page_wait[0], f'{page_wait[1]}:{text}'
+            audit_payload = f'{command}:{page_wait[1]}:{text[:80]}'
         elif (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
             command = 'fbtextset'
@@ -6572,7 +6576,7 @@ class TelegramApprovalBot:
         if plain and (command in SLOW_COMMANDS or command in NUDGE_REPLIES or command == 'shlive'):
             # a text of yours: it leaves once its answer says that it was taken (rc92)
             command_handler = self._settling_words(command_handler, self.keep_words(),
-                                                   command in ('edittext', 'fbtextset', 'shlive'))
+                                                   command in ('edittext', 'fbtextset', 'shlive', 'v2.slideset'))
         if command in NUDGE_REPLIES:
             # Details for a reason card: acknowledged by a nudge; a rejected run's card has done its job.
             try:

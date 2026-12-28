@@ -3510,7 +3510,8 @@ class PipelineCoordinator:
             return "📱 The Reel must be posted first; its carousel follows it."
         live = [p for p in self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown", "posting"),
                                                         run_id=run_id) if p["kind"] == "carousel"]
-        if live:
+        from src import slide_fix
+        if live or any(slide_fix.is_held(p) for p in self.db.list_scheduled_posts(("failed",), run_id=run_id)):
             return "📱 Its carousel is already booked or posted: see Posting."
         every = ("pending", "waiting", "blocked", "posting", "published", "unknown", "failed", "cancelled", "expired")
         before = {p["id"] for p in self.db.list_scheduled_posts(every, run_id=run_id)}
@@ -6928,6 +6929,10 @@ class PipelineCoordinator:
                 return lines
             # The slot it will take, as the daemon will see it (it named the next carousel slot, which the 48 h gap
             # and the 7-day expiry could rule out: operator, 2026-11-03)
+            from src import slide_fix
+            if slide_fix.follow(self.db, post):   # rc102: a correction of its slides still waits for your answer
+                lines.append("🖼 Carousel: held until you use its corrected slides, or keep the old ones")
+                return lines
             lines.append("🖼 Carousel" + self._carousel_words(post, min(datetime.now(UTC), reel_slot), reel_slot)[0])
         return lines
 
@@ -7047,6 +7052,8 @@ class PipelineCoordinator:
             self._posting_now = post
             self._post_booking(post, now)
         self._posting_now = None
+        from src import slide_fix
+        slide_fix.resume(self)   # rc102: corrected slides whose drawing a restart stopped
         self._post_carousel_if_due(now)
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
@@ -7468,7 +7475,8 @@ class PipelineCoordinator:
 
     CAROUSEL_CAPTION_MAX = 2200  # Instagram's caption and comment limit
 
-    def _carousel_request(self, run_id: str, payload: dict[str, Any], slides: list[str]) -> tuple[str, str]:
+    def _carousel_request(self, run_id: str, payload: dict[str, Any], slides: list[str],
+                          fix: dict[str, Any] | None = None) -> tuple[str, str]:
         """(caption, first comment) the carousel posts: its caption as the run's review card showed it (the
         hashtags from the topic's list; publishable.carousel_post_base raises ValueError when the card showed
         another), then the photo credits (_carousel_post). QF-43.
@@ -7482,9 +7490,14 @@ class PipelineCoordinator:
         the run (_ledger_credited_carousel) or the carousel is held.
 
         QF-126b: photo credits whose one-photo lines do not fit are written one line a licence (every photo with its
-        five parts: credits.with_compact_photo_lines), and a caption that holds them so carries them."""
+        five parts: credits.with_compact_photo_lines), and a caption that holds them so carries them.
+
+        rc102: slides whose words you corrected after the approval go out with the caption of that correction, which
+        you approved with them (src/slide_fix.py). `fix`: the correction, before you have (its check)."""
         from src.carousel_lazy import run_folder
-        from src import publishable
+        from src import publishable, slide_fix
+        fix = fix or slide_fix.of_slides(self.db, self.db.get_run(run_id) or {}, slides)
+        payload = slide_fix.words(payload, fix)
         _, final = publishable.carousel_post_base(payload, self.db, run_id,
                                                   (self.db.get_run(run_id) or {}).get("topic_id", ""))
         # A first comment is posted after the carousel and its failure does not fail the post
@@ -7591,6 +7604,8 @@ class PipelineCoordinator:
                 "licence asks for is never shortened, left out or moved to a comment, and the caption was approved "
                 "with its review and cannot be changed now", final=True)
         approved = publishable.approved_carousel(self.db, run_id)
+        if approved and fix and fix.get("copy"):
+            approved = {p: fix["copy"].get(f"carousel.{p}") or text for p, text in approved.items()}
         if approved:
             # Lander ruling r5: each platform posts the caption its approved card showed, with the same credit lines
             # after it; never this release's rebuild of the text (publisher.ApprovedCaptions)
@@ -7616,12 +7631,12 @@ class PipelineCoordinator:
                         "credit its licence asks for is never shortened, left out or moved to a comment, and the "
                         "caption was approved with its review and cannot be changed now", final=True)
                 by_platform[name] = sent
-            caption = (self._short_carousel(run_id, shown, slide_lines, records) if readable else None) \
+            caption = (self._short_carousel(run_id, shown, slide_lines, records, fix) if readable else None) \
                 or ApprovedCaptions(by_platform.get("instagram", caption), by_platform)
         return caption, comment
 
     def _short_carousel(self, run_id: str, shown: list[Path], slide_lines: list[str],
-                        records: list[dict[str, Any]]) -> Any:
+                        records: list[dict[str, Any]], fix: dict[str, Any] | None = None) -> Any:
         """The carousel's approved short captions (rc91, publishable.short_copy) with the one credit line of the photos
         its own slides show, or None: the full captions, already checked, are posted. The credits page is read now and
         must hold each of those photos whole."""
@@ -7633,6 +7648,8 @@ class PipelineCoordinator:
         record = publishable.load_record(self.db, run_id)
         now = publishable.short_copy_now(record, run_id, run_folder(shown[0]))
         base = (((record or {}).get(publishable.SHORT_COPY) or {}).get("copy") or {}) if now.copy else {}
+        if base and fix and fix.get("copy"):   # rc102: a corrected caption has short forms of its own, or none
+            base = fix.get("short") or {}
         if "carousel.instagram" not in base or "carousel.facebook" not in base:
             if now.why:
                 log.info("The carousel of %s is posted with its full credits: %s.", run_id, now.why)
@@ -8063,6 +8080,10 @@ class PipelineCoordinator:
             # will not post and nothing offers a Redraw any more, so its reason is kept without that advice (the
             # item and Details' note both say it so).
             why = self._held_reason(detail)
+            from src import slide_fix
+            if slide_fix.is_held(post):   # rc102: it was never drawn into a slot: it waited for your answer
+                slide_fix.expire(self, post, now, ended)
+                continue
             _write_booking(self.db, post["id"], "expired", detail={
                 **detail, "reason": "held at its slot, and no carousel slot was left in its window",
                 **({"error": f"held at its slot: {why}"} if why else {}),
@@ -8523,6 +8544,12 @@ class PipelineCoordinator:
                 log.warning("Carousel %s of %s not posted at %s: %s", post["id"], post["run_id"], slot, e)
                 mark_day(taken_on or "")
                 return
+            # rc102: as it is now that the lock is held. Its slides may have been corrected while it was awaited
+            # (src/slide_fix.py): it is then held for them, or waits with other slides, and is never sent as it was
+            post = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == post["id"]), None)
+            if post is None:
+                mark_day(taken_on or "")
+                return
             # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
             # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
             # only, also one booked while the day still was one; nothing is booked again or moved. On every other
@@ -8555,13 +8582,19 @@ class PipelineCoordinator:
     def _draw_for_slot(self, run: dict[str, Any]) -> list[str]:
         """The slides the slot posts, drawn or reused, and installed where the publisher posts from; CarouselHeld."""
         from src import carousel_lazy
-        return carousel_lazy.render(Path(run["master_video_path"]).parent, run["script_payload"], self.multiformat_gen,
-                                    QualityAuditor(), in_use=self._photo_in_use(run["run_id"]))
+        from src import slide_fix
+        home, payload = slide_fix.source(self.db, run)
+        files = carousel_lazy.render(Path(run["master_video_path"]).parent, payload, self.multiformat_gen,
+                                     QualityAuditor(), in_use=self._photo_in_use(run["run_id"]), home=home)
+        slide_fix.installed(self.db, run, files)
+        return files
 
     def _send_carousel(self, post: dict[str, Any], run: dict[str, Any], slot: datetime, only: dict[str, Any]) -> bool:
         """The carousel its slot has chosen, drawn, checked and posted, under its lock. True when nothing was posted
         and the slot is free for another. A rehearsal runs this same code days before (src/rehearsal.py)."""
-        from src import carousel_lazy
+        from src import carousel_lazy, slide_fix
+        if slide_fix.outdated(self.db, run, post["files"]):   # rc102: not the corrected slides you chose: drawn again
+            post = {**post, "files": []}
         if not post["files"]:
             # Only the episode that takes the slot is drawn (QF-81), or its preview's drawing reused when nothing
             # changed; the slot is taken first, so a held carousel is never drawn again the same day, nor again
@@ -8570,7 +8603,8 @@ class PipelineCoordinator:
             try:
                 # checked again under the lock (QF-81c): a plan changed or removed while the lock was awaited is
                 # never drawn
-                missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
+                missing = carousel_lazy.plan_problem(slide_fix.source(self.db, run)[0]
+                                                     or Path(run["master_video_path"]).parent)
                 broken = None if missing else self._approval_broken(post["run_id"])
                 if not (missing or broken):
                     with run_context(post["run_id"]), stage_context("media"):
@@ -8818,7 +8852,9 @@ class PipelineCoordinator:
 
         from src import content_ledger
         try:
+            from src import slide_fix
             run = self.db.get_run(post["run_id"]) or run
+            run = {**run, "script_payload": slide_fix.source(self.db, run)[1]}   # rc102: its corrected words
             plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("carousel",))["carousel"]
         except Exception as e:   # noqa: BLE001 - fail open, said once
             self._ledger_error(post["run_id"], "carousel", e)
@@ -8897,6 +8933,11 @@ class PipelineCoordinator:
                 buttons=[[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredrawask:{post['id']}"}]],
                 section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
 
+    def correct_slides(self, command: str, args: str, send_photo: Any = None) -> Any:
+        """✏️ Correct the slides of an approved carousel that waits (rc102): its pages, taps and typed words."""
+        from src import slide_fix
+        return slide_fix.answer(self.db, command, args, self, send_photo)
+
     def redraw_carousel(self, post_id: Any) -> str:
         """The hold alert's 🔁: the held carousel's drawing is discarded and it waits again, first in line for the
         next carousel slot inside its window, where it is drawn afresh and audited before it posts (QF-81).
@@ -8908,6 +8949,10 @@ class PipelineCoordinator:
         post = next((p for p in self.db.list_scheduled_posts(("failed",)) if str(p["id"]) == str(post_id)), None)
         if post is None or post["kind"] != "carousel" or not (post.get("detail") or {}).get("held"):
             return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)
+        from src import slide_fix
+        if slide_fix.is_held(post):   # rc102: it waits for your answer on its corrected slides, not for a drawing
+            return Outcome("🖼 That carousel waits for you: see its corrected slides on its page on Posting.",
+                           done=False)
         from src.posting_view import carousel_elsewhere
         if other := carousel_elsewhere(self.db, post):   # rc99: another booking of it is booked or out; never twice
             self._close_booking_item(post)
@@ -8944,14 +8989,15 @@ class PipelineCoordinator:
                     f"{html.escape(broken)}. It will not post, and nothing was changed.",
                     done=False,
                 )
-            missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
+            home = slide_fix.source(self.db, run)[0] or Path(run["master_video_path"]).parent
+            missing = carousel_lazy.plan_problem(home)
             if missing:  # QF-81c: a redraw draws from this plan, so it would only be held again
                 return Outcome(
                     f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
                     f"{html.escape(missing)}. It will not post, and nothing was changed.",
                     done=False,
                 )
-            carousel_lazy.discard(Path(run["master_video_path"]).parent)
+            carousel_lazy.discard(home)
             now = datetime.now().astimezone()
             again = {"redraw": True, "priority": True, "priority_at": now.isoformat(),
                      "held_before": post["detail"].get("error")}
@@ -9048,15 +9094,18 @@ class PipelineCoordinator:
         if not carousel_lazy.planned(run_dir):
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+            run = self.db.get_run(run_id) or run   # its words now, not those before the wait
             # cancelling its booking leaves an approved run "simulated": the approval itself still says so
             approved = (self.db.get_approval(run_id) or {}).get("decision") == "approved" or run.get("status") in (
                 "approved", "scheduled", "publishing", "publish_unknown", "published")
             with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
-                kept = carousel_lazy.load(run_dir) or {}
+                from src import slide_fix
+                home, payload = slide_fix.source(self.db, run) if approved else (None, run.get("script_payload") or {})
+                kept = carousel_lazy.load(home or run_dir) or {}
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
-                    run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
+                    run_dir, payload, self.multiformat_gen, QualityAuditor(),
                     reuse=not kept.get("held"),   # rc98: one that is held is drawn anew, never shown again as it was
-                    in_use=self._photo_in_use(run_id), approved=approved)
+                    in_use=self._photo_in_use(run_id), approved=approved, home=home)
         if not record.get("held"):   # rc98: and what its slot asks after the drawing: its credits, its captions
             from src import rehearsal
             try:
@@ -9068,7 +9117,7 @@ class PipelineCoordinator:
                 record = {**record, "held": found.problem}
             elif found and found.sure:
                 rehearsal.answered(self.db, run_id)
-        return {**record, "run_dir": str(run_dir)}
+        return {**record, "run_dir": str(home or run_dir)}   # the folder its drawing is in
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
         from src.publication_lock import publication_lock
@@ -12248,6 +12297,7 @@ def main(argv=None) -> int:
                          "shundo": getattr(coordinator, "undo_youtube_short", None),
                          "carpreview": getattr(coordinator, "preview_carousel", None),
                          "carredraw": getattr(coordinator, "redraw_carousel", None),
+                         "slidefix": getattr(coordinator, "correct_slides", None),
                          "carspace": getattr(coordinator, "post_carousel_anyway", None),
                          "carexpire": getattr(coordinator, "expire_spaced_carousel", None)},
             produce_batch=produce_batch,
@@ -13265,6 +13315,7 @@ def main(argv=None) -> int:
                          "shundo": getattr(coordinator, "undo_youtube_short", None),
                          "carpreview": getattr(coordinator, "preview_carousel", None),
                          "carredraw": getattr(coordinator, "redraw_carousel", None),
+                         "slidefix": getattr(coordinator, "correct_slides", None),
                          "carspace": getattr(coordinator, "post_carousel_anyway", None),
                          "carexpire": getattr(coordinator, "expire_spaced_carousel", None)},
                                        produce_batch=produce_batch)

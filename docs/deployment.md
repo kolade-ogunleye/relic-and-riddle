@@ -905,6 +905,17 @@ under the status `gallery`, which older releases (up to v1.0.0-rc100) neither li
 does nothing there. The next release with galleries finds it again: it gets a
 new day while its 14 days run, or expires with one quiet notice.
 
+**Corrected slides (rc102).** The words of an approved carousel that waits can be put right on its page on Posting
+(Correct the slides, or `/slides N`; src/slide_fix.py). Nothing the review binds changes: the correction is a setting
+`carousel-fix:<run>` with a plan and a drawing of its own in the run's folder (`carousel_fix_<n>/`). From accepted words
+until the operator's tap on Use the corrected slides the carousel's booking is held (`failed`, its detail `held` and
+`correcting`), so it takes no slot.
+
+After a rollback an undecided correction is a carousel held at its slot: it posts nothing by itself, and Redraw there
+posts the text the review showed. One in use has its corrected slides in its booking and posts them, but a corrected
+caption is not known there: the caption the review showed goes out with them. To avoid that, cancel that carousel before
+the rollback. The next release with corrections finds them again.
+
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the
 launcher writes `ContentRuntime\logs\<Workload>\managed-stop.json` (`{"at_unix", "action": "stop" | "release

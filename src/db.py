@@ -1901,12 +1901,13 @@ class PipelineDatabase:
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
                               detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
-                              expect: str | None = None, expect_due: str | None = None) -> bool | None:
+                              expect: str | None = None, expect_due: str | None = None,
+                              settings: dict[str, str] | None = None) -> bool | None:
         """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
         `expect`: the status the caller read; the write applies only while the booking still has it, in the same
         statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
         brought the cancelled Reel back to be posted). With `expect`, returns whether it applied (None without it, as
-        before)."""
+        before). `settings`: written with it, or not at all (a correction of its slides: src/slide_fix.py)."""
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
@@ -1923,6 +1924,9 @@ class PipelineDatabase:
                          (self._as_kept(row["kind"], status), due_at,
                           json.dumps(detail, default=str) if detail is not None else None,
                           json.dumps(files) if files is not None else None, _now(), post_id, row["status"]))
+            if settings and cur.rowcount == 1:
+                conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                 [(key, value, _now()) for key, value in settings.items()])
             return cur.rowcount == 1 if expect is not None else None
 
     # A booked Facebook gallery (src/fb_gallery.py) is kept under a status of its own and read and written as
@@ -1968,10 +1972,12 @@ class PipelineDatabase:
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():
                 return None
-            # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands
+            # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands. A carousel held
+            # for a correction of its slides (src/slide_fix.py) goes too: it was booked with the Reel
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled',
                 detail_json = CASE WHEN kind = 'reel' THEN ? ELSE ? END, updated_at = ?
-                WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'carousel', 'tiktok')""",
+                WHERE run_id = ? AND kind IN ('reel', 'carousel', 'tiktok') AND (status IN ({open_marks}) OR
+                (kind = 'carousel' AND status = 'failed' AND detail_json LIKE '%"correcting": {{%'))""",
                                (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
                                 _now(), run_id, *self._OPEN_KEPT))
             if run is not None and run["status"] == "scheduled":

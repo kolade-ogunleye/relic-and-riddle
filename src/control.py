@@ -77,12 +77,17 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             "• Narration and the words in the video are part of it: use New version for those.")
+             "• Narration and the words in the video are part of it: use New version for those."
+             + ("\n• The words on the carousel's slides can be changed: <code>slide 4:</code> is a slide's text, "
+                "<code>slide 4 heading:</code> its heading. The slides are then drawn again." if slides else ""))
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
     if len(intro) + len(template) + len(trailer) > EDIT_ROOM:
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
+        if len(intro) + len(short) + len(str(dict(fields).get("caption") or "")) + len(trailer) > EDIT_ROOM:
+            short = "\n".join(f"{label}: {value}" for label, value in fields
+                              if value and "caption" not in label and (label, value) not in slides)
         block = (f"\n\n<pre><code class=\"language-text\">{html.escape(marker + short)}</code></pre>"
                  f"\n<b>Caption</b> (too long to copy here as a block):\n{collapsible(dict(fields).get('caption', ''), 0)}")
     buttons = [[{"text": f"📎 Copy {label}", "copy_text": {"text": value}}]
@@ -785,6 +790,10 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "v2.feed": "Facebook posts", "v2.feedask": "Turn Facebook posts on?",
                "v2.feedon": "Turn Facebook posts on", "v2.feedoff": "Turn Facebook posts off",
                "v2.time": "Change time", "v2.timetype": "Own time", "v2.timeat": "Post it then?",
+               "v2.slides": "Correct the slides", "v2.slidetype": "Type new slide words",
+               "v2.slideset": "New slide words", "v2.slidedraw": "Draw the slides again",
+               "v2.slidedeck": "See the corrected slides", "v2.slideuse": "Use the corrected slides",
+               "v2.slidekeep": "Keep the old slides",
                "v2.timeok": "Book this time", "v2.timeundo": "Undo a changed time",
                "v2.ok": "Approve & post", "v2.undo": "Undo approval", "v2.off": "A label",
                "rva": "Approve & post (older button)",
@@ -4802,6 +4811,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .own_time import answer
             text, buttons = answer(db, command, args, run_actions or {})
             return text, buttons + [[HOME]]
+        if command.startswith("v2.slide"):   # rc102: the words of a waiting carousel's slides (src/slide_fix.py)
+            from . import slide_fix
+            act = (run_actions or {}).get("slidefix")
+            shown = (act(command, args, send_photo) if act else
+                     slide_fix.answer(db, command, args, send_photo=send_photo))
+            return "" if isinstance(shown, str) else (shown[0], shown[1] + [[HOME]])
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
             text, buttons = confirm_post_now(db, db.resolve_run(args.strip()))
@@ -4931,6 +4946,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
+            if verb == "slides":   # rc102
+                from .slide_fix import is_held, waiting
+                carousel = waiting(db, run_id)
+                if carousel:
+                    return handle("v2.slides" if is_held(carousel) else "v2.slidetype", db.run_key(run_id))
             held = next((p for p in db.list_scheduled_posts(("blocked",), run_id=run_id) if p["kind"] == "reel"), None)
             if verb == "move" and (reel or held):   # of a held one it says why not, and what can be done
                 return handle("v2.time", f"b{(reel or held)['id']}")

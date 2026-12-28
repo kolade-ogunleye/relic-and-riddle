@@ -823,7 +823,7 @@
    "UP045": 48
   },
   "src/telegram_commands.py": {
-   "E501": 4
+   "E501": 3
   },
   "src/telegram_images.py": {
    "E501": 1

@@ -125,6 +125,9 @@ def expiry_words(p: dict[str, Any]) -> str:
 def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
     """A booking's state as the operator reads it; a cancelled one says why and what can be done."""
     words = STATUS.get(p["status"], p["status"])
+    from .slide_fix import is_held
+    if is_held(p):   # rc102
+        return "held: its corrected slides wait for you"
     if expiry_words(p):   # UI-01g round 3: its true reason, not "it waited over 7 days"
         return "expired: " + expiry_words(p)
     if p["status"] == "expired" and (p.get("detail") or {}).get("reason") in PLAN_REASONS:   # QF-73: its true reason
@@ -748,6 +751,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     """One episode's posts in plain words: booked, slot (with how far away), posted, its own links, what went
     wrong, and the actions on it; posting now and cancelling each ask first."""
     from .control import _promotion_problem
+    from .slide_fix import is_held
     e = html.escape
     posts = dict(_episode_bookings(db)).get(run_id, [])
     outlook = carousel_outlook(db)   # QF-73: one plan for the slot, the wait, its warning and its buttons
@@ -810,6 +814,11 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             folder = Path(run.get("master_video_path") or "").parent
             if run.get("master_video_path") and planned(folder) and not no_real_photo(folder):
                 buttons.append([{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}])
+        if p["kind"] == "carousel":   # rc102: its slides' words can be put right while it waits
+            from . import slide_fix
+            correct = slide_fix.button(db, run, p)
+            if correct:
+                buttons.append([correct])
         if p["kind"] == "carousel" and carousel_reach(db, p, plan.get(p["id"])):
             lines.append("  " + e(reach_line(p, plan.get(p["id"]), any(x["kind"] == "fb_gallery" for x in posts),
                                              db=db)))
@@ -824,6 +833,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             links = _post_links(db, run_id, p["kind"])
             if links:
                 lines.append(f"  {links}")
+        elif is_held(p):
+            lines.append("  <i>It takes no slot until you use them. Another carousel can go first.</i>")
         elif p["status"] != "blocked" and detail.get("reason") not in PLAN_REASONS:   # a blocked one lists its
             # reasons below; a carousel the plan left without a slot says so in its status
             note = post_error(detail)
@@ -912,7 +923,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             spaced = any(x["status"] == "expired" and (x.get("detail") or {}).get("reason") in PLAN_REASONS
                          for x in followers)   # QF-73: its own line gives the reason; nothing was cancelled
             # QF-195: an uploading part ("posting") is live: never "cancelled", never booked again beside it
-            if not spaced and not any(x["status"] in FOLLOWER_LIVE for x in followers):
+            if not spaced and not any(x["status"] in FOLLOWER_LIVE or is_held(x) for x in followers):
                 # the Reel posted after all (a retry), its carousel cancelled with the failed slot; one
                 # whose expiry recorded why (UI-01g round 3), or cancelled for another reason, says so on its line
                 lines.append(f"  {_first_upper(_followers_words(db, run_id))}: " + (

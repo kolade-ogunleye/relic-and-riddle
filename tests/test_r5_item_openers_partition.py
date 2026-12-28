@@ -51,13 +51,14 @@ ACTS = {
     "cpropose", "ptadd", "ptskip", "impok", "impno", "imprev",
     "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "v2.idealeave", "v2.ideaadd", "v2.ideano", "v2.ideaback",
     "v2.ideaseek", "v2.ideago", "v2.idealimit",
+    "v2.slideset", "v2.slidedraw", "v2.slideuse", "v2.slidekeep",   # rc102: a correction of a carousel's slides
     # Facebook text and photo cards, TikTok, the YouTube Short: the answers of their questions
     "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
     "shlive", "shnot", "shundo",
 }
 # The openers, by name: each is tapped on an item below (a literal, so a key taken out of OPENS_ONLY fails here too)
 OPENERS = ["ccar", "edit", "fbpask", "fbtask", "fbtedit", "filmlist", "mcancel", "mfmenu", "mnext", "mreview",
-           "postreal", "runstop", "shfind", "upload", "v2.feedask", "v2.timeat",
+           "postreal", "runstop", "shfind", "upload", "v2.feedask", "v2.slidedeck", "v2.slidetype", "v2.timeat",
            "v2.timetype"]
 _PATTERNS = [r"""callback_data['"]?\s*[:=]\s*f?['"]([a-z_]+):""", r"""\bbutton\(\s*[^,()]+,\s*f?['"]([a-z_]+):""",
              r"""job_button\(\s*db,\s*f?['"]([a-z_]+):"""]

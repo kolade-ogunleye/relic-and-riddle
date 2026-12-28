@@ -17,6 +17,7 @@ TOPIC, RUN, POST, TRACK, WORDS, GIVEN, NOBODY = "topic", "run", "post", "track",
 KINDS = {
     "fetchimages": TOPIC, "filmfind": TOPIC, "review": TOPIC, "photosubject": TOPIC,
     "ccar": RUN, "rvx": RUN, "ccov": RUN, "covers": RUN, "edittext": RUN,
+    "v2.slideset": RUN,
     "fbtextset": POST,
     "mkeep": TRACK, "mdel": TRACK, "mnext": TRACK,
     "add": WORDS, "ask": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,

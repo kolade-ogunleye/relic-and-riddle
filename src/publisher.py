@@ -1695,8 +1695,12 @@ class MetaPublisher:
                 from .rehearsal import under_way
                 log.info("%s %s via %s...", "Rehearsing" if under_way() else "Publishing", "+".join(sorted(covers)),
                          pub.name)
+                meta = envelope.get("metadata") or {}   # its text is worked out before anything is sent, never after
+                text = facebook_text(meta) if "facebook" in covers and meta.get("caption") else ""
                 res = pub.publish(dict(envelope, platforms=sorted(covers)))
                 res["channel"] = pub.name
+                if text:
+                    res["facebook_text"] = text   # what fb_caption_check compares with
                 self.db.record_publication(tid, run_id, pub.name, "published", res)
                 log.info("Published via %s.", pub.name)
                 remaining -= covers

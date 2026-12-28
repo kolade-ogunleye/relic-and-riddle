@@ -13,7 +13,11 @@ PAGE_TOKEN = "PAGETOKEN-qrstuvwxyz-SECRET"
 VIDEO = "1234567890123456"
 # What the Graph still serves for a Reel (the video_insights reference, lifetime period); anything else is refused.
 SERVED = {"blue_reels_play_count": 1520, "fb_reels_total_plays": 1710, "post_video_avg_time_watched": 9100,
-          "post_video_followers": 3, "post_video_retention_graph": {"0": 1.0, "15": 0.42}}
+          "post_video_followers": 3, "post_video_retention_graph": {"0": 1.0, "15": 0.42},
+          "post_video_likes_by_reaction_type": {"REACTION_LIKE": 4, "REACTION_ANGER": 1},
+          "post_video_social_actions": {"COMMENT": 3, "SHARE": 2}}
+KEPT = {**{k: v for k, v in SERVED.items() if k not in (audience.FB_REACTIONS, audience.FB_ACTIONS)},   # as stored
+        "likes": 5, "reactions": {"like": 4, "anger": 1}, "angry": 1, "comments": 3, "shares": 2, "video_id": VIDEO}
 INVALID = {"error": {"message": "(#100) The value must be a valid insights metric", "type": "OAuthException",
                      "code": 100, "fbtrace_id": "AbCdEfGhIjK"}}
 
@@ -49,14 +53,14 @@ def test_the_retired_metric_is_not_requested_and_the_reel_is_measured_in_one_cal
     assert "post_impressions_unique" not in audience.FB_METRICS
     out = audience.facebook_insights(VIDEO)
     assert len(graph) == 1
-    assert out == {**SERVED, "video_id": VIDEO}
+    assert out == KEPT
 
 
 def test_a_metric_meta_refuses_does_not_sink_the_others(graph, monkeypatch):
     # The next metric Meta retires: the batch fails with #100, then each metric is asked alone.
     monkeypatch.setattr(audience, "FB_METRICS", audience.FB_METRICS + ("post_retired_next",))
     out = audience.facebook_insights(VIDEO)
-    assert out == {**SERVED, "video_id": VIDEO}
+    assert out == KEPT
     assert graph[0] == list(audience.FB_METRICS)
     assert graph[1:] == [[m] for m in audience.FB_METRICS]
 

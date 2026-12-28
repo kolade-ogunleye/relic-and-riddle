@@ -74,7 +74,9 @@ def rows(db):
 IG_INSIGHTS = {"data": [{"name": "views", "values": [{"value": 121}]}, {"name": "reach", "values": [{"value": 90}]},
                         {"name": "ig_reels_avg_watch_time", "values": [{"value": 7900}]}]}
 FB_INSIGHTS = {"data": [{"name": "fb_reels_total_plays", "values": [{"value": 339}]},
-                        {"name": "post_video_avg_time_watched", "values": [{"value": 6100}]}]}
+                        {"name": "post_video_avg_time_watched", "values": [{"value": 6100}]},
+                        {"name": "post_video_likes_by_reaction_type", "values": [{"value": {"REACTION_LIKE": 4}}]},
+                        {"name": "post_video_social_actions", "values": [{"value": {"COMMENT": 1, "SHARE": 2}}]}]}
 REEL_URLS = {"instagram": "https://www.instagram.com/reel/DQabc123XYZ/",
              "facebook": "https://www.facebook.com/reel/1419040693748996"}
 

@@ -10,6 +10,9 @@ share line, scored on shares plus saves per account reached:
 - identity: names the person by who they are ("the codebreaker you know");
 - interest: names them by what they love ("a friend who loves Roman engineering").
 
+Facebook reports no reach of a Reel (Graph API v25), so there both are scored on views, always: a rate per view is
+never set against one per account (each platform is compared with its own median, learning.per_run_evidence).
+
 question, scored on comments per account reached:
 - either_or: a choice between two answers ("... on foot, or from orbit?");
 - would_you: puts the viewer in the story ("Would you have stayed below?");
@@ -46,6 +49,7 @@ SHARED = 0.03      # shares + saves per account reached that count as a full rew
 # 2026-11-02).
 VIDEO_PLATFORMS = ("instagram", "facebook", "youtube")
 COMMENTED = 0.01   # comments per account reached that count as a full reward
+PER_VIEW = ("facebook",)   # platforms whose rates are taken per view
 
 
 def classify_share(line: str) -> str | None:
@@ -93,17 +97,22 @@ def _num(row, key):
 
 
 def share_reward(row: dict[str, Any]) -> float | None:
-    share, save = _num(row, "share_rate"), _num(row, "save_rate")
+    if row.get("platform") in PER_VIEW:
+        share, save = _num(row, "view_share_rate"), None
+    else:
+        share, save = _num(row, "share_rate"), _num(row, "save_rate")
     if share is None and save is None:
         return None
     return min(1.0, ((share or 0.0) + (save or 0.0)) / SHARED)
 
 
 def question_reward(row: dict[str, Any]) -> float | None:
-    comments, reach = _num(row, "comments"), _num(row, "reach")
-    if comments is None or not reach:
+    """Comments per account reached (Facebook: per view). An angry reaction takes one comment back: a question that
+    only annoys must not win."""
+    comments, seen = _num(row, "comments"), _num(row, "rate_views" if row.get("platform") in PER_VIEW else "reach")
+    if comments is None or not seen:
         return None
-    return min(1.0, comments / reach / COMMENTED)
+    return min(1.0, max(0.0, comments - (_num(row, "angry") or 0.0)) / seen / COMMENTED)
 
 
 def _evidence(rows, key, reward):

@@ -6,7 +6,9 @@ When each kind of post goes out (POST_TIMEZONE, US Eastern by default).
   Reels      one a day, alternating between REEL_POST_TIMES (12:00 / 19:00); or two, one at each (src/cadence.py)
   Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together; with two Reels a
              day two of them, half-way between the Reels (carousel_pair); to Instagram and, on
-             FACEBOOK_CAROUSEL_DAYS (unset: every carousel day), Facebook (carousel_platforms)
+             FACEBOOK_CAROUSEL_DAYS (unset, or without Facebook text posts and photo cards: every carousel day),
+             Facebook (carousel_platforms); one that went to Instagram alone gets its Facebook post on a later free
+             day (src/fb_gallery.py)
   TikTok     TIKTOK_OFFSET_MINUTES after that day's Reel (its cross-post, QF-152), on the Reel's day
 
 All times are timezone-aware; the database stores them in UTC.
@@ -155,7 +157,8 @@ def carousel_platforms(day: date | str) -> tuple[str, ...]:
     screen, receipt and notice before it, and the Facebook text posts and photo cards, which keep off the days a
     carousel goes to Facebook. `day`: a date, a moment (its day in POST_TIMEZONE) or a weekday's name ("tue").
     () on a day that is not in CAROUSEL_DAYS; Instagram alone on a carousel day that is not in
-    FACEBOOK_CAROUSEL_DAYS; both on the others, and on every carousel day while that setting is unset. Read from
+    FACEBOOK_CAROUSEL_DAYS; both on the others, and on every carousel day while that setting is unset, or while neither
+    Facebook text posts nor photo cards are on (it keeps days free for them alone: rc99). Read from
     the settings each time: a booking keeps no platform of its own, so a change of the setting (a restart) applies
     to every carousel still waiting, and nothing is booked again or moved. A day's second carousel (second_of_day)
     goes to Instagram alone."""
@@ -166,7 +169,7 @@ def carousel_platforms(day: date | str) -> tuple[str, ...]:
     name = day if isinstance(day, str) else WEEKDAYS[day.weekday()]
     if name not in config.CAROUSEL_DAYS:
         return ()
-    facebook = config.FACEBOOK_CAROUSEL_DAYS
+    facebook = config.FACEBOOK_CAROUSEL_DAYS if config.FB_TEXT_POSTS or config.FB_PHOTO_CARDS else None
     if facebook is None or name in facebook:
         return CAROUSEL_PLATFORMS
     return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")

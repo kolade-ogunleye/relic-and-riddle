@@ -343,12 +343,12 @@ def unanswered_bookings(db) -> list[dict[str, Any]]:
     out = []
     for post in db.list_scheduled_posts(("unknown",)):
         kind = post["kind"]
-        if kind not in ("tiktok", *LANES) or notes.has_open(db, f"post-failed:{post['id']}"):
+        if kind not in ("tiktok", "fb_gallery", *LANES) or notes.has_open(db, f"post-failed:{post['id']}"):
             continue
         pid = post["id"]
         where, actions = unknown_answer(post)
         where = where.partition(",")[0]
-        if kind == "tiktok":
+        if kind in ("tiktok", "fb_gallery"):
             actions = actions + [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]
         name = POST_NAME.get(kind, kind)
         what = name.removeprefix("Facebook ")   # rc-notehead F2: the platform is the event's, never cut

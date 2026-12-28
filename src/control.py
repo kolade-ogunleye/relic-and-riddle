@@ -1702,7 +1702,8 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
             when = "posting now" if p["status"] == "posting" else _when(p["due_at"], ahead=False) if p["due_at"] else (
                 spacing_words(wait, slot) if wait else carousel_slot_words(slot) if slot else "after its Reel")
-            lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
+            what = names.get(p["kind"]) or POST_NAME.get(p["kind"], p["kind"])
+            lines.append(f"   ◦ {what} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
             lines.append(f"   <i>…and {len(upcoming) - 6} more in Posting</i>")
     from .posting_view import facebook_days_line
@@ -2588,7 +2589,7 @@ POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": 
              "blocked": "⛔", "posting": "📤"}
 # ("story": the Story pictures posted until 2026-12-24, src/story_retired.py, in an episode's history only)
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
-             "fb_photo": "Facebook photo card",
+             "fb_photo": "Facebook photo card", "fb_gallery": "Facebook gallery",
              "tiktok": "TikTok"}
 
 
@@ -2604,14 +2605,15 @@ def _channel_kind(channel: str) -> str:
 def _post_links(db: PipelineDatabase, run_id: str, kind: Optional[str] = None) -> str:
     """The links from a run's publication receipts, one per platform; with `kind`, only that post's own (another
     post's line showed the Reel's YouTube link: operator, 2026-10-25)."""
+    from .fb_gallery import is_gallery_receipt
     urls: Dict[str, str] = {}
     unlinked: List[str] = []  # posted, but the platform gave no link
     for pub in db.list_publications(run_id):
-        if kind and _channel_kind(pub.get("channel", "")) != kind:
-            continue
         try:
             payload = json.loads(pub.get("response_payload_json") or "{}")
         except ValueError:
+            continue
+        if kind and ("fb_gallery" if is_gallery_receipt(payload) else _channel_kind(pub.get("channel", ""))) != kind:
             continue
         for platform, url in (payload.get("post_urls") or {}).items():
             if url and platform not in urls:

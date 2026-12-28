@@ -887,6 +887,16 @@ Facebook on every carousel day`). Setting or narrowing it moves no booking. Remo
 already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
 for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
 
+**When it counts, and the galleries it leaves owed (rc99).** `FACEBOOK_CAROUSEL_DAYS` keeps days free for the Facebook
+text posts and photo cards, so it counts only while `FB_TEXT_POSTS` or `FB_PHOTO_CARDS` is on. With both off every
+carousel goes to Instagram and Facebook, whatever the setting says; one already waiting follows at once, without being
+booked again. A carousel that still goes to Instagram alone (a day kept free, or a day that has its one Facebook picture
+or text post) is owed its Facebook gallery: a booking of its own (kind `fb_gallery`, src/fb_gallery.py) puts the same
+approved pictures on Facebook alone, at a carousel slot of the next free Facebook day, one a day, within 14 days of the
+Instagram post. It gives way to every carousel, text post and photo card, stands on Posting with its own Cancel, and is
+sent once. At the first start with this release the carousels of the last 14 days whose booking says
+`carousel_platforms: ["instagram"]` get theirs. A rollback leaves such a booking alone: an older release never posts it.
+
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the
 launcher writes `ContentRuntime\logs\<Workload>\managed-stop.json` (`{"at_unix", "action": "stop" | "release

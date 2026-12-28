@@ -58,6 +58,7 @@ PLATFORM = "facebook"
 CHANNEL = "upload-post:fb_text"
 DRAFT, SKIPPED = "draft", "skipped"          # scheduled_posts statuses of a text post before it is booked
 FEED_KINDS = ("fb_text", "fb_photo")         # non-Reel Facebook feed posts held to one a day (carousels by their days)
+GALLERY = "fb_gallery"                       # an Instagram carousel's own Facebook post, later (src/fb_gallery.py)
 LIVE = ("pending", "posting", "published", "unknown")
 PLAN_AHEAD = timedelta(days=4)               # a slot's draft is made from when its run's Reel is booked, this far out
 EDIT_OPEN_KEY = "fb_text_edit_open"          # {"post", "rev", "at"}: the post whose new text the next message is
@@ -185,12 +186,18 @@ def _day(iso: Any) -> date | None:
     return moment.astimezone(post_schedule.tz()).date() if moment else None
 
 
+def _in_feed(p: dict[str, Any]) -> bool:
+    """A non-Reel Facebook feed post that has its day. A gallery has it once it goes out: until then it moves out of
+    the way of a carousel, a text post or a photo card (fb_gallery.replan)."""
+    return p["kind"] in FEED_KINDS or (p["kind"] == GALLERY and p["status"] != "pending")
+
+
 def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | None:
     """Why `day` already has its one non-Reel Facebook feed post (a booked or posted text post or photo card), or
     None."""
     from .posting_view import carousel_reach
     for p in db.list_scheduled_posts(LIVE):
-        if p["kind"] in FEED_KINDS + ("carousel",) and p["id"] != exclude_id and _day(p.get("due_at")) == day:
+        if (_in_feed(p) or p["kind"] == "carousel") and p["id"] != exclude_id and _day(p.get("due_at")) == day:
             if p["kind"] == "carousel" and carousel_reach(p):
                 continue   # it went to Instagram alone
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
@@ -213,14 +220,16 @@ def feed_post_on(db: Any, day: date) -> str | None:
     """Why a carousel's Facebook post may not go out on `day` (cand14 review S5, the carousel side of the one
     non-Reel Facebook feed post a day): a text post or photo card booked or posted that day, in words, or None."""
     for p in db.list_scheduled_posts(LIVE):
-        if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day:
-            return f"{db.run_label(p['run_id'])} has a {lane_of(p['kind']).noun} booked or posted that day"
+        if _in_feed(p) and _day(p.get("due_at")) == day:
+            noun = "gallery" if p["kind"] == GALLERY else lane_of(p["kind"]).noun
+            return f"{db.run_label(p['run_id'])} has a {noun} booked or posted that day"
     return None
 
 
 def feed_days(db: Any) -> set[date]:
-    """The days (POST_TIMEZONE) that hold a booked or posted text post or photo card (feed_post_on, for a plan)."""
-    return {d for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and (d := _day(p.get("due_at")))}
+    """The days (POST_TIMEZONE) that hold a booked or posted text post or photo card (feed_post_on, for a plan), or a
+    gallery that went out."""
+    return {d for p in db.list_scheduled_posts(LIVE) if _in_feed(p) and (d := _day(p.get("due_at")))}
 
 
 def source_run(db: Any, slot: datetime) -> str | None:

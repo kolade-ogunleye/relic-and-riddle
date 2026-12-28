@@ -39,6 +39,8 @@ VIRAL_TAG = "#reelsviral"
 UNCONFIRMED = ("Another sensitive topic has a publication in flight or unconfirmed; reconcile it before a sensitive "
                "topic is published")
 TOO_CLOSE = "Sensitive topics need a clear audience-calendar day between them"
+# Receipts for work on a post that is already out; they carry their own date, which is no publication day.
+UPKEEP_CHANNELS = ("facebook:cover", "facebook:captions", "youtube:thumbnail")
 
 
 class SensitiveSpacingError(ValueError):
@@ -263,8 +265,10 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
             return UNCONFIRMED
         # Every surface the audience saw it on: the Reel and its carousel each record a publication
         # (an uncertain one counts on the day it was tried); a run with none yet counts on its last update.
+        # Work on a post already out (its cover, its captions) shows the audience nothing new: never a day.
         shown = [r[0] for r in conn.execute("SELECT created_at FROM publications WHERE run_id = ? "
-                                            "AND status IN ('published', 'unknown')", (other[0],)).fetchall()]
+                                            "AND status IN ('published', 'unknown') AND channel NOT IN (?, ?, ?)",
+                                            (other[0], *UPKEEP_CHANNELS)).fetchall()]
         if any(abs((day - _day(when)).days) <= gap for when in shown or [other[2]]):
             return TOO_CLOSE
     for booked in conn.execute(

@@ -1322,6 +1322,18 @@ def seam_edges_of(ring: Ring) -> list[bool]:
     return hit[2]
 
 
+FAR_CAP = 60.0      # degrees of arc: a cap wider than this is asked for each polygon's own distance
+
+
+def nearest_vertex(ring: Ring, lon0: float, lat0: float) -> float:
+    """Degrees of arc from (lon0, lat0) to the ring's nearest vertex."""
+    import numpy as np
+    lon, lat = np.radians(np.asarray(ring, np.float64)[:, :2]).T
+    a0, b0 = math.radians(lon0), math.radians(lat0)
+    near = np.sin(lat) * math.sin(b0) + np.cos(lat) * math.cos(b0) * np.cos(lon - a0)
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(near.max())))))
+
+
 def polar_polygons(lon0: float, lat0: float, radius: float) -> list[tuple[Country, list[Ring]]]:
     """Every country polygon (outer ring, holes) that reaches the cap `radius` degrees of arc round (lon0, lat0),
     enclaves last, each once at its own longitudes (an azimuthal view has no antimeridian or pole to repeat it
@@ -1352,6 +1364,10 @@ def polar_polygons(lon0: float, lat0: float, radius: float) -> list[tuple[Countr
                 if (d1 < -half or d0 > half) and not (d0 - 360.0 <= half and d1 - 360.0 >= -half) \
                         and not (d0 + 360.0 <= half and d1 + 360.0 >= -half):
                     continue
+            # rc100: nor is one that only passes near that point (China, from Machu Picchu): its two ends lie on opposite
+            # sides of the view, and the line between them crossed it. The extents of a cap past a pole keep every such
+            if radius > FAR_CAP and nearest_vertex(poly[0], lon0, lat0) > radius + 5.0:
+                continue
             (last if (ci, pi) in encl else first).append((c, poly))
     return first + last
 

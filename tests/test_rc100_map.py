@@ -180,6 +180,14 @@ def test_it_opens_on_the_continent(span, across):
     assert span * map_card.opening(span, beat_cues.map_clock(4.5)) == pytest.approx(across)
 
 
+def test_the_site_glides_from_the_middle_of_the_first_frame_and_is_there_as_the_pin_lands():
+    """Borobudur's layout holds it high in the frame, over its name: the flight opened on Australia and Antarctica."""
+    clock, pin = beat_cues.map_clock(4.4), (480.0, 480.0)
+    way = np.array([map_card.flown(i / 30, clock, pin, 1080, 1920) for i in range(80)])
+    assert tuple(way[0]) == pytest.approx((540, 806.4)) and (way[math.ceil(clock.pin * 30):] == pin).all()
+    assert (np.diff(way[:, 1]) <= 0).all() and np.abs(np.diff(way, 2, axis=0)).max() < 3          # no turn, no jerk
+
+
 def test_a_short_flight_opens_no_wider_than_it_can_cross():
     """On a three-second beat a view 9 degrees across opens on some 37, not on 54: the map would only streak past."""
     clock = beat_cues.map_clock(3.0)
@@ -199,6 +207,30 @@ def test_a_line_in_fast_flight_is_one_streak_not_a_comb():
         seen = line[line.nonzero()[0].min():line.nonzero()[0].max() + 1]
         return int((seen < seen.max() * 0.3).sum())
     assert dips(comb) > 15 and dips(streak) <= 4
+
+
+@real_ground
+@pytest.mark.parametrize(("lat", "lon"), [
+    (-13.16, -72.55), (13.43, 103.83), (-7.6, 110.2), (59.7, 30.4), (24.1, 32.9), (17.0, -96.8), (-27.1, -109.3),
+    (64.9, -18.6), (-41.0, 174.8), (71.3, -156.8), (-51.7, -57.9), (34.3, 108.9), (-20.3, 30.9), (19.8, -155.5),
+    (-17.7, 178.8), (55.7, 37.6), (-54.8, -68.3), (40.4, -3.7)])
+def test_every_piece_of_land_on_the_continents_view_is_land(lat, lon):
+    """From Machu Picchu the Pacific was a slab of land with a straight edge: China, which passes the point opposite,
+    was filled across the view. Each point of the widest sheet, against the countries' own polygons: a lake or a strait
+    may differ here and there, never four points side by side."""
+    across, w, h = 90.0, 1080, 1920
+    view = graphics.PolarProjection(lon, lat, w / 2, h * 0.55, w / across)
+    land, _home = graphics.view_masks(w, h, 0.0, 0.0, 1.0, None, down=8, polar=view)
+    wrong = np.zeros((h // 48, w // 48), bool)
+    for y in range(24, h, 48):
+        for x in range(24, w - 24, 48):
+            if math.hypot(x - w / 2, y - h * 0.55) / view.k > 100:
+                continue
+            at_lon, at_lat = view.inverse(x, y)
+            around = land[y // 8 - 1:y // 8 + 2, x // 8 - 1:x // 8 + 2]
+            if around.all() or not around.any():                       # off the coasts: one thing or the other
+                wrong[y // 48, x // 48] = bool(around.all()) != (geo.ground_at(at_lon, at_lat) is not None)
+    assert not (wrong[:-1, :-1] & wrong[1:, :-1] & wrong[:-1, 1:] & wrong[1:, 1:]).any()
 
 
 @pytest.fixture(scope="module")

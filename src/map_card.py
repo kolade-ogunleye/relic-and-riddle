@@ -45,6 +45,7 @@ log = logging.getLogger(__name__)
 
 OPEN_SPAN = 60.0        # degrees across the first frame: the continent the place is on
 OPENS = (1.7, 6.0)      # times the resting view that is, at the least (a move the eye sees) and at the most
+OPEN_AT = (0.5, 0.42)   # of the frame: where the site stands on the first, its continent round it
 FLIGHT_RATE = 1.4       # and no more than e to this a second of the flight: a move the eye can follow
 STREAK_PX = 2.0         # px between two copies of a line as the shutter sees the flight
 OPEN_MOST = 90.0        # degrees: and never so wide that the frame's height runs round the globe
@@ -432,13 +433,24 @@ def clock_now() -> beat_cues.MapClock:
     return plan.clock if plan is not None and plan.clock is not None else beat_cues.map_clock(g.clip_seconds())
 
 
+def eased(x: float) -> float:
+    """0 to 1 with no speed and no pull left at either end."""
+    x = min(1.0, max(0.0, x))
+    return x ** 3 * (x * (6 * x - 15) + 10)
+
+
+def flown(t: float, clock: beat_cues.MapClock, pin: tuple[float, float], width: int, height: int
+          ) -> tuple[float, float]:
+    """Where on the frame the site is at `t`: from the middle of the first frame to its place in the layout, there as
+    the pin meets the ground. (A layout holds Borobudur high, over its name: the flight opened on Antarctica.)"""
+    left = 1 - eased(t / clock.pin)
+    return pin[0] + (OPEN_AT[0] * width - pin[0]) * left, pin[1] + (OPEN_AT[1] * height - pin[1]) * left
+
+
 def camera(t: float, clock: beat_cues.MapClock, wider: float = 1.0) -> float:
-    """The view's scale at `t` (1: the resting view, as it lands): in from `wider`, eased both ways in log space with no
-    speed and no pull left at either end, on a push that runs from the first frame to the last, so the move never
-    stops."""
-    x = min(1.0, max(0.0, t / clock.settle))
-    u = x ** 3 * (x * (6 * x - 15) + 10)
-    return math.exp(-math.log(wider) * (1 - u) + DRIFT_RATE * (t - clock.settle))
+    """The view's scale at `t` (1: the resting view, as it lands): in from `wider`, eased both ways in log space, on a
+    push that runs from the first frame to the last, so the move never stops."""
+    return math.exp(-math.log(wider) * (1 - eased(t / clock.settle)) + DRIFT_RATE * (t - clock.settle))
 
 
 def word_moments(clock: beat_cues.MapClock, last_s: float) -> tuple[float, ...]:
@@ -893,8 +905,8 @@ def chosen(name: str, line: str, lat: float, lon: float, home: Any, contested: b
                 best = one if best is None or one.price < best.price else best
         if best is None:
             raise g.refuse_map("map_title_refused", f"no plate in the frame holds {name!r} and {line!r}")
-    return best, Ground(lat, lon, best.span, home, width, height, [best.view.pin],
-                        opening(best.span, clock)), lat, lon
+    pins = [best.view.pin, flown(0.0, clock, best.view.pin, width, height)]
+    return best, Ground(lat, lon, best.span, home, width, height, pins, opening(best.span, clock)), lat, lon
 
 
 def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str, str], kind: str, out: Path,
@@ -940,8 +952,8 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
 
     def draw(i: int) -> Image.Image:
         t = i / VIDEO_FPS
-        scale = camera(t, clock, wider)
-        frame = ground.frame(scale, pin)
+        scale, site = camera(t, clock, wider), flown(t, clock, pin, width, height)
+        frame = ground.frame(scale, site)
         if region is not None and t > clock.pin:
             a = share(t, (clock.pin, clock.around[1]))
             cut = ground.frame(scale, pin, region).astype(np.float32)[..., None] / 255.0
@@ -952,15 +964,15 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
             frame = (frame * (1 - laid) + tone * laid).astype(np.uint8)
         before = camera(max(0, i - 1) / VIDEO_FPS, clock, wider)
         after = camera((i + 1) / VIDEO_FPS, clock, wider)
-        im = g.shuttered(Image.fromarray(frame), after / before, pin, STREAK_PX)
+        im = g.shuttered(Image.fromarray(frame), after / before, site, STREAK_PX)
         beside_in = share(t, clock.around) if t > clock.around[0] else 0.0
         for sea in waters if beside_in else ():
             sea.draw(im, scale, beside_in)
         if region is None and not whole:
             there, ring = marked(t, clock)
             if there > 0:
-                im = g._draw_target(im, pin, k, there, ring)
-            im = g._draw_pin(im, pin, PIN_K * k, g.pin_motion(t, clock.pin - g.PIN_FALL_S))
+                im = g._draw_target(im, site, k, there, ring)
+            im = g._draw_pin(im, site, PIN_K * k, g.pin_motion(t, clock.pin - g.PIN_FALL_S))
         if t < clock.name[0]:
             return im
         down = -WORDS_DROP * k * (1 - share(t, clock.name))

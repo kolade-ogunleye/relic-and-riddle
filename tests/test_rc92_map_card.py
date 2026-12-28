@@ -383,7 +383,9 @@ def test_the_camera_settles_and_never_stops(seconds):
     rest = math.ceil(clock.settle * 30)
     assert step[rest:].max() == pytest.approx(map_card.DRIFT_RATE / 30, rel=1e-3)
     assert np.abs(np.diff(step))[rest - 2:].max() < 0.006                         # and no jerk where the two meet
-    assert (np.sign(np.diff(step[:rest])) != 0).all() and np.diff(np.sign(np.diff(step[:rest]))).astype(bool).sum() == 1
+    faster = np.sign(np.round(np.diff(step[:rest]), 9))      # it gathers speed once, then loses it: one move, no second
+    faster = faster[faster != 0]                             # (a flight of 30 frames is even at its 15th: 0, or 1e-16)
+    assert faster[0] == 1 and faster[-1] == -1 and np.count_nonzero(np.diff(faster)) == 1
 
 
 @pytest.fixture(scope="module")

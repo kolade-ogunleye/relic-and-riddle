@@ -1879,6 +1879,58 @@ def render_options(db, args: str) -> Tuple[List[str], str]:
     return extra, ""
 
 
+def split_render_words(words: str) -> tuple[str, str]:
+    """The words of a typed /render as (the topic they name, its options): "fresh STEP" and "reuse N" are options
+    wherever they stand, and everything else names the topic."""
+    from .script_library import STEPS
+    topic, options, left = [], [], words.split()
+    while left:
+        word = left.pop(0)
+        value = left[0].lower() if left else ""
+        if (word.lower() == "fresh" and (value in STEPS or not topic)) or (word.lower() == "reuse" and (
+                value.isdigit() or not topic)):
+            options += [word, *left[:1]]
+            left = left[1:]
+        else:
+            topic.append(word)
+    return " ".join(topic), " ".join(options)
+
+
+def topic_by_words(topics: list[dict[str, Any]], words: str) -> tuple[dict[str, Any] | None, str]:
+    """(the topic the words name, "") for a typed /render: its number in the queue, its ID as it is or with other
+    capitals, spaces or hyphens, its title, or words that only one topic's title has. (None, why) when they name none
+    or more than one."""
+    from .topic_proposer import _slugify
+    words = words.strip()
+    if words.isdigit():
+        n = int(words)
+        return (topics[n - 1], "") if 1 <= n <= len(topics) else (None, "there is no such topic")
+    exact = next((t for t in topics if t["id"] == words.removeprefix("t:")), None)
+    if exact:
+        return exact, ""
+    slug = _slugify(words)
+    found = [t for t in topics if slug and slug in (_slugify(t["id"]), _slugify(str(t.get("title") or "")))]
+    if not found:
+        said = set(slug.split("_")) - {""}
+        found = [t for t in topics if said and said <= set(
+            f"{_slugify(t['id'])}_{_slugify(str(t.get('title') or ''))}".split("_"))]
+    if len(found) == 1:
+        return found[0], ""
+    if not found:
+        return None, "there is no such topic"
+    return None, f"{len(found)} topics have these words: " + ", ".join(t["id"] for t in found[:4]) + (
+        " and others" if len(found) > 4 else "")
+
+
+def _with_words(res: str, before: str, after: str) -> str:
+    """A launch's answer with words about its topic; one that started nothing is given as it is."""
+    if not getattr(res, "done", "already" not in res.lower()):
+        return res
+    from .notifications import Outcome
+    said = f"{before}{res}{after}"
+    return Outcome(said, done=True) if hasattr(res, "done") else said
+
+
 def _next_topic_or_none(db, assets_dir: Path | None = None) -> dict[str, Any] | None:
     """The topic production would make next, or None for an empty queue (next_topic raises then)."""
     from .db import QueueEmpty
@@ -3857,6 +3909,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # typed /render N (telegram_commands.normalise_command), or Try again (qretry, above)
             typed = ref.startswith("#") or command == "qretry"
             move_to_front = False
+            if ref.startswith("#"):   # rc100: a topic is named by its number, its ID or its words
+                ref, options = split_render_words(args.strip().lstrip("#"))
             ref = ref.lstrip("#")
             current = _next_topic_or_none(db, assets_dir)
             topics = db.list_all_topics()
@@ -3872,8 +3926,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # A number from a button made before Render named its topic (an empty queue's "Render #1")
                 return refused("That button was for an earlier queue; nothing was started. Check the queue below.")
             from .telegram_images import topic_id_of
-            requested = ({str(i): t["id"] for i, t in enumerate(topics, 1)}.get(ref) if typed and ref.isdigit()
-                         else topic_id_of(db, ref))
+            named, unnamed = (topic_by_words(topics, ref) if typed and not ref.startswith("~") else (None, ""))
+            requested = named["id"] if named else None if unnamed else topic_id_of(db, ref)
             extra, problem = render_options(db, options) if options.strip() else ([], "")
             if problem:
                 return refused(problem.removeprefix("⚠️ ") + " Nothing was started.")
@@ -3882,7 +3936,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # changed" when it had not: review, 2026-10-25). It moves to the front, then starts.
                 wanted = next((t for t in topics if t["id"] == requested), None)
                 if not wanted or wanted.get("status") != "queued":
-                    why = "there is no such topic" if not wanted else f"it is {STATUS_WORDS.get(wanted.get('status'), wanted.get('status'))}, not queued"
+                    status = (wanted or {}).get("status")
+                    why = (f"it is {STATUS_WORDS.get(status, status)}, not queued" if wanted else
+                           unnamed or "there is no such topic")
                     return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(why)}.")
                 blocked = render_blocker(db, wanted, assets_dir)
                 if blocked:
@@ -3922,8 +3978,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     end_run_starting(db, record=record)
                 elif move_to_front:
                     db.bump_topic(current["id"])   # typed /render N: that topic is at the front once it has started
+            log.info("Render of %s (asked for as %r): %s.", current["id"], args,
+                     "started" if started else "not started")
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
-            said = f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}"
+            said = f"⚡ <b>Run: {html.escape(current['title'])}</b>\n{html.escape(res)}\n\n{q_text}"
             if command == "qretry":   # Try again says whether it started the topic: its item closes only then
                 from .notifications import Outcome
                 return Outcome(said, done=bool(started)), q_buttons
@@ -5408,13 +5466,29 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # the steps it has not reached yet can use them.
             return "📝 Thanks, noted" + (". Steps of the new version that haven't run yet use it."
                                          if prev.get("decision") == "regenerate" else ".")
-        if command == "run":
-            return trigger_run()
-        if command == "runopt":
-            extra, problem = render_options(db, args)
+        if command in ("run", "runopt"):
+            # rc100: the answer names the topic that starts. A bare /render makes the topic a Render button offers; with
+            # none ready, the run looks for pictures topic by topic, and which one it makes is known only then.
+            words, options = split_render_words(args) if command == "runopt" else ("", "")
+            extra, problem = render_options(db, options) if options else ([], "")
             if problem:
                 return problem
-            return trigger_run(extra=extra)
+            if words:
+                return handle("qrender", f"#{words} {options}")
+            if "--reuse-from" in extra:
+                made = (db.get_run(extra[extra.index("--reuse-from") + 1]) or {}).get("topic_id")
+                topic = db.get_topic_by_id(made) if made else None
+                said = f"⚡ <b>Run: {html.escape((topic or {}).get('title') or str(made or ''))}</b>\n"
+                return _with_words(trigger_run(extra=extra), said, "")
+            offered, _ = render_offer(db, assets_dir)
+            if offered and not busy_topic() and not render_blocker(db, offered, assets_dir):
+                return handle("qrender", f"{topic_ref(offered['id'])} {options}".strip())
+            first = _next_topic_or_none(db, assets_dir)
+            res = trigger_run(extra=extra) if extra else trigger_run()
+            log.info("Render of the next topic: none is ready; the run looks from %s on.", (first or {}).get("id"))
+            begins = f", beginning with <b>{html.escape(first['title'])}</b>" if first else ""
+            return _with_words(res, "", "\n\nNo topic was named and none has its pictures ready, so it takes the first "
+                               f"whose pictures it can complete{begins}. Its progress card names the topic.")
         return f"Unknown command /{html.escape(command)}. Send /help."
     original_handle = handle
 

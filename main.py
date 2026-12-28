@@ -798,7 +798,8 @@ class PipelineCoordinator:
                 recovery.note(self.db, run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
             try:   # the next topic is named only once it is selected (QF-194); the day's second episode has none (rc92)
-                next_t = None if cadence.is_second(self.db, tid) else self.topic_engine.get_next_topic()
+                # rc100: a Render that named its topic makes that one or none
+                next_t = None if named or cadence.is_second(self.db, tid) else self.topic_engine.get_next_topic()
             except QueueEmpty:
                 next_t = None
             held = research_hold()   # rc89: then the next is one that needs no research, chosen when it starts
@@ -808,6 +809,7 @@ class PipelineCoordinator:
             second = cadence.is_second(self.db, tid)
             then = ("The day's second episode is not made; the next one starts with tomorrow's daily run."
                     if second else
+                    "You asked for this topic, so no other is made instead." if named else
                     "The next topic that can be made without research starts now." if held and next_t else
                     "The next topic whose pictures can be made ready starts now." if choose and next_t else
                     f"The next topic, {html.escape(short_title(next_t.get('title') or next_t['id']))}, starts now."

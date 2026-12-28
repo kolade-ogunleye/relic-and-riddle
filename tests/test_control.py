@@ -35,7 +35,8 @@ def test_status_next_help_and_unknown(db, handler):
 
 def test_run_command_triggers(db, handler):
     h, triggered = handler
-    assert h("run", "") == "starting" and triggered == [1]
+    said = h("run", "")
+    assert said.startswith("starting") and "beginning with <b>" in said and triggered == [1]   # the topic is named
 
 
 def test_status_escapes_html(db):

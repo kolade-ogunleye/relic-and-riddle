@@ -1,5 +1,5 @@
-"""rc102: the source check with the cost ledger in place, on the real path: the real Anthropic client over a transport
-of its own and the real Gemini calls over a stand-in for its one HTTP request, so routing, holds, booking and the check's
+"""rc102: the source check with the cost ledger in place, on the real path: the real Anthropic client over a transport of
+its own and the real Gemini calls over a stand-in for its one HTTP request, so routing, holds, booking and the check's
 own limit meet as they do in production. Nothing reaches a network."""
 
 import json
@@ -76,7 +76,7 @@ def rig(world, monkeypatch, tmp_path):
 
     def look():
         source_warn.look(db, world.payload, "run_x", tmp_path)
-        return source_warn.card_lines(world.payload, tmp_path)
+        return source_warn.card_lines(world.payload, tmp_path, source_warn.shown(db))
 
     def rows():
         with db._conn() as conn:

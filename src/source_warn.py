@@ -47,21 +47,26 @@ LIMIT_USD, LIMIT_SECONDS = 1.00, 300.0
 GROUP = 15                          # sentences in one question: a group is finished before the next one begins
 MEASURED = "claude-opus-5-5"        # the model this check was measured with (2026-12-28: 24 of 25 faults, no false one)
 NOT_COMPARED = "The facts of this episode were not compared with their sources."
-BY_ITSELF = (" Only the model that wrote them could be asked, and it never checks itself. With Claude first on (/claude), "
-             "Claude compares them.")
+BY_ITSELF = (" Only the model that wrote them could be asked, and it never checks itself. With Claude first on "
+             "(/claude), Claude compares them.")
 NOT_SHOWN = "What the source check found could not be shown."
 CLEAN = "\U0001f50e"                 # how the line begins that names nothing: no note to look at
 Screen = tuple[str, list[list[dict[str, str]]]]
 
 
 # ------------------------------------------------------------------ the switch
-def on(db: Any) -> bool:
-    """Whether it is switched on. A database that cannot be read counts as off: a run never stops for it."""
+def shown(db: Any) -> bool | None:
+    """The switch, read once from the caller's database. None: it cannot be read just now."""
     try:
         return db is not None and db.get_setting(SWITCH) == "on"
     except Exception as e:  # noqa: BLE001 - locked, busy or gone
-        log.warning("The source check's switch could not be read (%s); it is left out.", type(e).__name__)
-        return False
+        log.warning("The source check's switch could not be read (%s).", type(e).__name__)
+        return None
+
+
+def on(db: Any) -> bool:
+    """Whether it is switched on. A database that cannot be read counts as off: a run never stops for it."""
+    return shown(db) is True
 
 
 def line(db: Any) -> str:
@@ -306,13 +311,15 @@ def _model(name: str) -> str:
     return base_model(name)
 
 
-def card_lines(payload: dict[str, Any], run_dir: Path | None) -> list[str]:
+def card_lines(payload: dict[str, Any], run_dir: Path | None, switched_on: bool | None) -> list[str]:
     """The review card's lines for the texts as they are now: every sentence that may say more than its source, then
-    what was not compared and by whom. [] while it is switched off. Never raises: the card opens anyway."""
+    what was not compared and by whom. [] while it is switched off (`switched_on`: what shown says). It opens no
+    database and never raises: the card opens anyway."""
     try:
-        from .db import PipelineDatabase
-        if run_dir is None or PipelineDatabase().get_setting(SWITCH) != "on":
+        if run_dir is None or switched_on is False:
             return []
+        if switched_on is None:
+            return [f"\u26a0\ufe0f {NOT_SHOWN}"] if (Path(run_dir) / FILE).is_file() else []
         return _card_lines(payload, run_dir)
     except Exception as e:  # noqa: BLE001 - never no card
         log.warning("The source check's lines could not be drawn (%s: %s).", type(e).__name__, e)

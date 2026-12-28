@@ -410,14 +410,29 @@ def test_a_quote_cannot_pass_for_another_one(monkeypatch):
 
 def test_a_clean_result_is_no_note(desk, monkeypatch):
     monkeypatch.setattr(review_card, "blocked", lambda evidence, key: None)
-    evidence = review_card.ReviewEvidence(None, {}, [])
-    review = review_card.Review(
-        run_id="run_x", key="1", name="", title="", payload=desk.payload, evidence=evidence, record={}, run_dir=desk.dir
-    )
-    desk.db.set_setting(source_warn.SWITCH, "off")
-    without = review_card.verdict(review, seen=True).head
-    desk.db.set_setting(source_warn.SWITCH, "on")
     desk.use({})
     desk.look()
+
+    def head(sources):
+        evidence = review_card.ReviewEvidence(None, {}, [])
+        review = review_card.Review("run_x", "1", "", "", desk.payload, evidence, {}, desk.dir, sources=sources)
+        return review_card.verdict(review, seen=True).head
+
     assert desk.card()[0].startswith(source_warn.CLEAN) and source_warn.CLEAN == review_card.CLEAN
-    assert review_card.verdict(review, seen=True).head == without
+    assert head(True) == head(False)
+
+
+def test_a_card_reads_the_switch_once_and_opens_no_database(desk, monkeypatch):
+    monkeypatch.setattr(review_card, "blocked", lambda evidence, key: None)
+    desk.look()
+    asked = []
+    db = SimpleNamespace(get_setting=lambda key: asked.append(key) or "on")
+    review = review_card.Review("run_x", "1", "", "", desk.payload, review_card.ReviewEvidence(None, {}, []), {},
+                                desk.dir, sources=source_warn.shown(db))  # fmt: skip
+    monkeypatch.setattr("src.db.PipelineDatabase.__init__", lambda self, *a, **k: pytest.fail("a connection"))
+    assert QUAKES in " ".join(review_card.notes(review)) and review_card.verdict(review, seen=True).brief
+    assert asked == [source_warn.SWITCH]
+    assert source_warn.shown(None) is False and source_warn.card_lines(desk.payload, desk.dir, False) == []
+    busy = SimpleNamespace(get_setting=lambda key: 1 / 0)
+    assert source_warn.card_lines(desk.payload, desk.dir, source_warn.shown(busy)) == [
+        f"\u26a0\ufe0f {source_warn.NOT_SHOWN}"]  # fmt: skip

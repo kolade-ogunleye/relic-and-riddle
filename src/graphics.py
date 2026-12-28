@@ -1078,12 +1078,14 @@ def draw_set(im: Image.Image, rows: Sequence[tuple[Any, float, Move]]) -> Image.
     return im
 
 
-def shuttered(im: Image.Image, ratio: float, about: tuple[float, float] | None = None) -> Image.Image:
+def shuttered(im: Image.Image, ratio: float, about: tuple[float, float] | None = None, apart: float = 0.0
+              ) -> Image.Image:
     """The bare map `im` as a camera's open shutter sees it while the zoom grows by `ratio` over two frames: the mean of
     SHUTTER_COPIES copies scaled about the centre (or `about`) across SHUTTER_ANGLE of a
     frame. A fast zoom's coast stepped by up to 40 px a frame and read as separate pictures. The frame's own names, globe
     and marks are drawn on it after, sharp (a
-    map with a name in its base is not blurred at all); a slow frame is returned as it is."""
+    map with a name in its base is not blurred at all); a slow frame is returned as it is. `apart`: given, as many
+    copies more as keep a line's copies no further than this many px apart, so a fast line is one streak, no comb."""
     import cv2
     import numpy as np
     rate = abs(math.log(max(1e-6, ratio))) / 2                       # the zoom's log step a frame
@@ -1093,10 +1095,14 @@ def shuttered(im: Image.Image, ratio: float, about: tuple[float, float] | None =
     open_ = SHUTTER_ANGLE * min(1.0, (px - SHUTTER_FROM) / (SHUTTER_FULL - SHUTTER_FROM))
     src = np.asarray(im.convert("RGB"))
     cx, cy = about or (im.width / 2, im.height / 2)
-    means = [np.empty_like(src) for _ in range(SHUTTER_COPIES // 2)]
+    copies = SHUTTER_COPIES
+    reach = rate * open_ * math.hypot(max(cx, im.width - cx), max(cy, im.height - cy))
+    while apart and reach / copies > apart and copies < SHUTTER_COPIES_MOST:
+        copies *= 2
+    means = [np.empty_like(src) for _ in range(copies // 2)]
     pair = np.empty_like(src), np.empty_like(src)
-    for j in range(SHUTTER_COPIES):
-        z = math.exp(rate * open_ * ((j + 0.5) / SHUTTER_COPIES - 0.5))
+    for j in range(copies):
+        z = math.exp(rate * open_ * ((j + 0.5) / copies - 0.5))
         m = np.array([[z, 0, (cx - 0.5) * (1 - z)], [0, z, (cy - 0.5) * (1 - z)]], np.float64)
         cv2.warpAffine(src, m, (im.width, im.height), dst=pair[j % 2], flags=cv2.INTER_LINEAR,
                        borderMode=cv2.BORDER_REPLICATE)
@@ -1122,7 +1128,7 @@ def globe_marks(globe: Image.Image | None, box: tuple[int, int, int, int], size:
 MAP_TRAVEL = 2.2          # s: the camera's move from the wide view to the close one
 SHUTTER_ANGLE = 0.5       # rc90: the share of a frame the travelling camera's shutter is open (180 degrees)
 SHUTTER_FROM, SHUTTER_FULL = 6.0, 12.0   # px a frame at the frame's corner: no blur to the first, whole from the second
-SHUTTER_COPIES = 8
+SHUTTER_COPIES, SHUTTER_COPIES_MOST = 8, 32
 MAP_PIN_AT = MAP_TRAVEL + 0.1   # the pin drops once the camera rests
 GLOBE_OUT = MAP_PIN_AT - 0.2    # round 6: the globe fades out from here (gone by 2.4 s, before the pin lands)
 WIDE_HANDOVER = 0.25            # lander ruling (map framing): zoom over which a 16:9 opening's wide base hands over

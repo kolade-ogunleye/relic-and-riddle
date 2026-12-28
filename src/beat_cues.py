@@ -353,47 +353,126 @@ def _stands_as_place(text: str, heard: Sequence[tuple[str, str]], j: int, n: int
     return bool(before) and before[-1] in _PLACED or re.search(r"(?:ing|ed)$", follows) is not None
 
 
-def name_said(name: str, text: str) -> str | None:
-    """The part of the place's `name` the text says, in the text's own spelling: all of it, or its longest run of words
-    that holds a word of its own ("Damascus" of "Damascus Old City", never "underground city" alone). None: not said."""
+def name_said(name: str, text: str, before: str = "", after: str = "") -> str | None:
+    """The place's `name` where the text says it, or a telling part of it ("Damascus" of "Damascus Old City", never
+    "underground city" alone): always the whole name, in the text's own spelling where it says all of it. The words said
+    straight `before` the text and `after` it complete a name the cut falls in ("Machu | Picchu"); one of the name's
+    words is the text's own. None: not said."""
     from .unesco import GENERIC_WORDS
-    own, heard = _name_words(name), _name_words(text)
+    own = _name_words(name)
+    first, last = len(_name_words(before)), len(_name_words(before)) + len(_name_words(text))
+    text = " ".join(filter(None, (before, text, after)))
+    heard = _name_words(text)
     article = 1 if own and own[0][1] in ("the", "a") else 0
     best: tuple[int, int, int] | None = None            # (words, first in the name, first in the text)
     for i in range(article, len(own)):
-        for j in range(len(heard)):
+        for j in range(min(last, len(heard))):
             n = 0
             while i + n < len(own) and j + n < len(heard) and _same_name(own[i + n][1], heard[j + n][1]):
                 n += 1
             run = list(zip(own[i:i + n], heard[j:j + n], strict=True))
             telling = any(yours[0][:1].isupper() and w[1] not in GENERIC_WORDS
                           and (len(w[1]) > 3 or n == len(own) - article) for w, yours in run)
-            if n and telling and (best is None or n > best[0]) and _stands_as_place(text, heard, j, n):
+            whole = n > 1 and n == len(own) - article        # "Machu Picchu walls": no thing is called after both words
+            if n and j + n > first and telling and (best is None or n > best[0]) \
+                    and (whole or _stands_as_place(text, heard, j, n)):
                 best = (n, i, j)
     if best is None:
         return None
     n, i, j = best
     said = [mine if mine_f == yours_f else yours for (mine, mine_f), (yours, yours_f)
             in zip(own[i:i + n], heard[j:j + n], strict=True)]
-    if n == len(own) - article and all(x == y[0] for x, y in zip(said, own[i:i + n], strict=True)):
+    if n < len(own) - article or all(x == y[0] for x, y in zip(said, own[i:i + n], strict=True)):
         return name
-    return " ".join([w for w, _f in own[:article]] * (n == len(own) - article) + said)
+    return " ".join([w for w, _f in own[:article]] + said)
 
 
-def place_said(place: Mapping[str, Any], text: str) -> dict[str, str] | None:
-    """What of the topic's place the text names: {"name", "level": "site", "city", "region" or "country"}, the
-    narrowest it says. None: none of it; a map would then show a place nobody spoke of."""
+def place_said(place: Mapping[str, Any], text: str, before: str = "", after: str = "",
+               levels: Sequence[str] = ("site", "city", "region", "country")) -> dict[str, str] | None:
+    """What of the topic's place the text names (name_said, across its cuts): {"name", "level": "site", "city", "region"
+    or "country"}, the narrowest it says, its name whole. None: none of it; a map would then show a place nobody
+    spoke of."""
     from .geo import ALIASES
-    for level, key in (("site", "label"), ("city", "city"), ("region", "region"), ("country", "country")):
-        whole = str(place.get(key) or "")
-        for part in [whole] if key == "label" else re.split(r"\s*[/,]\s*", whole):
+    for level in levels:
+        whole = str(place.get("label" if level == "site" else level) or "")
+        for part in [whole] if level == "site" else re.split(r"\s*[/,]\s*", whole):
             low = part.strip().lower()
             forms = {part, ALIASES.get(low, ""), *(k for k, v in ALIASES.items() if v in (low, ALIASES.get(low)))}
             for form in sorted(filter(str.strip, forms), key=lambda f: f != part):
-                said = name_said(form, text)
+                said = name_said(form, text, before, after)
                 if said:
                     return {"name": said if form is part else part, "level": level}
     return None
+
+
+MAP_MOVE_S = (0.9, 1.8)     # s: the map's flight in from the continent, on the shortest beat and on the longest
+
+
+@dataclass(frozen=True)
+class MapClock:
+    """When the map does what (s on its beat): the view has landed at `settle`; the pin meets the ground a little
+    before, as the last of the move runs out, and the name comes in with it."""
+    settle: float
+
+    @property
+    def pin(self) -> float:
+        return 0.86 * self.settle
+
+    @property
+    def name(self) -> tuple[float, float]:
+        return self.pin, self.pin + 0.22
+
+    @property
+    def line(self) -> tuple[float, float]:
+        return self.pin + 0.08, self.pin + 0.30
+
+    @property
+    def around(self) -> tuple[float, float]:
+        """The seas' and the neighbours' names, after what the beat says."""
+        return self.settle + 0.15, self.settle + 0.55
+
+    def reading(self, name: str, line: str) -> dict[str, Any]:
+        """The timing record of its words."""
+        return graphic_timing.record("map", [graphic_timing.item("place", name, *self.name),
+                                             graphic_timing.item("region", line, *self.line)])
+
+
+def map_clock(seconds: float) -> MapClock:
+    """The map's clock on a beat of `seconds`: a second's flight on three seconds, 1.7 on five and a half."""
+    return MapClock(min(MAP_MOVE_S[1], max(MAP_MOVE_S[0], 1.0 + 0.28 * (seconds - 3.0))))
+
+
+def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
+    """The map on a beat that names its place, or a part of it (the country it stands in): it points at the topic's own
+    place and names it, whatever part of it the cut left in the beat. Where the beat has no time to read that name even
+    after the shortest flight, the next exact part the sentence names; never the country alone, unless nothing says
+    where the place is."""
+    from .geo import place_kind
+    text = " ".join(w for w, _t in beat.words)
+    before, after = " ".join(beat.before), " ".join(beat.after)
+    said = place_said(place, text, before, after) or (place_said(place, beat.hook) if beat.hook else None)
+    if said is None:
+        return Plan(beat, why="its beat does not name the place")
+    ways = [said]
+    if place_kind(place) != "unknown" and str(place.get("label") or "").strip():
+        sentence = " ".join(filter(None, (before, text, after)))
+        site = said if said["level"] == "site" else {"name": str(place["label"]), "level": "site"}
+        part = next(filter(None, (place_said(place, line, levels=("city", "region")) for line in (sentence, beat.hook)
+                                  if line)), None)
+        ways = [site, *([part] if part else [])]
+    plans = []
+    for way in ways:
+        wider = ("city", "region") if way["level"] == "site" else ()
+        area = next((str(place[key]) for key in wider if place.get(key)), "")
+        line = ", ".join(p for p in (area, str(place.get("country") or "")) if p) if way["level"] != "country" else ""
+        clock = map_clock(beat.seconds)
+        while True:
+            got = _judged(beat, None, (), clock.reading(way["name"], line))
+            plans.append(replace(got, place=way, clock=clock) if got.holds else got)
+            if got.holds or clock.settle <= MAP_MOVE_S[0]:
+                break
+            clock = MapClock(max(MAP_MOVE_S[0], clock.settle - 0.1))
+    return next((p for p in plans if p.holds), plans[0])
 
 
 @dataclass(frozen=True)
@@ -405,7 +484,8 @@ class Plan:
     starts: tuple[float, ...] = ()
     why: str = ""
     brief: bool = False    # a span whose dates' labels the beat has no time to read: the dates and the interval alone
-    place: Mapping[str, str] | None = None     # a map's: what of its place the beat names (place_said)
+    place: Mapping[str, str] | None = None     # a map's: the name it shows, {"name", "level"} (map_plan)
+    clock: MapClock | None = None              # and when it moves and names it
     early: float = 0.0     # s: how much earlier its beat must begin for its figure to be in on its word
     shift: float = 0.0     # s: how far a scale's or a section's design clock is moved, so its figure meets its word
 
@@ -493,13 +573,7 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
     if kind == "map":
         if not spec:
             return Plan(beat, why="its place is not known")
-        said = place_said(spec, " ".join(w for w, _t in beat.words)) or (place_said(spec, beat.hook) if beat.hook
-                                                                         else None)
-        if said is None:
-            return Plan(beat, why="its beat does not name the place")
-        under = () if said["level"] == "country" else ("region", "country")
-        parts = [said["name"], *(str(spec.get(key) or "") for key in under)]
-        return replace(_judged(beat, None, (), _reading([(p, 0.0) for p in parts])), place=said)
+        return map_plan(spec, beat)
     return Plan(beat)
 
 

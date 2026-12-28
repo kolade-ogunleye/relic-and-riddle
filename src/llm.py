@@ -51,7 +51,8 @@ T = TypeVar("T", bound=BaseModel)
 
 # Server-side refusal fallback: on a policy decline the API re-runs the request on a
 # fallback model chosen by refusal category, inside the same call. Not every model
-# supports it (Claude Haiku 5.5 has none), so it is only sent where accepted.
+# supports it (Claude Haiku 5.5 has none), so it is only sent where accepted. Not for claude-opus-5-6, which would
+# accept it: config.CLAUDE_FIRST_WRITER says who writes after it, and "default" chooses by itself.
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _REFUSAL_FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-fable-5", "claude-sonnet-5-5")
 _MAX_CONTINUATIONS = 5
@@ -78,6 +79,11 @@ WEB_SEARCH_PRICE = 0.01
 
 class LLMError(RuntimeError):
     pass
+
+
+class Declined(LLMError):
+    """The model answered without doing it (stop_reason "refusal", or "schema_enforcement_failed", which Claude Opus
+    5.6 has: its answer did not keep to the form): another model may."""
 
 
 class LLMRefusal(LLMError, Refusal):
@@ -134,7 +140,8 @@ def may_have_written(payload: dict | None) -> list[str]:
     found = writer_models(payload)
     if found or not claude_first.on():
         return found
-    return list(dict.fromkeys([config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS, *config.LIGHT_TASK_MODELS]))
+    return list(dict.fromkeys([*claude_first.writers(), config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS,
+                               *config.LIGHT_TASK_MODELS]))
 
 
 def independent_models(candidates, payload: dict | None) -> list[str]:
@@ -538,14 +545,16 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
     if failures and all(isinstance(f, _CAPACITY_ERRORS) for f in failures):
         # every model was overloaded, rate-limited, failing on its side or unreachable: an outage (L-3)
         raise ProviderUnavailable(f"All Claude models failed; last error: {last}", providers=("Claude",)) from last
-    raise LLMError(f"All Claude models failed; last error: {last}")
+    raise LLMError(f"All Claude models failed; last error: {last}") from last
 
 
 def _check_stop(response) -> None:
     log.info("Claude %s: stop_reason=%s, request_id=%s", response.model, response.stop_reason,
              getattr(response, "_request_id", None))   # a streamed answer has none
     if response.stop_reason == "refusal":
-        raise LLMError(f"Claude declined the request ({getattr(response.stop_details, 'category', None)}).")
+        raise Declined(f"Claude declined the request ({getattr(response.stop_details, 'category', None)}).")
+    if response.stop_reason == "schema_enforcement_failed":
+        raise Declined("Claude's answer did not keep to the form it was asked in.")
     if response.stop_reason == "max_tokens":
         raise LLMError("Claude hit max_tokens before finishing.")
 

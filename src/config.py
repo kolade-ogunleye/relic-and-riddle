@@ -140,6 +140,10 @@ ANTHROPIC_API_KEY = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
 CLAUDE_MODEL = (os.getenv("CLAUDE_MODEL") or "claude-opus-5-5").strip()
 # Tried in order when CLAUDE_MODEL is overloaded/unavailable (same account credit).
 CLAUDE_FALLBACK_MODELS = [m.strip() for m in (os.getenv("CLAUDE_FALLBACK_MODELS") or "claude-sonnet-5-5").split(",") if m.strip()]
+# Who writes the scripts while Claude first is on (src/claude_first.py), in order, before Gemini: won the comparison of
+# 2026-12-28. CLAUDE_MODEL keeps every other task, and with Claude first off this is not read.
+CLAUDE_FIRST_WRITER = [m.strip() for m in (os.getenv("CLAUDE_FIRST_WRITER") or "claude-opus-5-6,claude-opus-5-5"
+                                           ).split(",") if m.strip()]
 # Optional monthly spend cap in USD (0 = no cap). When reached: use CLAUDE_BUDGET_MODEL, or stop if empty.
 CLAUDE_MONTHLY_BUDGET_USD = float(os.getenv("CLAUDE_MONTHLY_BUDGET_USD") or 0)
 # The day of the month the plan's API credit is renewed: what 🧠 Claude first suggests as its cycle's start (the

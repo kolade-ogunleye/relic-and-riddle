@@ -83,6 +83,7 @@ def world(monkeypatch):
                         "GEMINI_FREE_API_KEY_SPARE": "", "OPENAI_FALLBACK": False, "FREE_TIER_HEAVY": True,
                         "FREE_LIGHT_MODEL": "", "FREE_WRITER_MODEL": WRITER, "FREE_CHECKER_MODEL": CHECKER,
                         "LIGHT_TASK_MODELS": [SONNET], "SECOND_CHECK_MODELS": [FABLE], "CLAUDE_MODEL": OPUS,
+                        "CLAUDE_FIRST_WRITER": [OPUS],
                         "CLAUDE_FALLBACK_MODELS": [SONNET], "ANTHROPIC_API_KEY": "sk-test"}.items():
         monkeypatch.setattr(config, name, value)
     monkeypatch.setattr(llm, "ANTHROPIC_API_KEY", "sk-test")
@@ -488,6 +489,84 @@ def test_the_text_post_and_the_cards_say_who_wrote_them(world, monkeypatch):
     monkeypatch.setattr(card_fields, "_sign_check", lambda *a: {})
     card_fields.check_field("stats", {"id": "S1"}, {**SHEET, "written_by": [OPUS]})
     assert seen == [[OPUS], [OPUS]]
+
+
+# ------------------------------------------------------------------ who writes the scripts
+NEW = "claude-opus-5-6"
+
+
+@pytest.fixture
+def opus6(world, monkeypatch):
+    """The setting as it is by default; CLAUDE_MODEL names Opus 5.5, as production's file does."""
+    monkeypatch.setattr(config, "CLAUDE_FIRST_WRITER", [NEW, OPUS])
+    return world
+
+
+def test_the_script_is_written_by_its_own_setting_and_nothing_else_is(opus6):
+    with llm.watch_served() as wrote:
+        assert _ask().by == "claude"
+    _ask("trace_check")
+    _ask("script_writing", task_class="light")
+    assert opus6.models() == [NEW, OPUS, SONNET] and wrote == [NEW]
+    sent = opus6.sent[0]
+    assert sent["stream"] is True and sent["output_config"]["effort"] == "medium"
+    assert not {"thinking", "temperature", "top_p", "top_k", "tool_choice", "fallbacks"} & set(sent)
+    assert "Scripts: claude-opus-5-6, else claude-opus-5-5, else Gemini" in claude_first.screen(opus6.db)[0]
+    assert f"written by {NEW};" in claude_first.card_line({"writer": wrote, "second_check": [CHECKER]})
+    with opus6.db._conn() as conn:
+        rows = conn.execute("SELECT model, task FROM llm_usage ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows][:2] == [(NEW, "script_writing"), (OPUS, "trace_check")]
+
+
+def test_with_claude_first_off_the_setting_is_not_read(opus6, monkeypatch):
+    opus6.db.set_setting(claude_first.SWITCH, "off")
+    assert _ask().by == "gemini" and opus6.sent == [] and script_engine.writer_name().startswith(WRITER)
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "claude")
+    with llm.task("script_writing"):
+        script_engine._structured("s", "p", Out)
+    assert opus6.models() == [OPUS] == [script_engine.writer_name()]
+    assert llm.may_have_written({}) == []
+
+
+def _declines(request, body):
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(
+        model=body["model"], stop="refusal"))
+
+
+@pytest.mark.parametrize("why, times", [
+    (_declines, 1), (_stream(stop="schema_enforcement_failed"), 1),
+    (lambda *a: _error(404, "not_found_error"), 1), (lambda *a: _error(403, "permission_error"), 1),
+    (lambda *a: _error(400, message="this model needs 30-day data retention"), 1),
+    (lambda *a: _error(529, "overloaded_error"), 2)],
+    ids=["declines", "form", "unknown", "not allowed", "retention", "overloaded"])
+def test_when_the_first_writer_is_not_to_be_had_the_second_writes_and_is_named(opus6, why, times):
+    opus6.answer = lambda request, body: why(request, body) if body["model"] == NEW else None
+    with llm.watch_served() as wrote:
+        assert _ask().by == "claude"
+    assert opus6.models() == [NEW] * times + [OPUS] and wrote == [OPUS] and opus6.gemini_asked == []
+    assert claude_first.resting() == "" and _holds(opus6) == 0
+
+
+def test_after_both_writers_gemini_writes(opus6):
+    opus6.answer = _declines
+    assert _ask().by == "gemini" and opus6.models() == [NEW, OPUS]
+
+
+@pytest.mark.parametrize("why", [
+    lambda *a: _error(401, "authentication_error"), lambda *a: _error(402, "billing_error"),
+    lambda *a: _error(400, message="You have reached your specified API usage limits."),
+    lambda *a: httpx2.ReadTimeout("slow")], ids=["key", "credit", "limit", "slow"])
+def test_what_no_other_model_can_help_goes_to_gemini_at_once(opus6, why):
+    opus6.answer = why
+    assert _ask().by == "gemini" and set(opus6.models()) == {NEW} and len(opus6.sent) == 1
+
+
+def test_claude_asked_for_a_draft_after_gemini_is_the_same_writers(opus6):
+    opus6.answer = lambda request, body: _error(404, "not_found_error") if body["model"] == NEW else None
+    ask, name = script_engine._other_writer([WRITER])
+    with llm.task("script_writing"):
+        assert name == NEW and ask("s", "p", Out, effort="high").by == "claude"
+    assert opus6.models() == [NEW, OPUS] and NEW in llm.may_have_written({})
 
 
 # ------------------------------------------------------------------ the check that is made up

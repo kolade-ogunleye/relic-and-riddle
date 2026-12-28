@@ -319,3 +319,6 @@ def test_the_named_writer_writes_and_nothing_else_changes(monkeypatch):
             with llm.task(task):
                 assert claude_first.ask("s", "p", compare.Verdict, task_class=how) == "answer"
     assert got == [["claude-opus-5-6"], ["claude-sonnet-5-5"], None]
+    with claude_first.forced(True, "claude-opus-5-5"), llm.task("script_writing"):
+        claude_first.ask("s", "p", compare.Verdict)
+        assert claude_first.writers() == ["claude-opus-5-5"] == got[-1]   # its arm alone, whatever the setting says

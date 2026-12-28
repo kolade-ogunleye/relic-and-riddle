@@ -15,6 +15,7 @@ paid web search), so a run may change provider between two calls, and a resume o
 
 - ROUTES says per task what Claude takes. Pictures stay with Gemini unless the task's row says otherwise: their
   verdicts feed limits measured on Gemini's answers (THRESHOLDS_ON_GEMINI).
+- The scripts are written by CLAUDE_FIRST_WRITER's models in their order (`write`), everything else by CLAUDE_MODEL's.
 - A failed call goes to Gemini. A checker's "no" is an answer and is never asked again elsewhere.
 - After a clear sign that Claude is out, nobody waits for it for a while: the small calls and the large ones rest apart,
   longer each time (_FIRST_REST), and Claude is asked again by itself. A call you wait for (/ask) starts no rest. What a
@@ -36,7 +37,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -670,6 +671,48 @@ def prompt_blocks(prompt: Any) -> Any:
     return prompt
 
 
+def writers() -> list[str]:
+    """The Claude models that write the scripts, in order; in a comparison the named one alone, since another model's
+    script would be no comparison."""
+    return [_writer.get()] if _writer.get() else list(config.CLAUDE_FIRST_WRITER)
+
+
+def _another_model_may(e: BaseException) -> bool:
+    """Whether the next writer is asked after this failure: it declined, or this model is not to be had (unknown, not
+    allowed, refused as a request, overloaded). Never after one that kept its caller waiting, nor for a matter of money
+    or of the key, which is the same for every model."""
+    import anthropic
+
+    from .llm import Declined
+    status = int(getattr(e.__cause__, "status_code", 0) or 0)
+    if isinstance(e, Declined) or status in (403, 404):
+        return True
+    return (_cause(e) in ("busy", "outage") or (status == 400 and not _cause(e))) and not isinstance(
+        e.__cause__, anthropic.APIConnectionError)
+
+
+def _in_order(send: Callable[[list[str] | None], Any], chains: Sequence[list[str] | None]) -> Any:
+    """The answer of the first of `chains` that takes the request; the last failure is raised."""
+    import anthropic
+
+    from .llm import LLMError
+    for chain in chains[:-1]:
+        try:
+            return send(chain)
+        except (LLMError, anthropic.AnthropicError) as e:
+            if not _another_model_may(e) or _patience() < 30:
+                raise
+            log.warning("%s could not write (%s); the next writer is asked.", ", ".join(chain or []), e)
+    return send(chains[-1])
+
+
+def write(system: Any, prompt: Any, schema: Any, **kwargs: Any) -> Any:
+    """A draft by the writers in their order, for the caller that asks Claude itself (script_engine._other_writer)."""
+    from .llm import structured_call
+    return _in_order(lambda chain: structured_call(system, prompt, schema, **{**kwargs, "models": chain}),
+                     [[m] for m in writers()])
+
+
 def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", effort: str | None = None,
         max_tokens: int | None = None, models: list[str] | None = None, timeout: float | None = None,
         waited_for: bool = False) -> Any:
@@ -692,25 +735,35 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
     if (call := _call.get()) is not None:
         call["asked"] = True
     room = (max_tokens or (4_000 if light else 16_000)) + (LIGHT_THINKING if light else HEAVY_THINKING)
-    if _writer.get() and task == "script_writing" and not light:
-        models = [_writer.get()]   # it alone: another model's script would be no comparison
+    chains = ([[m] for m in writers()] if task == "script_writing" and not light else
+              [models or (config.LIGHT_TASK_MODELS if light else None)])
+
+    def send(chain: list[str] | None) -> Any:
+        began, answered = time.time(), False
+        try:
+            answer = structured_call(system_blocks(system), prompt_blocks(prompt), schema,
+                                     effort=effort or ("low" if light else "medium"),
+                                     max_tokens=min(room, MOST_TOKENS), models=chain, stream=kind == HEAVY,
+                                     request_timeout=min(timeout or (LIGHT_TIMEOUT if light else HEAVY_TIMEOUT),
+                                                         _patience()))
+            answered = True
+            return answer
+        except sqlite3.Error:   # before the request: nobody waited
+            began = time.time()
+            raise
+        finally:
+            _count_waiting(time.time() - began, answered)
     started = time.time()
     try:
-        got = structured_call(system_blocks(system), prompt_blocks(prompt), schema,
-                              effort=effort or ("low" if light else "medium"), max_tokens=min(room, MOST_TOKENS),
-                              models=models or (config.LIGHT_TASK_MODELS if light else None),
-                              request_timeout=min(timeout or (LIGHT_TIMEOUT if light else HEAVY_TIMEOUT), _patience()),
-                              stream=kind == HEAVY)
+        got = _in_order(send, chains)
     except sqlite3.Error as e:   # before the request: no hold, no request
         log.warning("Claude is not asked for %s: its ledger cannot be written (%s).", task, e)
         return None
     except (LLMError, anthropic.AnthropicError) as e:
-        _count_waiting(time.time() - started, False)
         cause = _quietly(note_failure, e, kind) or ""
         log.warning("Claude could not take %s (%s); Gemini takes it.%s", task, e,
                     f" Claude rests: {cause}." if cause else "")
         return None
-    _count_waiting(time.time() - started, True)
     _quietly(note_success, started, kind)
     return got
 
@@ -834,6 +887,8 @@ def screen(db: Any, note: str = "", now: datetime | None = None) -> tuple[str, l
     lines = ["🧠 <b>Claude first</b>", *(["", note] if note else []), "", f"Now: <b>{'on' if is_on else 'off'}</b>", "",
              "Claude writes, checks and plans. When its cap is used up or it does not answer, Gemini takes over by "
              "itself." if is_on else f"⚠️ {held}" if held else "Gemini does the work, as before."]
+    if is_on:
+        lines += ["", f"Scripts: {html.escape(', else '.join(writers()))}, else Gemini"]
     lines += _figures(db, now or datetime.now(UTC)) if is_on else [
         "", f"Set for when it is on: ${limit:.0f} a billing cycle, from day {day} of the month, at most "
         f"${brake(db):.0f} a day"]

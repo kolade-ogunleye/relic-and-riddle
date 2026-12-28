@@ -195,6 +195,10 @@ SECOND_CHECK_MODELS = [m.strip() for m in (os.getenv("SECOND_CHECK_MODELS") or "
 # When the second check disputes a claim the first passed, this model re-checks once and its
 # verdict stands, so the strongest reviewer decides contested facts ("" = no escalation).
 SECOND_CHECK_ESCALATION_MODEL = (os.getenv("SECOND_CHECK_ESCALATION_MODEL") or "claude-fable-5-1").strip()
+# The Claude models that compare sentences with their sources (src/check_call.py), best first; the writer is left out.
+SOURCE_CHECK_MODELS = [m.strip() for m in (os.getenv("SOURCE_CHECK_MODELS")
+                                           or "claude-opus-5-5,claude-sonnet-5-5,claude-fable-5-1").split(",")
+                       if m.strip()]
 # Simple text tasks (picture search queries, music mood) where a top model adds nothing.
 LIGHT_TASK_MODELS = [m.strip() for m in (os.getenv("LIGHT_TASK_MODELS") or "claude-sonnet-5-5,claude-opus-5-5").split(",")
                      if m.strip()]

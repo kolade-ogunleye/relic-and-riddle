@@ -88,6 +88,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/meta_token.py` | One Meta token for everything (rc99): the Page's token derived from it and kept in memory, renewed when refused, and the daily check of what it reaches. |
 | `src/number_words.py` | The numbers a text says in words ("over one hundred", "half a million"), for the number check. |
 | `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
+| `src/own_quotes.py` | A sentence compared with the quotes of its fact sheet: it fits, or what it says more and how it would be right (rc102). |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
 | `src/slide_words.py` | The words of a carousel's slides as fields of Edit text (rc102): their labels, reading what was typed, what does not fit its slide. |
@@ -102,6 +103,8 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/card_ledger.py` | Every operator-facing card a run sends is kept with the run (cards.jsonl in its folder), and when the run ends each card is checked against the run's own... |
 | `src/carousel_lazy.py` | Carousels drawn only when they are previewed or take a carousel slot (QF-81). |
 | `src/checkpoints.py` | Atomic stage records: reuse requires matching inputs and intact outputs. |
+| `src/check_call.py` | How the source check asks a model: one that did not write what it checks, inside a limit of money and time, never hanging (rc102). |
+| `src/claim_words.py` | What a wording says more than its quotes, read by code: numbers, names, superlatives, proofs, causes, lost doubt (rc102). |
 | `src/clips.py` | Cuts one hand-picked film clip for a topic: a stated part and window of a file on disk, silent, checked, with its whole rights record for the film sheet. |
 | `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
 | `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |
@@ -277,7 +280,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/shot_archetypes.py` | Documentary Shot Decomposition Engine. |
 | `src/slowdown.py` | Why a run is slower than usual right now, in plain words, for its progress card: the free model retrying, the billed key standing in, Telegram's flood control. |
 | `src/sound_plan.py` | Sound that follows the story. |
+| `src/source_eval.py` | `/sources check <name>` in the development bot: the comparison measured on a list; `scripts/eval_sources.py` says its price without a key (rc102). |
 | `src/source_policy.py` | Sources no asset may come from, whatever licence a record states (QF-126) |
+| `src/source_warn.py` | Before a review opens, the episode's sentences against their sources: a warning on the card, nothing changed; switched in the bot, off at first (rc102). |
 | `src/stage_timer.py` | Per-stage wall-clock timings for a run, logged and kept in <run_dir>/timings.json. |
 | `src/status_page.py` | 📊 Status: what is wrong first, a line for each part; the doors to the records |
 | `src/stem_composer.py` | Pillar II: Adaptive 4-Stem Dynamic Scoring. |

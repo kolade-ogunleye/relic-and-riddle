@@ -567,6 +567,7 @@ def test_stage_map_and_single_summary_function(tmp_path):
         "preview": 0.0,   # D-08: the review-time carousel preview's own stage
         "ideas": 0.0,     # rc93: the checking of ideas is no run's cost
         "rehearsal": 0.0,   # rc98: the checks of booked posts
+        "sources": 0.0,   # rc102: the sentences against their sources, before a review
     }
     assert summary["total_usd"] == pytest.approx(0.56)
     assert summary["tts_characters"] == 1000

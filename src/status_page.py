@@ -14,7 +14,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import config, today
+from . import config, source_warn, today
 
 log = logging.getLogger(__name__)
 NOT_ASKED: Any = object()
@@ -183,7 +183,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     except (sqlite3.Error, AttributeError):
         active = None
     lines += ["", making(db, active)]
-    lines += [x for x in (_week(db), _by_itself(db), agent_line(db)) if x]
+    lines += [x for x in (_week(db), _by_itself(db), source_warn.line(db), agent_line(db)) if x]
     lines += ["", f"<i>{html.escape(version)}</i>"] if (version := _version()) else []
     return "\n".join(lines)
 
@@ -201,6 +201,7 @@ def buttons(db, way_out: dict[str, str] | None) -> list[list[dict[str, str]]]:
         ],
         [_button("🎵 Music", "cmusic:"), _button("📄 All figures", "v2.figures:")],
         [_button("🤖 Work by itself", "v2.self:"), _button("🧠 Claude first", "v2.claude:")],
+        [_button("🔎 Sources", "v2.sources:")],
     ]
 
 

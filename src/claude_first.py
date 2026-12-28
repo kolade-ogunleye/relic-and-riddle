@@ -79,6 +79,7 @@ class Route:
     claude: bool = True
     pictures: bool = False            # Claude may take it with pictures in the prompt
     to_the_end: bool | None = None    # keeps Claude past RESERVE_AT; None: heavy tasks do, light ones do not
+    thinking: int | None = None       # tokens for thinking beside the visible answer; None: LIGHT or HEAVY_THINKING
     light: bool | None = None         # LIGHT_TASK_MODELS rather than CLAUDE_MODEL; None: as the caller's task class
     why: str = ""
 
@@ -92,6 +93,9 @@ ROUTES: dict[str, Route] = {
     # which photo goes with which sentence: it picks numbers, no limit is measured on it, and every pick is looked at
     # again by picture_check
     "scene_plan": Route(pictures=True, light=True),
+    # sentences against their sources before a review (src/source_warn.py): a warning, so the last of the cap is not
+    # its; with the visible answer 12,000 tokens in all, as it was measured, so that its own limit can hold each request
+    "own_quotes": Route(to_the_end=False, thinking=7_000),
     # who may give the second fact check depends on who wrote: trace_check.evidence_check asks them in its own order
     "evidence_check": Route(False, why="the second fact check has an order of its own"),
     "topic_proposals": Route(False, why="the idea search has its own price and limit, set for Gemini"),
@@ -723,7 +727,8 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
     if asked() or not on():
         return None
     task = current_task()
-    light = _light(ROUTES.get(task, DEFAULT), task_class)
+    route = ROUTES.get(task, DEFAULT)
+    light = _light(route, task_class)
     kind = WAITED_FOR if waited_for else LIGHT if light else HEAVY
     try:
         why = closed(task, task_class, has_pictures(prompt), kind)
@@ -734,7 +739,8 @@ def ask(system: str, prompt: Any, schema: Any, *, task_class: str = "heavy", eff
         return None
     if (call := _call.get()) is not None:
         call["asked"] = True
-    room = (max_tokens or (4_000 if light else 16_000)) + (LIGHT_THINKING if light else HEAVY_THINKING)
+    room = (max_tokens or (4_000 if light else 16_000)) + (
+        route.thinking or (LIGHT_THINKING if light else HEAVY_THINKING))
     chains = ([[m] for m in writers()] if task == "script_writing" and not light else
               [models or (config.LIGHT_TASK_MODELS if light else None)])
 

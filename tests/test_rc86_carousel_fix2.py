@@ -167,23 +167,29 @@ def _without_its_facebook_rows(db, one, topic):
 
 
 def test_an_instagram_only_carousel_leaves_facebook_free_to_state_what_it_showed(bench, monkeypatch):
-    """Gol Gumbaz (Fri) and Colossi (Sat) went to Instagram only: no ledger row says Facebook was shown their
-    slides' fact or caption, so Facebook's unused facts are what they are without those rows and a Facebook text
-    post stating the fact is not refused; Instagram's rows are published, as for any carousel. Richat (Tue) and
+    """Gol Gumbaz (Fri) and Colossi (Sat) went to Instagram only. Since rc99 their Facebook gallery is booked for a
+    later day, and what it will show is held for it; once you cancel it, no ledger row says Facebook was shown their
+    slides' fact or caption, so Facebook's unused facts are what they are without those rows and a Facebook text post
+    stating the fact is not refused. Instagram's rows are published, as for any carousel. Richat (Tue) and
     Voynich (Thu) went to both: their Facebook rows are published and do count."""
     db, ids, coord = _ledger_four(bench, monkeypatch, MIDWEEK)
     booked = {name: _carousel_rows(db, one) for name, one in ids.items()}
     posted = bench.daemon(coord, ids, M.TODAY, M.TODAY_NOW, plat.END)
     assert {n: M.abt(s) for n, s in posted.items()} == plat.PLAN and len(coord.sent) == 6
+    galleries = {p["run_id"]: p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "fb_gallery"}
+    for name in ("gol_gumbaz", "colossi"):
+        gallery = galleries[ids[name]["run_id"]]
+        assert {(r[3], r[4]) for r in _carousel_rows(db, ids[name], "facebook")} == {("booked", gallery["id"])}
+        assert _unused(db, name, "facebook") == ["f2", "f3"] and not _text_post(db, name).ok
+        assert "cancelled" in coord.cancel_post(gallery["id"])
     for name, one in ids.items():
         rows = _carousel_rows(db, one)
         only = name in ("gol_gumbaz", "colossi")
         assert {r[3] for r in rows if r[0] == "instagram"} == {"published"}, name
         assert len(_carousel_rows(db, one, "instagram")) == 2
         if only:
-            assert _carousel_rows(db, one, "facebook") == [], name          # never sent: nothing is live for it
-            # the rows of every other platform are the booked ones, with the two sent to Instagram promoted
-            assert [r[:3] for r in rows] == [r[:3] for r in booked[name] if r[0] != "facebook"]
+            # the rows are the booked ones, with the two sent to Instagram promoted; Facebook's are the gallery's
+            assert [r[:3] for r in rows] == [r[:3] for r in booked[name]]
         else:
             assert [r[:3] for r in rows] == [r[:3] for r in booked[name]]   # sent to both: every row is kept
             assert {r[3] for r in rows if r[0] == "facebook"} == {"published"}, name
@@ -471,7 +477,7 @@ def test_the_spacing_notice_asks_the_one_reader_whether_its_slot_is_instagram_on
     the reader every screen uses."""
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     assert "!= post_schedule.fmt(" not in source
-    assert 'if outcome["slot"] and carousel_reach(slot=outcome["slot"]):' in source
+    assert 'if outcome["slot"] and carousel_reach(self.db, slot=outcome["slot"]):' in source
 
 
 def test_the_document_says_that_widening_the_setting_later_can_move_a_waiting_carousel():

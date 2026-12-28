@@ -1,0 +1,45 @@
+def _post_one_due(self, post: dict[str, Any], now: datetime) -> None:
+    try:
+        due = post_schedule.booking_time(post["due_at"])
+    except ValueError:
+        due = None
+    if due is None:   # held, said once with its fix; a ValueError is never logged as a crash each pass (N2)
+        if post["kind"] == "reel":
+            raise post_schedule.UnreadableBooking(post_schedule.UNREADABLE_BOOKING)
+        if post["kind"] == "tiktok" and (self.db.get_run(post["run_id"]) or {}).get("status") != "published":
+            raise post_schedule.UnreadableBooking(
+                "Its booked time is unreadable, so it is held: on Posting, its Reel's Change time books it "
+                "again with the Reel, or Cancel TikTok removes it")
+        from src.fb_text_post import LANES  # no Reel action is left for it, or it has none
+        what = LANES[post["kind"]].noun if post["kind"] in LANES else "TikTok"
+        raise post_schedule.UnreadableBooking(
+            f"Its booked time is unreadable, so it is held: remove it on Posting with Cancel {what}")
+    if due > now:
+        return
+    if post["kind"] in ("fb_text", "fb_photo"):   # its own approval is its consent; a dry run never sends
+        self._post_fb_text(post, due, now)
+        return
+    if not self._may_post(post["run_id"]):
+        return
+    run = self.db.get_run(post["run_id"]) or {}
+    if post["kind"] == "reel":
+        if now - due > MISSED_SLOT_GRACE:
+            self._reschedule(post, run, now)
+            return
+        res = self._publish_booking(post["id"], post["run_id"], due=post["due_at"])
+        own = {post_schedule.OWN_TIME: post["due_at"]} if post_schedule.own_at(post) else {}   # it was extra
+        self.db.update_scheduled_post(post["id"], res["status"], detail={
+            "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat(), **own})
+        if res["status"] != "published":
+            for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
+                if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
+                    self.db.update_scheduled_post(other["id"], "cancelled", expect=other["status"],
+                                                  detail={"reason": "the Reel did not post"})
+    elif post["kind"] == "tiktok":
+        if run.get("status") == "scheduled":
+            return  # its Reel was moved; the TikTok moved with it
+        if run.get("status") != "published":
+            _write_booking(self.db, post["id"], "cancelled", detail={"reason": "the Reel did not post"},
+                           expect=post.get("status"))
+            return
+        self._post_tiktok(post, run, due, now)

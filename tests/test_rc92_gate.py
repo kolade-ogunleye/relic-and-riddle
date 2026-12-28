@@ -574,7 +574,7 @@ def test_adding_a_topic_says_it_waits_and_what_for(world, monkeypatch):
     assert "🔎 Find its pictures now" in labels and max(map(len, labels)) <= 28
     world.db.archive_topics([A], "x")
     reply = handle("requeue", A)
-    assert "restored to the queue" not in reply and "⏳ It waits: pictures not looked for yet" in reply
+    assert "restored to the queue" not in reply and "🟡 It waits: pictures not looked for yet" in reply
 
 
 def test_no_idea_search_runs_by_itself_whatever_the_environment_says():

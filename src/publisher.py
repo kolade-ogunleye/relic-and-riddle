@@ -391,8 +391,9 @@ class UploadPostPublisher:
             finally:
                 for h in handles:
                     h.close()
-        if kind == "fb_photo":   # the photo card is held to TikTok's rule: never sent twice (cand14 review S3)
-            body = self._answer_once(self._send_once(send, "photo card"), "photo card")
+        if kind in ("fb_photo", "fb_gallery"):   # held to TikTok's rule: never sent twice (cand14 review S3)
+            what = "photo card" if kind == "fb_photo" else "gallery"
+            body = self._answer_once(self._send_once(send, what), what)
             if "results" in body:
                 return self._summarize(body["results"], body)
             return self._poll(body.get("request_id") or key)
@@ -1323,6 +1324,15 @@ class ApprovedCaptions(str):
         caption = super().__new__(cls, text)
         caption.by_platform = dict(by_platform)
         return caption
+
+
+def facebook_slides(photos: list[str]) -> list[str]:
+    """The pictures of a carousel's Facebook post, from its slides: its own copies when the run made them
+    (carousel_fb/), at most FACEBOOK_PHOTOS of them (multi_format.facebook_pick)."""
+    from .multi_format import facebook_pick
+    slides = photos[:10]
+    copies = [Path(p).parent.parent / "carousel_fb" / Path(p).name for p in slides]
+    return facebook_pick([str(f) for f in copies] if all(f.is_file() for f in copies) else slides)
 
 
 def _batch_caption(kind: str, caption: str, platforms: list[str]) -> str:
@@ -2425,11 +2435,12 @@ class MetaPublisher:
 
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",
                        platforms: Optional[List[str]] = None, dry_run: bool = False, retry_tag: str = "",
-                       first_comment: str = "") -> Dict[str, Any]:
+                       first_comment: str = "", once: bool = False) -> Dict[str, Any]:
         """A carousel, or a Facebook photo card, via Upload-Post only (the direct
         Graph publishers here handle Reels only). Same outcome rules as Reels: an unknown outcome
         stops there so nothing is posted twice. `retry_tag` names a deliberate re-send of a failed
-        platform (operator, 2026-10-24) so its idempotency keys differ from the first attempt's.
+        platform (operator, 2026-10-24) so its idempotency keys differ from the first attempt's. `once`: the request
+        is never sent a second time, not even under its own key (a carousel's Facebook gallery: src/fb_gallery.py).
         A carousel's slides carry alt text built from what each shows (multi_format.slide_alt_text);
         `first_comment` (the credits, when they do not fit the caption) is posted under it on each platform."""
         platforms = platforms or ["facebook", "instagram"]
@@ -2442,10 +2453,8 @@ class MetaPublisher:
         # (carousel_fb/: no "swipe" in its text), with at most FACEBOOK_PHOTOS (5): its collage put "+3" over the
         # fourth of seven, hiding the closing slide (multi_format.facebook_pick; audit 2026-10-28; 4 until 2026-11-03).
         # Upload-Post puts a Facebook multi-photo post's caption on its first photo, which is the cover.
-        from .multi_format import facebook_pick
         slides = photos[:10]  # Instagram carousels: max 10
-        fb_copy = [Path(p).parent.parent / "carousel_fb" / Path(p).name for p in slides]
-        fb_slides = facebook_pick([str(f) for f in fb_copy] if all(f.is_file() for f in fb_copy) else slides)
+        fb_slides = facebook_slides(photos)
         others = [x for x in platforms if x != "facebook"]
         if "facebook" in platforms and others:
             batches = [(slides, others, f"{run_id}-{kind}-1{tag}"),
@@ -2516,7 +2525,7 @@ class MetaPublisher:
         for i, (batch, batch_platforms, key) in zip(parts, batches):
             try:
                 text = _batch_caption(kind, caption, batch_platforms)
-                res = up.publish_photos(kind, batch, text, batch_platforms, key,
+                res = up.publish_photos("fb_gallery" if once else kind, batch, text, batch_platforms, key,
                                         alt_texts=alt_texts.get(key),
                                         first_comment=first_comment,
                                         **({"ai_generated": True} if flagged.get(key) else {}))

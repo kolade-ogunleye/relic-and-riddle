@@ -177,7 +177,7 @@ class PictureCard:
         if fresh:
             out.append(
                 para(
-                    f"⏳ {_count(fresh, 'is', 'are')} not checked yet. The check looks at "
+                    f"▫️ {_count(fresh, 'is', 'are')} not checked yet. The check looks at "
                     f"{'it' if fresh == 1 else 'them'} before a video does."
                 )
             )

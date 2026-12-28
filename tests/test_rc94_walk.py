@@ -173,7 +173,7 @@ def test_status_never_waits_long_for_the_voice_services(db, monkeypatch):
     began = time.monotonic()
     text = handler("cstat", "")[0]
     assert time.monotonic() - began < 10 and "⏳ Voice: being asked" in text and "no fault known" not in text
-    assert "⏳ No fault known so far" in text and "All in order" not in text
+    assert "▫️ No fault known so far" in text and "All in order" not in text
     gate.set()
     status_page._asking[fetch].join(20)
     assert "🚨 no voice" in handler("cstat", "")[0] and "🚨 no voice" in handler("cstat", "")[0] and len(asked) == 1

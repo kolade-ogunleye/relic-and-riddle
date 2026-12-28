@@ -291,6 +291,29 @@ def test_a_recent_or_unconfirmed_sensitive_publication_holds_the_next(sensitive_
     assert sensitive_db.claim_publication("r2")
 
 
+@pytest.mark.parametrize("channel", ["youtube:thumbnail", "facebook:cover", "facebook:captions"])
+def test_a_cover_set_later_on_an_old_post_is_no_new_post(sensitive_db, channel):
+    # 27 Dec 2026: covers set by hand on two older sensitive episodes would have stopped the next day's Reel.
+    sensitive_db.record_publication("0", "r0", "upload-post", "published", {})
+    with sensitive_db._conn() as conn:
+        conn.execute("UPDATE publications SET created_at = ?",
+                     ((datetime.now(UTC) - timedelta(days=5)).isoformat(),))
+    sensitive_db.update_run("r0", "published")
+    sensitive_db.record_publication("0", "r0", channel, "published", {})
+    assert sensitive_db.topic_problem("1", run_id="r1", spacing_only=True) == ""
+    assert sensitive_db.claim_publication("r1")
+
+
+def test_a_carousel_posted_later_still_counts_as_a_post(sensitive_db):
+    sensitive_db.record_publication("0", "r0", "upload-post", "published", {})
+    with sensitive_db._conn() as conn:
+        conn.execute("UPDATE publications SET created_at = ?",
+                     ((datetime.now(UTC) - timedelta(days=5)).isoformat(),))
+    sensitive_db.update_run("r0", "published")
+    sensitive_db.record_publication("0", "r0", "upload-post:carousel", "published", {})
+    assert not sensitive_db.claim_publication("r1")
+
+
 def test_runs_of_the_same_topic_never_space_each_other(sensitive_db):
     sensitive_db.create_run("r0b", "0")
     sensitive_db.update_run("r0b", "approved")

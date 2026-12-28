@@ -2028,8 +2028,8 @@ class TelegramApprovalBot:
     def _not_taken(self) -> None:
         """The database could not be written, so the words in hand did nothing: said also when nothing can be recorded
         of the answer."""
-        said = ("❌ Your words were not taken: the database is busy. Nothing was done, and no carousel is held for them. "
-                "Open the page again and send them once more.")
+        said = ("❌ Your words were not taken: the database is busy. Nothing was done, and no carousel is held for "
+                "them. Open the page again and send them once more.")
         try:
             self.keep_words()
             self.answer_typed(said)
@@ -2041,8 +2041,8 @@ class TelegramApprovalBot:
         """No check will come of new words for run `ref`'s slides (its job was cancelled, or never queued). Not while
         another message of the same run still waits: a restart must then say that it was lost."""
         from . import slide_fix
-        if not any(job["resource"].startswith(f"v2.slideset:{ref}:") for job, _event in list(self.jobs.active.values())
-                   if job["id"] != job_id):
+        waiting = [job for job, _event in list(self.jobs.active.values()) if job["id"] != job_id]
+        if not any(job["resource"].startswith(f"v2.slideset:{ref}:") for job in waiting):
             slide_fix.answered(self.db, self.db.resolve_run(ref))
 
     def _fb_text_edit(self, reply: dict | None) -> str | None:

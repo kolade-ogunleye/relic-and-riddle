@@ -1383,8 +1383,10 @@ def within(seconds: float | None) -> Iterator[None]:
 def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport, str]:
     """(the evidence check, the model that gave it) with Claude first on, by whoever did not write. After Claude, or a
     writer nobody recorded: Gemini on the free key, on the billed key, then OpenAI, and only where may_be_missing
-    allows it a Claude model that neither wrote nor traced. After Gemini alone: the other Gemini model as always, then
-    Claude, then OpenAI. Nobody left is an outage, never a reached cap."""
+    allows it a Claude model that neither wrote nor traced. After Gemini alone: another Gemini model, then Claude, then
+    OpenAI. Where the Gemini checker is the writer under another name (llm.ROUTED_TO), whoever else may give the check
+    is asked before it; it is left as the last one, so nothing stops, and the check says whose it is (_by_itself).
+    Nobody left is an outage, never a reached cap."""
     from . import config
     from .llm import (
         LLMError,
@@ -1392,6 +1394,7 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
         base_model,
         may_have_written,
         pass_on,
+        same_model,
         second_check_pool,
         structured_call,
         watch_served,
@@ -1429,6 +1432,8 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
         ("Claude", bool(pool) and free_llm.paid_fallback_allowed() and claude_first.stands_in(), claude)]
     if "claude" not in who:
         asks[1], asks[2] = asks[2], asks[1]
+    if same_model(wrote, [config.FREE_CHECKER_MODEL]):   # after everybody who may stand for another provider
+        asks.insert(1 if "claude" in who else 2, asks.pop(0))
     failed = []
     for name, possible, ask in asks:
         until = _until.get()
@@ -1445,6 +1450,33 @@ def _second_check(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport,
         return report, got[-1] if got else name
     raise ProviderUnavailable("Nobody but the writer's own provider could give the second fact check now.",
                               providers=tuple(failed) or ("Gemini",))
+
+
+def _by_itself(payload: dict[str, Any], model: str) -> str:
+    """What stands beside the checker's name when it is a model that wrote these words, else ""."""
+    from .llm import OWN_MODEL, same_model, writer_models
+    if not same_model(writer_models(payload), [model]):
+        return ""
+    log.warning("The second fact check is by the model that wrote (%s): no other one could be asked.", model)
+    return OWN_MODEL
+
+
+def _not_the_writer(prompt: str, payload: dict[str, Any]) -> tuple[EvidenceReport, str] | None:
+    """With Claude first off, where the Gemini checker is the writer under another name: (the check, its model) by
+    Claude or OpenAI, whichever may be asked and did not write. None: neither can, and Gemini's own check has to do."""
+    from . import config
+    from .llm import LLMError, same_model, writer_models
+    if not same_model(writer_models(payload), [config.FREE_CHECKER_MODEL]):
+        return None
+    why = LLMError(f"{config.FREE_CHECKER_MODEL} is the model that wrote it")
+    try:
+        if free_llm.claude_fallback_ready():
+            return _evidence_on_claude(prompt, payload, why)
+        if _openai_may_check(payload):
+            return _evidence_on_openai(prompt, [("Gemini", why)])
+    except (LLMError, sqlite3.Error) as e:
+        log.warning("Nobody but the writer's own model could give the second fact check (%s).", e)
+    return None
 
 
 @llm_task("evidence_check")
@@ -1482,6 +1514,9 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list
     try:
         if claude_first.on():
             report, model = _second_check(prompt, payload)
+            name = f"evidence re-check ({model}{_by_itself(payload, model)})"
+        elif gemini_checker_available() and (other := _not_the_writer(prompt, payload)) is not None:
+            report, model = other
             name = f"evidence re-check ({model})"
         elif gemini_checker_available():
             # On Gemini whatever the writer engine: a different model family from a Claude writer, and a
@@ -1492,6 +1527,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *, only: list
                 with free_llm.claude_behind(), free_llm.openai_behind(_openai_may_check(payload)):
                     report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker",
                                                  thinking="medium")
+                name = f"evidence re-check ({(own := free_llm.config.FREE_CHECKER_MODEL)}{_by_itself(payload, own)})"
             except ProviderUnavailable as e:
                 # round 3, N1: Claude may stand in where Claude may be spent (the Claude engine, or the free engine's
                 # capped fallback, as the Q4 gate); only the free engine with no fallback ready stops on the outage

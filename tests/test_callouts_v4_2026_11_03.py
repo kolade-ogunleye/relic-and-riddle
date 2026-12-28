@@ -286,6 +286,13 @@ def test_the_audit_records_the_model_that_served_not_the_configured_one(tmp_path
                                "match": "claude-sonnet-5-5", "decoy": "claude-sonnet-5-5"} for c in audit["checks"])
 
 
+def test_the_audit_takes_two_names_of_one_model_for_one(tmp_path, monkeypatch):
+    """Google answers gemini-3.7-flash with gemini-3.8-flash since 8 October 2026 (llm.ROUTED_TO)."""
+    _make_env(tmp_path, monkeypatch, served={"locate": "gemini-3.8-flash", "check": "gemini-3.7-flash",
+                                             "match": "gemini-3.7-flash"})
+    assert _make(tmp_path) is not None and _audit(tmp_path)["models_distinct"] is False
+
+
 @pytest.mark.parametrize("served", [
     {"locate": "claude-haiku-5-5", "check": "claude-haiku-5-5", "match": "claude-haiku-5-5"},   # a budget swap
     {"check": None},                                                                            # not known

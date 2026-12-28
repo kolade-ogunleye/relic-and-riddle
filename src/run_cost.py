@@ -60,6 +60,7 @@ STAGE_MAP: dict[str, str] = {
     "deep_dive": "writer",
     "fact_sheet": "writer",
     "topic_proposals": "writer",
+    "idea_check": "checks",
     "scene_plan": "writer",
     "beat_queries": "writer",
     "beat_gap_queries": "writer",

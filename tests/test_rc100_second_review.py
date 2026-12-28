@@ -135,3 +135,30 @@ def test_the_wrong_year_of_gobekli_tepe_is_held_however_it_is_said(monkeypatch, 
     for topic in ("gobekli_tepe_enclosure_d", "gobekli_tepe_pillars"):
         assert bool(supply.sheet_of(topic)["facts"]) is told, topic
     assert supply.sheet_of("nazca_lines_runway_paradox")["facts"] == [fact] or "bekli" in statement
+
+# ------------------------------------------------------------------ B4: the families of the words that need care
+@pytest.mark.parametrize("said", [
+    "The king was assassinated at the gate.", "Her food was poisoned.", "He was shot at dawn.",
+    "The volcano erupted and the town vanished.", "An earthquake levelled the city.",
+    "The mine collapsed with forty people inside.", "The ship went down in a storm.", "Her husband never came home.",
+    "She was burned at the stake.", "The plane crashed in the jungle.", "Refugees slept in the tunnels.",
+    "The boy was orphaned at six.", "A lynching followed.", "The crew froze on the ice.",
+    "The nuns copied it by hand.", "A page of the Quran lay inside.", "The Torah scroll was hidden here.",
+    # the same families in other words
+    "Nobody survived the avalanche.", "The family was expelled from the valley.", "The heretics were tried here.",
+    "A rabbi kept the key.", "The Buddhist caves were sealed.", "Its crew was lost at sea.", "The villagers fled.",
+    "Rioters set fire to the archive.", "The queen was strangled.", "He was stabbed in the theater.",
+    "A flood took the lower town.", "They were persecuted for it.", "The bishop paid the masons.",
+    "The mob dragged him from his house.", "Cholera emptied the street.",
+])
+def test_a_sentence_of_loss_displacement_or_faith_needs_care(said):
+    assert supply.care_reasons(said), said
+
+
+@pytest.mark.parametrize("said", [
+    "The gears still turn.", "Masons cut the cistern in a single summer.", "The ink came from oak galls.",
+    "A cook had scratched his mark on the handle.", "The dome carries a whisper across the hall.",
+    "Its purpose remains unknown.", "The glass turns red when light passes through it.",
+])
+def test_a_plain_sentence_keeps_its_light_line(said):
+    assert supply.care_reasons(said) == []

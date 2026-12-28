@@ -152,11 +152,13 @@ ROME = {**ANGKOR, "label": "Pantheon", "city": "Rome", "region": "Lazio", "count
 PARIS = {**ANGKOR, "label": "Notre-Dame de Paris", "city": "Paris", "region": "", "country": "France"}
 NUREMBERG = {**ANGKOR, "label": "Nuremberg", "city": "Nuremberg", "region": "Bavaria", "country": "Germany"}
 QUARRY = {**ANGKOR, "label": "Aswan Granite Quarries", "city": "Aswan", "region": "Upper Egypt", "country": "Egypt"}
+LONDON = {**ANGKOR, "label": "British Museum", "city": "London", "region": "London", "country": "UK"}
 GOBEKLI = {**ANGKOR, "label": "Gobekli Tepe", "region": "Southeastern Anatolia", "country": "Turkey"}
 
 
 @pytest.mark.parametrize(("place", "text"), [
-    (ANGKOR, "The prince was crowned near Phnom Penh, Cambodia"), (NUREMBERG, "He was born in Frankfurt, Germany"),
+    (ANGKOR, "The prince was crowned near Phnom Penh, Cambodia"), (ANGKOR, "Near Phnom Penh, Cambodia, he was crowned"),
+    (NUREMBERG, "He was born in Frankfurt, Germany"),
     (PARIS, "The Pantheon in Paris is older"), (ROME, "The Pantheon in Paris is older"),
     (GOBEKLI, "the narrow sea between Greece and Turkey"),
     ({**GOBEKLI, "country": "Greece"}, "between Greece and Turkey"),
@@ -172,9 +174,29 @@ def test_a_line_about_another_place_there_gets_no_map_of_ours(place, text):
     (ROME, "a dome in Rome, still whole"), (ROME, "In ancient Rome, builders poured concrete"),
     (ROME, "The Pantheon in Rome is older"), (MACHU, "Machu Picchu in South America stands"),
     (MACHU, "Machu Picchu in July is dry"), (QUARRY, "Deep inside an ancient quarry in Aswan, the largest"),
-    (QUARRY, "In Upper Egypt, workers cut granite"), (NUREMBERG, "Workers in Germany built it")])
+    (QUARRY, "In Upper Egypt, workers cut granite"), (NUREMBERG, "Workers in Germany built it"),
+    ({**ANGKOR, "label": "Paracas Peninsula", "city": "Ica", "region": "Ica", "country": "Peru"},
+     "On the Paracas Peninsula in Ica, Peru,"),
+    ({**ANGKOR, "label": "Paracas", "city": "Ica", "region": "Ica", "country": "Peru"}, "At Paracas in Ica, Peru,"),
+    (LONDON, "The British Museum in the UK holds it"), (LONDON, "The British Museum in Britain holds it"),
+    (LONDON, "The British Museum in Bloomsbury holds it"), (MACHU, "Machu Picchu in the Andes was built"),
+    ({**ANGKOR, "label": "Nan Madol", "region": "Pohnpei", "country": "Micronesia"}, "Nan Madol in the Pacific is"),
+    ({**ANGKOR, "label": "Catherine Palace", "city": "Pushkin", "region": "Pushkin", "country": "Russia"},
+     "The Catherine Palace in St Petersburg was"),
+    ({**ANGKOR, "label": "Odessa", "city": "Odesa Oblast", "region": "Odesa Oblast", "country": "Ukraine"},
+     "the 1941 Siege of Odesa began"),
+    ({**ANGKOR, "label": "Wieliczka", "city": "Lesser Poland", "region": "Lesser Poland", "country": "Poland"},
+     "Near Krakow in southern Poland, the mine's rock salt"),
+    ({**ANGKOR, "label": "Tongeren", "city": "Tongeren", "region": "Limburg", "country": "Belgium"},
+     "Located in Tongeren within South East Flanders, Belgium,")])
 def test_a_line_about_our_place_keeps_its_map(place, text):
-    assert shown(place, 4.0, text)[0] == place["label"]
+    assert shown(place, 4.0, text)[0] == ("Odesa" if "Odesa" in text else place["label"])       # as the voice says it
+
+
+def test_a_country_across_the_cut_from_our_own_town_keeps_its_map():
+    text = "Located in Tongeren within South East Flanders, Belgium, its collection began in the last century."
+    place = {**ANGKOR, "label": "Tongeren", "city": "Tongeren", "region": "Limburg", "country": "Belgium"}
+    assert beat_cues.plan("map", place, beat(text, text.split().index("Belgium,"))).place["name"] == "Tongeren"
 
 
 def test_a_site_whose_name_cannot_be_drawn_keeps_a_photograph_and_holds_nothing(tmp_path, monkeypatch):

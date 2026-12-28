@@ -429,21 +429,30 @@ _NO_PLACE = {"today", "now", "later", "still", "then", "here", "once", "instead"
              "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
              "spring", "summer", "autumn", "winter", "monday", "tuesday", "wednesday", "thursday", "friday",
              "saturday", "sunday", "ad", "bc", "bce", "ce", "i", "and", "but"}
+_NO_NAME = {"of", "de", "da", "di", "del", "des", "du", "la", "le", "les", "el", "al", "san", "santa", "st", "saint",
+            "new", "mount"}                                     # a word in many places' names tells none of them apart
+_KINDS = {"mine", "mines", "temple", "temples", "palace", "tomb", "tombs", "church", "cathedral", "monastery", "castle",
+          "fortress", "pyramid", "pyramids", "caves", "quarry", "quarries", "catacombs", "library", "museum", "obelisk",
+          "statue", "statues", "monument", "ruins", "shipwreck", "wreck", "lighthouse", "mausoleum", "stones"}
 
 
 def _speaks_of_another(place: Mapping[str, Any], text: str, first: int, count: int, level: str) -> bool:
     """Whether the words `first` to `first` + `count` of the text name the topic's town, region or country as another
     place's: "near Phnom Penh, Cambodia" and "born in Frankfurt, Germany" (a place not ours straight before it),
     "between Greece and Turkey" (two joined), "deliver water to Rome" (something's way there); or the topic's own name
-    as another's, "the Pantheon in Paris". In doubt it does: the beat keeps its photograph."""
+    as another's, "the Pantheon in Paris" (never a whole name of two words or more: there is one Machu Picchu). In doubt
+    it does: the beat keeps its photograph."""
+    from .geo import ALIASES
     said: list[tuple[str, str, str, bool]] = []         # (as written, folded, the mark after it, a sentence's first)
     for raw in re.split(r"[\s/()]+", text):
         words, mark = _name_words(raw), re.search(r"[,;:.!?\u2014\u2013]+[\"'\u2019\u201d]*$", raw)
         opens = not said or said[-1][2][:1] in (".", "!", "?")
         said += [(w, f, mark.group() if mark and k == len(words) - 1 else "", opens and k == 0)
                  for k, (w, f) in enumerate(words)]
-    ours = {f for key in ("label", "city", "region", "country") for _w, f in _name_words(str(place.get(key) or ""))
-            if len(f) > 3 and f not in _DIRECTIONS} | _CONTINENTS
+    names = [str(place.get(key) or "") for key in ("label", "city", "region", "country")]
+    state = names[-1].strip().lower()
+    names += [ALIASES.get(state, ""), *(k for k, v in ALIASES.items() if v in (state, ALIASES.get(state)))]
+    ours = {f for name in names for _w, f in _name_words(name)} - _DIRECTIONS - _NO_NAME | _CONTINENTS
     last = first + count - 1
 
     def proper(k: int) -> bool:
@@ -461,7 +470,9 @@ def _speaks_of_another(place: Mapping[str, Any], text: str, first: int, count: i
         return bool(run) and not ours & set(run)
 
     if level == "site":           # its own name: another's only where it is said to stand in a place that is not ours
-        k = last + 1
+        k, own = last + 1, [f for _w, f in _name_words(names[0]) if f not in ("the", "a")]
+        if count > 1 and count == len(own):
+            return False
         if said[last][2] or k >= len(said) or said[k][1] != "in":
             return False
         k += 1
@@ -475,6 +486,14 @@ def _speaks_of_another(place: Mapping[str, Any], text: str, first: int, count: i
     k = first - 1
     if k >= 0 and said[k][2][:1] in (".", "!", "?"):
         return False
+    begin = next((j for j in range(first, -1, -1) if said[j][3]), 0)
+    if level in ("region", "country") and place_said(place, " ".join(w + m for w, _f, m, _o in said[begin:first]),
+                                                     levels=("site", "city")):
+        return False                # "in Tongeren within South East Flanders, Belgium": our own town leads to it
+    goes_on = [f for _w, f, _m, _o in said[last + 1:last + 5]]
+    if (said[begin][1] in ("near", "in", "outside") and said[last][2] and goes_on[:1] == ["the"]
+            and _KINDS & set(goes_on)):
+        return False                # "Near Krakow in southern Poland, the mine's rock salt": it goes on about our own
     if k >= 0 and not said[k][2] and said[k][0] == "New" or another(k, -1):
         return True               # "New Mexico", "Frankfurt, Germany"
     while k >= 0 and said[k][1] in _DIRECTIONS - {"in"} and not said[k][2]:
@@ -571,10 +590,12 @@ def map_plan(place: Mapping[str, Any], beat: Beat) -> Plan:
 
 def _level_heard(place: Mapping[str, Any], text: str, first: int, count: int, level: str) -> str:
     """The level of what is really said: "Aswan" of "Aswan Granite Quarries" is the town's name alone."""
-    heard = {f for _w, f in _name_words(text)[first:first + count]}
-    town = {f for _w, f in _name_words(str(place.get("city") or ""))}
-    whole = {f for _w, f in _name_words(str(place.get("label") or ""))}
-    return "city" if level == "site" and heard <= town and not whole <= town else level
+    heard = [f for _w, f in _name_words(text)[first:first + count]]
+    town, whole = ([f for _w, f in _name_words(str(place.get(key) or ""))] for key in ("city", "label"))
+
+    def within(words: Sequence[str]) -> bool:
+        return all(any(_same_name(word, other) for other in town) for word in words)
+    return "city" if level == "site" and within(heard) and not within(whole) else level
 
 
 def map_line(place: Mapping[str, Any], said: Mapping[str, str]) -> str:

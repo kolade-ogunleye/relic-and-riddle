@@ -552,7 +552,7 @@ def _tell(coordinator: Any, run_id: str, fix: dict[str, Any], what: str, **said_
         "last": ("its corrected slides are still open", f"The last time its carousel can post is {fix.get('last')}. "
                  "Use the corrected slides before then, or keep the old ones. Else it does not post."),
     }[what]
-    if _notice(coordinator, f"✏️ <b>{html.escape(db.run_name(run_id))}: {head}</b>\n\n{said}",
+    if _notice(coordinator, f"🖼 <b>{html.escape(db.run_name(run_id))}: {head}</b>\n\n{said}",
                section="needs", key=f"slide-fix:{run_id}", run=run_id, replace=True,
                buttons=[[{"text": "👀 See the correction", "callback_data": f"v2.slides:{db.run_key(run_id)}"}]]):
         _change(db, run_id, "new", fix["n"], **said_by)
@@ -794,7 +794,7 @@ def page(coordinator: Any, db: Any, run_id: str, lead: str = "", at: int = 0) ->
     says = {"open": (fix["why"] + "\n\n" if fix["why"] else "") + "No new words are saved. Send them again.",
             "drawing": "⏳ The new slides are being drawn. It takes about 8 minutes, and a message says when they are "
                        "ready.",
-            "second": f"⏳ The new slides are drawn, but {why}. It is asked for again by itself, and a message says "
+            "second": f"⏸ The new slides are drawn, but {why}. It is asked for again by itself, and a message says "
                       "when they can be used.",
             "ready": "✅ The new slides are drawn. Look at them, then use them.",
             "held": f"⛔ The new slides would not post: {why}"}[fix["status"]]

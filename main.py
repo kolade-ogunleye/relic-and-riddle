@@ -544,6 +544,8 @@ class PipelineCoordinator:
         from src.visual_engine import VisualEngine
 
         self.db = db or PipelineDatabase()
+        from src import meta_token
+        meta_token.keep_in(self.db)      # which token a cover, captions and figures worked with is kept here
         llm.configure_usage(self.db.record_llm_usage, self.db.claude_cap_spend)
         self.health_checker = PreFlightHealthChecker()
         self.lifecycle_manager = AssetLifecycleManager(db=self.db)   # never a pending run's files (QF-110)
@@ -3321,9 +3323,10 @@ class PipelineCoordinator:
         try:
             res = FacebookPageReelsPublisher().upload_captions(video_id, srt)
         except NotConfigured:
-            return "💬 Facebook captions need META_PAGE_ID and a Page access token in production's .env."
+            return "💬 Facebook captions need the Meta token (META_ACCESS_TOKEN) and META_PAGE_ID in production's .env."
         except PublishFailed as e:
-            self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "failed", {"error": str(e)[:500]})
+            self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "failed",
+                                       {"error": graph_reason(e)})
             return f"💬 Facebook did not take the captions: {html.escape(graph_reason(e))}"
         self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "published",
                                    {k: v for k, v in res.items() if k != "result"})
@@ -3374,10 +3377,10 @@ class PipelineCoordinator:
         try:
             res = FacebookPageReelsPublisher().set_cover(video_id, cover)
         except NotConfigured:
-            return ("🖼 The Facebook cover needs our own Page access token (META_PAGE_ACCESS_TOKEN) in production's "
+            return ("🖼 The Facebook cover needs the Meta token (META_ACCESS_TOKEN) in production's "
                     ".env; the Page id comes from UPLOAD_POST_FACEBOOK_PAGE_ID unless META_PAGE_ID is set.")
         except PublishFailed as e:
-            self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "failed", {"error": str(e)[:500]})
+            self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "failed", {"error": graph_reason(e)})
             return f"🖼 Facebook did not take the cover: {html.escape(graph_reason(e))}"
         self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "published",
                                    {k: v for k, v in res.items() if k != "result"})
@@ -3386,21 +3389,12 @@ class PipelineCoordinator:
     @staticmethod
     def youtube_short_id(db, run_id: str) -> Optional[str]:
         """The video id of the run's posted YouTube Short, from its recorded link."""
-        for pub in db.list_publications(run_id):
-            if pub.get("channel") != "youtube-shorts" or pub.get("status") != "published":
-                continue
-            try:
-                url = (json.loads(pub.get("response_payload_json") or "{}").get("post_urls") or {}).get("youtube") or ""
-            except ValueError:
-                continue
-            found = re.search(r"[?&]v=([A-Za-z0-9_-]{6,})", url) or re.search(r"shorts/([A-Za-z0-9_-]{6,})", url)
-            if found:
-                return found[1]
-        return None
+        from src.short_cover import video_of
+        return video_of(db, run_id)
 
     def set_youtube_thumbnail(self, run_id: str) -> str:
-        """Sets the run's chosen cover as its posted Short's thumbnail again (after the channel is verified: the
-        first try after posting is refused until then, operator, 2026-10-27)."""
+        """The button: sets the run's chosen cover as its posted Short's thumbnail now. A Short gets it by itself
+        (src/short_cover.py); this is for an older one, and for one YouTube did not take."""
         from src.publisher import UploadPostPublisher
         run = self.db.get_run(run_id) or {}
         video_id = self.youtube_short_id(self.db, run_id)
@@ -3412,15 +3406,40 @@ class PipelineCoordinator:
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
             return f"▶️ Thumbnail not set: {_held_words(broken, live=True, any_reason=True)}"
+        from src.short_cover import other_run
+        if other := other_run(self.db, run_id, video_id):
+            return ("▶️ Thumbnail not set: the recorded link is the YouTube Short of "
+                    f"{html.escape(self.db.run_label(other))}.")
+        if dry := self._short_dry(run_id):   # a dry run sends nothing
+            return dry
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
-        self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
-                                   {k: v for k, v in res.items() if k != "thumbnails"})
+        from src.short_cover import outcome
+        self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", outcome(res),
+                                   {**{k: v for k, v in res.items() if k != "thumbnails"}, "video_id": video_id})
         if res.get("set"):
-            return ("▶️ Standard thumbnail set on the YouTube Short (search and the watch page). The Shorts tab shows a "
-                    "frame of the video instead; that one is changed only in the YouTube app: the Short, ✏️ Edit, Thumbnail.")
+            from src.short_cover import KEY
+            notifications.close_key(self.db, KEY + run_id)
+            return "▶️ Cover set on the YouTube Short: in search, on its page and on the Shorts tab."
+        if res.get("pending"):
+            return ("▶️ Not set yet: YouTube is still processing the video. The cover follows by itself; look again in a "
+                    "few minutes.")
         error = str(res.get("error") or "")
         hint = (" The channel must be verified for custom thumbnails (youtube.com/verify)." if "403" in error else "")
         return f"▶️ YouTube did not take the thumbnail: {html.escape(error[:300])}.{hint}"
+
+    def send_short_cover(self, run_id: str, video_id: str) -> dict[str, Any]:
+        """The worker's one try at a Short's cover (src/short_cover.py): the cover of the review you approved, or
+        nothing. {"set", "error"}, the error in plain words."""
+        from src.publisher import UploadPostPublisher
+        run = self.db.get_run(run_id) or {}
+        cover = Path(run.get("thumbnail_cover_path")
+                     or Path(run.get("master_video_path") or "").parent / "thumbnail_cover.jpg")
+        if not cover.is_file():
+            return {"set": False, "error": f"the run's cover ({cover.name}) is no longer kept"}
+        broken = self._binding_problem(run_id, require_approval=True)
+        if broken:   # QF-114: only the review you approved goes up
+            return {"set": False, "error": broken}
+        return UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
 
     def rebook_followers(self, run_id: str) -> str:
         """Books again the carousel (and TikTok) of a Reel that posted after all (it was cancelled when its slot
@@ -3577,6 +3596,7 @@ class PipelineCoordinator:
             "row": row, "until": time.time() + notifications.UNDO_SECONDS, "token": notifications.bulk_token([row])}))
         self._short_settled(run_id)
         links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
+        links += " Its cover is not set by itself: ▶️ YouTube thumbnail on Posting sets it." if links else ""
         return ("▶️ Recorded: the YouTube Short is on YouTube." + (f" {links}" if links else " No link was kept.")
                 + f" Undo for {notifications.UNDO_SECONDS} s.")
 
@@ -9163,7 +9183,9 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "failed", error=pub.get("error"))
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
             log.error("Publishing failed for %s: %s", run_id, pub.get("error"))
-            _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\nNothing was posted. "
+            from src.posting_view import LOOK_FIRST
+            _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\n"
+                    + (f"{LOOK_FIRST} " if "upload-post:" in str(pub.get("error") or "") else "Nothing was posted. ")
                     # QF-194: its topic is set aside (failed), never "back in the queue for a retry"
                     + html.escape(topic_disposition(self.db, run_id)
                                   or "Open Queue to see where its topic stands."),
@@ -9286,7 +9308,10 @@ class PipelineCoordinator:
             elif status == "blocked_unlicensed":
                 text = "🛑 <b>Approved · blocked</b>: the voice has no commercial licence; nothing was posted."
             else:
+                from src.posting_view import LOOK_FIRST
                 text = "❌ <b>Approved · not posted</b>: " + html.escape(str(pub.get("error") or status)[:300])
+                if "upload-post:" in str(pub.get("error") or ""):
+                    text += f"\n{LOOK_FIRST}"
             self.telegram_bot.stamp_review_outcome(run_id, text)
         except Exception as e:
             log.debug("Could not stamp the review card for %s: %s", run_id, e)
@@ -9689,11 +9714,12 @@ def record_posting_mode(coordinator) -> None:
 
 
 def graph_reason(error: Exception) -> str:
-    """Facebook's own sentence from a Graph error ("(#100) Invalid file. ..."), without the request URL and the
-    rest of its reply; the whole error when it has no such sentence."""
-    text = str(error)
-    found = re.search(r"""['"]message['"]:\s*['"](.+?)['"],\s*['"](?:type|code)['"]""", text)
-    return (found[1] if found else text)[:300]
+    """What a Graph refusal means, in words of ours with its numbers (never Meta's own sentence, which may repeat the
+    token: src/token_mask.py); any other error as it is, masked before it is cut."""
+    from src.token_mask import meta_tokens, words
+    if getattr(error, "status", None) is not None:
+        return words(error.status, getattr(error, "code", None), getattr(error, "subcode", None))
+    return meta_tokens(str(error))[:300]
 
 
 def cover_job(jobs) -> list[tuple[str, Any, Any]]:
@@ -11153,14 +11179,19 @@ def recheck_accounts(db) -> bool:
         return False
 
 
-def start_account_rechecks(db, stop: threading.Event | None = None) -> threading.Thread:
-    """The bot-only process has no scheduler: a thread asks recheck_accounts every RECHECK_POLL_MINUTES (P-04)."""
-    from src import accounts
+def start_account_rechecks(db, stop: threading.Event | None = None, tell: Callable[..., Any] | None = None
+                           ) -> threading.Thread:
+    """The bot-only process has no scheduler: a thread asks recheck_accounts every RECHECK_POLL_MINUTES (P-04), and what
+    the one Meta token may do (`tell`: how that is said) at its start and then once a day."""
+    from src import accounts, meta_token
     stop = stop or threading.Event()
 
     def loop() -> None:
+        starts = 5                 # without an answer the token is asked about again, a few turns long
         while True:
             recheck_accounts(db)
+            if tell is not None:
+                starts = 0 if meta_token.check(db, tell, start=starts > 0) else max(0, starts - 1)
             if stop.wait(accounts.RECHECK_POLL_MINUTES * 60):
                 return
     thread = threading.Thread(target=loop, name="account-rechecks", daemon=True)
@@ -12210,7 +12241,7 @@ def main(argv=None) -> int:
                     except Exception as e:
                         log.debug("Review sweep failed: %s", e)
             threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
-            start_account_rechecks(db, services)   # P-04: an old account check is redone, never an alarm of its own
+            start_account_rechecks(db, services, bot.notify)   # P-04: an old account check is redone, no alarm
             from src.control import startup_dashboard_card, when_pools_counted
             # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card
             # is built again by this builder (its started line kept) once they are
@@ -12671,6 +12702,16 @@ def main(argv=None) -> int:
         scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(timezone.utc))
 
+        meta_asked: list[bool] = []
+
+        def meta_token_check():   # what the one Meta token may do: at each start, then once a day (src/meta_token.py)
+            from src import meta_token
+            if meta_token.check(coordinator.db, bot.notify, start=not meta_asked):   # without an answer: asked again
+                meta_asked.append(True)
+
+        scheduler.add_job(meta_token_check, "interval", hours=6, max_instances=1, coalesce=True,
+                          next_run_time=datetime.now(UTC))
+
         def credits_token_check():   # nothing while no credits page is set up; one notice 14 days before the end
             from src import credits_page
             credits_page.notify_token(coordinator.db, bot)
@@ -12792,7 +12833,16 @@ def main(argv=None) -> int:
                 coordinator.recheck_shorts()
             except Exception as e:  # noqa: BLE001 - the next pass asks again
                 log.warning("YouTube Short re-check failed: %s", e)
+            try:
+                short_cover.work(coordinator)   # rc99: each Short that is out gets its cover by itself
+            except Exception as e:  # noqa: BLE001 - the next pass goes on
+                log.warning("The covers of the YouTube Shorts could not be followed: %s", e)
 
+        from src import short_cover
+        try:
+            short_cover.begin(coordinator.db)
+        except Exception as e:  # noqa: BLE001 - the first pass begins it: a cover never keeps the bot from starting
+            log.warning("The start of the YouTube Shorts' covers could not be kept: %s", e)
         scheduler.add_job(recheck_shorts, "interval", minutes=SHORT_RECHECK_MINUTES, max_instances=1, coalesce=True)
 
         def follow_credits():   # rc91: nothing while no credits page is set up
@@ -13087,6 +13137,7 @@ def main(argv=None) -> int:
                 if n:
                     log.info("Audience metrics: %d snapshot(s) stored.", n)
                     log.info("Audience sources: %s", " | ".join(audience.sources_health(coordinator.db)["lines"]))
+                audience.fill_retention(coordinator.db)   # rc99: the Facebook graphs that no token could read before
                 audience.star_slots(coordinator.db)   # rc93: the posting times that did better so far
                 # Weak results go to the audit ledger, where a recurring one becomes a proposal.
                 filed = audience.file_findings(coordinator.db)

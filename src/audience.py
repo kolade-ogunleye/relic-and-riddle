@@ -9,7 +9,7 @@ so the first one is a first look, not a verdict). The Story pictures posted unti
 - Instagram Graph API media insights (META_ACCESS_TOKEN, META_IG_ACCOUNT_ID): views, reach, average
   watch time, skip rate in the first 3 seconds, shares, saves, likes, comments. Metrics Meta marks "in development"
   are requested one by one, so one unsupported metric never empties the rest.
-- Facebook video insights (META_PAGE_ACCESS_TOKEN, else META_ACCESS_TOKEN): plays, average time
+- Facebook video insights (the Page's token, had from META_ACCESS_TOKEN: src/meta_token.py): plays, average time
   watched, retention curve, follows. As for Instagram, a batch Meta refuses is asked again one metric
   at a time, so one metric Meta retired never empties the rest.
 - Upload-Post post analytics (by the request id it published with): the fallback for Reels
@@ -41,13 +41,15 @@ channel's own median files a hook, retention or shares finding; recurring ones b
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from . import config
 from .config import is_configured
+from .token_mask import meta_tokens, refusal
 
 log = logging.getLogger(__name__)
 
@@ -92,15 +94,15 @@ def ensure_schema(db) -> None:
 
 
 def _secrets() -> List[str]:
-    from . import youtube_analytics
-    return [s for s in (config.META_ACCESS_TOKEN, config.META_PAGE_ACCESS_TOKEN, config.UPLOAD_POST_API_KEY,
-                        *youtube_analytics.secrets()) if s and len(s) >= 6]
+    from . import meta_token, youtube_analytics
+    return [s for s in (*meta_token.secrets(), config.META_ACCESS_TOKEN, config.META_PAGE_ACCESS_TOKEN,
+                        config.UPLOAD_POST_API_KEY, *youtube_analytics.secrets()) if s and len(s) >= 6]
 
 
 def _redact(text: Any) -> str:
     """Any message that may reach a log or the database, without a credential: requests' own errors
     carry the full URL, query string (access_token=...) included."""
-    text = str(text)
+    text = meta_tokens(str(text))
     for s in _secrets():
         text = text.replace(s, "***")
     text = re.sub(r"(access_token=)[^&\s'\"]+", r"\1***", text)
@@ -108,12 +110,13 @@ def _redact(text: Any) -> str:
 
 
 class ApiError(RuntimeError):
-    """An API's refusal as _get raises it: the redacted text every caller reads (str(e), unchanged), with the
-    Graph's own error code and message kept so a caller can tell a refused metric from anything else."""
+    """An API's refusal as _get raises it: the redacted text every caller reads (str(e)); of a Graph refusal only its
+    numbers (src/token_mask.py). `metric`: whether it refused the metric list, all that its message is read for."""
 
-    def __init__(self, text: str, code: Any = None, message: str = "", status: int | None = None):
+    def __init__(self, text: str, code: Any = None, metric: bool = False, status: int | None = None,
+                 subcode: Any = None):
         super().__init__(text)
-        self.code, self.message, self.status = code, message, status
+        self.code, self.metric, self.status, self.subcode = code, metric, status, subcode
 
 
 def _refused_metric(error: Exception) -> bool:
@@ -121,8 +124,7 @@ def _refused_metric(error: Exception) -> bool:
     ("(#100) The value must be a valid insights metric"). An expired token (190), a rate limit (4, 17, 32, 613), a
     permission (10, 200), a server error or an object that does not exist is no such refusal: asking metric by
     metric would only repeat it."""
-    return (isinstance(error, ApiError) and str(error.code) == "100"
-            and re.search(r"metric|invalid parameter", error.message, re.IGNORECASE) is not None)
+    return isinstance(error, ApiError) and str(error.code) == "100" and error.metric
 
 
 def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -136,14 +138,11 @@ def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = N
         body = {}
     if not resp.ok or "error" in body:
         err = body.get("error")
-        code, message = None, ""
         if isinstance(err, dict):  # Graph: {"error": {"message", "code", "error_subcode"}}
-            code, message = err.get("code"), str(err.get("message", ""))
-            detail = f"{err.get('message', '')} (code {err.get('code')})" if err.get("code") is not None else err.get("message", "")
-        else:
-            detail = err or body.get("message") or ""
-        raise ApiError(_redact(f"HTTP {resp.status_code}: {detail}"), code=code, message=_redact(message),
-                       status=resp.status_code)
+            raise ApiError(refusal(resp.status_code, err), code=err.get("code"), status=resp.status_code,
+                           subcode=err.get("error_subcode"), metric=re.search(
+                               r"metric|invalid parameter", str(err.get("message", "")), re.IGNORECASE) is not None)
+        raise ApiError(_redact(f"HTTP {resp.status_code}: {err or body.get('message') or ''}"), status=resp.status_code)
     return body
 
 
@@ -247,8 +246,10 @@ def _ig_configured() -> bool:
     return is_configured(config.META_ACCESS_TOKEN) and is_configured(config.META_IG_ACCOUNT_ID)
 
 
-def _fb_token() -> str:
-    return config.META_PAGE_ACCESS_TOKEN or config.META_ACCESS_TOKEN or ""
+def _fb_ready() -> bool:
+    """Whether Facebook can be asked at all (nothing is asked here)."""
+    from . import meta_token
+    return meta_token.available()
 
 
 def instagram_media_id(post: Dict[str, Any], posted: Optional[datetime] = None,
@@ -288,10 +289,12 @@ def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = Non
     from_url = facebook_video_id(_post_url(post, "facebook"))
     if from_url:
         return from_url, "post URL"
-    if not is_configured(_fb_token()) or not is_configured(config.META_PAGE_ID):
-        return None, "not configured (META_PAGE_ACCESS_TOKEN, META_PAGE_ID)"
-    body = _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_PAGE_ID}/video_reels",
-                {"fields": "id,created_time,permalink_url", "limit": 25, "access_token": _fb_token()})
+    if not _fb_ready() or not is_configured(config.META_PAGE_ID):
+        return None, "not configured (META_ACCESS_TOKEN, META_PAGE_ID)"
+    from .meta_token import with_page_token
+    body = with_page_token(lambda token: _get(
+        f"{GRAPH}/{config.META_GRAPH_VERSION}/{config.META_PAGE_ID}/video_reels",
+        {"fields": "id,created_time,permalink_url", "limit": 25, "access_token": token}), "reels")
     hit = _nearest(body.get("data") or [], posted, MATCH_WINDOW, taken or set(), "created_time")
     return (str(hit["id"]), "graph timestamp") if hit else (None, "no Page reel matched")
 
@@ -323,7 +326,7 @@ def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tup
 
 
 def instagram_insights(media_id: str, carousel: bool = False) -> Dict[str, Any]:
-    """The media's insights; raises RuntimeError (Meta's own message) when none could be read."""
+    """The media's insights; raises RuntimeError (Meta's codes) when none could be read."""
     metrics = IG_CAROUSEL_METRICS if carousel else IG_METRICS
     out, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{media_id}/insights", metrics,
                             config.META_ACCESS_TOKEN, "IG")
@@ -335,16 +338,32 @@ def instagram_insights(media_id: str, carousel: bool = False) -> Dict[str, Any]:
 
 
 def facebook_insights(video_id: str) -> Dict[str, Any]:
-    """A Facebook video's insights (Page token; raises RuntimeError with Meta's message)."""
-    token = _fb_token()
-    if not is_configured(token):
+    """A Facebook video's insights (Page token; raises RuntimeError with Meta's codes)."""
+    if not _fb_ready():
         return {}
-    out, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS,
-                            token, "FB")
-    if not out:
-        raise RuntimeError(errors[0] if errors else "no video insights returned yet (Meta can lag up to 48 hours)")
+    from .meta_token import with_page_token
+
+    def read(token: str) -> dict[str, Any]:     # an answer without figures proves nothing of the token: raised in here
+        found, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS, token,
+                                  "FB")
+        if not found:
+            raise RuntimeError(errors[0] if errors else "no video insights returned yet (Meta can lag up to 48 hours)")
+        return found
+    out = with_page_token(read, "insights")
+    if isinstance(graph := out.get(RETENTION), dict):
+        out[RETENTION] = _shares(graph)
     out["video_id"] = video_id
     return out
+
+
+def _shares(graph: dict[str, Any]) -> dict[str, Any]:
+    """Meta's retention graph as shares (1.0: everybody), whichever way it answers: its page names no unit, and a graph
+    that begins near 100 is in percent. Above 1 stays: a Reel that loops is watched more than once."""
+    try:
+        top = max((float(v) for v in graph.values()), default=0.0)
+        return {k: float(v) / 100 for k, v in graph.items()} if top > 5 else graph
+    except (TypeError, ValueError):
+        return graph
 
 
 def upload_post_analytics(request_id: str, platform: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
@@ -472,8 +491,8 @@ def _graph_metrics(label: str, res: Dict[str, Any], db=None, item: Optional[Dict
         return None, "skipped: no Graph source for this post type"
     if base == "instagram" and not _ig_configured():
         return None, "skipped: not configured (META_ACCESS_TOKEN, META_IG_ACCOUNT_ID)"
-    if base == "facebook" and not is_configured(_fb_token()):
-        return None, "skipped: not configured (META_PAGE_ACCESS_TOKEN)"
+    if base == "facebook" and not _fb_ready():
+        return None, "skipped: not configured (META_ACCESS_TOKEN)"
     item = item or {"run_id": "", "response": res}
     if db is not None:
         media_id, how = _graph_id(db, label, item, rid)
@@ -592,6 +611,100 @@ def collect(db, now: Optional[datetime] = None) -> int:
                 stored += 1
         _record_sources(db, collected_at, run_id, snapshot, outcomes)
     return stored
+
+
+RETENTION = "post_video_retention_graph"
+RETENTION_PASS = 5                   # posts asked in one pass (it runs hourly)
+RETENTION_TRIES = 3                  # how often one post is asked with one token, at least RETENTION_AGAIN apart
+RETENTION_AGAIN = timedelta(hours=23)
+RETENTION_PAUSE = 2.0                # seconds between two of them
+RETENTION_STATE = "fb_retention:"    # setting per run: {"n", "at", "print"}
+# What meets every post alike (the token, a permission, a limit): the pass ends, and nobody's try is used up
+_NOT_THIS_POST = frozenset({4, 10, 17, 32, 102, 190, 283, 341, 613, 80001})
+
+
+def _asked_before(db, run_id: str, of: str, now: datetime) -> int | None:
+    """How often this post was asked with the token of today; None while its last time is too near."""
+    try:
+        state = json.loads(db.get_setting(RETENTION_STATE + run_id) or "{}")
+    except ValueError:
+        state = {}
+    if not isinstance(state, dict) or state.get("print") != of:      # another token may be told what the last was not
+        return 0
+    last = _when(state.get("at"))
+    return None if last and now - last < RETENTION_AGAIN else int(state.get("n") or 0)
+
+
+def fill_retention(db, now: datetime | None = None, pause: Any = time.sleep) -> int:
+    """The retention graph of the Facebook Reels that are out and were measured without one: the old token could not
+    read it, so Upload-Post's counts stand alone (production until 27 December 2026). It is a figure over the post's
+    whole life, so it is added to the newest snapshot with the day it was read (`retention_at`), and nothing measured is
+    changed. The newest posts first, RETENTION_PASS a pass. A post Meta has no figures of, or answers with a fault of
+    its own, has used up a try and the next one follows. Never raises. Returns how many it filled."""
+    try:
+        return _fill_retention(db, now or datetime.now(UTC), pause)
+    except Exception as e:  # noqa: BLE001 - what stands behind it in the hourly pass still runs
+        log.warning("Facebook's retention graphs could not be filled: %s", _redact(f"{type(e).__name__}: {e}"))
+        return 0
+
+
+def _fill_retention(db, now: datetime, pause: Any) -> int:
+    from . import meta_token
+    from .token_mask import number
+    if not _fb_ready():
+        return 0
+    ensure_schema(db)
+    of = meta_token.fingerprint(db)
+    with db._conn() as conn:
+        rows = conn.execute(
+            "SELECT m.run_id, m.snapshot, m.metrics_json, p.response_payload_json, p.created_at "
+            "FROM audience_metrics m JOIN publications p ON p.run_id = m.run_id AND p.status = 'published' AND "
+            "p.channel IN "
+            "('upload-post', 'facebook-page') WHERE m.platform = 'facebook' AND m.fetched_at = (SELECT "
+            "MAX(x.fetched_at) FROM audience_metrics x WHERE x.run_id = m.run_id AND x.platform = 'facebook') "
+            "GROUP BY m.run_id ORDER BY MAX(p.created_at) DESC").fetchall()
+        done = {r["run_id"] for r in conn.execute(
+            "SELECT run_id FROM audience_metrics WHERE platform = 'facebook' AND metrics_json LIKE ?",
+            (f'%"{RETENTION}": {{%',))}
+    filled = asked = 0
+    for r in rows:
+        if r["run_id"] in done or now - _posted_at(r["created_at"]) < timedelta(days=2):
+            continue
+        tries = _asked_before(db, r["run_id"], of, now)
+        if tries is None or tries >= RETENTION_TRIES:
+            continue
+        if asked == RETENTION_PASS:
+            break
+        if asked:
+            pause(RETENTION_PAUSE)
+        asked += 1
+        res = json.loads(r["response_payload_json"] or "{}")
+        item = {"run_id": r["run_id"], "response": res, "posted_at": r["created_at"]}
+        got: dict[str, Any] = {}
+        try:
+            video, _how = _graph_id(db, "facebook", item, res.get("request_id") or r["run_id"])
+            got = facebook_insights(video) if video else {}
+        except (RuntimeError, requests.RequestException) as e:
+            code = number(getattr(e, "code", None))
+            if isinstance(e, (requests.RequestException, meta_token.NoAnswer, meta_token.Refused)) or (
+                    getattr(e, "status", None) == 429 or code in _NOT_THIS_POST or code and 200 <= code < 300):
+                log.info("Facebook's retention graphs: this pass ends (%s).", _redact(e))
+                break
+            log.info("Facebook's retention graph of %s could not be read: %s", r["run_id"], _redact(e))
+        db.set_setting(RETENTION_STATE + r["run_id"], json.dumps({"n": tries + 1, "at": now.isoformat(), "print": of}))
+        if not isinstance(got.get(RETENTION), dict) or not got[RETENTION]:
+            continue
+        data = json.loads(r["metrics_json"] or "{}")
+        data.update({RETENTION: got[RETENTION], "retention_at": now.isoformat()})
+        if "post_video_avg_time_watched" in got:
+            data.setdefault("post_video_avg_time_watched", got["post_video_avg_time_watched"])
+        with db._conn() as conn:
+            conn.execute("UPDATE audience_metrics SET metrics_json = ? WHERE run_id = ? AND platform = 'facebook' AND "
+                         "snapshot = ?", (json.dumps(data), r["run_id"], r["snapshot"]))
+        filled += 1
+    if asked:
+        log.info("Facebook's retention graphs: %d of %d posts filled in this pass.", filled, asked)
+    return filled
 
 
 def sources_health(db) -> Dict[str, Any]:

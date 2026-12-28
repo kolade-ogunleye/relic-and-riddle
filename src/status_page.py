@@ -144,7 +144,7 @@ def _version() -> str:
 
 def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     """`voice`: its faults as voice() knows them (None: still being asked); without it they are looked up now."""
-    from . import backup_health, provider_status, storage
+    from . import backup_health, meta_token, provider_status, storage
     from .control import agent_line, wrong_lines
     from .home_page import making
 
@@ -153,6 +153,10 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     wrong = wrong_lines(db) + (voice or [])
     if low := storage.warning(db):
         wrong.append(low)
+    meta = meta_token.line(db)
+    if meta.startswith("⚠️"):      # a fault never stands under "All in order"; among the ones that are shown (steps)
+        wrong.insert(min(len(wrong), SHOWN - 1), meta)
+        meta = ""
     lines = ["📊 <b>Status</b>"]
     if wrong:
         more = len(wrong) - SHOWN
@@ -164,6 +168,7 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
     fine = [
         today.line(db) if not today.not_in_order(db) else "",
         _accounts(db),
+        meta,
         ""
         if voice or _writing_fault(db)
         else "⏳ Voice: being asked"

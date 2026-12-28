@@ -61,10 +61,9 @@ def test_a_metric_meta_refuses_does_not_sink_the_others(graph, monkeypatch):
     assert graph[1:] == [[m] for m in audience.FB_METRICS]
 
 
-def test_when_every_metric_is_refused_meta_s_own_message_is_raised(graph, monkeypatch):
+def test_when_every_metric_is_refused_metas_code_is_raised(graph, monkeypatch):
     monkeypatch.setattr(audience, "FB_METRICS", ("post_impressions_unique",))
-    refused = r"HTTP 400: \(#100\) The value must be a valid insights metric \(code 100\)"
-    with pytest.raises(RuntimeError, match=refused):
+    with pytest.raises(RuntimeError, match=r"^HTTP 400, code 100$"):       # its words may repeat a token: never kept
         audience.facebook_insights(VIDEO)
 
 
@@ -115,8 +114,11 @@ def test_any_other_refusal_fails_as_one_request(refusing, body, status, platform
             audience.facebook_insights(VIDEO)
         else:
             audience.instagram_insights("17900000000000001")
-    assert len(calls) == 1
-    assert str(raised.value).startswith(f"HTTP {status}: {body['error']['message']}")
+    # never metric by metric; a refusal for want of a permission once more with the other token (src/meta_token.py)
+    both = platform == "facebook" and (body["error"]["code"] in (10, 190) or body["error"].get("error_subcode") == 33)
+    assert [len(asked) > 1 for asked in calls] == [True] * (1 + both)
+    assert str(raised.value).startswith(f"HTTP {status}, code {body['error']['code']}")
+    assert body["error"]["message"] not in str(raised.value)
 
 
 def test_instagram_asks_metric_by_metric_only_when_the_batch_is_refused_for_a_metric(refusing):

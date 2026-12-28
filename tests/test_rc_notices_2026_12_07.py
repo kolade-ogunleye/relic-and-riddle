@@ -248,7 +248,7 @@ def test_p04_the_daemon_registers_the_recheck_and_keeps_its_startup_and_0400_che
 def test_p04_the_bot_only_process_starts_the_rechecks(monkeypatch, daemon_env):
     """Dev: `main.py bot` has no scheduler, so an old check stayed old until a restart or a tap."""
     started = []
-    monkeypatch.setattr(main, "start_account_rechecks", lambda db_, stop=None: started.append(db_))
+    monkeypatch.setattr(main, "start_account_rechecks", lambda db_, stop=None, tell=None: started.append(db_))
     main.PipelineCoordinator().telegram_bot.service_stopped = lambda: None   # the clean chat's shutdown step
     test_daemon_wiring._bot_mode(monkeypatch, daemon_env, False)
     assert len(started) == 1

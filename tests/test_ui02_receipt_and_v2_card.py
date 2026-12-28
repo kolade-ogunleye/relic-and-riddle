@@ -203,6 +203,7 @@ def test_publisher_records_each_missed_platforms_own_reason(db):
 def test_post_now_names_only_what_will_be_attempted(db, tmp_path, monkeypatch, shorts, configured, expected):
     from src import posting_view, publisher
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", shorts)
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     for cls, name in ((publisher.UploadPostPublisher, "upload"), (publisher.InstagramGraphPublisher, "instagram"),
                       (publisher.FacebookPageReelsPublisher, "facebook")):
         monkeypatch.setattr(cls, "configured", lambda self, on=name in configured: on)
@@ -225,6 +226,7 @@ def test_post_now_names_the_carousel_only_when_booked(db, tmp_path, monkeypatch,
     from src import posting_view, publisher
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
     monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: upload)
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     monkeypatch.setattr(publisher.InstagramGraphPublisher, "configured", lambda self: True)
     monkeypatch.setattr(publisher.FacebookPageReelsPublisher, "configured", lambda self: upload)
     topic = db.list_all_topics()[0]["id"]

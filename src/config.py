@@ -425,14 +425,17 @@ UPLOAD_POST_USER = os.getenv("UPLOAD_POST_USER", "")
 UPLOAD_POST_BASE_URL = os.getenv("UPLOAD_POST_BASE_URL", "https://api.upload-post.com/api")
 UPLOAD_POST_FACEBOOK_PAGE_ID = os.getenv("UPLOAD_POST_FACEBOOK_PAGE_ID", "")
 
-# Publisher 2: Direct Instagram Graph API (Reels, resumable upload)
+# The one Meta token (a system user's): the channel's figures, the Facebook covers and captions. The Page's own token
+# comes from it (src/meta_token.py). It posts nothing by itself: META_DIRECT_FALLBACK does.
 META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
 META_IG_ACCOUNT_ID = os.getenv("META_IG_ACCOUNT_ID", "")
-# Publisher 3: Facebook Page Reels direct (fallback, Facebook only). Page token with
-# pages_show_list, pages_read_engagement, pages_manage_posts; defaults to META_ACCESS_TOKEN.
-# The same Page Upload-Post posts to, so its id is the default: only the Page token is ours to add (2026-10-27)
+# The same Page Upload-Post posts to, so its id is the default (2026-10-27). META_PAGE_ACCESS_TOKEN: an older app's Page
+# token, used only while the one token gives none for this Page.
 META_PAGE_ID = os.getenv("META_PAGE_ID", "") or UPLOAD_POST_FACEBOOK_PAGE_ID
 META_PAGE_ACCESS_TOKEN = os.getenv("META_PAGE_ACCESS_TOKEN", "")
+# Post a Reel straight to Instagram and Facebook with the one token when Upload-Post says it failed. Off: Upload-Post
+# has said "failed" of posts that were up, and a second post of the same Reel cannot be taken back (rc99).
+META_DIRECT_FALLBACK = os.getenv("META_DIRECT_FALLBACK", "false").lower() in ("true", "1", "yes")
 META_GRAPH_VERSION = os.getenv("META_GRAPH_VERSION", "v26.0")
 
 # Telegram HITL approval

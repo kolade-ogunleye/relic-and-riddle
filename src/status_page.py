@@ -193,7 +193,7 @@ def buttons(db, way_out: dict[str, str] | None) -> list[list[dict[str, str]]]:
     clean = config.TELEGRAM_CLEAN_CHAT
     return ([[{**way_out, "style": "primary"}]] if way_out else []) + [
         [_button("💽 Storage", "v2.storage:"), _button("🔗 Accounts", "caccounts:")],
-        [_button("🧭 Improvements", "cimprove:"), _button("📈 Audience", "canalytics:")],
+        [_button("📰 Digest", "cdigest:"), _button("📈 Audience", "canalytics:")],
         [_button("🎬 Reviews", "creviews:"), _button("📚 History", "chistory:")],
         [
             _button("🗒️ What happened", "cnotices:") if clean else _button("🔔 Alerts", "calerts:"),
@@ -205,10 +205,10 @@ def buttons(db, way_out: dict[str, str] | None) -> list[list[dict[str, str]]]:
 
 
 def figures_buttons(db) -> list[list[dict[str, str]]]:
-    """All figures' own: the digest, the record of taps, and the card check the week's count is about (QF-215)."""
+    """All figures' own: the record of taps, and the card check the week's count is about (QF-215)."""
     from . import improve
 
-    row = [_button("📰 Digest", "cdigest:"), _button("🛡 Activity", "caudit:")]
+    row = [_button("🛡 Activity", "caudit:")]
     try:
         focus = improve.card_check_focus(db, datetime.fromtimestamp(time.time() - 7 * 86400, UTC).isoformat())
     except Exception as e:  # noqa: BLE001 - the page is drawn without it

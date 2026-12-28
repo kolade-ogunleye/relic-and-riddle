@@ -338,14 +338,6 @@ def test_the_first_start_backfills_earlier_runs_once(db, tmp_path):
     assert db.music_published_uses() == {"epic/a.wav": 1, "epic/b.wav": 1, "epic/c.wav": 1}
 
 
-def test_ask_counts_the_rotation_not_the_retired_tracks(library, db, monkeypatch):
-    from src import free_llm, probe
-    monkeypatch.setattr(free_llm, "call", lambda *a, **k: pytest.fail("a count needs no model"))
-    out = probe.probe_system("how many music tracks are approved?", db=db)
-    assert "9 approved · 1 waiting for review · 8 in rotation" in out
-    assert "In rotation by mood: mysterious 2, epic 2, melancholic 2, tense 2" in out
-
-
 def test_startup_runs_the_backfill(db, monkeypatch, tmp_path):
     from types import SimpleNamespace
 

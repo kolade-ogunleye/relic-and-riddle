@@ -2205,6 +2205,12 @@ class PipelineDatabase:
             return conn.execute("UPDATE issues SET status='fixed', diagnosis=? WHERE id=? AND status='open'",
                                 (diagnosis, issue_id)).rowcount == 1
 
+    def reopen_issue(self, issue_id: str, diagnosis: str) -> bool:
+        """Takes back a close that was recorded with these words; one closed otherwise is left as it is."""
+        with self._conn() as conn:
+            return conn.execute("UPDATE issues SET status='open', diagnosis=NULL WHERE id=? AND status='fixed' "
+                                "AND diagnosis=?", (issue_id, diagnosis)).rowcount == 1
+
     def count_issues(self, status: str) -> int:
         with self._conn() as conn:
             return conn.execute("SELECT COUNT(*) FROM issues WHERE status=?", (status,)).fetchone()[0]

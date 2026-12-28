@@ -26,7 +26,7 @@ def test_an_explicit_issue_leaves_the_bare_issue_prompt_open(db, monkeypatch, tm
                                        ("issue", "the map label covers the pin")])
 
 
-@pytest.mark.parametrize("other", ["/status", "/ask how long is the next film", "/pause"])
+@pytest.mark.parametrize("other", ["/status", "/queue", "/pause"])
 def test_any_other_command_still_ends_the_bare_issue_wait(db, monkeypatch, tmp_path, other):
     bot, fake, dash, say, handler, asked = _rig(db, monkeypatch, tmp_path)
     say("/issue")
@@ -34,13 +34,3 @@ def test_any_other_command_still_ends_the_bare_issue_wait(db, monkeypatch, tmp_p
     assert bot._awaiting is None
     say("a line typed for something else")
     assert _reports(db, asked) == (0, [])
-
-
-def test_an_explicit_issue_still_ends_a_bare_ask_wait(db, monkeypatch, tmp_path):
-    """Only a bare /issue's own prompt is kept by an explicit /issue: for a waiting /ask it is another command."""
-    bot, fake, dash, say, handler, asked = _rig(db, monkeypatch, tmp_path)
-    say("/ask")
-    say("/issue the dashboard takes long to load")
-    assert bot._awaiting is None
-    say("how long is the next film")
-    assert [a for a in asked if a[0] == "ask" and a[1].strip()] == []

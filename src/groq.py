@@ -1,7 +1,7 @@
 """
 src/groq.py
 ===========
-Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts,
+Second free model for LIGHT, TEXT-ONLY tasks (sound plan, issue sorting, rule drafting, callouts,
 image search terms) when the free Gemini quota is used up, before any paid fallback.
 
 Groq's free plan, OpenAI-compatible chat completions with strict structured output (constrained

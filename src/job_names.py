@@ -21,7 +21,7 @@ KINDS = {
     "fbtextset": POST,
     "claude-compare": GIVEN,   # the topics compared (rc102)
     "mkeep": TRACK, "mdel": TRACK, "mnext": TRACK,
-    "add": WORDS, "ask": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,
+    "add": WORDS, "issue": WORDS, "mfetch": WORDS, "propose": WORDS,
     # its starter knows: the idea's name or the field, the topic of a picture you send
     "topic-research": GIVEN, "guided-image": GIVEN, "telegram-upload": GIVEN,
     "caccounts": NOBODY, "accounts": NOBODY, "cstat": NOBODY, "status": NOBODY, "v2.figures": NOBODY, "cmusic": NOBODY,

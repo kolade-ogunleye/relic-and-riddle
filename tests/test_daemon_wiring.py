@@ -487,14 +487,14 @@ def test_the_regeneration_limit_holds_across_restarts(db, monkeypatch):
     assert made == [2]
 
 
-def test_a_bare_ask_survives_a_restart(db):
-    # /ask without text waits for the next message; that wait lived only in memory.
+def test_a_bare_issue_survives_a_restart(db):
+    # /issue without text waits for the next message; that wait lived only in memory.
     import time as clock
     from src.telegram_bot import TelegramApprovalBot
     first = TelegramApprovalBot(db=db, bot_token="", chat_id="", approver_ids=set())
-    first._awaiting = ("ask", clock.time() + 600)
+    first._awaiting = ("issue", clock.time() + 600)
     restarted = TelegramApprovalBot(db=db, bot_token="", chat_id="", approver_ids=set())
-    assert restarted._awaiting[0] == "ask"
+    assert restarted._awaiting[0] == "issue"
     restarted._awaiting = None
     assert TelegramApprovalBot(db=db, bot_token="", chat_id="", approver_ids=set())._awaiting is None
 

@@ -150,17 +150,6 @@ def test_an_old_progress_card_says_what_became_of_its_run(db):
             assert error in text                                                   # why, folded under it
 
 
-def test_generic_card_reply_does_not_silently_choose_latest_run(db, monkeypatch, tmp_path):
-    from src import free_llm, probe
-    db.create_run("unrelated", "01_topic")
-    monkeypatch.setattr(free_llm, "ready", lambda: False)
-    seen = []
-    original = probe.evidence
-    monkeypatch.setattr(probe, "evidence", lambda db, run: seen.append(run) or original(db, run))
-    probe.probe_system("Why?\n\n[Context from replied message]: Topic ideas", db, tmp_path)
-    assert seen == [None]
-
-
 def test_upload_rights_and_review_are_preserved(db, tmp_path, monkeypatch):
     ref, rights = telegram_images.parse_caption("1 | source: https://example.org/photo | licence: CC BY 4.0 | licence_url: https://creativecommons.org/licenses/by/4.0/ | author: Photographer")
     payload = io.BytesIO()
@@ -198,12 +187,12 @@ def test_images_slash_command_has_topic_actions(db, tmp_path):
     assert "cimages:all" in actions and "cdash:" in actions
 
 
-def test_swipe_reply_preserves_run_from_buttons(db, monkeypatch):
+def test_a_reply_with_issue_keeps_the_run_of_the_cards_buttons(db, monkeypatch):
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     calls = []
     monkeypatch.setattr(bot, "_background", lambda: SimpleNamespace(submit=lambda fn, *args: fn(*args)))
     monkeypatch.setattr(bot, "_api", lambda method, **kw: [{"update_id": 1, "message": {
-        "text": "Why did this fail?", "from": {"id": 555}, "chat": {"id": 555},
+        "text": "/issue Why did this fail?", "from": {"id": 555}, "chat": {"id": 555},
         "reply_to_message": {"text": "Review card", "reply_markup": {"inline_keyboard": [[{"callback_data": "approve:12"}]]}}
     }}] if method == "getUpdates" else {})
     bot.poll_once(lambda command, args: calls.append((command, args)) or "")
@@ -211,7 +200,7 @@ def test_swipe_reply_preserves_run_from_buttons(db, monkeypatch):
     if bot._workers is not None:
         bot._workers.shutdown(wait=True)
         bot._workers = None
-    assert calls[0][0] == "ask" and calls[0][1].startswith("run 12 ")
+    assert calls[0][0] == "issue" and calls[0][1].startswith("run 12 ")
 
 
 def test_unauthorized_image_upload_cannot_download_or_write(db, monkeypatch):
@@ -251,15 +240,8 @@ def test_background_completion_does_not_overwrite_a_newer_screen(db, monkeypatch
 
 
 def test_missing_explicit_run_is_not_replaced_by_latest(db):
-    from src import probe
     db.create_run("latest", "01_topic")
-    assert probe.resolve_run(db, "run 999999 why?") is None
-    assert "named run was not found" in probe.probe_system("run 999999 why?", db)
+    control.make_command_handler(db, lambda: None, lambda: "")("issue", "run 999999 the label covers the pin")
+    assert db.list_open_issues()[0]["run_id"] is None
 
 
-def test_general_reply_has_useful_records_without_a_model():
-    from src import probe
-    text = probe._deterministic({"replied card (quoted text, not independent evidence)": "Dashboard",
-                                 "publishing account check": {"checked_at": "2026-10-22", "problems": []}})
-    assert "No publishing-account problems" in text
-    assert "No run was selected" in text

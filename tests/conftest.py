@@ -537,10 +537,9 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr("src.photo_focus.CACHE_FILE", sandbox / "cache" / "photo_focus.json")
     monkeypatch.setattr("src.photo_focus._outage", {"fails": 0, "until": 0.0})
     monkeypatch.setattr("src.photo_pool.SIGNATURE_CACHE_FILE", sandbox / "cache" / "photo_signatures.json")
-    # The writing rules a host adopted (data/prompt_patches.json, gitignored; read into every writer prompt) and
-    # its improvement queue: a test reads none of the host's rules and adds none to them.
+    # The writing rules a host adopted (data/prompt_patches.json, gitignored; read into every writer prompt):
+    # a test reads none of them and adds none to them.
     monkeypatch.setattr("src.improve.PATCHES_FILE", sandbox / "prompt_patches.json")
-    monkeypatch.setattr("src.improve.QUEUE_FILE", sandbox / "improvements" / "queue.md")
 
 
 @pytest.fixture(autouse=True)

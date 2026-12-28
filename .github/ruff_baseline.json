@@ -34,7 +34,7 @@
   },
   "scripts/compare_light_engines.py": {
    "E402": 3,
-   "E501": 5
+   "E501": 4
   },
   "scripts/convert_realesrgan_onnx.py": {
    "W605": 12
@@ -333,7 +333,7 @@
    "UP006": 81,
    "UP017": 12,
    "UP035": 4,
-   "UP045": 36
+   "UP045": 35
   },
   "src/cover_design.py": {
    "B007": 1,
@@ -511,9 +511,9 @@
    "E501": 1
   },
   "src/improve.py": {
-   "E501": 23,
-   "UP006": 43,
-   "UP017": 5,
+   "E501": 18,
+   "UP006": 35,
+   "UP017": 4,
    "UP035": 3,
    "UP045": 11
   },
@@ -670,13 +670,6 @@
    "UP035": 2,
    "UP045": 4
   },
-  "src/probe.py": {
-   "B007": 1,
-   "E501": 16,
-   "UP006": 12,
-   "UP035": 2,
-   "UP045": 5
-  },
   "src/provider_status.py": {
    "E501": 1,
    "UP006": 4,
@@ -814,7 +807,7 @@
    "B905": 1,
    "E401": 1,
    "E402": 3,
-   "E501": 96,
+   "E501": 95,
    "E731": 1,
    "UP006": 42,
    "UP017": 5,
@@ -822,7 +815,7 @@
    "UP045": 48
   },
   "src/telegram_commands.py": {
-   "E501": 3
+   "E501": 1
   },
   "src/telegram_images.py": {
    "E501": 1
@@ -1562,7 +1555,7 @@
    "E501": 1
   },
   "tests/test_operator_navigation.py": {
-   "E501": 12,
+   "E501": 10,
    "E731": 1,
    "E741": 1,
    "UP031": 1
@@ -1706,7 +1699,7 @@
    "E501": 10
   },
   "tests/test_qf127_voice_licence_gate.py": {
-   "E501": 27
+   "E501": 25
   },
   "tests/test_qf135_ci_shards.py": {
    "B905": 1,

@@ -2895,11 +2895,13 @@ class TelegramApprovalBot:
         their digests, the gate's result, the posting copy. Nothing is sent to the chat: the pinned card and the ring line
         name it, and it opens when the operator asks. None, with an item that says why, when it cannot be."""
         from . import source_warn
-        if source_warn.on(self.db):   # before it opens: its sentences against their sources, a warning on the card
+        previous = self.db.get_approval(run_id) if hasattr(self.db, "get_approval") else None
+        # A review sent anew: what an edit changed, against its sources. The first time that was done before the run
+        # waited for its review; here no approval is on record yet, and a stop would leave a run nobody lists.
+        if (previous or {}).get("decision") == "pending" and source_warn.on(self.db):
             master = (self.db.get_run(run_id) or {}).get("master_video_path")
             if master:
                 source_warn.look(self.db, script_payload, run_id, Path(master).parent)
-        previous = self.db.get_approval(run_id) if hasattr(self.db, "get_approval") else None
         delivery_revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True,
                                                     **self._review_window())
         if delivery_revision is None:

@@ -1050,6 +1050,27 @@ class PipelineCoordinator:
         except Exception as e:
             log.debug("Progress note not shown: %s", e)
 
+    def _compare_with_sources(self, run_id: str, title: str, payload: dict[str, Any], run_dir: Path) -> None:
+        """The episode's sentences against their sources, for the review card (src/source_warn.py; off until switched
+        on). While the run is still being made: a crash here is an interrupted run, resumed as after any other step.
+        It never costs the run its finished video: it ends well before the supervisor would stop the worker."""
+        from src import source_warn
+        if not source_warn.on(self.db):
+            return
+        room = ((config.RUN_DEADLINE_MINUTES + config.RUN_DEADLINE_GRACE_MINUTES) * 60
+                - (worker_deadline.production_seconds(run_id) or 0) - 300)
+        if room < 60:
+            log.warning("The sentences are not compared with their sources: the run's time is nearly over.")
+            return
+
+        def cancelled() -> bool:
+            try:
+                return bool(self.db.get_setting("cancel_run:" + run_id))
+            except sqlite3.Error:
+                return False
+        self._progress_note(run_id, title, 5, "comparing its sentences with their sources")
+        source_warn.look(self.db, payload, run_id, run_dir, stop=cancelled, seconds=room)
+
     def _hold_for_voice(self, run_id: str, tid: str, title: str, error: Exception, card: Any = None,
                         set_topic_aside: bool = True) -> dict[str, Any]:
         """A real run with no commercially licensed voice (QF-127: ElevenLabs on a paid plan, or Azure Speech on a
@@ -2117,6 +2138,7 @@ class PipelineCoordinator:
         thumb_916, thumb_1x1 = covers or (None, None)
         payload["thumbnail_youtube"] = str(thumb_yt) if thumb_yt else ""
         (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        self._compare_with_sources(run_id, topic.get("title", tid), payload, run_dir)
 
         self.db.update_run(
             run_id,
@@ -6724,6 +6746,7 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "producing", script_payload=payload)
             (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False),
                                                           encoding="utf-8")
+        self._compare_with_sources(run_id, topic.get("title", tid), payload, run_dir)
         # Production ends, then the last stage boundary: from the flip request_run_cancel refuses (the run is no longer
         # being made), so a cancel asked before it is honoured here and none is left to cancel the approved run at its
         # upload (_publish_run_locked); the deadline no longer applies (_stop_at_deadline acts only on a run being

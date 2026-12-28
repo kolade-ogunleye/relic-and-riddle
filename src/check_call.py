@@ -6,7 +6,8 @@ time that belongs to one episode, and never hanging.
 
 Every call goes through the LLM layer that is there (free_llm.call, llm.structured_call), so its budget guards, its
 fallbacks and its records hold. A Purse counts what the ledger (llm_usage) booked for this work since it was opened, and
-refuses a call before it is made when the most it may cost no longer fits. Whatever keeps an answer from coming is a
+refuses a request before it is made when the most it may cost no longer fits, a fallback's and a second try's too; a
+request the ledger never heard of again counts at that most. Whatever keeps an answer from coming is a
 NotChecked: the caller leaves the fact as it was and says so.
 """
 from __future__ import annotations
@@ -31,9 +32,10 @@ log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 R = TypeVar("R")
 T2 = TypeVar("T2")
+STAGE = "sources"           # the cost stage its calls are booked under (src/run_cost.py)
 VISIBLE_TOKENS = 5000       # what one question's answer may take without the thinking
+GEMINI_TOKENS = 65_536      # a Flash model's own output limit, thinking included: these calls set it none
 CALL_SECONDS = 180.0        # one model call; a slower one is given up and its facts stay as they were
-CHARS_A_TOKEN = 3.0         # guessed low, so that a call's cost is guessed high
 
 
 class NotChecked(RuntimeError):
@@ -41,14 +43,58 @@ class NotChecked(RuntimeError):
     for the operator. Never a pass and never a fault."""
 
 
+class _Requests:
+    """What one call may cost while it runs: llm.before_request, asked before every request that call makes, also those
+    its fallbacks and second tries make. A request that has no room, or that would start after the call was given up,
+    is not made. `single`: a declined request is not sent on to another model."""
+
+    single = True
+
+    def __init__(self, purse: Purse, what: str):
+        from .llm import before_request
+        self._purse, self._what, self._outer = purse, what, before_request.get()
+        self._least, self._rows = purse.least, purse.paid_rows()
+        self.over = threading.Event()
+        self.told, self.asked = False, list[float]()
+
+    def __call__(self, usd: float) -> None:
+        if self._outer is not None:
+            self._outer(usd)
+        if self.over.is_set():
+            raise NotChecked(f"{self._what}: this call was given up")
+        self.told = True
+        if usd <= 0:
+            return
+        usd = max(usd, self._least)
+        self._purse.make_room(usd, self._what)
+        self.asked.append(usd)
+        self._purse.tell()
+
+    def refused(self) -> None:
+        """The last request was turned away: it costs nothing."""
+        if self.asked:
+            self.asked.pop()
+
+    def unbooked(self) -> float:
+        """The most that those requests may have cost which the ledger has no row of: still under way, given up, or
+        answered with what could not be read."""
+        missing = len(self.asked) - (self._purse.paid_rows() - self._rows) if self.asked else 0
+        return sum(sorted(self.asked)[-missing:]) if missing > 0 else 0.0
+
+
 class Purse:
     """What one piece of checking may cost and take. `models`: Claude models named for this work alone (the evaluation
-    script), asked directly; else the engine's own order."""
+    script), asked directly; else the engine's own order. `stop`: says when the work was cancelled. `note`: told what
+    may have been spent beside the ledger, before each request and after each call."""
 
-    def __init__(self, max_usd: float, seconds: float, models: Sequence[str] = ()):
+    def __init__(self, max_usd: float, seconds: float, models: Sequence[str] = (), *,
+                 stop: Callable[[], bool] | None = None, note: Callable[[float], None] | None = None):
         self.max_usd, self.models = float(max_usd), list(models)
+        self._stop, self._note = stop, note
         self._ends, self._started = time.monotonic() + seconds, time.monotonic()
-        self._unseen = 0.0           # calls given up while they ran, at the most they may cost
+        self._unseen = 0.0           # requests the ledger has no row of, at the most they may cost
+        self._now: _Requests | None = None
+        self.least = 0.0             # what a billed request is counted at at least (ask)
         self._run, self._from = "", 0
         self.answered: list[str] = []
         self.last = ""               # the model that gave the last answer
@@ -56,28 +102,31 @@ class Purse:
 
     @contextmanager
     def open(self, name: str) -> Iterator[Purse]:
-        """Counts from here on. The ledger's rows are told apart by the run they are booked under; work outside a run
-        gets a name of its own."""
-        from .run_cost import current_run_id, run_context
+        """Counts from here on. The ledger's rows are told apart by the run they are booked under and by the stage
+        STAGE; work outside a run gets a name of its own."""
+        from .run_cost import current_run_id, run_context, stage_context
         self._run = current_run_id() or f"sources:{name[:60]}:{secrets.token_hex(4)}"
-        self._from = self._last_row()
-        with run_context(self._run):
+        self._from = int(_ledger("SELECT MAX(id) FROM llm_usage", ()))
+        with run_context(self._run), stage_context(STAGE):
             yield self
 
-    def _rows(self, sql: str, args: tuple[Any, ...]) -> float:
-        from .db import PipelineDatabase
-        try:
-            with PipelineDatabase()._conn() as conn:
-                return conn.execute(sql, args).fetchone()[0] or 0
-        except sqlite3.Error as e:      # what was spent is not known: nothing more is asked
-            raise NotChecked("what it has cost cannot be read just now") from e
+    def _sum(self, what: str) -> float:
+        return _ledger(f"SELECT {what} FROM llm_usage WHERE id > ? AND run_id = ? AND stage = ?",
+                       (self._from, self._run, STAGE))
 
-    def _last_row(self) -> int:
-        return int(self._rows("SELECT MAX(id) FROM llm_usage", ()))
+    def paid_rows(self) -> int:
+        return int(self._sum("SUM(cost_usd > 0)"))
+
+    def in_doubt(self) -> float:
+        """What may have been spent that the ledger does not have."""
+        return self._unseen + (self._now.unbooked() if self._now is not None else 0.0)
 
     def spent(self) -> float:
-        return self._unseen + float(self._rows("SELECT SUM(cost_usd) FROM llm_usage WHERE id > ? AND run_id = ?",
-                                               (self._from, self._run)))
+        return self.in_doubt() + float(self._sum("SUM(cost_usd)"))
+
+    def tell(self) -> None:
+        if self._note is not None:
+            self._note(self.in_doubt())
 
     def owe(self, usd: float) -> None:
         """A cost the ledger does not have (a search's own fee)."""
@@ -89,24 +138,69 @@ class Purse:
     def left(self) -> float:
         return self._ends - time.monotonic()
 
+    def room(self) -> float:
+        return self.max_usd - self.spent()
+
     def fits(self, most: float) -> bool:
-        return self.left() > 5 and self.spent() + most <= self.max_usd
+        return self.left() > 5 and most <= self.room()
+
+    def make_room(self, most: float, what: str) -> None:
+        if most > self.room():
+            raise NotChecked(f"{what}: the limit of ${self.max_usd:.2f} for this check would be passed")
 
     def run(self, call: Callable[[], R], most: float, what: str, seconds: float = CALL_SECONDS) -> R:
-        """`call`, when the most it may cost still fits, given up after `seconds` or when the time is over."""
-        from .operator_jobs import checkpoint
+        """`call`, when the most its first request may cost still fits, given up after `seconds` or when the time is
+        over. Every further request it makes is asked about on its own (_Requests)."""
+        from .llm import before_request
+        from .operator_jobs import JobCancelled, checkpoint
         checkpoint()
+        if self._stop is not None and self._stop():
+            raise JobCancelled("Cancelled by operator")
         if self.left() <= 5:
             raise NotChecked(f"{what}: the time for this check is over")
-        if self.spent() + most > self.max_usd:
-            raise NotChecked(f"{what}: the limit of ${self.max_usd:.2f} for this check would be passed")
+        self.make_room(most, what)
+        self._now = now = _Requests(self, what)
+        token = before_request.set(now)
         try:
             return within(min(seconds, self.left()), call)
         except TimeoutError:
-            self._unseen += most     # it may still be billed
+            now.over.set()
+            if not now.told:             # it never said what it asks
+                self._unseen += most
             raise NotChecked(f"{what}: no answer in time") from None
         except Exception as e:
             raise _reason(e, what) from e
+        finally:
+            now.over.set()
+            before_request.reset(token)
+            self._settle(now)
+
+    def _settle(self, now: _Requests) -> None:
+        """Ends a call: what the ledger has no row of stays counted at the most it may have cost."""
+        try:
+            missing = now.unbooked()
+        except NotChecked:
+            missing = sum(now.asked)
+        self._now = None
+        self._unseen += missing
+        self.tell()
+
+
+def _ledger(sql: str, args: tuple[Any, ...]) -> float:
+    """One number of the ledger. NotChecked when it cannot be read: what was spent is not known, so nothing more is
+    asked."""
+    from .db import PipelineDatabase
+    try:
+        with PipelineDatabase()._conn() as conn:
+            return conn.execute(sql, args).fetchone()[0] or 0
+    except sqlite3.Error as e:
+        raise NotChecked("what it has cost cannot be read just now") from e
+
+
+def booked(run_id: str) -> float:
+    """What this kind of checking has cost a run so far, whoever answered and whichever process asked."""
+    return float(_ledger("SELECT SUM(cost_usd) FROM llm_usage WHERE run_id = ? AND (stage = ? OR task = 'own_quotes')",
+                         (run_id, STAGE)))
 
 
 def within(seconds: float, call: Callable[[], R]) -> R:
@@ -153,13 +247,18 @@ def claude_models(purse: Purse, wrote: Sequence[str]) -> list[str]:
     return [m for m in (purse.models or config.SOURCE_CHECK_MODELS) if base_model(m) not in own]
 
 
+def _claude_may(asked_directly: bool) -> bool:
+    from . import claude_first, free_llm
+    return asked_directly or claude_first.on() or free_llm.claude_engine() or free_llm.claude_fallback_ready()
+
+
 def price(models: Sequence[str], asked_directly: bool) -> tuple[float, float]:
     """The dearest (input, output) price per million tokens among those that may answer."""
-    from . import claude_first, free_llm
-    from .llm import MODEL_PRICES, base_model
+    from . import free_llm
+    from .llm import _prices
     found = [] if asked_directly else [free_llm.paid_price(config.FREE_CHECKER_MODEL)]
-    if models and (asked_directly or claude_first.on() or free_llm.claude_engine() or free_llm.claude_fallback_ready()):
-        found.append(MODEL_PRICES.get(base_model(models[0]), max(MODEL_PRICES.values())))
+    if models and _claude_may(asked_directly):
+        found += [_prices(m) for m in models]
     return max(p[0] for p in found), max(p[1] for p in found)
 
 
@@ -208,20 +307,29 @@ def complete(items: Sequence[R], once: Callable[[Sequence[R]], dict[int, T2]], p
 def ask(system: str, prompt: str, schema: type[T], *, purse: Purse, wrote: Sequence[str], what: str,
         max_tokens: int = 12000) -> T:
     """One structured answer by a model that did not write what it checks. NotChecked when there is none. `max_tokens`
-    has room for a model's thinking; Claude first adds its own room, so there it is the visible answer alone."""
+    has room for a model's thinking; Claude first adds its own room, so there it is the visible answer alone. A model
+    of which one request no longer fits is left out. OpenAI is not asked: it says no request's cost beforehand."""
     from contextlib import nullcontext
 
     from . import claude_first, free_llm
-    from .llm import base_model, structured_call, watch_served
+    from .llm import _prices, base_model, structured_call, watch_served
     models = claude_models(purse, wrote)
     direct = bool(purse.models)
     if not models and (direct or not free_llm.enabled()):
         raise NotChecked(f"{what}: no model is set for it but the one that wrote the facts")
-    rate = price(models, direct)
     first = claude_first.on() and not direct
-    max_tokens = min(max_tokens, VISIBLE_TOKENS) if first else max_tokens
-    answer = max_tokens + claude_first.HEAVY_THINKING if first else max_tokens
-    most = (len(system) + len(prompt)) / CHARS_A_TOKEN / 1e6 * rate[0] + answer / 1e6 * rate[1]
+    answer = max_tokens
+    if first:
+        max_tokens = min(max_tokens, VISIBLE_TOKENS)
+        answer = max_tokens + (claude_first.ROUTES["own_quotes"].thinking or claude_first.HEAVY_THINKING)
+    tokens = claude_first.tokens_of(system, prompt)
+    rate = free_llm.paid_price(config.FREE_CHECKER_MODEL)
+    most = purse.least = 0.0 if direct else (tokens * rate[0] + GEMINI_TOKENS * rate[1]) / 1e6
+    if models and _claude_may(direct):
+        cost = {m: (tokens * 1.25 * _prices(m, tokens)[0] + answer * _prices(m, tokens)[1]) / 1e6 for m in models}
+        room = purse.room()     # the best one decides: a lesser model does not finish what it began
+        models = [m for m in models if cost[m] <= room] if cost[models[0]] <= room else models[:1]
+        most = max(cost[m] for m in models)
 
     def call() -> tuple[T, list[str]]:
         with watch_served() as by:
@@ -231,7 +339,7 @@ def ask(system: str, prompt: str, schema: type[T], *, purse: Purse, wrote: Seque
                 # every Claude model may have written it: then Gemini is asked, and never one of them by default
                 with claude_first.gemini() if first and not models else nullcontext():
                     out = free_llm.call(system, prompt, schema, role="checker", effort="medium",
-                                        max_tokens=max_tokens, models=models or None)
+                                        max_tokens=max_tokens, models=models or None, openai_ok=False)
         return out, list(by)
     out, by = purse.run(call, most, what)
     if {base_model(m) for m in by} & {base_model(m) for m in wrote}:

@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from . import claim_words, prompt_fence
 from .check_call import NotChecked, Purse, ask, by_place, complete
 from .llm import task as llm_task
+from .operator_jobs import JobCancelled
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +134,7 @@ class Result:
     url: str = ""
     why: str = ""
     said: str = ""             # the claim before
-    seen: bool = False         # a fault was found, though the second look was never answered (NOT_CHECKED)
+    seen: bool = False         # a fault was found, and no second look settled it (NOT_CHECKED)
     detail: str = ""           # plain words of it that nothing on the sheet gives: for the second source
     notes: list[str] = field(default_factory=list)
 
@@ -149,6 +150,11 @@ class _Open:
     note: str = ""             # what was wrong with the last answer
     first: Judged | None = None    # the answer that found the fault
     drops: int = 0
+
+
+def _flat(text: Any) -> str:
+    """On one line: a line of a quote's own could pass for the next quote ("Q5: [site] ...")."""
+    return " ".join(str(text or "").split())
 
 
 def _pool(claims: Sequence[_Open]) -> tuple[list[dict[str, Any]], dict[tuple[str, str], int]]:
@@ -173,14 +179,14 @@ def _prompt(claims: Sequence[_Open], quotes: list[dict[str, Any]], at: dict[tupl
         rests = "any of the quotes" if len(own) == len(quotes) else ", ".join(f"Q{n}" for n in own)
         used = c.claim.near or ([str(quotes[n - 1]["quote"]) for n in own] if c.claim.where == "fact" else [])
         hints = [c.note] if c.note else claim_words.look_at(c.text, used, everything) if used else []
-        lines.append(f"{number} [{c.claim.where}; rests on {rests}]: {c.text}"
-                     + (f"\n   (on the screen with it: {c.claim.shown})" if c.claim.shown else "")
+        lines.append(f"{number} [{c.claim.where}; rests on {rests}]: {_flat(c.text)}"
+                     + (f"\n   (on the screen with it: {_flat(c.claim.shown)})" if c.claim.shown else "")
                      + (f"\n   look at: {'; '.join(hints)}" if hints else ""))
-    listing = "\n".join(f"Q{n}: [{urlparse(str(q.get('url') or '')).hostname or 'source'}] {str(q['quote'])[:700]}"
+    listing = "\n".join(f"Q{n}: [{urlparse(str(q.get('url') or '')).hostname or 'source'}] {_flat(q['quote'])[:700]}"
                         for n, q in enumerate(quotes, 1))
     topic = next((c.claim.topic for c in claims if c.claim.topic), "")
     asked = {c.claim.text for c in claims if c.claim.where == "fact"}
-    told = [t for t in dict.fromkeys(t for c in claims for t in c.claim.told) if t not in asked][:MOST_QUOTES]
+    told = [_flat(t) for t in dict.fromkeys(t for c in claims for t in c.claim.told) if t not in asked][:MOST_QUOTES]
     return prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
         prompt_fence.fence("subject", topic, mark), prompt_fence.fence("quotes", listing, mark),
         prompt_fence.fence("other_facts_of_the_sheet", "\n".join(told) or "none", mark),
@@ -208,6 +214,12 @@ def _asked(claims: Sequence[_Open], purse: Purse, wrote: Sequence[str]
     out = {}
     for n, j in by_place(reply.claims, len(claims)).items():
         named = _named(j, claims[n].claim, quotes)
+        if j.verdict == "reword" and not named:
+            if j.fault == "not_in_quotes":     # there is none to name: its new wording is judged as every other
+                out[n] = (j, named)
+                continue
+            if j.changes_meaning:
+                claims[n].first = claims[n].first or j      # asked again, and named whatever comes of that
         if j.verdict in ("fits", "reword") and not named:
             log.info("Own quotes: the verdict on %s names no quote of its own (%s).", claims[n].claim.id, j.quote_ids)
             continue
@@ -260,11 +272,13 @@ def _refused(before: str, wording: str, named: list[dict[str, Any]], claim: Clai
 
 
 @llm_task("own_quotes")
-def settle(claims: Sequence[Claim], purse: Purse, wrote: Sequence[str], room: int = 14) -> dict[str, Result]:
+def settle(claims: Sequence[Claim], purse: Purse, wrote: Sequence[str], room: int = 14,
+           done: dict[str, Result] | None = None) -> dict[str, Result]:
     """The result of every claim. A new wording counts only once it was judged itself and fits; one that never does is
     dropped. `room`: how many words longer a wording may be. A question that gets no answer leaves its claims, and what
-    was not settled yet, NOT_CHECKED with their old words."""
-    done: dict[str, Result] = {}
+    was not settled yet, NOT_CHECKED with their old words. `done`: filled as they are settled, and also when a cancel
+    ends the work (JobCancelled), with the faults found until then."""
+    done = {} if done is None else done
     todo = []
     for c in claims:
         if any(str(q.get("quote") or "").strip() for q in c.quotes):
@@ -282,6 +296,10 @@ def settle(claims: Sequence[Claim], purse: Purse, wrote: Sequence[str], room: in
                 for o in part:   # a fault already seen is said, though nothing was settled
                     done[o.claim.id] = _unsettled(o, str(e))
                 continue
+            except JobCancelled:
+                for o in [*later, *todo[at:]]:
+                    done[o.claim.id] = _unsettled(o, "the check was cancelled")
+                raise
             for o in part:
                 if o.claim.id not in found:
                     done[o.claim.id] = _unsettled(o, "it got no usable verdict, asked twice")
@@ -336,6 +354,15 @@ def _plain_detail(judged: Judged, claim: Claim, wording: str) -> str | None:
 
 def _step(o: _Open, judged: Judged, named: list[dict[str, Any]], room: int) -> Result | None:
     """What one answer makes of a claim: its result, or None when it is asked again (`o` then holds what is asked)."""
+    first = o.first
+    result = _verdict(o, judged, named, room)
+    if result is not None and result.result == FITS and first is not None and first.verdict == "reword":
+        # a fault was found and nothing put it right: the old words are not cleared by a refused or empty wording
+        return _unsettled(o, "a later look did not settle it")
+    return result
+
+
+def _verdict(o: _Open, judged: Judged, named: list[dict[str, Any]], room: int) -> Result | None:
     said = o.claim.text
     url = str(named[0].get("url") or "") if named else ""
     if judged.verdict == "no_claim" or (judged.verdict == "fits" and o.text == said):

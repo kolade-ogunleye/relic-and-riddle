@@ -291,6 +291,40 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, max_retries=0)
 
 
+def _single() -> bool:
+    """Whether the job's own limit (before_request's `single`) counts one model a request: a declined request is then
+    not sent on to another one, which would cost as much again."""
+    return bool(getattr(before_request.get(), "single", False))
+
+
+def request_refused() -> None:
+    """Tells a job with its own limit that the request it was asked about last was never served, so costs nothing."""
+    if callable(refused := getattr(before_request.get(), "refused", None)):
+        refused()
+
+
+def _told(send: Callable[[str], object], system, prompt, max_tokens: int) -> Callable[[str], object]:
+    """`send` for a job that counts each request itself (`single`): asked before each one also while Claude first is
+    off, and told of one that was refused."""
+    if not _single():
+        return send
+    from . import claude_first
+
+    def told(model: str):
+        before = before_request.get()
+        if before is not None and not claude_first.on():
+            tokens = claude_first.tokens_of(system, prompt)
+            in_price, out_price = _prices(model, tokens)
+            before((tokens * 1.25 * in_price + max_tokens * out_price) / 1e6)
+        try:
+            return send(model)
+        except anthropic.APIStatusError as e:
+            if e.status_code >= 400:
+                request_refused()
+            raise
+    return told
+
+
 def _prices(model: str, tokens_in: int = 0) -> tuple[float, float]:
     model = base_model(model)
     longer = LONG_PROMPT.get(model)
@@ -351,10 +385,14 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
         read = tokens / 1e6 * in_price * 1.25 + searches * WEB_SEARCH_PRICE
         most = read + max_tokens / 1e6 * out_price
         both = most + (tokens * 1.25 * _TAKES_OVER[0] + max_tokens * _TAKES_OVER[1]) / 1e6 * (
-            model in _REFUSAL_FALLBACK_MODELS)
+            model in _REFUSAL_FALLBACK_MODELS and not _single())
         if (before := before_request.get()) is not None:
             before(both)
-        key = claude_first.hold(both)
+        try:
+            key = claude_first.hold(both)
+        except BaseException:
+            request_refused()
+            raise
         try:
             response = send(model)
         except anthropic.APIStatusError as e:   # refused before it began: not billed; in its middle: it was
@@ -441,7 +479,7 @@ def _model_kwargs(model: str, effort: str) -> dict:
     kw: dict = {}
     if not model.startswith(_NO_EFFORT_PREFIXES):
         kw["output_config"] = {"effort": effort}
-    if model in _REFUSAL_FALLBACK_MODELS:
+    if model in _REFUSAL_FALLBACK_MODELS and not _single():
         kw.update(betas=[_FALLBACK_BETA], fallbacks="default")
     return kw
 
@@ -816,7 +854,7 @@ def structured_call(system: str | list, prompt: str | list, schema: Type[T], *, 
 
     from .ops import record_llm_call
     import time as _time
-    send = _metered(send, system, prompt, max_tokens)
+    send = _metered(_told(send, system, prompt, max_tokens), system, prompt, max_tokens)
     started = _time.perf_counter()
     for attempt in (1, 2):
         try:

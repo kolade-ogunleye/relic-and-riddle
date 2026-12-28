@@ -304,6 +304,7 @@ class Verdict:
 
 BLOCKED = "⛔ Cannot be approved yet"
 UNSETTLED = "⚠️ Not settled:"   # how a line of source_warn begins that names a sentence
+CLEAN = "🔎"   # and the one that names none (source_warn.CLEAN)
 
 
 def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> Verdict:
@@ -470,7 +471,7 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
     held_copy = [plain_text(h) for h in posted.get("copy_held") or []]
     sensitive = [n for n in notes(r) if SENSITIVE_CHIP in n]
     unsettled = [n for n in notes(r) if n.startswith(UNSETTLED)]   # rc102: whole under Facts and checks
-    look = len(open_checks) + len(notes(r)) + len(held_copy)
+    look = len(open_checks) + sum(not n.startswith(CLEAN) for n in notes(r)) + len(held_copy)
     said = f"{look} note{'s' if look != 1 else ''}" if look else "nothing blocks it"
     return Verdict(
         True,

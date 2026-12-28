@@ -229,6 +229,9 @@ def _ask(key_name: str, *args, **kwargs):
         return gemini.structured(*args, **kwargs)
     except Exception as e:
         status = _status(e)
+        if key_name == "billed" and status in ("429", "402", "503", "5xx"):
+            from .llm import request_refused
+            request_refused()
         raise
     finally:
         attempts = _attempts.get()

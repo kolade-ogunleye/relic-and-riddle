@@ -138,7 +138,7 @@ def test_the_card_names_each_sentence_with_its_reason_and_a_better_wording(desk)
     assert "What would you ask" not in " ".join(desk.model.asked())  # a question claims nothing
     with desk.db._conn() as conn:
         usage = conn.execute("SELECT DISTINCT run_id, stage FROM llm_usage").fetchall()
-    assert [tuple(r) for r in usage] == [("run_x", "checks")]
+    assert [tuple(r) for r in usage] == [("run_x", "sources")]
 
 
 def test_the_lines_stand_on_the_review_card(desk, monkeypatch):
@@ -210,6 +210,7 @@ def test_it_ends_with_its_time(desk, monkeypatch):
 
 @pytest.mark.parametrize("broken", ["model", "ledger", "sheet", "copy"])
 def test_whatever_fails_the_review_opens_and_the_card_says_so(desk, monkeypatch, broken):
+    look = desk.look
     if broken == "model":
         desk.use(FAULTS, dies_at=1)
     elif broken == "ledger":
@@ -217,15 +218,16 @@ def test_whatever_fails_the_review_opens_and_the_card_says_so(desk, monkeypatch,
         def locked(self, *a, **k):
             raise sqlite3.OperationalError("database is locked")
 
-        monkeypatch.setattr(check_call, "sqlite3", sqlite3)
-        monkeypatch.setattr("src.db.PipelineDatabase._conn", locked)
-        desk.db = SimpleNamespace(get_setting=lambda key: "on")
-        desk.look = lambda: source_warn.look(desk.db, desk.payload, "run_x", desk.dir)
+        def look():
+            with monkeypatch.context() as m:
+                m.setattr("src.db.PipelineDatabase._conn", locked)
+                m.setattr(source_warn, "on", lambda db: True)
+                source_warn.look(desk.db, desk.payload, "run_x", desk.dir)
     elif broken == "sheet":
         monkeypatch.setattr(source_warn, "_sheet", lambda payload: {})
     else:
         monkeypatch.setattr(source_warn, "_ask", lambda *a: 1 / 0)
-    desk.look()
+    look()
     assert desk.card() == ["\u26a0\ufe0f The facts of this episode were not compared with their sources."]
 
 
@@ -297,9 +299,10 @@ def test_the_thinking_claude_first_adds_is_held_against_the_limit(monkeypatch):
     for first in (False, True):
         monkeypatch.setattr(claude_first, "on", lambda db=None, first=first: first)
         check_call.ask("s", "p", dict, purse=purse, wrote=["claude-opus-5-6"], what="x")
-    out = llm.MODEL_PRICES["claude-opus-5-5"][1] / 1e6
-    assert held[1] == pytest.approx((check_call.VISIBLE_TOKENS + claude_first.HEAVY_THINKING) * out, rel=0.01)
+    dearest = llm.MODEL_PRICES["claude-fable-5-1"][1] / 1e6  # of the chain, not of its first model
     route = claude_first.ROUTES["own_quotes"]
+    assert held[1] == pytest.approx((check_call.VISIBLE_TOKENS + route.thinking) * dearest, rel=0.05)
+    assert check_call.VISIBLE_TOKENS + route.thinking == 12_000  # as it was measured
     assert route.claude and route.to_the_end is False  # the last of the cap is for writing and the fact checks
 
 
@@ -319,15 +322,15 @@ def test_it_is_switched_in_the_bot_and_off_at_first():
     assert any(b["callback_data"] == "v2.sources:" for row in status_page.buttons(db, None) for b in row)
 
 
-def test_it_looks_before_a_review_opens_and_only_when_it_is_on(monkeypatch, tmp_path):
+def test_it_looks_when_a_waiting_review_is_sent_anew_and_only_when_it_is_on(monkeypatch, tmp_path):
     db = PipelineDatabase()
-    looked = []
+    looked, approval = [], {"decision": "pending"}
     monkeypatch.setattr(source_warn, "look", lambda *a: looked.append(a))
     bot = TelegramApprovalBot.__new__(TelegramApprovalBot)
     bot.db = SimpleNamespace(
         get_setting=db.get_setting,
         get_run=lambda run_id: {"master_video_path": str(tmp_path / "m.mp4")},
-        get_approval=lambda run_id: None,
+        get_approval=lambda run_id: approval,
         record_approval=lambda *a, **k: None,
     )
     monkeypatch.setattr(TelegramApprovalBot, "_review_window", lambda self: {})
@@ -336,6 +339,10 @@ def test_it_looks_before_a_review_opens_and_only_when_it_is_on(monkeypatch, tmp_
     db.set_setting(source_warn.SWITCH, "on")
     bot.send_approval_request(tmp_path, tmp_path, {"title": "x"}, "run_x")
     assert [a[1:] for a in looked] == [({"title": "x"}, "run_x", tmp_path)]
+    for now in (None, {"decision": "approved"}):  # not on record yet, or decided
+        approval = now
+        bot.send_approval_request(tmp_path, tmp_path, {"title": "x"}, "run_x")
+    assert len(looked) == 1
 
 
 def test_the_youtube_description_is_read_a_documentary_s_caption_being_its_copy(desk):

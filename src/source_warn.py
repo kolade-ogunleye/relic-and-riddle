@@ -10,34 +10,43 @@ file beside the video, FILE, which no check, digest or release reads. A sentence
 the money or the time ended right after it was found.
 
 Off until it is switched on in the bot (Status, Sources; /sources on), kept in the database, so it holds at once in
-every process. Off, nothing here asks a model or reads a file. It is asked wherever a review is made ready
-(TelegramApprovalBot.send_approval_request): after Edit text or a corrected slide only the changed texts are asked
-about, and a warning goes with the sentence it was about.
+every process. Off, nothing here asks a model, and nothing found before is shown. It looks while the run is still being
+made, before it waits for its review (main.PipelineCoordinator._compare_with_sources), so a crash then is an interrupted
+run like any other; and again when a waiting review is sent anew (TelegramApprovalBot.send_approval_request): after Edit
+text or a corrected slide only the changed texts are asked about, and a warning goes with the sentence it was about.
 
-Limits for one episode: LIMIT_USD and LIMIT_SECONDS. What fails, a locked database too, is one line on the card.
+Limits: LIMIT_USD for an episode, summed from the ledger over all its looks with what the ledger never heard of
+(check_call.Purse), and LIMIT_SECONDS for a look. What fails, a locked database too, is one line on the card.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .check_call import NotChecked, Purse, writers
+from .atomic_files import write_json
+from .check_call import NotChecked, Purse, booked, writers
 from .operator_jobs import JobCancelled
-from .own_quotes import DROPPED, NOT_CHECKED, REWORDED, Claim, settle
+from .own_quotes import DROPPED, NOT_CHECKED, REWORDED, Claim, Result, settle
 
 log = logging.getLogger(__name__)
 
 SWITCH = "source_warn:switch"
-FILE = "source_warnings.json"       # beside the video: {"texts": {sentence: what was found}, "failed": why}
+FILE = "source_warnings.json"       # beside the video: {"texts": {sentence: what was found}, "failed": why, ...}
+AGAIN_SECONDS = 600.0               # after a look that ended, the same texts are not asked about again so soon
 LIMIT_USD, LIMIT_SECONDS = 1.00, 300.0
 GROUP = 15                          # sentences in one question: a group is finished before the next one begins
 MEASURED = "claude-opus-5-5"        # the model this check was measured with (2026-12-28: 24 of 25 faults, no false one)
 NOT_COMPARED = "The facts of this episode were not compared with their sources."
+NOT_SHOWN = "What the source check found could not be shown."
+CLEAN = "\U0001f50e"                 # how the line begins that names nothing: no note to look at
 Screen = tuple[str, list[list[dict[str, str]]]]
 
 
@@ -137,76 +146,103 @@ def _sheet(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ the look
-def look(db: Any, payload: dict[str, Any], run_id: str, run_dir: Path) -> None:
-    """Compares the texts of a run whose review is about to open, those that were not compared before. It returns within
-    LIMIT_SECONDS and never raises: a Cancel ends the look, and the review opens with what was found."""
+def look(db: Any, payload: dict[str, Any], run_id: str, run_dir: Path, *, stop: Callable[[], bool] | None = None,
+         seconds: float | None = None) -> None:
+    """Compares the texts of a run whose review is about to open, those that were not compared before, within `seconds`
+    (LIMIT_SECONDS), and never raises: a Cancel (`stop`) ends it with what was found. One look at a time for a run,
+    in all processes: a second one waits for the first, at most as long as one may take, and asks what is left."""
     if not on(db):
         return
-    kept = _read(run_dir)
-    used = float(kept.get("usd") or 0)      # the limit is the episode's, not one look's
-    texts = {t: v for t, v in (kept.get("texts") or {}).items() if v.get("result") != NOT_CHECKED or v.get("fault")}
+    from .publication_lock import publication_lock
+    beside = getattr(db, "db_path", None) or Path(run_dir) / FILE
     try:
-        now = units(payload)
-        todo = [u for u in now if u.text not in texts]
-        failed, usd = _ask(payload, run_id, todo, texts, LIMIT_USD - used) if todo else ("", 0.0)
+        with publication_lock(beside, f"source-check:{run_id}", wait=LIMIT_SECONDS):
+            _look(payload, run_id, Path(run_dir) / FILE, stop, min(seconds or LIMIT_SECONDS, LIMIT_SECONDS))
     except Exception as e:  # noqa: BLE001 - a warning that cannot be given never holds up a review
         log.warning("The source check of %s was not made (%s: %s).", run_id, type(e).__name__, e)
-        now, failed, usd = [], "it failed", 0.0
-    known = {u.text: texts[u.text] for u in now if u.text in texts}
+
+
+def _settled(row: dict[str, Any]) -> bool:
+    return row.get("result") != NOT_CHECKED or bool(row.get("fault") or row.get("seen"))
+
+
+def _look(payload: dict[str, Any], run_id: str, file: Path, stop: Callable[[], bool] | None, seconds: float) -> None:
+    """The look, alone with the file: it was read after whatever another look wrote, it is written after every group,
+    and no other text's row is taken out of it."""
+    kept, now = _read(file.parent), units(payload)
+    asked_for = hashlib.sha256("\n".join(u.text for u in now).encode()).hexdigest()
+    if kept.get("asked_for") == asked_for and time.time() - float(kept.get("ended") or 0) < AGAIN_SECONDS:
+        return      # these very texts, a moment ago: what is open got no answer, and would get none now
+    texts = {t: v for t, v in (kept.get("texts") or {}).items() if _settled(v)}
+    known = {"texts": texts, "unbooked": float(kept.get("unbooked") or 0)}
+    earlier = known["unbooked"]
+
+    def put(**more: Any) -> None:
+        try:
+            write_json(file, {**known, **more, "at": datetime.now(UTC).isoformat(timespec="seconds")})
+        except OSError as e:
+            log.warning("The source check of %s could not be kept (%s).", run_id, type(e).__name__)
+
+    def may_have_cost(usd: float) -> None:      # before a request goes out: a process that dies then forgets nothing
+        if known["unbooked"] != earlier + usd:
+            known["unbooked"] = earlier + usd
+            put()
+    todo, failed = [u for u in now if u.text not in texts], ""
+    if todo:
+        try:
+            purse = Purse(LIMIT_USD - booked(run_id) - earlier, seconds, stop=stop, note=may_have_cost)
+            failed = _ask(payload, run_id, todo, texts, purse, put)
+        except Exception as e:  # noqa: BLE001 - as in look
+            log.warning("The source check of %s was not made (%s: %s).", run_id, type(e).__name__, e)
+            failed = str(e) if isinstance(e, NotChecked) else "it failed"
     try:
-        from .atomic_files import write_json
-        write_json(Path(run_dir) / FILE, {"texts": known or texts, "failed": failed,
-                                          "usd": round(used + usd, 4),
-                                          "at": datetime.now(UTC).isoformat(timespec="seconds")})
-    except OSError as e:
-        log.warning("The source check of %s could not be kept (%s).", run_id, type(e).__name__)
+        usd: float | None = round(booked(run_id), 4)
+    except NotChecked:
+        usd = None
+    put(failed=failed, asked_for=asked_for, ended=time.time(), usd=usd)     # usd: to read, never counted from here
 
 
-def _ask(payload: dict[str, Any], run_id: str, todo: list[Unit], texts: dict[str, Any],
-         left: float) -> tuple[str, float]:
-    """Asks about `todo`, a group at a time, each finished before the next, and puts what was found into `texts`.
-    Returns (why some were not compared, or "", and what it cost)."""
+def _ask(payload: dict[str, Any], run_id: str, todo: list[Unit], texts: dict[str, Any], purse: Purse,
+         put: Callable[[], None]) -> str:
+    """Asks about `todo`, a group at a time, each finished before the next, and puts what was found into `texts` and
+    the file. Returns why some were not compared, or ""."""
     from .run_cost import run_context
     sheet = _sheet(payload)
     facts = sheet.get("facts") or []
     quotes = _quotes(facts)
     if not quotes:
-        return "its sources are not at hand", 0.0
+        return "its sources are not at hand"
     told = [_said(f) for f in facts]
     near = _near(payload, facts)
     topic = str(payload.get("title") or payload.get("topic_id") or "")
     wrote = writers(payload)
-    purse = Purse(left, LIMIT_SECONDS)
     why = ""
     with run_context(run_id):
         try:
             with purse.open(run_id):
                 for at in range(0, len(todo), GROUP):
-                    part = todo[at:at + GROUP]
-                    found = settle([Claim(str(n), u.text, quotes, u.where, topic, u.shown,
-                                          near.get(" ".join(u.text.split()), []), told=told)
-                                    for n, u in enumerate(part)], purse, wrote, room=8)
-                    for n, u in enumerate(part):
-                        r = found[str(n)]
-                        texts[u.text] = {
-                            "where": u.where, "result": r.result, "fault": "" if r.fault == "none" else r.fault,
-                            "why": r.why, "better": r.text if r.result == REWORDED else "", "source": r.passage,
-                            "url": r.url, "by": purse.last}
-                        if r.result == NOT_CHECKED and not r.seen:
-                            why = why or r.why
+                    part, found = todo[at:at + GROUP], dict[str, Result]()
+                    try:
+                        settle([Claim(str(n), u.text, quotes, u.where, topic, u.shown,
+                                      near.get(" ".join(u.text.split()), []), told=told)
+                                for n, u in enumerate(part)], purse, wrote, room=8, done=found)
+                    finally:        # a cancel too leaves what was found until then
+                        for n, u in enumerate(part):
+                            if (r := found.get(str(n))) is None:
+                                continue
+                            texts[u.text] = {
+                                "where": u.where, "result": r.result, "fault": "" if r.fault == "none" else r.fault,
+                                "seen": r.seen, "why": r.why, "better": r.text if r.result == REWORDED else "",
+                                "source": r.passage, "url": r.url, "by": purse.last}
+                            if r.result == NOT_CHECKED and not r.seen:
+                                why = why or r.why
+                        put()
         except (NotChecked, JobCancelled) as e:
             why = str(e)
-    log.info("Source check of %s: %d sentences, %d named, $%.3f, %d s, by %s%s.", run_id, len(todo),
-             sum(bool(_named(v)) for v in texts.values()), _spent(purse), purse.seconds(),
+    log.info("Source check of %s: %d sentences, %d named, %d s, by %s%s.", run_id, len(todo),
+             sum(bool(_named(texts[u.text])) for u in todo if u.text in texts), purse.seconds(),
              ", ".join(purse.answered) or "nobody", f"; {why}" if why else "")
-    return why, _spent(purse)
-
-
-def _spent(purse: Purse) -> float:
-    try:
-        return purse.spent()
-    except NotChecked:
-        return 0.0
+    return why
 
 
 def _said(fact: dict[str, Any]) -> str:
@@ -235,7 +271,7 @@ def _read(run_dir: Path | None) -> dict[str, Any]:
 
 
 def _named(row: dict[str, Any]) -> bool:
-    return row.get("result") in (REWORDED, DROPPED) or bool(row.get("fault"))
+    return row.get("result") in (REWORDED, DROPPED) or bool(row.get("fault") or row.get("seen"))
 
 
 def _model(name: str) -> str:
@@ -245,18 +281,19 @@ def _model(name: str) -> str:
 
 def card_lines(payload: dict[str, Any], run_dir: Path | None) -> list[str]:
     """The review card's lines for the texts as they are now: every sentence that may say more than its source, then
-    what was not compared and by whom. [] when this episode was never looked at. Never raises: the card opens anyway."""
+    what was not compared and by whom. [] while it is switched off. Never raises: the card opens anyway."""
     try:
+        from .db import PipelineDatabase
+        if run_dir is None or PipelineDatabase().get_setting(SWITCH) != "on":
+            return []
         return _card_lines(payload, run_dir)
-    except Exception as e:  # noqa: BLE001 - a line less on the card, never no card
+    except Exception as e:  # noqa: BLE001 - never no card
         log.warning("The source check's lines could not be drawn (%s: %s).", type(e).__name__, e)
-        return []
+        return [f"\u26a0\ufe0f {NOT_SHOWN}"]
 
 
-def _card_lines(payload: dict[str, Any], run_dir: Path | None) -> list[str]:
-    kept = _read(run_dir) if run_dir is not None else {}
-    if not kept:
-        return []
+def _card_lines(payload: dict[str, Any], run_dir: Path) -> list[str]:
+    kept = _read(run_dir)       # none: it was never looked at, or what was found could not be kept
     rows = kept.get("texts") or {}
     now = units(payload)
     there = [(u, rows[u.text]) for u in now if u.text in rows]
@@ -268,14 +305,14 @@ def _card_lines(payload: dict[str, Any], run_dir: Path | None) -> list[str]:
         better = str(row.get("better") or "").strip()
         out.append(f"\u26a0\ufe0f Not settled: \u201c{u.text}\u201d ({u.where}) may say more than its source"
                    + (f" ({why})." if why else ".") + (f" Better: \u201c{better}\u201d" if better else ""))
-    compared = [r for _, r in there if r.get("result") != NOT_CHECKED or r.get("fault")]
+    compared = [r for _, r in there if _settled(r)]
     left = len(now) - len(compared)
     if not compared:
         return [f"\u26a0\ufe0f {NOT_COMPARED}"]
     if left:
         out.append(f"\u26a0\ufe0f {left} of {len(now)} sentences were not compared with their sources.")
     if not out:
-        out.append(f"\U0001f50e {len(compared)} sentences compared with their sources: none says more than they do.")
+        out.append(f"{CLEAN} {len(compared)} sentences compared with their sources: none says more than they do.")
     others = dict.fromkeys(m for r in compared if (m := str(r.get("by") or "")) and _model(m) != MEASURED)
     if others:
         out.append(f"\u2139\ufe0f Compared by {', '.join(others)}, not by Claude Opus 5.5, with which this check was "

@@ -81,6 +81,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
 | `src/claude_compare.py` | `/claude compare` in the development bot: the same scripts by Claude and Gemini, scored blind by two models that wrote none of them. |
 | `src/claude_first.py` | Claude first: Claude writes, checks and plans under its own cap, Gemini takes over by itself; which task goes where, the money, the rests, its screen. |
+| `src/cost_ledger.py` | What a Gemini call is held at before and booked at after (thinking, searches, unusable answers), and whose bill a row belongs to. |
 | `src/fb_gallery.py` | A carousel's Facebook gallery on a later free day (rc99), when the carousel went to Instagram alone for its day: which are owed, their days planned together, the checks and the claim before the one upload. |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
 | `src/line_rewording.py` | One sentence said again, once in a run, toward a photo the topic has, before the run is given up for that line; the same facts, or not taken (rc100). |

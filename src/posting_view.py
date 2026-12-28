@@ -2003,10 +2003,10 @@ def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> 
         state = ("<i>passed</i>" if at < now else "no TikTok with this Reel" if "reel" in kinds
                  else "<b>free</b> (follows the Reel)")
         rows.append((at, f"  🎵 TikTok {_clock(at)} · {state}"))
-    lanes = [(ft.KIND, ft.slot_on, "text post")] if config.FB_TEXT_POSTS else []
-    lanes += [(fb_photo_card.KIND, fb_photo_card.slot_on, "photo card")] if fb_photo_card.enabled() else []
+    lanes = [(ft.KIND, ft.slot_on, "text post")] if ft.enabled(db) else []
+    lanes += [(fb_photo_card.KIND, fb_photo_card.slot_on, "photo card")] if fb_photo_card.enabled(db) else []
     for kind, slot_on, noun in lanes:
-        at = slot_on(day)
+        at = slot_on(day, db)
         if not at or kind in kinds:
             continue
         name = f"{KIND_ICON[kind]} {_first_upper(noun)} {_clock(at)}"

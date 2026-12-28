@@ -49,7 +49,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import config, post_schedule
+from . import config, feed_switch, post_schedule
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +149,7 @@ def _time() -> tuple[int, int] | None:
     return int(found[1]), int(found[2])
 
 
-def slot_on(day: date) -> datetime | None:
+def slot_on(day: date, db: Any = None) -> datetime | None:
     if post_schedule.WEEKDAYS[day.weekday()] not in slot_days():
         return None
     hour, minute = _time() or (0, 0)
@@ -160,8 +160,8 @@ def format_for(slot: datetime) -> Format:
     return FORMATS[slot_days()[post_schedule.WEEKDAYS[slot.astimezone(post_schedule.tz()).weekday()]]]
 
 
-def slots_between(start: datetime, end: datetime, on: Callable[[date], datetime | None] | None = None
-                  ) -> list[datetime]:
+def slots_between(start: datetime, end: datetime, db: Any = None,
+                  on: Callable[[date], datetime | None] | None = None) -> list[datetime]:
     """The slots from `start` to `end`: the text post's, or those `on` gives a day (the photo card's)."""
     on = on or slot_on
     out, day = [], start.astimezone(post_schedule.tz()).date()
@@ -939,8 +939,8 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     return get(db, post_id)
 
 
-def enabled() -> bool:
-    return bool(config.FB_TEXT_POSTS)
+def enabled(db: Any) -> bool:
+    return feed_switch.on(db, feed_switch.TEXT)
 
 
 def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | None = None,
@@ -948,11 +948,11 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
     """Drafts each coming slot's post of `lane` (within PLAN_AHEAD) whose source run is known, and puts each on a
     Needs-you card (`say`: notifications.say's sender). Returns the drafts made. A slot is drafted once."""
     h = _hooks(lane)
-    if not h.enabled():
+    if not h.enabled(db):
         return []
     now = now or datetime.now(UTC)
     made = []
-    for slot in h.slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD):
+    for slot in h.slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD, db):
         if _for_slot(db, slot, lane.kind) or feed_day_taken(db, slot.astimezone(post_schedule.tz()).date()):
             continue
         run_id = source_run(db, slot)

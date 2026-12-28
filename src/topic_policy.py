@@ -245,6 +245,47 @@ def _sensitive(editorial_json: str | None) -> bool:
     return bool(json.loads(editorial_json or "{}").get("sensitivity"))
 
 
+def _said(row: Any) -> dict[str, Any]:
+    try:
+        said = json.loads(row["response_payload_json"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def _answers(row: Any, said: dict[str, Any]) -> bool:
+    """Whether a receipt was written when an upload's outcome became known (your answer, a later look at its status, an
+    answer taken back), so its own date is that day's and not the post's. A retry is a post of its own."""
+    return (row["channel"] == "manual-confirmation" or bool(said.get("answered") or said.get("undid"))
+            or bool(said.get("confirmed_by")) and said["confirmed_by"] != "retry")
+
+
+def _posted_on(conn: Any, run_id: str) -> list[str]:
+    """When the audience was shown the run: each published or uncertain receipt's date, upkeep left out. An answer about
+    an earlier upload has that upload's date, from the attempt's own receipt (the same request when it names one, else
+    the uncertain attempts of the same surface); with no such receipt, its own (rc100: confirming an old sensitive
+    upload today refused tomorrow's sensitive Reel)."""
+    rows = [(row, _said(row)) for row in conn.execute(
+        "SELECT id, channel, status, response_payload_json, created_at FROM publications WHERE run_id = ? ORDER BY id",
+        (run_id,)).fetchall() if row["channel"] not in UPKEEP_CHANNELS]
+    dates: list[str] = []
+    for n, (row, said) in enumerate(rows):
+        if row["status"] not in ("published", "unknown"):
+            continue
+        if not _answers(row, said):
+            dates.append(row["created_at"])
+            continue
+        short = row["channel"] == "youtube-shorts"
+        tried = [(r, s) for r, s in rows[:n] if r["status"] in ("unknown", "failed") and not _answers(r, s)
+                 and (r["channel"] == "youtube-shorts" if short else
+                      ":" not in r["channel"] and r["channel"] != "youtube-shorts")]
+        same = [r for r, s in tried if said.get("request_id") and s.get("request_id") == said["request_id"]]
+        known = same or [r for r, _ in tried if r["status"] == "unknown"]
+        dates += ([str(said["attempted_at"])] if said.get("attempted_at") else
+                  [r["created_at"] for r in known] or [row["created_at"]])
+    return dates
+
+
 def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "") -> str:
     """Why the topic cannot be published on `at`'s audience day (now by default): "" unless it is sensitive and
     another sensitive topic is published, publishing, unconfirmed or booked within SENSITIVE_TOPIC_GAP_DAYS of it.
@@ -266,10 +307,7 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
         # Every surface the audience saw it on: the Reel and its carousel each record a publication
         # (an uncertain one counts on the day it was tried); a run with none yet counts on its last update.
         # Work on a post already out (its cover, its captions) shows the audience nothing new: never a day.
-        shown = [r[0] for r in conn.execute("SELECT created_at FROM publications WHERE run_id = ? "
-                                            "AND status IN ('published', 'unknown') AND channel NOT IN (?, ?, ?)",
-                                            (other[0], *UPKEEP_CHANNELS)).fetchall()]
-        if any(abs((day - _day(when)).days) <= gap for when in shown or [other[2]]):
+        if any(abs((day - _day(when)).days) <= gap for when in _posted_on(conn, other[0]) or [other[2]]):
             return TOO_CLOSE
     for booked in conn.execute(
             "SELECT p.due_at, p.status, t.editorial_json FROM scheduled_posts p JOIN runs r ON r.run_id = p.run_id "

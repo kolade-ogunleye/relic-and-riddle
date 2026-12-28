@@ -1056,12 +1056,15 @@ class PipelineDatabase:
                     mine = row
             if mine is None:
                 run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+                claimed = conn.execute("SELECT updated_at FROM settings WHERE key = ?",   # when it was sent
+                                       (self.RETRY_CLAIM_PREFIX + run_id,)).fetchone()
                 conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
                              "created_at) VALUES (?, ?, 'reel-retry', ?, ?, ?)",
                              (run["topic_id"] if run else "", run_id, status,
                               json.dumps({"retry": f"retry{n}-{'-'.join(claim['platforms'])}",
                                           "platforms": claim["platforms"],
-                                          "answered": "by you after the process ended"}), now))
+                                          "answered": "by you after the process ended",
+                                          "attempted_at": claimed["updated_at"] if claimed else None}), now))
             elif mine["status"] == "unknown":
                 conn.execute("UPDATE publications SET status = ? WHERE id = ?", (status, mine["id"]))
             self._move_choice(conn, run_id, self.CHOICE_POSTED if posted else self.CHOICE_OPEN,

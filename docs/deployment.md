@@ -894,38 +894,8 @@ Facebook on every carousel day`). Setting or narrowing it moves no booking. Remo
 already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
 for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
 
-**One Meta token (from rc101).** `META_ACCESS_TOKEN` holds the token of a system user of the business that has the
-channel's Page and its Instagram account. The Page's own token, which Facebook's covers, captions and figures need, comes
-from it and stays in memory (src/meta_token.py). `META_PAGE_ACCESS_TOKEN`, the older app's, makes up for whatever the one
-token may not do yet: each kind of call remembers which of the two worked, and its receipt says so.
-
-The owner's steps, in this order:
-
-1. Install the release first. **Never put the new token under rc100 or an older release**: they post straight to
-   Instagram and Facebook with any token they find whenever Upload-Post says that it failed, and this token can publish.
-2. Keep a private copy of the present `META_*` lines of `.env`.
-3. In Meta Business settings, give the system user the app, the Page (content, community and insights) and the Instagram
-   account that is linked to that Page (content, community and insights).
-4. Generate its token for that app, without an end, with these permissions: `instagram_basic`,
-   `instagram_manage_insights`, `instagram_content_publish`, `instagram_manage_comments`, `pages_show_list`,
-   `pages_read_engagement`, `pages_read_user_content`, `pages_manage_posts`, `pages_manage_engagement`, `read_insights`,
-   `business_management`, `ads_read`.
-5. In `.env` set `META_ACCESS_TOKEN` to it and `META_IG_ACCOUNT_ID` to the Instagram account. `META_PAGE_ID` and
-   `UPLOAD_POST_FACEBOOK_PAGE_ID` name the same Page. Leave `META_PAGE_ACCESS_TOKEN` as it is, and
-   `META_DIRECT_FALLBACK=false`.
-6. Restart, and look at Status some minutes later: it says what the token lacks, or what it has not done yet.
-7. Only when Status says "one token for everything. The old app is not used any more and can be deleted" (after the next
-   Reel has had its cover, its captions and its figures): empty `META_PAGE_ACCESS_TOKEN`, restart, then delete the old app.
-
-**Before a rollback to rc100 or older, put the previous `META_*` lines back and restart**; only then roll back. Those
-releases would arm the direct Instagram fallback with a token that can publish.
-
-The bot asks what the token may do at each start, once a day and when it or an id changed, and says once when the channel
-lacks something. While the old app's token still does it, that stands on Status alone. Another channel is another
-`META_PAGE_ID` and `META_IG_ACCOUNT_ID`, with no new token. Adding the token changes no posting: Upload-Post posts, and
-Meta's own API is a fallback only with `META_DIRECT_FALLBACK=true`. Production's `META_PAGE_ACCESS_TOKEN` had made it one
-for Facebook; it is off now. Facebook's retention graphs of the posts already out are read by the hourly audience pass,
-five posts at a time, each at most three times, a day apart, and anew with another token.
+**The Meta token.** What `META_ACCESS_TOKEN`, `META_PAGE_ACCESS_TOKEN` and the two Meta ids are for, and how the one
+new token is made and put in: [One Meta token](#one-meta-token), at the end of this page.
 
 **When it counts, and the galleries it leaves owed (rc99).** `FACEBOOK_CAROUSEL_DAYS` keeps days free for the Facebook
 text posts and photo cards, so it counts only while `FB_TEXT_POSTS` or `FB_PHOTO_CARDS` is on. With both off every
@@ -956,3 +926,87 @@ production behaves as before. The worker deletes the receipt, so `LAB\rr-pipelin
 `logs\Pipeline` (a question for the lab owner, not an application change; a receipt left behind is ignored at
 later starts once it no longer matches a stop). In development `scripts/windows_runtime.ps1 -Action Stop` writes
 `logs\managed-stop.json` itself, for a worker that Stop actually ended.
+
+## One Meta token
+
+`META_ACCESS_TOKEN` holds the token of a system user of the business that has the channel's Page and its Instagram
+account. The Page's own token, which Facebook's covers, captions and figures need, comes from it and stays in memory
+(src/meta_token.py). `META_PAGE_ACCESS_TOKEN`, from the older app, makes up for whatever the one token may not do yet:
+each kind of call remembers which of the two worked, and its receipt says so.
+
+### The owner's steps
+
+**The rule before anything else.** Open 📊 Status in the production bot (the one with 🔴 LIVE). Paste the new token
+only if Status shows a line with the words “Meta token:” or “Meta: one token”. If neither is there, the running release
+must not have it: it could post a Reel a second time on Facebook. This rule holds whatever the release is called. (The
+last line of Status, in small letters, names the release that is running.)
+
+1. **Look at Status** for that line. Not there: stop here, and install a newer release first.
+2. **Open the settings file.** It is a plain text file named `.env` in the folder of the bot's program on the production
+   computer (that folder is the one named after `app_root` in `C:\ProgramData\HNSHL\ContentRuntime\launch.json`). Open it
+   with Notepad. Copy every line that begins with `META_` into a private note, and write on it: "Meta lines before the
+   new token".
+3. **Give the system user its things.** In Meta's Business settings, open System Users and click the system user. Click
+   Assign assets and give it:
+   - the app, with the permission "Manage app";
+   - the Facebook Page, with the permissions named something like Content, Community activity (or Comments) and
+     Insights;
+   - the Instagram account that is linked to that Page, with the ones named something like Content, Community activity
+     (or Comments) and Insights.
+4. **Make the token.** Still on the system user, click Generate token. Select the app, choose the token expiration (the
+   one named something like Never; if only 60 days is offered, note the date, because the token must be made again by
+   then), and tick exactly these permissions: `instagram_basic`, `instagram_manage_insights`, `pages_show_list`,
+   `pages_read_engagement`, `pages_read_user_content`, `pages_manage_posts`, `pages_manage_engagement`,
+   `read_insights`, `business_management`. Do **not** tick `instagram_content_publish`, `instagram_manage_comments` or
+   `ads_read`: nothing needs them, and without the first an older release cannot post on Instagram a second time. Click
+   Generate token and copy it; Meta shows it once.
+5. **Put it in.** In the settings file, change only these lines and save:
+   - `META_ACCESS_TOKEN=` and then the token, on the same line, with no quotes and no spaces before, in or after it;
+   - `META_IG_ACCOUNT_ID=` and the number of the Instagram account;
+   - `META_PAGE_ID=` and the number of the Page: the same number as in `UPLOAD_POST_FACEBOOK_PAGE_ID=`.
+
+   Leave `META_PAGE_ACCESS_TOKEN=` exactly as it is, and `META_DIRECT_FALLBACK=false`.
+6. **Restart the bot** with the block in [Changing a setting: restart only](#changing-a-setting-restart-only). Paste the
+   whole block, with nothing after it.
+7. **Look at Status about five minutes later.** What the Meta line can say:
+   - "It has not set a cover, added captions ... yet": all is well. It proves itself with the next Reel.
+   - A ⚠️ Meta line under "Needs a look" without a message that rings: the older token still does what it names.
+     Nothing is broken, posting goes on, and nothing is urgent. If it names a permission or an account, repeat step 3
+     or 4 when you have time. Leave `META_PAGE_ACCESS_TOKEN` in.
+   - A message that rings, "The Meta token lacks something": something does not work now. Do what it names.
+   - "Meta does not accept it any more": the token was copied wrongly or withdrawn. Repeat steps 4 to 6.
+8. **Wait** until Status says "Meta: one token for everything. META_PAGE_ACCESS_TOKEN can be emptied." The next Reel has
+   to get its cover, its captions and, about a day later, its figures first.
+9. **Empty the old one.** In the settings file leave `META_PAGE_ACCESS_TOKEN=` with nothing after it, save, and restart
+   as in step 6. Status must still say "Meta: one token for everything".
+10. **Only after some days without a Meta fault, and when no rollback to an older release is planned any more,** delete
+    the older app at Meta. From then on its token is dead, also the one in your private note.
+
+### Before any rollback
+
+An older release posts a Reel directly on Facebook or Instagram with any Meta token it finds, when Upload-Post says that
+it failed, although it may be up. So, **before** every rollback, unless you know that the release you go back to shows
+the Meta line on Status:
+
+1. In the settings file, put back the `META_` lines of your private note, and restart (step 6 above).
+2. Then roll back.
+
+After step 10 the old tokens in the note are dead. The new token must be taken out before a rollback all the same: leave
+`META_ACCESS_TOKEN=` and `META_PAGE_ACCESS_TOKEN=` with nothing after them, and restart. What is lost on the older
+release then: covers and captions are not added on Facebook, and Meta's own figures (among them the retention graphs)
+are not read. Posting goes on through Upload-Post, and so do its counts. After the next newer release is in, begin again
+with the rule at the top and put the new token back (steps 5 to 7).
+
+### What the bot does with it
+
+It asks what the token may do at each start, once a day and when it, an id or `META_DIRECT_FALLBACK` changed, and says
+once when the channel lacks something that nothing makes up for. Another channel is another `META_PAGE_ID` and
+`META_IG_ACCOUNT_ID`, with no new token. Adding the token changes no posting: Upload-Post posts, and Meta's own API is a
+fallback only with `META_DIRECT_FALLBACK=true`, which also needs `instagram_content_publish` and
+`instagram_manage_comments` (the check then names them). Until this release production's `META_PAGE_ACCESS_TOKEN` had made
+it a fallback for Facebook; it is off now. Facebook's retention graphs of the posts already out are read by the hourly
+audience pass, five posts at a time, each at most three times, a day apart, and anew with another token.
+
+The names "Business settings", "System Users", "Assign assets", "Manage app", "Generate token" and "token expiration" are
+those of Meta's guide to access tokens (developers.facebook.com/documentation/facebook-login/guides/access-tokens, read 28
+December 2026). It does not name the Page's and the Instagram account's permissions, so those words may differ.

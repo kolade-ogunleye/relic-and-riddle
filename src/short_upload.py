@@ -1128,6 +1128,9 @@ def settle_missing(db: Any, publisher: MetaPublisher, run_id: str, link: str | N
     link = (link or "").strip() or None
     if link is not None and (len(link) > 300 or not _youtube_url(link)):
         return {"status": "refused", "error": "that is not a YouTube link (youtube.com or youtu.be)"}
+    from .short_cover import link_problem
+    if why := link_problem(db, run_id, link):
+        return {"status": "refused", "error": why}
     with publisher.short_action(run_id) as held:
         if not held:
             return publisher._busy(run_id)

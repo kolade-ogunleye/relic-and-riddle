@@ -6,10 +6,12 @@ worker."""
 import io
 import json
 import random
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import test_daemon_wiring as wiring
 from PIL import Image
 
 import main
@@ -18,6 +20,7 @@ from src.db import PipelineDatabase
 
 START = datetime(2026, 12, 28, 18, 0, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
+daemon_env = wiring.daemon_env
 VIDEO = "Mgox2C31_6w"
 
 
@@ -67,7 +70,7 @@ def _pass(w, at):
 
 def _receipts(w, run_id="run_a"):
     return [(p["status"], json.loads(p["response_payload_json"])) for p in w.db.list_publications(run_id)
-            if p["channel"] == sc.CHANNEL]
+            if p["channel"] == sc.COVER_CHANNEL]
 
 
 # ------------------------------------------------------------------ 1. when, and how often
@@ -101,6 +104,7 @@ def test_the_tries_are_few_and_spaced_and_the_last_says_so_with_the_button(world
     assert tried == [5, 25, 85, 265] and len(w.sent) == 4
     [(text, item)] = w.coord.said
     assert "has no cover" in text and "HTTP 503" in text and item["section"] == "info"
+    assert "The Short itself is out" in text
     assert item["actions"][0]["callback_data"] == f"ytthumb:{w.db.run_key('run_a')}"
     assert _line(w).endswith("not set")
     kind = message_table.find("cover-missing:run_a")
@@ -136,8 +140,8 @@ def test_a_try_is_counted_before_it_is_sent_so_a_restart_never_starts_again(worl
 
 # ------------------------------------------------------------------ every way a Short becomes published
 
-@pytest.mark.parametrize("how", [{}, {"confirmed_by": publisher.RECHECK_BY}, {"confirmed_by": publisher.OPERATOR_BY},
-                                 {"private_first": True}, {"retry_of": "run_a:youtube-short"}])
+@pytest.mark.parametrize("how", [{}, {"confirmed_by": publisher.RECHECK_BY}, {"private_first": True},
+                                 {"retry_of": "run_a:youtube-short"}])
 def test_every_record_of_a_published_short_counts(world, how):
     w = world
     _run(w)
@@ -255,7 +259,8 @@ def test_the_worker_is_the_recurring_recheck_and_never_the_upload():
     job = source[source.index("        def recheck_shorts():\n            # A YouTube Short"):]
     assert "short_cover.work(coordinator)" in job[:job.index("scheduler.add_job(recheck_shorts")]
     assert source.count("short_cover.work(") == 1
-    assert "short_cover" not in Path(publisher.__file__).read_text(encoding="utf-8").replace("src/short_cover.py", "")
+    text = Path(publisher.__file__).read_text(encoding="utf-8").replace("src/short_cover.py", "")
+    assert re.findall(r".*short_cover.*", text) == ["        from .short_cover import link_problem"]
 
 
 # ------------------------------------------------------------------ 3. a cover over 2 MB
@@ -330,4 +335,214 @@ def test_nothing_says_any_more_that_the_shorts_tab_shows_a_frame():
 
 def test_its_receipts_are_upkeep_and_no_new_post():
     from src.topic_policy import UPKEEP_CHANNELS
-    assert sc.CHANNEL in UPKEEP_CHANNELS          # a cover set later on an old Short spaces no other topic
+    assert sc.COVER_CHANNEL in UPKEEP_CHANNELS          # a cover set later on an old Short spaces no other topic
+
+
+# ------------------------------------------------------------------ the review of 28 December
+
+class _Wire:
+    """Upload-Post's answers to the REAL client: (status, body) or an error to raise; the last one stays."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, url, headers, data, files, timeout):
+        self.calls.append(dict(data)["video_id"])
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = answer
+        return SimpleNamespace(status_code=status, text="", json=lambda: body)
+
+
+SET = (200, {"success": True, "video_id": VIDEO})
+LATER = (202, {"success": True, "pending": True, "message": "the cover will be set automatically then"})
+_client = publisher.UploadPostPublisher.set_youtube_thumbnail
+
+
+@pytest.fixture
+def wire(world, monkeypatch):
+    def put(*answers):
+        net = _Wire(*answers)
+        monkeypatch.setattr(publisher.UploadPostPublisher, "set_youtube_thumbnail", _client)
+        monkeypatch.setattr(publisher.requests, "post", net)
+        return net
+    return put
+
+
+def _day(w, start=START, hours=10):
+    for minutes in range(0, 60 * hours, 15):
+        _pass(w, start + minutes * MINUTE)
+
+
+def test_a_cover_youtube_has_not_taken_yet_is_not_set(world, wire):
+    """202, "pending": Upload-Post queued it. It had been recorded as set, whatever became of it."""
+    w, net = world, wire(LATER, SET)
+    _run(w)
+    _out(w)
+    assert _pass(w, START + 5 * MINUTE) == {VIDEO: False}
+    assert [s for s, _ in _receipts(w)] == ["pending"] and not sc.is_set(w.db, "run_a", VIDEO)
+    assert "still processing" in _line(w) and "by itself" in _line(w)
+    assert _pass(w, START + 10 * MINUTE) == {} and _pass(w, START + 25 * MINUTE) == {VIDEO: True}
+    assert [s for s, _ in sorted(_receipts(w))] == ["pending", "published"] and len(net.calls) == 2
+    _day(w)
+    assert len(net.calls) == 2 and w.coord.said == []
+
+
+def test_a_body_that_says_pending_counts_whatever_its_status(world, wire):
+    wire((200, {"success": True, "pending": True}))
+    assert publisher.UploadPostPublisher(api_key="k", user="u").set_youtube_thumbnail(
+        VIDEO, _file(world.tmp)) == {"set": False, "pending": True, "error": None, "status": 200}
+
+
+def _file(folder):
+    path = folder / "c.jpg"
+    path.write_bytes(b"jpg")
+    return path
+
+
+def test_pending_to_the_end_is_said_as_that(world, wire):
+    w, net = world, wire(LATER)
+    _run(w)
+    _out(w)
+    _day(w)
+    assert len(net.calls) == 4 and {s for s, _ in _receipts(w)} == {"pending"}
+    [(text, _)] = w.coord.said
+    assert "still processing" in text
+
+
+@pytest.mark.parametrize("answer, words", [
+    ((403, {"error": "the channel is not verified"}), "HTTP 403"), ((404, {"error": "no such video"}), "HTTP 404"),
+    (publisher.requests.Timeout("no answer"), "could not reach")])
+def test_what_the_real_client_is_refused_is_tried_again_and_then_said(world, wire, answer, words):
+    w, net = world, wire(answer)
+    _run(w)
+    _out(w)
+    _day(w)
+    assert len(net.calls) == 4 and {s for s, _ in _receipts(w)} == {"failed"}
+    [(text, _)] = w.coord.said
+    assert words in text and ("The Short itself is out" in text) == ("404" not in words)       # perhaps deleted
+
+
+@pytest.mark.parametrize("then", [SET, (429, {"error": "quota"})])
+def test_after_the_daily_quota_the_last_try_comes_after_midnight_pacific(world, wire, then):
+    w, net = world, wire((429, {"error": "YouTube API quota exhausted for today."}), then)
+    _run(w)
+    _out(w)                                                                    # 18:00 UTC: 10:00 Pacific time
+    midnight = datetime(2026, 12, 29, 8, 0, tzinfo=UTC)
+    _day(w, hours=13)
+    assert len(net.calls) == 1 and w.coord.said == []
+    _day(w, midnight, hours=30)
+    assert len(net.calls) == 2 and len(w.coord.said) == (then is not SET)
+    assert sc.is_set(w.db, "run_a", VIDEO) == (then is SET)
+
+
+def test_a_private_copys_pending_cover_is_not_set_either(world, wire):
+    w, net = world, wire(LATER, SET)
+    _run(w)
+    _copy(w)
+    assert _pass(w, START + 5 * MINUTE) == {VIDEO: False} and _pass(w, START + 10 * MINUTE) == {VIDEO: True}
+    _day(w)
+    assert len(net.calls) == 2 and _receipts(w) == []
+
+
+def test_the_button_says_that_youtube_is_still_at_it(world, wire):
+    w = world
+    wire(LATER)
+    _run(w)
+    _out(w)
+    assert "Not set yet" in w.coord.set_youtube_thumbnail("run_a") and [s for s, _ in _receipts(w)] == ["pending"]
+
+
+def test_a_link_you_gave_waits_for_your_button(world):
+    """Only you know that it is this episode's Short; a cover on a wrong video cannot be taken back."""
+    w = world
+    _run(w)
+    _out(w, confirmed_by=publisher.OPERATOR_BY)
+    _day(w)
+    assert w.sent == [] and w.coord.said == [] and "you gave its link" in _line(w)
+    assert "Shorts tab" in w.coord.set_youtube_thumbnail("run_a") and len(w.sent) == 1
+
+
+@pytest.mark.parametrize("where", ["a receipt", "a private copy"])
+def test_another_episodes_short_is_never_touched(world, where):
+    w = world
+    _run(w, "run_b")
+    _out(w, "run_b") if where == "a receipt" else _copy(w, "run_b")
+    _run(w)
+    link = f"https://youtube.com/shorts/{VIDEO}"
+    service = publisher.MetaPublisher(db=w.db, publishers=[])
+    w.db.record_publication("t", "run_a", "youtube-shorts", "unknown", {"request_id": "r"})
+    out = service.settle_short("run_a", link)
+    assert out["status"] == "refused" and "is the YouTube Short of" in out["error"]
+    assert service.settle_short("run_a", "https://youtube.com/shorts/other_one1")["status"] == "published"
+    _out(w)          # such a record of an earlier release
+    assert "Thumbnail not set" in w.coord.set_youtube_thumbnail("run_a")
+    _pass(w, START + timedelta(hours=1))
+    assert all(json.loads(p["response_payload_json"]).get("video_id") != VIDEO for p in w.db.list_publications("run_a")
+               if p["channel"] == sc.COVER_CHANNEL)
+
+
+def test_a_recovery_copy_sends_nothing_and_uses_up_no_try(world, monkeypatch):
+    w = world
+    _run(w)
+    _out(w)
+    with monkeypatch.context() as m:
+        m.setattr(publisher, "_assert_recovery_unlocked", _locked)
+        _day(w)
+        assert w.sent == [] and _receipts(w) == [] and sc._state(w.db, VIDEO) == {}
+    assert _pass(w, START + timedelta(hours=11)) == {VIDEO: True}
+
+
+def _locked():
+    raise publisher.PublishFailed("Publishing is disabled in this isolated recovery copy")
+
+
+@pytest.mark.parametrize("channel, cancels", [("youtube:thumbnail", True), ("facebook:cover", True),
+                                              ("instagram", False)])
+def test_work_on_an_early_short_never_keeps_its_reel_from_being_cancelled(world, channel, cancels):
+    w = world
+    topic = _run(w)
+    w.db.update_run("run_a", "scheduled")
+    w.db.add_scheduled_post("run_a", "reel", START.isoformat(), [])
+    _out(w, early=True)
+    w.db.record_publication(topic, "run_a", channel, "published", {"video_id": VIDEO})
+    assert w.db.cancel_reel_bookings("run_a") == (1 if cancels else None)
+
+
+def test_the_newest_short_is_the_one_and_an_unnamed_receipt_counts_for_one_short_only(world):
+    w = world
+    topic = _run(w)
+    _out(w, video="first_one1")
+    w.db.record_publication(topic, "run_a", sc.COVER_CHANNEL, "published", {"set": True})      # before they named it
+    assert sc.is_set(w.db, "run_a", "first_one1")
+    _out(w)
+    assert sc.video_of(w.db, "run_a") == VIDEO and not sc.is_set(w.db, "run_a", VIDEO)
+    assert _pass(w, START + 5 * MINUTE) == {VIDEO: True}
+
+
+def test_a_bot_that_stops_during_the_last_try_still_says_so_once(world, monkeypatch):
+    w = world
+    _run(w)
+    _out(w)
+    w.answers = ["HTTP 503: busy"] * 3
+    for minutes in (5, 25, 85):
+        _pass(w, START + minutes * MINUTE)
+
+    def die(*a):
+        raise KeyboardInterrupt
+    with monkeypatch.context() as m:
+        m.setattr(publisher.UploadPostPublisher, "set_youtube_thumbnail", die)
+        with pytest.raises(KeyboardInterrupt):
+            _pass(w, START + 265 * MINUTE)
+    assert w.coord.said == []
+    _day(w, START + 270 * MINUTE)
+    [(text, _)] = w.coord.said
+    assert "stopped during the last try" in text and len(w.sent) == 3
+
+
+def test_a_start_that_cannot_be_kept_never_stops_the_bot(daemon_env, monkeypatch):
+    monkeypatch.setattr(sc, "begin", lambda *a, **k: 1 / 0)
+    assert main.main(["daemon", "--time", "07:00"]) == 0
+    jobs = [getattr(f, "__name__", "") for f, _t, _k in wiring.FakeScheduler.instances[-1].jobs]
+    assert "recheck_shorts" in jobs

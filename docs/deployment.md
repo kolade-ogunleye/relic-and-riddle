@@ -113,6 +113,11 @@ production voices with ElevenLabs itself. Rules:
   (it has no proxy record yet). This runs in the background while the bot stays
   usable; a failure says so, with Open it again.
 
+- **A YouTube Short's cover is set by itself (rc99).** A few minutes after a Short is out the bot gives it its episode's
+  cover, with up to three more tries; a private copy gets it early. Only Shorts published after this version first
+  started; the ▶️ YouTube thumbnail button on Posting is for the older ones, and for a Short whose link you gave
+  yourself. A cover you set by hand in YouTube Studio before the bot's first success is replaced by the bot's; one set
+  after it stays. "Not set yet" means that YouTube is still processing the video.
 - **YouTube Shorts, private first (rc90; `SHORTS_PRIVATE_FIRST`, off by default).** YouTube limits how many videos
   Upload-Post's customers upload together each day. The limit resets at midnight Pacific Time (08:00 UTC in winter,
   07:00 UTC in summer) and is used up during the day, so a Short uploaded at its Reel's slot was refused. With the

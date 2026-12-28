@@ -1945,10 +1945,13 @@ class PipelineDatabase:
             run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is not None and run["status"] in self.POSTING_RUN_STATUSES:
                 return None
-            # a Short found public before its Reel ("early": short_upload) does not make the Reel posted
+            # a Short found public before its Reel ("early": short_upload) does not make the Reel posted, nor does work
+            # on that Short: its cover, set while the Reel still waits
+            from .topic_policy import UPKEEP_CHANNELS
             if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown') "
+                            f"AND channel NOT IN ({','.join('?' * len(UPKEEP_CHANNELS))}) "
                             "AND NOT (channel = 'youtube-shorts' AND COALESCE(response_payload_json, '') LIKE "
-                            "'%\"early\": true%')", (run_id,)).fetchone():
+                            "'%\"early\": true%')", (run_id, *UPKEEP_CHANNELS)).fetchone():
                 return None
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():

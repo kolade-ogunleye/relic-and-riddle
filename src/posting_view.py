@@ -89,6 +89,8 @@ def _short_thumbnail(pubs, shorts) -> str:
     tries = [x for x in pubs if x.get("channel") == "youtube:thumbnail"]
     if any(x.get("status") == "published" for x in tries):
         return "set"
+    if tries and max(tries, key=lambda x: x["id"]).get("status") == "pending":
+        return "not set yet, YouTube is still processing the video"
     if not tries and not any('"thumbnail"' in (x.get("response_payload_json") or "") for x in shorts):
         return "not set"
     error = ""
@@ -903,7 +905,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 if thumb != "set":
                     from . import short_cover
                     lines.append(f"  YouTube thumbnail: {thumb}" + (
-                        "; the bot sets it by itself" if short_cover.pending(db, run_id) else ""))
+                        "; the bot sets it by itself" if short_cover.pending(db, run_id) else
+                        "; you gave its link, so the button below sets it" if short_cover.yours(db, run_id) else ""))
                 if thumb != "set":
                     row.append({"text": "▶️ YouTube thumbnail", "callback_data": f"ytthumb:{key}"})
             if row:

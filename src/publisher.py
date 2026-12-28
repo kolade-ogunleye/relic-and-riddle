@@ -330,7 +330,8 @@ class UploadPostPublisher:
     def set_youtube_thumbnail(self, video_id: str, image: Path) -> Dict[str, Any]:
         """A custom thumbnail for a published YouTube video or Short (Upload-Post's youtube/thumbnail endpoint:
         JPG/PNG at most 2 MB, 1080x1920 recommended for a Short, verified channel required). Best-effort:
-        returns {"set": bool, "error": str|None}; never raises (operator, 2026-10-24: the first Short had none). Since 3
+        returns {"set": bool, "error": str|None, "status": the HTTP status}, and "pending" when YouTube still processes
+        the video (HTTP 202: Upload-Post sets the cover then, so it is not set yet); never raises (operator, 2026-10-24: the first Short had none). Since 3
         November 2026 YouTube shows a Short's on the Shorts tab too. A bigger file is sent as a smaller copy
         (_thumbnail_file)."""
         image = Path(image)
@@ -345,10 +346,13 @@ class UploadPostPublisher:
             return {"set": False, "error": f"could not reach Upload-Post: {e}"}
         except (OSError, ValueError) as e:   # it cannot be read as a picture, or no quality fits
             return {"set": False, "error": f"thumbnail over 2 MB, and no smaller copy could be made: {e}"[:300]}
-        body = self._json(response)
-        if response.status_code < 400 and body.get("success"):
+        body, status = self._json(response), response.status_code
+        if status < 400 and (status == 202 or body.get("pending")):
+            return {"set": False, "pending": True, "error": None, "status": status}
+        if status < 400 and body.get("success"):
             return {"set": True, "error": None, "thumbnails": body.get("thumbnails")}
-        return {"set": False, "error": f"HTTP {response.status_code}: {body.get('error') or body.get('message') or body}"[:300]}
+        return {"set": False, "status": status,
+                "error": f"HTTP {status}: {body.get('error') or body.get('message') or body}"[:300]}
 
     def publish_photos(self, kind: str, photos: List[str], caption: str, platforms: List[str], key: str,
                        alt_texts: Optional[List[str]] = None, first_comment: str = "",
@@ -1304,7 +1308,9 @@ class ApprovedCaptions(str):
         return caption
 
 
-THUMBNAIL_LIMIT = 2 * 1024 * 1024    # YouTube's and Upload-Post's, for a custom thumbnail
+# The most a custom thumbnail is sent with. Upload-Post's page says "max 50 MB" (read 28 December 2026); 2 MB is what
+# YouTube has always taken, and no Short's cover shows a difference above it.
+THUMBNAIL_LIMIT = 2 * 1024 * 1024
 SHORT_COVER = (1080, 1920)
 
 
@@ -2175,6 +2181,9 @@ class MetaPublisher:
         link = (link or "").strip() or None
         if link is not None and (len(link) > 300 or not _youtube_url(link)):
             return {"status": "refused", "error": "that is not a YouTube link (youtube.com or youtu.be)"}
+        from .short_cover import link_problem
+        if why := link_problem(self.db, run_id, link):
+            return {"status": "refused", "error": why}
         with self.short_action(run_id) as held:
             if not held:
                 return self._busy(run_id)

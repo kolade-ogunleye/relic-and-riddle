@@ -3402,15 +3402,23 @@ class PipelineCoordinator:
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
             return f"▶️ Thumbnail not set: {_held_words(broken, live=True, any_reason=True)}"
+        from src.short_cover import other_run
+        if other := other_run(self.db, run_id, video_id):
+            return ("▶️ Thumbnail not set: the recorded link is the YouTube Short of "
+                    f"{html.escape(self.db.run_label(other))}.")
         if dry := self._short_dry(run_id):   # a dry run sends nothing
             return dry
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
-        self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
+        from src.short_cover import outcome
+        self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", outcome(res),
                                    {**{k: v for k, v in res.items() if k != "thumbnails"}, "video_id": video_id})
         if res.get("set"):
             from src.short_cover import KEY
             notifications.close_key(self.db, KEY + run_id)
             return "▶️ Cover set on the YouTube Short: in search, on its page and on the Shorts tab."
+        if res.get("pending"):
+            return ("▶️ Not set yet: YouTube is still processing the video. The cover follows by itself; look again in a "
+                    "few minutes.")
         error = str(res.get("error") or "")
         hint = (" The channel must be verified for custom thumbnails (youtube.com/verify)." if "403" in error else "")
         return f"▶️ YouTube did not take the thumbnail: {html.escape(error[:300])}.{hint}"
@@ -3573,6 +3581,7 @@ class PipelineCoordinator:
             "row": row, "until": time.time() + notifications.UNDO_SECONDS, "token": notifications.bulk_token([row])}))
         self._short_settled(run_id)
         links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
+        links += " Its cover is not set by itself: ▶️ YouTube thumbnail on Posting sets it." if links else ""
         return ("▶️ Recorded: the YouTube Short is on YouTube." + (f" {links}" if links else " No link was kept.")
                 + f" Undo for {notifications.UNDO_SECONDS} s.")
 

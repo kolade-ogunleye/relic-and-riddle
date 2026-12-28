@@ -303,6 +303,7 @@ class Verdict:
 
 
 BLOCKED = "⛔ Cannot be approved yet"
+UNSETTLED = "⚠️ Not settled:"   # how a line of source_warn begins that names a sentence
 
 
 def verdict(r: Review, *, seen: bool, late: bool = False, undo: bool = True) -> Verdict:
@@ -468,6 +469,7 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
         more.append("⚡ Approve posts at once: there is no Undo.")  # QF-167: said before the tap
     held_copy = [plain_text(h) for h in posted.get("copy_held") or []]
     sensitive = [n for n in notes(r) if SENSITIVE_CHIP in n]
+    unsettled = [n for n in notes(r) if n.startswith(UNSETTLED)]   # rc102: whole under Facts and checks
     look = len(open_checks) + len(notes(r)) + len(held_copy)
     said = f"{look} note{'s' if look != 1 else ''}" if look else "nothing blocks it"
     return Verdict(
@@ -481,6 +483,8 @@ def _verdict(r: Review, *, seen: bool, late: bool, undo: bool) -> Verdict:
             *more[1:],
             *(clip(n, BRIEF) for n in sensitive),
             *(clip(f"⚠️ {h}", BRIEF) for h in held_copy),
+            *(clip(n, BRIEF) for n in unsettled[:3]),
+            *([f"⚠️ and {len(unsettled) - 3} more like these, under Facts and checks"] if len(unsettled) > 3 else []),
         ],
     )
 
@@ -661,7 +665,11 @@ def notes(r: Review) -> list[str]:
 
     kept = [plain_text(card_note(str(p[k]), p, r.run_dir) if k == "models_note" else p[k]) for k in NOTE_KEYS
             if p.get(k) and not (flag and k == "voice_note") and not (done and k == "carousel_review_note")]
-    out += [n for n in kept if SENSITIVE_CHIP in n] + [n for n in kept if SENSITIVE_CHIP not in n]
+    out += [n for n in kept if SENSITIVE_CHIP in n]
+    from . import source_warn   # rc102: sentences that may say more than their sources, as the texts are now
+
+    out += source_warn.card_lines(p, r.run_dir)
+    out += [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])
     out += [
         f"✂️ Removed after the fact check blocked it: “{s}”"

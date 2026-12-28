@@ -10722,6 +10722,15 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
     return (lease.get("review") or None) if isinstance(lease, dict) else None
 
 
+def _source_checks(db, bot) -> Callable[[Any], None]:
+    """/sources check, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
+    def start(asked: Any) -> None:
+        from src import source_eval
+        bot.start_operator_job("Checking sources", lambda: source_eval.job(db, asked), resource=source_eval.RESOURCE,
+                               late=True, subject=f"{asked.name}, at most ${asked.limit:.2f}")
+    return start
+
+
 # What holds the run slot while the booked posts are rehearsed (src/rehearsal.py): no video is being made
 REHEARSING = "The bot is checking the posts booked for the next days, one at a time (a few minutes)."
 
@@ -12383,6 +12392,7 @@ def main(argv=None) -> int:
             run_actions={"pubok": coordinator.confirm_posted,
                          "pubno": coordinator.confirm_not_posted,
                          "resend": resend_for_review,
+                         "v2.srccheck": _source_checks(db, bot),
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
                          "v2.claudecmp": _script_comparison(coordinator, bot),

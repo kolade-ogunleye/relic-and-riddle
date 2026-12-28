@@ -42,6 +42,8 @@ GROUPS = {
                    "brake 12 · off · [development: compare · compare result]"),
         ("ask", "Ask a question of a run's records · [reply to its card with /ask and the question]"),
         ("issue", "Report a problem · [reply to a card to attach it]"),
+        ("sources", "Source check: warns on the review card where a sentence may say more than its source · on · off · "
+                    "[development: check dev opus max 3]"),
         ("clear", "Tidy the chat; reviews stay"),
         ("deploy", "Install the newest signed release now (production)"),
     ],
@@ -114,6 +116,8 @@ def normalise_command(command, args):
                 [words[0]] + words[2:])
         if len(words) == 1:
             return "filmlist", words[0]
+    elif command == "sources":   # /sources · /sources on · /sources check dev opus
+        return ("v2.srcset" if first in ("on", "off") else "v2.sources"), args
     elif command == "render":
         if first in ("fresh", "reuse"):
             return "runopt", args

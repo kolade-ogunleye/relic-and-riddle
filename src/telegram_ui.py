@@ -41,6 +41,8 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "v2.week": ("📝", "Facebook week", "cposts:"), "v2.weekask": ("📝", "Approve all?", "v2.week:"),   # rc100
     "v2.weekgo": ("📝", "Approve all Facebook posts", "cposts:"), "v2.weekskip": ("📝", "Skip a post", "cposts:"),
     "v2.weekswap": ("📝", "Swap a post", "cposts:"), "v2.weekrep": ("📊", "How they do", "v2.week:"),
+    "v2.sources": ("🔎", "Sources", "cstat:"), "v2.srcset": ("🔎", "Sources", "cstat:"),   # rc102
+    "v2.srccheck": ("🔎", "Sources", "v2.sources:"),
     "v2.feed": ("📘", "Facebook posts", "cslots:"), "v2.feedask": ("📘", "Turn on?", "v2.feed:"),   # rc100
     "v2.feedon": ("📘", "Turn Facebook posts on", "cslots:"),
     "v2.feedoff": ("📘", "Turn Facebook posts off", "cslots:"),
@@ -162,6 +164,7 @@ OLD_IDEAS = {"cdisc", "discoverpanel", "uadd", "uskip"}
 # review's own decisions have their own times (review_panel.APPROVE_STILL_SECONDS).
 STARTS = frozenset({
     "qrender", "qdoc", "qretry", "v2.make", "rerender", "newversion",                       # a run
+    "v2.srccheck",   # paid work, and it stands where its question was
     "promote", "postnow", "simpub", "retryreel", "retrypost", "rebook", "carspace", "carredraw", "v2.timeok",
     "movepost", "ytshort", "shnot", "ytthumb", "fbcaptions", "fbcover", "fbtgo", "fbpgo",   # a post, or a part of one
     "v2.ideaadd", "v2.ideago", "v2.ideaseek", "propose", "cpropose",                         # paid work on ideas
@@ -181,6 +184,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo", "v2.reelset", "v2.timetype", "v2.timeat",
+                  "v2.srcset", "v2.srccheck",
                   "v2.feedask", "v2.feedon", "v2.feedoff", "v2.feedplan", "v2.weekask", "v2.weekgo", "v2.weekskip",
                   "v2.weekswap",
                   "v2.timeok", "v2.timeundo", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",

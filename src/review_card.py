@@ -210,6 +210,7 @@ class Review:
     refused: list[str] = field(default_factory=list)  # what the fact check refused in the last Edit text
     note: str = ""  # what was asked for, on a new version
     effect: str = ""  # what an approval would do to other episodes' carousels (own_time.approve_effect)
+    sources: bool | None = False  # whether the source check's lines are shown (source_warn.shown)
 
     @property
     def posted(self) -> dict[str, Any]:
@@ -673,7 +674,7 @@ def notes(r: Review) -> list[str]:
     out += [n for n in kept if SENSITIVE_CHIP in n]
     from . import source_warn   # rc102: sentences that may say more than their sources, as the texts are now
 
-    out += source_warn.card_lines(p, r.run_dir)
+    out += source_warn.card_lines(p, r.run_dir, r.sources)
     out += [n for n in kept if SENSITIVE_CHIP not in n]
     where = list(p.get("trimmed_from") or [])
     out += [

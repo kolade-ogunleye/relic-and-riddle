@@ -28,6 +28,15 @@ FORT = "The hill fort of Karnel was probably begun around 300 BC by the Velian p
 PLAN = "Dr Hale argued that the layout suggests a single plan."
 
 
+OTHER = "gemini-of-its-own"     # a checking model that is not the writer under another name (llm.ROUTED_TO)
+
+
+@pytest.fixture(autouse=True)
+def another_gemini(monkeypatch):
+    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", OTHER)
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
+
+
 def quote(text, url="https://heritage.example/karnel"):
     return {"url": url, "quote": text, "tier": 2, "host": "heritage.example", "fetch": "declared"}
 
@@ -41,7 +50,7 @@ class Model:
     """Answers each claim from `table`: {claim text: (verdict, fault, wording)}; one it does not know fits. Keeps every
     prompt."""
 
-    def __init__(self, table=None, fail=None, model="gemini-3.7-flash"):
+    def __init__(self, table=None, fail=None, model=OTHER):
         self.table, self.fail, self.model, self.prompts = table or {}, fail, model, []
 
     def __call__(self, system, prompt, schema, **kw):

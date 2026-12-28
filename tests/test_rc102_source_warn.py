@@ -112,7 +112,7 @@ def desk(monkeypatch, tmp_path):
         return d.model
 
     def card(payload=None):
-        return source_warn.card_lines(payload or d.payload, tmp_path)
+        return source_warn.card_lines(payload or d.payload, tmp_path, source_warn.shown(db))
 
     d.use, d.card = use, card
     d.look = lambda payload=None: source_warn.look(db, payload or d.payload, "run_x", tmp_path)
@@ -153,6 +153,7 @@ def test_the_lines_stand_on_the_review_card(desk, monkeypatch):
         evidence=review_card.ReviewEvidence(None, {}, []),
         record={},
         run_dir=desk.dir,
+        sources=True,
     )
     lines = desk.card()
     assert [n for n in review_card.notes(review) if n.startswith(review_card.UNSETTLED)] == lines

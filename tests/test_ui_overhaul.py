@@ -239,7 +239,7 @@ def test_startup_dashboard_card_and_cockpit(tmp_path, monkeypatch):
 
     # 2. Startup dashboard card in daemon mode
     daemon_txt, _ = startup_dashboard_card(db, mode="daemon", time_str="09:00", timezone_str="America/Edmonton")
-    assert "a video is made daily" in daemon_txt
+    assert "the daily run is at" in daemon_txt
     assert "09:00 America/Edmonton" in daemon_txt
 
     # 3. Touch-first Executive Cockpit (/dashboard)

@@ -172,7 +172,9 @@ def line(db: Any) -> str:
     most = target(db)
     if not most:
         return ""
+    from .review_state import yours
     waiting, booked = ahead(db)
-    waits = "waits" if len(waiting) == 1 else "wait"
-    return (f"📦 {len(waiting) + len(booked)} of {most} videos ahead: {len(waiting)} {waits} for you, "
-            f"{len(booked)} booked")
+    # rc103: the day's message said "Waits for you: 1" and, below, "0 wait for you": this counts what can be approved
+    step = sum(run not in waiting and (db.get_run(run) or {}).get("content_format") != "deep_dive" for run in yours(db))
+    return (f"📦 {len(waiting) + len(booked)} of {most} videos ahead: {len(waiting)} can be approved now, "
+            f"{len(booked)} booked" + (f"; {step} more after a step of yours" if step else ""))

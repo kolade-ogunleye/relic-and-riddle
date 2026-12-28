@@ -613,9 +613,9 @@ class PipelineDatabase:
             if set_aside:
                 raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "
                                  "rejected or short of sources) can be restored from Queue.")
-            raise QueueEmpty("Nothing is queued. Add new topics with /ideas research (or `python main.py topic propose`).")
+            raise QueueEmpty("Nothing is queued. Tap Ideas to add topics.")
 
-        candidates = [self._topic_from_row(r) for r in rows]
+        candidates: list[dict[str, Any]] = [self._topic_from_row(r) for r in rows]
         # The anniversary calendar: a topic whose own verified anniversary is 7-14 days ahead comes first (sooner
         # first), so its Reel is reviewed and booked for the day; only an operator's Bump goes before it.
         from .anniversaries import selection_rank, today as audience_day
@@ -653,6 +653,9 @@ class PipelineDatabase:
                     rehearsed.get(t["id"], 0), theme_clash,
                     region_clash, status_prio, -vps, times_pub)
 
+        for t in candidates:
+            if t["id"] in rest:   # rc103: topic_intake.in_order put one you had moved to the front first again
+                t["resting"] = True
         return sorted(candidates, key=candidate_sort_key)
 
     # r4 fixes C: a topic whose photo pool can still reach a post (main.warn_shipped_changes): queued or in production,
@@ -1337,13 +1340,19 @@ class PipelineDatabase:
     def run_name(self, run_id: str) -> str:
         """A run's short name: its short title, else its place, else its topic (run_names)."""
         names = self.run_names(run_id)
-        return (names[0] or names[1] or self.get_run(run_id)["topic_id"]) if names else run_id
+        if not names:   # rc103: a text post of a date in history has no run ("today-1992-11-16" stood on three pages)
+            from .history_dates import label as date_label
+            return date_label(run_id) or run_id
+        return names[0] or names[1] or self.get_run(run_id)["topic_id"]
 
     def run_name_within(self, run_id: str, room: int) -> str:
         """A run's short name where it must fit (a button, the lock screen): name_within."""
         names = self.run_names(run_id)
-        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else (
-            self.run_label(run_id)[:room])
+        if names:
+            return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1])
+        label = self.run_label(run_id)
+        # a date in history: "16 Nov 1992" alone
+        return label if len(label) <= room else label.partition(": ")[2][:room] or label[:room]
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:
@@ -1419,6 +1428,16 @@ class PipelineDatabase:
         """True while the run's undecided review has gone stale (mark_review_stale) and was not delivered again."""
         with self._conn() as conn:
             return conn.execute("SELECT 1 FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,)).fetchone() is not None
+
+    def cancelled_booking(self, run_id: str) -> bool:
+        """rc103: whether this finished run that posts nothing was booked for real and its Reel's booking was cancelled
+        (cancel_reel_bookings makes it "simulated" again): approved and not booked, never called a test."""
+        if self.get_setting("run_mode:" + run_id) == "dry_run":
+            return False
+        with self._conn() as conn:
+            return conn.execute("SELECT 1 FROM scheduled_posts JOIN runs USING (run_id) WHERE run_id = ? AND "
+                                "kind = 'reel' AND scheduled_posts.status = 'cancelled' AND runs.status = 'simulated'",
+                                (run_id,)).fetchone() is not None
 
     def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None) -> bool:
         """Records a decision only while the approval is still pending. Returns True if applied."""

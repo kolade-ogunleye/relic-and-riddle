@@ -323,7 +323,7 @@ def test_the_queue_says_what_the_others_wait_for_and_what_the_night_does(db, mon
     states = control.intakes(db, topics, assets_dir=tmp_path)
     lines = queue_page.summary(db, topics, states, {}, tmp_path)
     assert lines == [
-        "📋 <b>2 topics are ready</b>, 10 wait: 7 for pictures, 1 for facts, 1 for tonight's look, "
+        "📋 <b>2 topics are ready</b>, 10 wait: 7 for pictures, 1 for facts, 1 for the bot's look, "
         "1 for a Wikipedia page",
         "🌙 Tonight it works on up to 9 of them",
     ]

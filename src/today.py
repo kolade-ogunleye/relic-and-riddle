@@ -9,7 +9,7 @@ import html
 import json
 import sqlite3
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +21,7 @@ START_GRACE = timedelta(minutes=10)   # a daily run may take this long to show
 PREPARING = timedelta(hours=2)
 MADE = {"approved": "was approved", "scheduled": "was approved and booked", "publishing": "is being posted",
         "published": "went out", "simulated": "was approved; nothing is posted on a dry run",
+        "unbooked": "was approved; its booking was cancelled",
         "publish_unknown": "was sent; look at Posting whether it went out", "rejected": "was made and you rejected it",
         "regenerate": "was made; you asked for a new version", "timeout": "was made; its review ran out of time"}
 MAKING = ("producing", "pending", "started")
@@ -132,7 +133,6 @@ def began_since(db, at: float) -> bool:
 def _enough(db, at: float) -> int:
     """How many finished videos were ahead when that day's run was left out for it (autopilot.rests), else 0."""
     from .autopilot import day
-    from datetime import UTC
     try:
         return int(day(db, datetime.fromtimestamp(at, UTC)).get("full") or 0)
     except (AttributeError, TypeError, ValueError, sqlite3.Error):
@@ -182,9 +182,9 @@ def refused_since(db, day_start: float, due: datetime | None = None) -> str:
     """Why the day's last start did not happen, as Jobs lists it, in short; "" when nothing is on record. `due`: that
     daily run's own refusal, listed on its day or, by its date, later (job_title)."""
     from .operator_jobs import NOT_STARTED
-    with db._conn() as conn:
-        rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' ORDER BY updated_at DESC "
-                            "LIMIT 40").fetchall()
+    with db._conn() as conn:   # rc103: only these; 40 openings of a page put the day's reason out of reach
+        rows = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' AND json_valid(value) AND "
+                            "json_extract(value, '$.state') = ? ORDER BY updated_at DESC", (NOT_STARTED,)).fetchall()
     for row in rows:
         try:
             job = json.loads(row[0])
@@ -194,9 +194,23 @@ def refused_since(db, day_start: float, due: datetime | None = None) -> str:
         # the daily run's own start, or one with no topic named: a Render of one topic that was refused is not the day's
         title = job.get("title")
         its_own = title == "Daily run" if due is None else title == job_title(due, at)
-        if job.get("state") == NOT_STARTED and at >= day_start and (its_own or title == "Run"):
+        if at >= day_start and (its_own or title == "Run"):
             return plain_reason(str(job.get("error_detail") or ""))
     return ""
+
+
+PAUSED_THEN = ("Production is paused", "Everything was paused")   # a start the pause refused (the first: before rc103)
+WAS_PAUSED = "Everything was paused when it was due."
+
+
+def rested(db) -> str:
+    """The day whose run was left out for the finished videos ahead: how many are ahead now, never then."""
+    from . import stock
+    most = stock.target(db)
+    ahead = stock.count(db) if most else 0
+    if most and ahead >= most:
+        return f"Today's run rests: {ahead} finished videos are ahead"
+    return "Today's daily run rested: enough finished videos were ahead then"
 
 
 def plain_reason(text: str) -> str:
@@ -220,38 +234,49 @@ def video(db, now: float | None = None) -> Today:
     def name(run: dict[str, Any]) -> str:
         return html.escape(db.run_name(run["run_id"]))
     from .review_state import state
-    reviews = [(r, state(db, r["run_id"])) for r in runs if r["status"] == "pending_approval"]
+    undecided = [r for r in runs if r["status"] == "pending_approval"]
+    closed = [r for r in undecided if db.review_stale(r["run_id"])]   # rc103: no review waits any more
+    reviews = [(r, state(db, r["run_id"])) for r in undecided if r not in closed]
     waits = next((r for r, stands in reviews if stands.yours), None)
     if waits:
         return Today(True, f"Today: {name(waits)} was made and waits for you", "✅")
     made = next((r for r in runs if r["status"] in MADE), None)
     if made:
-        return Today(True, f"Today: {name(made)} {MADE[made['status']]}", "✅")
+        how = "unbooked" if made["status"] == "simulated" and db.cancelled_booking(made["run_id"]) else made["status"]
+        return Today(True, f"Today: {name(made)} {MADE[how]}", "✅")
     making = next((r for r in runs if r["status"] in MAKING), None)
     if making:
         return Today(True, f"Today: {name(making)} is being made", "⏳")
     if reviews:   # it hides no other video of the day
         return Today(True, f"Today: {name(reviews[0][0])} was made, but {reviews[0][1].words}", "🚫")
+    if closed:
+        return Today(True, f"Today: {name(closed[0])} was made; its review closed undecided (Reviews, Older reviews)",
+                     "🕘")
     due = due_time(db, now)
-    if (n := _enough(db, now)) and not is_paused(db):
-        return Today(True, f"Today's run rests: {n} finished videos are ahead", "📦")
+    stopped = next((r for r in runs if r["status"] in STOPPED), None)
+    if _enough(db, now) and not is_paused(db) and not stopped:   # a run that failed since is the day's news
+        return Today(True, rested(db), "📦")
     if waiting(db) and not is_paused(db):
         return Today(True, "Today's video waits for the run that is still going", "🗓")
     if is_paused(db):
         return Today(False, "<b>No video today.</b> Everything is paused.", "⏸", "Everything is paused.")
-    stopped = next((r for r in runs if r["status"] in STOPPED), None)
     if stopped:
         how = "was cancelled" if stopped["status"] == "cancelled" else "stopped before it was finished"
         why = f"{db.run_name(stopped['run_id'])} {how}."
     else:
         why = refused_since(db, day_start)
+        why = WAS_PAUSED if why.startswith(PAUSED_THEN) else why
     if due and now < (due + START_GRACE).timestamp():
         return Today(True, f"Today's video starts at {html.escape(show(due.timestamp(), '%H:%M %Z'))}", "🗓")
     if not due and not why:
         return Today(True, "Today: no video yet; this bot makes one only when you ask", "🗓")
     if due and not why:
         why = f"It was due at {show(due.timestamp(), '%H:%M %Z')} and did not start."
-    return Today(False, f"<b>No video today.</b> {html.escape(why)}", "⛔", why)
+    from .autopilot import holds_back
+    more = holds_back(db, datetime.fromtimestamp(now, UTC)) if stopped or why == WAS_PAUSED else ""
+    if more:   # rc103: why the bot starts no other run by itself
+        more = f" No other run starts by itself now: {html.escape(more)}."
+    return Today(False, f"<b>No video today.</b> {html.escape(why)}{more}", "⛔", why)
 
 
 def line(db, now: float | None = None) -> str:

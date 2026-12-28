@@ -68,7 +68,7 @@ def test_re_render_button_reaches_the_daemon_action(db, tmp_path, monkeypatch):
     seen = []
     h = make_command_handler(db, lambda: None, lambda: "", run_actions={"rerender": lambda r: seen.append(r) or "ok"})
     assert h("rerender", db.run_key(run_id)) == "ok" and seen == [run_id]
-    assert "only works while the daemon is running" in make_command_handler(db, lambda: None, lambda: "")("rerender", "1")
+    assert "only works while the bot is running" in make_command_handler(db, lambda: None, lambda: "")("rerender", "1")
 
 
 def test_only_a_failed_run_with_a_video_is_re_rendered(db, tmp_path, monkeypatch):

@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 SWITCH = "autopilot"          # "off": not by itself; anything else: on
 LIVE = "autopilot-live"       # "1" while a daemon that posts for real runs on this database
+WHY_NOT = "autopilot-why-not"   # {"day", "why"}: why no run started by itself at the last look (rc103)
 LOG = "autopilot-day"         # {"day", "starts": [{"at", "what", "run"}], "until", "why", "full"}
 CLEARED = "autopilot-cleared"   # when you let the runs start again after a stop
 STOP_KEY = "autopilot-stopped"
@@ -90,6 +91,26 @@ def started(db: Any, now: datetime, what: str = "run", run: str = "") -> None:
     db.set_setting(LOG, json.dumps(today))
 
 
+AS_USUAL = ("it is switched off", "everything is paused", "the daily run comes first", "today has its video",
+            "enough finished videos are ahead", "a run is on record as being made",
+            "runs kept failing for one reason")   # no news: the plan itself, or said by a line of its own
+
+
+def looked(db: Any, now: datetime, why: str) -> None:
+    """Keeps why nothing starts by itself (next_start's answer, "" when something does): it stood only in the log."""
+    kept = {"day": _midnight(now).date().isoformat(), "why": "" if why in AS_USUAL else why}
+    if recovery._load(db, WHY_NOT) != kept:
+        db.set_setting(WHY_NOT, json.dumps(kept))
+
+
+def holds_back(db: Any, now: datetime) -> str:
+    """Why the bot starts no other run now, by its last look today; "" when nothing out of the usual does."""
+    kept = recovery._load(db, WHY_NOT)
+    if not active(db) or kept.get("day") != _midnight(now).date().isoformat():
+        return ""
+    return str(kept.get("why") or "")
+
+
 def ended(db: Any, now: datetime, status: str | None, start: dict[str, Any] | None = None, until: datetime | None = None
           ) -> None:
     """How that start ended when no run speaks for it: the next one waits for `until`, or for a topic to be ready."""
@@ -131,7 +152,7 @@ def uncapped(db: Any = None) -> str:
     from . import claude_first
     if (config.is_configured(config.ANTHROPIC_API_KEY) and config.CLAUDE_MONTHLY_BUDGET_USD <= 0
             and not claude_first.on(db)):   # it has a cap of its own
-        return "Claude has no monthly limit (CLAUDE_MONTHLY_BUDGET_USD is 0)"
+        return "Claude has no monthly limit"
     return ""
 
 
@@ -351,8 +372,10 @@ def line(db: Any, now: datetime | None = None) -> str:
         return "🤖 Work by itself: off"
     if not active(db):
         return ""
-    n = len(day(db, now or datetime.now(UTC))["starts"])
-    return f"🤖 Works by itself: {n} of {config.AUTOPILOT_STARTS_PER_DAY} runs today"
+    now = now or datetime.now(UTC)
+    n, why = len(day(db, now)["starts"]), holds_back(db, now)
+    return f"🤖 Works by itself: {n} of {config.AUTOPILOT_STARTS_PER_DAY} runs today" + (
+        f"\n   None starts now: {html.escape(why)}" if why else "")
 
 
 LEAVE = "v2.selfleave"   # + topic token: you leave a failed topic
@@ -398,6 +421,8 @@ def screen(db: Any, now: datetime | None = None) -> tuple[str, list[list[dict[st
     if on and (why := uncapped(db)):
         lines += ["", f"⚠️ Only the daily run starts: {html.escape(why)}."]
     stop = stopped(db, now) if on and active(db) else None
+    if on and not stop and (why := holds_back(db, now)):
+        lines += ["", f"⏳ No run starts now: {html.escape(why)}."]
     if stop:
         lines += ["", f"⛔ Only the daily run starts: {html.escape(stop['why'])}"]
     if on and active(db):

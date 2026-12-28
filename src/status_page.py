@@ -108,11 +108,11 @@ def _disk(db) -> str:
 
 
 def _week(db) -> str:
-    from .control import REACHED_REVIEW
+    from .control import REACHED_REVIEW, WAITED
 
     since = (datetime.now(UTC) - timedelta(days=7)).isoformat()
     runs = [r for r in db.list_recent_runs(limit=80) if (r.get("created_at") or "") >= since]
-    ended = [r for r in runs if r.get("status") not in ("producing", "pending", "started", "queued")]
+    ended = [r for r in runs if r.get("status") not in ("producing", "pending", "started", "queued", WAITED)]
     reached = sum(r.get("status") in REACHED_REVIEW for r in ended)
     return f"Last 7 days: {reached} of {len(ended)} runs reached your review" if ended else ""
 
@@ -150,7 +150,10 @@ def text(db, quota=None, voice: list[str] | None = NOT_ASKED) -> str:
 
     if voice is NOT_ASKED:
         voice = _voice(quota)
-    wrong = wrong_lines(db) + (voice or [])
+    wrong = wrong_lines(db)
+    # rc103: after "paused" or "no video today": the pinned card has no line of it, so it is never among those cut off
+    first = 1 if today.not_in_order(db) else 0
+    wrong[first:first] = voice or []
     if low := storage.warning(db):
         wrong.append(low)
     meta = meta_token.line(db)

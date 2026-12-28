@@ -269,14 +269,13 @@ def facebook_days_line(db: Any) -> str:
     from . import config
     if config.FACEBOOK_CAROUSEL_DAYS is None and config.facebook_carousel_days_note:
         written = clip_words(" ".join(config.FACEBOOK_CAROUSEL_DAYS_RAW.split()), SET_ASIDE_CLIP)
-        return f'FACEBOOK_CAROUSEL_DAYS "{written}" not used: carousels go to Facebook on every carousel day'
+        return f'The days for carousels on Facebook could not be read ("{written}"): they go there every carousel day'
     feed = post_schedule.feed_posts_on(db)
     reach = {day: post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS}
     if not any(sent and "facebook" not in sent for sent in reach.values()):
         return ""
     days = [day.capitalize() for day, sent in reach.items() if "facebook" in sent]
-    return ((f"Carousels on Facebook: {', '.join(days)}" if days else "Carousels go to Facebook on no day")
-            + " (FACEBOOK_CAROUSEL_DAYS)")
+    return f"Carousels on Facebook: {', '.join(days)}" if days else "Carousels go to Facebook on no day"
 
 
 def _reach(db: Any, post: dict[str, Any] | None = None, slot: datetime | None = None, sep: str = " · ") -> str:
@@ -793,6 +792,23 @@ def _at(value: Any) -> str:
     return _when(value, ahead=False).replace(" audience)", ")")
 
 
+def never_posts(db, post: dict[str, Any]) -> bool:
+    """rc103: whether this carousel did not go out and never will (main._hold_carousel, binding or final): booking it
+    again would only hold it again. One whose slides are back, or whose plan has a photo now, can be booked."""
+    detail = post.get("detail") or {}
+    if post["kind"] != "carousel" or post["status"] != "failed" or not (detail.get("binding") or detail.get("final")):
+        return False
+    if detail.get("binding"):
+        return True
+    from .carousel_lazy import no_real_photo, planned
+    master = (db.get_run(post["run_id"]) or {}).get("master_video_path")
+    folder = Path(master).parent if master else None
+    if folder is None or not folder.is_dir():
+        return True
+    slides = any((folder / "carousel").glob("carousel_slide_*.jpg"))
+    return not (slides or planned(folder) and not no_real_photo(folder))
+
+
 def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     """One episode's posts in plain words: booked, slot (with how far away), posted, its own links, what went
     wrong, and the actions on it; posting now and cancelling each ask first."""
@@ -990,7 +1006,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                     "not booked" if not followers else "cancelled with the failed slot" if all(
                         x["status"] == "cancelled" and (x.get("detail") or {}).get("reason") == "the Reel did not post"
                         for x in followers) else "not posted (see below)"))
-                if not rebook_too_late(db, run_id):
+                if any(never_posts(db, x) for x in followers) and not tiktok_follows(db, run_id):
+                    lines.append("  <i>It will not post: booking it again would end the same way.</i>")
+                elif not rebook_too_late(db, run_id):
                     buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
     from .short_upload import spare_lines
     spare = spare_lines(db, run_id)   # rc90: private copies nothing will make public; only you can delete them
@@ -1015,7 +1033,7 @@ def instagram_why(db: Any, slot: datetime, day: str = "") -> str:
     plain = slot.astimezone(post_schedule.tz()).date()
     if "facebook" in post_schedule.carousel_platforms(plain, post_schedule.feed_posts_on(db)):
         return f"Facebook has its one picture or text post {day if day == 'today' else 'on ' + day}"
-    return f"{day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS)"
+    return f"{day} is a day for Instagram only"
 
 
 def reach_line(post: dict[str, Any], slot: datetime | None = None, gallery: bool = False, *, db: Any) -> str:
@@ -1421,10 +1439,9 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
     reach = post_schedule.carousel_platforms(today, feed)
     if reach and "facebook" not in reach:
         left = any("facebook" in post_schedule.carousel_platforms(day, feed) for day in post_schedule.WEEKDAYS)
-        return (f"{today.strftime('%A')} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): "
-                + ("carousels go to Instagram only then. Retry the carousel on a Facebook carousel day." if left else
-                   "the setting leaves none. To retry the carousel on Facebook, name a carousel day in it and "
-                   "restart."))
+        return f"{today.strftime('%A')} is a day for Instagram only" + (
+            ". Retry the carousel on a day it also goes to Facebook." if left else
+            ", as every carousel day is now, so it cannot go to Facebook.")
     held = feed_post_on(db, at)
     return (f"{held}, and the Facebook Page takes one non-Reel feed post a day. Retry the carousel on another day."
             if held else None)
@@ -2273,9 +2290,9 @@ def _reel_cancel_words(db, run_id: str) -> str:
     tiktok = any(p["kind"] == "tiktok" for p in db.list_scheduled_posts(("pending", "waiting"), run_id=run_id))
     names = ["Reel", "carousel"] + (["TikTok"] if tiktok else [])
     said = (f"its {', '.join(names[:-1])} and {names[-1]} bookings are {'all ' if len(names) > 2 else ''}cancelled, "
-            "its topic goes back to the queue, and ")
-    if _postable(after, db):
-        return said + "for two days it can still be posted from Reviews → Post for real"
+            "its topic goes back to the queue (a new video of it may be made), and ")
+    if _postable(after, db):   # rc103: its page has it; Reviews lists it only while no review waits
+        return said + "you can still post it: its page on Posting has 🕐 Post at another time"
     return said + "it is not offered for posting afterwards: " + html.escape(
         (_promotion_problem(after, db) or "it is not a finished dry run").rstrip("."))
 
@@ -2287,7 +2304,7 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     if post is None:
         return "⏹ That booking is no longer pending.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
     if post["status"] == "posting":   # QF-69b: its upload has begun, so it can no longer be cancelled
-        return (NOT_CANCELLED_PHOTOS.format(name=post["kind"]),
+        return (NOT_CANCELLED_PHOTOS.format(name=POST_NAME.get(post["kind"], post["kind"])),
                 [[{"text": "← Posting", "callback_data": "cposts:"}]])
     label = html.escape(db.run_label(post["run_id"]))
     what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"
@@ -2351,7 +2368,11 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
     in the slot it will really take."""
     now = now or datetime.now(timezone.utc)
     week = max(0, min(int(week or 0), 3))
-    start = now.astimezone(post_schedule.tz()).date() + timedelta(days=7 * week)
+    from .local_time import local
+    # rc103: each post stands under your own day, as Home and Posting say it (one at 23:00 stood under the next day);
+    # what is free is reckoned by the audience's days, one more at each end
+    start = local(now).date() + timedelta(days=7 * week)
+    days = [start + timedelta(days=i) for i in range(-1, 8)]
     bookings = {}
     unreadable = []
     undated_kinds = set()
@@ -2377,7 +2398,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
             unreadable.append(f"  {KIND_ICON[kind]} {POST_NAME[kind]} · {label} · {words}")
             if active:
                 undated_kinds.add(kind)
-        elif start <= day < start + timedelta(days=7):
+        elif days[0] <= day <= days[-1]:
             bookings.setdefault(day, []).append((due, p))
     outlook = carousel_outlook(db, now)
     plan = {slot: pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7, outlook=outlook).items()}
@@ -2391,10 +2412,9 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
     from . import cadence
     two, carousel_slots, free = cadence.two(db), cadence.carousel_slots(db), 0
     mark = db.get_setting("carousel_posted_on")
-    for i in range(7):
-        day = start + timedelta(days=i)
+    yours: dict[Any, list[tuple[datetime, str]]] = {day: [] for day in days[1:-1]}
+    for day in days:
         reel_at = post_schedule.reel_time(day)
-        lines += ["", f"<b>{day.strftime('%a %d %b')}</b>"]
         dated = bookings.get(day, [])
         kinds = {p["kind"] for _, p in dated}
         rows = []   # (time, line): the day's slots in time order
@@ -2408,7 +2428,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
             elif "reel" in undated_kinds:
                 rows.append((at, f"  🎬 Reel {_clock(at)} · no readable booking"))
             else:
-                free += 1
+                free += local(at).date() in yours
                 rows.append((at, f"  🎬 Reel {_clock(at)} · <b>free</b>"))
         for when, booked in dated:
             kind = booked["kind"]
@@ -2431,7 +2451,11 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
                 rows.append((car, f"  🖼 Carousel {_clock(car)} · " + ("<i>passed</i>" if car < now
                                                                     else availability + _reach(db, slot=car))))
         rows += _other_free_slots(db, day, reel_at, kinds, now)
-        lines += [line for _, line in sorted(rows, key=lambda r: r[0])]
+        for at, line in rows:
+            if local(at).date() in yours:
+                yours[local(at).date()].append((at, line))
+    for day, rows in yours.items():
+        lines += ["", f"<b>{day.strftime('%a %d %b')}</b>", *(line for _, line in sorted(rows, key=lambda r: r[0]))]
     summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel time{'' if free == 1 else 's'}"
     lines[2:2] = [summary] + ([load_line(outlook)] if load_line(outlook) else [])
     nav = []

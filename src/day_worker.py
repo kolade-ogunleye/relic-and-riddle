@@ -88,7 +88,8 @@ def held(db: Any, now: datetime | None = None) -> str:
     if day.get("over"):
         return day["over"]
     if until := ap.rate_limit_hold():
-        return f"Wikimedia asked for a pause until {until:%H:%M} UTC"
+        from .local_time import until_words
+        return f"Wikimedia asked for a pause until {until_words(until)}"
     if ap.documentary_space_short():
         return "the disk is nearly full"
     if day["usd"] >= config.DAY_WORKER_USD:

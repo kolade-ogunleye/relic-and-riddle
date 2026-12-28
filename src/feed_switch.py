@@ -119,11 +119,10 @@ def no_day(db: Any, kind: str) -> str:
     if free_days(db, kind):
         return ""
     if kind == TEXT and wanted_days(db, kind) and not taken_words(db, kind):
-        return "Its time or its formats in the settings cannot be read (FB_TEXT_POST_TIME, FB_TEXT_POST_DAYS)."
+        return "Its time or its formats in the settings cannot be read."
     why = taken_words(db, kind) or "The settings name no day for it."
     if "carousel" in why:
-        why += ("\nFACEBOOK_CAROUSEL_DAYS says on which days carousels go to Facebook; the other carousel days go to "
-                "Instagram only and are free for this.")
+        why += "\nIt needs a day on which the carousel goes to Instagram only. Ask for one to be set."
     return why
 
 

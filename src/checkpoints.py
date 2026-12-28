@@ -77,7 +77,7 @@ class Checkpoints:
 
 def topic_inputs(topic):
     """Queue counters and statuses are operational state, not research inputs."""
-    operational = {"status", "times_published", "last_published_at", "last_run_id", "updated_at", "priority"}
+    operational = {"status", "times_published", "last_published_at", "last_run_id", "updated_at", "priority", "resting"}
     return {key: value for key, value in topic.items() if key not in operational}
 
 

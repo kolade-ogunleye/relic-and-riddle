@@ -102,7 +102,7 @@ WAITS = {
     PICTURES: "for pictures",
     FACTS: "for facts",
     DAY: "for their day",
-    TONIGHT: "for tonight's look",
+    TONIGHT: "for the bot's look",   # a few topics a night (night), so none is promised tonight
     LOOK: "for your look",
     PAGE_: "for a Wikipedia page",
 }
@@ -213,7 +213,7 @@ def short_state(
     if state.kind == topic_intake.UNREADABLE:
         return "pictures unreadable"
     if state.kind == topic_intake.APPROVE:
-        return "tonight's look" if waiting == TONIGHT else "pictures to look at"
+        return "the bot looks at them" if waiting == TONIGHT else "pictures to look at"
     return f"pictures {state.have} of {state.need}" if state.have else "no pictures yet"
 
 
@@ -224,11 +224,14 @@ def _order(db, queued: list[dict[str, Any]], states, holds: dict[str, str]) -> l
         rank = {t["id"]: n for n, t in enumerate(topic_intake.in_order(db.ranked_topics(), states or {}))}
     except Exception:  # noqa: BLE001 - every topic is held, or the order cannot be read: as they were added
         rank = {}
+    from . import autopilot, recovery
+
+    resting = recovery.resting(db) if autopilot.active(db) else set()
 
     def key(t):
         state = states[t["id"]] if states else None
         can, held = state is None or state.pictures_ready, t["id"] in holds
-        moved, ready = (t.get("priority") or 0) > 0, state is None or state.ready
+        moved, ready = (t.get("priority") or 0) > 0 and t["id"] not in resting, state is None or state.ready
         # as the run takes them: what you moved to the front, once it can be started; the ready ones; those on hold
         place = 0 if moved and can and not held else 1 if ready and not held else 2 if ready else 3 if moved else 4
         return place, rank.get(t["id"], len(rank))
@@ -305,6 +308,9 @@ def page(
     ]
     buttons += [numbers[k : k + 4] for k in range(0, len(numbers), 4)]
     buttons += pager("qpage:", number, pages)
+    if len(shown) > 80:   # a message holds about 100 buttons
+        lines += ["", "Buttons for the first 80; the others have theirs on the Queue pages."]
+        buttons.append([{"text": "📋 Queue pages", "callback_data": "qpage:0"}])
     if look := look_button(queued, waiting) if not number else None:
         buttons.append([look])
     if not busy:
@@ -394,6 +400,8 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
         lines.append(day)
     make = {"text": f"{verb(states, t)} it now", "callback_data": f"v2.make:{token}", "style": "primary"}
     rows = [[pictures]]  # Make comes last: a second tap on this topic's number never lands on it
+    if hold and (way := _hold_ends(db, t["id"], hold)):
+        rows.append([way])
     if not (t.get("priority") or 0) > 0:
         rows.append([{"text": "⬆️ Move to the front", "callback_data": f"v2.front:{token}"}])
     rows.append([{"text": "🗑 Take it out", "callback_data": f"v2.out:{token}"}])
@@ -404,6 +412,51 @@ def topic_page(db, assets_dir, ref: str, busy: str | None, said: str = "") -> tu
     return "\n".join(lines), rows + [BACK]
 
 
+def _hold_ends(db, topic_id: str, hold: str) -> dict[str, str] | None:
+    """The button that ends a topic's hold, when a tap of yours can: its review, or its stopped run (rc103: the page
+    named the place and had no way there)."""
+    from . import notifications
+    from .db import HOLD_OUTAGE, HOLD_REVIEW, HOLD_TIMEOUT, HOLD_WORDS
+
+    def of(runs) -> str | None:
+        return next((r for r in runs if (db.get_run(r) or {}).get("topic_id") == topic_id), None)
+
+    if hold == HOLD_WORDS[HOLD_TIMEOUT] and (run := of(r["run_id"] for r in db.older_reviews())):
+        return {"text": "🎬 Open again", "callback_data": f"v2.again:{db.run_key(run)}"}
+    if hold == HOLD_WORDS[HOLD_REVIEW] and (run := of(r[0] for r in db.waiting_reviews())):
+        return {"text": "🎬 Open the review", "callback_data": f"rvshow:{db.run_key(run)}"}
+    if hold == HOLD_WORDS[HOLD_OUTAGE] and (run := db.outage_hold(topic_id)):
+        return notifications.try_again_action(db, run, late=True)   # only a run whose work is kept holds its topic
+    return None
+
+
+def _moved(db, topic: dict[str, Any], called: str, assets_dir) -> str:
+    """What Move to the front did: "The next video" only of the one that is."""
+    from .control import next_made, search_steps
+
+    moved = f"⬆️ Moved to the front: {called}"
+    if hold := db.topic_holds().get(topic["id"]):
+        why = hold.removeprefix("Held: ").rstrip(".")
+        return f"{moved}\n⏸ On hold: {html.escape(why)}. It is made after that."
+    found, _ = next_made(db, assets_dir)
+    if found and found["id"] == topic["id"]:
+        return f"⬆️ The next video: {called}"
+    state = topic_intake.state(topic, assets_dir)
+    if state.kind == topic_intake.DATED:
+        return f"{moved}\n🗓 {html.escape(state.why)}: it is not made before."
+    if state.kind == topic_intake.MISSED:
+        return (f"{moved}\n🟡 It is still not made by itself: open it to make it now, or send a picture of what it "
+                "asks about.")
+    if state.pictures_ready:
+        return moved
+    waiting = waits(db, [topic], {topic["id"]: state}, {}, assets_dir).get(topic["id"])
+    if waiting in YOURS or search_steps([topic], assets_dir)[topic["id"]][0] == topic_intake.YOU:
+        return f"{moved}\n🟡 {_what_helps(db, topic, state, assets_dir)}"
+    said = html.escape(short_state(topic["id"], state, "", None))
+    return (f"{moved}\n⏳ It waits ({said}), so the next run looks for its pictures first and makes another topic if "
+            "it finds too few.")
+
+
 def _what_helps(db, topic: dict[str, Any], state: topic_intake.Intake, assets_dir) -> str:
     """What brings a waiting topic on: nothing of yours, or what it asks of you."""
     from .control import search_steps
@@ -412,7 +465,7 @@ def _what_helps(db, topic: dict[str, Any], state: topic_intake.Intake, assets_di
     if waiting == LOOK:
         return "Look through its pictures and approve them."
     if waiting == TONIGHT:
-        return "Tonight the bot looks through them by itself."
+        return "The bot looks through them by itself, a few topics a night."
     if waiting == PAGE_:
         return "Name its Wikipedia page on its pictures' page; then its pictures are looked for."
     if waiting == PICTURES and search_steps([topic], assets_dir)[topic["id"]][0] == topic_intake.YOU:
@@ -444,17 +497,10 @@ def act(db, assets_dir, verb: str, ref: str, busy: str | None) -> tuple[str, lis
             return topic_page(
                 db, assets_dir, ref, busy, "It could not be moved: it left the queue. Nothing was changed."
             )
-        state = topic_intake.state(t, assets_dir)
-        if state.pictures_ready:
-            return page(db, assets_dir, busy, said=f"⬆️ The next video: {called}")
-        waits = html.escape(short_state(t["id"], state, "", None))
-        return page(
-            db,
-            assets_dir,
-            busy,
-            said=f"⬆️ Moved to the front: {called}\n⏳ It waits ({waits}), so the next run "
-            "looks for its pictures first and makes another topic if it finds too few.",
-        )
+        from . import recovery
+
+        recovery.wanted_now(db, t["id"])
+        return page(db, assets_dir, busy, said=_moved(db, db.get_topic_by_id(t["id"]) or t, called, assets_dir))
     if verb == "v2.out":
         first = (t.get("priority") or 0) > 0
         if not db.archive_topics([t["id"]], f"Take out {t['title']}"):

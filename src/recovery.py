@@ -362,6 +362,16 @@ def give_up(db: Any, topic_id: str) -> None:
         _keep(db, topic_id, {**row, "state": OVER})
 
 
+def wanted_now(db: Any, topic_id: str) -> None:
+    """You moved this topic to the front after its run stopped: it no longer waits for its next try. What its failures
+    were stays counted; a run that goes on in place, or your new version, keeps its own time."""
+    row = record(db, topic_id)
+    if not row or row.get("state") not in (AGAIN, BACK) or not row.get("due"):
+        return
+    if not (row.get("resume") or row.get("version") or db.outage_hold(topic_id) == row.get("run")):
+        _keep(db, topic_id, {**row, "state": BACK, "due": ""})
+
+
 def leave(db: Any, topic_id: str) -> bool:
     """You leave this one: the bot does not try it again, also when it had put it back; Queue has it under Set aside."""
     row = record(db, topic_id)
@@ -398,6 +408,8 @@ def words(db: Any, topic_id: str, row: dict[str, Any] | None = None) -> str:
         when = show(due.timestamp(), "%a %d %b" if row["cause"] in (SCRIPT, CRASH, FACTS) else "%a %d %b %H:%M %Z")
         return f"The bot tries it again by itself, from {when} on."
     if state == BACK:
-        return ("It is back in the queue and waits for more pictures." if row["cause"] == PICTURES
-                else "It is back in the queue.")
+        if row["cause"] != PICTURES:
+            return "It is back in the queue."
+        return ("It is back in the queue; its pictures are ready." if _ready(topic_id)
+                else "It is back in the queue and waits for more pictures.")
     return ""

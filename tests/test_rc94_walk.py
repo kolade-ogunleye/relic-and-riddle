@@ -57,12 +57,12 @@ def test_home_queue_and_pictures_say_the_same_of_what_waits(db, desk):
 def test_a_night_that_looks_by_itself_leaves_nothing_of_it_to_you(db, desk, monkeypatch):
     daily(db)
     home, rows = desk.home()
-    assert "3 for tonight's look, 1 for a Wikipedia page" in home and "your look" not in home
+    assert "3 for the bot's look, 1 for a Wikipedia page" in home and "your look" not in home
     ref = topic_ref(db.list_all_topics()[4]["id"])
     assert f"v2.pics:{ref}" in codes(rows) and "📖 Page for Place 5" in [b["text"] for b in flat(rows)]
     text = desk("cimages")[0]
-    assert text.index("For you") < text.index("The bot looks tonight") < text.index("Too few pictures yet")
-    assert "1 waits for you" in text and "tonight's look" in desk("qrefresh")[0]
+    assert text.index("For you") < text.index("For the bot's look") < text.index("Too few pictures yet")
+    assert "1 waits for you" in text and "for the bot's look" in desk("qrefresh")[0]
     # a set you decided on is yours, night or not
     monkeypatch.setattr(
         control, "search_steps", lambda topics, a=None: {t["id"]: (topic_intake.YOU, None) for t in topics}

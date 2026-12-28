@@ -168,7 +168,7 @@ def test_status_includes_voice_quota(db):
 
 def test_update_command_requires_daemon_and_delegates(db):
     h = make_command_handler(db, lambda: None, lambda: "")
-    assert "only be applied while the daemon" in h("upd", "apply")
+    assert "only be applied while the bot" in h("upd", "apply")
     h2 = make_command_handler(db, lambda: None, lambda: "", apply_updates=lambda: "applying")
     assert h2("upd", "apply") == "applying"
 

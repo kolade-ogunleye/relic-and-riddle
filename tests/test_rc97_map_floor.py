@@ -36,7 +36,7 @@ def _no_grade(monkeypatch):
 @pytest.mark.parametrize("seconds", (0.8, 2.0, 4.733, 6.0, 9.0))
 @pytest.mark.parametrize("pin_y", (450.0, 614.2, 900.0, 1080.0))
 def test_a_name_set_as_low_as_it_may_be_ends_on_the_floor_or_over_it(seconds, pin_y):
-    end = map_card.camera(seconds)
+    end = map_card.camera(seconds, beat_cues.map_clock(seconds))
     low = map_card.under_names((480.5, pin_y), end, 0.0, 1080, 1920)[1]
     assert pin_y <= low <= FLOOR                                                # and at rest it is over it too
     name = plan_text(Image.new("RGB", (1080, 1920)), (800, 1000), "RED SEA", get_font("Montserrat", 24, weight=600),
@@ -52,8 +52,8 @@ def _egypt(monkeypatch, tmp_path, seconds):
 
     def chosen(name, line, lat_, lon_, home, *a):
         title = map_card.title_at(*map_card.plate_words(name, line, 1080, 1920)[-1], pin[0], 347, "ms")
-        place = map_card.Place(map_card.View("plate, over", title, pin), map_card.OPEN_WIDER, "plate", 17.1906, 0.0)
-        return place, map_card.Ground(lat, lon, 17.1906, home, 1080, 1920, [pin], map_card.OPEN_WIDER), lat, lon
+        place = map_card.Place(map_card.View("plate, over", title, pin), "plate", 17.1906, 0.0)
+        return place, map_card.Ground(lat, lon, 17.1906, home, 1080, 1920, [pin]), lat, lon
     monkeypatch.setattr(map_card, "chosen", chosen)
     out = tmp_path / f"{seconds}" / "graphic_map.mp4"
     with graphics.resting_only(), graphics.poster_only(), beat_cues.drawing(beat_cues.Plan(beat_cues.Beat(seconds))):
@@ -68,7 +68,7 @@ def test_the_seas_name_stays_over_the_captions_to_the_last_frame(monkeypatch, tm
     with monkeypatch.context() as rc96:
         rc96.setattr(map_card, "under_names", lambda pin, end, air, w, h: (
             0.0, float(safe_zones.caption_band_top(w, h)), float(w), float(h)))
-        found, names = _egypt(rc96, tmp_path / "rc96", 6.0)
+        found, names = _egypt(rc96, tmp_path / "rc96", 6.6)         # (6.0 s before the longer flight in of rc100)
         assert [f.name for f in found] == ["RED SEA"] and "Red Sea" in names    # as the run's designed drawing was
     found, names = _egypt(monkeypatch, tmp_path / "now", 4.733)                 # the beat's own length: as it was
     assert found == [] and "Red Sea" in names

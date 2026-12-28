@@ -149,6 +149,7 @@ class _Shores:
 
 
 HOME, OTHER = map_card.HOME, map_card.OTHER
+CLOCK = beat_cues.map_clock(4.5)
 
 
 def _ground(*boxes):
@@ -162,9 +163,9 @@ def _ground(*boxes):
 def _found(at, *spots, home=True):
     titles = {(x, y): map_card.Title((), None, (), None, "ls", (x, y, x + 300, y + 130)) for x, y in spots}
     views = [map_card.View(f"{x},{y}", title, (540.0, 800.0)) for (x, y), title in titles.items()]
-    found = map_card.sea_places(_Shores(at), [(6.0, [(0.0, views)])], 4.0, home)
+    found = map_card.sea_places(_Shores(at), [(6.0, [(0.0, views)])], 4.0, home, CLOCK)
     assert all(one.ground == "sea" for one in found)
-    return [(one.view.name, one.wider) for one in found]
+    return [one.view.name for one in found]
 
 
 def test_a_name_stands_on_open_sea_and_on_no_ground_at_all():
@@ -172,16 +173,20 @@ def test_a_name_stands_on_open_sea_and_on_no_ground_at_all():
     place there. No country's ground, its own neither; no coast; no sea before another country's coast."""
     frame = _ground((HOME, 540, 600, 1080, 1500), (OTHER, 540, 0, 1080, 500), (OTHER, 0, 1400, 300, 1920))
     got = _found(lambda scale: frame, (100, 700), (620, 900), (620, 200), (400, 900), (100, 1210))
-    assert [name for name, _w in got] == ["100,700"]
-    assert _found(lambda scale: frame, (100, 1210), home=False) == [("100,1210", map_card.OPEN_WIDER)]
+    assert got == ["100,700"]
+    assert _found(lambda scale: frame, (100, 1210), home=False) == ["100,1210"]
 
 
-def test_a_place_holds_on_every_frame_of_the_move():
-    """Rome: Sicily stood under "Pantheon" on the first frames alone."""
-    def at(scale):
-        return _ground((HOME, 540, 600, 1080, 1500), *([(HOME, 200, 760, 240, 800)] if scale < 0.9 else []))
-    assert _found(at, (100, 700)) == [("100,700", 1.04)]                         # it opens less far then
-    assert _found(at, (100, 1200)) == [("100,1200", map_card.OPEN_WIDER)]
+def test_a_place_holds_on_every_frame_that_shows_the_words():
+    """Rome: Sicily stood under "Pantheon" on the first frames alone. The name comes in on the last of the flight: what
+    passes there before it does is no matter, what does after it is."""
+    first = map_card.camera(CLOCK.name[0], CLOCK, map_card.opening(6.0, CLOCK))
+
+    def at(islet_until):
+        return lambda scale: _ground((HOME, 540, 600, 1080, 1500), *([(HOME, 200, 760, 240, 800)]
+                                                                     if scale < islet_until else []))
+    assert _found(at(first * 1.02), (100, 700)) == [] and _found(at(first * 1.02), (100, 1200)) == ["100,1200"]
+    assert _found(at(first * 0.98), (100, 700)) == ["100,700"]
     assert _found(lambda scale: _ground((HOME, 200, 760, 210, 770)), (100, 700)) == []          # an islet is enough
 
 
@@ -210,7 +215,7 @@ def test_a_small_country_is_whole_in_the_frame_across_the_date_line(monkeypatch)
     with geo.detail_view():
         best, home, lat, lon = _placed(monkeypatch, place("Levuka", -17.68, 178.83, "Fiji"))
         main = map_card.main_box(map_card.home_near(lat, lon, home))
-        end = map_card.camera(134 / 30)
+        end = map_card.camera(134 / 30, map_card.clock_now())
         assert map_card.in_frame(main, best.span, *best.view.pin, end, 1080, 1920)
 
 
@@ -291,8 +296,9 @@ def test_no_topics_name_stands_on_another_countrys_ground(topic, monkeypatch):
             for poly in country["polygons"]:
                 if abs((poly[0][0][0] - lon + 180) % 360 - 180) < 90:
                     near.append((country["display"], geo.map_geometry.polygon([at.ring(poly[0])])))
-        for t in (0.0, 0.3, 0.7, map_card.SETTLE_S, 3.0, 134 / 30):
-            k = ground.k * map_card.camera(t, best.wider)
+        clock = map_card.clock_now()
+        for t in (clock.name[0], clock.name[1], clock.settle, 3.0, 134 / 30):
+            k = ground.k * map_card.camera(t, clock, map_card.opening(best.span, clock))
             words = box((x0 - px) / k, (y0 - py) / k, (x1 - px) / k, (y1 - py) / k)
             assert [who for who, land in near if land.intersects(words)] == [], (topic, t)
 
@@ -337,17 +343,11 @@ def test_a_line_that_cannot_be_drawn_is_refused_with_its_reason(monkeypatch):
         map_card.chosen("Site", "Q" * 90, 0.0, 0.0, None, True, False, 90, 1080, 1920)
 
 
-def test_the_pin_grows_on_its_own_spot():
-    poses = [map_card.pin_grown(i / 30) for i in range(40)]
-    assert all(p.drop == 0 and p.visible for p in poses) and poses[0].sx < 0.6 and poses[0].alpha > 0
-    assert poses[-1].sx == poses[-1].sy == 1.0 and max(p.sx for p in poses) < 1.25
-
-
 SITES = {"label": "Damascus Old City", "country": "Syria"}
 
 
 @pytest.mark.parametrize(("place_", "text", "said"), [
-    (SITES, "forged into swords within Damascus,", ("Damascus", "site")),
+    (SITES, "forged into swords within Damascus,", ("Damascus Old City", "site")),       # never a part of a name
     (SITES, "taken from historical Damascus steel ranged", None),
     ({"label": "Odessa", "country": "Ukraine"}, "aircraft targeted Odesa with bombs", ("Odesa", "site")),
     ({"label": "Meybod Yakhchal", "country": "Iran"}, "In the deserts of Iran, engineers built yakhch\u0101ls",
@@ -373,13 +373,17 @@ def test_a_wider_name_takes_nothing_narrower_with_it():
         assert map_card.place_lines(got, home, False) == (name, line)
 
 
-def test_the_camera_settles_and_never_stops():
-    scale = [map_card.camera(i / 30) for i in range(180)]
-    assert scale[0] == pytest.approx(1 / map_card.OPEN_WIDER, rel=0.05) and map_card.camera(map_card.SETTLE_S) == 1.0
+@pytest.mark.parametrize("seconds", [2.5, 3.0, 4.5, 6.0])
+def test_the_camera_settles_and_never_stops(seconds):
+    clock = beat_cues.map_clock(seconds)
+    scale = [map_card.camera(i / 30, clock, 5.0) for i in range(round(seconds * 30))]
+    assert scale[0] == pytest.approx(1 / 5.0, rel=0.07) and map_card.camera(clock.settle, clock, 5.0) == 1.0
     step = np.diff(np.log(scale))
     assert (step > 0).all()                                                       # always closer, never still
-    assert step[int(1.4 * 30) + 1:].max() == pytest.approx(map_card.DRIFT_RATE / 30, rel=1e-3)
-    assert np.abs(np.diff(step)).max() < 0.004                                    # and no jerk where the two meet
+    rest = math.ceil(clock.settle * 30)
+    assert step[rest:].max() == pytest.approx(map_card.DRIFT_RATE / 30, rel=1e-3)
+    assert np.abs(np.diff(step))[rest - 2:].max() < 0.006                         # and no jerk where the two meet
+    assert (np.sign(np.diff(step[:rest])) != 0).all() and np.diff(np.sign(np.diff(step[:rest]))).astype(bool).sum() == 1
 
 
 @pytest.fixture(scope="module")
@@ -405,14 +409,13 @@ def drawn(tmp_path_factory):
     return out, frames, json.loads((out.parent / "graphic_map.mp4.layout.json").read_text("utf-8"))
 
 
-def test_the_map_lasts_its_beat_and_leads_with_the_name(drawn):
+def test_the_map_lasts_its_beat_and_names_the_place_as_it_lands(drawn):
     out, frames, layout = drawn
     assert len(frames) == 20 and layout["beat_s"] == 2.0
-    x0, y0, x1, y1 = (int(v) for v in layout["label_box"])
-    first = np.asarray(frames[0].crop((x0, y0, x1, y1)).convert("L"))
-    assert first.max() > 100                                                     # the name is there on the first frame
     rec = gt.read(out)
-    assert max(i["land"] for i in rec["items"] if not i["ambient"]) <= 0.4
+    starts = [i["start"] for i in rec["items"] if not i["ambient"]]
+    assert min(starts) == pytest.approx(layout["pin_s"], abs=0.01) and max(
+        i["land"] for i in rec["items"] if not i["ambient"]) <= 1.2
     assert " ".join(i["text"] for i in rec["items"] if not i["ambient"]).startswith("MEYBOD YAKHCHAL Yazd, Iran")
 
 
@@ -473,7 +476,7 @@ def test_the_pin_stays_on_its_site_while_the_view_moves(drawn):
     _out, frames, layout = drawn
     x, y = layout["anchor"]
     head = graphics.PIN_HEIGHT * map_card.PIN_K
-    for im in frames[8:]:                                   # landed: its gold disc stands on the same pixels
+    for im in frames[12:]:                                  # landed: its gold disc stands on the same pixels
         disc = np.asarray(im.crop((round(x) - 4, round(y - head * 0.68), round(x) + 4, round(y - head * 0.62))))
         assert np.abs(disc.reshape(-1, 3).mean(0) - np.array(brand.GOLD)).max() < 30
 

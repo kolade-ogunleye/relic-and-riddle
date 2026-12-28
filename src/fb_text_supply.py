@@ -148,10 +148,12 @@ def beside_sensitive(day: date, made: list[Told]) -> bool:
 
 def kept_off(db: Any, episode: Episode, slot: datetime, made: list[Told]) -> bool:
     """Whether this episode's topic may not be told at `slot`: it is on hold, or sensitive and too close to another."""
-    if db.topic_problem(episode.topic_id, slot, run_id=episode.run["run_id"]):
+    topic = db.get_topic_by_id(episode.topic_id) or {}
+    if topic.get("hold"):
         return True
-    return bool((db.get_topic_by_id(episode.topic_id) or {}).get("sensitivity")) and beside_sensitive(
-        slot.astimezone(post_schedule.tz()).date(), made)
+    return bool(topic.get("sensitivity")) and bool(
+        beside_sensitive(slot.astimezone(post_schedule.tz()).date(), made)
+        or spaced(db, slot, episode.topic_id, episode.run["run_id"]))
 
 
 def choose(db: Any, slot: datetime, fmt: ft.Format, made: list[Told] | None = None
@@ -211,11 +213,29 @@ def date_for(db: Any, day: date, slot: datetime, made: list[Told], fit: str = ""
     return None
 
 
-def spaced(db: Any, slot: datetime) -> str:
-    """Why a sensitive date may not go out at `slot`: another sensitive topic is too close (topic_policy)."""
-    from .topic_policy import spacing_problem
+def spaced(db: Any, slot: datetime, topic_id: str = history_dates.TOPIC, run_id: str = "", now: datetime | None = None
+           ) -> str:
+    """Why a sensitive text post or photo card may not go out at `slot`: another sensitive topic is too close
+    (topic_policy.spacing_problem), an approval has promised one's Reel a day too close, a waiting carousel of one is
+    planned there, or nobody knows yet whether one went out. The daily post always gives way."""
+    from . import config
+    from .publishable import promised
+    from .topic_policy import TOO_CLOSE, UNCONFIRMED, spacing_problem
     with db._conn() as conn:
-        return spacing_problem(conn, history_dates.TOPIC, slot, sensitive=True)
+        if why := spacing_problem(conn, topic_id, slot, run_id=run_id, sensitive=True, daily=True):
+            return why
+    day = slot.astimezone(post_schedule.tz()).date()
+
+    def matters(other: str) -> bool:
+        topic = (db.get_run(other) or {}).get("topic_id")
+        return bool(topic and topic != topic_id and (db.get_topic_by_id(topic) or {}).get("sensitivity"))
+    if any(matters(p["run_id"]) for p in db.list_scheduled_posts(("unknown", "posting")) if p["kind"] in (
+            "reel", "carousel")):
+        return UNCONFIRMED
+    ahead = [(p["run_id"], post_schedule._parse(p["due_at"])) for p in promised(db)] + ft.carousels_ahead(db, now)
+    near = [run for run, at in ahead if at and abs((at.astimezone(post_schedule.tz()).date() - day).days)
+            <= config.SENSITIVE_TOPIC_GAP_DAYS]
+    return TOO_CLOSE if any(matters(run) for run in near) else ""
 
 
 def date_selection(entry: dict[str, Any]) -> tuple[ft.Selection, dict[str, Any], dict[str, Any]]:
@@ -257,7 +277,7 @@ def week_dates(db: Any, days: list[date], made: list[Told], most: int = DATES_A_
         has = _in_week(made, "F5", monday)
         found = []
         for day in (d for d in days if _week(d) == monday):
-            slot = ft.slot_at(day)
+            slot = ft.slot_at(day, db)
             for fit in history_dates.FITS:
                 entry = date_for(db, day, slot, made, fit) if slot else None
                 if entry:
@@ -308,21 +328,21 @@ def plan(db: Any, days: list[date], made: list[Told]) -> list[tuple[datetime, Of
     dates = week_dates(db, free, made)
     planned = _assign(db, names, dates, made)
     details = [d for d, o in planned.items() if o and o[0].format.code == FALLBACK]
-    then = [*made, *(virtual(o, _slot(d)) for d, o in planned.items() if o)]
+    then = [*made, *(virtual(o, _slot(db, d)) for d, o in planned.items() if o)]
     crowded = [d for d in details if _in_week(then, FALLBACK, d) > DETAILS_A_WEEK]
     if crowded:
-        told_now = [*made, *(virtual((*date_selection(e), ""), _slot(d)) for d, e in dates.items())]
+        told_now = [*made, *(virtual((*date_selection(e), ""), _slot(db, d)) for d, e in dates.items())]
         if second := week_dates(db, crowded, told_now, DATES_A_WEEK + 1):
             dates = {**dates, **second}
             planned = _assign(db, names, dates, made)
-    return [(_slot(d), planned[d]) for d in sorted(planned)]
+    return [(_slot(db, d), planned[d]) for d in sorted(planned)]
 
 
 EVERY_DAY = 5   # weekdays with a text post
 
 
-def _slot(day: date) -> datetime:
-    at = ft.slot_at(day)
+def _slot(db: Any, day: date) -> datetime:
+    at = ft.slot_at(day, db)
     assert at is not None   # `days` are days with a slot (fb_text_post.open_days)
     return at
 
@@ -333,7 +353,7 @@ def _assign(db: Any, names: dict[date, str], dates: dict[date, dict[str, Any]], 
     out: dict[date, Offer | None] = {}
     so_far = list(made)
     for day in sorted(codes, key=lambda d: (d not in dates, SCARCE.index(codes[d]), d)):
-        out[day] = found = offer(db, _slot(day), codes[day], so_far, dates.get(day))
+        out[day] = found = offer(db, _slot(db, day), codes[day], so_far, dates.get(day))
         if found:
-            so_far.append(virtual(found, _slot(day)))
+            so_far.append(virtual(found, _slot(db, day)))
     return out

@@ -7152,8 +7152,7 @@ class PipelineCoordinator:
                         section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                         buttons=open_post)
             return "expired"
-        taken = fb_text_post.feed_day_taken(self.db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"],
-                                            at=due) or fb_text_post.spacing_problem(self.db, post, due)
+        taken = fb_text_post.slot_problem(self.db, post, due, now)
         if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):

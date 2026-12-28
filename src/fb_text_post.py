@@ -43,7 +43,7 @@ import secrets
 import threading
 import time as _clock
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -62,6 +62,7 @@ GALLERY = "fb_gallery"                       # an Instagram carousel's own Faceb
 LIVE = ("pending", "posting", "published", "unknown")
 GRID_DAYS = ("tue", "wed", "thu")            # a carousel's photo grid may share the Page's day with a text post
 GRID_APART = timedelta(hours=4)
+EARLIEST, LATEST = time(7), time(21)         # no text post outside these hours of the audience's day
 TRIES = 3                                    # a day's drafts, of different topics, before it stays empty
 EDIT_OPEN_KEY = "fb_text_edit_open"          # {"post", "rev", "at"}: the post whose new text the next message is
 EDIT_OPEN_SECONDS = 600
@@ -156,13 +157,33 @@ def _time() -> tuple[int, int] | None:
 def slot_on(day: date, db: Any = None) -> datetime | None:
     if post_schedule.WEEKDAYS[day.weekday()] not in slot_days(db):
         return None
-    return slot_at(day)
+    return slot_at(day, db)
 
 
-def slot_at(day: date) -> datetime | None:
-    """The text post's time on `day`, whatever its weekday (a date takes any day's place)."""
+def slot_at(day: date, db: Any = None) -> datetime | None:
+    """The text post's time on `day`, whatever its weekday (a date takes any day's place): the setting's, or on a day
+    whose photo grid goes to Facebook less than GRID_APART from that, the time GRID_APART before the grid (12:00:
+    08:00), or after it when that would be before EARLIEST. The grid keeps its slot."""
     at = _time()
-    return datetime(day.year, day.month, day.day, *at, tzinfo=post_schedule.tz()) if at else None
+    if not at:
+        return None
+    usual = datetime(day.year, day.month, day.day, *at, tzinfo=post_schedule.tz())
+    grid = _grid_at(day, db)
+    if grid is None or abs(grid - usual) >= GRID_APART:
+        return usual
+    before, after = grid - GRID_APART, grid + GRID_APART
+    if before.date() == day and before.time() >= EARLIEST:
+        return before
+    return after if after.date() == day and after.time() <= LATEST else usual
+
+
+def _grid_at(day: date, db: Any) -> datetime | None:
+    """The slot of the carousel that goes to Facebook on `day`, on a day it may share with a text post."""
+    name = post_schedule.WEEKDAYS[day.weekday()]
+    if name not in GRID_DAYS or "facebook" not in post_schedule.carousel_platforms(name, True):
+        return None
+    from .cadence import carousel_slots
+    return next(iter(carousel_slots(db)(day)), None) if db is not None else post_schedule.carousel_time(day)
 
 
 def format_for(slot: datetime, db: Any = None) -> Format:
@@ -207,9 +228,10 @@ def _in_feed(p: dict[str, Any]) -> bool:
 
 
 def feed_day_taken(db: Any, day: date, exclude_id: int | Iterable[int] | None = None, at: datetime | None = None,
-                   grid: bool = False) -> str | None:
+                   grid: bool = False, now: datetime | None = None) -> str | None:
     """Why no text post or photo card (`grid`: no photo grid) may go to Facebook on `day` at `at`, or None: another of
-    its kind is booked or posted then, or one of the other kind that may not share the day (shares_the_day)."""
+    its kind is booked or posted then, or one of the other kind that may not share the day (shares_the_day). A text post
+    or photo card gives way to a waiting carousel the plan sends to Facebook then; never the other way round."""
     from .posting_view import carousel_reach
     own = {exclude_id} if isinstance(exclude_id, int) else set(exclude_id or ())
     for p in db.list_scheduled_posts(LIVE):
@@ -232,13 +254,28 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | Iterable[int] | None = 
         if "facebook" in platforms and _day(r["created_at"]) == day and (grid or not shares_the_day(
                 day, at, post_schedule._parse(r["created_at"]))):
             return f"{db.run_label(r['run_id'])} had a carousel posted that day"
+    if not grid:
+        for run_id, slot in carousels_ahead(db, now):
+            if slot.astimezone(post_schedule.tz()).date() == day and "facebook" in post_schedule.carousel_platforms(
+                    slot, post_schedule.feed_posts_on(db)) and not shares_the_day(
+                    day, at, slot):
+                return f"{db.run_label(run_id)} has its carousel's slot that day"
     return None
 
 
+def carousels_ahead(db: Any, now: datetime | None = None) -> list[tuple[str, datetime]]:
+    """(the run, its slot) of each waiting carousel, where the plan puts it when no text post or photo card counts."""
+    from .posting_view import carousel_outlook
+    runs = {p["id"]: p["run_id"] for p in db.list_scheduled_posts(("waiting",))}
+    return [(runs[pid], slot) for pid, slot in carousel_outlook(db, now, feed_rule=False)["plan"].items()
+            if pid in runs] if runs else []
+
+
 def feed_moments(db: Any) -> list[tuple[datetime, dict[str, Any]]]:
-    """(when, the post) of each booked or posted text post and photo card, and of each gallery that went out."""
-    return [(at, p) for p in db.list_scheduled_posts(LIVE)
-            if _in_feed(p) and (at := post_schedule._parse(p.get("due_at")))]
+    """(when, the post) of each text post, photo card and gallery that went out: what a photo grid keeps off. One that
+    only waits for its slot gives way to the grid (feed_day_taken) and moves none."""
+    return [(at, p) for p in db.list_scheduled_posts(LIVE) if p["status"] != "pending" and _in_feed(p)
+            and (at := post_schedule._parse(p.get("due_at")))]
 
 
 def grid_kept_off(slot: datetime, moments: Iterable[tuple[datetime, dict[str, Any]]]) -> dict[str, Any] | None:
@@ -255,7 +292,7 @@ def feed_post_on(db: Any, at: datetime) -> str | None:
     if held is None:
         return None
     noun = "gallery" if held["kind"] == GALLERY else lane_of(held["kind"]).noun
-    return f"{post_label(db, held)} has a {noun} booked or posted that day"
+    return f"{post_label(db, held)} has a {noun} posted that day"
 
 
 def post_label(db: Any, post: dict[str, Any]) -> str:
@@ -1244,9 +1281,9 @@ def day_drafted(db: Any, day: date) -> bool:
 def open_days(db: Any, now: datetime, end: datetime) -> list[date]:
     """The days from now to `end` that have no post yet and may still get one."""
     first, last = (t.astimezone(post_schedule.tz()).date() for t in (now, end))
-    return [d for n in range((last - first).days + 1) if (at := slot_at(d := first + timedelta(days=n)))
+    return [d for n in range((last - first).days + 1) if (at := slot_at(d := first + timedelta(days=n), db))
             and now + post_schedule.LEAD <= at <= end and slot_open(db, at) and not day_drafted(db, d)
-            and not feed_day_taken(db, d, at=at)]
+            and not feed_day_taken(db, d, at=at, now=now)]
 
 
 def offers(db: Any, now: datetime, end: datetime) -> list[tuple[datetime, Any]]:
@@ -1482,13 +1519,19 @@ def booking_problem(db: Any, post: dict[str, Any]) -> str:
     return (refuse(db, post) if refuse else "") or (spacing_problem(db, post, slot) if slot else "")
 
 
-def spacing_problem(db: Any, post: dict[str, Any], slot: datetime) -> str:
+def spacing_problem(db: Any, post: dict[str, Any], slot: datetime, now: datetime | None = None) -> str:
     """Why this post's subject may not go out at `slot`: it is sensitive, and another sensitive one is too close."""
+    from .fb_text_supply import spaced
     d = post["detail"]
-    if d.get("entry"):
-        from .fb_text_supply import spaced
-        return spaced(db, slot) if d.get("sensitivity") else ""
-    return db.topic_problem(d.get("topic_id") or "", slot, run_id=post["run_id"], spacing_only=True)
+    return spaced(db, slot, d.get("topic_id") or "", post["run_id"], now) if d.get("sensitive") else ""
+
+
+def slot_problem(db: Any, post: dict[str, Any], due: datetime, now: datetime) -> str:
+    """Why a booked one may not go out now, or "": its day has another post, a carousel takes it, or its sensitive
+    subject is too close to another. Asked again right before the upload, for the moment it really goes out."""
+    at = max(due, now)
+    return feed_day_taken(db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"], at=at,
+                          now=now) or spacing_problem(db, post, due, now)
 
 
 def book(db: Any, post: dict[str, Any], held: dict[str, Any], lane: Lane, dry_run: bool) -> bool:

@@ -189,7 +189,7 @@ class Days:
             if abs((day - other).days) <= config.SENSITIVE_TOPIC_GAP_DAYS and self._topic(run)[1] and (
                     self._topic(run)[0] != topic):
                 return "no"
-        why = self.db.topic_problem(topic, at, run_id=run_id, spacing_only=True)
+        why = self.db.topic_problem(topic, at, run_id=run_id, spacing_only=True, daily=True)
         return UNCONFIRMED if why == UNCONFIRMED else "no" if why else ""
 
     def first(self, run_id: str, until: datetime) -> tuple[datetime | None, bool]:

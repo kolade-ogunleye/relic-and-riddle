@@ -340,9 +340,10 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     carousel whose Reel is still to post (booked, late or held) cannot take a slot sooner than 48 h from now, so a
     slot whose posting window is open takes only a carousel whose Reel has posted (QF-73b: the slot loop posts the
     plan's pick). `may_post` is the daemon's own run filter (its
-    _may_post); the screens use the settings it keeps (_skipped). A day that holds a Facebook text post or photo
-    card takes no carousel, unless the two may share it (fb_text_post.shares_the_day: midweek, 4 hours apart),
-    you chose Post anyway for it, or the day's carousel goes to Instagram only (post_schedule.carousel_platforms);
+    _may_post); the screens use the settings it keeps (_skipped). A day on which a Facebook text post or photo
+    card went out takes no carousel (one still booked gives way), unless the two may share it
+    (fb_text_post.shares_the_day: midweek, 4 hours apart), you chose Post anyway for it, or the day's carousel goes
+    to Instagram only (post_schedule.carousel_platforms);
     `feed_rule=False` asks where they would go without that rule (the daemon's notice). A carousel at the operator's
     own time (src/own_time.py) is in the plan at that time and competes for no slot; no other takes a slot within
     post_schedule.APART of it.
@@ -1431,17 +1432,22 @@ def feed_also(db, slot: datetime) -> str:
     """One line naming the text posts and photo cards booked or posted on `slot`'s day (POST_TIMEZONE), for a carousel
     that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or "":
     also for a day whose carousel goes to Instagram only (it is no Facebook feed post)."""
-    from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of
+    from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of, post_label, shares_the_day
     if carousel_reach(db, slot=slot):
         return ""
     day = slot.astimezone(post_schedule.tz()).date()
     posts = [p for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day]
     if not posts:
         return ""
-    named = " and ".join(
-        f"the {lane_of(p['kind']).noun} of {db.run_label(p['run_id'])} at "
-        f"{_clock(post_schedule.booking_time(p['due_at']))}" for p in posts)
-    return f"That day also has {named}: {len(posts) + 1} Facebook feed posts that day."
+
+    def named(some: list[dict[str, Any]]) -> str:
+        return " and ".join(f"the {lane_of(p['kind']).noun} of {post_label(db, p)} at "
+                            f"{_clock(post_schedule.booking_time(p['due_at']))}" for p in some)
+    out = [p for p in posts if p["status"] == "pending" and not shares_the_day(
+        day, slot, post_schedule._parse(p["due_at"]))]   # not posted: it gives way (fb_text_post.slot_problem)
+    stay = [p for p in posts if p not in out]
+    said = [f"That day also has {named(stay)}: {len(stay) + 1} Facebook feed posts that day."] if stay else []
+    return " ".join(said + ([f"Its Facebook post takes the place of {named(out)}."] if out else []))
 
 
 RUN_VERBS = ("retryreel", "rebook", "npqueue")   # ASKED_ACTIONS addressed by run key; the rest by booking id

@@ -294,13 +294,84 @@ def test_a_sensitive_date_keeps_the_clear_day_of_the_sensitive_topics(desk):
         conn.execute("INSERT INTO scheduled_posts (run_id, kind, due_at, status, created_at, updated_at) VALUES "
                      "('reel_next', 'reel', ?, 'pending', 'x', 'x')", (_at(date(2027, 1, 6), 12).isoformat(),))
     assert supply.date_for(desk, day, _at(day), []) is None
-    # and once it is out, a sensitive topic keeps clear of it
+    # once it is out, the next text post keeps clear of it; a Reel or a carousel is never moved by one
     desk.add_scheduled_post("today-1927-01-09", "fb_text", _at(date(2027, 1, 9)).isoformat(), [], status="published",
                             detail={"sensitivity": ["deaths"]})
     with desk._conn() as conn:
         conn.execute("DELETE FROM scheduled_posts WHERE run_id = 'reel_next'")
-        assert topic_policy.spacing_problem(conn, desk.topics[1], _at(date(2027, 1, 10))) == topic_policy.TOO_CLOSE
-        assert topic_policy.spacing_problem(conn, desk.topics[1], _at(date(2027, 1, 12))) == ""
+
+        def why(day, **asked):
+            return topic_policy.spacing_problem(conn, desk.topics[1], _at(date(2027, 1, day)), **asked)
+        assert why(10, daily=True) == topic_policy.TOO_CLOSE and why(12, daily=True) == "" and why(10) == ""
+
+
+def _reels_with_carousels(desk, first, days):
+    """A Reel at each day's Reel time from `first`, published, each with its carousel waiting: a full schedule."""
+    for n in range(days):
+        at = post_schedule.reel_time(first + timedelta(days=n))
+        run = f"full_{n}"
+        desk.create_run(run, desk.topics[n % len(desk.topics)])
+        desk.update_run(run, "published", script_payload={"title": run})
+        desk.add_scheduled_post(run, "reel", at.isoformat(), [], status="published", detail={
+            "posted_at": at.isoformat()})
+        desk.add_scheduled_post(run, "carousel", None, ["c.jpg"], status="waiting")
+
+
+@pytest.mark.parametrize("week_no", range(5))
+def test_in_january_no_carousel_loses_its_slot_to_a_text_post(desk, monkeypatch, week_no):
+    """Production's days: a carousel every day, to Facebook from Tuesday to Thursday, at 12:00 or 19:00 by turns; a text
+    post every weekday at 09:00, at 08:00 where the grid comes at 12:00."""
+    from src import posting_view
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", list(config.WEEKDAYS))
+    monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", ["tue", "wed", "thu"])
+    monday = MONDAY + timedelta(days=7 * week_no)
+    now = _at(monday, 0)
+    _reels_with_carousels(desk, monday - timedelta(days=4), 7)
+
+    def plan():
+        found = posting_view.carousel_outlook(desk, now)["plan"]
+        return {pid: (at, "facebook" in post_schedule.carousel_platforms(at, True)) for pid, at in found.items()}
+    before = plan()
+    booked: list[int] = []
+    slots = [ft.slot_at(monday + timedelta(days=n), desk) for n in range(5)]
+    for slot in slots:
+        assert ft.feed_day_taken(desk, slot.date(), at=slot, now=now) is None, slot
+        booked.append(desk.add_scheduled_post("today-x", "fb_text", slot.astimezone(UTC).isoformat(), []))
+    assert plan() == before and len(before) == 7
+    grids = {at.date(): at for at, facebook in before.values() if facebook}
+    assert len(grids) == 3 and [d.isoweekday() for d in sorted(grids)] == [2, 3, 4]
+    for slot, pid in zip(slots, booked, strict=True):
+        grid = grids.get(slot.date())
+        assert slot.hour == (8 if grid and grid.hour == 12 else 9)
+        assert grid is None or grid - slot >= ft.GRID_APART
+        assert ft.slot_problem(desk, ft.get(desk, pid), slot, slot) == ""
+
+
+def test_a_text_post_gives_way_to_a_carousel_and_to_a_sensitive_reel_that_is_only_promised(desk, monkeypatch):
+    from src import publishable
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", ["wed"])
+    wednesday = MONDAY + timedelta(days=2)
+    now = _at(MONDAY, 0)
+    _reels_with_carousels(desk, MONDAY - timedelta(days=2), 1)
+    early, near = _at(wednesday, 8), _at(wednesday, 9)
+    grid = post_schedule.carousel_time(wednesday)
+    assert abs(grid - near) < ft.GRID_APART or grid.hour == 19
+    monkeypatch.setattr(config, "REEL_POST_TIMES", ["12:00", "12:00"])                 # its carousel's slot: 12:00
+    assert "carousel" in ft.feed_day_taken(desk, wednesday, at=near, now=now)
+    assert ft.feed_day_taken(desk, wednesday, at=early, now=now) is None
+    # a sensitive text post beside a sensitive Reel an approval promised, a planned carousel of one, or an unknown one
+    with desk._conn() as conn:
+        conn.execute("UPDATE topics SET editorial_json = ?", (json.dumps({"sensitivity": ["deaths"]}),))
+        conn.execute("UPDATE runs SET updated_at = '2026-12-01T00:00:00+00:00'")
+    assert supply.spaced(desk, _at(MONDAY + timedelta(days=1)), now=now) == topic_policy.TOO_CLOSE   # the carousel's
+    later = _at(MONDAY + timedelta(days=9))
+    assert supply.spaced(desk, later, now=now) == ""
+    monkeypatch.setattr(publishable, "promised", lambda db, run_id="": [
+        {"kind": "reel", "run_id": f"run_{desk.topics[1]}", "due_at": later.isoformat()}])
+    assert supply.spaced(desk, later, now=now) == topic_policy.TOO_CLOSE
+    monkeypatch.setattr(publishable, "promised", lambda db, run_id="": [])
+    desk.add_scheduled_post(f"run_{desk.topics[1]}", "carousel", _at(MONDAY).isoformat(), [], status="unknown")
+    assert supply.spaced(desk, later, now=now) == topic_policy.UNCONFIRMED
 
 
 def test_an_old_calendar_s_day_is_said_as_one():
@@ -720,7 +791,9 @@ def test_the_photo_grid_shares_a_midweek_day_four_hours_apart_and_no_other(desk)
     assert "carousel" in ft.feed_day_taken(desk, tuesday, at=_at(tuesday))
     with desk._conn() as conn:
         conn.execute("DELETE FROM scheduled_posts WHERE id = ?", (car,))
-    desk.add_scheduled_post(run, "fb_text", _at(tuesday).isoformat(), [])
+    text = desk.add_scheduled_post(run, "fb_text", _at(tuesday).isoformat(), [])
+    assert ft.feed_post_on(desk, _at(tuesday, 12)) is None           # only booked: it gives way to the grid
+    desk.update_scheduled_post(text, "published")
     assert ft.feed_post_on(desk, _at(tuesday, 19)) is None and ft.feed_post_on(desk, _at(tuesday, 12))
     assert ft.feed_day_taken(desk, tuesday, at=_at(tuesday, 19))     # never two text posts or photo cards
 

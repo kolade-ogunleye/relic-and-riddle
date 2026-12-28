@@ -86,10 +86,10 @@ def test_a_published_short_makes_no_thumbnail_request(db, tmp_path):
     assert "thumbnail" not in json.loads(row["response_payload_json"])
 
 
-def test_the_posting_view_names_the_frame_a_new_short_shows():
+def test_the_posting_view_says_when_a_short_has_no_cover_yet():
     from src.posting_view import _short_thumbnail
     short = [{"channel": "youtube-shorts", "status": "published", "response_payload_json": '{"post_urls": {}}'}]
-    assert _short_thumbnail(short, short) == "frame"
+    assert _short_thumbnail(short, short) == "not set"            # rc99: YouTube shows a cover on the Shorts tab too
     old = [{"channel": "youtube-shorts", "status": "published",
             "response_payload_json": '{"thumbnail": {"set": false, "error": "HTTP 403"}}'}]
     assert _short_thumbnail(old, old).startswith("not set")       # a Short posted before QF-83 keeps its line

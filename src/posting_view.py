@@ -84,13 +84,13 @@ def blocked_buttons(db, post: dict[str, Any]) -> list[list[dict[str, str]]]:
 
 
 def _short_thumbnail(pubs, shorts) -> str:
-    """Whether the posted Short has its thumbnail: set by the try after posting (until QF-83) or by the button since;
-    "frame" when none was ever asked for (QF-83: no request follows the upload; the Shorts feed takes a frame)."""
+    """Whether the posted Short has its cover: "set" (by the bot itself, the button, or the try after posting until
+    QF-83), else "not set", with what YouTube asks for when it said so."""
     tries = [x for x in pubs if x.get("channel") == "youtube:thumbnail"]
     if any(x.get("status") == "published" for x in tries):
         return "set"
     if not tries and not any('"thumbnail"' in (x.get("response_payload_json") or "") for x in shorts):
-        return "frame"
+        return "not set"
     error = ""
     for x in shorts:  # the try made right after the Short posted
         try:
@@ -899,11 +899,11 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 if not _short_link(shorts):   # its link is with the Reel's above; one posted without says so
                     lines.append("  YouTube Short: posted (no link was kept)")
                 thumb = _short_thumbnail(pubs, shorts)
-                # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
-                # that only the YouTube app can change (operator, 2026-10-28: "set" while the Shorts tab showed frames)
-                frame = "a frame of the video, changed only in the YouTube app: the Short, ✏️ Edit, Thumbnail"
+                # One image for search, the page and the Shorts tab since 3 Nov 2026 (src/short_cover.py)
                 if thumb != "set":
-                    lines.append("  YouTube thumbnail: " + (frame if thumb == "frame" else thumb))
+                    from . import short_cover
+                    lines.append(f"  YouTube thumbnail: {thumb}" + (
+                        "; the bot sets it by itself" if short_cover.pending(db, run_id) else ""))
                 if thumb != "set":
                     row.append({"text": "▶️ YouTube thumbnail", "callback_data": f"ytthumb:{key}"})
             if row:

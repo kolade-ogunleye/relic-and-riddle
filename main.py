@@ -3385,21 +3385,12 @@ class PipelineCoordinator:
     @staticmethod
     def youtube_short_id(db, run_id: str) -> Optional[str]:
         """The video id of the run's posted YouTube Short, from its recorded link."""
-        for pub in db.list_publications(run_id):
-            if pub.get("channel") != "youtube-shorts" or pub.get("status") != "published":
-                continue
-            try:
-                url = (json.loads(pub.get("response_payload_json") or "{}").get("post_urls") or {}).get("youtube") or ""
-            except ValueError:
-                continue
-            found = re.search(r"[?&]v=([A-Za-z0-9_-]{6,})", url) or re.search(r"shorts/([A-Za-z0-9_-]{6,})", url)
-            if found:
-                return found[1]
-        return None
+        from src.short_cover import video_of
+        return video_of(db, run_id)
 
     def set_youtube_thumbnail(self, run_id: str) -> str:
-        """Sets the run's chosen cover as its posted Short's thumbnail again (after the channel is verified: the
-        first try after posting is refused until then, operator, 2026-10-27)."""
+        """The button: sets the run's chosen cover as its posted Short's thumbnail now. A Short gets it by itself
+        (src/short_cover.py); this is for an older one, and for one YouTube did not take."""
         from src.publisher import UploadPostPublisher
         run = self.db.get_run(run_id) or {}
         video_id = self.youtube_short_id(self.db, run_id)
@@ -3411,15 +3402,32 @@ class PipelineCoordinator:
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
             return f"▶️ Thumbnail not set: {_held_words(broken, live=True, any_reason=True)}"
+        if dry := self._short_dry(run_id):   # a dry run sends nothing
+            return dry
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
         self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
-                                   {k: v for k, v in res.items() if k != "thumbnails"})
+                                   {**{k: v for k, v in res.items() if k != "thumbnails"}, "video_id": video_id})
         if res.get("set"):
-            return ("▶️ Standard thumbnail set on the YouTube Short (search and the watch page). The Shorts tab shows a "
-                    "frame of the video instead; that one is changed only in the YouTube app: the Short, ✏️ Edit, Thumbnail.")
+            from src.short_cover import KEY
+            notifications.close_key(self.db, KEY + run_id)
+            return "▶️ Cover set on the YouTube Short: in search, on its page and on the Shorts tab."
         error = str(res.get("error") or "")
         hint = (" The channel must be verified for custom thumbnails (youtube.com/verify)." if "403" in error else "")
         return f"▶️ YouTube did not take the thumbnail: {html.escape(error[:300])}.{hint}"
+
+    def send_short_cover(self, run_id: str, video_id: str) -> dict[str, Any]:
+        """The worker's one try at a Short's cover (src/short_cover.py): the cover of the review you approved, or
+        nothing. {"set", "error"}, the error in plain words."""
+        from src.publisher import UploadPostPublisher
+        run = self.db.get_run(run_id) or {}
+        cover = Path(run.get("thumbnail_cover_path")
+                     or Path(run.get("master_video_path") or "").parent / "thumbnail_cover.jpg")
+        if not cover.is_file():
+            return {"set": False, "error": f"the run's cover ({cover.name}) is no longer kept"}
+        broken = self._binding_problem(run_id, require_approval=True)
+        if broken:   # QF-114: only the review you approved goes up
+            return {"set": False, "error": broken}
+        return UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
 
     def rebook_followers(self, run_id: str) -> str:
         """Books again the carousel (and TikTok) of a Reel that posted after all (it was cancelled when its slot
@@ -12758,7 +12766,16 @@ def main(argv=None) -> int:
                 coordinator.recheck_shorts()
             except Exception as e:  # noqa: BLE001 - the next pass asks again
                 log.warning("YouTube Short re-check failed: %s", e)
+            try:
+                short_cover.work(coordinator)   # rc99: each Short that is out gets its cover by itself
+            except Exception as e:  # noqa: BLE001 - the next pass goes on
+                log.warning("The covers of the YouTube Shorts could not be followed: %s", e)
 
+        from src import short_cover
+        try:
+            short_cover.begin(coordinator.db)
+        except Exception as e:  # noqa: BLE001 - the first pass begins it: a cover never keeps the bot from starting
+            log.warning("The start of the YouTube Shorts' covers could not be kept: %s", e)
         scheduler.add_job(recheck_shorts, "interval", minutes=SHORT_RECHECK_MINUTES, max_instances=1, coalesce=True)
 
         def follow_credits():   # rc91: nothing while no credits page is set up

@@ -9,8 +9,9 @@ where it stopped and pays for nothing twice:
   look      its question, answer, facts and pages (topic_proposer.look_up)
   facts     its fact sheet, built as a topic's is (fact_sheet.build): at least 6 facts from at least 2 sites the bot
             opened itself. Wikipedia may be one of them, never the only one
-  check     another model than those that answered before holds every fact against its quotes, and the answer, the
-            question and newer research; what it corrects is corrected and checked once more
+  check     another model than those that wrote it holds every fact against its quotes, and the answer, the question
+            and newer research; what it corrects is corrected and checked once more. Where no other model can be asked,
+            the writer's own does it and the idea says so
 
 "Not checked" is no verdict: a service that does not answer, a search without pages, a checker that is the writer. The
 idea goes to the back and is asked again; it never passed, and it is never dropped for it.
@@ -27,8 +28,9 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -333,64 +335,113 @@ else empty.
 a fault you can name in another field."""
 
 
-def second_model() -> str:
-    """The model of the second check: never one that may have written what it checks. The one that answers is compared
-    again afterwards (_check)."""
-    from . import free_llm
-    from .llm import base_model, model_chain, second_check_pool
-    if free_llm.enabled():
-        model, gemini = config.FREE_CHECKER_MODEL, (config.FREE_WRITER_MODEL, config.GEMINI_MODEL)
-        if model and base_model(model) not in {base_model(m) for m in gemini}:
-            return model
-        if model and model not in gemini and free_llm.claude_fallback_ready():
-            # Google answers its name with the writer's model (llm.ROUTED_TO): Claude checks, where it may be spent
-            wrote = {"llm_models": {"writer": [config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]}}
-            for other in second_check_pool(config.SECOND_CHECK_MODELS, wrote):
-                return other
-        if model and model not in gemini:
-            raise NoSecondModel(f"no second model is there for the check: Google answers {model} with "
-                                f"{base_model(model)}, the one that writes, and Claude cannot be asked")
-    else:
-        writers = {base_model(m) for m in model_chain()}   # over the monthly budget every call goes to one model
-        for model in second_check_pool(config.SECOND_CHECK_MODELS, {"llm_models": {"writer": [
-                config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]}}):
-            if base_model(model_chain([model])[0]) not in writers:
-                return model
-    raise NoSecondModel("no second model is there for the check but the one that writes")
+TASK = "idea_check"   # the second check's own name: whether Claude may be asked for it is claude_first.ROUTES
 
 
-def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None
+def own_check(record: dict[str, Any]) -> bool:
+    """Whether the idea's second check is by a model that wrote it, since no other one could be asked."""
+    from .llm import OWN_MODEL
+    return any(str(m).endswith(OWN_MODEL) for m in (record.get("proof") or {}).get("by") or [])
+
+
+def second_models(writers: Iterable[str] = ()) -> list[tuple[str, list[str]]]:
+    """Who may give the second check of what `writers` wrote, in the order they are asked: [(provider, its models)].
+    None of them wrote: the names are those recorded when the idea was looked up and its facts were built, so Gemini
+    checks what Claude wrote and Claude what Gemini wrote. [] when nobody else is there."""
+    from . import claude_first, free_llm, trace_check
+    from .llm import BudgetExceeded, base_model, model_chain, task
+    wrote, free = {base_model(m) for m in writers}, free_llm.enabled()
+
+    def clean(model: str) -> bool:
+        return bool(model) and base_model(model) not in wrote
+
+    def claude() -> list[str]:
+        if free:
+            with task(TASK):
+                if not free_llm.claude_fallback_ready() or (claude_first.on() and claude_first.closed(TASK)):
+                    return []
+        names = dict.fromkeys([*config.SECOND_CHECK_MODELS, config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS])
+        try:   # over the monthly budget every call goes to one model
+            return [m for m in names if clean(m) and (claude_first.on() or clean(model_chain([m])[0]))]
+        except BudgetExceeded:
+            return []
+    checker = config.FREE_CHECKER_MODEL
+    gemini = [checker] if clean(checker) and (free or trace_check.gemini_checker_available()) else []
+    openai = [config.OPENAI_MODEL] if free_llm.openai_fallback_ready() and clean(config.OPENAI_MODEL) else []
+    first, then = (("gemini", gemini), ("claude", claude())) if free else (("claude", claude()), ("gemini", gemini))
+    return [c for c in (first, then, ("openai", openai)) if c[1]]
+
+
+def _verdict(who: str, models: list[str], prompt: str) -> IdeaVerdict:
+    from . import claude_first, free_llm
+    from .llm import LLMError, structured_call
+    if who == "openai":
+        return free_llm._openai_takes(CHECK_SYSTEM, prompt, IdeaVerdict, "checker", "heavy", [], {"effort": "medium"})
+    if who == "gemini":
+        with claude_first.gemini():   # Gemini checks, whoever is asked first elsewhere: Claude may have written it
+            return free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium")
+    if not claude_first.on():
+        return structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", models=models)
+    try:
+        return structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", max_tokens=24_000, models=models,
+                               request_timeout=claude_first.HEAVY_TIMEOUT, stream=True)
+    except LLMError as e:
+        claude_first.note_failure(e)
+        raise
+
+
+def _ask_second(record: dict[str, Any], sheet: dict[str, Any], news: str | None, writers: Iterable[str] = ()
                 ) -> tuple[IdeaVerdict, str, list[str]]:
-    """(the verdict, what the search for newer research found, the models that answered). `news`: that search's text,
-    when made."""
-    from . import claude_first, free_llm, gemini, prompt_fence
-    from .llm import research, structured_call, watch_answered
+    """(the verdict, what the search for newer research found, the models that gave the verdict). `news`: that search's
+    text, when made. `writers`: the models that wrote the idea and its facts. Where nobody else can be asked, Gemini
+    checks its own work, and its name then says so (llm.OWN_MODEL): the ideas never wait for a model that is not
+    there."""
+    from . import free_llm, gemini, prompt_fence, trace_check
+    from .llm import OWN_MODEL, LLMError, research, task, watch_answered
     from .topic_proposer import NotChecked, _billed
-    model = second_model()
-    free = free_llm.enabled() and not model.startswith("claude")
+    asks, free = second_models(writers), free_llm.enabled()
+    itself = free or trace_check.gemini_checker_available()   # Gemini, when nobody else is left
+    if not asks and not itself:
+        raise NoSecondModel("no second model is there for the check but the one that writes")
     facts = "\n".join(f"{f['id']}: {_said(f)}\n" + "\n".join(
         f"  [{e['url']}] {e['quote'][:600]}" for e in f["evidence"]) for f in sheet["facts"])
     told = f"Title: {record['title']}\nOpening question: {record['hook']}\nAnswer: {record.get('answer') or ''}"
-    with watch_answered() as by:
+    with task(TASK):
         if news is None:
             ask = (f"{told}\nFacts:\n" + "\n".join(f"- {_said(f)}" for f in sheet["facts"])
                    + "\nSearch for research or corrections of the last ten years that speak against any of these, for "
                      "what experts dispute, and for what most people know this subject for. Give each with its page; "
                      "say so when you find none.")
             system = "You look for newer research against claims about history. Report only what the pages say."
-            news, pages = (_billed(lambda: gemini.research(system, ask, model=model), model,
-                                   free_llm.SEARCH_REQUESTS) if free else
-                           research(system, ask, web_search_uses=5, effort="medium", models=[model]))
+            # The pages are what counts here, and whoever gives the verdict reads them: the free engine's search is
+            # Gemini's, also where Claude or OpenAI judges
+            by_claude = not free and asks and asks[0][0] == "claude"
+            model = config.FREE_CHECKER_MODEL or config.GEMINI_MODEL
+            news, pages = (research(system, ask, web_search_uses=5, effort="medium", models=asks[0][1]) if by_claude
+                           else _billed(lambda: gemini.research(system, ask, model=model), model,
+                                        free_llm.SEARCH_REQUESTS))
             if not pages:   # an answer from memory is no search
                 raise NotChecked("the search for newer research named no pages")
         mark = prompt_fence.new_token()
         prompt = prompt_fence.fence_note(mark) + "\n\n" + "\n\n".join((
             prompt_fence.fence("idea", told, mark), prompt_fence.fence("facts_and_their_quotes", facts, mark),
             prompt_fence.fence("search_for_newer_research", news, mark))) + "\n\nJudge every fact by its id."
-        with claude_first.gemini():   # `model` checks, whoever is asked first elsewhere: Claude may have written it
-            verdict = (free_llm.structured(CHECK_SYSTEM, prompt, IdeaVerdict, role="checker", thinking="medium") if free
-                       else structured_call(CHECK_SYSTEM, prompt, IdeaVerdict, effort="medium", models=[model]))
+        if itself and "gemini" not in dict(asks):
+            asks.append(("itself", [config.FREE_CHECKER_MODEL]))
+        for n, (who, models) in enumerate(asks, 1):
+            try:
+                with watch_answered() as by:
+                    verdict = _verdict("gemini" if who == "itself" else who, models, prompt)
+                break
+            except (LLMError, sqlite3.Error) as e:
+                if n == len(asks):
+                    raise
+                log.info("%s could not give the second check of an idea (%s); the next one is asked.", who, e)
         prompt_fence.check_reply(verdict, mark)
+    if who == "itself":
+        log.warning("The second check of %s is by the model that wrote it: no other one could be asked.",
+                    record["title"])
+        by = [m + OWN_MODEL for m in by]
     return verdict, news, sorted(set(by))
 
 
@@ -601,7 +652,7 @@ def _sheet(topic: dict[str, Any]) -> dict[str, Any]:
 
 
 def _facts(db: Any, work: dict[str, Any]) -> str:
-    from . import fact_sheet, free_llm, topic_subject
+    from . import claude_first, fact_sheet, free_llm, topic_subject
     from .topic_proposer import NotProven, bank_topic
     topic = bank_topic(work["record"])
     if fact_sheet.research_hold():
@@ -610,8 +661,10 @@ def _facts(db: Any, work: dict[str, Any]) -> str:
         saved = fact_sheet.load(topic["id"])
         if not saved or topic_subject.trimmed(saved, topic, SHORT_FACTS) is None:
             fact_sheet.build(topic, least=SHORT_FACTS)
-        else:   # a sheet from before: who wrote it is not recorded, so the engine's own writer counts as one
-            work["writers"].append(config.FREE_WRITER_MODEL if free_llm.enabled() else config.CLAUDE_MODEL)
+        else:   # a sheet from before: who wrote it is not recorded, so whoever may have counts as its writer
+            free = free_llm.enabled()
+            work["writers"] += [*([config.FREE_WRITER_MODEL] if free else []),
+                                *([config.CLAUDE_MODEL] if not free or claude_first.on() else [])]
         sheet = _sheet(topic)
     except fact_sheet.OffSubjectSheetError:
         raise NotProven("What was found is not about its subject.") from None
@@ -629,7 +682,7 @@ def _check(db: Any, work: dict[str, Any]) -> str:
     topic = bank_topic(record)
     sheet = _sheet(topic)
     writers = {base_model(m) for m in work["writers"]}
-    verdict, work["news"], by = _ask_second(record, sheet, work.get("news"))
+    verdict, work["news"], by = _ask_second(record, sheet, work.get("news"), work["writers"])
     if not by or not writers or writers & {base_model(m) for m in by}:
         work.pop("news")
         raise NotChecked("the model that wrote it answered the second check")

@@ -97,12 +97,13 @@ def _search_fee(conn: sqlite3.Connection, searches: int) -> float:
     return (max(0, before + searches - SEARCHES_FREE) - max(0, before - SEARCHES_FREE)) * SEARCH_USD
 
 
-def book(model: str, what: str, task_class: str, answered: bool = True) -> bool:
+def book(model: str, what: str, task_class: str, answered: bool = True, ends: str = "") -> bool:
     """Writes what this thread's last Gemini call used on the billed key, whether its answer could be used or not, and
-    an estimate for what was cut off. Never raises. False: it could not be written, so its hold must stay."""
+    an estimate for what was cut off, and ends the hold `ends` with them: all of it or nothing. Never raises. False: it
+    could not be written, so the hold stays."""
     from .db import PipelineDatabase
     tokens_in, tokens_out = gemini.last_usage()
-    used, task = gemini.used(), f"paid-fallback:{task_class}"
+    used, rows = gemini.used(), []
     try:
         db = PipelineDatabase()
         if answered or tokens_in or tokens_out or used.searches:
@@ -110,12 +111,13 @@ def book(model: str, what: str, task_class: str, answered: bool = True) -> bool:
             if used.searches:
                 with db._conn() as conn:
                     fee = _search_fee(conn, used.searches)
-            db.record_llm_usage(f"{model} ({what}{ANSWERED if answered else UNUSABLE})", tokens_in, tokens_out,
-                                used.searches, round(price(model, tokens_in, tokens_out, used.cached) + fee, 6),
-                                task=task)
+            rows.append((f"{model} ({what}{ANSWERED if answered else UNUSABLE})", tokens_in, tokens_out, used.searches,
+                         round(price(model, tokens_in, tokens_out, used.cached) + fee, 6)))
         if used.unanswered_in or used.unanswered_out:
-            db.record_llm_usage(f"{model} ({what}{UNANSWERED})", used.unanswered_in, used.unanswered_out, 0,
-                                round(price(model, used.unanswered_in, used.unanswered_out), 6), task=task)
+            rows.append((f"{model} ({what}{UNANSWERED})", used.unanswered_in, used.unanswered_out, 0,
+                         round(price(model, used.unanswered_in, used.unanswered_out), 6)))
+        if rows or ends:
+            db.record_llm_usages(rows, task=f"paid-fallback:{task_class}", ends=ends)
     except Exception as e:  # noqa: BLE001 - accounting never costs an answer that was paid for
         log.warning("Could not record what a Gemini call cost: %s", type(e).__name__)
         return False
@@ -161,6 +163,15 @@ def hold(task_class: str, usd: float, cap: float, spent: Callable[[], float]) ->
         release(key)
         raise DoesNotFit(used, under_way, usd)
     return key
+
+
+def under_way(task_class: str) -> float:
+    """What the class's calls under way hold of its cap."""
+    from .db import PipelineDatabase
+    now = datetime.now(UTC).isoformat()
+    with PipelineDatabase()._conn() as conn:
+        held = conn.execute("SELECT value FROM settings WHERE key LIKE ?", (f"{HOLD}{task_class}:%",)).fetchall()
+    return sum(float(usd) for usd, _, until in (str(v[0]).partition("|") for v in held) if until > now)
 
 
 def release(key: str) -> None:

@@ -26,6 +26,7 @@ import contextvars
 import logging
 import random
 import re
+import sqlite3
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -167,9 +168,28 @@ def _paid_spend(task_class: str) -> float:
     return float(row[0])
 
 
-def _spent_or_held(task_class: str, usd: float) -> str:
-    """A hold on the class's cap for a call that may cost `usd` (cost_ledger.hold)."""
-    return cost_ledger.hold(task_class, usd, _paid_cap(task_class), lambda: _paid_spend(task_class))
+HOLD_WAIT_SECONDS, HOLD_LOOK_SECONDS = 60.0, 2.0
+
+
+def _hold(task_class: str, usd: float) -> str:
+    """A hold on the class's cap for a call that may cost `usd` (cost_ledger.hold). Where only the calls under way leave
+    no room, it waits for them, at most HOLD_WAIT_SECONDS (less where somebody waits for this call): most cost far less
+    than they hold. A ledger that cannot be written is an outage of a moment, never sqlite's own error."""
+    cap = _paid_cap(task_class)
+    looks = int(min(HOLD_WAIT_SECONDS, _request_timeout.get() or HOLD_WAIT_SECONDS) / HOLD_LOOK_SECONDS)
+    for look in range(looks + 1):
+        try:
+            return cost_ledger.hold(task_class, usd, cap, lambda: _paid_spend(task_class))
+        except cost_ledger.DoesNotFit as e:
+            if look == looks or e.spent + usd > cap:
+                raise
+        except sqlite3.Error as e:
+            raise GeminiQuotaOutage("The cost of a billed Gemini call could not be noted just now, so nothing was "
+                                    "asked. Try again.") from e
+        if (before := before_request.get()) is not None:   # a cancelled job, a limit of time: not waited past
+            before(0.0)
+        time.sleep(HOLD_LOOK_SECONDS)
+    raise AssertionError("unreachable")
 
 
 def _thinking(level: str) -> dict:
@@ -225,9 +245,9 @@ def _status(e: Exception) -> str:
 
 def _ask(key_name: str, *args, **kwargs):
     """gemini.structured, with the request's key ("free", "spare", "billed"), status and seconds noted."""
+    gemini._set_usage(0, 0)   # what is booked after it is this request's own, also when `before` stops it
     if (before := before_request.get()) is not None:   # the most a billed answer may cost, its thinking included
         before(_most(kwargs.get("model") or "", *args[:2]) if key_name == "billed" else 0.0)
-    gemini._set_usage(0, 0)   # what is booked after it is this request's own
     started = time.perf_counter()
     status = "ok"
     try:
@@ -252,14 +272,13 @@ def _most(model: str, system="", prompt="") -> float:
 def _ask_billed(system, prompt, schema: type[T], model: str, task_class: str, **kwargs) -> T:
     """One request on the billed key: held against the cap at the most it may cost, and booked at what it did cost,
     also when nothing usable came back. Raises cost_ledger.DoesNotFit, before anything is asked."""
-    key, answered = _spent_or_held(task_class, _most(model, system, prompt)), False
+    key, answered = _hold(task_class, _most(model, system, prompt)), False
     try:
         result = _ask("billed", system, prompt, schema, model=model, key=config.GEMINI_API_KEY, **kwargs)
         answered = True
         return result
     finally:
-        if cost_ledger.book(model, "paid fallback", task_class, answered):
-            cost_ledger.release(key)
+        cost_ledger.book(model, "paid fallback", task_class, answered, ends=key)
 
 
 def _wait(seconds: float) -> None:
@@ -359,13 +378,14 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
                                  **_limit(request_timeout))
             break
         except cost_ledger.DoesNotFit as e:
-            if not e.under_way:   # nothing is there to be given back: what is left stays unused this month
+            waits = e.spent + e.usd <= cap   # only the calls under way leave no room
+            if not waits:   # nothing is there to be given back: what is left stays unused this month
                 from . import provider_status
                 provider_status.note_capped("gemini-billed", f"what is left of the ${cap:.2f} monthly cap for "
                                             f"{task_class} tasks does not cover another request",
                                             until=provider_status.next_month())
             raise _billed_closed(why, f"The paid fallback for {task_class} tasks might pass its ${cap:.2f} monthly cap "
-                                      f"({e}).", outage or bool(e.under_way)) from e
+                                      f"({e}).", outage or waits) from e
         except gemini.CreditExhausted as e:  # prepaid credit spent: the same wait as the cap, until the operator tops up
             from . import provider_status
             provider_status.note_capped("gemini-billed", "its prepaid credit is depleted (HTTP 402); top up the project's "
@@ -428,10 +448,12 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: st
     if (before := before_request.get()) is not None:
         before(usd)
     try:
-        key = _spent_or_held(task_class, usd)
+        key = _hold(task_class, usd)
     except cost_ledger.DoesNotFit as e:
-        raise FreeQuotaUnavailable(f"This might pass the ${cap:.2f} monthly cap for {task_class} AI tasks ({e}). "
-                                   "Nothing was asked.") from e
+        refusal = FreeQuotaUnavailable(f"This might pass the ${cap:.2f} monthly cap for {task_class} AI tasks ({e}). "
+                                       "Nothing was asked.")
+        refusal.temporary = e.spent + e.usd <= cap   # only the calls under way leave no room
+        raise refusal from e
     gemini._set_usage(0, 0)
     answered = False
     try:
@@ -439,8 +461,9 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: st
         answered = True
         return result
     finally:
-        some = any(gemini.used()) or any(gemini.last_usage())
-        if not some or cost_ledger.book(model, what, task_class, answered):
+        if any(gemini.used()) or any(gemini.last_usage()):
+            cost_ledger.book(model, what, task_class, answered, ends=key)
+        else:
             cost_ledger.release(key)
 
 
@@ -499,7 +522,8 @@ def _billed_ready(task_class: str) -> bool:
 def _billed_can_take(task_class: str) -> bool:
     """_billed_ready and room for one more request under this month's cap: only then does an overloaded free model give
     the call to the billed key early; otherwise the free key keeps its retries (a spent cap would only fail sooner)."""
-    return _billed_ready(task_class) and _paid_spend(task_class) + _most("") <= _paid_cap(task_class)
+    return _billed_ready(task_class) and (_paid_spend(task_class) + cost_ledger.under_way(task_class) + _most("")
+                                          <= _paid_cap(task_class))
 
 
 def _tally(busy: int, timed_out: int) -> str:

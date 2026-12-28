@@ -396,16 +396,3 @@ def test_gemini_judges_no_script_of_its_own_under_another_name(monkeypatch):
     row = {"topic": "a", "failed": "", "mixed": "", "writers": [WRITER]}
     assert claude_compare.judges_for([row]) == {"a": [claude_compare.CLAUDE_JUDGE]}
     assert claude_compare.judges_for([{**row, "writers": ["claude-opus-5-6"]}])["a"][1] == CHECKER
-
-
-def test_an_ideas_second_model_is_really_another_one(world, monkeypatch):
-    from src import idea_pool
-    monkeypatch.setattr(config, "GEMINI_MODEL", WRITER)
-    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: False)
-    with pytest.raises(idea_pool.NoSecondModel, match=f"Google answers {CHECKER} with {WRITER}"):
-        idea_pool.second_model()
-    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: True)
-    monkeypatch.setattr(config, "SECOND_CHECK_MODELS", [CLAUDE])
-    assert idea_pool.second_model() == CLAUDE
-    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "gemini-3.6-flash")
-    assert idea_pool.second_model() == "gemini-3.6-flash"

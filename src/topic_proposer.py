@@ -178,7 +178,9 @@ def _billed(ask, model: str = "", requests: int = 1):
         note_searched(model or config.GEMINI_MODEL)
         return out
     except free_llm.FreeQuotaUnavailable as e:
-        raise Refusal(str(e)) from e
+        refusal = Refusal(str(e))
+        refusal.temporary = e.temporary   # calls under way that hold the rest of the cap: over in a minute
+        raise refusal from e
 
 
 def serious(source: Source) -> bool:

@@ -371,8 +371,8 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
             except (anthropic.APIConnectionError, ValueError) as e:
                 # A connection that failed at once never reached Anthropic; one that timed out, broke off later or
                 # brought an answer nobody could read may have been billed
-                if (isinstance(e, (anthropic.APITimeoutError, ValueError))
-                        or time.monotonic() - started > _AT_ONCE_SECONDS):
+                if not _never_sent(e) and (isinstance(e, (anthropic.APITimeoutError, ValueError))
+                                           or time.monotonic() - started > _AT_ONCE_SECONDS):
                     tokens = claude_first.tokens_of(system, messages) + searches * 15_000
                     in_price, out_price = _prices(model, tokens)
                     _record_estimate(model, tokens, tokens / 1e6 * in_price * 1.25 + searches * WEB_SEARCH_PRICE
@@ -398,7 +398,10 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
             else:
                 claude_first.settle(key, model, tokens, most)
             raise
-        except BaseException:
+        except BaseException as e:
+            if _never_sent(e):   # nothing reached Anthropic, so nothing was billed
+                claude_first.release(key)
+                raise
             # no answer in time, a connection that dropped, or an answer that cannot be read (most often one that ran
             # on to its last token): it may all have been billed
             claude_first.settle(key, model, tokens, most)
@@ -409,6 +412,12 @@ def _metered(send: Callable[[str], object], system, messages, max_tokens: int, s
 
 
 _AT_ONCE_SECONDS = 5.0
+
+
+def _never_sent(e: BaseException) -> bool:
+    """A connection that was never made: the SDK calls a connect timeout a timeout too, and names it as the cause."""
+    import httpx2
+    return isinstance(e.__cause__, httpx2.ConnectTimeout | httpx2.ConnectError | httpx2.PoolTimeout)
 
 
 def _record_estimate(model: str, tokens_in: int, usd: float) -> None:

@@ -94,6 +94,8 @@ ROUTES: dict[str, Route] = {
     "scene_plan": Route(pictures=True, light=True),
     # who may give the second fact check depends on who wrote: trace_check.evidence_check asks them in its own order
     "evidence_check": Route(False, why="the second fact check has an order of its own"),
+    # the second look at an idea that Gemini wrote (idea_pool.second_models); episodes keep the last of the cap
+    "idea_check": Route(to_the_end=False),
     "topic_proposals": Route(False, why="the idea search has its own price and limit, set for Gemini"),
     "photo_callouts": Route(False, why="its three passes and spread limits were measured on Gemini"),
     "photo_callout_verify": Route(False, why="its agreement limits were measured on Gemini"),
@@ -232,7 +234,7 @@ def _spent_since(conn: sqlite3.Connection, since: datetime) -> float:
 
 
 def spent(db: Any = None, since: datetime | None = None) -> float:
-    """What Claude cost in this cycle, or since `since`: Claude's own rows (db.claude_cap_spend counts Gemini's too)."""
+    """What Claude cost in this cycle, or since `since`: Claude's own rows."""
     db = db or _db()
     with db._conn() as conn:
         return _spent_since(conn, since or cycle(db=db)[0])

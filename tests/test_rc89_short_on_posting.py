@@ -231,7 +231,7 @@ def test_not_there_shows_the_sending_card_before_anything_is_asked_or_sent(db, m
 
     # a second tap that was already on its way: its confirmation is used, so nothing more is sent
     bot._process_update(_tap(dash, data), handler)
-    assert "Nothing was sent" in fake.messages[dash]["text"] and len(api.posts) == 1
+    assert "this second one did nothing" in fake.messages[dash]["text"] and len(api.posts) == 1
 
 
 def test_the_send_still_runs_once_when_the_sending_card_cannot_be_drawn(db, monkeypatch):

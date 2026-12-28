@@ -140,7 +140,7 @@ def test_a_later_preview_answers_the_note(make, monkeypatch):
     monkeypatch.setattr(carousel_lazy, "draw", full)
     run, payload, gen = make()
     monkeypatch.setattr(carousel_lazy, "draw", real)
-    review = SimpleNamespace(payload=payload, run_dir=run, record={}, posted={})
+    review = SimpleNamespace(payload=payload, run_dir=run, record={}, posted={}, sources=False)
     assert any("could not be drawn yet" in n for n in review_card.notes(review))
     assert not carousel_lazy.draw(run, payload, gen, _Look())["held"]
     assert not any("could not be drawn yet" in n for n in review_card.notes(review))

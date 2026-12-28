@@ -34,8 +34,8 @@ from typing import Type, TypeVar
 from pydantic import BaseModel
 
 from . import claude_first, config, gemini, slowdown
-from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, note_served,
-                  served_count)
+from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, before_request,
+                  note_served, served_count)
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -219,6 +219,10 @@ def _status(e: Exception) -> str:
 
 def _ask(key_name: str, *args, **kwargs):
     """gemini.structured, with the request's key ("free", "spare", "billed"), status and seconds noted."""
+    if (before := before_request.get()) is not None:   # the most a billed answer may cost: a long one
+        price = paid_price(kwargs.get("model") or config.GEMINI_MODEL)
+        tokens = claude_first.tokens_of(args[0] if args else "", args[1] if len(args) > 1 else "")
+        before((tokens * price[0] + 16_000 * price[1]) / 1e6 if key_name == "billed" else 0.0)
     started = time.perf_counter()
     status = "ok"
     try:
@@ -471,7 +475,7 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     from .ops import record_llm_call
     with claude_first.one_call():   # Claude first, where the task is Claude's; call() asked it already
         got = claude_first.ask(system, prompt, schema, task_class=task_class, effort=thinking,
-                               timeout=request_timeout or timeout)
+                               timeout=request_timeout or timeout, waited_for=bool(timeout))
     if got is not None:
         return got
     model = config.FREE_CHECKER_MODEL if role == "checker" else config.FREE_WRITER_MODEL
@@ -670,7 +674,7 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
     with claude_first.one_call():
         got = claude_first.ask(system, prompt, schema, task_class=task_class, effort=claude_kwargs.get("effort"),
                                max_tokens=claude_kwargs.get("max_tokens"), models=claude_kwargs.get("models"),
-                               timeout=INTERACTIVE_TIMEOUT if interactive else None)
+                               timeout=INTERACTIVE_TIMEOUT if interactive else None, waited_for=interactive)
         if got is not None:
             return got
         return _call(system, prompt, schema, role, task_class, interactive, openai_ok, claude_kwargs)

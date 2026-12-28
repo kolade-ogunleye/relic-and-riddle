@@ -67,8 +67,12 @@ With `SCRIPT_ENGINE=claude` the calls that follow the engine go to Anthropic Cla
 
 With Claude first on (off at install; switched in the bot, 📊 Status · 🧠 Claude first, or `SCRIPT_ENGINE=claude-first`),
 the text calls below go to Anthropic Claude first, `/ask` included, and then down the chain above
-(`src/claude_first.py`, `ROUTES`). Of the pictures only the scene plan's go to Claude. The second fact check and the
-topic proposals stay with Gemini.
+(`src/claude_first.py`, `ROUTES`). Of the pictures only the scene plan's go to Claude. The topic proposals stay with
+Gemini. The second fact check follows who wrote (`src/trace_check.py`, `_second_check`): after Claude it goes to Gemini
+(unpaid key, then the billed one), then to OpenAI if it is set up, and only for an episode, as the last resort, to a
+Claude model that neither wrote nor traced it; such an episode's check is made again by another provider before anything
+of it posts (`src/second_check.py`). A documentary's acts are traced by another provider than wrote them. In development
+`/claude compare` sends scripts and their facts to Claude and Gemini to be scored (`src/claude_compare.py`).
 
 Google's terms for the unpaid tier (Gemini API Additional Terms of Service, effective 23 March 2026, read
 2026-12-11) say: "Google uses the content you submit to the Services and any generated responses to provide,

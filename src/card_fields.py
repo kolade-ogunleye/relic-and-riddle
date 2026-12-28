@@ -420,6 +420,8 @@ def check_field(kind: str, field: dict[str, Any], sheet: dict[str, Any], *, trac
     from .llm import watch_served
     for text in texts(kind, field).values():
         payload = {"card_copy": [text]}
+        if sheet.get("written_by"):
+            payload["llm_models"] = {"writer": list(sheet["written_by"])}
         try:
             # the model that ANSWERED each call is recorded (llm.watch_served: a budget swap or a fallback serves
             # another model than configured); the configured one only when no call reported (a mocked checker)

@@ -156,6 +156,8 @@ PHOTO_UPLOAD_NAME = {"carousel": "carousel", "fb_text": "Facebook text post",
                      "tiktok": "TikTok cross-post"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
+# rc102: the runs whose missing second fact check is made up by itself (make_up_second_checks)
+SECOND_CHECK_STATUSES = frozenset({"pending_approval", "approved", "scheduled", "timeout", "simulated"})
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
 # ... and the time its slot read, which its claim asks for again: one moved meanwhile is not posted (rc93)
 _POSTING_DUE: contextvars.ContextVar[str | None] = contextvars.ContextVar("posting_due", default=None)
@@ -1750,6 +1752,10 @@ class PipelineCoordinator:
                     "origin": "deep_dive_engine",
                     "delivery_profile": "deep_dive_16x9",
                 }
+                from src import claude_first
+                if claude_first.on():   # nobody recorded (a package kept from before) counts as Claude
+                    wrote = getattr(self.script_engine, "deep_writers", lambda *_: [])(tid, deep_dive_pkg.acts)
+                    payload["llm_models"] = {"writer": wrote, "order": claude_first.ENGINE}
                 from src.atomic_files import write_json
                 write_json(run_dir / "script_metadata.json", payload)
                 self.db.update_run(run_id, "producing", script_payload=payload)
@@ -2598,6 +2604,9 @@ class PipelineCoordinator:
         if not why and change:   # QF-77: a new narrator is heard by the operator before it posts
             from src.provider_watch import voice_name
             why = f"the narrator changed from {voice_name(change.get('previous'))} to {voice_name(change.get('current'))}"
+        from src import second_check
+        if not why and second_check.needed(payload):   # rc102
+            why = second_check.WAITS
         if not why:
             return True
         log.warning("%s: %s; sent for review instead.", run_id, why)
@@ -4974,7 +4983,7 @@ class PipelineCoordinator:
         if not passed:
             raise trace_check.FactCheckRefused("Final public copy failed fact verification: " + notes,
                                                getattr(notes, "items", ()))
-        with watch_served() as e_served:
+        with watch_served() as e_served, trace_check.may_be_missing():   # marked, and made up before it posts (rc102)
             if only == []:
                 evidence = ("pass", 100.0, [], "Edit: no sentence changed or added.")
             else:
@@ -4986,6 +4995,10 @@ class PipelineCoordinator:
             payload["guardrail_passed"] = False
             raise trace_check.FactCheckRefused("Final public copy failed evidence verification: " + evidence_notes,
                                                getattr(evidence_notes, "items", ()))
+        from src import claude_first
+        if e_served and (payload.get("llm_models") or {}).get("order") == claude_first.ENGINE:   # the card names it
+            payload["llm_models"] = {**payload["llm_models"], "second_check": list(dict.fromkeys(e_served))}
+            payload["models_note"] = claude_first.card_line(payload["llm_models"])
         from src.fact_evidence import stamp_checked_review
         from src.record_signing import key_problem
         models = trace_check.checker_models()
@@ -6764,7 +6777,7 @@ class PipelineCoordinator:
         if payload.get("origin") == "curated" and not payload.get("human_reviewed"):
             from src.release import ReleaseBlocked
             raise ReleaseBlocked("This run used an unreviewed curated script; it can only be published after review.")
-        self._require_release(run)
+        self._require_release(run, posting=False)   # booked, not posted: a missing second check may still come
         run_dir = Path(run["master_video_path"]).parent
         with self._choosing_a_slot():   # never around the re-check of its facts above, which can take minutes
             taken = self._booked_reel_days(topic_id=run["topic_id"], run_id=run_id)
@@ -7239,6 +7252,7 @@ class PipelineCoordinator:
         """Keeps a booking that hit an error which may pass: it is tried again at the next pass, and the error is
         said once (again only when it changes), never every minute (QF-110)."""
         from src.fact_evidence import RecheckUnavailable
+        from src.second_check import StillMissing
         said = str(exc) if isinstance(exc, post_schedule.UnreadableBooking) else _error_words(exc)   # plain words (N2)
         detail = dict(post.get("detail") or {})
         if detail.get("held") == said or not self._still(post):
@@ -7250,7 +7264,7 @@ class PipelineCoordinator:
         name = POST_NAME.get(post["kind"], post["kind"])
         why = (f"its fact check, made before a code update, must be run again under the current rules first, and "
                f"that cannot happen now ({html.escape(said)}). It is tried again with a growing wait"
-               if isinstance(exc, RecheckUnavailable) else html.escape(said))
+               if isinstance(exc, RecheckUnavailable) and not isinstance(exc, StillMissing) else html.escape(said))
         _notice(self, f"⚠️ <b>{name} not posted yet</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                     f"{why}\n\nIt stays booked and is tried again; you'll hear again only if the error changes.", section="needs", key=f"post-held:{post['id']}",
                      run=post["run_id"], actions=self._episode_action(post["run_id"]))
@@ -8288,6 +8302,7 @@ class PipelineCoordinator:
         # to the next ready episode. So can one with nothing left to post (QF-81c): its slides gone (any of them:
         # QF-81d), or (booked undrawn) its plan missing, unreadable, corrupt or without a photo to draw; it is held
         # with one alert.
+        from src import second_check
         self._say_feed_day(slot, now)   # cand14 review S5: a text post or photo card holds today's Facebook feed
         tried: set = set()
         while True:
@@ -8302,6 +8317,11 @@ class PipelineCoordinator:
             tried.add(post["id"])
             post = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == post["id"]), post)
             run = self.db.get_run(post["run_id"])
+            try:   # rc102: its words are the episode's; its Reel may be posted elsewhere, or not at all
+                self._need_second_check(run or {})
+            except (ValueError, second_check.StillMissing) as e:
+                self._hold_booking(post, e)
+                continue
             refused = self._carousel_refused(post, run)
             if not refused:
                 break
@@ -8534,10 +8554,60 @@ class PipelineCoordinator:
                     + ("Passed." if rec.get("passed") else "It did not pass, so the Reel is held."), section="info",
                 key=f"facts-again:{run['run_id']}")
 
+    def _need_second_check(self, run: dict[str, Any]) -> None:
+        """rc102: nothing of an episode goes out that only its writer's provider has checked (src/second_check.py). One
+        still missing is asked for now; while nobody gives it the post is held and tried again."""
+        from src import second_check
+        from src.release import ReleaseBlocked
+        payload = {**(run.get("script_payload") or {})}
+        payload["topic_id"] = payload.get("topic_id") or run.get("topic_id")
+        if not run.get("master_video_path") or not second_check.needed(payload):
+            return
+        run_dir = Path(run["master_video_path"]).parent
+        got = second_check.state(payload, run_dir)
+        if got == second_check.MISSING:
+            try:
+                got = second_check.make_up(payload, run_dir)
+            except Exception as e:  # noqa: BLE001 - nobody gave it: held, never sent without it
+                raise second_check.StillMissing(f"{second_check.WAITS} ({_error_words(e)})") from e
+        if got == second_check.FAILED:
+            raise ReleaseBlocked(f"The second fact check, made up since, did not pass: "
+                                 f"{second_check.why_failed(run_dir)}")
+
+    def make_up_second_checks(self) -> list[str]:
+        """rc102: the second checks still missing, one after another as soon as a provider answers; returns the runs
+        whose check was made. While a video is being made the checkers are left to it."""
+        from src import second_check
+        done: list[str] = []
+        if self.db.get_active_progress() is not None:
+            return done
+        for row in self.db.list_recent_runs(limit=60):
+            if row["status"] not in SECOND_CHECK_STATUSES or not row.get("master_video_path"):
+                continue
+            run = self.db.get_run(row["run_id"]) or {}
+            payload = {**(run.get("script_payload") or {})}
+            payload["topic_id"] = payload.get("topic_id") or run.get("topic_id")
+            run_dir = Path(row["master_video_path"]).parent
+            if second_check.state(payload, run_dir) != second_check.MISSING:
+                continue
+            try:
+                got = second_check.make_up(payload, run_dir)
+            except Exception as e:  # noqa: BLE001 - nobody answers yet: the next sweep asks again
+                log.info("The second check of %s is still missing (%s).", row["run_id"], e)
+                break
+            done.append(row["run_id"])
+            name, passed = html.escape(self.db.run_label(row["run_id"])), got == second_check.PASSED
+            _notice(self, f"✅ <b>Second fact check made up</b> · {name}\n\nIt was missing while Gemini was out. It "
+                    "passed." if passed else f"⛔ <b>Second fact check did not pass</b> · {name}\n\n"
+                    f"{html.escape(second_check.why_failed(run_dir))}\n\nIt will not post. Make a new version of it.",
+                    section="info" if passed else "needs", key=f"second-check:{row['run_id']}", run=row["run_id"])
+        return done
+
     def _require_release(self, run: dict[str, Any], dry_run: bool = False, retry_now: bool = False,
-                         recheck: bool = True) -> dict[str, Any]:
+                         recheck: bool = True, posting: bool = True) -> dict[str, Any]:
         """The release gate, after the fact re-check a code update calls for (QF-110). `recheck` False (a Short's
-        early upload): a copy that needs that re-check is refused as it is, so its tries are kept for the slot."""
+        early upload): a copy that needs that re-check is refused as it is, so its tries are kept for the slot.
+        `posting`: something goes out now, so another provider than the writer's must have checked the words."""
         from src.release import require_release
         if not dry_run:
             if run.get("run_id"):
@@ -8550,6 +8620,8 @@ class PipelineCoordinator:
                                          "not posted.")
             if recheck:
                 self._recheck_facts(run, retry_now=retry_now)
+            if posting:
+                self._need_second_check(run)
         if not dry_run and run.get("run_id"):
             from src import publishable   # r5 review F4: the gate reads the approved text's credits, as the slot sends
             approved = publishable.approved_card_copy(self.db, run["run_id"])
@@ -10389,6 +10461,16 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
 REHEARSING = "The bot is checking the posts booked for the next days, one at a time (a few minutes)."
 
 
+def _script_comparison(coordinator, bot) -> Callable[[list[dict[str, Any]], int], None]:
+    """/claude compare, once confirmed (development's bot): an operator job, shown in Jobs with its Cancel."""
+    def start(topics: list[dict[str, Any]], limit: int) -> None:
+        from src import claude_compare
+        bot.start_operator_job("Comparing scripts", lambda: claude_compare.job(coordinator, topics, limit),
+                               resource=claude_compare.RESOURCE, late=True,
+                               subject=f"{len(topics)} topic{'s' * (len(topics) != 1)}, at most ${limit}")
+    return start
+
+
 def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
     """/produce (or Render) refused because the production slot is taken (batch 2026-12-09): a worker waiting on a
     review holds it as a run being made does, and the bare "already in progress" sent the operator looking for a
@@ -12004,6 +12086,7 @@ def main(argv=None) -> int:
                          "resend": resend_for_review,
                          "edit": getattr(coordinator, "edit_copy", None),
                          "simpub": coordinator.simulate_publish,
+                         "v2.claudecmp": _script_comparison(coordinator, bot),
                          "rerender": rerender_in_bot,
                          "promote": getattr(coordinator, "promote_run", None),
                          "postnow": getattr(coordinator, "post_now", None),
@@ -12051,6 +12134,7 @@ def main(argv=None) -> int:
                 while not services.wait(120):
                     try:
                         claude_first.announce(db, bot)   # rc102: who writes now and why (the daemon has its own job)
+                        coordinator.make_up_second_checks()   # rc102, as the daemon's own job
                         if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
                             resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
                         drain_queue()   # a queue held by a pause or an install starts once that ends
@@ -12528,6 +12612,14 @@ def main(argv=None) -> int:
             claude_first.announce(coordinator.db, bot)
 
         scheduler.add_job(say_claude_first, "interval", minutes=2, max_instances=1, coalesce=True)
+
+        def second_checks():   # rc102: what Gemini could not check in time, as soon as it answers
+            try:
+                coordinator.make_up_second_checks()
+            except Exception as e:  # noqa: BLE001 - asked again at the next pass, at the latest before the post
+                log.warning("The missing second fact checks could not be made: %s", e)
+
+        scheduler.add_job(second_checks, "interval", minutes=10, max_instances=1, coalesce=True)
 
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and

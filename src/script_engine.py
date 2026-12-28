@@ -175,6 +175,8 @@ def _other_writer(drafts_by: list[str]) -> tuple[Callable[..., Any] | None, str]
     calls, so here it means never); on the Claude engine it is Gemini, on the free tier where heavy work may use it or
     on the billed key under its cap. With Claude first on (src/claude_first.py) it is whichever of the two has not
     written: Gemini, or Claude when Gemini stood in for it."""
+    if claude_first.alone():
+        return None, "each side writes alone in a comparison"
     if claude_first.on() and not any(m.startswith("claude") for m in drafts_by):
         why = claude_first.closed("script_writing")
         return (None, why) if why else (structured_call, config.CLAUDE_MODEL)
@@ -5011,11 +5013,7 @@ class ScriptEngine:
             return False, script_payload, "REJECTED: " + " ".join(problems)
 
         if sheet is not None:  # written from verified facts: trace every claim to them (same evidence each time)
-            with llm.watch_served() as traced:
-                passed, confidence, audits, msg = trace_check.check(script_payload, sheet)
-            if traced and (script_payload.get("llm_models") or {}).get("order") == claude_first.ENGINE:
-                script_payload["llm_models"] = {**script_payload["llm_models"],
-                                                "first_check": list(dict.fromkeys(traced))}
+            passed, confidence, audits, msg = trace_check.check(script_payload, sheet)
             script_payload["copy_check_note"] = trace_check.copy_check_note(script_payload, sheet)   # advisory
             disputed = sum(f["disputed"] for f in sheet["facts"])
             script_payload["fact_sheet_note"] = (f"🧾 Written from a verified fact sheet: {len(sheet['facts'])} facts with quoted "
@@ -5079,7 +5077,8 @@ class ScriptEngine:
         if not (SECOND_CHECK_ENABLED and sheet is not None and free_llm.enabled() and payload.get("origin") in AI_ORIGINS):
             return msg
         try:
-            status, _, _, msg2 = trace_check.evidence_check(payload, sheet)
+            with trace_check.may_be_missing():   # a draft on its way back to the writer: its verdict is not kept
+                status, _, _, msg2 = trace_check.evidence_check(payload, sheet)
         except LLMError as e:
             log.info("The second checker could not look at the rejected draft (%s).", e)
             return msg
@@ -5096,7 +5095,8 @@ class ScriptEngine:
             return "fail", 0.0, [], "No fact sheet: the free engine can't check this script."
         result = ("unavailable", 0.0, [], "Not attempted yet")
         for attempt in range(1, SECOND_CHECK_ATTEMPTS + 1):
-            result = trace_check.evidence_check(payload, sheet)
+            with trace_check.may_be_missing():   # the episode goes on, marked (src/second_check.py)
+                result = trace_check.evidence_check(payload, sheet)
             if result[0] != "unavailable" or attempt == SECOND_CHECK_ATTEMPTS:
                 break
             log.info("Second fact check unavailable (%s); trying again in %d s (%d of %d).",
@@ -5234,10 +5234,12 @@ class ScriptEngine:
         told = self._told(topic["id"], sheet, earlier)
         best = None
         for attempt in range(1, DEEP_ACT_ATTEMPTS + 1):
-            draft = _structured(DEEP_ACT_SYSTEM, _act_prompt(topic, sheet, outline, act_plan, target, earlier, told,
-                                                             findings or [], previous),
-                                ActDraft, effort="high", max_tokens=6000)
+            with llm.watch_served() as wrote:
+                draft = _structured(DEEP_ACT_SYSTEM, _act_prompt(topic, sheet, outline, act_plan, target, earlier, told,
+                                                                 findings or [], previous),
+                                    ActDraft, effort="high", max_tokens=6000)
             text = " ".join(draft.narration_text.split())
+            self._deep_state(topic["id"]).setdefault("writers", {})[text] = list(dict.fromkeys(wrote))
             verdict = self._act_verdict(topic["id"], sheet, act_plan.act_number, text, told, act_plan.fact_ids, target)
             rank = (not verdict["hard_passed"], len(verdict["findings"]))
             if best is None or rank < best[0]:
@@ -5261,8 +5263,16 @@ class ScriptEngine:
         cache = self._deep_state(topic_id).setdefault("traces", {})
         key = (fact_sheet_digest(sheet), act_number, text)
         if key not in cache:
-            cache[key] = trace_check.trace_act(text, sheet, act_number)
+            by = (self._deep_state(topic_id).get("writers") or {}).get(text) or []   # none: not written here
+            cache[key] = (trace_check.trace_act(text, sheet, act_number, by) if claude_first.on()
+                          else trace_check.trace_act(text, sheet, act_number))
         return cache[key]
+
+    def deep_writers(self, topic_id: str, acts: list[DocumentaryAct]) -> list[str]:
+        """The models that wrote these acts, as far as this engine wrote them; [] when it did not write them all."""
+        known = self._deep_state(topic_id).get("writers") or {}
+        by = [known.get(a.narration_text) for a in acts]
+        return list(dict.fromkeys(m for ms in by for m in ms or [])) if by and all(by) else []
 
     def _told(self, topic_id: str, sheet, acts: list[DocumentaryAct]) -> list[str]:
         """The facts the given acts told: their traced fact ids, in order."""

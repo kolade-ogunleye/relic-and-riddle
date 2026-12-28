@@ -47,6 +47,7 @@ def _answer(model, out=None, stop="end_turn", tokens=(1_000, 500), read=0, writt
 def world(monkeypatch):
     """Claude first on with a $170 cap; `claude` decides what each request to it does, `gemini` what Gemini does."""
     db = PipelineDatabase()
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", "production")
     monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
     monkeypatch.setattr(config, "CLAUDE_FALLBACK", False)
     monkeypatch.setattr(config, "CLAUDE_MONTHLY_BUDGET_USD", 0.0)
@@ -93,6 +94,7 @@ def world(monkeypatch):
     w.models = lambda: [kw["model"] for kw in w.asked]
     w.put = lambda usd, model=OPUS: db.record_llm_usage(model, 0, 0, 0, usd, task="script_writing")
     db.set_setting(claude_first.SWITCH, "on")
+    db.set_setting(claude_first.BRAKE, "200")   # the day's brake has tests of its own
     return w
 
 
@@ -220,7 +222,7 @@ def test_claude_is_tried_again_by_itself_and_each_matter_is_said_once(world):
 
 def _over(world):
     with claude_first._changing(world.db) as (state, _):
-        state["until"] = ""
+        state["heavy"]["until"] = ""
 
 
 def test_an_answer_from_before_the_outage_does_not_end_it(world):
@@ -315,7 +317,9 @@ def test_parallel_calls_cannot_pass_the_cap_together(world):
 def test_a_hold_of_a_process_that_died_ends_by_itself(world):
     world.db.set_setting(claude_first.CAP, "10")
     world.db.set_setting(claude_first.HOLD + "dead", "9.0|2020-01-01T00:00:00+00:00")
-    assert claude_first.hold(5.0)
+    with pytest.raises(llm.BudgetExceeded):   # it is booked, not forgotten: $9 of the $10 are gone
+        claude_first.hold(5.0)
+    assert claude_first.spent() == 9.0
 
 
 def test_only_claudes_own_cost_counts(world):
@@ -418,10 +422,13 @@ def test_what_claude_wrote_gemini_checks(world):
     assert _second(world, [OPUS]) == ("pass", [CHECKER]) and world.asked == []
 
 
-def test_what_claude_wrote_another_claude_checks_when_gemini_is_out(world):
+def test_what_claude_wrote_no_claude_checks_unless_the_check_is_marked_missing(world):
     world.gemini = lambda model: gemini.QuotaExhausted("429")
     world.claude = lambda model: _answer(model, SUPPORTED)
-    assert _second(world, [OPUS, SONNET]) == ("pass", [FABLE])
+    with pytest.raises(llm.ProviderUnavailable):
+        _second(world, [OPUS, SONNET])
+    with trace_check.may_be_missing():
+        assert _second(world, [OPUS, SONNET]) == ("pass", [FABLE])
 
 
 def test_what_gemini_wrote_the_other_gemini_model_checks(world):
@@ -432,7 +439,7 @@ def test_what_gemini_wrote_the_other_gemini_model_checks(world):
 def test_what_the_gemini_checker_wrote_claude_checks(world):
     world.gemini = lambda model: SUPPORTED
     world.claude = lambda model: _answer(model, SUPPORTED)
-    assert _second(world, [OPUS, CHECKER]) == ("pass", [FABLE]) and world.gemini_asked == []
+    assert _second(world, [CHECKER]) == ("pass", [FABLE]) and world.gemini_asked == []
 
 
 def test_the_record_names_the_model_that_wrote_after_a_fallback(world):
@@ -474,12 +481,13 @@ def test_the_screen_turns_it_on_and_off_and_sets_the_cap_and_the_day(world, monk
     assert "v2.claude:" in str(handler("cstat", "")[1])
     assert "Now: <b>off</b>" in handler("v2.claude", "")[0]
     text, buttons = handler("v2.claudeask", "")
-    assert "at most $170" in text and not claude_first.on()   # the question alone changes nothing
+    assert "at most $170" in text and "$200 a day" in text
+    assert not claude_first.on()   # the question alone changes nothing
     assert buttons[0][0]["callback_data"] == "v2.claudeon:"
     assert "Turned on" in handler("v2.claudeon", "")[0] and claude_first.on()
     from src.telegram_commands import normalise_command
     assert normalise_command("claude", "") == ("v2.claude", "")
-    for typed in ("cap 155", "day 14"):
+    for typed in ("cap 155", "day 14", "brake 200"):
         handler(*normalise_command("claude", typed))
     assert claude_first.cap() == 155 and claude_first.cycle_day() == 14
     for wrong in ("cap 0", "cap 9999", "cap x", "day 32", "day"):
@@ -488,6 +496,7 @@ def test_the_screen_turns_it_on_and_off_and_sets_the_cap_and_the_day(world, monk
     assert "Turned off" in handler("v2.claudeset", "off")[0] and not claude_first.on()
     said = [r["payload"] for r in world.db.list_audit_logs() if r["action"] == "setting"]
     assert said[::-1] == ["Claude first: on", "Claude first: cap $155", "Claude first: cycle from day 14",
+                          "Claude first: at most $200 a day",
                           "Claude first: off"]
 
 

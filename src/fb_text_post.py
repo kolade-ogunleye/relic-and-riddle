@@ -807,11 +807,15 @@ def posted_text_problems(text: str) -> list[str]:
     return [f"a link or web address in the posted text ({found.group(0)})"] if found else []
 
 
-def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any]) -> list[str]:
+def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any],
+               writers: list[str] | None = None) -> list[str]:
     """The checks other copy passes (main._verify_final_copy): the trace check against the fact sheet, then the
-    evidence re-check against the quotes. A check that cannot give a pass is a problem: fail closed."""
+    evidence re-check against the quotes. A check that cannot give a pass is a problem: fail closed. `writers`: the
+    models that wrote it, none of which gives the second check."""
     from . import trace_check
     payload: dict[str, Any] = {"caption": body}
+    if writers:
+        payload["llm_models"] = {"writer": list(dict.fromkeys(writers))}
     if trace:
         payload["sentence_trace"] = trace
     passed, _, _, notes = trace_check.check(payload, sheet)
@@ -839,17 +843,19 @@ def write_copy(db: Any, sel: Selection, sheet: dict[str, Any], run: dict[str, An
                ) -> tuple[str | None, list[dict[str, Any]], list[str]]:
     """(the post's full text, its trace, []) once a draft passes every rule and both fact checks, else (None, trace,
     the last draft's problems). The writer gets one revision with the problems found."""
+    from .llm import watch_served
     payload = run.get("script_payload") or {}
     title = str(payload.get("title") or run.get("topic_id") or "")
     problems: list[str] = []
     trace: list[dict[str, Any]] = []
     for _ in range(MAX_ATTEMPTS):
-        body, trace = assemble(_write(WRITER_SYSTEM, _prompt(sel, title, problems)))
+        with watch_served() as wrote:
+            body, trace = assemble(_write(WRITER_SYSTEM, _prompt(sel, title, problems)))
         text = full_text(body, sel.sources(sheet))
         problems = (copy_problems(body, trace, sel, sheet, payload) or posted_text_problems(text)
                     or ledger_problems(db, sel, text, post_key))
         if not problems:
-            problems = fact_check(body, trace, sheet)
+            problems = fact_check(body, trace, sheet, *([wrote] if wrote else []))
         if not problems:
             return text, trace, []
     return None, trace, problems

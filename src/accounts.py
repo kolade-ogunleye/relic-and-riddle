@@ -45,7 +45,7 @@ REPEATS = 2                # a temporary error is a problem from the second chec
 RETRY_AFTER_MAX = 10       # a 429's Retry-After this long or shorter is waited before the one retry; longer: no retry
 SHAPE_ERRORS = (AttributeError, TypeError, KeyError)   # an answer of another shape: a real check error, said at once
 _sleep = time.sleep
-EVENT_KEY = "accounts"     # the nightly check's own Needs-you item (main._improvement_cycle): closed by a clean check
+EVENT_KEY = "accounts"     # the nightly check's own item, until rc103: its condition (cond:accounts) says it alone
 _in_flight = threading.Lock()
 FORCED_WAIT_SECONDS = 300  # R2-N4: a forced check waits this long at most for an automatic one, then checks anyway
 

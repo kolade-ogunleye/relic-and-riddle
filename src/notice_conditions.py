@@ -199,7 +199,7 @@ def _photo_hold(db) -> list[dict[str, Any]]:
 
 
 def _queue(db) -> list[dict[str, Any]]:
-    from . import control
+    from . import autopilot, config, control
     e = html.escape
     out: list[dict[str, Any]] = []
     topics = db.list_all_topics()
@@ -228,7 +228,9 @@ def _queue(db) -> list[dict[str, Any]]:
             out.append({"key": PREFIX + "low-queue", "section": notes.NEEDS, "emoji": "📋",
                         "title": "The queue is running empty", "subject": "", "count": 1,
                         "matter": ["few are ready"] + ["none is ready"] * none,
-                        "body": low + " One episode is made a day. Queue says what each waiting topic needs.",
+                        "body": low + (f" Up to {config.AUTOPILOT_STARTS_PER_DAY} runs a day use them."
+                                       if autopilot.active(db) else " One episode is made a day.")
+                        + " Queue says what each waiting topic needs.",
                         "actions": [{"text": "📋 Queue", "callback_data": "qrefresh:"},
                                     {"text": "💡 Ideas", "callback_data": "cideas:"}]})
     return out
@@ -241,7 +243,13 @@ def _late(db) -> list[dict[str, Any]]:
     e = html.escape
     out: list[dict[str, Any]] = []
     active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
-    for late in control.rerenderable_runs(db) if not active else []:
+    busy = (db.get_run(active["run_id"]) or {}).get("topic_id") if active else None
+    for late in control.rerenderable_runs(db):
+        if active:   # rc103: nothing new is said while a run is made, and what was said stays: it rang again after each
+            key = PREFIX + "late:" + late["run_id"]
+            if late.get("topic_id") != busy and notes.has_open(db, key):   # else that run is its new version
+                out.append({"key": key, "keep": True})
+            continue
         if late.get("status") == "rejected":
             continue   # rc92: you did it; History makes it again
         if any(notes.has_key(db, key + late["run_id"]) for key in (notes.FAIL_PREFIX, "gate:")):
@@ -292,10 +300,12 @@ def _candidate(db) -> list[dict[str, Any]]:
     candidates = control.post_candidates(db, limit=1) if not active else []
     if candidates:
         run_id = candidates[0]["run_id"]
+        unbooked = db.cancelled_booking(run_id)   # rc103: a real video whose booking was cancelled is no test
         out.append({"key": PREFIX + "candidate:" + run_id, "section": notes.INFO, "emoji": "🚀",
-                    "title": "A test run can be posted",
+                    "title": "Approved, not booked" if unbooked else "A test run can be posted",
                     "subject": db.run_name(run_id), "run": run_id,
-                    "body": "It is finished. Post for real asks you first.", "count": 1,
+                    "body": ("Its booking was cancelled." if unbooked else "It is finished.")
+                    + " Post for real asks you first.", "count": 1,
                     "actions": [{"text": "Post for real", "callback_data": f"postreal:{db.run_key(run_id)}"}]})
     return out
 
@@ -522,9 +532,9 @@ def sync(db, now: float | None = None) -> dict[str, int]:
 # the others at their own resolving event, through notifications.resolve)
 _EVENT_PATTERNS = ("not-ready:%", "gate:%", "unlicensed:%", "missed:%", notes.VERSION_WAIT + "%", "post-failed:%",
                    "post-held:%", "carousel-expired:%", "rehearsal:%", "tiktok-not-booked:%", "undelivered:%",
-                   "review-lost:%", "review-blocked:%", "research-named:%", "second-check:%")
+                   "review-lost:%", "review-blocked:%", "research-named:%", "second-check:%", "fact-starved:%")
 _EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped", "no-video", "worker-crash",
-               "batch-failed")
+               "batch-failed", "rerender-refused", "accounts")
 # A run that got past its review, or was given up there: what was said of sending or resuming the review is over. A
 # failed or an approved one is not: the approval itself may be what failed
 # (rc99 review), but for one whose topic a later run took on
@@ -568,13 +578,17 @@ def resolve_events(db) -> int:
                 emoji, title, subject, body = notes.parse(not_ready_text(topics[ref], not_ready_reason(ref)))
                 notes.post(db, item["section"], key, title, body, emoji=emoji, subject=subject,
                            actions=NOT_READY_ACTIONS, replace=True, ring=False, keep_time=True)
-        elif key in ("photos-not-ready", "photos-moved-back"):
+        elif key in ("photos-not-ready", "photos-moved-back", "accounts"):   # accounts: cond:accounts says it (rc103)
             done = True   # rc92: no longer sent (a waiting topic is on Queue); one from before the update closes
         elif kind == "review-blocked":   # rc99: said by the condition's own line since; one from before it closes
             done = True
         elif kind in ("post-failed", "post-held", "carousel-expired", "rehearsal") or (
                 kind == "missed" and ref.isdigit()):
-            done = _booked_again(db, ref)
+            # a rehearsal speaks of a post still to come: over once it went out, or was cancelled (rc103)
+            done = _booked_again(db, ref) or kind == "rehearsal" and ref.isdigit() and not db.booking_open(int(ref))
+        elif key == "rerender-refused" or kind == "fact-starved":   # rc103: a run began since
+            from . import today
+            done = today.began_since(db, float((notes.open_item(db, key) or {}).get("updated_at") or 0))
         elif kind == "tiktok-not-booked":
             done = any(p["kind"] == "tiktok" for p in db.list_scheduled_posts(LIVE_BOOKINGS, run_id=ref))
         elif kind in ("undelivered", "review-lost") or key == "worker-crash":
@@ -583,8 +597,10 @@ def resolve_events(db) -> int:
                 run.get("status") != "approved" and bool(notes.replaced_runs(db, [run["run_id"]], made=True))))
             done = _since(db, key, bool(run) and run.get("status") in SETTLED, (run or {}).get("updated_at")) and done
         elif kind == "second-check":   # rc102: nothing of that run posts; you gave it up, or its topic was made again
-            done = (db.get_run(ref) or {}).get("status") in ("rejected", "regenerate", "cancelled") or bool(
-                db.made_again(ref))
+            status = (db.get_run(ref) or {}).get("status")
+            done = status in ("rejected", "regenerate", "cancelled") or bool(db.made_again(ref)) or (
+                status == "published" and not db.list_scheduled_posts(   # rc103: all of it is out, or settled
+                    ("pending", "waiting", "posting", "blocked"), run_id=ref))
         elif kind == "research-named":   # you dropped that topic, or put it on hold: there is nothing to ask for again
             from .db import SET_ASIDE_STATUSES
             topic = db.get_topic_by_id(ref)

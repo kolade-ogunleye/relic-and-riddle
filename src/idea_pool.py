@@ -1199,6 +1199,7 @@ def warn_low(db: Any, notify: Callable[..., Any]) -> None:
         n = left_to_check(db)
         notifications.say(notify, f"⚠️ <b>Ideas run low</b>: {n} left to check, enough for about {weeks} "
                           f"week{'s' * (weeks != 1)}. The nightly search finds too few.", group="needs", key=LOW,
+                          matter="low",
                           actions=[{"text": "💡 Ideas", "callback_data": "cideas:"}])
 
 

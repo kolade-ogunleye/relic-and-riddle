@@ -156,6 +156,29 @@ def _line(f: dict[str, Any]) -> str:
     return f"{f['item']} {left} ({f['when'].isoformat()})"
 
 
+def _words(new: list[dict[str, Any]]) -> tuple[str, str]:
+    """(the title, what to do) for what ends (rc103: "The Facebook sign-in ends soon" was said of Facebook's interface
+    version, and of a date nobody knows)."""
+    version = [f for f in new if f["group"].startswith("Graph API")]
+    renew = "Ask for a new sign-in to be made." if len(version) < len(new) else ""
+    move = f"Ask for the newer interface version to be set ({CHANGELOG})." if version else ""
+    do = " ".join(x for x in (renew, move) if x)
+    if all(f["unknown"] for f in new):
+        return "A Facebook end date could not be read", do
+    if len(version) == len(new):
+        return "Facebook's interface version ends soon", do
+    return ("Facebook dates to look at" if version or any(f["unknown"] for f in new)
+            else "The Facebook sign-in ends soon"), do
+
+
+def _stops() -> str:
+    """What really stops then: with Upload-Post posting, only what the bot asks Facebook for itself."""
+    if config.META_DIRECT_FALLBACK or not config.is_configured(config.UPLOAD_POST_API_KEY):
+        return "Without it, what the bot posts there itself stops after that day."
+    return ("Posts go on through Upload-Post. What stops is what the bot asks Facebook for itself: the figures, the "
+            "captions and the cover.")
+
+
 def notify_due(db, bot, *, today: date | None = None) -> list[str]:
     """Sends one Needs-you notice with every date newly due (14 days, then 3 days, or unknown) and returns the
     lines said. Never raises and never blocks anything: a failed delivery is retried at the next check."""
@@ -186,9 +209,9 @@ def notify_due(db, bot, *, today: date | None = None) -> list[str]:
                 db.set_setting(NOTICE_KEY, json.dumps(dict(sorted(keep.items()))))
             return []
         lines = [_line(f) for _, f in new]
-        text = ("⛔ <b>The Facebook sign-in ends soon</b>\n" + "\n".join("• " + html.escape(x) for x in lines)
-                + "\nWithout a new one, nothing goes out there after that day. Renew the token, or move "
-                  "META_GRAPH_VERSION on (" + html.escape(CHANGELOG) + ").")
+        head, do = _words([f for _, f in new])
+        text = "\n".join([f"⛔ <b>{head}</b>", *("• " + html.escape(x) for x in lines),
+                          f"{_stops()} {html.escape(do)}"])
         from . import notifications
         if not notifications.say(bot.notify, text, group="needs", key="graph-dates",
                                  matter="\n".join(sorted(sig for sig, _ in due))):

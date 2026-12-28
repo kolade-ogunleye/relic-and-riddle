@@ -435,7 +435,7 @@ def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch
     if why == "paused":
         monkeypatch.setattr(main, "is_paused", lambda db: True)
         daily(content_format="dual")
-        assert said == [("Daily run", "skipped: production is paused. Send /resume to re-enable.")]
+        assert said == [("Daily run", "skipped: everything was paused when it was due.")]
     else:
         daily(manual=True)
         assert inner["after"] == inner["said"]   # rc92: not skipped any more: it waits (test_rc92_lost_days)

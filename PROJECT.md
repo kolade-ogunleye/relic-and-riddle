@@ -81,6 +81,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
 | `src/fb_gallery.py` | A carousel's Facebook gallery on a later free day (rc99), when the carousel went to Instagram alone for its day: which are owed, their days planned together, the checks and the claim before the one upload. |
 | `src/job_names.py` | Whom a background job is about: the topic, run or typed words its panel, result and buttons name. |
+| `src/meta_token.py` | One Meta token for everything (rc99): the Page's token derived from it and kept in memory, renewed when refused, and the daily check of what it reaches. |
 | `src/own_lettering.py` | Lettering that belongs to what a picture shows: an old map's place names, a coin's legend. |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
 | `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
@@ -116,6 +117,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
 | `src/number_card.py` | The Reel's number (rc92): one figure as the voice says it, its hedge above and what it counts below, stacked on one left edge; every doubt is said once. |
 | `src/review_state.py` | Where each waiting review stands (rc99): ready, one step of yours first, or only a new version: one answer for the pinned card, Reviews, Home and the count. |
+| `src/short_cover.py` | A YouTube Short's cover, set by itself a few minutes after the Short is out (rc99), with a few spaced tries and one notice if YouTube never takes it. |
 | `src/span_card.py` | The Reel's span of time (rc92): two dates said together with one bar between them, and in gold how long that is, reckoned from the two signed dates. |
 | `src/documentary_length.py` | How long a 16:9 documentary may be, from what the topic can supply: the least of DOC_MAX_MINUTES, its deep sheet's facts and its pictures, never padded; under DOC_FLOOR_MINUTES Reel-only, under DOC_TARGET_MINUTES it says what would reach it. |
 | `src/edit_refusal.py` | An Edit text the fact check refused, kept with its run and said whole (rc87). |
@@ -124,8 +126,16 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/end_card.py` | The 9:16 Reel ends on the loop bridge (loop_bridge, below) |
 | `src/engagement_learning.py` | Which share-and-follow ask and which audience question a Reel is written with, learned from what its viewers did (2026-11-01). |
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
-| `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): the stored choice wins over `FB_TEXT_POSTS` and `FB_PHOTO_CARDS`, the starting values; the one reader of all three |
-| `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
+| `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): and how many text posts a week (Two a week, Every day): the stored choice wins over `FB_TEXT_POSTS`, `FB_PHOTO_CARDS` and `FB_TEXT_POST_DAYS`, the starting values; the one reader of all of them |
+| `src/fb_text_post.py` | Facebook text posts, one every day (QF-151, rc100): five formats, the facts each needs, the writer and its rules, the checks, the review card, booking and posting via upload_text; the lane machinery the photo card shares. |
+| `src/fb_text_supply.py` | Which published episode, or which date in history, gives a day's post its facts: topics in turn, nothing told twice, sensitive ones a clear day apart. |
+| `src/fb_text_week.py` | 📝 Facebook week: the next days' text posts and photo cards on one screen, each word for word; Approve all (one confirmation bound to the exact posts), Edit, Skip, Swap. |
+| `src/fb_post_report.py` | What the text posts and photo cards bring: their own numbers 1, 3, 7 and 28 days on, the formats compared after four weeks, and the Reels before and since. |
+| `src/feed_budget.py` | What the daily Facebook posts may ask of the models: the weekly limit, the back-off after an outage, the written draft kept for the missing check. |
+| `src/feed_facts.py` | Corrected facts and second sources for the daily Facebook posts (data/feed_facts.json), laid over an episode's sheet in memory. |
+| `src/feed_faults.py` | What the daily Facebook posts could not read (a sheet, a record, a date): left out, said once. |
+| `src/feed_reader.py` | The second reader of a Facebook post: scores it on five things and confirms that its lines without a fact state none. |
+| `src/history_dates.py` | "Today in history": the calendar of fact-checked dates (data/history_dates.json), its rules and its loader. |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |
@@ -285,6 +295,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/then_now.py` | "Then and now": an old photograph of the site (1960 or earlier) and a recent one (2000 or later), revealed with a wipe, each labelled with the year its own... |
 | `src/timeline_dense.py` | Five-event timelines retain dates and words inside the existing safe box. |
 | `src/today.py` | Today's video, or why there is none, and whether everything is in order (rc92): one answer for Home, Status and the pinned card. |
+| `src/token_mask.py` | What is kept of a Meta refusal: its numbers alone, and anything of the form of a Meta token masked whole before it is cut, logged, shown or stored. |
 | `src/topic_engine.py` | Topic rotation and status tracking, backed by the SQLite database (src/db.py). |
 | `src/topic_intake.py` | The queue's gate (rc92): a topic is made once it has 9 usable, approved pictures and 6 proven facts; what every other one waits for, and the nightly search for its pictures. |
 | `src/topic_names.py` | A topic's name in little room (rc99): the part of its title that holds its proper name and that no other topic shares. |

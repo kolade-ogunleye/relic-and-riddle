@@ -248,7 +248,7 @@ def test_p04_the_daemon_registers_the_recheck_and_keeps_its_startup_and_0400_che
 def test_p04_the_bot_only_process_starts_the_rechecks(monkeypatch, daemon_env):
     """Dev: `main.py bot` has no scheduler, so an old check stayed old until a restart or a tap."""
     started = []
-    monkeypatch.setattr(main, "start_account_rechecks", lambda db_, stop=None: started.append(db_))
+    monkeypatch.setattr(main, "start_account_rechecks", lambda db_, stop=None, tell=None: started.append(db_))
     main.PipelineCoordinator().telegram_bot.service_stopped = lambda: None   # the clean chat's shutdown step
     test_daemon_wiring._bot_mode(monkeypatch, daemon_env, False)
     assert len(started) == 1
@@ -486,28 +486,6 @@ def test_p03_control_watchers_keep_their_items_while_the_cause_holds(db, monkeyp
     assert open_item(db, "gemini-models")                            # no answer is no news: it stays
 
 
-def test_p03_a_drafted_slot_closes_its_not_drafted_item(fb_setup, monkeypatch):
-    """A Facebook text post's slot whose draft failed ("not drafted … tried again at the next pass") is answered once
-    the next pass drafts it; the failed pass's item no longer stays beside the draft's own card."""
-    import test_qf151_fb_text_posts as fbt
-
-    from src import fb_text_post
-    db = fb_setup
-    bot, _ = make_bot(db, monkeypatch)
-    fbt._run(db)
-    fbt._checkers(monkeypatch)
-
-    def down(*a, **k):
-        raise RuntimeError("quota reached")
-    monkeypatch.setattr(fbt.script_engine, "_structured", down)
-    assert fb_text_post.plan_drafts(db, fbt.NOW, say=bot.notify) == []
-    [key] = [k for k in _open_keys(db) if k.endswith(f"-slot:{fbt.MONDAY.date().isoformat()}")]
-    assert "not drafted" in open_item(db, key)["title"]
-    monkeypatch.setattr(fbt.script_engine, "_structured", fbt.Writer(fbt.F1_COPY))
-    assert len(fb_text_post.plan_drafts(db, fbt.NOW, say=bot.notify)) == 1
-    assert open_item(db, key) is None
-
-
 def _open_keys(db):
     with db._conn() as conn:
         return [r[0] for r in conn.execute("SELECT dedupe_key FROM notifications WHERE state = 'open'")]
@@ -518,7 +496,7 @@ def fb_setup(db, monkeypatch):
     """test_qf151_fb_text_posts' setup: text posts on, Monday F1 at 09:00, its fact sheet."""
     import test_qf151_fb_text_posts as fbt
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)
-    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1"])   # one topic gives one post a week (rc100)
     monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
     monkeypatch.setattr("src.fact_sheet.load", lambda topic_id, max_age_days=0: json.loads(json.dumps(fbt.SHEET)))

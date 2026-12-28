@@ -182,6 +182,26 @@ def test_it_gives_its_day_to_whatever_needs_it(world, bench, monkeypatch, taker)
     assert (fg._day(moved) - fg._day(day)).days == 1 and len(_galleries(db)) == 1 and coord.sent == []
 
 
+def test_from_tuesday_to_thursday_it_shares_the_day_with_a_text_post_four_hours_apart(world, monkeypatch):
+    """Operator, 27 December 2026. 29 December is a Tuesday, 1 January a Friday; never two grids on one day."""
+    db, ids, _ = world({"colossi": 1, "obelisk": 1})
+    _flags(monkeypatch, text=True)
+    monkeypatch.setattr(config, "FACEBOOK_CAROUSEL_DAYS", ["tue", "fri"])
+    tuesday, friday = M.at("2026-12-29 09:00"), M.at("2027-01-01 09:00")
+    run, other = ids["colossi"]["run_id"], ids["obelisk"]["run_id"]
+    for at in (tuesday, friday):
+        db.add_scheduled_post(other, "fb_text", at.astimezone(UTC).isoformat(), [])
+
+    def why(at):
+        return fg.Days(db, NOW).problem(run, at)
+    assert why(tuesday + timedelta(hours=4)) == "" and why(tuesday + timedelta(hours=10)) == ""
+    assert why(tuesday + timedelta(hours=3)) == "no"                  # too close
+    assert why(friday + timedelta(hours=10)) == "no"                  # not midweek: one of them a day
+    db.add_scheduled_post(other, fg.KIND, (tuesday + timedelta(hours=10)).astimezone(UTC).isoformat(), [],
+                          status="published")
+    assert why(tuesday + timedelta(hours=5)) == "no"                  # two grids never share a day
+
+
 def test_a_slot_missed_while_the_bot_was_off_moves_on(world):
     db, ids, coord = world({"colossi": 0})
     _pass(coord, NOW)

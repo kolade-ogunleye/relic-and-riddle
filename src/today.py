@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import config
+
 SCHEDULE_KEY = "daemon_schedule"   # the daily run's time (main.DAEMON_SCHEDULE_KEY); empty on a bot with none
 START_GRACE = timedelta(minutes=10)   # a daily run may take this long to show
 # At most, from a daily start to its run's record: the checks, the pictures, and a wait for a busy Commons (35 min)
@@ -171,7 +173,7 @@ def runs_since(db, day_start: float) -> list[dict[str, Any]]:
             made = datetime.fromisoformat(str(run["created_at"])).timestamp()
         except (TypeError, ValueError):
             continue
-        if made >= day_start and run.get("content_format") != "deep-dive":
+        if made >= day_start and run.get("content_format") != config.LONG_RUN:
             out.append(run)
     return out
 

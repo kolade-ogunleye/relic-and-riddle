@@ -363,10 +363,10 @@ def _carousel_choices(db: Any, target: dict[str, Any], now: datetime) -> list[da
     """The carousel times no other carousel has, on days whose one Facebook picture post is not another. One held back
     between sensitive topics is offered the times against that rule too."""
     from . import cadence
-    from .fb_text_post import feed_days
+    from .fb_text_post import feed_moments, grid_kept_off
     from .posting_view import carousel_outlook
     post = target["post"]
-    outlook, feed, on = carousel_outlook(db, now), feed_days(db), post_schedule.feed_posts_on(db)
+    outlook, feed, on = carousel_outlook(db, now), feed_moments(db), post_schedule.feed_posts_on(db)
     held = post["id"] in outlook["refused"] or bool((post.get("detail") or {}).get("waiting_for"))
     others = [at for pid, at in outlook["plan"].items() if pid != post["id"]]
     slots, reel_at = cadence.carousel_slots(db), post_schedule.carousel_reel(db, post)[1]
@@ -374,7 +374,7 @@ def _carousel_choices(db: Any, target: dict[str, Any], now: datetime) -> list[da
     day = start.astimezone(post_schedule.tz()).date()
     return [s for n in range(FARTHEST.days) for s in slots(day + timedelta(days=n))
             if s >= start and s != outlook["plan"].get(post["id"]) and not any(abs(s - t) < APART for t in others)
-            and not (s.date() in feed and "facebook" in post_schedule.carousel_platforms(s, on))
+            and not ("facebook" in post_schedule.carousel_platforms(s, on) and grid_kept_off(s, feed))
             and (held or not _spacing(db, target["run"], s))]
 
 

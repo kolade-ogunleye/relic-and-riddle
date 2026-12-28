@@ -200,6 +200,11 @@ def copies(db: Any, run_id: str) -> list[dict[str, Any]]:
     return _query(db, "run_id = ?", (run_id,))
 
 
+def private_copies(db: Any) -> list[dict[str, Any]]:
+    """Every copy read as private on our channel, ready for its Reel."""
+    return _query(db, "state = 'private' AND video_id IS NOT NULL")
+
+
 def copy_states(db: Any, run_id: str) -> list[list[Any]]:
     """[id, state] of the run's copies: what a confirmation about its Short is bound to (control._short_binding)."""
     return [[r["id"], r["state"]] for r in copies(db, run_id)]
@@ -1123,6 +1128,9 @@ def settle_missing(db: Any, publisher: MetaPublisher, run_id: str, link: str | N
     link = (link or "").strip() or None
     if link is not None and (len(link) > 300 or not _youtube_url(link)):
         return {"status": "refused", "error": "that is not a YouTube link (youtube.com or youtu.be)"}
+    from .short_cover import link_problem
+    if why := link_problem(db, run_id, link):
+        return {"status": "refused", "error": why}
     with publisher.short_action(run_id) as held:
         if not held:
             return publisher._busy(run_id)

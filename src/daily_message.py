@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import autopilot, recovery
+from . import autopilot, config, recovery
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def made(db: Any, now: datetime, since: datetime | None = None) -> list[str]:
     from_, out, seen = since or now - timedelta(days=1), [], set()
     for run in db.list_recent_runs(limit=40):
         begun, last = recovery._at(run.get("created_at")), recovery._at(run.get("updated_at"))
-        if run.get("content_format") == "deep-dive" or not begun or not last or last < from_ or (
+        if run.get("content_format") == config.LONG_RUN or not begun or not last or last < from_ or (
                 now - begun > BEGUN_WITHIN):
             continue
         tid, status = str(run.get("topic_id") or ""), str(run.get("status"))
@@ -86,7 +86,7 @@ def stuck(db: Any, now: datetime) -> list[str]:
         why = html.escape(stop["why"], quote=False)
         out.insert(0, f"Only the daily run starts. {why} A finished video, the next version or "
                       "your tap ends this.")
-    elif why := autopilot.uncapped():
+    elif why := autopilot.uncapped(db):
         out.insert(0, f"Only the daily run starts by itself: {html.escape(why)}.")
     return out
 

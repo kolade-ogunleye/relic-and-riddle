@@ -25,6 +25,7 @@ from typing import Dict, Any, ClassVar, Iterator, List, Optional
 
 from .config import DATA_DIR, TOPICS_DIR
 from .operator_jobs import Refusal
+from .token_mask import meta_tokens
 
 DB_PATH = DATA_DIR / "pipeline.db"
 # A topic stuck "in_production" longer than this is assumed to be from a crashed run.
@@ -1155,12 +1156,13 @@ class PipelineDatabase:
                            (run_id, self.UPLOAD_ANSWER_CHANNEL)).fetchone()
         return row["status"] if row else None
 
-    def topic_problem(self, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False) -> str:
+    def topic_problem(self, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False,
+                      daily: bool = False) -> str:
         """Why the topic cannot be made or published at `at` (now by default): its editorial hold, or a sensitive
-        topic's spacing (src/topic_policy.topic_problem); "" when it can."""
+        topic's spacing (src/topic_policy.topic_problem; `daily`: spacing_problem's); "" when it can."""
         from .topic_policy import topic_problem
         with self._conn() as conn:
-            return topic_problem(conn, topic_id, at, run_id=run_id, spacing_only=spacing_only)
+            return topic_problem(conn, topic_id, at, run_id=run_id, spacing_only=spacing_only, daily=daily)
 
     def selection_problem(self, topic: dict[str, Any], now: datetime | None = None) -> str:
         """Why a run of `topic` started now could not post: its hold, or a sensitive topic's spacing judged on the day
@@ -1217,7 +1219,8 @@ class PipelineDatabase:
         """Human-readable name for a run: "Title" (topic) · date."""
         run = self.get_run(run_id)
         if not run:
-            return run_id
+            from .history_dates import label as date_label   # rc100: a text post of a date in history has no run
+            return date_label(run_id) or run_id
         topic = self.get_topic_by_id(run["topic_id"]) or {}
         title = run["script_payload"].get("title") or topic.get("title") or run["topic_id"]
         place = (topic.get("location") or {}).get("name") or topic.get("title", "")
@@ -1251,7 +1254,8 @@ class PipelineDatabase:
     def run_name_within(self, run_id: str, room: int) -> str:
         """A run's short name where it must fit (a button, the lock screen): name_within."""
         names = self.run_names(run_id)
-        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else run_id[:room]
+        return name_within(names[0] or names[1] or self.run_name(run_id), room, names[1]) if names else (
+            self.run_label(run_id)[:room])
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:
@@ -1433,6 +1437,7 @@ class PipelineDatabase:
         return row["value"] if row else default
 
     def set_setting(self, key: str, value: str):
+        value = meta_tokens(value) if isinstance(value, str) else value     # no Meta token is ever stored
         with self._conn() as conn:
             conn.execute("""
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -1816,7 +1821,7 @@ class PipelineDatabase:
             conn.execute("""
             INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-            """, (topic_id, run_id, channel, status, json.dumps(response_payload, default=str), _now()))
+            """, (topic_id, run_id, channel, status, meta_tokens(json.dumps(response_payload, default=str)), _now()))
 
     # A video's own receipts: every channel but the companions ("upload-post:carousel", "facebook:cover", ...), the dry
     # run and the coordinator's placeholder. One run counts once whatever the number of platforms or retries. A
@@ -1964,10 +1969,13 @@ class PipelineDatabase:
             run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is not None and run["status"] in self.POSTING_RUN_STATUSES:
                 return None
-            # a Short found public before its Reel ("early": short_upload) does not make the Reel posted
+            # a Short found public before its Reel ("early": short_upload) does not make the Reel posted, nor does work
+            # on that Short: its cover, set while the Reel still waits
+            from .topic_policy import UPKEEP_CHANNELS
             if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown') "
+                            f"AND channel NOT IN ({','.join('?' * len(UPKEEP_CHANNELS))}) "
                             "AND NOT (channel = 'youtube-shorts' AND COALESCE(response_payload_json, '') LIKE "
-                            "'%\"early\": true%')", (run_id,)).fetchone():
+                            "'%\"early\": true%')", (run_id, *UPKEEP_CHANNELS)).fetchone():
                 return None
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():

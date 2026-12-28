@@ -24,7 +24,7 @@ import re
 import time
 from datetime import UTC, datetime, timezone
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Dict, Any, List, Optional, Tuple
 
 import requests
@@ -292,7 +292,7 @@ class UploadPostPublisher:
 
     def publish_short(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         """The approved 9:16 Reel to YouTube. YouTube makes a vertical video of 3 minutes or less a Short
-        by itself (no flag exists); a custom thumbnail is not sent, since Shorts take a frame. Its own
+        by itself (no flag exists); its cover follows once it is processed (src/short_cover.py). Its own
         idempotency key: reusing the Reel's would return the Reel's upload instead of making this one."""
         _assert_recovery_unlocked()
         if not self.configured():
@@ -330,23 +330,29 @@ class UploadPostPublisher:
     def set_youtube_thumbnail(self, video_id: str, image: Path) -> Dict[str, Any]:
         """A custom thumbnail for a published YouTube video or Short (Upload-Post's youtube/thumbnail endpoint:
         JPG/PNG at most 2 MB, 1080x1920 recommended for a Short, verified channel required). Best-effort:
-        returns {"set": bool, "error": str|None}; never raises (operator, 2026-10-24: the first Short had none)."""
+        returns {"set": bool, "error": str|None, "status": the HTTP status}, and "pending" when YouTube still processes
+        the video (HTTP 202: Upload-Post sets the cover then, so it is not set yet); never raises (operator, 2026-10-24: the first Short had none). Since 3
+        November 2026 YouTube shows a Short's on the Shorts tab too. A bigger file is sent as a smaller copy
+        (_thumbnail_file)."""
         image = Path(image)
         if not image.is_file():
             return {"set": False, "error": "thumbnail file missing"}
-        if image.stat().st_size > 2 * 1024 * 1024:
-            return {"set": False, "error": f"thumbnail over 2 MB ({image.stat().st_size // 1024} KB)"}
         try:
-            with open(image, "rb") as handle:
+            with _thumbnail_file(image) as sent, open(sent, "rb") as handle:
                 response = requests.post(f"{self.base_url}/uploadposts/youtube/thumbnail", headers=self._headers(),
                                          data=[("user", self.user), ("video_id", video_id)],
                                          files={"thumbnail": (image.name, handle, "image/jpeg")}, timeout=300)
         except requests.RequestException as e:
             return {"set": False, "error": f"could not reach Upload-Post: {e}"}
-        body = self._json(response)
-        if response.status_code < 400 and body.get("success"):
+        except (OSError, ValueError) as e:   # it cannot be read as a picture, or no quality fits
+            return {"set": False, "error": f"thumbnail over 2 MB, and no smaller copy could be made: {e}"[:300]}
+        body, status = self._json(response), response.status_code
+        if status < 400 and (status == 202 or body.get("pending")):
+            return {"set": False, "pending": True, "error": None, "status": status}
+        if status < 400 and body.get("success"):
             return {"set": True, "error": None, "thumbnails": body.get("thumbnails")}
-        return {"set": False, "error": f"HTTP {response.status_code}: {body.get('error') or body.get('message') or body}"[:300]}
+        return {"set": False, "status": status,
+                "error": f"HTTP {status}: {body.get('error') or body.get('message') or body}"[:300]}
 
     def publish_photos(self, kind: str, photos: List[str], caption: str, platforms: List[str], key: str,
                        alt_texts: Optional[List[str]] = None, first_comment: str = "",
@@ -892,6 +898,14 @@ def _status_reason(body: dict[str, Any]) -> str:
     return ("; ".join(said) or platform_words(body) or "no reason given")[:300]
 
 
+def _graph_failed(method: str, url: str, status: int, body: Any) -> PublishFailed:
+    """A Graph refusal by its numbers alone: Meta's own words may repeat the token (src/token_mask.py)."""
+    from .token_mask import meta_tokens, refusal
+    error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    return PublishFailed(f"Graph {method} {meta_tokens(url.split('?')[0])}: {refusal(status, error)}", status=status,
+                         code=error.get("code"), subcode=error.get("error_subcode"))
+
+
 class InstagramGraphPublisher:
     """Instagram Reels via Content Publishing API resumable upload (Facebook Login for Business token)."""
 
@@ -915,10 +929,9 @@ class InstagramGraphPublisher:
         try:
             body = resp.json()
         except ValueError:
-            body = {"raw": resp.text[:500]}
+            body = {"error": {}} if resp.ok else {}      # no JSON: nothing of it is kept
         if not resp.ok or "error" in body:
-            raise PublishFailed(f"Graph {method} {url.split('?')[0].replace(self.token, '***')} -> {resp.status_code}: {body.get('error', body)}",
-                                status=resp.status_code)
+            raise _graph_failed(method, url, resp.status_code, body)
         return body
 
     def publish(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
@@ -982,7 +995,7 @@ class InstagramGraphPublisher:
             if code == "FINISHED":
                 return
             if code in ("ERROR", "EXPIRED"):
-                raise PublishFailed(f"Instagram processing {code}: {status.get('status')}")
+                raise PublishFailed(f"Instagram processing {code}")
             time.sleep(self.poll_interval)
         raise PublishFailed("Instagram container not ready in time; it expires unpublished after 24h.")
 
@@ -996,26 +1009,44 @@ class FacebookPageReelsPublisher:
 
     def __init__(self, token: str = None, page_id: str = None, version: str = None,
                  poll_interval: float = 10.0, poll_timeout: float = 600.0):
-        self.token = token if token is not None else (config.META_PAGE_ACCESS_TOKEN or config.META_ACCESS_TOKEN)
+        self._token = token     # None: the Page's own, had from the one token when a call needs it (src/meta_token.py)
         self.page_id = page_id if page_id is not None else config.META_PAGE_ID
         self.version = version or config.META_GRAPH_VERSION
         self.graph = f"https://graph.facebook.com/{self.version}"
         self.poll_interval = poll_interval
         self.poll_timeout = poll_timeout
 
+    @property
+    def token(self) -> str:
+        from . import meta_token
+        return self._token if self._token is not None else meta_token.page_token()
+
     def configured(self) -> bool:
-        return is_configured(self.token) and is_configured(self.page_id)
+        """Nothing is asked: whether a Page call can be tried."""
+        from . import meta_token
+        ready = is_configured(self._token) if self._token is not None else meta_token.available()
+        return ready and is_configured(self.page_id)
+
+    def _page_call(self, kind: str, call: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
+        """A captions or cover call with the token that may make it (src/meta_token.py with_page_token), and in its
+        result whose token that was."""
+        from . import meta_token
+        if self._token is not None:
+            return call(self._token)
+        try:
+            return {**meta_token.with_page_token(call, kind), "token": meta_token.used(kind)}
+        except (meta_token.Refused, meta_token.NoAnswer) as e:
+            raise PublishFailed(f"No token for the Facebook Page: {e}", status=getattr(e, "status", None),
+                                code=getattr(e, "code", None), subcode=getattr(e, "subcode", None)) from e
 
     def _call(self, method: str, url: str, timeout: float = 60, **kwargs) -> Dict[str, Any]:
         resp = requests.request(method, url, timeout=timeout, **kwargs)
         try:
             body = resp.json()
         except ValueError:
-            body = {"raw": resp.text[:500]}
+            body = {"error": {}} if resp.ok else {}      # no JSON: nothing of it is kept
         if not resp.ok or "error" in body:
-            err = body.get("error") if isinstance(body.get("error"), dict) else {}
-            raise PublishFailed(f"Graph {method} {url.split('?')[0]} -> {resp.status_code}: {body.get('error', body)}",
-                                status=resp.status_code, code=err.get("code"), subcode=err.get("error_subcode"))
+            raise _graph_failed(method, url, resp.status_code, body)
         return body
 
     CAPTION_LOCALE = "en_US"
@@ -1032,17 +1063,20 @@ class FacebookPageReelsPublisher:
             raise PublishFailed(f"No caption file at {srt_path.name}")
         url = f"{self.graph}/{video_id}/captions"
 
-        def send() -> Dict[str, Any]:
+        def send(token: str) -> dict[str, Any]:
             with open(srt_path, "rb") as fh:
-                return self._call("POST", url, timeout=120, data={"access_token": self.token, "default_locale": locale},
+                return self._call("POST", url, timeout=120, data={"access_token": token, "default_locale": locale},
                                   files={"captions_file": (f"captions.{locale}.srt", fh, "text/plain")})  # Graph refuses application/x-subrip (400 #100, 2026-10-27)
-        try:
-            return {"status": "published", "video_id": str(video_id), "locale": locale, "result": send()}
-        except PublishFailed as e:
-            if 482 not in (e.code, e.subcode):  # anything but "this locale is already on the video"
-                raise
-        self._call("POST", url, timeout=60, data={"access_token": self.token, "locales_to_delete": json.dumps([locale])})
-        return {"status": "published", "video_id": str(video_id), "locale": locale, "replaced": True, "result": send()}
+        def put(token: str) -> dict[str, Any]:
+            done = {"status": "published", "video_id": str(video_id), "locale": locale}
+            try:
+                return {**done, "result": send(token)}
+            except PublishFailed as e:
+                if 482 not in (e.code, e.subcode):  # anything but "this locale is already on the video"
+                    raise
+            self._call("POST", url, timeout=60, data={"access_token": token, "locales_to_delete": json.dumps([locale])})
+            return {**done, "replaced": True, "result": send(token)}
+        return self._page_call("captions", put)
 
     def set_cover(self, video_id: str, image_path: Path) -> Dict[str, Any]:
         """The cover of a posted Facebook video: POST /{video-id}/thumbnails with the image as `source` and
@@ -1055,11 +1089,14 @@ class FacebookPageReelsPublisher:
             raise PublishFailed(f"No cover image at {image_path.name}")
         if image_path.stat().st_size > 10 * 1024 * 1024:
             raise PublishFailed(f"The cover is {image_path.stat().st_size // 1048576} MB; Facebook takes at most 10 MB")
-        with open(image_path, "rb") as fh:
-            result = self._call("POST", f"{self.graph}/{video_id}/thumbnails", timeout=120,
-                                data={"access_token": self.token, "is_preferred": "true"},
-                                files={"source": (image_path.name, fh, "image/jpeg")})
-        return {"status": "published", "video_id": str(video_id), "result": result}
+
+        def put(token: str) -> dict[str, Any]:
+            with open(image_path, "rb") as fh:
+                result = self._call("POST", f"{self.graph}/{video_id}/thumbnails", timeout=120,
+                                    data={"access_token": token, "is_preferred": "true"},
+                                    files={"source": (image_path.name, fh, "image/jpeg")})
+            return {"status": "published", "video_id": str(video_id), "result": result}
+        return self._page_call("cover", put)
 
     def publish(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         if not self.configured():
@@ -1302,6 +1339,54 @@ class ApprovedCaptions(str):
         return caption
 
 
+# The most a custom thumbnail is sent with. Upload-Post's page says "max 50 MB" (read 28 December 2026); 2 MB is what
+# YouTube has always taken, and no Short's cover shows a difference above it.
+THUMBNAIL_LIMIT = 2 * 1024 * 1024
+SHORT_COVER = (1080, 1920)
+
+
+@contextlib.contextmanager
+def _thumbnail_file(image: Path) -> Iterator[Path]:
+    """The file to send as a Short's thumbnail: the run's own cover, or, when it is over THUMBNAIL_LIMIT, a temporary
+    JPEG of it at SHORT_COVER in the highest quality that fits, without chroma subsampling as every cover
+    (visual_engine.COVER_SUBSAMPLING). The run's file is only read."""
+    if image.stat().st_size <= THUMBNAIL_LIMIT:
+        yield image
+        return
+    import io
+    import tempfile
+
+    from PIL import Image, ImageOps
+    with Image.open(image) as source:
+        profile = source.info.get("icc_profile")
+        cover = source.convert("RGB")
+    if cover.size != SHORT_COVER:
+        cover = ImageOps.fit(cover, SHORT_COVER, Image.Resampling.LANCZOS)
+
+    def made(quality: int) -> bytes | None:
+        out = io.BytesIO()
+        try:
+            cover.save(out, "JPEG", quality=quality, subsampling=0, optimize=True,
+                       **({"icc_profile": profile} if profile else {}))
+        except OSError:     # Pillow's buffer for an optimized JPEG ends at 2 bytes a pixel, twice the limit
+            return None
+        return out.getvalue()
+    low, high, best = 50, 100, b""       # a cover is never sent under quality 50 (visual_engine.COVER_QUALITIES)
+    while low <= high:
+        quality = (low + high) // 2
+        data = made(quality)
+        if data is not None and len(data) <= THUMBNAIL_LIMIT:
+            best, low = data, quality + 1
+        else:
+            high = quality - 1
+    if not best:
+        raise ValueError("it does not fit at quality 50")
+    with tempfile.TemporaryDirectory(prefix="short-cover-") as folder:
+        smaller = Path(folder) / "cover.jpg"
+        smaller.write_bytes(best)
+        yield smaller
+
+
 def facebook_slides(photos: list[str]) -> list[str]:
     """The pictures of a carousel's Facebook post, from its slides: its own copies when the run made them
     (carousel_fb/), at most FACEBOOK_PHOTOS of them (multi_format.facebook_pick)."""
@@ -1370,12 +1455,18 @@ def with_disclosure(text: str, script_payload: dict[str, Any]) -> str:
     return (text.rstrip() + "\n\n" + ILLUSTRATION_DISCLOSURE) if text.strip() else ILLUSTRATION_DISCLOSURE
 
 
+def own_publishers() -> list[Any]:
+    """Who posts a Reel: Upload-Post, and after it, only with META_DIRECT_FALLBACK, Meta's own API with the one token.
+    Off by default: Upload-Post has said "failed" of posts that were up, and the fallback would post them twice."""
+    direct = [InstagramGraphPublisher(), FacebookPageReelsPublisher()] if config.META_DIRECT_FALLBACK else []
+    return [UploadPostPublisher(), *direct]
+
+
 def attempted_platforms(publishers: list | None = None, documentary: bool = False) -> list[str]:
     """What a live post of a run attempts, as MetaPublisher would: "facebook" and "instagram" where a configured
     publisher covers them, "youtube-short" when YOUTUBE_SHORTS is on and Upload-Post (the only Shorts uploader) is
     configured; a documentary goes to "youtube" alone. A platform no configured publisher covers is not attempted."""
-    pubs = publishers if publishers is not None else [UploadPostPublisher(), InstagramGraphPublisher(),
-                                                      FacebookPageReelsPublisher()]
+    pubs = publishers if publishers is not None else own_publishers()
     ready = [p for p in pubs if not hasattr(p, "configured") or p.configured()]
     covered = {x for p in ready for x in getattr(p, "platforms", ())}
     if documentary:
@@ -1389,8 +1480,7 @@ def attempted_platforms(publishers: list | None = None, documentary: bool = Fals
 class MetaPublisher:
     def __init__(self, db: Optional[PipelineDatabase] = None, publishers: Optional[list] = None):
         self.db = db or PipelineDatabase()
-        self.publishers = publishers if publishers is not None else [
-            UploadPostPublisher(), InstagramGraphPublisher(), FacebookPageReelsPublisher()]
+        self.publishers = publishers if publishers is not None else own_publishers()
 
     def build_envelope(self, run_id: str, video_path: Path, thumbnail_916_path: Path, thumbnail_1x1_path: Path,
                        script_payload: Dict[str, Any], platforms: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -1670,8 +1760,8 @@ class MetaPublisher:
                 "error": str(e), "request_id": e.request_id or key, "last_status": e.last_status,
                 "caption": caption})
             return {"status": "unknown", "error": str(e), "reason": getattr(e, "said", None)}
-        # No thumbnail request follows (QF-83): the Shorts feed shows a frame of the video, which only the YouTube
-        # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
+        # No cover is sent here: YouTube takes one only once the video is processed, so the recurring worker does it
+        # (src/short_cover.py), and the button on Posting (main.set_youtube_thumbnail).
         # QF-127: only now is it "posted". Recorded once (L7): a lookup that recorded it meanwhile keeps its record.
         meta = envelope.get("metadata")
         self._short_published(run_id, self.short_rows(run_id), dict(res, request_id=key), None, gate=gate, topic=tid,
@@ -2127,6 +2217,9 @@ class MetaPublisher:
         link = (link or "").strip() or None
         if link is not None and (len(link) > 300 or not _youtube_url(link)):
             return {"status": "refused", "error": "that is not a YouTube link (youtube.com or youtu.be)"}
+        from .short_cover import link_problem
+        if why := link_problem(self.db, run_id, link):
+            return {"status": "refused", "error": why}
         with self.short_action(run_id) as held:
             if not held:
                 return self._busy(run_id)

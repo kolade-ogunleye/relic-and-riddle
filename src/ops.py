@@ -8,12 +8,14 @@ Operations & maintenance suite for the Autonomous Meta Content Pipeline.
 3. Pre-Flight Health Checker: FFmpeg/ffprobe, disk space, fonts, connectivity, credentials.
 """
 
+import contextvars
 import json
 import logging
 import re
 import shutil
 import socket
 import subprocess
+from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +25,7 @@ import requests
 
 from . import config
 from .config import BASE_DIR, OUTPUT_DIR, FONTS_DIR, is_configured
+from .token_mask import meta_tokens
 
 # Telegram bot tokens appear inside request URLs (".../bot<id>:<secret>/sendPhoto").
 _TELEGRAM_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]{20,}")
@@ -82,13 +85,18 @@ class SecretMasker:
         live = str(((getattr(youtube, "_token", None) or {}).get("value")) or "") if youtube else ""
         if len(live) > 4 and live not in tokens:
             tokens.append(live)
+        meta = sys.modules.get(f"{__package__}.meta_token")   # the Page's token, derived and in memory only (rc99)
+        tokens += [t for t in (meta.secrets() if meta else []) if t not in tokens]
         return sorted(tokens, key=len, reverse=True)   # a longer secret is masked before one it contains
 
     def mask(self, text: str) -> str:
         if not text:
             return text
-        sanitized = str(text)
+        sanitized = meta_tokens(str(text))     # by its form first: a broken one equals no setting (src/token_mask.py)
         whole = {str(getattr(config, n, "") or "") for n in ("FACT_RECORD_KEY", "CREDITS_PAGE_TOKEN")}
+        import sys
+        meta = sys.modules.get(f"{__package__}.meta_token")
+        whole.update(meta.secrets() if meta else [])
         for token in self.sensitive_tokens:
             replacement = token[:3] + "..." + token[-3:] if len(token) > 12 and token not in whole else "***"
             sanitized = sanitized.replace(token, replacement)
@@ -250,9 +258,11 @@ class PreFlightHealthChecker:
         if not config.TELEGRAM_APPROVER_IDS:
             missing.append("TELEGRAM_APPROVER_IDS (at least one person's numeric Telegram user ID, not the bot's ID)")
         upload_post = is_configured(config.UPLOAD_POST_API_KEY) and is_configured(config.UPLOAD_POST_USER)
-        graph = is_configured(config.META_ACCESS_TOKEN) and is_configured(config.META_IG_ACCOUNT_ID)
+        graph = (config.META_DIRECT_FALLBACK and is_configured(config.META_ACCESS_TOKEN)
+                 and is_configured(config.META_IG_ACCOUNT_ID))
         if not (upload_post or graph):
-            missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID)")
+            missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER, or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID "
+                           "with META_DIRECT_FALLBACK=true)")
         return missing
 
     @staticmethod
@@ -491,10 +501,26 @@ class RunLog:
             set_glyph_ledger(None)
 
 
+_meters: contextvars.ContextVar[tuple] = contextvars.ContextVar("llm_meters", default=())
+
+
+@contextmanager
+def on_llm_call(count):
+    """Tells `count(model, tokens in, tokens out)` of every model call made inside the block, whoever pays for it and
+    whether a run is recorded or not (src/feed_budget.py)."""
+    token = _meters.set((*_meters.get(), count))
+    try:
+        yield
+    finally:
+        _meters.reset(token)
+
+
 def record_llm_call(task: str, model: str, seconds: float, tokens_in: int = 0, tokens_out: int = 0,
                     outcome: str = "ok", role: str = "", searches: int = 0, attempts: list | None = None) -> None:
     """One line per model call in the current run's llm_calls.jsonl. Never raises. `attempts`: each request of
     a free-model call in order ({"key", "status", "seconds"}, and "waited": the backoff slept before it)."""
+    for count in _meters.get():
+        count(model, int(tokens_in or 0), int(tokens_out or 0))
     run_dir = _run_dir_for_evidence
     if run_dir is None:
         return

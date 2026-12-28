@@ -321,7 +321,7 @@ def test_every_kind_that_needs_you_was_looked_at():
               "standstill", "autopilot-stopped", "documentary-space-short", "posting-error", "accounts",
               "voice-gate-off", "narrator-identity",
               "graph-dates", "gemini-models", "monetised-platforms", "ideas-low", "short:",
-              "layout-repost", "credits-token", "service-state", "fbtext:", "fbphoto:", "fbtext-slot:", "fbphoto-slot:"}
+              "layout-repost", "credits-token", "meta-token", "service-state", "fbtext:", "fbphoto:", "fbweek"}
     yours = {"unconfirmed:", "unsafe:", "taps-interrupted", "policy:action", "short-",   # only your answer settles it
              "posted:", "approved:", "carousel-feed-day:", "went-out:", "fb-dry:", "fb-finishing:", "credits-page:",
              "facts-again:", "ledger-error:", "earlier:"}                               # or it says what happened

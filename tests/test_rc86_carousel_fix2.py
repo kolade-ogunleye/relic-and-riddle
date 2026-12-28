@@ -480,7 +480,7 @@ def test_the_spacing_notice_asks_the_one_reader_whether_its_slot_is_instagram_on
     assert 'if outcome["slot"] and carousel_reach(self.db, slot=outcome["slot"]):' in source
 
 
-def test_the_document_says_that_widening_the_setting_later_can_move_a_waiting_carousel():
+def test_the_document_says_that_widening_the_setting_later_moves_no_carousel():
     doc = " ".join((ROOT / "docs" / "deployment.md").read_text(encoding="utf-8").split())
-    assert ("Removing or widening `FACEBOOK_CAROUSEL_DAYS` later can move a waiting carousel") in doc
-    assert "one \"Carousel waits\" notice" in doc
+    assert ("Removing or widening `FACEBOOK_CAROUSEL_DAYS` later moves no carousel") in doc
+    assert "gives way and is not posted, with one notice" in doc

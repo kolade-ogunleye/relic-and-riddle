@@ -121,8 +121,8 @@ def test_text_posts_and_photo_cards_keep_off_the_facebook_carousel_days_only(mon
     assert ft.slot_days() == {} and fb_photo_card.slot_days() == []
     _days(monkeypatch, WEEK, MIDWEEK)
     assert ft.slot_days() == {"mon": "F1", "fri": "F2"} and fb_photo_card.slot_days() == ["sat", "sun"]
-    _feed(monkeypatch, text="mon:F1,wed:F2,fri:F2", photo="thu,fri,sat")
-    assert ft.slot_days() == {"mon": "F1", "fri": "F2"} and fb_photo_card.slot_days() == ["sat"]
+    _feed(monkeypatch, text="mon:F1,wed:F2,fri:F2", photo="thu,fri,sat")   # midweek both may go out (rc100)
+    assert ft.slot_days() == {"mon": "F1", "wed": "F2", "fri": "F2"} and fb_photo_card.slot_days() == ["sat"]
 
 
 @pytest.mark.parametrize("carousel", [MIDWEEK, WEEK, ["mon", "sat"], []])
@@ -131,7 +131,8 @@ def test_unset_the_feed_post_days_are_the_configured_days_minus_the_carousel_day
     _feed(monkeypatch, text=",".join(f"{d}:F1" for d in WEEK), photo=",".join(WEEK), text_on=False)
     _days(monkeypatch, carousel, None)
     free = [d for d in WEEK if d not in carousel]
-    assert list(ft.slot_days()) == free and fb_photo_card.slot_days() == free
+    assert list(ft.slot_days()) == [d for d in WEEK if d in free or d in ft.GRID_DAYS]
+    assert fb_photo_card.slot_days() == free
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)        # the text posts then take those days first
     assert fb_photo_card.slot_days() == []
 
@@ -174,13 +175,15 @@ def test_facebook_never_has_two_feed_posts_on_a_day_whatever_the_two_day_sets(mo
                 on_facebook = "facebook" in platforms
                 text = text_on and ft.slot_on(day) is not None
                 photo = fb_photo_card.slot_on(day) is not None
-                assert on_facebook + text + photo <= 1, (carousel, named, text_days, day)
+                # from Tuesday to Thursday a text post may share the day with the grid, hours apart (rc100)
+                both = 2 if text and name in ft.GRID_DAYS else 1
+                assert on_facebook + text + photo <= both, (carousel, named, text_days, day)
                 assert on_facebook == (name in facebook)
-                assert text == (text_on and name in text_days and name not in facebook)
+                assert text == (text_on and name in text_days and (name not in facebook or name in ft.GRID_DAYS))
                 assert photo == (name not in facebook and not text)
                 worst = max(worst, on_facebook + text + photo)
             checked += 1
-    assert checked == 128 * 128 * len(FEEDS) and worst == 1
+    assert checked == 128 * 128 * len(FEEDS) and worst == 2
 
 
 # ------------------------------------------------------------------ the real slot loop and upload

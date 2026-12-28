@@ -134,6 +134,7 @@ def test_finishing_steps_on_the_live_reel(chat, monkeypatch, reason, step):
 @pytest.mark.parametrize("reason", [*REASONS, "release-gate"])
 def test_post_for_real_and_post_now_refusals(chat, monkeypatch, reason, screen):
     from src import publisher
+    monkeypatch.setattr(publisher.config, "META_DIRECT_FALLBACK", True)     # rc99: off unless set
     for cls in (publisher.InstagramGraphPublisher, publisher.FacebookPageReelsPublisher):
         monkeypatch.setattr(cls, "configured", lambda self: True)
     root = REASONS.get(reason, lambda c: _approved(c)[0])(chat)

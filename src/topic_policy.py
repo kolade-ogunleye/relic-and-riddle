@@ -245,12 +245,19 @@ def _sensitive(editorial_json: str | None) -> bool:
     return bool(json.loads(editorial_json or "{}").get("sensitivity"))
 
 
-def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "") -> str:
+DAILY_CHANNELS = ("upload-post:fb_text", "upload-post:fb_photo")   # the Facebook text post, the photo card
+
+
+def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "", sensitive: bool | None = None,
+                    daily: bool = False) -> str:
     """Why the topic cannot be published on `at`'s audience day (now by default): "" unless it is sensitive and
     another sensitive topic is published, publishing, unconfirmed or booked within SENSITIVE_TOPIC_GAP_DAYS of it.
-    Runs of the same topic (a regeneration, a documentary) never space each other. Uses the caller's connection."""
+    Runs of the same topic (a regeneration, a documentary) never space each other. Uses the caller's connection.
+    `sensitive`: said by the caller for a post that is no topic's (a date in history: src/history_dates.py).
+    `daily`: asked for a Facebook text post, photo card or later gallery, which keeps off the other text posts and photo
+    cards too. For a Reel or carousel those do not count: a daily post never moves one."""
     row = conn.execute("SELECT editorial_json FROM topics WHERE id = ?", (topic_id,)).fetchone()
-    if not row or not _sensitive(row[0]):
+    if not (sensitive if sensitive is not None else row and _sensitive(row[0])):
         return ""
     day, gap = _day(at or datetime.now(UTC)), config.SENSITIVE_TOPIC_GAP_DAYS
     # A publication counts once any platform published it, even when its run later failed.
@@ -267,10 +274,21 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
         # (an uncertain one counts on the day it was tried); a run with none yet counts on its last update.
         # Work on a post already out (its cover, its captions) shows the audience nothing new: never a day.
         shown = [r[0] for r in conn.execute("SELECT created_at FROM publications WHERE run_id = ? "
-                                            "AND status IN ('published', 'unknown') AND channel NOT IN (?, ?, ?)",
-                                            (other[0], *UPKEEP_CHANNELS)).fetchall()]
+                                            "AND status IN ('published', 'unknown') AND channel NOT IN (?, ?, ?, ?, ?)",
+                                            (other[0], *UPKEEP_CHANNELS, *(("", "") if daily else DAILY_CHANNELS))
+                                            ).fetchall()]
         if any(abs((day - _day(when)).days) <= gap for when in shown or [other[2]]):
             return TOO_CLOSE
+    # rc100: a sensitive date in history that went out as a text post belongs to no run
+    for date_post in conn.execute(
+            "SELECT due_at FROM scheduled_posts WHERE kind = 'fb_text' AND status IN ('posting', 'published', "
+            "'unknown') AND json_array_length(detail_json, '$.sensitivity') > 0 AND run_id <> ?", (run_id,)).fetchall(
+            ) if daily else ():
+        try:
+            if abs((day - _day(date_post[0])).days) <= gap:
+                return TOO_CLOSE
+        except (ValueError, OverflowError, TypeError):
+            continue
     for booked in conn.execute(
             "SELECT p.due_at, p.status, t.editorial_json FROM scheduled_posts p JOIN runs r ON r.run_id = p.run_id "
             "JOIN topics t ON t.id = r.topic_id WHERE p.run_id <> ? AND r.topic_id <> ? AND p.kind = 'reel' "
@@ -288,14 +306,15 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
     return ""
 
 
-def topic_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False) -> str:
+def topic_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False,
+                  daily: bool = False) -> str:
     """The topic's hold reason (unless `spacing_only`), else its spacing_problem, else ""."""
     if not spacing_only:
         row = conn.execute("SELECT editorial_json FROM topics WHERE id = ?", (topic_id,)).fetchone()
         hold = json.loads((row and row[0]) or "{}").get("hold") if row else ""
         if hold:
             return f"On hold: {hold}"
-    return spacing_problem(conn, topic_id, at, run_id=run_id)
+    return spacing_problem(conn, topic_id, at, run_id=run_id, daily=daily)
 
 
 def anniversary_slot(topic: dict[str, Any] | None, now: datetime, taken_days: Any) -> datetime | None:

@@ -3327,9 +3327,9 @@ class PipelineCoordinator:
         except NotConfigured:
             return "💬 Facebook captions need META_PAGE_ID and a Page access token in production's .env."
         except PublishFailed as e:
-            self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "failed", {"error": str(e)[:500]})
+            self.db.record_upkeep(run["topic_id"], run_id, "facebook:captions", "failed", {"error": str(e)[:500]})
             return f"💬 Facebook did not take the captions: {html.escape(graph_reason(e))}"
-        self.db.record_publication(run["topic_id"], run_id, "facebook:captions", "published",
+        self.db.record_upkeep(run["topic_id"], run_id, "facebook:captions", "published",
                                    {k: v for k, v in res.items() if k != "result"})
         return (f"💬 Captions added to the Facebook Reel ({'replaced' if res.get('replaced') else 'new'}, "
                 f"{res['locale']}). Check them with the CC button on the Reel.")
@@ -3381,9 +3381,9 @@ class PipelineCoordinator:
             return ("🖼 The Facebook cover needs our own Page access token (META_PAGE_ACCESS_TOKEN) in production's "
                     ".env; the Page id comes from UPLOAD_POST_FACEBOOK_PAGE_ID unless META_PAGE_ID is set.")
         except PublishFailed as e:
-            self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "failed", {"error": str(e)[:500]})
+            self.db.record_upkeep(run["topic_id"], run_id, "facebook:cover", "failed", {"error": str(e)[:500]})
             return f"🖼 Facebook did not take the cover: {html.escape(graph_reason(e))}"
-        self.db.record_publication(run["topic_id"], run_id, "facebook:cover", "published",
+        self.db.record_upkeep(run["topic_id"], run_id, "facebook:cover", "published",
                                    {k: v for k, v in res.items() if k != "result"})
         return "🖼 Cover set on the Facebook Reel. It can take a few minutes to show; check the Reel on the Page."
 
@@ -3417,7 +3417,7 @@ class PipelineCoordinator:
         if broken:   # QF-114: only the review you approved goes up
             return f"▶️ Thumbnail not set: {_held_words(broken, live=True, any_reason=True)}"
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
-        self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
+        self.db.record_upkeep(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
                                    {k: v for k, v in res.items() if k != "thumbnails"})
         if res.get("set"):
             return ("▶️ Standard thumbnail set on the YouTube Short (search and the watch page). The Shorts tab shows a "

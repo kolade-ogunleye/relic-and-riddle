@@ -1805,6 +1805,14 @@ class PipelineDatabase:
             VALUES (?, ?, ?, ?, ?, ?)
             """, (topic_id, run_id, channel, status, json.dumps(response_payload, default=str), _now()))
 
+    def record_upkeep(self, topic_id: str, run_id: str, channel: str, status: str, response_payload: dict[str, Any]):
+        """The receipt of work on a post that is already out: its cover, its captions, its thumbnail. `channel` is one
+        of topic_policy.UPKEEP_CHANNELS, which every reader of "when was this posted" leaves out (rc100)."""
+        from .topic_policy import UPKEEP_CHANNELS
+        if channel not in UPKEEP_CHANNELS:
+            raise ValueError(f"{channel} is not in topic_policy.UPKEEP_CHANNELS")
+        self.record_publication(topic_id, run_id, channel, status, response_payload)
+
     # A video's own receipts: every channel but the companions ("upload-post:carousel", "facebook:cover", ...), the dry
     # run and the coordinator's placeholder. One run counts once whatever the number of platforms or retries. A
     # published documentary (its upload goes through upload-post too) counts each of its movements once: the

@@ -1,13 +1,19 @@
 """rc100: what a receipt says is read from its own channel and its own day (an independent review of the publications
 table, 27 December 2026)."""
+import ast
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from src.topic_policy import TOO_CLOSE
-from tests.test_qf73_topic_bank import sensitive_db  # noqa: F401 - a fixture
-from tests.test_reel_followers_kept import co  # noqa: F401 - the coordinator fixture
+from src.provider_watch import voice_provider_change
+from src.topic_policy import TOO_CLOSE, UPKEEP_CHANNELS
+from tests import test_qf73_topic_bank, test_reel_followers_kept
+
+co, sensitive_db = test_reel_followers_kept.co, test_qf73_topic_bank.sensitive_db   # their fixtures
+ROOT = Path(__file__).resolve().parents[1]
 
 MASKS = [("facebook:cover", "failed", {"error": "Please retry your request later"}),
          ("facebook:captions", "failed", {"error": "Please retry your request later"}),
@@ -17,7 +23,7 @@ MASKS = [("facebook:cover", "failed", {"error": "Please retry your request later
 
 
 @pytest.mark.parametrize("channel, status, said", [("", "", {}), *MASKS])
-def test_an_unknown_reel_retry_is_never_sent_again_whatever_receipt_came_after(co, tmp_path, monkeypatch,  # noqa: F811
+def test_an_unknown_reel_retry_is_never_sent_again_whatever_receipt_came_after(co, tmp_path, monkeypatch,
                                                                                channel, status, said):
     db, sent = co.db, []
     topic = db.get_run(co.run_id)["topic_id"]
@@ -58,7 +64,7 @@ ANSWERS = {   # the attempt's own receipt, then the answer's
 
 
 @pytest.mark.parametrize("which", list(ANSWERS))
-def test_an_answer_today_about_an_old_upload_leaves_tomorrow_free(sensitive_db, which):  # noqa: F811
+def test_an_answer_today_about_an_old_upload_leaves_tomorrow_free(sensitive_db, which):
     db, (attempt, answer) = sensitive_db, ANSWERS[which]
     db.update_run("r0", "published")
     _receipt(db, "r0", *attempt, days_ago=6)
@@ -67,7 +73,7 @@ def test_an_answer_today_about_an_old_upload_leaves_tomorrow_free(sensitive_db, 
 
 
 @pytest.mark.parametrize("which", list(ANSWERS))
-def test_an_answer_about_yesterdays_upload_or_one_nobody_recorded_still_counts(sensitive_db, which):  # noqa: F811
+def test_an_answer_about_yesterdays_upload_or_one_nobody_recorded_still_counts(sensitive_db, which):
     db, (attempt, answer) = sensitive_db, ANSWERS[which]
     db.update_run("r0", "published")
     _receipt(db, "r0", *answer, days_ago=0)                       # no attempt on record: its own day, as before
@@ -79,7 +85,7 @@ def test_an_answer_about_yesterdays_upload_or_one_nobody_recorded_still_counts(s
     assert db.topic_problem("1", run_id="r1", spacing_only=True) == TOO_CLOSE
 
 
-def test_another_surfaces_attempt_does_not_date_the_answer_and_a_sent_retry_is_a_new_post(sensitive_db):  # noqa: F811
+def test_another_surfaces_attempt_does_not_date_the_answer_and_a_sent_retry_is_a_new_post(sensitive_db):
     db = sensitive_db
     db.update_run("r0", "published")
     _receipt(db, "r0", "upload-post", "unknown", {}, 6)
@@ -92,7 +98,7 @@ def test_another_surfaces_attempt_does_not_date_the_answer_and_a_sent_retry_is_a
     assert db.topic_problem("1", run_id="r1", spacing_only=True) == TOO_CLOSE
 
 
-def test_the_answered_retry_of_a_process_that_died_has_the_day_it_was_sent(sensitive_db):  # noqa: F811
+def test_the_answered_retry_of_a_process_that_died_has_the_day_it_was_sent(sensitive_db):
     db, sent = sensitive_db, (datetime.now(UTC) - timedelta(days=6)).isoformat()
     db.update_run("r0", "publish_unknown")
     _receipt(db, "r0", "upload-post", "unknown", {}, 7)
@@ -102,3 +108,60 @@ def test_the_answered_retry_of_a_process_that_died_has_the_day_it_was_sent(sensi
         conn.execute("UPDATE settings SET updated_at = ? WHERE key = ?", (sent, db.RETRY_CLAIM_PREFIX + "r0"))
     assert db.answer_retry("r0", 1, posted=True) is None
     assert db.topic_problem("1", run_id="r1", spacing_only=True) == ""
+
+
+# ------------------------------------------------------------------ C and the upkeep channels
+@pytest.mark.parametrize("channel", UPKEEP_CHANNELS)
+def test_a_cover_set_on_an_old_episode_does_not_make_its_narrator_the_last_one(sensitive_db, channel):
+    db = sensitive_db
+    db.update_run("r0", "published", script_payload={"voice_provider": "azure"})
+    db.update_run("r2", "published", script_payload={"voice_provider": "elevenlabs"})
+    db.record_publication("0", "r0", "upload-post", "published", {})
+    db.record_publication("2", "r2", "upload-post", "published", {})
+    db.record_upkeep("0", "r0", channel, "published", {})
+    assert voice_provider_change(db, "r1", "elevenlabs") is None
+    assert voice_provider_change(db, "r1", "azure") == {"previous": "elevenlabs", "current": "azure"}
+
+
+POSTS = {"upload-post", "instagram-graph", "facebook-page", "reel-retry", "youtube-shorts", "upload-post:tiktok",
+         "upload-post:fb_photo", "upload-post:fb_text", "upload-post:carousel", "manual-confirmation", "coordinator",
+         "dry-run"}
+PASSED_ON = {"publisher.py: pub.name", "publisher.py: channel", "db.py: channel"}   # given to them: a publisher's own
+                                                                                    # name, a companion's kind
+
+
+def _written() -> dict[str, str]:
+    """Each channel a receipt is written with in the app, as the code names it -> where."""
+    from src import fb_photo_card, publisher
+    names = {"SHORT_CHANNEL": publisher.SHORT_CHANNEL, "TIKTOK_CHANNEL": publisher.TIKTOK_CHANNEL,
+             "CHANNEL": fb_photo_card.CHANNEL}
+    out = {}
+    for path in [ROOT / "main.py", *sorted((ROOT / "src").glob("*.py"))]:
+        source = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "record_publication":
+                said = {k.arg: k.value for k in node.keywords}
+                arg = said.get("channel") or node.args[2]
+                name = ast.unparse(arg)
+                key = arg.value if isinstance(arg, ast.Constant) else names.get(name, f"{path.name}: {name}")
+                out[key] = f"{path.name}:{node.lineno}"
+        for sql in re.findall(r"INSERT INTO publications.*?now?\)", source, re.S | re.I):
+            out.update({c: path.name for c in re.findall(r"VALUES \(\?, \?, '([^']+)'", sql)})
+    return out
+
+
+def test_every_receipt_is_a_post_or_upkeep_by_name():
+    """A new kind of work on a post already out goes through db.record_upkeep, which takes UPKEEP_CHANNELS only; any
+    channel written another way must be a post of its own, and named here. Else its date would count as a day the
+    audience was shown the episode."""
+    written = _written()
+    assert {"youtube-shorts", "dry-run", "coordinator", "reel-retry"} <= set(written)       # the scan does read them
+    unknown = {c: at for c, at in written.items() if c not in POSTS | PASSED_ON}
+    assert not unknown, f"upkeep goes through db.record_upkeep with its channel in UPKEEP_CHANNELS: {unknown}"
+    assert not POSTS & set(UPKEEP_CHANNELS)
+
+
+def test_upkeep_is_written_only_with_a_channel_the_others_leave_out(sensitive_db):
+    with pytest.raises(ValueError, match="UPKEEP_CHANNELS"):
+        sensitive_db.record_upkeep("0", "r0", "youtube:cover", "published", {})
+    assert sensitive_db.list_publications("r0") == []

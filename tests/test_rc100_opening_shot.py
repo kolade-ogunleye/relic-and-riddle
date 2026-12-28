@@ -25,6 +25,7 @@ def looks(monkeypatch):
         asked.append(name)
         return said.get(name)
     monkeypatch.setattr(photo_focus, "of", of)
+    monkeypatch.setattr(parallax, "chosen_box", lambda *a, **k: None)
     said_of = {"said": said, "asked": asked}
     return said_of
 
@@ -48,6 +49,7 @@ def _pool(folder: Path, looks, rows):
 
 
 BIG = (2800, 2100)
+LARGER = [0.32, 0.05, 0.68, 0.95]
 
 
 def _open(planned, stills, line="How was it built?"):
@@ -55,7 +57,7 @@ def _open(planned, stills, line="How was it built?"):
 
 
 def test_the_widest_view_wins_only_among_photos_that_open_well(tmp_path, looks):
-    stills = _pool(tmp_path, looks, [("widest.jpg", WIDER, SMALL, BIG), ("wide.jpg", WIDE, LARGE, BIG),
+    stills = _pool(tmp_path, looks, [("widest.jpg", WIDER, SMALL, BIG), ("wide.jpg", WIDE, LARGER, BIG),
                                      ("plain.jpg", PLAIN, LARGE, BIG), ("last.jpg", PLAIN, LARGE, BIG)])
     assert sp.open_on_scale([stills[2]], stills)[0] == stills[0]        # as a carousel still does
     assert _open(stills[2], stills) == "wide.jpg"
@@ -87,8 +89,8 @@ def test_nobody_could_look_leaves_the_planners_choice(tmp_path, looks):
 
 
 def test_the_looks_for_one_opening_are_bounded(tmp_path, looks):
-    stills = _pool(tmp_path, looks, [(f"{i:02d}.jpg", PLAIN, SMALL, BIG) for i in range(op.LOOKS_MOST + 4)])
-    assert _open(stills[0], stills) == "00.jpg" and len(looks["asked"]) == op.LOOKS_MOST
+    stills = _pool(tmp_path, looks, [(f"{i:02d}.jpg", PLAIN, SMALL, BIG) for i in range(op.PHOTOS_MOST + 4)])
+    assert _open(stills[0], stills) == "00.jpg" and len(looks["asked"]) == op.PHOTOS_MOST
 
 
 def test_a_subject_the_frame_cuts_is_not_shown_large_unless_it_runs_across():
@@ -122,3 +124,46 @@ def test_only_a_reel_is_judged(tmp_path, looks, monkeypatch):
     assert sp.plan_scenes(beats, stills)[0][0].name == "widest.jpg"
     assert sp.plan_scenes(beats, stills, title="The Site")[0][0].name == "plain.jpg"
     assert config.VIDEO_HEIGHT > config.VIDEO_WIDTH
+
+
+def test_a_good_planned_photo_gives_way_only_to_one_that_shows_the_subject_larger(tmp_path, looks):
+    """Review of rc100: a close planned photo gave way to a wide one whose subject took a fifth of the frame."""
+    stills = _pool(tmp_path, looks, [("wide.jpg", WIDER, [0.4, 0.3, 0.6, 0.75], BIG), ("close.jpg", PLAIN, LARGER, BIG),
+                                     ("last.jpg", PLAIN, LARGE, BIG)])
+    assert op.judge(stills[0]).opens and _open(stills[1], stills) == "close.jpg"
+    looks["said"]["close.jpg"] = _look([0.4, 0.3, 0.6, 0.72])          # as good a photo, its subject a little smaller
+    looks["said"]["wide.jpg"] = _look(LARGER)
+    assert _open(stills[1], stills) == "wide.jpg"
+
+
+@pytest.mark.parametrize("title", ["File:Old map of the site 1705.jpg", "File:Manuscript page 12.jpg"])
+def test_a_map_or_a_scanned_sheet_comes_last_and_never_before_a_planned_photo(tmp_path, looks, title):
+    stills = _pool(tmp_path, looks, [("sheet.jpg", WIDER, LARGER, BIG), ("photo.jpg", PLAIN, SMALL, BIG),
+                                     ("other.jpg", PLAIN, LARGE, BIG)])
+    record = json.loads((tmp_path / "credits.json").read_text(encoding="utf-8"))
+    record["images"][0]["title"] = title
+    (tmp_path / "credits.json").write_text(json.dumps(record), encoding="utf-8")
+    sp._folder_credits.cache_clear()
+    assert op.judge(stills[0]).opens and op.judge(stills[0]).drawn
+    assert _open(stills[1], stills) == "other.jpg"                     # a photograph, though its record is not wide
+    looks["said"]["other.jpg"] = _look(SMALL)
+    assert _open(stills[1], stills) == "photo.jpg"                     # the planned one stands, small as it is
+    weak = tmp_path / "found" / "line.jpg"                             # a photo found for one line may not open
+    weak.parent.mkdir()
+    (weak.parent / "credits.json").write_text(json.dumps({"images": [{"file": "line.jpg"}]}), encoding="utf-8")
+    Image.effect_noise(BIG, 40).convert("RGB").save(weak)
+    assert _open(weak, stills) == "sheet.jpg"                          # with no photograph that can, the sheet does
+
+
+def test_the_window_that_is_rendered_is_the_one_judged(tmp_path, monkeypatch):
+    """Two towers, one on each side: the window the look chooses for the line decides what the opening shows."""
+    photo = tmp_path / "towers.jpg"
+    Image.effect_noise((3600, 2100), 40).convert("RGB").save(photo)
+    left = {"heads": [], "parts": [], "telling": {"name": "tower", "box": [0.02, 0.1, 0.3, 0.9]}}
+    monkeypatch.setattr(photo_focus, "of", lambda *a, **k: left)
+    asked = []
+    chosen = {"box": None}
+    monkeypatch.setattr(parallax, "chosen_box", lambda p, line, *a, **k: asked.append(line) or chosen["box"])
+    assert op.judge(photo, "The left tower.").opens and asked == ["The left tower."]
+    chosen["box"] = [0.67, 0.0, 1.0, 1.0]                              # the look chose the right side for its line
+    assert op.judge(photo, "The right tower.").opens is False

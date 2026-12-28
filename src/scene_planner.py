@@ -389,8 +389,8 @@ def open_on_scale(chosen: List[Path], stills: List[Path], pinned: dict[int, Path
         stills = [s for s in stills if picture_id(Path(s)) not in held]
     taken = bool(held) and picture_id(Path(chosen[0])) in held
     best, why = (hook_shot(stills) if judge is None else None), "the widest recorded view"
+    from . import opening_shot
     if judge is not None:
-        from . import opening_shot
         scores = {p: scale_score(_photo_entry(p)) for p in map(Path, stills)}
         best, why = opening_shot.pick(Path(chosen[0]), [Path(s) for s in stills], [Path(p) for p in chosen],
                                       {p: s for p, s in scores.items() if s is not None and s > SCALE_LEAST},
@@ -399,6 +399,8 @@ def open_on_scale(chosen: List[Path], stills: List[Path], pinned: dict[int, Path
         if strong_shot(Path(chosen[0])) and not taken:
             return chosen
         strong = [s for s in stills if strong_shot(Path(s))]
+        if judge is not None:   # a photograph before a map or a scanned sheet
+            strong.sort(key=lambda s: opening_shot.is_sheet(Path(s)))
         best = next((s for s in strong if s in chosen), strong[0] if strong else None)
         why = "a Topic or Kept photo; the planned one is " + ("pinned on a later beat" if taken else "not")
         if best is None:

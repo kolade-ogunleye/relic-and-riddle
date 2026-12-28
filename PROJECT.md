@@ -124,7 +124,6 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
 | `src/feed_switch.py` | Facebook text posts and photo cards switched on and off in the bot (📘 Facebook posts, from The week): the stored choice wins over `FB_TEXT_POSTS` and `FB_PHOTO_CARDS`, the starting values; the one reader of all three |
 | `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
-| `src/fb_gallery.py` | The photo grid on Facebook of a carousel that went to Instagram alone because of its day: owed, and posted alone on a later free Facebook day, once, never at a booked Reel's cost |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the photo's credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |

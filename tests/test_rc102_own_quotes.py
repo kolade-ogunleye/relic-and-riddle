@@ -416,7 +416,7 @@ def test_the_job_writes_each_group_and_a_card_and_never_reads_the_answers(bench,
     first = result["items"][0]
     assert first["wording"].startswith("One scholar") and first["found"][0]["passage"] and "cost_usd" in first
     assert result["items"][1]["wording"] == "" and not any("SECRET" in p for p in fake.prompts)
-    assert "1 reworded" in text and "1 not checked" in text and "result.json" in text and "gemini-3.7-flash" in text
+    assert "1 reworded" in text and "1 not checked" in text and "result.json" in text and OTHER in text
 
 
 def test_an_items_sheet_reaches_the_check_and_nothing_else_does(bench, monkeypatch):

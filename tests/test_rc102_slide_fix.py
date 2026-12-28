@@ -134,6 +134,21 @@ def test_a_corrected_carousel_waits_for_your_tap_then_posts_the_new_slides_and_t
     assert reel_side(world) == before and words(world) == old
 
 
+def test_the_reel_still_booked_keeps_its_booking_and_its_approval(world):
+    db = world.db
+    reel = next(p for p in db.list_scheduled_posts(("published",), run_id="r1") if p["kind"] == "reel")
+    due = (TUE + timedelta(hours=9)).isoformat()
+    db.update_scheduled_post(reel["id"], "pending", due_at=due)
+    db.update_run("r1", "scheduled")
+    before = reel_side(world)
+    said = slide_fix.use(world, "r1", corrected(world)["seal"])
+    assert said.startswith("✅") and reel_side(world) == before
+    world._require_binding("r1")                                    # what its slot asks first: nothing is raised
+    assert db.booking_open(reel["id"], due=due)
+    _slot(world, TUE)
+    assert [run for run, *_ in world.posted] == ["r2"]              # its carousel still waits for it
+
+
 def test_the_old_slides_are_never_sent_while_the_correction_is_not_decided(world):
     corrected(world)
     for day in range(3):

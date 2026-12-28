@@ -517,7 +517,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
 # the others at their own resolving event, through notifications.resolve)
 _EVENT_PATTERNS = ("not-ready:%", "gate:%", "unlicensed:%", "missed:%", notes.VERSION_WAIT + "%", "post-failed:%",
                    "post-held:%", "carousel-expired:%", "rehearsal:%", "tiktok-not-booked:%", "undelivered:%",
-                   "review-lost:%", "review-blocked:%", "research-named:%")
+                   "review-lost:%", "review-blocked:%", "research-named:%", "second-check:%")
 _EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped", "no-video", "worker-crash",
                "batch-failed")
 # A run that got past its review, or was given up there: what was said of sending or resuming the review is over. A
@@ -577,6 +577,9 @@ def resolve_events(db) -> int:
             done = bool(run) and (run.get("status") in SETTLED or (
                 run.get("status") != "approved" and bool(notes.replaced_runs(db, [run["run_id"]], made=True))))
             done = _since(db, key, bool(run) and run.get("status") in SETTLED, (run or {}).get("updated_at")) and done
+        elif kind == "second-check":   # rc102: nothing of that run posts; you gave it up, or its topic was made again
+            done = (db.get_run(ref) or {}).get("status") in ("rejected", "regenerate", "cancelled") or bool(
+                db.made_again(ref))
         elif kind == "research-named":   # you dropped that topic, or put it on hold: there is nothing to ask for again
             from .db import SET_ASIDE_STATUSES
             topic = db.get_topic_by_id(ref)
